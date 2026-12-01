@@ -1,15 +1,18 @@
 use std::{error::Error, num::NonZeroU32, path::PathBuf, thread};
 
-use pepe_core::Buffer;
+use pepe_core::{Buffer, Command, Editor};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
-    event::WindowEvent,
+    event::{ElementState, KeyEvent, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop, OwnedDisplayHandle},
+    keyboard::{Key, NamedKey},
     window::{Theme, Window, WindowId},
 };
 
-use crate::paint::Painter;
+use crate::paint::{self, Painter};
+
+const WHEEL_LINES: f64 = 3.0;
 
 type Outcome = Result<(), Box<dyn Error>>;
 type Loaded = Result<Buffer, String>;
@@ -17,7 +20,9 @@ type Loaded = Result<Buffer, String>;
 struct App {
     painter: Painter,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    buffer: Option<Buffer>,
+    editor: Option<Editor>,
+    /// Дробный остаток прокрутки в строках.
+    wheel: f64,
     error: Option<Box<dyn Error>>,
 }
 
@@ -45,12 +50,28 @@ impl App {
             return Ok(());
         };
         surface.resize(width, height)?;
+        // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно недоступно.
+        surface.window().pre_present_notify();
         let mut frame = surface.buffer_mut()?;
         self.painter
-            .paint(&mut frame, size.width as usize, scale, self.buffer.as_ref());
+            .paint(&mut frame, size.width as usize, scale, self.editor.as_ref());
         frame.present()?;
 
         Ok(())
+    }
+
+    fn scale(&self) -> f32 {
+        self.surface
+            .as_ref()
+            .map_or(1.0, |surface| surface.window().scale_factor() as f32)
+    }
+
+    fn command(&mut self, command: Command) {
+        if let (Some(editor), Some(surface)) = (&mut self.editor, &self.surface)
+            && editor.apply(command)
+        {
+            surface.window().request_redraw();
+        }
     }
 
     fn check(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
@@ -70,7 +91,7 @@ impl ApplicationHandler<Loaded> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, loaded: Loaded) {
         match loaded {
             Ok(buffer) => {
-                self.buffer = Some(buffer);
+                self.editor = Some(Editor::new(buffer));
                 if let Some(surface) = &self.surface {
                     surface.window().request_redraw();
                 }
@@ -86,9 +107,50 @@ impl ApplicationHandler<Loaded> for App {
                 let result = self.draw();
                 self.check(result, event_loop);
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, lines) => f64::from(lines) * WHEEL_LINES,
+                    MouseScrollDelta::PixelDelta(pixels) => {
+                        pixels.y / paint::line_height(self.scale()) as f64
+                    }
+                };
+                let lines = whole_lines(&mut self.wheel, -lines);
+                self.command(Command::Scroll(lines));
+            }
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        logical_key: Key::Named(key @ (NamedKey::PageDown | NamedKey::PageUp)),
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } => {
+                let Some(window) = self.surface.as_ref().map(Surface::window) else {
+                    return;
+                };
+                let page = paint::page(
+                    window.inner_size().height as usize,
+                    window.scale_factor() as f32,
+                ) as isize;
+                self.command(Command::Scroll(if key == NamedKey::PageDown {
+                    page
+                } else {
+                    -page
+                }));
+            }
             _ => {}
         }
     }
+}
+
+/// Добавляет прокрутку к остатку `rest` и забирает из него целые строки.
+fn whole_lines(rest: &mut f64, lines: f64) -> isize {
+    *rest += lines;
+    let whole = rest.trunc();
+    *rest -= whole;
+
+    whole as isize
 }
 
 pub fn run(path: PathBuf) -> Outcome {
@@ -102,10 +164,29 @@ pub fn run(path: PathBuf) -> Outcome {
     let mut app = App {
         painter: Painter::new(),
         surface: None,
-        buffer: None,
+        editor: None,
+        wheel: 0.0,
         error: None,
     };
     event_loop.run_app(&mut app)?;
 
     app.error.map_or(Ok(()), Err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_lines_keeps_the_fraction_between_events() {
+        let mut rest = 0.0;
+
+        assert_eq!(whole_lines(&mut rest, 0.4), 0);
+        assert_eq!(whole_lines(&mut rest, 0.4), 0);
+        assert_eq!(whole_lines(&mut rest, 0.4), 1);
+        assert_eq!(whole_lines(&mut rest, -1.5), -1);
+        assert_eq!(whole_lines(&mut rest, -3.0), -3);
+        assert_eq!(whole_lines(&mut rest, 0.2), 0);
+        assert!((rest - -0.1).abs() < 1e-9);
+    }
 }

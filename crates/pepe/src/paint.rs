@@ -3,7 +3,7 @@ use std::{borrow::Cow, sync::Arc};
 use cosmic_text::{
     Attrs, AttrsList, Family, FontSystem, Hinting, ShapeLine, Shaping, SwashCache, Wrap, fontdb,
 };
-use pepe_core::Buffer;
+use pepe_core::Editor;
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";
@@ -39,28 +39,27 @@ impl Painter {
     }
 
     /// `pixels` - кадр шириной `width` (не ноль) в формате 0x00RRGGBB.
-    pub fn paint(&mut self, pixels: &mut [u32], width: usize, scale: f32, buffer: Option<&Buffer>) {
+    pub fn paint(&mut self, pixels: &mut [u32], width: usize, scale: f32, editor: Option<&Editor>) {
         pixels.fill(BACKGROUND);
-        let Some(buffer) = buffer else {
+        let Some(editor) = editor else {
             return;
         };
+        let (buffer, first) = (editor.buffer(), editor.top());
         let line_height = line_height(scale);
-        let status_top = (pixels.len() / width).saturating_sub(line_height);
-        let rows = status_top.div_ceil(line_height).min(buffer.line_count());
+        let status_top = status_top(pixels.len() / width, scale);
+        let rows = status_top
+            .div_ceil(line_height)
+            .min(buffer.line_count() - first);
         let digits = buffer.line_count().ilog10() as usize + 1;
         let mut canvas = Canvas { pixels, width };
         for row in 0..rows {
             let top = row * line_height;
-            let number = format!(" {:>digits$}  ", row + 1);
+            let number = format!(" {:>digits$}  ", first + row + 1);
             let gutter = self.text(&mut canvas, &number, 0.0, top, scale, DIM);
-            self.text(
-                &mut canvas,
-                &buffer.line(row, width),
-                gutter,
-                top,
-                scale,
-                TEXT,
-            );
+            // Шрифт моноширинный: ширина символа - ширина номера, делённая на его длину.
+            let columns = (width as f32 * number.len() as f32 / gutter).ceil() as usize;
+            let line = buffer.line(first + row, columns);
+            self.text(&mut canvas, &line, gutter, top, scale, TEXT);
         }
         canvas.pixels[status_top * width..].fill(STATUS_BACKGROUND);
         let status = format!(
@@ -134,8 +133,18 @@ impl Painter {
     }
 }
 
-fn line_height(scale: f32) -> usize {
-    (LINE_HEIGHT * scale).round() as usize
+/// Число строк текста, целиком помещающихся в кадр высотой `height`, не меньше одной.
+pub fn page(height: usize, scale: f32) -> usize {
+    (status_top(height, scale) / line_height(scale)).max(1)
+}
+
+pub fn line_height(scale: f32) -> usize {
+    ((LINE_HEIGHT * scale).round() as usize).max(1)
+}
+
+/// Верхняя граница строки статуса, она же высота области текста.
+fn status_top(height: usize, scale: f32) -> usize {
+    height.saturating_sub(line_height(scale))
 }
 
 fn blend(under: u32, over: u32, alpha: u32) -> u32 {
@@ -150,18 +159,31 @@ fn blend(under: u32, over: u32, alpha: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
+    use pepe_core::{Buffer, Command};
+
     use super::*;
 
     const WIDTH: usize = 400;
     const ROW: usize = LINE_HEIGHT as usize;
 
-    fn frame(name: &str, content: &str, rows: usize) -> Vec<u32> {
+    fn editor(name: &str, content: &str) -> Editor {
         let path = std::env::temp_dir().join(format!("pepe-paint-{}-{name}", std::process::id()));
         std::fs::write(&path, content).unwrap();
         let buffer = Buffer::open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
+
+        Editor::new(buffer)
+    }
+
+    fn frame(name: &str, content: &str, rows: usize) -> Vec<u32> {
+        paint(&editor(name, content), rows)
+    }
+
+    fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
         let mut pixels = vec![0; WIDTH * ROW * rows];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&buffer));
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(editor));
 
         pixels
     }
@@ -210,5 +232,91 @@ mod tests {
     fn blend_spans_from_under_to_over() {
         assert_eq!(blend(BACKGROUND, TEXT, 0), BACKGROUND);
         assert_eq!(blend(BACKGROUND, TEXT, 255), TEXT);
+    }
+
+    #[test]
+    fn scrolled_frame_starts_from_the_top_line() {
+        let mut editor = editor("scrolled", "x\n\ny");
+        editor.apply(Command::Scroll(1));
+        let pixels = paint(&editor, 4);
+
+        assert!(area(&pixels, 0, 0..30).contains(&DIM));
+        assert!(
+            area(&pixels, 0, 34..WIDTH)
+                .iter()
+                .all(|&pixel| pixel == BACKGROUND)
+        );
+        assert!(
+            area(&pixels, 1, 34..WIDTH)
+                .iter()
+                .any(|&pixel| pixel != BACKGROUND)
+        );
+        assert!(
+            area(&pixels, 2, 0..WIDTH)
+                .iter()
+                .all(|&pixel| pixel == BACKGROUND)
+        );
+    }
+
+    #[test]
+    fn line_longer_than_the_frame_reaches_its_right_edge() {
+        let editor = editor("wide", &"x".repeat(500));
+        for scale in [1.0, 1.5] {
+            let mut pixels = vec![0; WIDTH * 100];
+            Painter::new().paint(&mut pixels, WIDTH, scale, Some(&editor));
+            let mut edge = pixels[..WIDTH * 20]
+                .chunks(WIDTH)
+                .flat_map(|row| &row[WIDTH - 20..]);
+
+            assert!(edge.any(|&pixel| pixel != BACKGROUND), "масштаб {scale}");
+        }
+    }
+
+    #[test]
+    fn page_counts_whole_text_rows() {
+        assert_eq!(page(1013, 1.0), 45);
+        assert_eq!(page(10, 1.0), 1);
+    }
+
+    /// Критерий приёмки этапа 2: `cargo test --release -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn frame_fits_the_budget_on_scroll_page_and_jump() {
+        const BUDGET: f64 = 8.3;
+        let (width, height) = (1920, 1013);
+        let line = "    let value = compute(index, &mut state); // комментарий к строке";
+        let files = [
+            ("обычные строки", format!("{line}\n").repeat(300_000)),
+            (
+                "строки шире окна",
+                format!("{}\n", line.repeat(30)).repeat(10_000),
+            ),
+        ];
+        let mut painter = Painter::new();
+        let mut pixels = vec![0; width * height];
+        let page = page(height, 1.0) as isize;
+        for (kind, content) in files {
+            let mut editor = editor("budget", &content);
+            let lines = editor.buffer().line_count() as isize;
+            for (name, step) in [("скролл", 3), ("страница", page), ("прыжок", 7919 * 131)]
+            {
+                let mut times: Vec<f64> = (0..300)
+                    .map(|_| {
+                        let target = (editor.top() as isize + step) % lines;
+                        editor.apply(Command::Scroll(target - editor.top() as isize));
+                        let started = Instant::now();
+                        painter.paint(&mut pixels, width, 1.0, Some(&editor));
+
+                        started.elapsed().as_secs_f64() * 1e3
+                    })
+                    .collect();
+                times.sort_by(f64::total_cmp);
+                let count = times.len();
+                let (median, p99) = (times[count / 2], times[count * 99 / 100]);
+                println!("{kind}, {name}: медиана {median:.2} мс, p99 {p99:.2} мс");
+
+                assert!(p99 < BUDGET, "{kind}, {name}: p99 {p99:.2} мс");
+            }
+        }
     }
 }

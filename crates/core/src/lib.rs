@@ -43,15 +43,57 @@ impl Buffer {
     }
 }
 
+pub enum Command {
+    /// Сдвиг области просмотра на число строк: положительное - вниз.
+    Scroll(isize),
+}
+
+pub struct Editor {
+    buffer: Buffer,
+    top: usize,
+}
+
+impl Editor {
+    pub fn new(buffer: Buffer) -> Self {
+        Self { buffer, top: 0 }
+    }
+
+    pub fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
+    /// Индекс первой видимой строки.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// Возвращает, изменилось ли состояние.
+    pub fn apply(&mut self, command: Command) -> bool {
+        let Command::Scroll(lines) = command;
+        let top = self
+            .top
+            .saturating_add_signed(lines)
+            .min(self.buffer.line_count() - 1);
+
+        std::mem::replace(&mut self.top, top) != top
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn lines(name: &str, content: &str) -> Vec<String> {
+    fn buffer(name: &str, content: &str) -> Buffer {
         let path = std::env::temp_dir().join(format!("pepe-core-{}-{name}", std::process::id()));
         std::fs::write(&path, content).unwrap();
         let buffer = Buffer::open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
+
+        buffer
+    }
+
+    fn lines(name: &str, content: &str) -> Vec<String> {
+        let buffer = buffer(name, content);
 
         (0..buffer.line_count())
             .map(|index| buffer.line(index, 5).into_owned())
@@ -74,6 +116,19 @@ mod tests {
     #[test]
     fn trailing_line_break_adds_an_empty_line() {
         assert_eq!(lines("trailing", "a\n"), ["a", ""]);
+    }
+
+    #[test]
+    fn scroll_stays_within_the_file() {
+        let mut editor = Editor::new(buffer("scroll", "a\nb\nc"));
+
+        assert!(editor.apply(Command::Scroll(1)));
+        assert!(editor.apply(Command::Scroll(10)));
+        assert_eq!(editor.top(), 2);
+        assert!(!editor.apply(Command::Scroll(10)));
+        assert!(editor.apply(Command::Scroll(-10)));
+        assert_eq!(editor.top(), 0);
+        assert!(!editor.apply(Command::Scroll(-1)));
     }
 
     #[test]
