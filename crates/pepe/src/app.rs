@@ -1,18 +1,23 @@
-use std::{error::Error, num::NonZeroU32, path::PathBuf, thread};
+use std::{error::Error, num::NonZeroU32, path::PathBuf, thread, time::Instant};
 
 use pepe_core::{Buffer, Command, Editor};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, KeyEvent, MouseScrollDelta, WindowEvent},
+    event::{ElementState, KeyEvent, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop, OwnedDisplayHandle},
     keyboard::{Key, NamedKey},
     window::{Theme, Window, WindowId},
 };
 
-use crate::paint::{self, Painter};
+use crate::{
+    paint::{self, Painter},
+    scroll::Scroller,
+};
 
 const WHEEL_LINES: f64 = 3.0;
+/// Во сколько раз текст едет быстрее пальцев на тачпаде.
+const TOUCHPAD_SPEED: f64 = 1.5;
 
 type Outcome = Result<(), Box<dyn Error>>;
 type Loaded = Result<Buffer, String>;
@@ -21,8 +26,7 @@ struct App {
     painter: Painter,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     editor: Option<Editor>,
-    /// Дробный остаток прокрутки в строках.
-    wheel: f64,
+    scroller: Scroller,
     error: Option<Box<dyn Error>>,
 }
 
@@ -49,6 +53,16 @@ impl App {
         else {
             return Ok(());
         };
+        if self.scroller.is_gliding() {
+            let lines = self.scroller.step(Instant::now());
+            // Доезд упёрся в край файла.
+            if let Some(editor) = &mut self.editor
+                && lines != 0.0
+                && !editor.apply(Command::Scroll(lines))
+            {
+                self.scroller.stop();
+            }
+        }
         surface.resize(width, height)?;
         // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно недоступно.
         surface.window().pre_present_notify();
@@ -56,22 +70,11 @@ impl App {
         self.painter
             .paint(&mut frame, size.width as usize, scale, self.editor.as_ref());
         frame.present()?;
-
-        Ok(())
-    }
-
-    fn scale(&self) -> f32 {
-        self.surface
-            .as_ref()
-            .map_or(1.0, |surface| surface.window().scale_factor() as f32)
-    }
-
-    fn command(&mut self, command: Command) {
-        if let (Some(editor), Some(surface)) = (&mut self.editor, &self.surface)
-            && editor.apply(command)
-        {
+        if self.scroller.is_gliding() {
             surface.window().request_redraw();
         }
+
+        Ok(())
     }
 
     fn check(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
@@ -107,15 +110,32 @@ impl ApplicationHandler<Loaded> for App {
                 let result = self.draw();
                 self.check(result, event_loop);
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, lines) => f64::from(lines) * WHEEL_LINES,
-                    MouseScrollDelta::PixelDelta(pixels) => {
-                        pixels.y / paint::line_height(self.scale()) as f64
-                    }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+                    return;
                 };
-                let lines = whole_lines(&mut self.wheel, -lines);
-                self.command(Command::Scroll(lines));
+                let (window, now) = (surface.window(), Instant::now());
+                match delta {
+                    MouseScrollDelta::LineDelta(_, lines) if lines != 0.0 => {
+                        self.scroller.push(-f64::from(lines) * WHEEL_LINES, now);
+                        window.request_redraw();
+                    }
+                    MouseScrollDelta::LineDelta(..) => {}
+                    MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
+                        self.scroller.release(now);
+                        if self.scroller.is_gliding() {
+                            window.request_redraw();
+                        }
+                    }
+                    MouseScrollDelta::PixelDelta(pixels) => {
+                        let lines = -pixels.y * TOUCHPAD_SPEED
+                            / paint::line_height(window.scale_factor() as f32) as f64;
+                        self.scroller.drag(lines, now);
+                        if editor.apply(Command::Scroll(lines)) {
+                            window.request_redraw();
+                        }
+                    }
+                }
             }
             WindowEvent::KeyboardInput {
                 event:
@@ -126,31 +146,27 @@ impl ApplicationHandler<Loaded> for App {
                     },
                 ..
             } => {
-                let Some(window) = self.surface.as_ref().map(Surface::window) else {
+                let (Some(surface), Some(_)) = (&self.surface, &self.editor) else {
                     return;
                 };
+                let window = surface.window();
                 let page = paint::page(
                     window.inner_size().height as usize,
                     window.scale_factor() as f32,
-                ) as isize;
-                self.command(Command::Scroll(if key == NamedKey::PageDown {
-                    page
-                } else {
-                    -page
-                }));
+                ) as f64;
+                self.scroller.push(
+                    if key == NamedKey::PageDown {
+                        page
+                    } else {
+                        -page
+                    },
+                    Instant::now(),
+                );
+                window.request_redraw();
             }
             _ => {}
         }
     }
-}
-
-/// Добавляет прокрутку к остатку `rest` и забирает из него целые строки.
-fn whole_lines(rest: &mut f64, lines: f64) -> isize {
-    *rest += lines;
-    let whole = rest.trunc();
-    *rest -= whole;
-
-    whole as isize
 }
 
 pub fn run(path: PathBuf) -> Outcome {
@@ -165,28 +181,10 @@ pub fn run(path: PathBuf) -> Outcome {
         painter: Painter::new(),
         surface: None,
         editor: None,
-        wheel: 0.0,
+        scroller: Scroller::new(Instant::now()),
         error: None,
     };
     event_loop.run_app(&mut app)?;
 
     app.error.map_or(Ok(()), Err)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn whole_lines_keeps_the_fraction_between_events() {
-        let mut rest = 0.0;
-
-        assert_eq!(whole_lines(&mut rest, 0.4), 0);
-        assert_eq!(whole_lines(&mut rest, 0.4), 0);
-        assert_eq!(whole_lines(&mut rest, 0.4), 1);
-        assert_eq!(whole_lines(&mut rest, -1.5), -1);
-        assert_eq!(whole_lines(&mut rest, -3.0), -3);
-        assert_eq!(whole_lines(&mut rest, 0.2), 0);
-        assert!((rest - -0.1).abs() < 1e-9);
-    }
 }

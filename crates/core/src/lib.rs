@@ -44,36 +44,37 @@ impl Buffer {
 }
 
 pub enum Command {
-    /// Сдвиг области просмотра на число строк: положительное - вниз.
-    Scroll(isize),
+    /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
+    Scroll(f64),
 }
 
 pub struct Editor {
     buffer: Buffer,
-    top: usize,
+    top: f64,
 }
 
 impl Editor {
     pub fn new(buffer: Buffer) -> Self {
-        Self { buffer, top: 0 }
+        Self { buffer, top: 0.0 }
     }
 
     pub fn buffer(&self) -> &Buffer {
         &self.buffer
     }
 
-    /// Индекс первой видимой строки.
-    pub fn top(&self) -> usize {
+    /// Позиция области просмотра в строках, возможно дробная.
+    pub fn top(&self) -> f64 {
         self.top
     }
 
     /// Возвращает, изменилось ли состояние.
     pub fn apply(&mut self, command: Command) -> bool {
         let Command::Scroll(lines) = command;
-        let top = self
-            .top
-            .saturating_add_signed(lines)
-            .min(self.buffer.line_count() - 1);
+        if !lines.is_finite() {
+            return false;
+        }
+        let last = (self.buffer.line_count() - 1) as f64;
+        let top = (self.top + lines).max(0.0).min(last);
 
         std::mem::replace(&mut self.top, top) != top
     }
@@ -122,13 +123,24 @@ mod tests {
     fn scroll_stays_within_the_file() {
         let mut editor = Editor::new(buffer("scroll", "a\nb\nc"));
 
-        assert!(editor.apply(Command::Scroll(1)));
-        assert!(editor.apply(Command::Scroll(10)));
-        assert_eq!(editor.top(), 2);
-        assert!(!editor.apply(Command::Scroll(10)));
-        assert!(editor.apply(Command::Scroll(-10)));
-        assert_eq!(editor.top(), 0);
-        assert!(!editor.apply(Command::Scroll(-1)));
+        assert!(editor.apply(Command::Scroll(0.5)));
+        assert_eq!(editor.top(), 0.5);
+        assert!(editor.apply(Command::Scroll(10.0)));
+        assert_eq!(editor.top(), 2.0);
+        assert!(!editor.apply(Command::Scroll(10.0)));
+        assert!(editor.apply(Command::Scroll(-10.0)));
+        assert_eq!(editor.top(), 0.0);
+        assert!(!editor.apply(Command::Scroll(-1.0)));
+    }
+
+    #[test]
+    fn scroll_ignores_a_non_finite_distance() {
+        let mut editor = Editor::new(buffer("nan", "a\nb\nc"));
+        editor.apply(Command::Scroll(1.5));
+
+        assert!(!editor.apply(Command::Scroll(f64::NAN)));
+        assert!(!editor.apply(Command::Scroll(f64::INFINITY)));
+        assert_eq!(editor.top(), 1.5);
     }
 
     #[test]
