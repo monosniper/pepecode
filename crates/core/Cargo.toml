@@ -1,0 +1,6 @@
+[package]
+name = "pepe-core"
+edition.workspace = true
+
+[dependencies]
+ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }

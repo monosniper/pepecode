@@ -1,6 +1,0 @@
-[package]
-name = "pepe"
-edition.workspace = true
-
-[dependencies]
-pepe-ui = { path = "../ui" }
