@@ -14,7 +14,6 @@ pub struct Buffer {
     text: Rope,
     /// Перевод строки файла: им разделяются новые строки.
     line_break: &'static str,
-    revision: u64,
 }
 
 impl Buffer {
@@ -32,7 +31,6 @@ impl Buffer {
             path: path.to_owned(),
             text,
             line_break,
-            revision: 0,
         })
     }
 
@@ -45,16 +43,31 @@ impl Buffer {
         self.text.len_lines()
     }
 
-    /// Первые `limit` символов строки, без завершающего перевода строки.
-    pub fn line(&self, index: usize, limit: usize) -> Cow<'_, str> {
-        let line = self.content(index);
-
-        line.slice(..line.len_chars().min(limit)).into()
+    /// Число символов строки без завершающего перевода строки.
+    pub fn line_len(&self, index: usize) -> usize {
+        self.content(index).len_chars()
     }
 
-    /// Растёт с каждой правкой текста.
-    pub fn revision(&self) -> u64 {
-        self.revision
+    /// Символы строки с номерами из `range`, без завершающего перевода строки;
+    /// часть `range` за концом строки отбрасывается.
+    pub fn line(&self, index: usize, range: Range<usize>) -> Cow<'_, str> {
+        self.part(index, range).into()
+    }
+
+    /// Совпадают ли символы строки с номерами из `range` с `text`.
+    pub fn line_is(&self, index: usize, range: Range<usize>, text: &str) -> bool {
+        self.part(index, range) == text
+    }
+
+    pub fn line_chars(&self, index: usize) -> impl Iterator<Item = char> + '_ {
+        self.content(index).chars()
+    }
+
+    fn part(&self, index: usize, range: Range<usize>) -> RopeSlice<'_> {
+        let line = self.content(index);
+        let len = line.len_chars();
+
+        line.slice(range.start.min(len)..range.end.min(len))
     }
 
     /// Строка без завершающего перевода строки.
@@ -89,7 +102,6 @@ impl Buffer {
     fn replace(&mut self, range: Range<usize>, text: &str) {
         self.text.remove(range.clone());
         self.text.insert(range.start, text);
-        self.revision += 1;
     }
 }
 
@@ -134,6 +146,8 @@ pub enum Motion {
 pub enum Command {
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
     Scroll(f64),
+    /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо.
+    Shift(f64),
     /// Движение курсора; при `select` выделение тянется за ним, иначе снимается.
     Move {
         motion: Motion,
@@ -177,6 +191,7 @@ struct Edit {
 pub struct Editor {
     buffer: Buffer,
     top: f64,
+    left: f64,
     cursor: Cursor,
     /// Второй край выделения; совпадает с курсором, когда выделения нет.
     anchor: Cursor,
@@ -199,6 +214,7 @@ impl Editor {
         Self {
             buffer,
             top: 0.0,
+            left: 0.0,
             cursor: start,
             anchor: start,
             goal: 0,
@@ -217,6 +233,11 @@ impl Editor {
     /// Позиция области просмотра в строках, возможно дробная.
     pub fn top(&self) -> f64 {
         self.top
+    }
+
+    /// Сдвиг области просмотра вправо в ширинах символа, возможно дробный.
+    pub fn left(&self) -> f64 {
+        self.left
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -266,6 +287,14 @@ impl Editor {
                 let top = (self.top + lines).max(0.0).min(last as f64);
 
                 return std::mem::replace(&mut self.top, top) != top;
+            }
+            Command::Shift(columns) => {
+                if !columns.is_finite() {
+                    return false;
+                }
+                let left = (self.left + columns).max(0.0);
+
+                return std::mem::replace(&mut self.left, left) != left;
             }
             Command::Saved(state) => return std::mem::replace(&mut self.saved, state) != state,
             Command::Move { motion, select } => {
@@ -563,7 +592,7 @@ mod tests {
         let buffer = buffer(name, content);
 
         (0..buffer.line_count())
-            .map(|index| buffer.line(index, 5).into_owned())
+            .map(|index| buffer.line(index, 0..5).into_owned())
             .collect()
     }
 
@@ -597,6 +626,19 @@ mod tests {
         assert!(editor.apply(Command::Scroll(-10.0)));
         assert_eq!(editor.top(), 0.0);
         assert!(!editor.apply(Command::Scroll(-1.0)));
+    }
+
+    #[test]
+    fn shift_moves_the_view_right_and_never_left_of_the_text() {
+        let mut editor = Editor::new(buffer("shift", "строка"));
+
+        assert!(editor.apply(Command::Shift(2.5)));
+        assert_eq!(editor.left(), 2.5);
+        assert!(editor.apply(Command::Shift(-9.0)));
+        assert_eq!(editor.left(), 0.0);
+        assert!(!editor.apply(Command::Shift(-1.0)));
+        assert!(!editor.apply(Command::Shift(f64::NAN)));
+        assert_eq!(editor.buffer().line_len(0), 6);
     }
 
     #[test]
@@ -1030,15 +1072,29 @@ mod tests {
     }
 
     #[test]
-    fn edit_keeps_the_view_inside_the_file_and_bumps_the_revision() {
+    fn edit_keeps_the_view_inside_the_file() {
         let mut editor = Editor::new(buffer("shrink", "а\nб\nв\nг"));
         editor.apply(Command::Scroll(3.0));
         editor.apply(Command::SelectAll);
-        let revision = editor.buffer().revision();
         editor.apply(Command::Type("я".into()));
 
         assert_eq!(editor.top(), 0.0);
-        assert!(editor.buffer().revision() > revision);
+    }
+
+    #[test]
+    fn line_is_compared_with_its_prefix() {
+        let editor = Editor::new(buffer("prefix", "привет мир\r\nвторая"));
+        let buffer = editor.buffer();
+
+        assert!(buffer.line_is(0, 0..6, "привет"));
+        assert!(buffer.line_is(0, 0..99, "привет мир"));
+        assert!(buffer.line_is(0, 7..99, "мир"));
+        assert!(!buffer.line_is(0, 0..6, "привет "));
+        assert!(!buffer.line_is(0, 0..99, "привет"));
+        assert!(buffer.line_is(0, 50..99, ""));
+        assert_eq!(buffer.line(0, 3..8), "вет м");
+        assert_eq!(buffer.line_chars(1).count(), 6);
+        assert!(buffer.line_is(1, 0..0, ""));
     }
 
     #[test]

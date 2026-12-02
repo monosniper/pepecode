@@ -280,8 +280,45 @@ impl App {
                 shift != 0.0
             }
         };
-        if changed || scrolled || noticed {
+        // По горизонтали область просмотра встаёт к курсору сразу.
+        let slid = !matches!(follow, Follow::Stay) && {
+            let window = surface.window();
+            let scale = window.scale_factor() as f32;
+            let columns =
+                self.painter
+                    .text_columns(window.inner_size().width as usize, scale, editor);
+            let shift = reveal_column(self.painter.cursor_column(editor), editor.left(), columns);
+
+            editor.apply(Command::Shift(shift))
+        };
+        if changed || scrolled || slid || noticed {
             surface.window().request_redraw();
+        }
+    }
+
+    /// Сдвигает область просмотра по горизонтали на `columns` символов: не левее начала строк
+    /// и не правее конца самой длинной видимой строки.
+    fn slide(&mut self, columns: f64) {
+        let (Some(surface), Some(editor), true) = (&self.surface, &mut self.editor, columns != 0.0)
+        else {
+            return;
+        };
+        let window = surface.window();
+        let buffer = editor.buffer();
+        let first = editor.top() as usize;
+        let longest = (first..buffer.line_count())
+            .take(rows(window) + 1)
+            .map(|line| buffer.line_len(line))
+            .max()
+            .unwrap_or(0);
+        let visible = self.painter.text_columns(
+            window.inner_size().width as usize,
+            window.scale_factor() as f32,
+            editor,
+        );
+        let shift = slide(columns, editor.left(), longest as f64 + 1.0 - visible);
+        if editor.apply(Command::Shift(shift)) {
+            window.request_redraw();
         }
     }
 
@@ -646,21 +683,35 @@ impl ApplicationHandler<Event> for App {
                     return;
                 };
                 let (window, now) = (surface.window(), Instant::now());
+                let scale = window.scale_factor() as f32;
+                let sideways = self.modifiers.shift_key();
                 match delta {
-                    MouseScrollDelta::LineDelta(_, lines) if lines != 0.0 => {
-                        self.scroller.push(-f64::from(lines) * WHEEL_LINES, now);
-                        window.request_redraw();
+                    // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
+                    MouseScrollDelta::LineDelta(across, along) => {
+                        let (across, along) = if sideways {
+                            (across + along, 0.0)
+                        } else {
+                            (across, along)
+                        };
+                        if along != 0.0 {
+                            self.scroller.push(-f64::from(along) * WHEEL_LINES, now);
+                            window.request_redraw();
+                        }
+                        self.slide(-f64::from(across) * WHEEL_LINES);
                     }
-                    MouseScrollDelta::LineDelta(..) => {}
                     MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
                         self.scroller.release(now);
                         if self.scroller.is_gliding() {
                             window.request_redraw();
                         }
                     }
+                    // Жест идёт по той оси, по которой пальцы сдвинулись дальше.
+                    MouseScrollDelta::PixelDelta(pixels) if pixels.x.abs() > pixels.y.abs() => {
+                        let cell = f64::from(self.painter.cell_width(scale));
+                        self.slide(-pixels.x * TOUCHPAD_SPEED / cell);
+                    }
                     MouseScrollDelta::PixelDelta(pixels) => {
-                        let lines = -pixels.y * TOUCHPAD_SPEED
-                            / paint::line_height(window.scale_factor() as f32) as f64;
+                        let lines = -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64;
                         self.scroller.drag(lines, now);
                         if editor.apply(Command::Scroll(lines)) {
                             window.request_redraw();
@@ -719,6 +770,24 @@ fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
         },
         _ => None,
     }
+}
+
+/// Сдвиг области просмотра шириной `columns` символов с левым краем `left`, после которого
+/// символ в позиции `column` виден целиком.
+fn reveal_column(column: f64, left: f64, columns: f64) -> f64 {
+    if column < left {
+        column - left
+    } else if column + 1.0 > left + columns {
+        column + 1.0 - columns - left
+    } else {
+        0.0
+    }
+}
+
+/// Сдвиг области просмотра на `columns` символов от левого края `left` с остановкой на краях:
+/// слева - начало строк, справа - `room`. Область, уже стоящая правее `room`, назад не дёргается.
+fn slide(columns: f64, left: f64, room: f64) -> f64 {
+    (left + columns).clamp(0.0, room.max(left)) - left
 }
 
 /// Что делать по Ctrl+C, Ctrl+X или Ctrl+V.
@@ -889,6 +958,24 @@ mod tests {
             shortcut(&Key::Named(NamedKey::Enter), code(KeyCode::Enter)),
             None
         );
+    }
+
+    #[test]
+    fn view_slides_only_as_far_as_the_longest_line_and_the_cursor_need() {
+        assert_eq!(slide(5.0, 0.0, 100.0), 5.0);
+        assert_eq!(slide(-5.0, 2.0, 100.0), -2.0);
+        assert_eq!(slide(50.0, 80.0, 100.0), 20.0);
+        // Строки короче окна: вправо некуда.
+        assert_eq!(slide(5.0, 0.0, -30.0), 0.0);
+        // Область уже правее конца строк (её привёл туда курсор): вправо нельзя, влево можно.
+        assert_eq!(slide(5.0, 120.0, 100.0), 0.0);
+        assert_eq!(slide(-5.0, 120.0, 100.0), -5.0);
+
+        assert_eq!(reveal_column(3.0, 10.0, 80.0), -7.0);
+        assert_eq!(reveal_column(10.0, 10.0, 80.0), 0.0);
+        assert_eq!(reveal_column(89.0, 10.0, 80.0), 0.0);
+        assert_eq!(reveal_column(90.0, 10.0, 80.0), 1.0);
+        assert_eq!(reveal_column(0.0, 10.5, 80.0), -10.5);
     }
 
     #[test]

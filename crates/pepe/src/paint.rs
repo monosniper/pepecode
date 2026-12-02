@@ -24,10 +24,53 @@ const CURSOR_WIDTH: f32 = 2.0;
 pub struct Painter {
     fonts: FontSystem,
     glyphs: SwashCache,
-    /// Разложенные номер и текст видимых строк файла по индексу строки.
-    rows: HashMap<usize, (Laid, Laid)>,
-    /// Ширина кадра, масштаб и версия текста, для которых разложены `rows`.
-    rows_for: (usize, f32, u64),
+    /// Видимые строки файла по индексу строки.
+    rows: HashMap<usize, Row>,
+    /// Ширина кадра, масштаб и число цифр в номерах строк, для которых разложены `rows`.
+    rows_for: (usize, f32, usize),
+    /// Ширина символа при масштабе из `rows_for`.
+    cell: f32,
+}
+
+/// Разложенное окно строки файла.
+struct Row {
+    number: Laid,
+    text: Laid,
+    /// Символы строки, разложенные в `text`: с номера `from`, запрошено `limit` штук.
+    source: String,
+    from: usize,
+    limit: usize,
+    /// Ячейка, с которой начинается символ `from`.
+    from_cell: usize,
+    /// Состояние текста, при котором окно разложено.
+    state: u64,
+}
+
+impl Row {
+    /// Показывает ли окно ячейки от `start` до `end` строки `index` в её нынешнем виде.
+    fn shows(&self, editor: &Editor, index: usize, start: usize, end: usize) -> bool {
+        let (buffer, window) = (editor.buffer(), self.from..self.from + self.limit);
+        // Символ не уже ячейки: `limit` символов занимают не меньше `limit` ячеек.
+        let reaches = buffer.line_len(index) <= window.end || self.from_cell + self.limit >= end;
+        // Окно не с начала строки зависит от всего текста левее него: от него отсчитаны и номер
+        // первого символа, и его ячейка. Такое окно годится только для того же текста.
+        let anchored = self.from == 0 || self.state == editor.state();
+
+        self.from_cell <= start
+            && reaches
+            && anchored
+            && buffer.line_is(index, window, &self.source)
+    }
+
+    /// Положение символа `column` в пикселях от начала строки файла; для символа вне окна -
+    /// ближайший край окна.
+    fn stop(&self, column: usize, cell: f32) -> f32 {
+        let within = column
+            .saturating_sub(self.from)
+            .min(self.text.stops.len() - 1);
+
+        self.from_cell as f32 * cell + self.text.stops[within]
+    }
 }
 
 struct Laid {
@@ -67,6 +110,7 @@ impl Painter {
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0),
+            cell: 0.0,
         }
     }
 
@@ -84,63 +128,96 @@ impl Painter {
         let Some(editor) = editor else {
             return;
         };
+        let buffer = editor.buffer();
+        let digits = buffer.line_count().ilog10() as usize + 1;
         let Self {
             fonts,
             glyphs,
             rows,
             rows_for,
+            cell,
         } = self;
-        let buffer = editor.buffer();
-        let laid_for = (width, scale, buffer.revision());
+        let laid_for = (width, scale, digits);
         if *rows_for != laid_for {
             rows.clear();
             *rows_for = laid_for;
+            *cell = shape(fonts, "0", scale).width;
         }
+        let cell = *cell;
         let line_height = line_height(scale);
         let status_top = status_top(pixels.len() / width, scale);
         let (first, hidden) = origin(editor, scale);
         let count = (status_top + hidden)
             .div_ceil(line_height)
             .min(buffer.line_count() - first);
-        let digits = buffer.line_count().ilog10() as usize + 1;
         let (cursor, selection) = (editor.cursor(), editor.selection());
         let mut canvas = Canvas { pixels, width };
+        // Сдвиг текста влево в целых пикселях и видимые ячейки строки: от `start` до `end`.
+        let shift = (editor.left() as f32 * cell).round();
+        let (start, end) = (
+            (shift / cell) as usize,
+            ((shift + width as f32) / cell).ceil() as usize,
+        );
         rows.retain(|index, _| (first..first + count).contains(index));
         for index in first..first + count {
             let top = ((index - first) * line_height) as i32 - hidden as i32;
-            let (number, text) = rows.entry(index).or_insert_with(|| {
-                let number = format!(" {:>digits$}  ", index + 1);
-                let laid = shape(fonts, &number, scale);
-                // Шрифт моноширинный: ширина любого символа равна ширине первого символа номера.
-                let columns = (width as f32 / laid.stops[1]).ceil() as usize;
-
-                (laid, shape(fonts, &buffer.line(index, columns), scale))
-            });
-            // Граница символа `column` от левого края кадра; за пределом разложенных колонок - конец строки.
-            let stop = |column: usize| number.width + text.stops[column.min(text.stops.len() - 1)];
+            if !rows
+                .get(&index)
+                .is_some_and(|row| row.shows(editor, index, start, end))
+            {
+                // При сдвиге окно раскладывается с запасом по краям, чтобы следующий сдвиг его
+                // не раскладывал заново, и с ячейки, кратной ширине таба: от неё шейпер считает
+                // позиции табов так же, как от начала строки.
+                let margin = if start == 0 { 0 } else { (end - start) / 4 };
+                let aligned =
+                    start.saturating_sub(margin) / TAB_WIDTH as usize * TAB_WIDTH as usize;
+                let (from, from_cell) = seek(buffer.line_chars(index), aligned);
+                let limit = end + margin - from_cell.min(end);
+                let source = buffer.line(index, from..from + limit).into_owned();
+                rows.insert(
+                    index,
+                    Row {
+                        number: shape(fonts, &format!(" {:>digits$}  ", index + 1), scale),
+                        text: shape(fonts, &source, scale),
+                        state: editor.state(),
+                        source,
+                        from,
+                        limit,
+                        from_cell,
+                    },
+                );
+            }
+            let row = &rows[&index];
+            let gutter = row.number.width;
+            // Граница символа `column` от левого края кадра.
+            let stop = |column: usize| gutter - shift + row.stop(column, cell);
             if let Some((start, end)) = selection
                 && (start.line..=end.line).contains(&index)
             {
                 let left = if index == start.line {
                     stop(start.column)
                 } else {
-                    number.width
+                    gutter
                 };
                 // Выделенный перевод строки показан ещё одной ячейкой.
                 let right = if index == end.line {
                     stop(end.column)
                 } else {
-                    stop(usize::MAX) + number.stops[1]
+                    stop(usize::MAX) + cell
                 };
                 canvas.fill(left, right, top, line_height, SELECTION);
             }
-            draw(&mut canvas, fonts, glyphs, number, 0.0, top, DIM);
-            draw(&mut canvas, fonts, glyphs, text, number.width, top, TEXT);
-            if caret && cursor.line == index && cursor.column < text.stops.len() {
+            let origin = gutter - shift + row.from_cell as f32 * cell;
+            draw(&mut canvas, fonts, glyphs, &row.text, origin, top, TEXT);
+            let shown = row.from..row.from + row.text.stops.len();
+            if caret && cursor.line == index && shown.contains(&cursor.column) {
                 let left = stop(cursor.column);
                 let width = (CURSOR_WIDTH * scale).round().max(1.0);
                 canvas.fill(left, left + width, top, line_height, CURSOR);
             }
+            // Номер строки закрывает текст, выделение и курсор, уехавшие под него.
+            canvas.fill(0.0, gutter, top, line_height, BACKGROUND);
+            draw(&mut canvas, fonts, glyphs, &row.number, 0.0, top, DIM);
         }
         canvas.pixels[status_top * width..].fill(STATUS_BACKGROUND);
         let status = shape(fonts, status, scale);
@@ -165,7 +242,8 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<Cursor> {
-        let (line, x, stops) = self.row(x, y, height, scale, editor)?;
+        let (line, x, row) = self.row(x, y, height, scale, editor)?;
+        let stops = &row.text.stops;
         let right = stops.partition_point(|&stop| stop < x);
         let column = match (right.checked_sub(1), stops.get(right)) {
             (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
@@ -173,7 +251,10 @@ impl Painter {
             _ => right,
         };
 
-        Some(Cursor { line, column })
+        Some(Cursor {
+            line,
+            column: row.from + column,
+        })
     }
 
     /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.
@@ -185,14 +266,19 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<Cursor> {
-        let (line, x, stops) = self.row(x, y, height, scale, editor)?;
+        let (line, x, row) = self.row(x, y, height, scale, editor)?;
+        let stops = &row.text.stops;
         let right = stops.partition_point(|&stop| stop <= x);
         let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
+        let last = editor.buffer().line_len(line).saturating_sub(1);
 
-        Some(Cursor { line, column })
+        Some(Cursor {
+            line,
+            column: (row.from + column).min(last),
+        })
     }
 
-    /// Строка файла под точкой, положение точки от начала её текста и границы её символов.
+    /// Строка файла под точкой, положение точки от начала разложенного окна строки и само окно.
     fn row(
         &self,
         x: f64,
@@ -200,17 +286,73 @@ impl Painter {
         height: usize,
         scale: f32,
         editor: &Editor,
-    ) -> Option<(usize, f32, &[f32])> {
+    ) -> Option<(usize, f32, &Row)> {
         if y < 0.0 || y as usize >= status_top(height, scale) {
             return None;
         }
         let (first, hidden) = origin(editor, scale);
         let line = (first + (y as usize + hidden) / line_height(scale))
             .min(editor.buffer().line_count() - 1);
-        let (number, text) = self.rows.get(&line)?;
+        let row = self.rows.get(&line)?;
+        let shift = (editor.left() as f32 * self.cell).round();
+        // Точка на номерах строк считается стоящей на их правом краю: левее него окно из кэша
+        // и свежее окно могут начинаться с разных символов.
+        let gutter = row.number.width;
+        let x = (x as f32).max(gutter) - gutter + shift - row.from_cell as f32 * self.cell;
 
-        Some((line, x as f32 - number.width, &text.stops))
+        Some((line, x, row))
     }
+
+    /// Ширина символа в пикселях.
+    pub fn cell_width(&mut self, scale: f32) -> f32 {
+        if self.rows_for.1 == scale {
+            self.cell
+        } else {
+            shape(&mut self.fonts, "0", scale).width
+        }
+    }
+
+    /// Сколько символов помещается правее номеров строк в кадре шириной `width`, не меньше одного.
+    pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
+        let digits = editor.buffer().line_count().ilog10() + 1;
+        let columns = (width as f32 / self.cell_width(scale)) as f64 - f64::from(digits + 3);
+
+        columns.max(1.0)
+    }
+
+    /// Ячейка строки, в которой стоит курсор.
+    pub fn cursor_column(&self, editor: &Editor) -> f64 {
+        let cursor = editor.cursor();
+        let (_, cell) = seek(
+            editor.buffer().line_chars(cursor.line).take(cursor.column),
+            usize::MAX,
+        );
+
+        cell as f64
+    }
+}
+
+/// Номер первого символа из `chars`, который начинается в ячейке не левее `cell`, и его ячейка;
+/// если такого нет - число символов и ячейка за последним из них. Символ занимает одну ячейку,
+/// таб тянется до ячейки, кратной `TAB_WIDTH`.
+fn seek(chars: impl Iterator<Item = char>, cell: usize) -> (usize, usize) {
+    let tab = TAB_WIDTH as usize;
+    let mut at = (0, 0);
+    for ch in chars {
+        if at.1 >= cell {
+            break;
+        }
+        at = (
+            at.0 + 1,
+            if ch == '\t' {
+                (at.1 / tab + 1) * tab
+            } else {
+                at.1 + 1
+            },
+        );
+    }
+
+    at
 }
 
 /// Позиция области просмотра в целых пикселях:
@@ -264,6 +406,11 @@ fn draw(
     color: u32,
 ) {
     for glyph in &laid.glyphs {
+        // Глифы за левым или правым краем кадра не ищутся в кэше растров; запас в ширину глифа
+        // оставляет выступающие за свою ячейку части.
+        if left + glyph.x + 2.0 * glyph.w < 0.0 || left + glyph.x - glyph.w >= canvas.width as f32 {
+            continue;
+        }
         let physical = glyph.physical((left, top as f32 + laid.baseline), 1.0);
         let Some(image) = glyphs.get_image(fonts, physical.cache_key) else {
             continue;
@@ -321,7 +468,7 @@ fn blend(under: u32, over: u32, alpha: u32) -> u32 {
 mod tests {
     use std::time::Instant;
 
-    use pepe_core::{Buffer, Command};
+    use pepe_core::{Buffer, Command, Motion};
 
     use super::*;
 
@@ -664,6 +811,241 @@ mod tests {
     }
 
     #[test]
+    fn shifted_view_slides_the_text_under_the_line_numbers() {
+        let line = format!("начало{}x", " ".repeat(244));
+        let mut editor = editor("shifted", &format!("{line}\n{line}"));
+        let mut painter = Painter::new();
+        let gutter = cursor_columns(&mut editor, &mut painter, 0, 0)[0];
+        let cell = painter.cell_width(1.0);
+        let frame = |painter: &mut Painter, editor: &Editor| {
+            let mut pixels = vec![0; WIDTH * ROW * 4];
+            painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), false, " статус");
+
+            pixels
+        };
+        // Колонки кадра правее номеров, в которых на первой строке что-то нарисовано.
+        let ink = |pixels: &[u32]| -> Vec<usize> {
+            (gutter..WIDTH)
+                .filter(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
+                .collect()
+        };
+        let still = frame(&mut painter, &editor);
+        editor.apply(Command::Shift(250.0));
+        let shifted = frame(&mut painter, &editor);
+
+        // Номера строк стоят на месте, слово "начало" уехало под них, а символ из колонки 250
+        // встал вплотную к ним.
+        assert_eq!(area(&shifted, 0, 0..gutter), area(&still, 0, 0..gutter));
+        assert!(ink(&still).len() > 3 * cell as usize);
+        let letter = ink(&shifted);
+        assert!(
+            !letter.is_empty() && letter.len() <= cell.ceil() as usize,
+            "{letter:?}"
+        );
+        assert!(letter[0] - gutter <= 2, "{letter:?}");
+        // Кадр переиспользованного отрисовщика совпадает с кадром свежего.
+        assert_eq!(shifted, frame(&mut Painter::new(), &editor));
+        // Клик попадает в символ с учётом сдвига.
+        let x = f64::from(gutter as f32 + 3.0 * cell + 1.0);
+        assert_eq!(
+            painter.cell(x, 5.0, ROW * 4, 1.0, &editor),
+            Some(Cursor {
+                line: 0,
+                column: 250
+            })
+        );
+    }
+
+    #[test]
+    fn reused_painter_matches_a_fresh_one_after_shifts_scrolls_and_edits() {
+        let line = format!("\tначало {} конец", "середина\t".repeat(60));
+        let content = format!("{line}\nкороткая\n").repeat(40);
+        let mut editor = editor("sequence", &content);
+        let mut painter = Painter::new();
+        let place = |line, column| Command::Place {
+            cursor: Cursor { line, column },
+            select: false,
+        };
+        for (step, command) in [
+            Command::Shift(40.0),
+            Command::Shift(300.0),
+            Command::Shift(-250.0),
+            Command::Scroll(7.4),
+            place(8, 120),
+            Command::Type("правка".into()),
+            Command::NewLine,
+            Command::Undo,
+            Command::Shift(-90.0),
+            Command::Delete(Motion::WordLeft),
+            Command::Scroll(-3.0),
+            Command::Shift(500.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            editor.apply(command);
+            let frame = |painter: &mut Painter| {
+                let mut pixels = vec![0; WIDTH * ROW * 6];
+                painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+
+                pixels
+            };
+
+            assert!(
+                frame(&mut painter) == frame(&mut Painter::new()),
+                "шаг {step}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_typed_at_the_end_of_a_laid_line_is_painted() {
+        let mut painter = Painter::new();
+        // Строка ровно во всю ширину кадра: её окно без сдвига кончается вместе с ней.
+        let cells = (WIDTH as f32 / painter.cell_width(1.0)).ceil() as usize;
+        let mut editor = editor("tail", &"x".repeat(cells));
+        let frame = |painter: &mut Painter, editor: &Editor| {
+            let mut pixels = vec![0; WIDTH * ROW * 4];
+            painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), true, " статус");
+
+            pixels
+        };
+        frame(&mut painter, &editor);
+        editor.apply(Command::Move {
+            motion: Motion::LineEnd,
+            select: false,
+        });
+        editor.apply(Command::Type("конец".into()));
+        editor.apply(Command::Shift(20.0));
+        let reused = frame(&mut painter, &editor);
+
+        assert!(reused.contains(&CURSOR));
+        assert!(reused == frame(&mut Painter::new(), &editor));
+    }
+
+    #[test]
+    fn edit_left_of_a_shifted_window_moves_its_characters() {
+        let mut editor = editor("anchor", &format!("a\t{}", "x".repeat(300)));
+        let mut painter = Painter::new();
+        let paint = |painter: &mut Painter, editor: &Editor| {
+            painter.paint(
+                &mut vec![0; WIDTH * ROW * 4],
+                WIDTH,
+                1.0,
+                Some(editor),
+                true,
+                " статус",
+            );
+        };
+        editor.apply(Command::Shift(100.0));
+        paint(&mut painter, &editor);
+        // Таб поглощает вставленный символ: ячейки букв x те же, а их номера растут на один.
+        editor.apply(Command::Type("b".into()));
+        paint(&mut painter, &editor);
+        let mut fresh = Painter::new();
+        paint(&mut fresh, &editor);
+
+        for x in [60.0, 200.0, 399.0] {
+            let cell = |painter: &Painter| painter.cell(x, 5.0, ROW * 4, 1.0, &editor);
+            assert_eq!(cell(&painter), cell(&fresh), "точка {x}");
+        }
+    }
+
+    #[test]
+    fn click_on_the_line_numbers_of_a_shifted_view_does_not_depend_on_the_cache() {
+        let mut editor = editor("gutter-click", &format!("{}\nabc", "x".repeat(300)));
+        let mut painter = Painter::new();
+        let paint = |painter: &mut Painter, editor: &Editor| {
+            painter.paint(
+                &mut vec![0; WIDTH * ROW * 4],
+                WIDTH,
+                1.0,
+                Some(editor),
+                true,
+                " статус",
+            );
+        };
+        editor.apply(Command::Shift(72.0));
+        paint(&mut painter, &editor);
+        editor.apply(Command::Shift(-9.0));
+        paint(&mut painter, &editor);
+        let mut fresh = Painter::new();
+        paint(&mut fresh, &editor);
+
+        for x in [0.0, 10.0, 20.0, 300.0] {
+            for y in [5.0, 30.0] {
+                let found = |painter: &Painter| {
+                    (
+                        painter.locate(x, y, ROW * 4, 1.0, &editor),
+                        painter.cell(x, y, ROW * 4, 1.0, &editor),
+                    )
+                };
+                assert_eq!(found(&painter), found(&fresh), "точка {x}, {y}");
+            }
+        }
+        // За концом короткой строки, уехавшей за левый край, - её последний символ.
+        assert_eq!(
+            painter.cell(300.0, 30.0, ROW * 4, 1.0, &editor),
+            Some(Cursor { line: 1, column: 2 })
+        );
+    }
+
+    #[test]
+    fn cursor_and_selection_stay_out_of_the_line_numbers() {
+        let mut editor = editor("under", &"x".repeat(200));
+        let mut painter = Painter::new();
+        let gutter = cursor_columns(&mut editor, &mut painter, 0, 0)[0];
+        editor.apply(Command::Place {
+            cursor: Cursor {
+                line: 0,
+                column: 30,
+            },
+            select: true,
+        });
+        editor.apply(Command::Shift(28.5));
+        let mut pixels = vec![0; WIDTH * ROW * 4];
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        let row = &pixels[..WIDTH];
+
+        assert!(!row[..gutter].contains(&SELECTION) && !row[..gutter].contains(&CURSOR));
+        assert!(row[gutter..].contains(&SELECTION) && row[gutter..].contains(&CURSOR));
+        editor.apply(Command::Shift(10.0));
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        let row = &pixels[..WIDTH];
+        assert!(!row.contains(&SELECTION) && !row.contains(&CURSOR));
+    }
+
+    #[test]
+    fn seek_finds_the_character_at_a_cell() {
+        let chars = || "ab\tcd\t\te".chars();
+
+        assert_eq!(seek(chars(), 0), (0, 0));
+        assert_eq!(seek(chars(), 2), (2, 2));
+        // Ячейки 2-3 занимает таб: ближайший символ не левее третьей начинается в четвёртой.
+        assert_eq!(seek(chars(), 3), (3, 4));
+        assert_eq!(seek(chars(), 8), (6, 8));
+        assert_eq!(seek(chars(), 12), (7, 12));
+        // За концом строки: число символов и ячейка за последним.
+        assert_eq!(seek(chars(), 99), (8, 13));
+    }
+
+    #[test]
+    fn cursor_column_counts_a_tab_as_its_stop() {
+        let mut editor = editor("columns", "я\tz конец");
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 0, column: 3 },
+            select: false,
+        });
+        let mut painter = Painter::new();
+
+        assert_eq!(painter.cursor_column(&editor), 5.0);
+        assert_eq!(
+            painter.text_columns(WIDTH, 1.0, &editor).floor(),
+            (WIDTH as f32 / painter.cell_width(1.0)).floor() as f64 - 4.0
+        );
+    }
+
+    #[test]
     fn cursor_beyond_the_laid_columns_is_not_drawn() {
         let mut editor = editor("beyond", &"x".repeat(500));
         editor.apply(Command::Place {
@@ -816,7 +1198,53 @@ mod tests {
                 let checked = if sustained { p99 } else { median };
                 assert!(checked < BUDGET, "{kind}, {name}: {checked:.2} мс");
             }
-            // Правка в середине файла: каждый набранный символ сбрасывает кэш строк.
+            // Прокрутка вбок туда и обратно в пределах длины строки.
+            let room = editor.buffer().line_len(0) as f64 - 60.0;
+            let mut step = 3.3;
+            let mut times: Vec<f64> = (0..300)
+                .map(|_| {
+                    if !(0.0..=room).contains(&(editor.left() + step)) {
+                        step = -step;
+                    }
+                    editor.apply(Command::Shift(step));
+                    let started = Instant::now();
+                    painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+
+                    started.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let (median, p99, worst) = (
+                times[times.len() / 2],
+                times[times.len() * 99 / 100],
+                times[times.len() - 1],
+            );
+            println!(
+                "{kind}, вбок: медиана {median:.2} мс, p99 {p99:.2} мс, худший кадр {worst:.2} мс"
+            );
+            assert!(p99 < BUDGET, "{kind}, вбок: {p99:.2} мс");
+
+            // Страница при области просмотра, сдвинутой к концу строк: все строки кадра новые.
+            editor.apply(Command::Shift(room - editor.left()));
+            let mut times: Vec<f64> = (0..300)
+                .map(|_| {
+                    let target = (editor.top() + page) % lines;
+                    editor.apply(Command::Scroll(target - editor.top()));
+                    let started = Instant::now();
+                    painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+
+                    started.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
+            println!("{kind}, страница при сдвиге: медиана {median:.2} мс, p99 {p99:.2} мс");
+            assert!(
+                median < BUDGET,
+                "{kind}, страница при сдвиге: {median:.2} мс"
+            );
+
+            // Правка в середине файла: сначала при сдвиге к концу строк, затем без сдвига.
             let middle = (lines / 2.0) as usize;
             editor.apply(Command::Scroll(middle as f64 - editor.top()));
             let cursor = Cursor {
@@ -827,20 +1255,23 @@ mod tests {
                 cursor,
                 select: false,
             });
-            let mut times: Vec<f64> = (0..300)
-                .map(|_| {
-                    let started = Instant::now();
-                    editor.apply(Command::Type("я".into()));
-                    painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+            for name in ["правка при сдвиге", "правка"] {
+                let mut times: Vec<f64> = (0..300)
+                    .map(|_| {
+                        let started = Instant::now();
+                        editor.apply(Command::Type("я".into()));
+                        painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
 
-                    started.elapsed().as_secs_f64() * 1e3
-                })
-                .collect();
-            times.sort_by(f64::total_cmp);
-            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
-            println!("{kind}, правка: медиана {median:.2} мс, p99 {p99:.2} мс");
+                        started.elapsed().as_secs_f64() * 1e3
+                    })
+                    .collect();
+                times.sort_by(f64::total_cmp);
+                let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
+                println!("{kind}, {name}: медиана {median:.2} мс, p99 {p99:.2} мс");
 
-            assert!(median < BUDGET, "{kind}, правка: {median:.2} мс");
+                assert!(median < BUDGET, "{kind}, {name}: {median:.2} мс");
+                editor.apply(Command::Shift(-editor.left()));
+            }
         }
     }
 }
