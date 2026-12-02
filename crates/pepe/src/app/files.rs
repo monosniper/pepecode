@@ -70,6 +70,7 @@ impl App {
         log!("перечитан с диска {}", buffer.path().display());
         self.tabs[index].apply(Command::Reload(buffer));
         self.highlight(index);
+        self.blame(index);
         if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
             self.configure(index);
         }
@@ -272,6 +273,7 @@ impl App {
                     };
                     // Всё, что помнилось по прежнему пути, переезжает на новый.
                     self.colors.remove(&path);
+                    self.blames.remove(&path);
                     if let Some(picture) = self.pictures.remove(&path) {
                         self.pictures.insert(moved.clone(), picture);
                     }
@@ -280,6 +282,7 @@ impl App {
                     }
                     self.tabs[index].apply(Command::Retarget(moved));
                     self.highlight(index);
+                    self.blame(index);
                 }
                 self.relist(&old);
                 self.tree.choose(new);

@@ -29,6 +29,8 @@ const TAB_WIDTH: u16 = 4;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
 const CURSOR_WIDTH: f32 = 2.0;
+/// Отступ подписи строки от её конца, в символах.
+const NOTE_GAP: f32 = 4.0;
 /// Надпись на месте текста файла, который не читается как текст.
 const UNSUPPORTED: &str = "формат файла не поддерживается";
 /// Ширина полосы прокрутки у правого края кадра и отступ ползунка от её краёв.
@@ -60,6 +62,8 @@ pub struct Painter {
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
     picture: Option<Arc<Picture>>,
     scaled: Option<((usize, usize), Vec<u32>)>,
+    /// Подпись после конца строки с этим номером.
+    note: Option<(usize, String)>,
 }
 
 /// Разложенное окно строки файла.
@@ -181,6 +185,7 @@ impl Painter {
             tints: None,
             picture: None,
             scaled: None,
+            note: None,
         }
     }
 
@@ -271,6 +276,8 @@ impl Painter {
             rows_for,
             marks,
             tints,
+            note,
+            labels,
             ..
         } = self;
         let laid_for = (width, scale, digits);
@@ -365,6 +372,14 @@ impl Painter {
                 theme.text,
                 tint,
             );
+            // Подпись строки стоит после её конца, если конец строки попал в разложенное окно.
+            if let Some((_, text)) = note.as_ref().filter(|(line, _)| *line == index)
+                && buffer.line_len(index) <= row.from + row.limit
+            {
+                let left = stop(usize::MAX) + NOTE_GAP * cell;
+                let laid = chrome::label(labels, fonts, text.as_str(), scale);
+                draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
+            }
             let shown = row.from..row.from + row.text.stops.len();
             if caret && cursor.line == index && shown.contains(&cursor.column) {
                 let left = stop(cursor.column);
@@ -422,6 +437,11 @@ impl Painter {
     /// Задаёт цвета подсветки синтаксиса показанного файла; `None` - текст одного цвета.
     pub fn tint(&mut self, tints: Option<Arc<Colors>>) {
         self.tints = tints;
+    }
+
+    /// Задаёт подпись, которая рисуется приглушённым цветом после конца строки `line`.
+    pub fn annotate(&mut self, note: Option<(usize, String)>) {
+        self.note = note;
     }
 
     /// Задаёт картинку, которая рисуется на месте текста показанного файла.
@@ -1677,6 +1697,32 @@ mod tests {
         editor.apply(Command::Shift(55.0));
         let shifted = frame(&mut painter, &editor);
         assert!(shifted.contains(&keyword) && shifted.contains(&TEXT));
+    }
+
+    #[test]
+    fn note_is_drawn_after_the_end_of_its_line() {
+        let editor = editor("note", "раз\nдва\n");
+        let mut painter = Painter::new();
+        let frame = |painter: &mut Painter| {
+            let mut pixels = vec![0; WIDTH * ROW * 4];
+            painter.pane(
+                &mut whole(&mut pixels, WIDTH),
+                1.0,
+                Some(&editor),
+                false,
+                "",
+            );
+
+            pixels
+        };
+        let plain = frame(&mut painter);
+        painter.annotate(Some((1, "подпись".into())));
+        let noted = frame(&mut painter);
+
+        // Первая строка и начало второй не изменились, правее текста второй появилась подпись.
+        assert_eq!(area(&plain, 0, 0..WIDTH), area(&noted, 0, 0..WIDTH));
+        assert_eq!(area(&plain, 1, 0..90), area(&noted, 1, 0..90));
+        assert_ne!(area(&plain, 1, 90..WIDTH), area(&noted, 1, 90..WIDTH));
     }
 
     #[test]

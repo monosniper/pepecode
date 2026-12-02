@@ -99,6 +99,7 @@ impl App {
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
             self.tabs.push(Editor::new(buffer));
             self.highlight(self.tabs.len() - 1);
+            self.blame(self.tabs.len() - 1);
 
             self.tabs.len() - 1
         });
@@ -148,6 +149,7 @@ impl App {
         self.colors.remove(path);
         self.pictures.remove(path);
         self.stamps.remove(path);
+        self.blames.remove(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.

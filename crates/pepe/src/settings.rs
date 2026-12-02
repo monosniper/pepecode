@@ -26,6 +26,9 @@ language.javascript = on
 language.typescript = on
 language.rust = on
 language.html = on
+
+# Подпись после строки с курсором: кто и когда менял её последним (git blame).
+blame = on
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +38,8 @@ pub struct Settings {
     pub zoom: f32,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
+    /// Показывать ли после строки с курсором, кто менял её последним.
+    pub blame: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +48,7 @@ impl Default for Settings {
             theme: Theme::DARK,
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
+            blame: true,
         }
     }
 }
@@ -98,6 +104,15 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 _ => Some(format!(
                     "размер шрифта \"{}\" не число от 8 до 40",
                     uncommented(size)
+                )),
+            },
+            Some(("blame", switch)) => match uncommented(switch) {
+                switch @ ("on" | "off") => {
+                    settings.blame = switch == "on";
+                    None
+                }
+                switch => Some(format!(
+                    "blame включается словом on или off, а не \"{switch}\""
                 )),
             },
             Some((key, switch)) if key.starts_with("language.") => {

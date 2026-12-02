@@ -5,6 +5,7 @@ mod log;
 mod app;
 mod clipboard;
 mod dialog;
+mod git;
 mod paint;
 mod picture;
 mod save;

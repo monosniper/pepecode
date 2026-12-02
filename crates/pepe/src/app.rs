@@ -25,6 +25,7 @@ use winit::{
 use crate::{
     clipboard::Clipboard,
     dialog::Chooser,
+    git::Blame,
     paint::{self, Area, Canvas, Painter},
     picture::Picture,
     save,
@@ -39,6 +40,7 @@ mod keys;
 mod pointer;
 mod project;
 mod prompt;
+mod vcs;
 mod welcome;
 
 use files::Filed;
@@ -120,6 +122,8 @@ pub enum Event {
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(PathBuf, Result<Colors, String>),
+    /// Кто менял строки файла, по записи на строку; у файла вне репозитория список пуст.
+    Blamed(PathBuf, Vec<Option<Blame>>),
     /// Картинка из файла декодирована, либо текст ошибки.
     Pictured(PathBuf, Result<Picture, String>),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
@@ -166,6 +170,10 @@ struct App {
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
+    /// Кто менял строки открытых файлов, по сведениям git.
+    blames: HashMap<PathBuf, Arc<Vec<Option<Blame>>>>,
+    /// Показывать ли подпись строки под курсором: из настроек.
+    blaming: bool,
     /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
     stamps: HashMap<PathBuf, Stamp>,
     /// Картинки открытых файлов.
@@ -261,7 +269,7 @@ impl App {
     fn draw(&mut self) -> Outcome {
         let now = Instant::now();
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
-        let (status, welcome) = (self.status(), self.is_welcome());
+        let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -314,6 +322,7 @@ impl App {
         } = self.split;
         let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows);
         let editor = self.tabs.get(self.active);
+        self.painter.annotate(note);
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         self.painter
             .pane(&mut pane, scale, editor, self.caret, &status);
@@ -549,6 +558,10 @@ impl App {
         let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
+        if std::mem::replace(&mut self.blaming, settings.blame) != settings.blame {
+            self.blames.clear();
+            (0..self.tabs.len()).for_each(|index| self.blame(index));
+        }
         if std::mem::replace(&mut self.languages, settings.languages) != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается.
             (0..self.tabs.len()).for_each(|index| self.highlight(index));
@@ -673,6 +686,7 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
+            Event::Blamed(path, lines) => return self.blamed(path, lines),
             Event::Stamped(path, stamp) => {
                 match stamp {
                     Some(stamp) => self.stamps.insert(path, stamp),
@@ -698,6 +712,7 @@ impl ApplicationHandler<Event> for App {
                         (Ok(state), Some(index)) => {
                             self.tabs[index].apply(Command::Saved(state));
                             log!("записан {}", path.display());
+                            self.blame(index);
                             // Правка, набранная за время записи, на диск не попала:
                             // настройки применит её сохранение.
                             let written = !self.tabs[index].is_dirty();
@@ -1030,6 +1045,8 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         colors: HashMap::new(),
         pictures: HashMap::new(),
         stamps: HashMap::new(),
+        blames: HashMap::new(),
+        blaming: settings.blame,
         languages: settings.languages,
         busy: Vec::new(),
         prompt: None,
