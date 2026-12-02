@@ -42,7 +42,7 @@ impl App {
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {
                 // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую.
-                'z' | 'y' | 'a' | 'c' | 'x' | 'v' if self.browsing => {}
+                'z' | 'y' | 'a' | 'x' | 'v' if self.browsing => {}
                 // Удержание клавиши не ставит запись в очередь повторно.
                 's' if !event.repeat && !self.tabs.is_empty() => {
                     let next = self.guard.save();
@@ -136,7 +136,10 @@ impl App {
         let asked = self.pasting.take();
         let now = self.tabs.get(self.active).map(place);
         match pasted {
-            Ok(Some(text)) if asked == now => self.act(Command::Insert(text), Follow::Reveal),
+            // Пока клавиши у панели файлов, текст не правится: вставка легла бы вслепую.
+            Ok(Some(text)) if asked == now && !self.browsing => {
+                self.act(Command::Insert(text), Follow::Reveal);
+            }
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
             Ok(None) => {}
             Err(error) => self.say(format!("буфер обмена: {error}")),

@@ -282,6 +282,11 @@ mod tests {
 
     #[test]
     fn selection_steps_over_rows_and_survives_listings() {
+        // В пустом дереве выбирать нечего.
+        let mut empty = Tree::new("/p".into());
+        empty.step(1);
+        assert_eq!(empty.selected(), None);
+
         let mut tree = tree();
         assert_eq!(tree.selected(), None);
         tree.step(1);
@@ -306,6 +311,12 @@ mod tests {
         tree.select(3);
         tree.toggle(1);
         assert_eq!(tree.selected(), Some(1));
+        // Выбранный файл пропал при повторном чтении каталога: выбора нет, шаг начинает с начала.
+        tree.select(3);
+        tree.list(Path::new("/p"), entries(&["src/"]));
+        assert_eq!(tree.selected(), None);
+        tree.step(1);
+        assert_eq!(tree.selected(), Some(0));
     }
 
     #[test]

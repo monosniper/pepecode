@@ -66,6 +66,8 @@ enum Zone {
     Grip,
     Tabs,
     Pane,
+    /// Строка статуса под текстом.
+    Status,
 }
 
 /// Что делать с областью просмотра после команды.
@@ -171,9 +173,12 @@ impl App {
 
     fn draw(&mut self) -> Outcome {
         let now = Instant::now();
-        self.caret = caret(self.focused, now - self.blinked);
+        self.caret = !self.browsing && caret(self.focused, now - self.blinked);
         let status = self.status();
-        self.fit_tabs();
+        self.slide_tabs(0, false);
+        // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
+        self.point();
+        self.aim();
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
             // Доезд упёрся в край строк.
@@ -221,13 +226,8 @@ impl App {
         let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows);
         let editor = self.tabs.get(self.active);
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
-        self.painter.pane(
-            &mut pane,
-            scale,
-            editor,
-            self.caret && !self.browsing,
-            &status,
-        );
+        self.painter
+            .pane(&mut pane, scale, editor, self.caret, &status);
         if let Some(editor) = editor
             && bar != 0
         {
@@ -469,13 +469,16 @@ impl ApplicationHandler<Event> for App {
             .scrolled
             .filter(|_| !self.hovered && self.grabbed.is_none())
             .map(|at| at + BAR_HOLD);
-        if caret(self.focused, elapsed) != self.caret || fade.is_some_and(|at| at <= now) {
+        // Пока клавиши у панели файлов, курсор не рисуется и не мигает.
+        let blinking = self.focused && !self.browsing;
+        let shown = !self.browsing && caret(self.focused, elapsed);
+        if shown != self.caret || fade.is_some_and(|at| at <= now) {
             surface.window().request_redraw();
         }
         // Пробуждение к следующей смене фазы мигания и к началу угасания полосы прокрутки.
         // Наступившее время не ставится: если кадры не идут, цикл крутился бы без остановки.
         let phases = elapsed.as_millis() / BLINK.as_millis() + 1;
-        let blink = self.focused.then(|| self.blinked + BLINK * phases as u32);
+        let blink = blinking.then(|| self.blinked + BLINK * phases as u32);
         let wake = blink.into_iter().chain(fade.filter(|&at| at > now)).min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -602,7 +605,8 @@ impl ApplicationHandler<Event> for App {
                     Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
                     Zone::Tabs if pressed => return self.tab(),
-                    Zone::Pane if pressed => self.browsing = false,
+                    Zone::Status if pressed => return self.copy_status(),
+                    Zone::Pane if pressed => self.focus(false),
                     _ => {}
                 }
                 if pressed {

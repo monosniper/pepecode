@@ -11,7 +11,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout, pane, reveal};
+use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal};
 use crate::paint;
 
 const TAB_UNSAVED: &str =
@@ -112,9 +112,8 @@ impl App {
             return;
         };
         let window = surface.window();
-        let y = self.pointer.y + pane(window, self.split).top as f64;
-        let row = paint::tree_row(y, window.scale_factor() as f32, &self.tree);
-        self.browsing = true;
+        let row = paint::tree_row(self.mouse.y, window.scale_factor() as f32, &self.tree);
+        self.focus(true);
         if row < self.tree.nodes().len() {
             self.tree.select(row);
             self.enter(row);
@@ -133,8 +132,8 @@ impl App {
                 self.tree.scroll(0.0, self.tree_page());
             }
             Some(node) => {
-                self.browsing = false;
                 self.open_file(node.path.clone());
+                self.focus(false);
             }
             None => {}
         }
@@ -152,11 +151,13 @@ impl App {
         match (key, row) {
             (NamedKey::ArrowDown, _) => self.tree.step(1),
             (NamedKey::ArrowUp, _) => self.tree.step(-1),
-            (NamedKey::Escape, _) => self.browsing = false,
+            (NamedKey::Escape, _) => self.focus(false),
             (NamedKey::Enter, Some(row)) => self.enter(row),
             // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
             (NamedKey::ArrowRight, Some(row)) if folder == Some((true, false)) => self.enter(row),
-            (NamedKey::ArrowRight, Some(_)) if folder == Some((true, true)) => self.tree.step(1),
+            (NamedKey::ArrowRight, Some(row)) if self.tree.parent(row + 1) == Some(row) => {
+                self.tree.step(1);
+            }
             // Влево: раскрытый каталог сворачивается, с остальных строк выбор идёт на их каталог.
             (NamedKey::ArrowLeft, Some(row)) if folder == Some((true, true)) => self.enter(row),
             (NamedKey::ArrowLeft, Some(row)) => {
@@ -179,10 +180,7 @@ impl App {
         } else if self.browsing {
             self.kept = std::mem::take(&mut self.split.panel);
         }
-        self.browsing = self.split.panel != 0.0;
-        self.point();
-        self.aim();
-        self.blinked = Instant::now();
+        self.focus(self.split.panel != 0.0);
         self.redraw();
     }
 
@@ -196,40 +194,32 @@ impl App {
         })
     }
 
-    /// Число рядов вкладок по ширине окна: считается перед кадром. С ним сдвигается редактор,
-    /// поэтому место указателя относительно него считается заново.
-    pub(super) fn fit_tabs(&mut self) {
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let window = surface.window();
-        // Ширина полосы вкладок от числа их рядов не зависит.
-        let width = layout(window, self.split).tabs.width;
-        let rows = (self.painter).tab_rows(window.scale_factor() as f32, &self.tabs, width);
-        let shown = rows.min(paint::TAB_ROWS);
-        self.tab_top = self.tab_top.min(rows - shown);
-        if std::mem::replace(&mut self.split.tab_rows, shown) != shown {
-            self.point();
+    /// Клавиши переходят к панели файлов (`browsing`) или к редактору.
+    pub(super) fn focus(&mut self, browsing: bool) {
+        if std::mem::replace(&mut self.browsing, browsing) != browsing {
+            self.blinked = Instant::now();
+            self.redraw();
         }
     }
 
-    /// Прокручивает вкладки на `shift` рядов, не дальше последнего ряда; `show` - ещё
-    /// и настолько, чтобы показанная вкладка была видна.
-    pub(super) fn slide_tabs(&mut self, shift: isize, show: bool) {
+    /// Раскладывает вкладки по рядам под ширину окна и прокручивает их на `shift` рядов;
+    /// `show` - ещё и настолько, чтобы показанная вкладка была видна.
+    /// Возвращает, сдвинулись ли ряды.
+    pub(super) fn slide_tabs(&mut self, shift: isize, show: bool) -> bool {
         let Some(surface) = &self.surface else {
-            return;
+            return false;
         };
         let window = surface.window();
         let scale = window.scale_factor() as f32;
+        // Ширина полосы вкладок от числа их рядов не зависит.
         let width = layout(window, self.split).tabs.width;
         let rows = self.painter.tab_rows(scale, &self.tabs, width);
         let page = rows.min(paint::TAB_ROWS);
-        let mut top = self.tab_top.saturating_add_signed(shift) as f64;
-        if show {
-            let row = self.painter.tab_row(self.active, scale, &self.tabs, width) as f64;
-            top += reveal(row, row + 1.0, top, page as f64);
-        }
-        self.tab_top = (top as usize).min(rows - page);
+        let show = show.then(|| (self.painter).tab_row(self.active, scale, &self.tabs, width));
+        let top = tab_top(self.tab_top, shift, rows, page, show);
+        self.split.tab_rows = page;
+
+        std::mem::replace(&mut self.tab_top, top) != top
     }
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
@@ -238,11 +228,10 @@ impl App {
             return;
         };
         let scale = surface.window().scale_factor() as f32;
-        self.browsing = false;
-        let layout = layout(surface.window(), self.split);
-        // Вкладки стоят над редактором: от его верха до указателя - отрицательная высота.
-        let point = (self.pointer.x, self.pointer.y + layout.tabs.height as f64);
-        let hit = (self.painter).tab_at(point, scale, &self.tabs, layout.tabs.width, self.tab_top);
+        let width = layout(surface.window(), self.split).tabs.width;
+        let point = (self.pointer.x, self.mouse.y);
+        let hit = (self.painter).tab_at(point, scale, &self.tabs, width, self.tab_top);
+        self.focus(false);
         match hit {
             Some((index, true)) => self.close(index),
             Some((index, false)) => self.activate(index),
@@ -272,8 +261,8 @@ impl App {
     pub(super) fn roll_tabs(&mut self, delta: MouseScrollDelta) {
         if let MouseScrollDelta::LineDelta(_, along) = delta
             && along != 0.0
+            && self.slide_tabs(if along < 0.0 { 1 } else { -1 }, false)
         {
-            self.slide_tabs(if along < 0.0 { 1 } else { -1 }, false);
             self.redraw();
         }
     }
@@ -287,6 +276,17 @@ fn after_close(active: usize, closed: usize, left: usize) -> usize {
     } else {
         active
     }
+}
+
+/// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
+/// их `page`: не дальше последнего ряда и так, чтобы ряд `show` был виден.
+fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<usize>) -> usize {
+    let mut top = top.saturating_add_signed(shift) as f64;
+    if let Some(row) = show.map(|row| row as f64) {
+        top += reveal(row, row + 1.0, top, page as f64);
+    }
+
+    (top as usize).min(rows - page)
 }
 
 fn read(dir: &Path) -> io::Result<Vec<Entry>> {
@@ -316,5 +316,18 @@ mod tests {
         assert_eq!(after_close(1, 1, 3), 1);
         assert_eq!(after_close(3, 3, 3), 2);
         assert_eq!(after_close(0, 0, 0), 0);
+    }
+
+    #[test]
+    fn tab_rows_scroll_within_their_count_and_keep_the_shown_row_visible() {
+        // Пять рядов, на экране три.
+        assert_eq!(tab_top(0, 1, 5, 3, None), 1);
+        assert_eq!(tab_top(1, 9, 5, 3, None), 2);
+        assert_eq!(tab_top(1, -9, 5, 3, None), 0);
+        assert_eq!(tab_top(0, 0, 5, 3, Some(4)), 2);
+        assert_eq!(tab_top(2, 0, 5, 3, Some(0)), 0);
+        assert_eq!(tab_top(1, 0, 5, 3, Some(2)), 1);
+        // Рядов стало меньше, чем было прокручено.
+        assert_eq!(tab_top(2, 0, 1, 1, None), 0);
     }
 }

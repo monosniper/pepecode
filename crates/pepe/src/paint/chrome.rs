@@ -146,7 +146,7 @@ impl Painter {
         let inset = (row_height as i32 - line_height(scale) as i32) / 2;
         let places = places(tabs, cell, width as f32);
         for (index, (editor, (row, left, right))) in tabs.iter().zip(places).enumerate() {
-            let Some(row) = row.checked_sub(top) else {
+            let Some(row) = row.checked_sub(top).filter(|&row| row < TAB_ROWS) else {
                 continue;
             };
             let row_top = (row * row_height) as i32;
@@ -181,7 +181,7 @@ impl Painter {
         let offset = (tree.top() * line_height as f64).round() as usize;
         let (first, hidden) = (offset / line_height, offset % line_height);
         let count = (height + hidden).div_ceil(line_height);
-        let selected = tree.selected().filter(|_| focused);
+        let selected = focused.then(|| tree.selected()).flatten();
         for (row, node) in tree.nodes().iter().skip(first).take(count).enumerate() {
             let top = (row * line_height) as i32 - hidden as i32;
             if selected == Some(first + row) {
