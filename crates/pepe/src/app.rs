@@ -502,7 +502,7 @@ impl App {
         let work = match self.permits.front() {
             Some((_, _, about, _)) => {
                 format!(
-                    " · Claude просит разрешения: {about} (Ctrl+Enter - да, Ctrl+Delete - нет){work}"
+                    " · Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}{work}"
                 )
             }
             None => work,
@@ -757,6 +757,15 @@ impl ApplicationHandler<Event> for App {
             Event::Loaded(Err(message)) => {
                 // Файл, ради места в котором его открывали, не открылся.
                 self.landing = None;
+                // Чат, стенограмма которого не открылась, без вкладки не работает.
+                let lost = self
+                    .chats
+                    .keys()
+                    .filter(|script| self.tab_of(script).is_none());
+                let lost: Vec<_> = lost.cloned().collect();
+                for script in &lost {
+                    self.hang_up(script);
+                }
                 return self.say(message);
             }
             Event::Listed(_, Err(message)) | Event::Failed(message) => {

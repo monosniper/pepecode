@@ -121,8 +121,9 @@ impl Chat {
         let complain = scribe();
         thread::spawn(move || {
             // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча.
-            let mut said = String::new();
-            let _ = errors.take(64 << 10).read_to_string(&mut said);
+            let mut said = Vec::new();
+            let _ = errors.take(64 << 10).read_to_end(&mut said);
+            let said = String::from_utf8_lossy(&said);
             if !said.trim().is_empty() {
                 complain(Told::Wrote(format!("[claude] {}\n", said.trim())));
             }
@@ -130,8 +131,8 @@ impl Chat {
         let tell = scribe();
         thread::spawn(move || {
             let mut open = false;
-            let events = BufReader::new(output).lines().map_while(Result::ok);
-            for event in events.filter_map(|line| serde_json::from_str::<Value>(&line).ok()) {
+            let events = BufReader::new(output).split(b'\n').map_while(Result::ok);
+            for event in events.filter_map(|line| serde_json::from_slice::<Value>(&line).ok()) {
                 let (text, told) = read(&mut open, &event);
                 if (!text.is_empty() && !tell(Told::Wrote(text)))
                     || told.is_some_and(|told| !tell(told))

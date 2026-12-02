@@ -45,12 +45,19 @@ impl App {
         }
         // Ответ на запрос разрешения Claude - отдельные сочетания без автоповтора: клавиша,
         // нажатая для другого, команду не разрешит.
-        if !self.permits.is_empty() && ctrl && !event.repeat {
-            match event.logical_key {
-                Key::Named(NamedKey::Enter) => return self.permit(true),
-                Key::Named(NamedKey::Delete) => return self.permit(false),
-                _ => {}
+        let answer = match event.logical_key {
+            Key::Named(NamedKey::Enter) => Some(true),
+            Key::Named(NamedKey::Delete) => Some(false),
+            _ => None,
+        };
+        if let (Some(allowed), true, false) = (answer, ctrl, self.permits.is_empty()) {
+            self.doomed = None;
+            // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
+            if !event.repeat {
+                self.permit(allowed);
             }
+
+            return;
         }
         if self.prompt.is_some() {
             return self.typed(&event);
@@ -84,7 +91,7 @@ impl App {
                 'f' if shift => self.ask(Ask::Grep),
                 'f' => self.ask(Ask::Find),
                 'p' => self.ask(Ask::File),
-                'l' if shift => self.saved(),
+                'l' if shift && self.has_project() => self.saved(),
                 'l' => self.ask(Ask::Chat),
                 'b' if shift => self.ask(Ask::Branch),
                 'b' if event.repeat || self.busy.contains(&OPENING) => {}

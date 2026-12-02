@@ -1,7 +1,7 @@
 //! Завершение дочерних процессов, запущенных в своей группе.
 
 use std::{
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
     thread,
 };
 
@@ -9,7 +9,11 @@ use std::{
 /// а конца процессов ждёт фоновый поток.
 pub fn end(mut process: Child) {
     let group = format!("-{}", process.id());
-    let killer = Command::new("kill").args(["-KILL", "--", &group]).spawn();
+    // Группа, которая уже завершилась сама, - не повод писать в терминал редактора.
+    let killer = Command::new("kill")
+        .args(["-KILL", "--", &group])
+        .stderr(Stdio::null())
+        .spawn();
     // Ошибка означает, что процесс уже завершился сам.
     let _ = process.kill();
     thread::spawn(move || {

@@ -69,6 +69,8 @@ impl App {
             // Правка Claude попадает в открытые вкладки и дерево тем же путём, что и любая
             // сделанная вне редактора.
             Told::Touched => self.sync(),
+            // Запрос чата, вкладку которого уже закрыли, остался бы без ответа навсегда.
+            Told::Asks(..) if !self.chats.contains_key(script) => {}
             Told::Asks(id, about, input) => {
                 log!("Claude просит разрешения: {about}");
                 self.permits
@@ -106,7 +108,6 @@ impl App {
                 let grown = (editor.buffer().line_count() - 1) as f64;
                 editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
             }
-            self.painter.forget();
             self.redraw();
         }
     }

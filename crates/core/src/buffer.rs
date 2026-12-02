@@ -63,11 +63,11 @@ impl Buffer {
         self.text.len_lines()
     }
 
-    /// Размер текста в байтах.
     pub(crate) fn len_chars(&self) -> usize {
         self.text.len_chars()
     }
 
+    /// Размер текста в байтах.
     pub fn len_bytes(&self) -> usize {
         self.text.len_bytes()
     }
