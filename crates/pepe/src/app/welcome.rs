@@ -12,7 +12,7 @@ use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Event, pane};
-use crate::paint;
+use crate::{log, paint};
 
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
@@ -41,6 +41,7 @@ impl App {
 
     /// Открывает проект в этом окне и запоминает его среди недавних.
     pub(super) fn open_project(&mut self, root: PathBuf) {
+        log!("проект {}", root.display());
         self.tree = Tree::new(root.clone());
         self.split.panel = self.kept;
         self.list(root.clone());
@@ -165,10 +166,7 @@ fn label(path: &Path, home: Option<&Path>) -> String {
 
 /// Файл со списком недавних проектов: по пути в строке, последний открытый первым.
 fn store() -> Option<PathBuf> {
-    let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-    let state = state.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/state")))?;
-
-    Some(state.join("pepe/recent"))
+    Some(log::state()?.join("recent"))
 }
 
 fn recent() -> Vec<PathBuf> {

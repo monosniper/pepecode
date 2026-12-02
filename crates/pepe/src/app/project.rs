@@ -45,6 +45,15 @@ impl App {
 
     /// Прочитанный файл встаёт новой вкладкой; файл, уже открытый за время чтения, не дублируется.
     pub(super) fn show(&mut self, buffer: Buffer) {
+        log!(
+            "открыт {}{}",
+            buffer.path().display(),
+            if buffer.is_supported() {
+                ""
+            } else {
+                " (не текст)"
+            }
+        );
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
             self.tabs.push(Editor::new(buffer));
 

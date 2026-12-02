@@ -1,3 +1,7 @@
+// Макрос `log!` виден модулям, объявленным ниже.
+#[macro_use]
+mod log;
+
 mod app;
 mod clipboard;
 mod dialog;
@@ -8,12 +12,19 @@ mod scroll;
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
-    match app::run(env::args_os().nth(1).map(Into::into)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("pepe: {error}");
+    log::start();
+    let path = env::args_os().nth(1);
+    log!("запуск {}: {path:?}", env!("CARGO_PKG_VERSION"));
+    let run = app::run(path.map(Into::into));
+    if let Err(error) = &run {
+        eprintln!("pepe: {error}");
+        log!("завершение с ошибкой: {error}");
+    }
+    log::flush();
 
-            ExitCode::FAILURE
-        }
+    if run.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

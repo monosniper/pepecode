@@ -404,7 +404,9 @@ impl App {
         }
     }
 
+    /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
     fn say(&mut self, notice: String) {
+        log!("сообщение: {notice}");
         self.notice = Some(notice);
         self.redraw();
     }
@@ -456,10 +458,12 @@ impl ApplicationHandler<Event> for App {
                     match (saved, self.tab_of(&path)) {
                         (Ok(state), Some(index)) => {
                             self.tabs[index].apply(Command::Saved(state));
+                            log!("записан {}", path.display());
                         }
                         // Вкладку закрыли, пока файл писался.
                         (Ok(_), None) => {}
                         (Err(error), _) => {
+                            log!("{error}");
                             failure.get_or_insert(error);
                         }
                     }
@@ -482,7 +486,10 @@ impl ApplicationHandler<Event> for App {
             // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
             if let Some(error) = &self.error {
                 eprintln!("pepe: {error}");
+                log!("завершение с ошибкой: {error}");
             }
+            log!("поток буфера обмена не остановился: процесс завершается без него");
+            crate::log::flush();
             std::process::exit(self.error.is_some().into());
         }
     }
