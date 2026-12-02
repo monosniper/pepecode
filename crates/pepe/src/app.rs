@@ -33,9 +33,11 @@ mod guard;
 mod keys;
 mod pointer;
 mod project;
+mod prompt;
 mod welcome;
 
 use guard::{Guard, Next};
+use prompt::{Ask, Hit, Prompt};
 
 const WHEEL_LINES: f64 = 3.0;
 /// Во сколько раз текст едет быстрее пальцев на тачпаде.
@@ -53,6 +55,7 @@ const OPENING: &str = "открываю файл";
 const LISTING: &str = "читаю каталог";
 const SAVING: &str = "сохраняю";
 const CHOOSING: &str = "жду выбора папки";
+const SEARCHING: &str = "ищу";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -100,6 +103,12 @@ pub enum Event {
     Recent(Vec<(PathBuf, String)>),
     /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
     Chosen(Result<Option<PathBuf>, String>),
+    /// Вхождения поиска в показанном файле: номер запроса, строка и столбцы начала и конца.
+    Found(u64, Vec<(usize, usize, usize)>),
+    /// Строки, найденные поиском по проекту: номер запроса и список.
+    Hits(u64, Vec<Hit>),
+    /// Файлы проекта, пути от его корня: для быстрого открытия.
+    Files(Vec<PathBuf>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -114,6 +123,23 @@ struct App {
     pasting: Option<Place>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
+    /// Строка ввода, открытая на месте строки статуса.
+    prompt: Option<Prompt>,
+    /// Список в панели файлов: найденное в проекте или файлы для быстрого открытия.
+    hits: Vec<Hit>,
+    /// Выбранная и первая видимая строка списка.
+    hit: usize,
+    hits_top: usize,
+    /// Панель файлов показывает список, а не дерево.
+    listing: bool,
+    /// Вхождения поиска в показанном файле.
+    found: Vec<(usize, usize, usize)>,
+    /// Номер последнего запроса поиска: ответы на прежние отбрасываются.
+    searched: u64,
+    /// Файлы проекта для быстрого открытия.
+    files: Vec<PathBuf>,
+    /// Файл и место в нём, на которое курсор встанет после открытия.
+    landing: Option<(PathBuf, Cursor)>,
     /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
     busy: Vec<&'static str>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
@@ -271,8 +297,14 @@ impl App {
             .tabs(&mut tabs, scale, &self.tabs, self.active, self.tab_top);
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         let shown = editor.map(|editor| editor.buffer().path());
-        self.painter
-            .tree(&mut panel, scale, &self.tree, shown, self.browsing);
+        if self.listing {
+            let rows = self.hits.iter().map(|hit| hit.label.as_str());
+            self.painter
+                .list(&mut panel, scale, rows, self.hit, self.hits_top);
+        } else {
+            self.painter
+                .tree(&mut panel, scale, &self.tree, shown, self.browsing);
+        }
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
@@ -360,6 +392,15 @@ impl App {
         // Подпись идущей фоновой работы видна при любом содержимом строки.
         let work = (self.busy.first()).map_or(String::new(), |work| format!(" · {work}…"));
         let tail = format!("{failure}{work}");
+        if let Some(prompt) = &self.prompt {
+            let (label, counter) = match prompt.ask {
+                Ask::Find => ("Найти", self.counter()),
+                Ask::Grep => ("Найти в проекте", String::new()),
+                Ask::File => ("Открыть файл", String::new()),
+            };
+
+            return format!(" {label}: {}▏{counter}{work}", prompt.text);
+        }
         let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
             self.tabs.get(self.active),
@@ -480,6 +521,7 @@ impl ApplicationHandler<Event> for App {
             Event::Listed(..) => Some(LISTING),
             Event::Saved(_) => Some(SAVING),
             Event::Chosen(_) => Some(CHOOSING),
+            Event::Found(..) | Event::Hits(..) | Event::Files(_) => Some(SEARCHING),
             _ => None,
         };
         if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {
@@ -502,6 +544,9 @@ impl ApplicationHandler<Event> for App {
             Event::Pasted(pasted) => return self.pasted(pasted),
             Event::Recent(recent) => self.recent = recent,
             Event::Chosen(chosen) => return self.chosen(chosen),
+            Event::Found(id, found) => return self.found(id, found),
+            Event::Hits(id, hits) => return self.hits(id, hits),
+            Event::Files(files) => return self.files(files),
             Event::Saved(saved) => {
                 let mut failure = None;
                 for (path, saved) in saved {
@@ -835,6 +880,15 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         pasting: None,
         notice: problems.into_iter().next(),
         busy: Vec::new(),
+        prompt: None,
+        hits: Vec::new(),
+        hit: 0,
+        hits_top: 0,
+        listing: false,
+        found: Vec::new(),
+        searched: 0,
+        files: Vec::new(),
+        landing: None,
         surface: None,
         tabs: Vec::new(),
         active: 0,

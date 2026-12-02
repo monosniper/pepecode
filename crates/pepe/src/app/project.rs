@@ -12,7 +12,9 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, LISTING, OPENING, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale};
+use super::{
+    App, Ask, Event, LISTING, OPENING, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale,
+};
 use crate::{paint, settings};
 
 const TAB_UNSAVED: &str =
@@ -79,6 +81,7 @@ impl App {
             self.tabs.len() - 1
         });
         self.activate(index);
+        self.land();
     }
 
     pub(super) fn tab_of(&self, path: &Path) -> Option<usize> {
@@ -121,6 +124,14 @@ impl App {
         self.scroller.stop();
         self.sideways.stop();
         (self.dragging, self.grabbed, self.clicked) = (false, None, None);
+        // Поиск в прежнем файле закрывается вместе с его подсветкой.
+        if self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.ask == Ask::Find)
+        {
+            self.dismiss();
+        }
         // Гаснет только предупреждение о закрытии прежней вкладки: остальные сообщения ждут
         // действия пользователя.
         if self.notice.as_deref() == Some(TAB_UNSAVED) {
@@ -144,7 +155,11 @@ impl App {
             return;
         };
         let window = surface.window();
-        let row = paint::tree_row(self.mouse.y, scale(window, self.split), &self.tree);
+        let scale = scale(window, self.split);
+        if self.listing {
+            return self.pick_hit((self.mouse.y / paint::line_height(scale) as f64) as usize);
+        }
+        let row = paint::tree_row(self.mouse.y, scale, &self.tree);
         self.focus(true);
         if row < self.tree.nodes().len() {
             self.tree.select(row);
@@ -177,6 +192,20 @@ impl App {
         let Key::Named(key) = key else {
             return;
         };
+        if self.listing {
+            return match key {
+                NamedKey::ArrowDown => self.step(1),
+                NamedKey::ArrowUp => self.step(-1),
+                NamedKey::Enter => self.open_hit(),
+                // Список найденного уступает место дереву файлов.
+                NamedKey::Escape => {
+                    self.listing = false;
+                    self.focus(false);
+                    self.redraw();
+                }
+                _ => {}
+            };
+        }
         let row = self.tree.selected();
         let node = row.and_then(|row| self.tree.nodes().get(row));
         let folder = node.map(|node| (node.dir, node.open));
@@ -221,7 +250,7 @@ impl App {
     }
 
     /// Число строк дерева, помещающихся в панель файлов.
-    fn tree_page(&self) -> f64 {
+    pub(super) fn tree_page(&self) -> f64 {
         self.surface.as_ref().map_or(0.0, |surface| {
             let window = surface.window();
             let height = layout(window, self.split).panel.height;
@@ -288,6 +317,9 @@ impl App {
                 -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64
             }
         };
+        if self.listing {
+            return self.roll_hits(lines.round() as isize);
+        }
         if self.tree.scroll(lines, self.tree_page()) {
             window.request_redraw();
         }

@@ -5,7 +5,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Follow, Place, rows};
+use super::{App, Ask, Follow, Place, rows};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
@@ -39,6 +39,9 @@ impl App {
         if self.modifiers.alt_key() && event.physical_key == PhysicalKey::Code(KeyCode::Digit1) {
             return self.toggle_panel();
         }
+        if self.prompt.is_some() {
+            return self.typed(&event);
+        }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
             return self.open_settings();
         }
@@ -60,6 +63,9 @@ impl App {
                 'a' => self.act(Command::SelectAll, Follow::Stay),
                 'c' | 'x' | 'v' => self.exchange(letter),
                 'o' if !event.repeat => self.choose(),
+                'f' if shift => self.ask(Ask::Grep),
+                'f' => self.ask(Ask::Find),
+                'p' => self.ask(Ask::File),
                 // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает предупреждение.
                 'w' if !event.repeat => self.close(self.active),
                 _ => {}
@@ -179,6 +185,8 @@ fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
         (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => match code {
             KeyCode::KeyA => Some('a'),
             KeyCode::KeyC => Some('c'),
+            KeyCode::KeyF => Some('f'),
+            KeyCode::KeyP => Some('p'),
             KeyCode::KeyO => Some('o'),
             KeyCode::KeyS => Some('s'),
             KeyCode::KeyV => Some('v'),

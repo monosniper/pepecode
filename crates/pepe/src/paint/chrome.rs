@@ -256,6 +256,32 @@ impl Painter {
         }
     }
 
+    /// Рисует список в панели файлов: строки `rows` начиная с `top`, строка `picked` выделена.
+    pub fn list<'a>(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        rows: impl Iterator<Item = &'a str>,
+        picked: usize,
+        top: usize,
+    ) {
+        let theme = self.theme;
+        let Area { width, height, .. } = canvas.area;
+        canvas.fill(0.0, width as f32, 0, height, theme.chrome);
+        let line_height = line_height(scale);
+        let left = self.cell_width(scale);
+        let count = height.div_ceil(line_height);
+        for (row, text) in rows.enumerate().skip(top).take(count) {
+            let y = ((row - top) * line_height) as i32;
+            if row == picked {
+                canvas.fill(0.0, width as f32, y, line_height, theme.selection);
+            }
+            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
+            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
+            draw(canvas, fonts, glyphs, laid, left, y, theme.text);
+        }
+    }
+
     /// Рисует иконку `sign` цветом `color` от точки (`left`, `top`).
     fn sign(
         &mut self,

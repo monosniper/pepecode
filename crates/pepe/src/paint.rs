@@ -49,6 +49,8 @@ pub struct Painter {
     /// Масштаб и разложенные при нём иконки.
     signs: (f32, HashMap<char, Laid>),
     theme: Theme,
+    /// Вхождения поиска в показанном файле: строка и столбцы начала и конца, по порядку.
+    marks: Vec<(usize, usize, usize)>,
 }
 
 /// Разложенное окно строки файла.
@@ -166,6 +168,7 @@ impl Painter {
             labels: (0.0, HashMap::new()),
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
+            marks: Vec::new(),
         }
     }
 
@@ -232,6 +235,7 @@ impl Painter {
             glyphs,
             rows,
             rows_for,
+            marks,
             ..
         } = self;
         let laid_for = (width, scale, digits);
@@ -285,6 +289,10 @@ impl Painter {
             let gutter = row.number.width;
             // Граница символа `column` от левого края кадра.
             let stop = |column: usize| gutter - shift + row.stop(column, cell);
+            let found = marks.partition_point(|&(line, ..)| line < index);
+            for &(_, start, end) in marks[found..].iter().take_while(|mark| mark.0 == index) {
+                canvas.fill(stop(start), stop(end), top, line_height, theme.found);
+            }
             if let Some((start, end)) = selection
                 && (start.line..=end.line).contains(&index)
             {
@@ -350,6 +358,11 @@ impl Painter {
         let laid = shape_with(&mut self.fonts, &sign.to_string(), 1.0, icons::FAMILY);
 
         laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
+    }
+
+    /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
+    pub fn mark(&mut self, marks: Vec<(usize, usize, usize)>) {
+        self.marks = marks;
     }
 
     /// Меняет цвета интерфейса.
@@ -1517,6 +1530,34 @@ mod tests {
         // Знак иконки в начале строки файла не меняет шрифт остального текста.
         assert_eq!(laid.stops.len(), 5);
         assert!((laid.stops[4] - laid.stops[1] - 3.0 * cell).abs() < 0.01);
+    }
+
+    #[test]
+    fn search_matches_are_highlighted_under_the_text() {
+        let editor = editor("marks", "раз два\nтри\n");
+        let mut painter = Painter::new();
+        let frame = |painter: &mut Painter| {
+            let mut pixels = vec![0; WIDTH * ROW * 4];
+            painter.pane(
+                &mut whole(&mut pixels, WIDTH),
+                1.0,
+                Some(&editor),
+                false,
+                "",
+            );
+
+            pixels
+        };
+        let plain = frame(&mut painter);
+        painter.mark(vec![(0, 4, 7), (1, 0, 3)]);
+        let marked = frame(&mut painter);
+        let found = Theme::DARK.found;
+
+        assert_ne!(plain, marked);
+        assert!(area(&marked, 0, 0..WIDTH).contains(&found));
+        assert!(area(&marked, 1, 0..WIDTH).contains(&found));
+        assert!(!area(&marked, 2, 0..WIDTH).contains(&found));
+        assert!(!plain.contains(&found));
     }
 
     #[test]

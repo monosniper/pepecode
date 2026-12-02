@@ -15,6 +15,8 @@ pub struct Theme {
     pub shown: u32,
     /// Ползунок полосы прокрутки.
     pub thumb: u32,
+    /// Вхождения поиска в тексте.
+    pub found: u32,
 }
 
 impl Theme {
@@ -27,6 +29,7 @@ impl Theme {
         selection: 0x26374d,
         shown: 0x1a222c,
         thumb: 0x7d8794,
+        found: 0x4d4420,
     };
     const LIGHT: Self = Self {
         background: 0xfbfbfa,
@@ -37,6 +40,7 @@ impl Theme {
         selection: 0xb6d6fd,
         shown: 0xdfe3e8,
         thumb: 0x7b8490,
+        found: 0xffe58f,
     };
     const MIDNIGHT: Self = Self {
         background: 0x0b1020,
@@ -47,6 +51,7 @@ impl Theme {
         selection: 0x28345a,
         shown: 0x161d33,
         thumb: 0x6c7693,
+        found: 0x45401f,
     };
     const SAND: Self = Self {
         background: 0xf4ecd8,
@@ -57,6 +62,7 @@ impl Theme {
         selection: 0xdcc9a0,
         shown: 0xe3d6b8,
         thumb: 0x8c7d63,
+        found: 0xe8c96a,
     };
     const FOREST: Self = Self {
         background: 0x101a14,
@@ -67,6 +73,7 @@ impl Theme {
         selection: 0x24402c,
         shown: 0x18261c,
         thumb: 0x71836f,
+        found: 0x3f4a1c,
     };
 
     /// Встроенная тема по имени, каким её пишут в настройках.
@@ -92,6 +99,7 @@ impl Theme {
             "selection" => &mut self.selection,
             "shown" => &mut self.shown,
             "thumb" => &mut self.thumb,
+            "found" => &mut self.found,
             _ => return None,
         })
     }
