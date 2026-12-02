@@ -11,7 +11,7 @@ use std::{
 use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Event, pane, scale};
+use super::{App, CHOOSING, Event, pane, scale};
 use crate::{log, paint};
 
 /// Сколько недавних проектов помнит редактор.
@@ -72,6 +72,7 @@ impl App {
         if std::mem::replace(&mut self.choosing, true) {
             return;
         }
+        self.begin(CHOOSING);
         let (chooser, proxy) = (self.chooser.clone(), self.proxy.clone());
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.

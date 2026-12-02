@@ -12,7 +12,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale};
+use super::{App, Event, LISTING, OPENING, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale};
 use crate::{paint, settings};
 
 const TAB_UNSAVED: &str =
@@ -20,7 +20,8 @@ const TAB_UNSAVED: &str =
 
 impl App {
     /// Читает каталог в фоновом потоке; содержимое приходит событием `Listed`.
-    pub(super) fn list(&self, dir: PathBuf) {
+    pub(super) fn list(&mut self, dir: PathBuf) {
+        self.begin(LISTING);
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let listed = read(&dir).map_err(|error| format!("{}: {error}", dir.display()));
@@ -49,6 +50,7 @@ impl App {
         if let Some(index) = self.tab_of(&path) {
             return self.activate(index);
         }
+        self.begin(OPENING);
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let created = template.map_or(Ok(()), |template| create(&path, template));

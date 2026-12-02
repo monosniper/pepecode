@@ -48,6 +48,11 @@ const BAR_FADE: Duration = Duration::from_millis(200);
 /// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
 const PANEL_WIDTH: f32 = 260.0;
 const PANEL_MIN: f32 = 120.0;
+/// Подписи фоновой работы в строке статуса.
+const OPENING: &str = "открываю файл";
+const LISTING: &str = "читаю каталог";
+const SAVING: &str = "сохраняю";
+const CHOOSING: &str = "жду выбора папки";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -111,6 +116,8 @@ struct App {
     pasting: Option<Place>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
+    /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
+    busy: Vec<&'static str>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного.
     tabs: Vec<Editor>,
@@ -352,11 +359,15 @@ impl App {
     fn status(&self) -> String {
         let failure =
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
+        let failure = match self.busy.first() {
+            Some(work) => format!("{failure} · {work}…"),
+            None => failure,
+        };
         let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
             self.tabs.get(self.active),
         ) {
-            (Some(notice), _) => return format!(" {notice}"),
+            (Some(notice), _) => return format!(" {notice}{failure}"),
             (None, Some(editor)) => editor,
             (None, None) => return failure,
         };
@@ -387,6 +398,7 @@ impl App {
     fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
         match next {
             Next::Save => {
+                self.begin(SAVING);
                 let dirty = self.tabs.iter_mut().filter(|editor| editor.is_dirty());
                 let jobs: Vec<_> = dirty
                     .map(|editor| (editor.snapshot(), editor.state()))
@@ -409,6 +421,12 @@ impl App {
             Next::Exit => event_loop.exit(),
             Next::Stay => {}
         }
+    }
+
+    /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
+    fn begin(&mut self, work: &'static str) {
+        self.busy.push(work);
+        self.redraw();
     }
 
     /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
@@ -464,6 +482,17 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        let done = match &event {
+            Event::Loaded(_) => Some(OPENING),
+            Event::Listed(..) => Some(LISTING),
+            Event::Saved(_) => Some(SAVING),
+            Event::Chosen(_) => Some(CHOOSING),
+            _ => None,
+        };
+        if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {
+            self.busy.remove(at);
+            self.redraw();
+        }
         match event {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
             Event::Listed(dir, Ok(entries)) => {
@@ -811,6 +840,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         clipboard: None,
         pasting: None,
         notice: problems.into_iter().next(),
+        busy: Vec::new(),
         surface: None,
         tabs: Vec::new(),
         active: 0,
