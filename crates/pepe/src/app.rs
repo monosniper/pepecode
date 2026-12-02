@@ -3,7 +3,7 @@ use std::{
     error::Error,
     fs,
     num::NonZeroU32,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc::Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -112,8 +112,8 @@ pub enum Event {
     Hits(u64, Vec<Hit>),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<String>),
-    /// Цвета подсветки синтаксиса файла при состоянии текста с этим номером либо текст ошибки.
-    Colored(PathBuf, u64, Result<Colors, String>),
+    /// Цвета подсветки синтаксиса файла либо текст ошибки.
+    Colored(PathBuf, Result<Colors, String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -146,12 +146,12 @@ struct App {
     files: Vec<String>,
     /// Файл и место в нём, на которое курсор встанет после открытия.
     landing: Option<(PathBuf, Cursor)>,
-    /// Очередь потока подсветки синтаксиса.
-    syntax: Sender<Request>,
+    /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
+    syntax: Option<Sender<Request>>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
-    languages: [bool; 5],
+    languages: [bool; Language::MODULES.len()],
     /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
     busy: Vec<&'static str>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
@@ -507,8 +507,6 @@ impl App {
         self.split.zoom = settings.zoom;
         if std::mem::replace(&mut self.languages, settings.languages) != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается.
-            self.colors.clear();
-            self.painter.tint(None);
             (0..self.tabs.len()).for_each(|index| self.highlight(index));
         }
         for problem in problems.iter().skip(1) {
@@ -520,31 +518,39 @@ impl App {
         }
     }
 
-    /// Просит поток подсветки разобрать текст вкладки `index`, если язык файла включён, а файл
-    /// не больше порога; цвета приходят событием `Colored`.
-    fn highlight(&self, index: usize) {
+    /// Включён ли в настройках язык файла `path` и какой он.
+    fn language(&self, path: &Path) -> Option<Language> {
+        Language::of(path).filter(|language| self.languages[language.module()])
+    }
+
+    /// Просит поток подсветки разобрать текст вкладки `index`; цвета приходят событием
+    /// `Colored`. Файл выключенного языка и файл больше порога остаются без цветов.
+    fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
-        let language =
-            Language::of(buffer.path()).filter(|language| self.languages[language.module()]);
-        if let Some(language) = language
-            && buffer.len_bytes() <= syntax::LIMIT
-        {
-            let (state, text) = (self.tabs[index].state(), buffer.snapshot());
-            // Ошибка отправки означает, что поток подсветки завершён паникой: она уже в логе.
-            let _ = self.syntax.send(Request {
-                language,
-                state,
-                text,
-            });
+        let language = self.language(buffer.path());
+        let Some(language) = language.filter(|_| buffer.len_bytes() <= syntax::LIMIT) else {
+            if self.colors.remove(buffer.path()).is_some() && index == self.active {
+                self.painter.tint(None);
+                self.redraw();
+            }
+            return;
+        };
+        let text = buffer.snapshot();
+        let sent = (self.syntax.as_ref()).map(|syntax| syntax.send(Request { language, text }));
+        if sent.is_some_and(|sent| sent.is_err()) {
+            // Поток завершён паникой: она уже в логе. Новые просьбы не шлются.
+            self.syntax = None;
+            self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
     }
 
-    /// Цвета подсветки файла `path` при состоянии текста `state`. Ответ для прежнего текста
-    /// отбрасывается: за ним идёт ответ для нынешнего.
-    fn colored(&mut self, path: PathBuf, state: u64, colored: Result<Colors, String>) {
+    /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
+    /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
+    fn colored(&mut self, path: PathBuf, colored: Result<Colors, String>) {
+        // Вкладку закрыли или язык выключили, пока текст разбирался.
         let Some(index) = self
             .tab_of(&path)
-            .filter(|&index| self.tabs[index].state() == state)
+            .filter(|_| self.language(&path).is_some())
         else {
             return;
         };
@@ -613,7 +619,7 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
-            Event::Colored(path, state, colored) => return self.colored(path, state, colored),
+            Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
                 let mut failure = None;
                 for (path, saved) in saved {
@@ -946,7 +952,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         clipboard: None,
         pasting: None,
         notice: problems.into_iter().next(),
-        syntax: syntax::start(proxy.clone()),
+        syntax: Some(syntax::start(proxy.clone())),
         colors: HashMap::new(),
         languages: settings.languages,
         busy: Vec::new(),

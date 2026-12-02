@@ -597,7 +597,8 @@ fn draw_tinted(
 ) {
     let mut span = 0;
     for glyph in &laid.glyphs {
-        // Глифы идут по порядку байтов: участок под глифом ищется с прошлого места.
+        // Участок под глифом ищется с прошлого места: в тексте слева направо глифы идут
+        // по порядку байтов.
         let color = tint.map_or(color, |(spans, base, palette)| {
             let byte = (base + glyph.start) as u32;
             while spans.get(span).is_some_and(|&(_, end, _)| end <= byte) {

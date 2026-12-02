@@ -2,6 +2,7 @@
 //! цвета по строкам. UI-поток деревьев разбора не видит.
 
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender},
@@ -47,9 +48,9 @@ impl Class {
             "keyword" => Self::Keyword,
             "string" | "escape" => Self::String,
             "comment" => Self::Comment,
-            "function" | "method" | "constructor" => Self::Function,
-            "type" | "module" | "namespace" => Self::Type,
-            "number" | "constant" | "boolean" | "label" => Self::Constant,
+            "function" | "constructor" => Self::Function,
+            "type" | "module" => Self::Type,
+            "number" | "constant" | "label" => Self::Constant,
             "property" | "attribute" => Self::Property,
             "tag" => Self::Tag,
             _ => return None,
@@ -133,10 +134,9 @@ impl Language {
     }
 }
 
-/// Просьба подсветить текст: файл, его язык, состояние текста и снимок.
+/// Просьба подсветить текст: язык файла и снимок его текста.
 pub struct Request {
     pub language: Language,
-    pub state: u64,
     pub text: Snapshot,
 }
 
@@ -168,8 +168,8 @@ impl Grammar {
         })
     }
 
-    /// Цвета строк текста. Для одного узла берётся первый захват запроса, вложенный узел
-    /// перекрашивает часть внешнего.
+    /// Цвета строк текста. Для одного узла берётся последний подходящий захват запроса,
+    /// вложенный узел перекрашивает часть внешнего.
     fn colors(&mut self, text: &[u8]) -> Colors {
         let Some(tree) = self.parser.parse(text, None) else {
             return Vec::new();
@@ -184,8 +184,9 @@ impl Grammar {
                 found.push((range.start, range.end, matched.pattern_index, class));
             }
         }
-        // Внешние узлы раньше вложенных; у одного узла раньше захват, записанный в запросе раньше.
-        found.sort_by_key(|&(start, end, pattern, _)| (start, usize::MAX - end, pattern));
+        // Внешние узлы раньше вложенных; у одного узла первым идёт захват, записанный в запросе
+        // последним: запросы грамматик ставят общие правила выше частных.
+        found.sort_by_key(|&(start, end, pattern, _)| (start, Reverse(end), Reverse(pattern)));
         found.dedup_by_key(|&mut (start, end, ..)| (start, end));
         let mut classes = vec![None; text.len()];
         for (start, end, _, class) in found {
@@ -248,7 +249,7 @@ pub fn start(proxy: EventLoopProxy<Event>) -> Sender<Request> {
                     Err(error) => Err(format!("подсветка {:?}: {error}", request.language)),
                 };
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Colored(path, request.state, colored));
+                let _ = proxy.send_event(Event::Colored(path, colored));
             }
         }
     });
@@ -312,6 +313,13 @@ mod tests {
             "42",
             Class::Constant
         ));
+        // Частное правило запроса побеждает общее: метод - функция, а не свойство.
+        let call = colored(
+            Language::Rust,
+            "fn f(v: Vec<u8>) { v.len(); Vec::new(); }\n",
+            0,
+        );
+        assert!(has(&call, "len", Class::Function) && has(&call, "Vec", Class::Type));
         // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
         let colors = Grammar::new(Language::Rust)
             .unwrap()
@@ -326,6 +334,8 @@ mod tests {
         let js = colored(Language::JavaScript, "const a = `b ${1} c`; // к\n", 0);
         assert!(has(&js, "const", Class::Keyword) && has(&js, "// к", Class::Comment));
         assert!(has(&js, "1", Class::Constant));
+        let call = colored(Language::JavaScript, "console.log(1);\n", 0);
+        assert!(has(&call, "log", Class::Function));
         let ts = colored(Language::TypeScript, "let a: number = 1;\n", 0);
         assert!(has(&ts, "let", Class::Keyword) && has(&ts, "number", Class::Type));
         let html = colored(Language::Html, "<a href=\"x\">т</a>\n", 0);

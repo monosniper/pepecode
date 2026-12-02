@@ -34,7 +34,7 @@ pub struct Settings {
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
     pub zoom: f32,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
-    pub languages: [bool; 5],
+    pub languages: [bool; Language::MODULES.len()],
 }
 
 impl Default for Settings {
@@ -42,7 +42,7 @@ impl Default for Settings {
         Self {
             theme: Theme::DARK,
             zoom: 1.0,
-            languages: [true; 5],
+            languages: [true; Language::MODULES.len()],
         }
     }
 }
@@ -101,22 +101,14 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 )),
             },
             Some((key, switch)) if key.starts_with("language.") => {
-                let module = Language::MODULES
-                    .iter()
-                    .position(|name| key.ends_with(name));
-                let module = module
-                    .filter(|&at| key.len() == "language.".len() + Language::MODULES[at].len());
+                let name = &key["language.".len()..];
+                let module = Language::MODULES.iter().position(|&module| module == name);
                 match (module, uncommented(switch)) {
-                    (Some(module), "on") => settings.languages[module] = true,
-                    (Some(module), "off") => settings.languages[module] = false,
-                    _ => {}
-                }
-                match (module, uncommented(switch)) {
-                    (None, _) => Some(format!(
-                        "нет модуля языка \"{}\"",
-                        &key["language.".len()..]
-                    )),
-                    (_, "on" | "off") => None,
+                    (Some(module), switch @ ("on" | "off")) => {
+                        settings.languages[module] = switch == "on";
+                        None
+                    }
+                    (None, _) => Some(format!("нет модуля языка \"{name}\"")),
                     (_, switch) => Some(format!(
                         "модуль языка включается словом on или off, а не \"{switch}\""
                     )),
