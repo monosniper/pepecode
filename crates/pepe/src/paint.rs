@@ -329,7 +329,13 @@ impl Painter {
                 (&spans[..], base, &theme.syntax)
             });
             draw_tinted(
-                canvas, fonts, glyphs, &row.text, origin, top, theme.text, tint,
+                canvas,
+                fonts,
+                glyphs,
+                &row.text,
+                (origin, top),
+                theme.text,
+                tint,
             );
             let shown = row.from..row.from + row.text.stops.len();
             if caret && cursor.line == index && shown.contains(&cursor.column) {
@@ -578,20 +584,18 @@ fn draw(
     top: i32,
     color: u32,
 ) {
-    draw_tinted(canvas, fonts, glyphs, laid, left, top, color, None);
+    draw_tinted(canvas, fonts, glyphs, laid, (left, top), color, None);
 }
 
-/// Рисует разложенную строку от точки (`left`, `top`). `tint` - подсветка синтаксиса: участки
+/// Рисует разложенную строку от точки. `tint` - подсветка синтаксиса: участки
 /// строки файла, байт строки, с которого начинается разложенное окно, и цвета классов; глиф вне
 /// участков рисуется цветом `color`.
-#[allow(clippy::too_many_arguments)]
 fn draw_tinted(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,
     glyphs: &mut SwashCache,
     laid: &Laid,
-    left: f32,
-    top: i32,
+    (left, top): (f32, i32),
     color: u32,
     tint: Option<(&[Span], usize, &[u32; 8])>,
 ) {

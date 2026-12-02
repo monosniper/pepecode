@@ -57,7 +57,6 @@ impl App {
         if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.has_project()) {
             return;
         }
-        self.dismiss();
         self.prompt = Some(Prompt {
             ask,
             text: String::new(),
@@ -79,7 +78,13 @@ impl App {
         let listed = prompt.ask == Ask::File;
         match (&event.logical_key, &event.text) {
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
-            (Key::Named(NamedKey::Enter), _) => return self.submit(modifiers.shift_key()),
+            // Удержание Enter не запускает поиск по проекту раз за разом.
+            (Key::Named(NamedKey::Enter), _)
+                if listed || !event.repeat || prompt.ask == Ask::Find =>
+            {
+                return self.submit(modifiers.shift_key());
+            }
+            (Key::Named(NamedKey::Enter), _) => return,
             // Список под строкой ввода есть только у быстрого открытия.
             (Key::Named(NamedKey::ArrowDown), _) if listed => return self.step(1),
             (Key::Named(NamedKey::ArrowUp), _) if listed => return self.step(-1),
@@ -271,8 +276,10 @@ impl App {
 
     /// Список файлов проекта прочитан.
     pub(super) fn files(&mut self, files: Vec<String>) {
+        // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
+        let changed = self.files != files;
         self.files = files;
-        if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
+        if changed && (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
             self.filter();
             self.redraw();
         }
@@ -316,7 +323,8 @@ impl App {
         let last = self.hits.len().saturating_sub(1);
         let hit = self.hit.saturating_add_signed(rows).min(last);
         if std::mem::replace(&mut self.hit, hit) != hit {
-            let (hit, page) = (hit as f64, self.tree_page().max(1.0));
+            // Список рисуется целыми строками: страница считается в целых.
+            let (hit, page) = (hit as f64, self.tree_page().floor().max(1.0));
             self.hits_top = self.hits_top.clamp((hit + 1.0 - page).max(0.0), hit);
             self.redraw();
         }
@@ -337,7 +345,7 @@ impl App {
 
     /// Прокручивает список на `rows` строк, не дальше его концов.
     pub(super) fn roll_hits(&mut self, rows: f64) {
-        let last = (self.hits.len() as f64 - self.tree_page()).max(0.0);
+        let last = (self.hits.len() as f64 - self.tree_page().floor()).max(0.0);
         let top = (self.hits_top + rows).clamp(0.0, last);
         if std::mem::replace(&mut self.hits_top, top) != top {
             self.redraw();
@@ -463,7 +471,8 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
 /// или не похож на текст, пропускается.
 fn search(root: &Path, file: &Path, query: &Query) -> Vec<Hit> {
     let path = root.join(file);
-    let small = fs::metadata(&path).is_ok_and(|file| file.len() <= BIG);
+    // Ссылка на устройство или канал читалась бы без конца.
+    let small = fs::metadata(&path).is_ok_and(|file| file.is_file() && file.len() <= BIG);
     let Some(text) = small.then(|| fs::read(&path).ok()).flatten() else {
         return Vec::new();
     };

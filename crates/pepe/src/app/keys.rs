@@ -47,8 +47,9 @@ impl App {
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {
-                // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую.
-                'z' | 'y' | 'a' | 'x' | 'v' if self.browsing => {}
+                // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую, а пока
+                // открывается файл - в прежний.
+                'z' | 'y' | 'a' | 'x' | 'v' if self.browsing || self.busy.contains(&OPENING) => {}
                 // Удержание клавиши не ставит запись в очередь повторно.
                 's' if !event.repeat && !self.tabs.is_empty() => {
                     // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие

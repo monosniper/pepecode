@@ -3,7 +3,7 @@ use std::{
     error::Error,
     fs,
     num::NonZeroU32,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, mpsc::Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -518,17 +518,21 @@ impl App {
         }
     }
 
-    /// Включён ли в настройках язык файла `path` и какой он.
-    fn language(&self, path: &Path) -> Option<Language> {
-        Language::of(path).filter(|language| self.languages[language.module()])
+    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
+    /// порога.
+    fn language(&self, index: usize) -> Option<Language> {
+        let buffer = self.tabs[index].buffer();
+        let language =
+            Language::of(buffer.path()).filter(|language| self.languages[language.module()]);
+
+        language.filter(|_| buffer.len_bytes() <= syntax::LIMIT)
     }
 
     /// Просит поток подсветки разобрать текст вкладки `index`; цвета приходят событием
     /// `Colored`. Файл выключенного языка и файл больше порога остаются без цветов.
     fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
-        let language = self.language(buffer.path());
-        let Some(language) = language.filter(|_| buffer.len_bytes() <= syntax::LIMIT) else {
+        let Some(language) = self.language(index) else {
             if self.colors.remove(buffer.path()).is_some() && index == self.active {
                 self.painter.tint(None);
                 self.redraw();
@@ -538,8 +542,11 @@ impl App {
         let text = buffer.snapshot();
         let sent = (self.syntax.as_ref()).map(|syntax| syntax.send(Request { language, text }));
         if sent.is_some_and(|sent| sent.is_err()) {
-            // Поток завершён паникой: она уже в логе. Новые просьбы не шлются.
+            // Поток завершён паникой: она уже в логе. Новые просьбы не шлются, а прежние цвета
+            // гаснут: без него они разошлись бы с текстом.
             self.syntax = None;
+            self.colors.clear();
+            self.painter.tint(None);
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
     }
@@ -547,10 +554,10 @@ impl App {
     /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
     /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
     fn colored(&mut self, path: PathBuf, colored: Result<Colors, String>) {
-        // Вкладку закрыли или язык выключили, пока текст разбирался.
+        // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
             .tab_of(&path)
-            .filter(|_| self.language(&path).is_some())
+            .filter(|&index| self.language(index).is_some())
         else {
             return;
         };

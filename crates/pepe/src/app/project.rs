@@ -56,7 +56,12 @@ impl App {
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let created = template.map_or(Ok(()), |template| create(&path, template));
-            let loaded = created
+            // Канал или устройство читались бы без конца, и клавиши ждали бы файла вечно.
+            let regular = created.and_then(|()| match fs::metadata(&path)?.is_file() {
+                true => Ok(()),
+                false => Err(io::Error::other("не обычный файл")),
+            });
+            let loaded = regular
                 .and_then(|()| Buffer::open(&path))
                 .map_err(|error| format!("{}: {error}", path.display()));
             // Ошибка отправки означает, что цикл событий уже завершён.
