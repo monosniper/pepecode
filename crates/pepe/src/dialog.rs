@@ -1,5 +1,6 @@
 use std::{
     ffi::OsString,
+    fs,
     io::{self, Read},
     os::unix::ffi::OsStringExt,
     path::PathBuf,
@@ -18,6 +19,8 @@ impl Chooser {
     /// Показывает диалог и ждёт ответа: вызывать не из UI-потока.
     /// `None` - каталог не выбран: диалог закрыт или `cancel` убрал его.
     pub fn ask(&self) -> Result<Option<PathBuf>, String> {
+        // Процесс запускается под замком: `cancel` между запуском и записью его упустил бы.
+        let mut shown = self.shown.lock().map_err(|error| error.to_string())?;
         let mut dialog = Command::new("zenity")
             .args(["--file-selection", "--directory", "--title=Открыть папку"])
             .stdin(Stdio::null())
@@ -32,9 +35,8 @@ impl Chooser {
                 _ => format!("диалог выбора папки: {error}"),
             })?;
         let stdout = dialog.stdout.take();
-        if let Ok(mut shown) = self.shown.lock() {
-            *shown = Some(dialog);
-        }
+        *shown = Some(dialog);
+        drop(shown);
         let mut output = Vec::new();
         let read = stdout.map(|mut stdout| stdout.read_to_end(&mut output));
         let dialog = self.shown.lock().ok().and_then(|mut shown| shown.take());
@@ -45,7 +47,12 @@ impl Chooser {
 
         // Коды возврата zenity переопределяются окружением, а для места без локального пути
         // он печатает мусор: выбранным считается только существующий каталог с полным путём.
-        Ok(chosen.filter(|path| path.is_absolute() && path.is_dir()))
+        // Путь приводится к каноническому, как путь из командной строки.
+        let chosen = chosen.filter(|path| path.is_absolute());
+
+        Ok(chosen
+            .and_then(|path| fs::canonicalize(path).ok())
+            .filter(|path| path.is_dir()))
     }
 
     /// Убирает показанный диалог: без редактора его окно осталось бы висеть.

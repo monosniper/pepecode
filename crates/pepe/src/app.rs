@@ -90,7 +90,8 @@ pub enum Event {
     Listed(PathBuf, Result<Vec<Entry>, String>),
     /// Недавние проекты для стартового экрана: каталог и его подпись.
     Recent(Vec<(PathBuf, String)>),
-    /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
+    /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки
+    /// диалога или запуска окна с выбранной папкой.
     Chosen(Result<Option<PathBuf>, String>),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
     Saved(Vec<(PathBuf, Result<u64, String>)>),
@@ -189,7 +190,7 @@ impl App {
     fn draw(&mut self) -> Outcome {
         let now = Instant::now();
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
-        let status = self.status();
+        let (status, welcome) = (self.status(), self.is_welcome());
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -248,8 +249,9 @@ impl App {
         {
             paint::bar(&mut pane, scale, editor, bar);
         }
-        if self.tree.root().as_os_str().is_empty() {
-            (self.painter).welcome(&mut pane, scale, &self.recent, self.picked);
+        if welcome {
+            self.painter
+                .welcome(&mut pane, scale, &self.recent, self.picked);
         }
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
         self.painter

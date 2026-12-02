@@ -8,7 +8,7 @@ use pepe_core::{Editor, Tree};
 
 use super::{
     Area, BACKGROUND, Canvas, DIM, Laid, Painter, SELECTION, STATUS_BACKGROUND, TEXT, draw,
-    line_height, shape,
+    line_height, shape, text_height,
 };
 
 /// Цвет строки дерева с показанным файлом; выбранная строка красится как выделение текста.
@@ -90,14 +90,21 @@ const WELCOME_RECENT: usize = 6;
 /// Отступ строк стартового экрана от левого края, в символах.
 const WELCOME_LEFT: f32 = 4.0;
 
-/// Строка списка стартового экрана под точкой на высоте `y` от верха редактора: ноль - пункт
-/// "Открыть папку", дальше недавние проекты по порядку.
-pub fn welcome_row(y: f64, scale: f32) -> Option<usize> {
-    let row = (y.max(0.0) / line_height(scale) as f64) as usize;
+/// Сколько недавних проектов помещается на стартовом экране в редакторе высотой `height`:
+/// строки, не поместившиеся целиком над строкой статуса, не показаны.
+pub fn welcome_fit(height: usize, scale: f32) -> usize {
+    (text_height(height, scale) / line_height(scale)).saturating_sub(WELCOME_RECENT)
+}
+
+/// Строка списка стартового экрана под точкой на высоте `y` от верха редактора высотой `height`:
+/// ноль - пункт "Открыть папку", дальше недавние проекты по порядку.
+pub fn welcome_row(y: f64, height: usize, scale: f32) -> Option<usize> {
+    let row = (y / line_height(scale) as f64) as usize;
     match row {
-        _ if y < 0.0 => None,
         WELCOME_OPEN => Some(0),
-        WELCOME_RECENT.. => Some(row - WELCOME_RECENT + 1),
+        WELCOME_RECENT.. => {
+            Some(row - WELCOME_RECENT + 1).filter(|&row| row <= welcome_fit(height, scale))
+        }
         _ => None,
     }
 }
@@ -122,8 +129,10 @@ impl Painter {
         recent: &[(PathBuf, String)],
         picked: usize,
     ) {
-        let width = canvas.area.width as f32;
+        let Area { width, height, .. } = canvas.area;
+        let width = width as f32;
         let line_height = line_height(scale);
+        let recent = &recent[..recent.len().min(welcome_fit(height, scale))];
         let left = WELCOME_LEFT * self.cell_width(scale);
         let heading = (!recent.is_empty()).then_some((WELCOME_RECENT - 1, HEADING, DIM));
         let fixed = [(WELCOME_TITLE, "PepeCode", DIM), (WELCOME_OPEN, OPEN, TEXT)];
@@ -338,12 +347,18 @@ mod tests {
     #[test]
     fn welcome_rows_are_found_and_the_picked_one_is_highlighted() {
         let row = line_height(1.0) as f64;
-        assert_eq!(welcome_row(-1.0, 1.0), None);
-        assert_eq!(welcome_row(row * 1.5, 1.0), None);
-        assert_eq!(welcome_row(row * 3.5, 1.0), Some(0));
-        assert_eq!(welcome_row(row * 5.5, 1.0), None);
-        assert_eq!(welcome_row(row * 6.5, 1.0), Some(1));
-        assert_eq!(welcome_row(row * 8.5, 1.0), Some(3));
+        // Редактор в 10 строк: девять строк текста и строка статуса.
+        let height = line_height(1.0) * 10;
+        let at = |rows: f64| welcome_row(row * rows, height, 1.0);
+        assert_eq!(at(1.5), None);
+        assert_eq!(at(3.5), Some(0));
+        assert_eq!(at(5.5), None);
+        assert_eq!(at(6.5), Some(1));
+        assert_eq!(at(8.5), Some(3));
+        // Строка статуса и всё ниже неё - не список.
+        assert_eq!(at(9.5), None);
+        assert_eq!(welcome_fit(height, 1.0), 3);
+        assert_eq!(welcome_fit(line_height(1.0) * 4, 1.0), 0);
 
         let area = Area {
             left: 0,
@@ -360,7 +375,9 @@ mod tests {
         let row = line_height(1.0);
 
         // Выделен второй недавний проект, а не пункт "Открыть папку" и не первый проект.
+        // В области в 200 пикселей над строкой статуса помещаются оба проекта.
         assert_eq!(pixels[7 * row * WIDTH], SELECTION);
+        assert_eq!(pixels[8 * row * WIDTH], 0);
         assert_eq!(pixels[6 * row * WIDTH], 0);
         assert_eq!(pixels[3 * row * WIDTH], 0);
         let open = &pixels[3 * row * WIDTH..4 * row * WIDTH];

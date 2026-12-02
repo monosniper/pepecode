@@ -11,7 +11,7 @@ use std::{
 use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Event};
+use super::{App, Event, pane};
 use crate::paint;
 
 /// Сколько недавних проектов помнит редактор.
@@ -80,21 +80,26 @@ impl App {
         self.choosing = false;
         match chosen {
             Ok(Some(root)) if self.is_welcome() => self.open_project(root),
-            Ok(Some(root)) => {
-                if let Err(error) = launch(&root) {
-                    self.say(format!("не удалось открыть окно: {error}"));
-                }
-            }
+            Ok(Some(root)) => self.launch(root),
             Ok(None) => {}
             Err(error) => self.say(error),
         }
     }
 
-    /// Клавиша на стартовом экране: стрелки двигают выбор, Enter открывает выбранное.
+    /// Клавиша на стартовом экране: стрелки двигают выбор по видимым строкам, Enter открывает
+    /// выбранное.
     pub(super) fn greet(&mut self, key: &Key) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let window = surface.window();
+        let fit = paint::welcome_fit(
+            pane(window, self.split).height,
+            window.scale_factor() as f32,
+        );
         match key {
             Key::Named(NamedKey::ArrowDown) => {
-                self.picked = (self.picked + 1).min(self.recent.len())
+                self.picked = (self.picked + 1).min(self.recent.len().min(fit));
             }
             Key::Named(NamedKey::ArrowUp) => self.picked = self.picked.saturating_sub(1),
             Key::Named(NamedKey::Enter) => return self.accept(),
@@ -103,13 +108,34 @@ impl App {
         self.redraw();
     }
 
+    /// Запускает ещё одно окно редактора с проектом `root`; ошибка запуска приходит событием
+    /// `Chosen`, как ошибка диалога.
+    fn launch(&self, root: PathBuf) {
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            // Команда берётся из запуска этого окна: путь к своему файлу пропадает после
+            // пересборки. Завершившееся окно дожидается этот же поток.
+            let command = env::args_os().next().unwrap_or_default();
+            let run = Command::new(command).arg(root).spawn();
+            if let Err(error) = run.and_then(|mut window| window.wait()) {
+                let failure = format!("не удалось открыть окно: {error}");
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                let _ = proxy.send_event(Event::Chosen(Err(failure)));
+            }
+        });
+    }
+
     /// Нажатие на стартовом экране открывает строку под указателем.
     pub(super) fn greet_click(&mut self) {
         let Some(surface) = &self.surface else {
             return;
         };
-        let scale = surface.window().scale_factor() as f32;
-        if let Some(row) = paint::welcome_row(self.pointer.y, scale)
+        let window = surface.window();
+        let (height, scale) = (
+            pane(window, self.split).height,
+            window.scale_factor() as f32,
+        );
+        if let Some(row) = paint::welcome_row(self.pointer.y, height, scale)
             && row <= self.recent.len()
         {
             self.picked = row;
@@ -125,15 +151,6 @@ impl App {
             None => self.choose(),
         }
     }
-}
-
-/// Запускает ещё одно окно редактора с проектом `root`.
-fn launch(root: &Path) -> io::Result<()> {
-    let mut window = Command::new(env::current_exe()?).arg(root).spawn()?;
-    // Завершившийся дочерний процесс должен быть дождан, иначе он висит в таблице процессов.
-    thread::spawn(move || window.wait());
-
-    Ok(())
 }
 
 /// Подпись проекта: путь с домашним каталогом, заменённым на "~".
@@ -177,7 +194,11 @@ fn remember(root: &Path) -> io::Result<()> {
         fs::create_dir_all(directory)?;
     }
 
-    fs::write(store, promote(root, &listed))
+    // Запись через временный файл: второе окно не прочтёт список обрезанным.
+    let draft = store.with_extension(std::process::id().to_string());
+    fs::write(&draft, promote(root, &listed))?;
+
+    fs::rename(draft, store)
 }
 
 /// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
