@@ -6,7 +6,7 @@ use std::{
 use cosmic_text::FontSystem;
 use pepe_core::{Editor, Tree};
 
-use super::{Area, Canvas, Laid, Painter, draw, line_height, shape, text_height};
+use super::{Area, Canvas, Laid, Painter, draw, icons, line_height, shape, text_height};
 
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
@@ -15,8 +15,11 @@ const TABS_HEIGHT: f32 = 30.0;
 pub const TAB_ROWS: usize = 3;
 /// Отступ строки дерева на каждый уровень вложенности, в символах.
 const INDENT: usize = 2;
-/// Символы вкладки помимо имени файла: пробел, имя, пробел, знак закрытия, пробел.
-const TAB_PADDING: usize = 4;
+/// Ячейки вкладки помимо имени файла: отступ, иконка в две ячейки, пробел, имя, пробел,
+/// знак закрытия в две ячейки, отступ.
+const TAB_PADDING: usize = 8;
+/// Ячейки строки дерева перед именем: знак раскрытия и иконка по две ячейки, пробел.
+const ROW_PADDING: usize = 5;
 /// Ширина знака закрытия с пробелами вокруг него, в символах.
 const CLOSE_WIDTH: usize = 3;
 /// Число подписей, после которого кэш подписей сбрасывается.
@@ -229,8 +232,6 @@ impl Painter {
                 continue;
             };
             let row_top = (row * row_height) as i32;
-            let mark = if editor.is_dirty() { '•' } else { '×' };
-            let text = format!(" {} {mark} ", name(editor));
             let color = if index == active {
                 canvas.fill(left, right, row_top, row_height, theme.background);
 
@@ -238,10 +239,41 @@ impl Painter {
             } else {
                 theme.dim
             };
-            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
+            let (name, top) = (name(editor), row_top + inset);
+            let (sign, tint) = icons::file(&name);
+            let mark = if editor.is_dirty() {
+                icons::DIRTY
+            } else {
+                icons::CLOSE
+            };
+            self.sign(canvas, scale, sign, left + cell, top, tint.unwrap_or(color));
+            self.sign(canvas, scale, mark, right - 3.0 * cell, top, color);
+            let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw(canvas, fonts, glyphs, laid, left, row_top + inset, color);
+            draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, color);
         }
+    }
+
+    /// Рисует иконку `sign` цветом `color` от точки (`left`, `top`).
+    fn sign(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        sign: char,
+        left: f32,
+        top: i32,
+        color: u32,
+    ) {
+        let laid = label(&mut self.labels, &mut self.fonts, sign, scale);
+        draw(
+            canvas,
+            &mut self.fonts,
+            &mut self.glyphs,
+            laid,
+            left,
+            top,
+            color,
+        );
     }
 
     /// Рисует панель файлов: видимые строки дерева. Строка файла `shown` подсвечена;
@@ -262,6 +294,7 @@ impl Painter {
         let (first, hidden) = (offset / line_height, offset % line_height);
         let count = (height + hidden).div_ceil(line_height);
         let selected = focused.then(|| tree.selected()).flatten();
+        let cell = self.cell_width(scale);
         for (row, node) in tree.nodes().iter().skip(first).take(count).enumerate() {
             let top = (row * line_height) as i32 - hidden as i32;
             if selected == Some(first + row) {
@@ -269,20 +302,37 @@ impl Painter {
             } else if shown == Some(&node.path) {
                 canvas.fill(0.0, width as f32, top, line_height, theme.shown);
             }
-            let mark = match (node.dir, node.open) {
-                (true, true) => '▾',
-                (true, false) => '▸',
-                _ => ' ',
+            let name = node.name();
+            let (sign, tint) = match (node.dir, node.open) {
+                (true, true) => (icons::FOLDER_OPEN, None),
+                (true, false) => (icons::FOLDER, None),
+                _ => icons::file(&name),
             };
-            let indent = 1 + node.depth * INDENT;
-            let text = format!("{:indent$}{mark} {}", "", node.name());
-            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
+            let left = (1 + node.depth * INDENT) as f32 * cell;
+            if node.dir {
+                let chevron = if node.open {
+                    icons::CHEVRON_DOWN
+                } else {
+                    icons::CHEVRON_RIGHT
+                };
+                self.sign(canvas, scale, chevron, left, top, theme.dim);
+            }
+            self.sign(
+                canvas,
+                scale,
+                sign,
+                left + 2.0 * cell,
+                top,
+                tint.unwrap_or(theme.dim),
+            );
+            let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
+            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw(
                 canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
+                fonts,
+                glyphs,
                 laid,
-                0.0,
+                left + ROW_PADDING as f32 * cell,
                 top,
                 theme.text,
             );

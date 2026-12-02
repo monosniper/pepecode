@@ -9,6 +9,7 @@ use pepe_core::{Cursor, Editor};
 use crate::theme::Theme;
 
 mod chrome;
+mod icons;
 
 pub use chrome::{
     Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
@@ -16,6 +17,7 @@ pub use chrome::{
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";
+const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
 const FONT_SIZE: f32 = 14.0;
 const LINE_HEIGHT: f32 = 22.0;
 const TAB_WIDTH: u16 = 4;
@@ -150,6 +152,7 @@ impl Painter {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_font_source(fontdb::Source::Binary(Arc::new(FONT)));
+        db.load_font_source(fontdb::Source::Binary(Arc::new(ICONS)));
 
         Self {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
@@ -337,6 +340,14 @@ impl Painter {
         }
     }
 
+    /// Есть ли у знака рисунок в шрифте, которым он раскладывается.
+    #[cfg(test)]
+    fn has_glyph(&mut self, sign: char) -> bool {
+        let laid = shape(&mut self.fonts, &sign.to_string(), 1.0);
+
+        laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
+    }
+
     /// Меняет цвета интерфейса.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
@@ -486,7 +497,13 @@ fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
     } else {
         text.into()
     };
-    let attrs = AttrsList::new(&Attrs::new().family(Family::Name(FAMILY)));
+    // Строка из иконок раскладывается шрифтом иконок: у шрифта текста этих знаков нет,
+    // а подстановки шрифтов простая раскладка не делает.
+    let family = match text.chars().next() {
+        Some(sign) if icons::is_icon(sign) => icons::FAMILY,
+        _ => FAMILY,
+    };
+    let attrs = AttrsList::new(&Attrs::new().family(Family::Name(family)));
     let line = ShapeLine::new(fonts, &text, &attrs, Shaping::Basic, TAB_WIDTH)
         .layout(
             FONT_SIZE * scale,
