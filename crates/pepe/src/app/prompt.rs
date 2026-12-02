@@ -421,7 +421,11 @@ impl App {
         let Some(hit) = self.hits.get(self.hit) else {
             return;
         };
-        let (path, place) = (hit.path.clone(), hit.place);
+        self.go(hit.path.clone(), hit.place);
+    }
+
+    /// Показывает файл `path`, а в нём ставит курсор на место `place`.
+    pub(super) fn go(&mut self, path: PathBuf, place: Option<Cursor>) {
         // Место прошлого открытия, которое не состоялось, забывается.
         self.landing = place.map(|place| (path.clone(), place));
         self.focus(false);

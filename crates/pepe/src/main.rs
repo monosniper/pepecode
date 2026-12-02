@@ -6,6 +6,7 @@ mod app;
 mod clipboard;
 mod dialog;
 mod git;
+mod lsp;
 mod paint;
 mod picture;
 mod save;

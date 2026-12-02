@@ -34,6 +34,7 @@ use crate::{
     syntax::{self, Colors, Language, Request},
 };
 
+mod defs;
 mod files;
 mod guard;
 mod keys;
@@ -67,6 +68,7 @@ const SEARCHING: &str = "ищу";
 const BRANCHING: &str = "обновляю ветки";
 const VIEWING: &str = "загружаю с сервера";
 const CONNECTING: &str = "проверяю подключения";
+const DEFINING: &str = "спрашиваю языковой сервер";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -147,6 +149,10 @@ pub enum Event {
     Reloaded(Buffer, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
+    /// Сообщение языкового сервера этого языка.
+    Served(Language, serde_json::Value),
+    /// Языковой сервер этого языка завершился.
+    Stopped(Language),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -189,6 +195,9 @@ struct App {
     base: Option<String>,
     /// Строки открытых файлов, изменённые от ревизии просмотра.
     changes: HashMap<PathBuf, Arc<Vec<usize>>>,
+    /// Запущенные языковые серверы и команды их запуска из настроек.
+    services: HashMap<Language, defs::Service>,
+    commands: [String; Language::MODULES.len()],
     /// Узел GitLab из настроек: только ему показывается токен.
     gitlab: String,
     /// Ветки origin для строки выбора ветки.
@@ -591,6 +600,10 @@ impl App {
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
         self.gitlab = settings.gitlab;
+        if std::mem::replace(&mut self.commands, settings.servers.clone()) != settings.servers {
+            // Сервер, запущенный прежней командой, останавливается: следующий вопрос запустит новый.
+            self.services.clear();
+        }
         if std::mem::replace(&mut self.blaming, settings.blame) != settings.blame {
             self.blames.clear();
             (0..self.tabs.len()).for_each(|index| self.blame(index));
@@ -722,6 +735,8 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
+            Event::Served(language, message) => return self.served(language, message),
+            Event::Stopped(language) => return self.stopped(language),
             Event::Branches(names) => return self.branched(names),
             Event::Viewed(Ok((root, base))) => return self.launch(root, base),
             Event::Viewed(Err(error)) | Event::Connected(Err(error)) => return self.say(error),
@@ -1118,6 +1133,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         blames: HashMap::new(),
         base,
         changes: HashMap::new(),
+        services: HashMap::new(),
+        commands: settings.servers.clone(),
         gitlab: settings.gitlab.clone(),
         branch_names: Vec::new(),
         pasting_prompt: false,

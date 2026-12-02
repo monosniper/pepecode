@@ -3,6 +3,14 @@ use std::{env, fs, io, path::PathBuf};
 use crate::{paint::FONT_SIZE, syntax::Language, theme::Theme};
 
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
+/// Команды языковых серверов, пока настройки не задали других: по номерам модулей языков.
+const SERVERS: [&str; Language::MODULES.len()] = [
+    "intelephense --stdio",
+    "typescript-language-server --stdio",
+    "typescript-language-server --stdio",
+    "rust-analyzer",
+    "",
+];
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
 pub const TEMPLATE: &str = "\
@@ -27,6 +35,14 @@ language.typescript = on
 language.rust = on
 language.html = on
 
+# Языковые серверы: переход к определению (Ctrl+B, Ctrl+щелчок) и к реализации
+# (Ctrl+Alt+B). Сервер запускается при первом вопросе к нему, если модуль языка включён.
+# Команда - программа и аргументы через пробел; пустая строка - сервера нет.
+# server.php = intelephense --stdio
+# server.javascript = typescript-language-server --stdio
+# server.typescript = typescript-language-server --stdio
+# server.rust = rust-analyzer
+
 # Подпись после строки с курсором: кто и когда менял её последним (git blame).
 blame = on
 
@@ -42,6 +58,8 @@ pub struct Settings {
     pub zoom: f32,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
+    /// Команды запуска языковых серверов по тем же номерам; пустая - сервера у языка нет.
+    pub servers: [String; Language::MODULES.len()],
     /// Показывать ли после строки с курсором, кто менял её последним.
     pub blame: bool,
     /// Узел GitLab: только ему отчёт о подключениях показывает токен `GITLAB_TOKEN`.
@@ -55,6 +73,7 @@ impl Default for Settings {
             theme: Theme::DARK,
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
+            servers: SERVERS.map(str::to_owned),
             blame: true,
             gitlab: String::new(),
         }
@@ -135,6 +154,16 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                     "blame включается словом on или off, а не \"{switch}\""
                 )),
             },
+            Some((key, command)) if key.starts_with("server.") => {
+                let name = &key["server.".len()..];
+                match Language::MODULES.iter().position(|&module| module == name) {
+                    Some(module) => {
+                        settings.servers[module] = uncommented(command).to_owned();
+                        None
+                    }
+                    None => Some(format!("нет модуля языка \"{name}\"")),
+                }
+            }
             Some((key, switch)) if key.starts_with("language.") => {
                 let name = &key["language.".len()..];
                 let module = Language::MODULES.iter().position(|&module| module == name);

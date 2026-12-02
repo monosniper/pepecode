@@ -1034,6 +1034,7 @@ dependencies = [
  "cosmic-text",
  "pepe-core",
  "png",
+ "serde_json",
  "smithay-clipboard",
  "softbuffer",
  "tree-sitter",

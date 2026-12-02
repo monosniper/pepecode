@@ -87,6 +87,18 @@ impl Language {
         })
     }
 
+    /// Имя языка, каким его знают языковые серверы.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Php => "php",
+            Self::JavaScript => "javascript",
+            Self::TypeScript => "typescript",
+            Self::Tsx => "typescriptreact",
+            Self::Rust => "rust",
+            Self::Html => "html",
+        }
+    }
+
     /// Номер модуля языка в `MODULES`.
     pub fn module(self) -> usize {
         match self {

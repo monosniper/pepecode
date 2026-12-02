@@ -275,7 +275,7 @@ mod tests {
         let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3 +3,2 @@ fn f() {\n-a\n+b\n+c\n@@ -10,2 +11,0 @@\n-d\n-e\n@@ -20,0 +20 @@\n+f\n";
 
         assert_eq!(changed(diff), [2, 3, 19]);
-        assert_eq!(changed(""), []);
+        assert!(changed("").is_empty());
     }
 
     #[test]

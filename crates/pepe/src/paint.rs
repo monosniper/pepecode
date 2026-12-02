@@ -1088,7 +1088,7 @@ mod tests {
         let cells =
             |width: usize, count: usize| (count * cell..=count * cell + count).contains(&width);
 
-        assert_eq!(selected(0), []);
+        assert!(selected(0).is_empty());
         assert_eq!(band(1).0, second[3]);
         assert!(cells(band(1).1, 4), "{:?}", band(1));
         assert_eq!(band(2).0, second[0]);

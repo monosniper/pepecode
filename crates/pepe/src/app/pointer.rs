@@ -151,6 +151,12 @@ impl App {
             // тут же выделила бы соседний символ.
             _ => self.act(Command::Place { cursor, select }, Follow::Stay),
         }
+        // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
+        if self.modifiers.control_key() && !double {
+            self.define("textDocument/definition");
+
+            return false;
+        }
 
         !double
     }
