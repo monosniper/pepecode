@@ -18,7 +18,8 @@ pub use chrome::{
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";
 const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
-const FONT_SIZE: f32 = 14.0;
+/// Размер шрифта при масштабе 1.
+pub const FONT_SIZE: f32 = 14.0;
 const LINE_HEIGHT: f32 = 22.0;
 const TAB_WIDTH: u16 = 4;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
@@ -45,6 +46,8 @@ pub struct Painter {
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
     labels: (f32, HashMap<String, Laid>),
+    /// Масштаб и разложенные при нём иконки.
+    signs: (f32, HashMap<char, Laid>),
     theme: Theme,
 }
 
@@ -161,6 +164,7 @@ impl Painter {
             rows_for: (0, 0.0, 0),
             cell: (0.0, 0.0),
             labels: (0.0, HashMap::new()),
+            signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
         }
     }
@@ -343,7 +347,7 @@ impl Painter {
     /// Есть ли у знака рисунок в шрифте, которым он раскладывается.
     #[cfg(test)]
     fn has_glyph(&mut self, sign: char) -> bool {
-        let laid = shape(&mut self.fonts, &sign.to_string(), 1.0);
+        let laid = shape_with(&mut self.fonts, &sign.to_string(), 1.0, icons::FAMILY);
 
         laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
     }
@@ -491,17 +495,16 @@ fn origin(editor: &Editor, scale: f32) -> (usize, usize) {
 }
 
 fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
+    shape_with(fonts, text, scale, FAMILY)
+}
+
+/// Раскладывает строку шрифтом `family`.
+fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, family: &str) -> Laid {
     // ShapeLine паникует на строке из нескольких параграфов разного направления.
     let text: Cow<str> = if text.contains(PARAGRAPH_BREAKS) {
         text.replace(PARAGRAPH_BREAKS, " ").into()
     } else {
         text.into()
-    };
-    // Строка из иконок раскладывается шрифтом иконок: у шрифта текста этих знаков нет,
-    // а подстановки шрифтов простая раскладка не делает.
-    let family = match text.chars().next() {
-        Some(sign) if icons::is_icon(sign) => icons::FAMILY,
-        _ => FAMILY,
     };
     let attrs = AttrsList::new(&Attrs::new().family(Family::Name(family)));
     let line = ShapeLine::new(fonts, &text, &attrs, Shaping::Basic, TAB_WIDTH)
@@ -1503,6 +1506,17 @@ mod tests {
                 .iter()
                 .any(|&pixel| pixel != BACKGROUND)
         );
+    }
+
+    #[test]
+    fn line_starting_with_an_icon_is_laid_out_as_text() {
+        let mut painter = Painter::new();
+        let cell = painter.cell_width(1.0);
+        let laid = shape(&mut painter.fonts, "\u{e68b}абв", 1.0);
+
+        // Знак иконки в начале строки файла не меняет шрифт остального текста.
+        assert_eq!(laid.stops.len(), 5);
+        assert!((laid.stops[4] - laid.stops[1] - 3.0 * cell).abs() < 0.01);
     }
 
     #[test]

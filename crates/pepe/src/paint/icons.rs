@@ -15,19 +15,16 @@ const FILE: char = '\u{ea7b}';
 
 const GREY: u32 = 0x9aa5b1;
 
-/// Знак лежит в области частного использования Юникода: его рисует шрифт с иконками.
-pub fn is_icon(sign: char) -> bool {
-    ('\u{e000}'..='\u{f8ff}').contains(&sign)
-}
-
 /// Иконка и её цвет для файла с именем `name`: по имени целиком, иначе по расширению.
-/// `None` - у файла нет своей иконки: рисуется общая, цветом темы.
+/// Цвет `None` - у файла нет своей иконки: рисуется общая, цветом темы.
 pub fn file(name: &str) -> (char, Option<u32>) {
+    // Регистр имени и расширения не важен.
+    let name = name.to_ascii_lowercase();
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    let (sign, color) = match (name, extension.to_ascii_lowercase().as_str()) {
-        ("Dockerfile", _) => ('\u{e650}', 0x2496ed),
-        ("Makefile", _) => ('\u{e673}', 0xe37933),
-        ("LICENSE" | "LICENSE.md" | "COPYING", _) => ('\u{e60a}', 0xcbcb41),
+    let (sign, color) = match (name.as_str(), extension) {
+        (name, _) if name.starts_with("dockerfile") => ('\u{e650}', 0x2496ed),
+        ("makefile", _) => ('\u{e673}', 0xe37933),
+        ("license" | "license.md" | "copying", _) => ('\u{e60a}', 0xcbcb41),
         (".gitignore" | ".gitattributes" | ".gitmodules", _) => ('\u{e702}', 0xf14e32),
         (".editorconfig", _) => ('\u{e652}', GREY),
         (_, "php") => ('\u{e608}', 0x8892bf),
@@ -83,7 +80,8 @@ mod tests {
         assert_eq!(file("archive.tar.gz").0, '\u{e6aa}');
         assert_eq!(file("README"), (FILE, None));
         assert_eq!(file(".env").0, '\u{e615}');
-        assert!(is_icon(file("x.rs").0) && is_icon(CLOSE) && !is_icon('×'));
+        assert_eq!(file("Dockerfile.dev").0, file("dockerfile").0);
+        assert_eq!(file("license").0, '\u{e60a}');
     }
 
     #[test]

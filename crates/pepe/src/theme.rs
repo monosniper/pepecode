@@ -69,22 +69,16 @@ impl Theme {
         thumb: 0x71836f,
     };
 
-    /// Имена встроенных тем, как их пишут в настройках.
-    pub const NAMES: [&'static str; 5] = ["dark", "light", "midnight", "sand", "forest"];
-
+    /// Встроенная тема по имени, каким её пишут в настройках.
     pub fn named(name: &str) -> Option<Self> {
-        let themes = [
-            Self::DARK,
-            Self::LIGHT,
-            Self::MIDNIGHT,
-            Self::SAND,
-            Self::FOREST,
-        ];
-
-        Self::NAMES
-            .iter()
-            .position(|&known| known == name)
-            .map(|index| themes[index])
+        Some(match name {
+            "dark" => Self::DARK,
+            "light" => Self::LIGHT,
+            "midnight" => Self::MIDNIGHT,
+            "sand" => Self::SAND,
+            "forest" => Self::FOREST,
+            _ => return None,
+        })
     }
 
     /// Цвет по имени поля, для замены одного цвета темы в настройках.

@@ -1,9 +1,7 @@
-use std::{env, path::PathBuf};
+use std::{env, fs, io, path::PathBuf};
 
-use crate::theme::Theme;
+use crate::{paint::FONT_SIZE, theme::Theme};
 
-/// Размер шрифта, при котором интерфейс рисуется в своём исходном масштабе.
-const FONT_SIZE: f32 = 14.0;
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
@@ -46,70 +44,89 @@ pub fn path() -> Option<PathBuf> {
     Some(config.join("pepe/settings.conf"))
 }
 
+/// Читает файл настроек. Файла нет - настройки исходные; файл не читается или он не в UTF-8 -
+/// исходные и строка о причине во втором элементе ответа.
+pub fn load() -> (Settings, Vec<String>) {
+    let read = path().map(fs::read).unwrap_or(Ok(Vec::new()));
+    match read.map(String::from_utf8) {
+        Ok(Ok(text)) => parse(&text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => parse(""),
+        Ok(Err(error)) => (Settings::default(), vec![format!("настройки: {error}")]),
+        Err(error) => (Settings::default(), vec![format!("настройки: {error}")]),
+    }
+}
+
 /// Разбирает текст файла настроек. Строка, которую не удалось понять, пропускается и попадает
 /// во второй элемент ответа с номером и причиной.
 pub fn parse(text: &str) -> (Settings, Vec<String>) {
     let mut settings = Settings::default();
     let mut colors = Vec::new();
     let mut problems = Vec::new();
-    for (number, line) in text.lines().enumerate() {
+    // Метка порядка байтов в начале файла - не часть первого ключа.
+    for (number, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        // Комментарий после значения начинается с решётки после пробела; решётка в начале
-        // значения - запись цвета.
-        let pair = line.split_once('=').map(|(key, value)| {
-            let value = value.trim();
-
-            (
-                key.trim(),
-                value.find(" #").map_or(value, |at| value[..at].trim()),
-            )
-        });
-        let problem = match pair {
-            Some(("theme", name)) => match Theme::named(name) {
+        let problem = match line
+            .split_once('=')
+            .map(|(key, value)| (key.trim(), value.trim()))
+        {
+            Some(("theme", name)) => match Theme::named(uncommented(name)) {
                 Some(theme) => {
                     settings.theme = theme;
                     None
                 }
-                None => Some(format!("нет темы \"{name}\"")),
+                None => Some(format!("нет темы \"{}\"", uncommented(name))),
             },
-            Some(("font_size", size)) => match size.parse::<f32>() {
+            Some(("font_size", size)) => match uncommented(size).parse::<f32>() {
                 Ok(size) if FONT_SIZES.contains(&size) => {
                     settings.zoom = size / FONT_SIZE;
                     None
                 }
-                _ => Some(format!("размер шрифта \"{size}\" не число от 8 до 40")),
+                _ => Some(format!(
+                    "размер шрифта \"{}\" не число от 8 до 40",
+                    uncommented(size)
+                )),
             },
             Some((key, value)) if key.starts_with("color.") => {
-                colors.push((number, key["color.".len()..].to_owned(), value.to_owned()));
+                colors.push((number, &key["color.".len()..], uncommented(value)));
                 None
             }
             Some((key, _)) => Some(format!("нет настройки \"{key}\"")),
             None => Some("нет знака равенства".into()),
         };
-        problems
-            .extend(problem.map(|problem| format!("настройки, строка {}: {problem}", number + 1)));
+        problems.extend(problem.map(|problem| (number, problem)));
     }
     // Отдельные цвета ложатся поверх темы, где бы в файле она ни была выбрана.
     for (number, name, value) in colors {
         let color = value.strip_prefix('#').filter(|hex| hex.len() == 6);
         let color = color.and_then(|hex| u32::from_str_radix(hex, 16).ok());
-        match (settings.theme.color(&name), color) {
+        match (settings.theme.color(name), color) {
             (Some(place), Some(color)) => *place = color,
-            (None, _) => problems.push(format!(
-                "настройки, строка {}: нет цвета \"{name}\"",
-                number + 1
-            )),
-            (_, None) => problems.push(format!(
-                "настройки, строка {}: цвет \"{value}\" не в виде #rrggbb",
-                number + 1
-            )),
+            (None, _) => problems.push((number, format!("нет цвета \"{name}\""))),
+            (_, None) => problems.push((number, format!("цвет \"{value}\" не в виде #rrggbb"))),
         }
     }
+    problems.sort();
+    let problems = problems.into_iter();
 
-    (settings, problems)
+    (
+        settings,
+        problems
+            .map(|(number, problem)| format!("настройки, строка {}: {problem}", number + 1))
+            .collect(),
+    )
+}
+
+/// Значение без комментария: комментарий начинается с решётки после пробела или таба;
+/// решётка в начале значения - запись цвета.
+fn uncommented(value: &str) -> &str {
+    let comment = value
+        .match_indices('#')
+        .find(|&(at, _)| value[..at].ends_with([' ', '\t']));
+
+    comment.map_or(value, |(at, _)| value[..at].trim_end())
 }
 
 #[cfg(test)]

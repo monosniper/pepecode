@@ -26,7 +26,7 @@ use crate::{
     paint::{self, Area, Canvas, Painter},
     save,
     scroll::Scroller,
-    settings::{self, Settings},
+    settings,
 };
 
 mod guard;
@@ -100,8 +100,6 @@ pub enum Event {
     Recent(Vec<(PathBuf, String)>),
     /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
     Chosen(Result<Option<PathBuf>, String>),
-    /// Настройки, перечитанные после сохранения их файла, и строки, которые не удалось понять.
-    Settings(Settings, Vec<String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -359,7 +357,8 @@ impl App {
     fn status(&self) -> String {
         let failure =
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
-        let failure = match self.busy.first() {
+        // Хвост строки: ошибка записи и подпись идущей фоновой работы.
+        let tail = match self.busy.first() {
             Some(work) => format!("{failure} · {work}…"),
             None => failure,
         };
@@ -367,9 +366,9 @@ impl App {
             self.guard.notice().or(self.notice.as_deref()),
             self.tabs.get(self.active),
         ) {
-            (Some(notice), _) => return format!(" {notice}{failure}"),
+            (Some(notice), _) => return format!(" {notice}"),
             (None, Some(editor)) => editor,
-            (None, None) => return failure,
+            (None, None) => return tail.replacen(" ·", "", 1),
         };
         let path = editor.buffer().path();
         let path = path
@@ -377,11 +376,11 @@ impl App {
             .unwrap_or(path)
             .display();
         if !editor.buffer().is_supported() {
-            return format!(" {path}{failure}");
+            return format!(" {path}{tail}");
         }
 
         format!(
-            " {path}{} · {}:{} · строк: {}{failure}",
+            " {path}{} · {}:{} · строк: {}{tail}",
             if editor.is_dirty() {
                 " · не сохранён"
             } else {
@@ -442,25 +441,21 @@ impl App {
         }
     }
 
-    /// Применяет настройки: тему и размер шрифта.
-    fn configure(&mut self, settings: Settings, problems: Vec<String>) {
+    /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
+    fn configure(&mut self, index: usize) {
+        let mut text = Vec::new();
+        // Запись в память не отказывает.
+        let _ = self.tabs[index].snapshot().write_to(&mut text);
+        let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
+        for problem in problems.iter().skip(1) {
+            log!("{problem}");
+        }
         match problems.into_iter().next() {
             Some(problem) => self.say(problem),
             None => self.redraw(),
         }
-    }
-
-    /// Перечитывает файл настроек в фоновом потоке; они приходят событием `Settings`.
-    fn reconfigure(&self, path: PathBuf) {
-        let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            let (settings, problems) =
-                settings::parse(&fs::read_to_string(path).unwrap_or_default());
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Settings(settings, problems));
-        });
     }
 
     fn is_dirty(&self) -> bool {
@@ -508,7 +503,6 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
             Event::Recent(recent) => self.recent = recent,
-            Event::Settings(settings, problems) => return self.configure(settings, problems),
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Saved(saved) => {
                 let mut failure = None;
@@ -518,7 +512,7 @@ impl ApplicationHandler<Event> for App {
                             self.tabs[index].apply(Command::Saved(state));
                             log!("записан {}", path.display());
                             if settings::path().as_deref() == Some(&path) {
-                                self.reconfigure(path);
+                                self.configure(index);
                             }
                         }
                         // Вкладку закрыли, пока файл писался.
@@ -828,8 +822,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         None => (None, None),
     };
     // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
-    let text = settings::path().and_then(|path| fs::read_to_string(path).ok());
-    let (settings, problems) = settings::parse(&text.unwrap_or_default());
+    let (settings, problems) = settings::load();
     for problem in &problems {
         log!("{problem}");
     }

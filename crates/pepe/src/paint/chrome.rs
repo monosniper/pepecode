@@ -6,7 +6,9 @@ use std::{
 use cosmic_text::FontSystem;
 use pepe_core::{Editor, Tree};
 
-use super::{Area, Canvas, Laid, Painter, draw, icons, line_height, shape, text_height};
+use super::{
+    Area, Canvas, Laid, Painter, draw, icons, line_height, shape, shape_with, text_height,
+};
 
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
@@ -20,7 +22,7 @@ const INDENT: usize = 2;
 const TAB_PADDING: usize = 8;
 /// Ячейки строки дерева перед именем: знак раскрытия и иконка по две ячейки, пробел.
 const ROW_PADDING: usize = 5;
-/// Ширина знака закрытия с пробелами вокруг него, в символах.
+/// Ячейки в конце вкладки, нажатие в которые закрывает её: знак закрытия и отступ.
 const CLOSE_WIDTH: usize = 3;
 /// Число подписей, после которого кэш подписей сбрасывается.
 const LABELS: usize = 2048;
@@ -264,7 +266,13 @@ impl Painter {
         top: i32,
         color: u32,
     ) {
-        let laid = label(&mut self.labels, &mut self.fonts, sign, scale);
+        if self.signs.0 != scale {
+            self.signs = (scale, HashMap::new());
+        }
+        let fonts = &mut self.fonts;
+        let laid = (self.signs.1.entry(sign)).or_insert_with(|| {
+            shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, icons::FAMILY)
+        });
         draw(
             canvas,
             &mut self.fonts,
