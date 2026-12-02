@@ -357,16 +357,14 @@ impl App {
     fn status(&self) -> String {
         let failure =
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
-        // Хвост строки: ошибка записи и подпись идущей фоновой работы.
-        let tail = match self.busy.first() {
-            Some(work) => format!("{failure} · {work}…"),
-            None => failure,
-        };
+        // Подпись идущей фоновой работы видна при любом содержимом строки.
+        let work = (self.busy.first()).map_or(String::new(), |work| format!(" · {work}…"));
+        let tail = format!("{failure}{work}");
         let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
             self.tabs.get(self.active),
         ) {
-            (Some(notice), _) => return format!(" {notice}"),
+            (Some(notice), _) => return format!(" {notice}{work}"),
             (None, Some(editor)) => editor,
             (None, None) => return tail.replacen(" ·", "", 1),
         };
@@ -511,7 +509,10 @@ impl ApplicationHandler<Event> for App {
                         (Ok(state), Some(index)) => {
                             self.tabs[index].apply(Command::Saved(state));
                             log!("записан {}", path.display());
-                            if settings::path().as_deref() == Some(&path) {
+                            // Правка, набранная за время записи, на диск не попала:
+                            // настройки применит её сохранение.
+                            let written = !self.tabs[index].is_dirty();
+                            if written && settings::path().as_deref() == Some(&path) {
                                 self.configure(index);
                             }
                         }

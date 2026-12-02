@@ -100,7 +100,10 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     }
     // Отдельные цвета ложатся поверх темы, где бы в файле она ни была выбрана.
     for (number, name, value) in colors {
-        let color = value.strip_prefix('#').filter(|hex| hex.len() == 6);
+        let color = value.strip_prefix('#');
+        // Знак перед числом разбор шестнадцатеричного числа принял бы за его часть.
+        let color =
+            color.filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
         let color = color.and_then(|hex| u32::from_str_radix(hex, 16).ok());
         match (settings.theme.color(name), color) {
             (Some(place), Some(color)) => *place = color,
@@ -156,7 +159,7 @@ mod tests {
     #[test]
     fn lines_that_make_no_sense_are_reported_and_skipped() {
         let (settings, problems) = parse(
-            "theme = neon\nfont_size = 99\nwat = 1\nпросто слова\ncolor.nose = #000000\ncolor.text = red\nfont_size = 16\n",
+            "theme = neon\nfont_size = 99\nwat = 1\nпросто слова\ncolor.nose = #000000\ncolor.text = red\nfont_size = 16\ncolor.dim = #+12345\n",
         );
 
         assert_eq!(settings.theme, Theme::DARK);
@@ -170,6 +173,7 @@ mod tests {
                 "настройки, строка 4: нет знака равенства",
                 "настройки, строка 5: нет цвета \"nose\"",
                 "настройки, строка 6: цвет \"red\" не в виде #rrggbb",
+                "настройки, строка 8: цвет \"#+12345\" не в виде #rrggbb",
             ]
         );
     }

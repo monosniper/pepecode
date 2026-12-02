@@ -121,7 +121,11 @@ impl App {
         self.scroller.stop();
         self.sideways.stop();
         (self.dragging, self.grabbed, self.clicked) = (false, None, None);
-        self.notice = None;
+        // Гаснет только предупреждение о закрытии прежней вкладки: остальные сообщения ждут
+        // действия пользователя.
+        if self.notice.as_deref() == Some(TAB_UNSAVED) {
+            self.notice = None;
+        }
         self.guard.acted();
         self.shown = self.tabs.get(self.active).map_or(0.0, Editor::top);
         self.scrolled = None;

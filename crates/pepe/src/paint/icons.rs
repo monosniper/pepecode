@@ -22,7 +22,8 @@ pub fn file(name: &str) -> (char, Option<u32>) {
     let name = name.to_ascii_lowercase();
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
     let (sign, color) = match (name.as_str(), extension) {
-        (name, _) if name.starts_with("dockerfile") => ('\u{e650}', 0x2496ed),
+        ("dockerfile", _) => ('\u{e650}', 0x2496ed),
+        (name, _) if name.starts_with("dockerfile.") => ('\u{e650}', 0x2496ed),
         ("makefile", _) => ('\u{e673}', 0xe37933),
         ("license" | "license.md" | "copying", _) => ('\u{e60a}', 0xcbcb41),
         (".gitignore" | ".gitattributes" | ".gitmodules", _) => ('\u{e702}', 0xf14e32),
@@ -81,6 +82,7 @@ mod tests {
         assert_eq!(file("README"), (FILE, None));
         assert_eq!(file(".env").0, '\u{e615}');
         assert_eq!(file("Dockerfile.dev").0, file("dockerfile").0);
+        assert_eq!(file("dockerfile-notes.md").0, file("a.md").0);
         assert_eq!(file("license").0, '\u{e60a}');
     }
 
