@@ -51,8 +51,13 @@ impl App {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
-        let Some(language) = self.language(self.active) else {
-            return self.say("языковой сервер: модуль языка выключен или файл больше 1 МБ".into());
+        let language = self
+            .language(self.active)
+            .filter(|_| editor.buffer().is_supported());
+        let Some(language) = language else {
+            let why = "нет включённого модуля языка, файл не текст или больше 1 МБ";
+
+            return self.say(format!("языковой сервер не спрошен: {why}"));
         };
         let command = self.commands[language.module()].clone();
         if command.is_empty() {
@@ -72,11 +77,7 @@ impl App {
             position: (cursor.line, before.encode_utf16().count()),
         };
         if !self.services.contains_key(&command) {
-            // Без проекта сервер смотрит на каталог файла.
-            let root = match self.has_project() {
-                true => self.tree.root(),
-                false => question.file.parent().unwrap_or(&question.file),
-            };
+            let root = self.tree.root();
             // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
             // сборки и процедурные макросы.
             let options = match (language, &self.base) {
@@ -103,12 +104,16 @@ impl App {
                 Err(error) => return self.say(error),
             }
         }
+        // Прежний вопрос, какому бы серверу он ни был задан, отменяется.
+        for service in self.services.values_mut() {
+            service
+                .asked
+                .retain(|_, asked| matches!(asked, Asked::Start));
+            service.wanted = None;
+        }
         let Some(service) = self.services.get_mut(&command) else {
             return;
         };
-        service
-            .asked
-            .retain(|_, asked| matches!(asked, Asked::Start));
         service.wanted = Some(question);
         if service.ready {
             ask(service);
@@ -193,6 +198,7 @@ impl App {
                     path: file,
                 });
                 let hits = hits.collect();
+                self.dismiss();
                 self.offer(hits);
                 self.focus(true);
             }
@@ -219,8 +225,8 @@ impl App {
         self.rest();
     }
 
-    /// Вкладка файла закрыта или её текст заменён: серверы забывают свой текст файла
-    /// и читают его с диска.
+    /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла
+    /// и читают его с диска, вопрос о нём отменяется.
     pub(super) fn shut(&mut self, file: &std::path::Path) {
         for service in self.services.values_mut() {
             if service.opened.remove(file).is_some() {
@@ -229,7 +235,9 @@ impl App {
                     .server
                     .notify("textDocument/didClose", document, None);
             }
+            service.wanted.take_if(|question| question.file == file);
         }
+        self.rest();
     }
 
     /// Снимает подпись о вопросе серверу, когда ответа не ждёт ни один вопрос.

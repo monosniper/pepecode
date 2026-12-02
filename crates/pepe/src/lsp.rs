@@ -94,7 +94,7 @@ impl Server {
                     _ => true,
                 };
                 if !sent {
-                    return;
+                    break;
                 }
             }
             // Ошибка отправки означает, что цикл событий уже завершён.
@@ -141,6 +141,7 @@ impl Drop for Server {
         // и потомками. Ошибка означает, что он уже завершился сам.
         let group = format!("-{}", self.process.id());
         let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
+        let _ = self.process.kill();
         let _ = self.process.wait();
     }
 }
