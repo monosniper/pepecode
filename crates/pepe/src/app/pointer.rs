@@ -133,6 +133,7 @@ impl App {
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
     /// в то же место выделяет слово. Возвращает, начинается ли протяжка.
     pub(super) fn click(&mut self) -> bool {
+        self.doomed = None;
         let Some(cursor) = self.pointed(self.pointer.y) else {
             self.clicked = None;
 

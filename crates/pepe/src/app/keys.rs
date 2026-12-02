@@ -34,6 +34,10 @@ impl App {
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         self.clicked = None;
+        // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
+        if event.logical_key != Key::Named(NamedKey::Delete) {
+            self.doomed = None;
+        }
         let (ctrl, shift) = (self.modifiers.control_key(), self.modifiers.shift_key());
         // Место клавиши, а не её символ: сочетание не зависит от раскладки.
         if self.modifiers.alt_key() && event.physical_key == PhysicalKey::Code(KeyCode::Digit1) {
@@ -72,6 +76,8 @@ impl App {
                 'f' => self.ask(Ask::Find),
                 'p' => self.ask(Ask::File),
                 'b' if shift => self.ask(Ask::Branch),
+                // В окне просмотра сочетание возвращает список изменённых файлов.
+                'm' if shift && self.base.is_some() => self.review(),
                 'm' if shift => self.ask(Ask::Review),
                 // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает предупреждение.
                 'w' if !event.repeat => self.close(self.active),

@@ -142,8 +142,9 @@ pub enum Event {
     Pictured(PathBuf, Result<Picture, String>),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
     Stamped(PathBuf, Option<Stamp>),
-    /// Файл, изменившийся на диске, прочитан заново; номер - состояние текста вкладки при сверке.
-    Reloaded(Buffer, u64),
+    /// Файл, изменившийся на диске, прочитан заново: состояние текста вкладки при сверке
+    /// и отметка диска, снятая перед чтением.
+    Reloaded(Buffer, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
@@ -760,12 +761,14 @@ impl ApplicationHandler<Event> for App {
             Event::Pictured(path, Err(error)) => {
                 return self.say(format!("{}: {error}", path.display()));
             }
-            Event::Reloaded(buffer, state) => return self.reloaded(buffer, state),
+            Event::Reloaded(buffer, state, stamp) => {
+                return self.reloaded(buffer, state, stamp);
+            }
             Event::Filed(Ok(filed)) => return self.filed(filed),
             Event::Filed(Err(error)) => return self.say(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
-                let mut failure = None;
+                let (mut failure, mut failed) = (None, 0);
                 for (path, saved) in saved {
                     match (saved, self.tab_of(&path)) {
                         (Ok(state), Some(index)) => {
@@ -783,10 +786,17 @@ impl ApplicationHandler<Event> for App {
                         (Ok(_), None) => {}
                         (Err(error), _) => {
                             log!("{error}");
+                            failed += 1;
                             failure.get_or_insert(error);
                         }
                     }
                 }
+                // Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное
+                // сохранение не затёрло их молча.
+                let failure = failure.map(|failure| match failed {
+                    1 => failure,
+                    _ => format!("{failure}; не записано файлов: {failed}"),
+                });
                 let next = self.guard.saved(failure, self.is_dirty());
                 self.follow(next, event_loop);
             }

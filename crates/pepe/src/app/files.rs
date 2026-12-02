@@ -50,8 +50,7 @@ impl App {
                 let changed = now.is_some() && now != known;
                 if let Some(buffer) = changed.then(|| Buffer::open(&path).ok()).flatten() {
                     // Ошибка отправки означает, что цикл событий уже завершён.
-                    let _ = proxy.send_event(Event::Stamped(path, now));
-                    let _ = proxy.send_event(Event::Reloaded(buffer, state));
+                    let _ = proxy.send_event(Event::Reloaded(buffer, state, now));
                 }
             });
         }
@@ -59,7 +58,7 @@ impl App {
 
     /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
     /// не правили и несохранённых правок в ней нет.
-    pub(super) fn reloaded(&mut self, buffer: Buffer, state: u64) {
+    pub(super) fn reloaded(&mut self, buffer: Buffer, state: u64, stamp: Option<Stamp>) {
         let Some(index) = self.tab_of(buffer.path()) else {
             return;
         };
@@ -68,6 +67,12 @@ impl App {
             return;
         }
         log!("перечитан с диска {}", buffer.path().display());
+        // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
+        // сохранении предупредит, что файл изменён.
+        match stamp {
+            Some(stamp) => self.stamps.insert(buffer.path().to_owned(), stamp),
+            None => self.stamps.remove(buffer.path()),
+        };
         self.tabs[index].apply(Command::Reload(buffer));
         self.highlight(index);
         self.blame(index);
@@ -274,6 +279,7 @@ impl App {
                     // Всё, что помнилось по прежнему пути, переезжает на новый.
                     self.colors.remove(&path);
                     self.blames.remove(&path);
+                    self.changes.remove(&path);
                     if let Some(picture) = self.pictures.remove(&path) {
                         self.pictures.insert(moved.clone(), picture);
                     }
@@ -283,6 +289,7 @@ impl App {
                     self.tabs[index].apply(Command::Retarget(moved));
                     self.highlight(index);
                     self.blame(index);
+                    self.diff(index);
                 }
                 self.relist(&old);
                 self.tree.choose(new);

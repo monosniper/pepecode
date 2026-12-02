@@ -176,6 +176,8 @@ impl App {
             self.painter.mark(Arc::default());
             self.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch);
             self.grepped += 1;
+            // Ответ буфера обмена, запрошенный этой строкой, в следующую не попадёт.
+            self.pasting_prompt = false;
             self.redraw();
         }
     }
@@ -376,11 +378,16 @@ impl App {
         let last = self.hits.len().saturating_sub(1);
         let hit = self.hit.saturating_add_signed(rows).min(last);
         if std::mem::replace(&mut self.hit, hit) != hit {
-            // Список рисуется целыми строками: страница считается в целых.
-            let (hit, page) = (hit as f64, self.tree_page().floor().max(1.0));
-            self.hits_top = self.hits_top.clamp((hit + 1.0 - page).max(0.0), hit);
+            self.reveal_hit();
             self.redraw();
         }
+    }
+
+    /// Прокручивает список так, чтобы выбранная строка была видна.
+    pub(super) fn reveal_hit(&mut self) {
+        // Список рисуется целыми строками: страница считается в целых.
+        let (hit, page) = (self.hit as f64, self.tree_page().floor().max(1.0));
+        self.hits_top = self.hits_top.clamp((hit + 1.0 - page).max(0.0), hit);
     }
 
     /// Выбирает строку списка `row`, считая от первой видимой, и открывает её; список файлов

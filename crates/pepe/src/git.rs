@@ -114,7 +114,10 @@ pub fn review(link: &str) -> Option<Review> {
 
         signs && !part.is_empty() && part != "." && part != ".." && !part.starts_with('-')
     };
-    let named = plain(host.split(':').next()?) && repository.split('/').all(plain);
+    // После двоеточия в узле - только порт: `узел:имя@другой` увёл бы запрос на другой узел.
+    let (name, port) = host.split_once(':').unwrap_or((host, "0"));
+    let port = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+    let named = plain(name) && port && repository.split('/').all(plain);
 
     named.then(|| Review {
         host: host.to_owned(),

@@ -250,10 +250,6 @@ impl App {
                 _ => {}
             };
         }
-        // Удаление ждёт второго нажатия Delete подряд: другая клавиша его отменяет.
-        if *key != NamedKey::Delete {
-            self.doomed = None;
-        }
         match key {
             NamedKey::Insert => return self.ask_create(),
             NamedKey::F2 => return self.ask_rename(),

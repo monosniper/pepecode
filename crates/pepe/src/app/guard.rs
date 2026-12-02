@@ -44,6 +44,8 @@ impl Guard {
         if failure.is_some() {
             // После отказа записи закрытие снова начинается с предупреждения.
             (self.quitting, self.warned) = (false, false);
+            // Повторное сохранение, нажатое до отказа, не пишет в обход него.
+            self.resave = false;
         }
         self.failure = failure;
         // Правок не осталось - предупреждать не о чем.
