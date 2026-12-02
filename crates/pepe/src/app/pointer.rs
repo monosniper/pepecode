@@ -185,25 +185,34 @@ impl App {
         }
     }
 
-    /// Скорость автопрокрутки в строках в секунду: не ноль, пока при протяжке указатель стоит
-    /// за краем текста.
-    pub(super) fn drag_speed(&self) -> f64 {
-        match &self.surface {
-            Some(surface) if self.dragging => {
-                let window = surface.window();
-                let line_height = paint::line_height(window.scale_factor() as f32) as f64;
+    /// Скорость автопрокрутки вниз, в строках в секунду, и вправо, в символах в секунду: не ноль,
+    /// пока при протяжке указатель стоит за краем текста. Правым краем служит полоса прокрутки:
+    /// в окне во весь экран указателю некуда уйти правее.
+    pub(super) fn drag_speed(&mut self) -> (f64, f64) {
+        let (Some(surface), Some(editor), true) =
+            (&self.surface, self.tabs.get(self.active), self.dragging)
+        else {
+            return (0.0, 0.0);
+        };
+        let window = surface.window();
+        let scale = window.scale_factor() as f32;
+        let (width, at) = (pane(window, self.split).width, self.pointer);
+        let cell = f64::from(self.painter.cell_width(scale));
+        let numbers = width as f64 - self.painter.text_columns(width, scale, editor) * cell;
+        let line_height = paint::line_height(scale) as f64;
 
-                drag_speed(self.pointer.y, text_height(window, self.split), line_height)
-            }
-            _ => 0.0,
-        }
+        (
+            drag_speed(at.y, 0.0, text_height(window, self.split), line_height),
+            drag_speed(at.x, numbers, paint::bar_left(width, scale) as f64, cell),
+        )
     }
 
     /// Шаг автопрокрутки: область просмотра едет в сторону указателя.
     /// Возвращает, нужен ли следующий кадр.
     pub(super) fn drag_scroll(&mut self, now: Instant) -> bool {
-        let speed = self.drag_speed();
-        let (Some(editor), true) = (self.tabs.get_mut(self.active), speed != 0.0) else {
+        let (down, right) = self.drag_speed();
+        let (Some(editor), true) = (self.tabs.get_mut(self.active), (down, right) != (0.0, 0.0))
+        else {
             self.dragged = None;
 
             return false;
@@ -213,8 +222,9 @@ impl App {
             return true;
         };
         let elapsed = (now - before).as_secs_f64().min(DRAG_STEP);
+        let scrolled = editor.apply(Command::Scroll(down * elapsed));
 
-        editor.apply(Command::Scroll(speed * elapsed))
+        self.slide(right * elapsed) | scrolled
     }
 }
 
@@ -223,17 +233,20 @@ fn is_double_click(elapsed: Duration, first: Cursor, second: Cursor) -> bool {
     first == second && elapsed < DOUBLE_CLICK
 }
 
-/// Скорость автопрокрутки в строках в секунду для указателя на высоте `y` при тексте высотой
-/// `height`: ноль внутри текста, за краем растёт с расстоянием до него.
-fn drag_speed(y: f64, height: f64, line_height: f64) -> f64 {
-    let over = if y < 0.0 { y } else { (y - height).max(0.0) };
+/// Скорость автопрокрутки в строках или символах в секунду для указателя в точке `at` оси, вдоль
+/// которой текст занимает отрезок от `from` до `to`, при строке или символе размером `unit`:
+/// ноль внутри текста, за краем растёт с расстоянием до него.
+fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
+    let over = if at < from {
+        at - from
+    } else {
+        (at - to).max(0.0)
+    };
     if over == 0.0 {
         return 0.0;
     }
 
-    (10.0 + over.abs() / line_height * 15.0)
-        .min(300.0)
-        .copysign(over)
+    (10.0 + over.abs() / unit * 15.0).min(300.0).copysign(over)
 }
 
 #[cfg(test)]
@@ -242,7 +255,7 @@ mod tests {
 
     #[test]
     fn drag_speed_grows_with_the_distance_beyond_the_text() {
-        let speed = |y| drag_speed(y, 660.0, 22.0);
+        let speed = |y| drag_speed(y, 0.0, 660.0, 22.0);
 
         assert_eq!(speed(0.0), 0.0);
         assert_eq!(speed(659.0), 0.0);
@@ -251,6 +264,10 @@ mod tests {
         assert_eq!(speed(-22.0), -25.0);
         assert_eq!(speed(-44.0), -40.0);
         assert_eq!(speed(1e6), 300.0);
+        // Вбок: текст от номеров строк (60) до полосы прокрутки (700), символ 8 пикселей.
+        assert_eq!(drag_speed(52.0, 60.0, 700.0, 8.0), -25.0);
+        assert_eq!(drag_speed(60.0, 60.0, 700.0, 8.0), 0.0);
+        assert_eq!(drag_speed(708.0, 60.0, 700.0, 8.0), 25.0);
     }
 
     #[test]

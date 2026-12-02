@@ -583,7 +583,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
-                if self.drag_speed() != 0.0
+                if self.drag_speed() != (0.0, 0.0)
                     && let Some(surface) = &self.surface
                 {
                     surface.window().request_redraw();
