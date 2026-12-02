@@ -42,8 +42,8 @@ pub struct Painter {
     rows: HashMap<usize, Row>,
     /// Ширина кадра, масштаб и число цифр в номерах строк, для которых разложены `rows`.
     rows_for: (usize, f32, usize),
-    /// Ширина символа при масштабе из `rows_for`.
-    cell: f32,
+    /// Масштаб и ширина символа при нём.
+    cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
     labels: (f32, HashMap<String, Laid>),
 }
@@ -99,7 +99,7 @@ struct Laid {
 }
 
 /// Прямоугольник кадра, в пикселях.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct Area {
     pub left: usize,
     pub top: usize,
@@ -158,7 +158,7 @@ impl Painter {
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0),
-            cell: 0.0,
+            cell: (0.0, 0.0),
             labels: (0.0, HashMap::new()),
         }
     }
@@ -180,11 +180,18 @@ impl Painter {
                 self.text(canvas, scale, editor, caret);
             }
             Some(_) => {
-                let laid = shape(&mut self.fonts, UNSUPPORTED, scale);
+                let laid = chrome::label(&mut self.labels, &mut self.fonts, UNSUPPORTED, scale);
                 let left = ((width as f32 - laid.width) / 2.0).max(0.0);
                 let top = (status_top - line_height(scale) as i32) / 2;
-                let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-                draw(canvas, fonts, glyphs, &laid, left, top, DIM);
+                draw(
+                    canvas,
+                    &mut self.fonts,
+                    &mut self.glyphs,
+                    laid,
+                    left,
+                    top,
+                    DIM,
+                );
             }
             None => {}
         }
@@ -209,6 +216,7 @@ impl Painter {
 
     fn text(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, caret: bool) {
         let Area { width, height, .. } = canvas.area;
+        let cell = self.cell_width(scale);
         let buffer = editor.buffer();
         let digits = buffer.line_count().ilog10() as usize + 1;
         let Self {
@@ -216,16 +224,13 @@ impl Painter {
             glyphs,
             rows,
             rows_for,
-            cell,
             ..
         } = self;
         let laid_for = (width, scale, digits);
         if *rows_for != laid_for {
             rows.clear();
             *rows_for = laid_for;
-            *cell = shape(fonts, "0", scale).width;
         }
-        let cell = *cell;
         let line_height = line_height(scale);
         let status_top = text_height(height, scale);
         let (first, hidden) = origin(editor, scale);
@@ -369,22 +374,22 @@ impl Painter {
         let line = (first + (y as usize + hidden) / line_height(scale))
             .min(editor.buffer().line_count() - 1);
         let row = self.rows.get(&line)?;
-        let shift = (editor.left() as f32 * self.cell).round();
+        let shift = (editor.left() as f32 * self.cell.1).round();
         // Точка на номерах строк считается стоящей на их правом краю: левее него окно из кэша
         // и свежее окно могут начинаться с разных символов.
         let gutter = row.number.width;
-        let x = (x as f32).max(gutter) - gutter + shift - row.from_cell as f32 * self.cell;
+        let x = (x as f32).max(gutter) - gutter + shift - row.from_cell as f32 * self.cell.1;
 
         Some((line, x, row))
     }
 
     /// Ширина символа в пикселях.
     pub fn cell_width(&mut self, scale: f32) -> f32 {
-        if self.rows_for.1 == scale {
-            self.cell
-        } else {
-            shape(&mut self.fonts, "0", scale).width
+        if self.cell.0 != scale {
+            self.cell = (scale, shape(&mut self.fonts, "0", scale).width);
         }
+
+        self.cell.1
     }
 
     /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше одного.

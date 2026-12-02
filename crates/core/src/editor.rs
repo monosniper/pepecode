@@ -146,7 +146,10 @@ impl Editor {
         self.undo.last().map_or(0, |edit| edit.id)
     }
 
-    pub fn snapshot(&self) -> Snapshot {
+    /// Снимок текста для записи. Набор на нём завершается: следующая буква начинает новую
+    /// правку, и состояние снимка остаётся в стопке отмены, чтобы ответ записи его узнал.
+    pub fn snapshot(&mut self) -> Snapshot {
+        self.typing = false;
         Snapshot {
             path: self.buffer.path.clone(),
             text: self.buffer.text.clone(),
@@ -176,6 +179,9 @@ impl Editor {
 
                 return std::mem::replace(&mut self.left, left) != left;
             }
+            // Состояние другого редактора (файл закрыли и открыли заново, пока он писался)
+            // не помечает этот ни сохранённым, ни изменённым.
+            Command::Saved(state) if !self.knows(state) => return false,
             Command::Saved(state) => return std::mem::replace(&mut self.saved, state) != state,
             Command::Move { motion, select } => {
                 let vertical = matches!(motion, Motion::Lines(_));
@@ -314,6 +320,11 @@ impl Editor {
         }
 
         text
+    }
+
+    /// Было ли у этого текста состояние `state`: исходное или после одной из правок в стопках.
+    fn knows(&self, state: u64) -> bool {
+        state == 0 || (self.undo.iter().chain(&self.redo)).any(|edit| edit.id == state)
     }
 
     /// Заменяет символы `range` на `text` и ставит курсор после вставленного.
@@ -1041,5 +1052,40 @@ mod tests {
         assert!(!editor.apply(Command::NewLine));
         assert!(!editor.is_dirty());
         assert_eq!(editor.buffer().line_len(0), 0);
+    }
+
+    #[test]
+    fn saved_state_of_another_editor_is_ignored() {
+        let mut first = Editor::new(buffer("saved-first", "а"));
+        first.apply(Command::Type("б".into()));
+        let mut second = Editor::new(buffer("saved-second", "а"));
+
+        // Ответ записи первого редактора не делает нетронутый второй изменённым.
+        assert!(!second.apply(Command::Saved(first.state())));
+        assert!(!second.is_dirty());
+        assert!(first.apply(Command::Saved(first.state())));
+        assert!(!first.is_dirty());
+        // Отменённое состояние остаётся своим.
+        let state = first.state();
+        first.apply(Command::Undo);
+        first.apply(Command::Saved(0));
+        assert!(first.apply(Command::Saved(state)));
+        assert!(first.is_dirty());
+    }
+
+    #[test]
+    fn typing_after_a_snapshot_is_a_new_undo_step() {
+        let mut editor = Editor::new(buffer("snapshot-step", ""));
+        editor.apply(Command::Type("а".into()));
+        let saved = editor.state();
+        editor.snapshot();
+        editor.apply(Command::Type("б".into()));
+
+        // Запись снимка завершилась после следующей буквы: отмена возвращает к записанному.
+        assert!(editor.apply(Command::Saved(saved)));
+        assert!(editor.is_dirty());
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "а");
+        assert!(!editor.is_dirty());
     }
 }

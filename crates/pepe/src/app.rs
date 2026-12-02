@@ -320,35 +320,36 @@ impl App {
     }
 
     fn status(&self) -> String {
-        match (
+        let failure =
+            (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
+        let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
             self.tabs.get(self.active),
         ) {
-            (Some(notice), _) => format!(" {notice}"),
-            (None, Some(editor)) if !editor.buffer().is_supported() => {
-                format!(" {}", editor.buffer().path().display())
-            }
-            (None, Some(editor)) => format!(
-                " {}{} · {}:{} · строк: {}{}",
-                (editor.buffer().path())
-                    .strip_prefix(self.tree.root())
-                    .unwrap_or(editor.buffer().path())
-                    .display(),
-                if editor.is_dirty() {
-                    " · не сохранён"
-                } else {
-                    ""
-                },
-                editor.cursor().line + 1,
-                editor.cursor().column + 1,
-                editor.buffer().line_count(),
-                self.guard
-                    .failure
-                    .as_ref()
-                    .map_or(String::new(), |failure| format!(" · {failure}")),
-            ),
-            (None, None) => String::new(),
+            (Some(notice), _) => return format!(" {notice}"),
+            (None, Some(editor)) => editor,
+            (None, None) => return failure,
+        };
+        let path = editor.buffer().path();
+        let path = path
+            .strip_prefix(self.tree.root())
+            .unwrap_or(path)
+            .display();
+        if !editor.buffer().is_supported() {
+            return format!(" {path}{failure}");
         }
+
+        format!(
+            " {path}{} · {}:{} · строк: {}{failure}",
+            if editor.is_dirty() {
+                " · не сохранён"
+            } else {
+                ""
+            },
+            editor.cursor().line + 1,
+            editor.cursor().column + 1,
+            editor.buffer().line_count(),
+        )
     }
 
     /// Выполняет решение `Guard`: пишет все файлы с несохранёнными правками в фоновом потоке
@@ -356,7 +357,7 @@ impl App {
     fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
         match next {
             Next::Save => {
-                let dirty = self.tabs.iter().filter(|editor| editor.is_dirty());
+                let dirty = self.tabs.iter_mut().filter(|editor| editor.is_dirty());
                 let jobs: Vec<_> = dirty
                     .map(|editor| (editor.snapshot(), editor.state()))
                     .collect();

@@ -62,6 +62,10 @@ impl App {
     /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью,
     /// двойная стрелка на границе панели.
     pub(super) fn aim(&mut self) {
+        // Посреди жеста вид указателя не меняется.
+        if self.dragging || self.grabbed.is_some() || self.resizing {
+            return;
+        }
         let icon = match self.zone {
             Zone::Grip => CursorIcon::EwResize,
             Zone::Pane if !self.hovered => CursorIcon::Text,

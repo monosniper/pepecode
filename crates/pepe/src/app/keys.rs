@@ -45,6 +45,9 @@ impl App {
                 'z' | 'y' | 'a' | 'x' | 'v' if self.browsing => {}
                 // Удержание клавиши не ставит запись в очередь повторно.
                 's' if !event.repeat && !self.tabs.is_empty() => {
+                    // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
+                    // начинается с него заново, а ошибка записи видна в строке статуса.
+                    self.notice = None;
                     let next = self.guard.save();
                     self.follow(next, event_loop);
                 }

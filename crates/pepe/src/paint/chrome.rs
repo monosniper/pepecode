@@ -220,10 +220,10 @@ fn name(editor: &Editor) -> std::borrow::Cow<'_, str> {
 }
 
 /// Разложенная подпись из кэша: подписи вкладок и строк дерева повторяются из кадра в кадр.
-fn label<'a>(
+pub(super) fn label<'a>(
     labels: &'a mut (f32, HashMap<String, Laid>),
     fonts: &mut FontSystem,
-    text: String,
+    text: impl Into<String>,
     scale: f32,
 ) -> &'a Laid {
     if labels.0 != scale || labels.1.len() > LABELS {
@@ -232,7 +232,7 @@ fn label<'a>(
 
     labels
         .1
-        .entry(text)
+        .entry(text.into())
         .or_insert_with_key(|text| shape(fonts, text, scale))
 }
 
