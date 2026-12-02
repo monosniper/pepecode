@@ -2,14 +2,14 @@
 
 use std::{fs, path::Path, thread};
 
-use winit::keyboard::{Key, NamedKey};
+use pepe_core::Command;
 
-use super::{App, CHATTING, Event, Hit, SEARCHING};
+use super::{App, CHATTING, Event, Hit, SEARCHING, rows};
 use crate::chat::{self, Chat, Told};
 
 impl App {
     /// Enter в строке сообщения. В показанную стенограмму сообщение уходит её чату: работающему
-    /// либо продолженному с той же сессии. Из любой другой вкладки начинается новый чат
+    /// либо запущенному заново с той же сессией. Из любой другой вкладки начинается новый чат
     /// в каталоге проекта; его стенограмма открывается вкладкой.
     pub(super) fn tell(&mut self) {
         let text = self
@@ -22,7 +22,7 @@ impl App {
             return;
         };
         let shown = self.tabs.get(self.active).map(|editor| editor.buffer());
-        let (script, root, resume) = match shown.filter(|buffer| buffer.path().starts_with(&home)) {
+        let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(&home)) {
             Some(buffer) => {
                 let first = buffer.line(0, 0..buffer.line_len(0));
                 let root = first.trim_end().strip_prefix(chat::TITLE).map(Into::into);
@@ -30,29 +30,23 @@ impl App {
                 (
                     buffer.path().to_owned(),
                     root.unwrap_or_else(|| self.tree.root().to_owned()),
-                    true,
                 )
             }
             None => match chat::session() {
-                Ok(id) => (
-                    home.join(format!("{id}.md")),
-                    self.tree.root().to_owned(),
-                    false,
-                ),
+                Ok(id) => (home.join(format!("{id}.md")), self.tree.root().to_owned()),
                 Err(error) => return self.say(error),
             },
         };
         if !self.chats.contains_key(&script) {
             let session = script.file_stem().unwrap_or_default().to_string_lossy();
-            let session = (session.as_ref(), resume);
             match Chat::start(
                 &self.claude,
                 &root,
                 script.clone(),
-                session,
+                &session,
                 self.proxy.clone(),
             ) {
-                Ok(chat) => self.chats.insert(script.clone(), (chat, false)),
+                Ok(chat) => self.chats.insert(script.clone(), (chat, 0)),
                 Err(error) => return self.say(error),
             };
             log!("чат Claude в {}: {}", root.display(), script.display());
@@ -61,9 +55,9 @@ impl App {
                 Some(format!("{}{}\n", chat::TITLE, root.display())),
             );
         }
-        if let Some((chat, working)) = self.chats.get_mut(&script) {
+        if let Some((chat, turns)) = self.chats.get_mut(&script) {
             chat.say(text.trim());
-            *working = true;
+            *turns += 1;
         }
         self.toil();
     }
@@ -71,43 +65,54 @@ impl App {
     /// Событие чата со стенограммой `script`.
     pub(super) fn chatted(&mut self, script: &Path, told: Told) {
         match told {
-            Told::Wrote => {
-                if let Some(index) = self.tab_of(script) {
-                    self.recheck(index, true);
-                }
-            }
+            Told::Wrote(text) => self.transcribe(script, text),
             // Правка Claude попадает в открытые вкладки и дерево тем же путём, что и любая
             // сделанная вне редактора.
             Told::Touched => self.sync(),
             Told::Asks(id, about, input) => {
+                log!("Claude просит разрешения: {about}");
                 self.permits
                     .push_back((script.to_owned(), id, about, input));
                 self.redraw();
             }
             Told::Done => {
-                if let Some((_, working)) = self.chats.get_mut(script) {
-                    *working = false;
+                if let Some((_, turns)) = self.chats.get_mut(script) {
+                    *turns = turns.saturating_sub(1);
                 }
                 self.toil();
             }
             Told::Ended => {
                 if self.hang_up(script) {
-                    self.say(
-                        "чат Claude завершился: следующее сообщение в его вкладке продолжит его"
-                            .into(),
-                    );
+                    self.say("чат Claude завершился: следующее сообщение в его вкладке запустит его заново".into());
                 }
             }
         }
     }
 
-    /// Клавиша при запросе разрешения: Enter разрешает вызов, Escape запрещает, остальные ждут.
-    pub(super) fn permit(&mut self, key: &Key) {
-        let allowed = match key {
-            Key::Named(NamedKey::Enter) => true,
-            Key::Named(NamedKey::Escape) => false,
-            _ => return,
+    /// Дописывает текст во вкладку стенограммы. Вид, в котором был виден её конец, идёт
+    /// за текстом; курсор и выделение остаются на местах.
+    // ponytail: текст, пришедший раньше, чем вкладка прочитала файл, во вкладку может не попасть
+    // или попасть дважды; в файле стенограммы он один раз.
+    fn transcribe(&mut self, script: &Path, text: String) {
+        let Some(index) = self.tab_of(script) else {
+            return;
         };
+        let editor = &mut self.tabs[index];
+        let (last, top) = ((editor.buffer().line_count() - 1) as f64, editor.top());
+        editor.apply(Command::Append(text));
+        if let (Some(surface), true) = (&self.surface, index == self.active) {
+            let page = rows(surface.window(), self.split) as f64;
+            if last < top + page {
+                let grown = (editor.buffer().line_count() - 1) as f64;
+                editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
+            }
+            self.painter.forget();
+            self.redraw();
+        }
+    }
+
+    /// Ответ на первый в очереди запрос разрешения.
+    pub(super) fn permit(&mut self, allowed: bool) {
         if let Some((script, id, about, input)) = self.permits.pop_front() {
             log!(
                 "разрешение Claude ({about}): {}",
@@ -129,22 +134,27 @@ impl App {
         chat.is_some()
     }
 
+    /// Стенограмма ли это: её текст ведёт чат, с клавиатуры он не правится.
+    pub(super) fn is_script(path: &Path) -> bool {
+        chat::home().is_some_and(|home| path.starts_with(home))
+    }
+
     /// Подпись в строке статуса, пока хоть один чат занят ходом.
     fn toil(&mut self) {
         self.busy.retain(|&work| work != CHATTING);
-        if self.chats.values().any(|(_, working)| *working) {
+        if self.chats.values().any(|(_, turns)| *turns > 0) {
             self.busy.push(CHATTING);
         }
         self.redraw();
     }
 
-    /// Ctrl+Shift+L: сохранённые чаты списком в панели файлов, свежие сверху.
+    /// Ctrl+Shift+L: сохранённые чаты списком в панели файлов, свежие сверху; список приходит
+    /// событием `Chats`.
     pub(super) fn saved(&mut self) {
         let Some(home) = chat::home() else {
             return;
         };
-        self.grepped += 1;
-        let (id, proxy) = (self.grepped, self.proxy.clone());
+        let proxy = self.proxy.clone();
         self.begin(SEARCHING);
         thread::spawn(move || {
             let files = fs::read_dir(&home).into_iter().flatten().flatten();
@@ -168,7 +178,20 @@ impl App {
                 })
             });
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Hits(id, hits.collect()));
+            let _ = proxy.send_event(Event::Chats(hits.collect()));
         });
+    }
+
+    /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
+    pub(super) fn listed(&mut self, chats: Vec<Hit>) {
+        if self.prompt.is_some() {
+            return;
+        }
+        if chats.is_empty() {
+            return self.say("сохранённых чатов нет".into());
+        }
+        self.offer(chats);
+        self.focus(true);
+        self.redraw();
     }
 }

@@ -43,8 +43,14 @@ impl App {
         if self.modifiers.alt_key() && event.physical_key == PhysicalKey::Code(KeyCode::Digit1) {
             return self.toggle_panel();
         }
-        if !self.permits.is_empty() {
-            return self.permit(&event.logical_key);
+        // Ответ на запрос разрешения Claude - отдельные сочетания без автоповтора: клавиша,
+        // нажатая для другого, команду не разрешит.
+        if !self.permits.is_empty() && ctrl && !event.repeat {
+            match event.logical_key {
+                Key::Named(NamedKey::Enter) => return self.permit(true),
+                Key::Named(NamedKey::Delete) => return self.permit(false),
+                _ => {}
+            }
         }
         if self.prompt.is_some() {
             return self.typed(&event);

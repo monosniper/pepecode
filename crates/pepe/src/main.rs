@@ -10,6 +10,7 @@ mod git;
 mod lsp;
 mod paint;
 mod picture;
+mod process;
 mod save;
 mod scroll;
 mod settings;

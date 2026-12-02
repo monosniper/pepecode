@@ -1,15 +1,16 @@
-//! Чат с Claude Code: дочерний процесс `claude` в потоковом режиме. Его события дописываются
-//! текстом в файл стенограммы; этот файл редактор показывает во вкладке.
+//! Чат с Claude Code: дочерний процесс `claude` в потоковом режиме. Его события становятся
+//! текстом стенограммы: он дописывается в файл и уходит окну, которое показывает этот файл
+//! во вкладке.
 
 use std::{
+    env,
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Sender},
     thread,
-    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -19,21 +20,19 @@ use crate::app::Event;
 
 /// Начало первой строки стенограммы: за ним каталог, в котором работает чат.
 pub const TITLE: &str = "# Claude: ";
-/// Реже этого вкладка не перечитывает стенограмму, пока текст ответа набирается.
-const PACE: Duration = Duration::from_millis(50);
 /// Наибольшая длина пояснения к вызову инструмента, в символах.
 const BRIEF: usize = 160;
 
 /// Что произошло в чате.
 pub enum Told {
-    /// В стенограмму дописан текст.
-    Wrote,
+    /// Текст, дописанный в стенограмму.
+    Wrote(String),
     /// Claude изменил файл.
     Touched,
-    /// Claude просит разрешения на вызов инструмента: номер запроса, вопрос для строки ввода
+    /// Claude просит разрешения на вызов инструмента: номер запроса, вопрос для строки статуса
     /// и входные данные вызова, которые возвращаются с согласием.
     Asks(String, String, Value),
-    /// Ход окончен: Claude ждёт следующего сообщения.
+    /// Ход окончен.
     Done,
     /// Процесс завершился.
     Ended,
@@ -41,22 +40,25 @@ pub enum Told {
 
 /// Запущенный чат.
 pub struct Chat {
-    process: Child,
+    /// `None` только во время завершения.
+    process: Option<Child>,
     /// Строки для ввода процесса: их пишет отдельный поток.
     input: Sender<String>,
 }
 
 impl Chat {
     /// Запускает `claude` командой `command` (программа и аргументы через пробел) в каталоге
-    /// `root`. Сессия `session` начинается либо, при `resume`, продолжается. События чата
-    /// приходят событием `Chat` с путём стенограммы `script`.
+    /// `root`. Сессия `session` продолжается, если Claude Code её уже записал, иначе начинается.
+    /// События чата приходят событием `Chat` с путём стенограммы `script`.
     pub fn start(
         command: &str,
         root: &Path,
         script: PathBuf,
-        (session, resume): (&str, bool),
+        session: &str,
         proxy: EventLoopProxy<Event>,
     ) -> Result<Self, String> {
+        let mut words = command.split_whitespace();
+        let program = words.next().ok_or("команда claude пуста")?;
         let stream = [
             "--input-format",
             "stream-json",
@@ -68,8 +70,7 @@ impl Chat {
             "--include-hook-events",
             "--replay-user-messages",
         ];
-        let mut words = command.split_whitespace();
-        let program = words.next().ok_or("команда claude пуста")?;
+        let resume = recorded(root, session).is_some_and(|file| file.exists());
         let mut process = Command::new(program)
             .args(words)
             .args(["-p", "--verbose", "--permission-prompt-tool", "stdio"])
@@ -81,13 +82,19 @@ impl Chat {
             .env_remove("ANTHROPIC_API_KEY")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             // Своя группа процессов: с чатом завершаются и программы, запущенные им.
             .process_group(0)
             .spawn()
             .map_err(|error| format!("не удалось запустить \"{command}\": {error}"))?;
-        let (pipe, output) = (process.stdin.take(), process.stdout.take());
-        let (Some(mut pipe), Some(output)) = (pipe, output) else {
+        let pipes = (
+            process.stdin.take(),
+            process.stdout.take(),
+            process.stderr.take(),
+        );
+        let (Some(mut pipe), Some(output), Some(errors)) = pipes else {
+            crate::process::end(process);
+
             return Err("у claude нет каналов ввода и вывода".into());
         };
         let (input, lines) = mpsc::channel::<String>();
@@ -96,33 +103,49 @@ impl Chat {
             let sent = |line: String| writeln!(pipe, "{line}").and_then(|()| pipe.flush()).is_ok();
             lines.into_iter().all(sent);
         });
+        // Дописывает текст в файл стенограммы (его создаёт окно, открывая вкладку) и отдаёт окну.
+        let scribe = move || {
+            let (script, proxy) = (script.clone(), proxy.clone());
+
+            move |told: Told| {
+                if let (Told::Wrote(text), Ok(mut file)) =
+                    (&told, OpenOptions::new().append(true).open(&script))
+                {
+                    // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и так.
+                    let _ = file.write_all(text.as_bytes());
+                }
+
+                proxy.send_event(Event::Chat(script.clone(), told)).is_ok()
+            }
+        };
+        let complain = scribe();
         thread::spawn(move || {
-            let tell = |told| proxy.send_event(Event::Chat(script.clone(), told)).is_ok();
-            let (mut open, mut stale, mut shown) = (false, false, Instant::now() - PACE);
+            // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча.
+            let mut said = String::new();
+            let _ = errors.take(64 << 10).read_to_string(&mut said);
+            if !said.trim().is_empty() {
+                complain(Told::Wrote(format!("[claude] {}\n", said.trim())));
+            }
+        });
+        let tell = scribe();
+        thread::spawn(move || {
+            let mut open = false;
             let events = BufReader::new(output).lines().map_while(Result::ok);
             for event in events.filter_map(|line| serde_json::from_str::<Value>(&line).ok()) {
                 let (text, told) = read(&mut open, &event);
-                // Файл стенограммы создаёт окно, открывая её вкладкой.
-                let file = OpenOptions::new().append(true).open(&script);
-                stale |= !text.is_empty()
-                    && file.is_ok_and(|mut file| file.write_all(text.as_bytes()).is_ok());
-                // Набор текста ответа идёт мелкими частями: вкладка перечитывает стенограмму
-                // не на каждую, а отложенное показывает следующее событие.
-                let typing = event["type"] == "stream_event";
-                if stale && (!typing || shown.elapsed() >= PACE) {
-                    (stale, shown) = (false, Instant::now());
-                    if !tell(Told::Wrote) {
-                        return;
-                    }
-                }
-                if told.is_some_and(|told| !tell(told)) {
+                if (!text.is_empty() && !tell(Told::Wrote(text)))
+                    || told.is_some_and(|told| !tell(told))
+                {
                     return;
                 }
             }
             tell(Told::Ended);
         });
 
-        Ok(Self { process, input })
+        Ok(Self {
+            process: Some(process),
+            input,
+        })
     }
 
     /// Отправляет сообщение пользователя.
@@ -151,12 +174,25 @@ impl Chat {
 
 impl Drop for Chat {
     fn drop(&mut self) {
-        // Чат не работает без окна: завершается вся его группа. Ошибка означает, что он
-        // уже завершился сам.
-        let group = format!("-{}", self.process.id());
-        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
-        let _ = self.process.wait();
+        // Чат не работает без своей вкладки.
+        self.process
+            .take()
+            .into_iter()
+            .for_each(crate::process::end);
     }
+}
+
+/// Файл, в который Claude Code записывает сессию `session`, начатую в каталоге `root`:
+/// `~/.claude/projects/<каталог, где всё, кроме латинских букв и цифр, заменено на ->`.
+fn recorded(root: &Path, session: &str) -> Option<PathBuf> {
+    let project = root
+        .to_string_lossy()
+        .replace(|sign: char| !sign.is_ascii_alphanumeric(), "-");
+    let sessions = PathBuf::from(env::var_os("HOME")?)
+        .join(".claude/projects")
+        .join(project);
+
+    Some(sessions.join(format!("{session}.jsonl")))
 }
 
 /// Номер новой сессии: случайный UUID от ядра.
@@ -203,7 +239,9 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
                 told = Some(Told::Touched);
             }
             let content = &event["message"]["content"];
-            if let (Some(said), false) = (content.as_str(), nested) {
+            // Реплика, которую написал не пользователь, в стенограмму не идёт.
+            let own = !nested && event["isSynthetic"] != true;
+            if let (Some(said), true) = (content.as_str(), own) {
                 lines += &format!("\n> {}\n\n", said.replace('\n', "\n> "));
             }
             let failed = content.as_array().into_iter().flatten();
@@ -242,7 +280,13 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
         }
         (Some("result"), _) => {
             if event["is_error"] == true {
-                lines += &format!("[ошибка] {}\n", brief(&event["result"]));
+                // Текст отказа лежит в одном из трёх полей, смотря чем кончился ход.
+                let causes = [&event["result"], &event["errors"][0], &event["subtype"]];
+                let cause = causes
+                    .map(brief)
+                    .into_iter()
+                    .find(|cause| !cause.is_empty());
+                lines += &format!("[ошибка] {}\n", cause.unwrap_or_default());
             }
             lines += "\n";
             told = Some(Told::Done);
@@ -319,7 +363,8 @@ mod tests {
             json!({"type": "stream_event", "parent_tool_use_id": "t", "event": {
                 "delta": {"type": "text_delta", "text": "субагент"},
             }}),
-            json!({"type": "result", "subtype": "success", "is_error": false, "result": "готово"}),
+            json!({"type": "user", "isSynthetic": true, "message": {"content": "не от пользователя"}}),
+            json!({"type": "result", "subtype": "error_max_turns", "is_error": true, "errors": []}),
         ];
         for event in &events {
             let (text, event) = read(&mut open, event);
@@ -330,7 +375,7 @@ mod tests {
         assert_eq!(
             script,
             "\n> сделай\n> это\n\nПравлю файл.\n[Edit] /p/a.rs\n[нужно разрешение] Bash: ls\n\
-             [хук PostToolUse:Edit, код 2] LINT: плохо\n[отказ] нельзя\n\n"
+             [хук PostToolUse:Edit, код 2] LINT: плохо\n[отказ] нельзя\n[ошибка] error_max_turns\n\n"
         );
         assert!(matches!(&told[0], Told::Asks(id, about, input)
             if id == "r1" && about == "Bash: ls" && input["command"] == "ls\n-la"));
@@ -342,6 +387,8 @@ mod tests {
     fn brief_is_one_short_line() {
         assert_eq!(brief(&json!({"other": 1})), "{\"other\":1}");
         assert_eq!(brief(&Value::Null), "");
+        let file = recorded(Path::new("/var/www/мой.проект"), "id").unwrap();
+        assert!(file.ends_with(".claude/projects/-var-www-----------/id.jsonl"));
         assert_eq!(
             brief(&json!("я".repeat(BRIEF + 5))).chars().count(),
             BRIEF + 1

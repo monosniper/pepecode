@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-use pepe_core::{Buffer, Command, Editor, Motion};
+use pepe_core::{Buffer, Command, Editor};
 
 use super::{App, Ask, Event, Prompt, Stamp, project::after_close};
 use crate::settings;
@@ -34,15 +34,17 @@ impl App {
             self.list(self.tree.root().to_owned(), true);
             dirs.into_iter().for_each(|dir| self.list(dir, true));
         }
-        (0..self.tabs.len()).for_each(|index| self.recheck(index, false));
+        (0..self.tabs.len()).for_each(|index| self.recheck(index));
     }
 
     /// Перечитывает файл вкладки `index` с диска в фоновом потоке, если на диске у него
-    /// сменились время правки или размер, а с `anyway` - в любом случае. Файл с несохранёнными
-    /// правками не перечитывается: правки важнее.
-    pub(super) fn recheck(&self, index: usize, anyway: bool) {
+    /// сменились время правки или размер. Файл с несохранёнными правками не перечитывается:
+    /// правки важнее.
+    fn recheck(&self, index: usize) {
         let editor = &self.tabs[index];
-        if editor.is_dirty() || !editor.buffer().is_supported() {
+        // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
+        let chatting = self.chats.contains_key(editor.buffer().path());
+        if editor.is_dirty() || !editor.buffer().is_supported() || chatting {
             return;
         }
         let path = editor.buffer().path().to_owned();
@@ -54,7 +56,7 @@ impl App {
         thread::spawn(move || {
             let now = stamp(&path);
             // Файл, который пропал или не читается, остаётся в редакторе как был.
-            let changed = now.is_some() && (anyway || now != known);
+            let changed = now.is_some() && now != known;
             if let Some(buffer) = changed.then(|| Buffer::open(&path).ok()).flatten() {
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 let _ = proxy.send_event(Event::Reloaded(buffer, state, now));
@@ -79,17 +81,7 @@ impl App {
             Some(stamp) => self.stamps.insert(buffer.path().to_owned(), stamp),
             None => self.stamps.remove(buffer.path()),
         };
-        // Стенограмма чата, в которой курсор стоял в конце, идёт за новым текстом.
-        let (cursor, lines) = (editor.cursor().line, editor.buffer().line_count());
-        let tail = self.chats.contains_key(buffer.path()) && cursor + 2 >= lines;
         self.tabs[index].apply(Command::Reload(buffer));
-        if tail {
-            let motion = Motion::FileEnd;
-            self.tabs[index].apply(Command::Move {
-                motion,
-                select: false,
-            });
-        }
         self.highlight(index);
         self.blame(index);
         if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {

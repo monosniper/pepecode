@@ -151,6 +151,8 @@ pub enum Event {
     Reloaded(Buffer, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
+    /// Сохранённые чаты Claude для списка в панели файлов.
+    Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
     Chat(PathBuf, crate::chat::Told),
     /// Ответ языкового сервера с этим номером запуска.
@@ -202,8 +204,8 @@ struct App {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
-    /// Работающие чаты Claude по путям стенограмм: процесс и занят ли он ходом.
-    chats: HashMap<PathBuf, (crate::chat::Chat, bool)>,
+    /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
+    chats: HashMap<PathBuf, (crate::chat::Chat, usize)>,
     /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
     permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
     /// Команда запуска Claude Code из настроек.
@@ -409,6 +411,18 @@ impl App {
         let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
             return;
         };
+        let edits = matches!(
+            command,
+            Command::Type(_)
+                | Command::Insert(_)
+                | Command::NewLine
+                | Command::Delete(_)
+                | Command::Undo
+                | Command::Redo
+        );
+        if edits && Self::is_script(editor.buffer().path()) {
+            return;
+        }
         let noticed = self.guard.acted() | self.notice.take().is_some();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
@@ -485,10 +499,15 @@ impl App {
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
         // Подпись идущей фоновой работы видна при любом содержимом строки.
         let work = (self.busy.first()).map_or(String::new(), |work| format!(" · {work}…"));
+        let work = match self.permits.front() {
+            Some((_, _, about, _)) => {
+                format!(
+                    " · Claude просит разрешения: {about} (Ctrl+Enter - да, Ctrl+Delete - нет){work}"
+                )
+            }
+            None => work,
+        };
         let tail = format!("{failure}{work}");
-        if let Some((_, _, about, _)) = self.permits.front() {
-            return format!(" Claude просит разрешения: {about} · Enter - да, Escape - нет{work}");
-        }
         if let Some(prompt) = &self.prompt {
             let (label, counter) = match prompt.ask {
                 Ask::Find => ("Найти", self.counter()),
@@ -716,7 +735,9 @@ impl ApplicationHandler<Event> for App {
             Event::Chosen(_) => Some(CHOOSING),
             Event::Viewed(_) => Some(VIEWING),
             Event::Connected(_) => Some(CONNECTING),
-            Event::Found(..) | Event::Hits(..) | Event::Files(_) => Some(SEARCHING),
+            Event::Found(..) | Event::Hits(..) | Event::Files(_) | Event::Chats(_) => {
+                Some(SEARCHING)
+            }
             _ => None,
         };
         if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {
@@ -748,6 +769,7 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
+            Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),
             Event::Served(id, message) => return self.served(id, message),
             Event::Stopped(id) => return self.stopped(id),

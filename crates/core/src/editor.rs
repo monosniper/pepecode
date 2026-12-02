@@ -31,6 +31,9 @@ pub enum Command {
     /// правок сбрасывается, курсор и область просмотра остаются на местах, насколько хватает
     /// нового текста.
     Reload(Buffer),
+    /// Текст дописывается в конец файла, как прочитанный с диска: история правок, признак
+    /// несохранённых правок, курсор, выделение и область просмотра остаются.
+    Append(String),
     /// Файл переименован или перенесён: текст и история правок остаются.
     Retarget(PathBuf),
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
@@ -203,6 +206,12 @@ impl Editor {
                 self.buffer.path = path;
 
                 return true;
+            }
+            Command::Append(text) => {
+                let end = self.buffer.len_chars();
+                self.buffer.replace(end..end, &text);
+
+                return !text.is_empty();
             }
             Command::Saved(state) if !self.knows(state) => return false,
             Command::Saved(state) => return std::mem::replace(&mut self.saved, state) != state,
@@ -965,6 +974,23 @@ mod tests {
         assert!(!editor.apply(Command::SelectAll));
         assert!(!editor.apply(Command::SelectWord(Cursor { line: 0, column: 0 })));
         assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn appended_text_leaves_cursor_selection_and_history_alone() {
+        let mut editor = Editor::new(buffer("append", "раз\nдва"));
+        editor.apply(Command::Type("я".into()));
+        editor.apply(Command::Saved(editor.state()));
+        place(&mut editor, 0, 1, false);
+        place(&mut editor, 1, 2, true);
+        let selection = editor.selection();
+
+        assert!(editor.apply(Command::Append("\nтри".into())));
+        assert_eq!(text(&editor), "яраз\nдва\nтри");
+        assert_eq!(editor.selection(), selection);
+        assert!(!editor.is_dirty());
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "раз\nдва\nтри");
     }
 
     #[test]

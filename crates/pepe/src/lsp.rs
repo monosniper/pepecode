@@ -30,7 +30,8 @@ pub type Text = Option<(Snapshot, &'static str)>;
 
 /// Запущенный языковой сервер.
 pub struct Server {
-    process: Child,
+    /// `None` только во время завершения.
+    process: Option<Child>,
     /// Номер запуска: с ним приходят события этого сервера.
     pub id: u64,
     /// Сообщения серверу: их пишет в его ввод отдельный поток.
@@ -102,7 +103,7 @@ impl Server {
         });
 
         Ok(Self {
-            process,
+            process: Some(process),
             id,
             input,
             next: 1,
@@ -137,12 +138,11 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        // Сервер не переживает редактор: завершается вся его группа, с обёрткой запуска
-        // и потомками. Ошибка означает, что он уже завершился сам.
-        let group = format!("-{}", self.process.id());
-        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        // Сервер не переживает редактор.
+        self.process
+            .take()
+            .into_iter()
+            .for_each(crate::process::end);
     }
 }
 
