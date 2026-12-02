@@ -3,6 +3,7 @@ use std::{env, fs, io, path::PathBuf};
 use crate::{paint::FONT_SIZE, syntax::Language, theme::Theme};
 
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
+const CLAUDE: &str = "claude --permission-mode acceptEdits";
 /// Команды языковых серверов, пока настройки не задали других: по номерам модулей языков.
 const SERVERS: [&str; Language::MODULES.len()] = [
     "intelephense --stdio",
@@ -50,6 +51,10 @@ blame = on
 # Узел GitLab для отчёта о подключениях (Ctrl+Shift+запятая). Токен из переменной
 # окружения GITLAB_TOKEN отправляется только на этот узел.
 # gitlab = git.example.ru
+
+# Чаты Claude Code (Ctrl+L - сообщение, Ctrl+Shift+L - сохранённые чаты): команда запуска.
+# Режим разрешений и модель задаются её аргументами.
+# claude = claude --permission-mode acceptEdits
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +71,8 @@ pub struct Settings {
     /// Узел GitLab: только ему отчёт о подключениях показывает токен `GITLAB_TOKEN`.
     /// Пустая строка - узел не задан.
     pub gitlab: String,
+    /// Команда запуска Claude Code для чатов.
+    pub claude: String,
 }
 
 impl Default for Settings {
@@ -77,6 +84,7 @@ impl Default for Settings {
             servers: SERVERS.map(str::to_owned),
             blame: true,
             gitlab: String::new(),
+            claude: CLAUDE.to_owned(),
         }
     }
 }
@@ -134,6 +142,10 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                     uncommented(size)
                 )),
             },
+            Some(("claude", command)) => {
+                settings.claude = uncommented(command).to_owned();
+                None
+            }
             Some(("gitlab", host)) => {
                 let host = uncommented(host);
                 let named = host

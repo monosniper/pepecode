@@ -43,6 +43,9 @@ impl App {
         if self.modifiers.alt_key() && event.physical_key == PhysicalKey::Code(KeyCode::Digit1) {
             return self.toggle_panel();
         }
+        if !self.permits.is_empty() {
+            return self.permit(&event.logical_key);
+        }
         if self.prompt.is_some() {
             return self.typed(&event);
         }
@@ -75,6 +78,8 @@ impl App {
                 'f' if shift => self.ask(Ask::Grep),
                 'f' => self.ask(Ask::Find),
                 'p' => self.ask(Ask::File),
+                'l' if shift => self.saved(),
+                'l' => self.ask(Ask::Chat),
                 'b' if shift => self.ask(Ask::Branch),
                 'b' if event.repeat || self.busy.contains(&OPENING) => {}
                 'b' if self.modifiers.alt_key() => self.define("textDocument/implementation"),

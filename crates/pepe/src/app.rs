@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     error::Error,
     fs,
     num::NonZeroU32,
@@ -41,6 +41,7 @@ mod keys;
 mod pointer;
 mod project;
 mod prompt;
+mod talk;
 mod vcs;
 mod welcome;
 
@@ -65,6 +66,7 @@ const LISTING: &str = "читаю каталог";
 const SAVING: &str = "сохраняю";
 const CHOOSING: &str = "жду выбора папки";
 const SEARCHING: &str = "ищу";
+const CHATTING: &str = "Claude работает";
 const BRANCHING: &str = "обновляю ветки";
 const VIEWING: &str = "загружаю с сервера";
 const CONNECTING: &str = "проверяю подключения";
@@ -149,6 +151,8 @@ pub enum Event {
     Reloaded(Buffer, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
+    /// Событие чата Claude со стенограммой по этому пути.
+    Chat(PathBuf, crate::chat::Told),
     /// Ответ языкового сервера с этим номером запуска.
     Served(u64, serde_json::Value),
     /// Языковой сервер с этим номером запуска завершился.
@@ -198,6 +202,12 @@ struct App {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
+    /// Работающие чаты Claude по путям стенограмм: процесс и занят ли он ходом.
+    chats: HashMap<PathBuf, (crate::chat::Chat, bool)>,
+    /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
+    permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
+    /// Команда запуска Claude Code из настроек.
+    claude: String,
     /// Узел GitLab из настроек: только ему показывается токен.
     gitlab: String,
     /// Ветки origin для строки выбора ветки.
@@ -476,6 +486,9 @@ impl App {
         // Подпись идущей фоновой работы видна при любом содержимом строки.
         let work = (self.busy.first()).map_or(String::new(), |work| format!(" · {work}…"));
         let tail = format!("{failure}{work}");
+        if let Some((_, _, about, _)) = self.permits.front() {
+            return format!(" Claude просит разрешения: {about} · Enter - да, Escape - нет{work}");
+        }
         if let Some(prompt) = &self.prompt {
             let (label, counter) = match prompt.ask {
                 Ask::Find => ("Найти", self.counter()),
@@ -486,6 +499,7 @@ impl App {
                     "Ссылка на merge request или pull request (Ctrl+V)",
                     String::new(),
                 ),
+                Ask::Chat => ("Claude", String::new()),
                 Ask::Create => ("Новый файл (с / в конце - папка)", String::new()),
                 Ask::Rename => ("Новое имя", String::new()),
             };
@@ -600,6 +614,7 @@ impl App {
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
         self.gitlab = settings.gitlab;
+        self.claude = settings.claude;
         self.commands = settings.servers.clone();
         self.retire(&settings.languages);
         if std::mem::replace(&mut self.blaming, settings.blame) != settings.blame {
@@ -733,6 +748,7 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
+            Event::Chat(script, told) => return self.chatted(&script, told),
             Event::Served(id, message) => return self.served(id, message),
             Event::Stopped(id) => return self.stopped(id),
             Event::Branches(names) => return self.branched(names),
@@ -1133,6 +1149,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         changes: HashMap::new(),
         services: HashMap::new(),
         commands: settings.servers.clone(),
+        chats: HashMap::new(),
+        permits: VecDeque::new(),
+        claude: settings.claude.clone(),
         gitlab: settings.gitlab.clone(),
         branch_names: Vec::new(),
         pasting_prompt: false,

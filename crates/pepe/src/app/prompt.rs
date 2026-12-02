@@ -42,6 +42,8 @@ pub(super) enum Ask {
     Branch,
     /// Ссылка на merge request или pull request.
     Review,
+    /// Сообщение Claude.
+    Chat,
 }
 
 /// Строка ввода на месте строки статуса.
@@ -162,6 +164,7 @@ impl App {
                     None => self.say("не похоже на ссылку merge request или pull request".into()),
                 }
             }
+            Some(Ask::Chat) => self.tell(),
             Some(Ask::Create) => self.create(),
             Some(Ask::Rename) => self.rename(),
             None => {}

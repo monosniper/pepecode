@@ -49,21 +49,21 @@ impl App {
     /// Ctrl+запятая: файл настроек открывается вкладкой; если его нет, он создаётся с образцом.
     pub(super) fn open_settings(&mut self) {
         match settings::path() {
-            Some(path) => self.load(path, Some(settings::TEMPLATE)),
+            Some(path) => self.load(path, Some(settings::TEMPLATE.into())),
             None => self.say("не найден каталог настроек: не задан HOME".into()),
         }
     }
 
     /// Показывает файл во вкладке, читая его в фоновом потоке; несуществующий файл сначала
     /// создаётся с текстом `template`.
-    fn load(&mut self, path: PathBuf, template: Option<&'static str>) {
+    pub(super) fn load(&mut self, path: PathBuf, template: Option<String>) {
         if let Some(index) = self.tab_of(&path) {
             return self.activate(index);
         }
         self.begin(OPENING);
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let created = template.map_or(Ok(()), |template| create(&path, template));
+            let created = template.map_or(Ok(()), |template| create(&path, &template));
             let known = stamp(&path);
             // Канал или устройство читались бы без конца, и клавиши ждали бы файла вечно.
             let regular = created.and_then(|()| match fs::metadata(&path)?.is_file() {
@@ -148,6 +148,7 @@ impl App {
         let closed = self.tabs.remove(index);
         let path = closed.buffer().path();
         self.shut(path);
+        self.hang_up(path);
         self.colors.remove(path);
         self.pictures.remove(path);
         self.stamps.remove(path);
