@@ -63,6 +63,26 @@ impl Buffer {
         self.text.len_lines()
     }
 
+    /// Размер текста в байтах.
+    pub fn len_bytes(&self) -> usize {
+        self.text.len_bytes()
+    }
+
+    /// Число байтов строки перед символом `column`.
+    pub fn line_byte(&self, index: usize, column: usize) -> usize {
+        let line = self.content(index);
+
+        line.char_to_byte(column.min(line.len_chars()))
+    }
+
+    /// Снимок текста для работы вне UI-потока.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            path: self.path.clone(),
+            text: self.text.clone(),
+        }
+    }
+
     /// Число символов строки без завершающего перевода строки.
     pub fn line_len(&self, index: usize) -> usize {
         self.content(index).len_chars()
@@ -133,7 +153,7 @@ fn longest<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
     lines.map(|line| line.len_chars()).max().unwrap_or(0)
 }
 
-/// Снимок текста для записи на диск вне UI-потока.
+/// Снимок текста: читается вне UI-потока, пока редактор правит свой текст дальше.
 pub struct Snapshot {
     pub(crate) path: PathBuf,
     pub(crate) text: Rope,

@@ -1,0 +1,352 @@
+//! Подсветка синтаксиса: фоновый поток разбирает текст файла целиком (tree-sitter) и отдаёт
+//! цвета по строкам. UI-поток деревьев разбора не видит.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, Sender},
+    thread,
+};
+
+use pepe_core::Snapshot;
+use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
+use winit::event_loop::EventLoopProxy;
+
+use crate::app::Event;
+
+/// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
+/// а разбор идёт заново после каждой правки.
+// ponytail: разбор целиком, не инкрементальный; поднять порог можно, передавая правки в `Tree::edit`.
+pub const LIMIT: usize = 1 << 20;
+
+/// Участок строки одного цвета: байты начала и конца от начала строки и класс цвета.
+pub type Span = (u32, u32, Class);
+
+/// Цвета строк файла: по списку участков на строку, участки идут по порядку и не пересекаются.
+pub type Colors = Vec<Vec<Span>>;
+
+/// Класс цвета: какой цвет темы получает участок.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Class {
+    Keyword,
+    String,
+    Comment,
+    Function,
+    Type,
+    Constant,
+    Property,
+    Tag,
+}
+
+impl Class {
+    /// Класс для имени захвата из запроса подсветки грамматики; `None` - красится как текст.
+    fn of(capture: &str) -> Option<Self> {
+        let kind = capture.split('.').next().unwrap_or_default();
+        Some(match kind {
+            _ if capture == "variable.builtin" => Self::Keyword,
+            "keyword" => Self::Keyword,
+            "string" | "escape" => Self::String,
+            "comment" => Self::Comment,
+            "function" | "method" | "constructor" => Self::Function,
+            "type" | "module" | "namespace" => Self::Type,
+            "number" | "constant" | "boolean" | "label" => Self::Constant,
+            "property" | "attribute" => Self::Property,
+            "tag" => Self::Tag,
+            _ => return None,
+        })
+    }
+}
+
+/// Язык с подсветкой.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Language {
+    Php,
+    JavaScript,
+    TypeScript,
+    Tsx,
+    Rust,
+    Html,
+}
+
+impl Language {
+    /// Имена модулей языков в настройках, по порядку их номеров.
+    pub const MODULES: [&'static str; 5] = ["php", "javascript", "typescript", "rust", "html"];
+
+    /// Язык файла по расширению.
+    pub fn of(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match extension.as_str() {
+            "php" => Self::Php,
+            "js" | "mjs" | "cjs" | "jsx" => Self::JavaScript,
+            "ts" => Self::TypeScript,
+            "tsx" => Self::Tsx,
+            "rs" => Self::Rust,
+            "html" | "htm" => Self::Html,
+            _ => return None,
+        })
+    }
+
+    /// Номер модуля языка в `MODULES`.
+    pub fn module(self) -> usize {
+        match self {
+            Self::Php => 0,
+            Self::JavaScript => 1,
+            Self::TypeScript | Self::Tsx => 2,
+            Self::Rust => 3,
+            Self::Html => 4,
+        }
+    }
+
+    /// Грамматика и запрос подсветки: у TypeScript запрос дополняет запрос JavaScript.
+    fn grammar(self) -> (tree_sitter::Language, String) {
+        let typescript = || {
+            let (own, base) = (
+                tree_sitter_typescript::HIGHLIGHTS_QUERY,
+                tree_sitter_javascript::HIGHLIGHT_QUERY,
+            );
+
+            format!("{own}\n{base}")
+        };
+        match self {
+            Self::Php => (
+                tree_sitter_php::LANGUAGE_PHP.into(),
+                tree_sitter_php::HIGHLIGHTS_QUERY.into(),
+            ),
+            Self::JavaScript => (
+                tree_sitter_javascript::LANGUAGE.into(),
+                tree_sitter_javascript::HIGHLIGHT_QUERY.into(),
+            ),
+            Self::TypeScript => (
+                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                typescript(),
+            ),
+            Self::Tsx => (tree_sitter_typescript::LANGUAGE_TSX.into(), typescript()),
+            Self::Rust => (
+                tree_sitter_rust::LANGUAGE.into(),
+                tree_sitter_rust::HIGHLIGHTS_QUERY.into(),
+            ),
+            Self::Html => (
+                tree_sitter_html::LANGUAGE.into(),
+                tree_sitter_html::HIGHLIGHTS_QUERY.into(),
+            ),
+        }
+    }
+}
+
+/// Просьба подсветить текст: файл, его язык, состояние текста и снимок.
+pub struct Request {
+    pub language: Language,
+    pub state: u64,
+    pub text: Snapshot,
+}
+
+/// Грамматика языка, готовая к работе: разборщик, запрос и класс цвета каждого его захвата.
+struct Grammar {
+    parser: Parser,
+    query: Query,
+    classes: Vec<Option<Class>>,
+}
+
+impl Grammar {
+    fn new(language: Language) -> Result<Self, String> {
+        let (grammar, source) = language.grammar();
+        let mut parser = Parser::new();
+        parser
+            .set_language(&grammar)
+            .map_err(|error| error.to_string())?;
+        let query = Query::new(&grammar, &source).map_err(|error| error.to_string())?;
+        let classes = query
+            .capture_names()
+            .iter()
+            .map(|name| Class::of(name))
+            .collect();
+
+        Ok(Self {
+            parser,
+            query,
+            classes,
+        })
+    }
+
+    /// Цвета строк текста. Для одного узла берётся первый захват запроса, вложенный узел
+    /// перекрашивает часть внешнего.
+    fn colors(&mut self, text: &[u8]) -> Colors {
+        let Some(tree) = self.parser.parse(text, None) else {
+            return Vec::new();
+        };
+        let mut cursor = QueryCursor::new();
+        let mut captures = cursor.captures(&self.query, tree.root_node(), text);
+        let mut found = Vec::new();
+        while let Some((matched, index)) = captures.next() {
+            let capture = matched.captures()[*index];
+            if let Some(class) = self.classes[capture.index as usize] {
+                let range = capture.node.byte_range();
+                found.push((range.start, range.end, matched.pattern_index, class));
+            }
+        }
+        // Внешние узлы раньше вложенных; у одного узла раньше захват, записанный в запросе раньше.
+        found.sort_by_key(|&(start, end, pattern, _)| (start, usize::MAX - end, pattern));
+        found.dedup_by_key(|&mut (start, end, ..)| (start, end));
+        let mut classes = vec![None; text.len()];
+        for (start, end, _, class) in found {
+            classes[start..end].fill(Some(class));
+        }
+
+        lines(text).map(|line| spans(&classes[line])).collect()
+    }
+}
+
+/// Байты каждой строки текста без перевода строки: строки делят `\n`, `\r` и `\r\n`, как в ядре.
+fn lines(text: &[u8]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut start = Some(0);
+    std::iter::from_fn(move || {
+        let from = start?;
+        let end = text[from..]
+            .iter()
+            .position(|byte| matches!(byte, b'\n' | b'\r'));
+        start = end.map(|end| {
+            let crlf = text[from + end..].starts_with(b"\r\n");
+
+            from + end + 1 + usize::from(crlf)
+        });
+
+        Some(from..end.map_or(text.len(), |end| from + end))
+    })
+}
+
+/// Участки одного класса в строке по классу каждого её байта.
+fn spans(classes: &[Option<Class>]) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
+    for (at, class) in classes.iter().enumerate() {
+        let (Some(class), at) = (*class, at as u32) else {
+            continue;
+        };
+        match spans.last_mut() {
+            Some((_, end, last)) if *end == at && *last == class => *end += 1,
+            _ => spans.push((at, at + 1, class)),
+        }
+    }
+
+    spans
+}
+
+/// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
+/// событием `Colored`; грамматика языка готовится при первом его файле.
+pub fn start(proxy: EventLoopProxy<Event>) -> Sender<Request> {
+    let (sender, requests) = mpsc::channel();
+    thread::spawn(move || {
+        let mut grammars = HashMap::new();
+        while let Some(pending) = latest(&requests) {
+            for (path, request) in pending {
+                let grammar = (grammars.entry(request.language))
+                    .or_insert_with(|| Grammar::new(request.language));
+                let mut text = Vec::new();
+                // Запись в память не отказывает.
+                let _ = request.text.write_to(&mut text);
+                let colored = match grammar {
+                    Ok(grammar) => Ok(grammar.colors(&text)),
+                    Err(error) => Err(format!("подсветка {:?}: {error}", request.language)),
+                };
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                let _ = proxy.send_event(Event::Colored(path, request.state, colored));
+            }
+        }
+    });
+
+    sender
+}
+
+/// Ждёт просьбу и забирает все накопившиеся: для каждого файла остаётся последняя.
+/// `None` - очередь закрыта.
+fn latest(requests: &Receiver<Request>) -> Option<HashMap<PathBuf, Request>> {
+    let first = requests.recv().ok()?;
+    let mut pending = HashMap::new();
+    for request in std::iter::once(first).chain(requests.try_iter()) {
+        pending.insert(request.text.path().to_owned(), request);
+    }
+
+    Some(pending)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Текст участков строки `line` с их классами.
+    fn colored(language: Language, text: &str, line: usize) -> Vec<(String, Class)> {
+        let colors = Grammar::new(language).unwrap().colors(text.as_bytes());
+        let source = text.split('\n').nth(line).unwrap();
+        let spans = colors[line].iter();
+
+        spans
+            .map(|&(start, end, class)| (source[start as usize..end as usize].to_owned(), class))
+            .collect()
+    }
+
+    fn has(colored: &[(String, Class)], text: &str, class: Class) -> bool {
+        colored
+            .iter()
+            .any(|(part, kind)| part == text && *kind == class)
+    }
+
+    #[test]
+    fn every_grammar_loads_its_query() {
+        use Language::*;
+        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html] {
+            assert!(Grammar::new(language).is_ok(), "{language:?}");
+        }
+    }
+
+    #[test]
+    fn rust_is_colored_by_its_structure() {
+        let text =
+            "// заметка\nfn main() {\n    let s: &'static str = r#\"a\"b\"#;\n    let n = 42;\n}\n";
+        let first = colored(Language::Rust, text, 0);
+        assert_eq!(first, [("// заметка".to_owned(), Class::Comment)]);
+        let second = colored(Language::Rust, text, 1);
+        assert!(has(&second, "fn", Class::Keyword) && has(&second, "main", Class::Function));
+        let third = colored(Language::Rust, text, 2);
+        assert!(has(&third, "r#\"a\"b\"#", Class::String) && has(&third, "str", Class::Type));
+        assert!(has(
+            &colored(Language::Rust, text, 3),
+            "42",
+            Class::Constant
+        ));
+        // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
+        let colors = Grammar::new(Language::Rust)
+            .unwrap()
+            .colors(text.as_bytes());
+        assert_eq!(colors.len(), 6);
+    }
+
+    #[test]
+    fn php_javascript_typescript_and_html_are_colored() {
+        let php = colored(Language::Php, "<?php\nfunction f() { return \"x\"; }\n", 1);
+        assert!(has(&php, "function", Class::Keyword) && has(&php, "\"x\"", Class::String));
+        let js = colored(Language::JavaScript, "const a = `b ${1} c`; // к\n", 0);
+        assert!(has(&js, "const", Class::Keyword) && has(&js, "// к", Class::Comment));
+        assert!(has(&js, "1", Class::Constant));
+        let ts = colored(Language::TypeScript, "let a: number = 1;\n", 0);
+        assert!(has(&ts, "let", Class::Keyword) && has(&ts, "number", Class::Type));
+        let html = colored(Language::Html, "<a href=\"x\">т</a>\n", 0);
+        assert!(has(&html, "a", Class::Tag) && has(&html, "href", Class::Property));
+    }
+
+    #[test]
+    fn lines_split_on_every_line_break_of_the_core() {
+        let split = |text: &str| lines(text.as_bytes()).collect::<Vec<_>>();
+
+        assert_eq!(split("a\nбв\r\nг\rд"), [0..1, 2..6, 8..10, 11..13]);
+        assert_eq!(split("").len(), 1);
+        assert_eq!(split("a\n"), [0..1, 2..2]);
+    }
+
+    #[test]
+    fn language_is_known_by_the_extension() {
+        assert_eq!(Language::of(Path::new("a/B.PHP")), Some(Language::Php));
+        assert_eq!(Language::of(Path::new("x.tsx")), Some(Language::Tsx));
+        assert_eq!(Language::of(Path::new("Makefile")), None);
+        assert_eq!(Language::of(Path::new("x.md")), None);
+        assert_eq!(Language::MODULES[Language::Tsx.module()], "typescript");
+    }
+}

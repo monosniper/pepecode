@@ -17,6 +17,8 @@ pub struct Theme {
     pub thumb: u32,
     /// Вхождения поиска в тексте.
     pub found: u32,
+    /// Цвета подсветки синтаксиса по классам, в порядке `Class`.
+    pub syntax: [u32; 8],
 }
 
 impl Theme {
@@ -30,6 +32,9 @@ impl Theme {
         shown: 0x1a222c,
         thumb: 0x7d8794,
         found: 0x4d4420,
+        syntax: [
+            0xff8f6b, 0xa5d17a, 0x5f6b7a, 0x6cb6ff, 0xe5c07b, 0xd4a8ff, 0x8fd0e8, 0xe06c75,
+        ],
     };
     const LIGHT: Self = Self {
         background: 0xfbfbfa,
@@ -41,6 +46,9 @@ impl Theme {
         shown: 0xdfe3e8,
         thumb: 0x7b8490,
         found: 0xffe58f,
+        syntax: [
+            0xb3371f, 0x22722f, 0x6a737d, 0x0550ae, 0x8a5a00, 0x7a3fb0, 0x0b6e99, 0x116329,
+        ],
     };
     const MIDNIGHT: Self = Self {
         background: 0x0b1020,
@@ -52,6 +60,9 @@ impl Theme {
         shown: 0x161d33,
         thumb: 0x6c7693,
         found: 0x45401f,
+        syntax: [
+            0xf5a97f, 0xa6da95, 0x6c7693, 0x8aadf4, 0xeed49f, 0xc6a0f6, 0x91d7e3, 0xed8796,
+        ],
     };
     const SAND: Self = Self {
         background: 0xf4ecd8,
@@ -63,6 +74,9 @@ impl Theme {
         shown: 0xe3d6b8,
         thumb: 0x8c7d63,
         found: 0xe8c96a,
+        syntax: [
+            0xa3421c, 0x4f6b1f, 0x8c7d63, 0x1f5d8a, 0x8a5a00, 0x7b3f8a, 0x2a6f6f, 0x9c2f1c,
+        ],
     };
     const FOREST: Self = Self {
         background: 0x101a14,
@@ -74,6 +88,9 @@ impl Theme {
         shown: 0x18261c,
         thumb: 0x71836f,
         found: 0x3f4a1c,
+        syntax: [
+            0xe6b673, 0xa6e3a1, 0x5f7560, 0x7fc8d8, 0xe3d38a, 0xd8a6e3, 0x9fd8c8, 0xe69a8a,
+        ],
     };
 
     /// Встроенная тема по имени, каким её пишут в настройках.
@@ -100,6 +117,14 @@ impl Theme {
             "shown" => &mut self.shown,
             "thumb" => &mut self.thumb,
             "found" => &mut self.found,
+            "keyword" => &mut self.syntax[0],
+            "string" => &mut self.syntax[1],
+            "comment" => &mut self.syntax[2],
+            "function" => &mut self.syntax[3],
+            "type" => &mut self.syntax[4],
+            "constant" => &mut self.syntax[5],
+            "property" => &mut self.syntax[6],
+            "tag" => &mut self.syntax[7],
             _ => return None,
         })
     }

@@ -1,8 +1,10 @@
 use std::{
+    collections::HashMap,
     error::Error,
     fs,
     num::NonZeroU32,
     path::PathBuf,
+    sync::{Arc, mpsc::Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -27,6 +29,7 @@ use crate::{
     save,
     scroll::Scroller,
     settings,
+    syntax::{self, Colors, Language, Request},
 };
 
 mod guard;
@@ -109,6 +112,8 @@ pub enum Event {
     Hits(u64, Vec<Hit>),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<PathBuf>),
+    /// Цвета подсветки синтаксиса файла при состоянии текста с этим номером либо текст ошибки.
+    Colored(PathBuf, u64, Result<Colors, String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -140,6 +145,12 @@ struct App {
     files: Vec<PathBuf>,
     /// Файл и место в нём, на которое курсор встанет после открытия.
     landing: Option<(PathBuf, Cursor)>,
+    /// Очередь потока подсветки синтаксиса.
+    syntax: Sender<Request>,
+    /// Цвета подсветки открытых файлов.
+    colors: HashMap<PathBuf, Arc<Colors>>,
+    /// Включённые модули языков, по номерам из `Language::MODULES`.
+    languages: [bool; 5],
     /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
     busy: Vec<&'static str>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
@@ -327,7 +338,9 @@ impl App {
         self.scroller.stop();
         self.sideways.stop();
         self.blinked = Instant::now();
+        let before = editor.state();
         let changed = editor.apply(command);
+        let edited = editor.state() != before;
         let shift = |glide| {
             follow_cursor(
                 editor.cursor().line as f64,
@@ -365,6 +378,9 @@ impl App {
         };
         if changed || scrolled || slid || noticed {
             surface.window().request_redraw();
+        }
+        if edited {
+            self.highlight(self.active);
         }
     }
 
@@ -488,12 +504,59 @@ impl App {
         let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
+        if std::mem::replace(&mut self.languages, settings.languages) != settings.languages {
+            // Выключенный язык теряет цвета, включённый разбирается.
+            self.colors.clear();
+            self.painter.tint(None);
+            (0..self.tabs.len()).for_each(|index| self.highlight(index));
+        }
         for problem in problems.iter().skip(1) {
             log!("{problem}");
         }
         match problems.into_iter().next() {
             Some(problem) => self.say(problem),
             None => self.redraw(),
+        }
+    }
+
+    /// Просит поток подсветки разобрать текст вкладки `index`, если язык файла включён, а файл
+    /// не больше порога; цвета приходят событием `Colored`.
+    fn highlight(&self, index: usize) {
+        let buffer = self.tabs[index].buffer();
+        let language =
+            Language::of(buffer.path()).filter(|language| self.languages[language.module()]);
+        if let Some(language) = language
+            && buffer.len_bytes() <= syntax::LIMIT
+        {
+            let (state, text) = (self.tabs[index].state(), buffer.snapshot());
+            // Ошибка отправки означает, что поток подсветки завершён паникой: она уже в логе.
+            let _ = self.syntax.send(Request {
+                language,
+                state,
+                text,
+            });
+        }
+    }
+
+    /// Цвета подсветки файла `path` при состоянии текста `state`. Ответ для прежнего текста
+    /// отбрасывается: за ним идёт ответ для нынешнего.
+    fn colored(&mut self, path: PathBuf, state: u64, colored: Result<Colors, String>) {
+        let Some(index) = self
+            .tab_of(&path)
+            .filter(|&index| self.tabs[index].state() == state)
+        else {
+            return;
+        };
+        match colored {
+            Ok(colors) => {
+                let colors = Arc::new(colors);
+                if index == self.active {
+                    self.painter.tint(Some(colors.clone()));
+                    self.redraw();
+                }
+                self.colors.insert(path, colors);
+            }
+            Err(error) => self.say(error),
         }
     }
 
@@ -547,6 +610,7 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
+            Event::Colored(path, state, colored) => return self.colored(path, state, colored),
             Event::Saved(saved) => {
                 let mut failure = None;
                 for (path, saved) in saved {
@@ -879,6 +943,9 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         clipboard: None,
         pasting: None,
         notice: problems.into_iter().next(),
+        syntax: syntax::start(proxy.clone()),
+        colors: HashMap::new(),
+        languages: settings.languages,
         busy: Vec::new(),
         prompt: None,
         hits: Vec::new(),

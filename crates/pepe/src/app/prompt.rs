@@ -125,11 +125,12 @@ impl App {
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
     /// событием `Found`.
     fn seek(&mut self) {
-        let (Some(prompt), Some(editor)) = (&self.prompt, self.tabs.get_mut(self.active)) else {
+        let (Some(prompt), Some(editor)) = (&self.prompt, self.tabs.get(self.active)) else {
             return;
         };
         self.searched += 1;
-        let (id, snapshot, query) = (self.searched, editor.snapshot(), Query::new(&prompt.text));
+        let snapshot = editor.buffer().snapshot();
+        let (id, query) = (self.searched, Query::new(&prompt.text));
         let proxy = self.proxy.clone();
         self.begin(SEARCHING);
         thread::spawn(move || {

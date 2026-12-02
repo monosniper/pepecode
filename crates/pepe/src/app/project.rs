@@ -77,6 +77,7 @@ impl App {
         );
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
             self.tabs.push(Editor::new(buffer));
+            self.highlight(self.tabs.len() - 1);
 
             self.tabs.len() - 1
         });
@@ -114,7 +115,8 @@ impl App {
 
             return self.say(TAB_UNSAVED.into());
         }
-        self.tabs.remove(index);
+        let closed = self.tabs.remove(index);
+        self.colors.remove(closed.buffer().path());
         self.active = after_close(self.active, index, self.tabs.len());
         self.settle();
     }
@@ -143,6 +145,11 @@ impl App {
         self.hovered = self.over_bar();
         self.aim();
         self.painter.forget();
+        let shown = self
+            .tabs
+            .get(self.active)
+            .map(|editor| editor.buffer().path());
+        (self.painter).tint(shown.and_then(|path| self.colors.get(path).cloned()));
         self.slide_tabs(0, true);
         self.blinked = Instant::now();
         self.redraw();

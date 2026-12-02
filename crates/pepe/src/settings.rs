@@ -1,6 +1,6 @@
 use std::{env, fs, io, path::PathBuf};
 
-use crate::{paint::FONT_SIZE, theme::Theme};
+use crate::{paint::FONT_SIZE, syntax::Language, theme::Theme};
 
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 
@@ -16,8 +16,16 @@ theme = dark
 font_size = 14
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
-# background, chrome, text, dim, cursor, selection, shown, thumb, found.
+# background, chrome, text, dim, cursor, selection, shown, thumb, found,
+# а для подсветки синтаксиса: keyword, string, comment, function, type, constant, property, tag.
 # color.cursor = #ffb454
+
+# Модули языков: подсветка синтаксиса. Выключенный язык не разбирается вовсе.
+language.php = on
+language.javascript = on
+language.typescript = on
+language.rust = on
+language.html = on
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,6 +33,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
     pub zoom: f32,
+    /// Включённые модули языков, по номерам из `Language::MODULES`.
+    pub languages: [bool; 5],
 }
 
 impl Default for Settings {
@@ -32,6 +42,7 @@ impl Default for Settings {
         Self {
             theme: Theme::DARK,
             zoom: 1.0,
+            languages: [true; 5],
         }
     }
 }
@@ -89,6 +100,28 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                     uncommented(size)
                 )),
             },
+            Some((key, switch)) if key.starts_with("language.") => {
+                let module = Language::MODULES
+                    .iter()
+                    .position(|name| key.ends_with(name));
+                let module = module
+                    .filter(|&at| key.len() == "language.".len() + Language::MODULES[at].len());
+                match (module, uncommented(switch)) {
+                    (Some(module), "on") => settings.languages[module] = true,
+                    (Some(module), "off") => settings.languages[module] = false,
+                    _ => {}
+                }
+                match (module, uncommented(switch)) {
+                    (None, _) => Some(format!(
+                        "нет модуля языка \"{}\"",
+                        &key["language.".len()..]
+                    )),
+                    (_, "on" | "off") => None,
+                    (_, switch) => Some(format!(
+                        "модуль языка включается словом on или off, а не \"{switch}\""
+                    )),
+                }
+            }
             Some((key, value)) if key.starts_with("color.") => {
                 colors.push((number, &key["color.".len()..], uncommented(value)));
                 None
@@ -153,6 +186,22 @@ mod tests {
         assert_eq!(
             settings.theme.background,
             Theme::named("light").unwrap().background
+        );
+    }
+
+    #[test]
+    fn language_modules_are_switched_by_name() {
+        let (settings, problems) = parse(
+            "language.php = off\nlanguage.rust = on # да\nlanguage.cobol = on\nlanguage.html = maybe\n",
+        );
+
+        assert_eq!(settings.languages, [false, true, true, true, true]);
+        assert_eq!(
+            problems,
+            [
+                "настройки, строка 3: нет модуля языка \"cobol\"",
+                "настройки, строка 4: модуль языка включается словом on или off, а не \"maybe\"",
+            ]
         );
     }
 

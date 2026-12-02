@@ -6,7 +6,10 @@ use cosmic_text::{
 };
 use pepe_core::{Cursor, Editor};
 
-use crate::theme::Theme;
+use crate::{
+    syntax::{Colors, Span},
+    theme::Theme,
+};
 
 mod chrome;
 mod icons;
@@ -51,6 +54,8 @@ pub struct Painter {
     theme: Theme,
     /// Вхождения поиска в показанном файле: строка и столбцы начала и конца, по порядку.
     marks: Vec<(usize, usize, usize)>,
+    /// Цвета подсветки синтаксиса строк показанного файла.
+    tints: Option<Arc<Colors>>,
 }
 
 /// Разложенное окно строки файла.
@@ -169,6 +174,7 @@ impl Painter {
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
             marks: Vec::new(),
+            tints: None,
         }
     }
 
@@ -236,6 +242,7 @@ impl Painter {
             rows,
             rows_for,
             marks,
+            tints,
             ..
         } = self;
         let laid_for = (width, scale, digits);
@@ -310,7 +317,20 @@ impl Painter {
                 canvas.fill(left, right, top, line_height, theme.selection);
             }
             let origin = gutter - shift + row.from_cell as f32 * cell;
-            draw(canvas, fonts, glyphs, &row.text, origin, top, theme.text);
+            // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
+            let spans = tints.as_ref().and_then(|tints| tints.get(index));
+            let tint = spans.map(|spans| {
+                let base = if row.from == 0 {
+                    0
+                } else {
+                    buffer.line_byte(index, row.from)
+                };
+
+                (&spans[..], base, &theme.syntax)
+            });
+            draw_tinted(
+                canvas, fonts, glyphs, &row.text, origin, top, theme.text, tint,
+            );
             let shown = row.from..row.from + row.text.stops.len();
             if caret && cursor.line == index && shown.contains(&cursor.column) {
                 let left = stop(cursor.column);
@@ -363,6 +383,11 @@ impl Painter {
     /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
     pub fn mark(&mut self, marks: Vec<(usize, usize, usize)>) {
         self.marks = marks;
+    }
+
+    /// Задаёт цвета подсветки синтаксиса показанного файла; `None` - текст одного цвета.
+    pub fn tint(&mut self, tints: Option<Arc<Colors>>) {
+        self.tints = tints;
     }
 
     /// Меняет цвета интерфейса.
@@ -543,7 +568,7 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, family: &str) -> L
     }
 }
 
-/// Рисует разложенную строку от точки (`left`, `top`).
+/// Рисует разложенную строку от точки (`left`, `top`) одним цветом.
 fn draw(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,
@@ -553,7 +578,36 @@ fn draw(
     top: i32,
     color: u32,
 ) {
+    draw_tinted(canvas, fonts, glyphs, laid, left, top, color, None);
+}
+
+/// Рисует разложенную строку от точки (`left`, `top`). `tint` - подсветка синтаксиса: участки
+/// строки файла, байт строки, с которого начинается разложенное окно, и цвета классов; глиф вне
+/// участков рисуется цветом `color`.
+#[allow(clippy::too_many_arguments)]
+fn draw_tinted(
+    canvas: &mut Canvas,
+    fonts: &mut FontSystem,
+    glyphs: &mut SwashCache,
+    laid: &Laid,
+    left: f32,
+    top: i32,
+    color: u32,
+    tint: Option<(&[Span], usize, &[u32; 8])>,
+) {
+    let mut span = 0;
     for glyph in &laid.glyphs {
+        // Глифы идут по порядку байтов: участок под глифом ищется с прошлого места.
+        let color = tint.map_or(color, |(spans, base, palette)| {
+            let byte = (base + glyph.start) as u32;
+            while spans.get(span).is_some_and(|&(_, end, _)| end <= byte) {
+                span += 1;
+            }
+            match spans.get(span) {
+                Some(&(start, _, class)) if start <= byte => palette[class as usize],
+                _ => color,
+            }
+        });
         // Глифы за левым или правым краем кадра не ищутся в кэше растров; запас в ширину глифа
         // оставляет выступающие за свою ячейку части.
         if left + glyph.x + 2.0 * glyph.w < 0.0
@@ -649,6 +703,7 @@ mod tests {
     use pepe_core::{Buffer, Command, Motion};
 
     use super::*;
+    use crate::syntax::Class;
 
     const BACKGROUND: u32 = Theme::DARK.background;
     const CURSOR: u32 = Theme::DARK.cursor;
@@ -1558,6 +1613,30 @@ mod tests {
         assert!(area(&marked, 1, 0..WIDTH).contains(&found));
         assert!(!area(&marked, 2, 0..WIDTH).contains(&found));
         assert!(!plain.contains(&found));
+    }
+
+    #[test]
+    fn syntax_spans_color_their_bytes_also_in_a_shifted_view() {
+        let mut editor = editor("tint", &format!("{}fn я\n", "ж".repeat(60)));
+        let mut painter = Painter::new();
+        let frame = |painter: &mut Painter, editor: &Editor| {
+            let mut pixels = vec![0; WIDTH * ROW * 3];
+            painter.pane(&mut whole(&mut pixels, WIDTH), 1.0, Some(editor), false, "");
+
+            pixels
+        };
+        let keyword = Theme::DARK.syntax[0];
+        assert!(!frame(&mut painter, &editor).contains(&keyword));
+
+        // Слово `fn` стоит после 60 двухбайтовых букв: байты 120..122.
+        painter.tint(Some(Arc::new(vec![
+            vec![(120, 122, Class::Keyword)],
+            vec![],
+        ])));
+        assert!(!frame(&mut painter, &editor).contains(&keyword));
+        editor.apply(Command::Shift(55.0));
+        let shifted = frame(&mut painter, &editor);
+        assert!(shifted.contains(&keyword) && shifted.contains(&TEXT));
     }
 
     #[test]

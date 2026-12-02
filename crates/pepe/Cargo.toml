@@ -7,4 +7,10 @@ cosmic-text = { version = "0.19", default-features = false, features = ["std", "
 pepe-core = { path = "../core" }
 smithay-clipboard = { version = "=0.7.2", default-features = false, features = ["dlopen"] }
 softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }
+tree-sitter = { version = "0.27", default-features = false, features = ["std"] }
+tree-sitter-html = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-php = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }

@@ -150,10 +150,8 @@ impl Editor {
     /// правку, и состояние снимка остаётся в стопке отмены, чтобы ответ записи его узнал.
     pub fn snapshot(&mut self) -> Snapshot {
         self.typing = false;
-        Snapshot {
-            path: self.buffer.path.clone(),
-            text: self.buffer.text.clone(),
-        }
+
+        self.buffer.snapshot()
     }
 
     /// Возвращает, изменилось ли что-либо из видимого: текст, курсор, выделение,
@@ -1071,6 +1069,18 @@ mod tests {
         first.apply(Command::Saved(0));
         assert!(first.apply(Command::Saved(state)));
         assert!(first.is_dirty());
+    }
+
+    #[test]
+    fn line_byte_counts_the_bytes_before_a_column() {
+        let editor = Editor::new(buffer("bytes", "аб\tc\r\nd"));
+        let buffer = editor.buffer();
+
+        assert_eq!(buffer.len_bytes(), 9);
+        assert_eq!(buffer.line_byte(0, 0), 0);
+        assert_eq!(buffer.line_byte(0, 2), 4);
+        assert_eq!(buffer.line_byte(0, 99), 6);
+        assert_eq!(buffer.line_byte(1, 1), 1);
     }
 
     #[test]

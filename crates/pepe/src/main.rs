@@ -9,6 +9,7 @@ mod paint;
 mod save;
 mod scroll;
 mod settings;
+mod syntax;
 mod theme;
 
 use std::{env, process::ExitCode};
