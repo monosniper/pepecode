@@ -8,7 +8,6 @@ use crate::paint;
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
 const DRAG_STEP: f64 = 0.05;
-const STATUS_COPIED: &str = "строка статуса скопирована в буфер обмена";
 /// Наибольшее время между нажатиями двойного клика.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -51,8 +50,6 @@ impl App {
             Zone::Panel
         } else if at.y < layout.tabs.height as f64 {
             Zone::Tabs
-        } else if at.y >= layout.tabs.height as f64 + text_height(window, self.split) {
-            Zone::Status
         } else {
             Zone::Pane
         };
@@ -60,18 +57,6 @@ impl App {
             at.x - layout.pane.left as f64,
             at.y - layout.pane.top as f64,
         );
-    }
-
-    /// Нажатие в строке статуса копирует её текст в буфер обмена: сообщение об ошибке иначе
-    /// не унести из окна.
-    pub(super) fn copy_status(&mut self) {
-        let status = self.status();
-        if let Some(clipboard) = &self.clipboard
-            && self.notice.as_deref() != Some(STATUS_COPIED)
-        {
-            clipboard.copy(status.trim().into());
-            self.say(STATUS_COPIED.into());
-        }
     }
 
     /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью,

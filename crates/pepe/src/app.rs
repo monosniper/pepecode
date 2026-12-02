@@ -66,8 +66,6 @@ enum Zone {
     Grip,
     Tabs,
     Pane,
-    /// Строка статуса под текстом.
-    Status,
 }
 
 /// Что делать с областью просмотра после команды.
@@ -327,6 +325,9 @@ impl App {
             self.tabs.get(self.active),
         ) {
             (Some(notice), _) => format!(" {notice}"),
+            (None, Some(editor)) if !editor.buffer().is_supported() => {
+                format!(" {}", editor.buffer().path().display())
+            }
             (None, Some(editor)) => format!(
                 " {}{} · {}:{} · строк: {}{}",
                 (editor.buffer().path())
@@ -458,8 +459,9 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(surface), Some(_)) = (&self.surface, self.tabs.get(self.active)) else {
-            // Без открытого файла мигать нечему: прошлое время пробуждения крутило бы цикл.
+        let text = (self.tabs.get(self.active)).filter(|editor| editor.buffer().is_supported());
+        let (Some(surface), Some(_)) = (&self.surface, text) else {
+            // Без текста на экране мигать нечему: прошлое время пробуждения крутило бы цикл.
             return event_loop.set_control_flow(ControlFlow::Wait);
         };
         let now = Instant::now();
@@ -605,7 +607,6 @@ impl ApplicationHandler<Event> for App {
                     Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
                     Zone::Tabs if pressed => return self.tab(),
-                    Zone::Status if pressed => return self.copy_status(),
                     Zone::Pane if pressed => self.focus(false),
                     _ => {}
                 }

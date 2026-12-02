@@ -24,6 +24,8 @@ const DIM: u32 = 0x7d8794;
 const CURSOR: u32 = 0xffb454;
 const SELECTION: u32 = 0x26374d;
 const CURSOR_WIDTH: f32 = 2.0;
+/// Надпись на месте текста файла, который не читается как текст.
+const UNSUPPORTED: &str = "формат файла не поддерживается";
 /// Ширина полосы прокрутки у правого края кадра и отступ ползунка от её краёв.
 const BAR_WIDTH: f32 = 12.0;
 const BAR_INSET: f32 = 2.0;
@@ -172,10 +174,20 @@ impl Painter {
     ) {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, BACKGROUND);
-        if let Some(editor) = editor {
-            self.text(canvas, scale, editor, caret);
-        }
         let status_top = text_height(height, scale) as i32;
+        match editor {
+            Some(editor) if editor.buffer().is_supported() => {
+                self.text(canvas, scale, editor, caret);
+            }
+            Some(_) => {
+                let laid = shape(&mut self.fonts, UNSUPPORTED, scale);
+                let left = ((width as f32 - laid.width) / 2.0).max(0.0);
+                let top = (status_top - line_height(scale) as i32) / 2;
+                let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
+                draw(canvas, fonts, glyphs, &laid, left, top, DIM);
+            }
+            None => {}
+        }
         canvas.fill(
             0.0,
             width as f32,
@@ -1429,6 +1441,32 @@ mod tests {
         let mut hidden = plain.clone();
         bar(&mut whole(&mut hidden, WIDTH), 1.0, &editor, 0);
         assert_eq!(hidden, plain);
+    }
+
+    #[test]
+    fn unsupported_file_shows_a_message_instead_of_text() {
+        let path = std::env::temp_dir().join(format!("pepe-paint-{}-binary", std::process::id()));
+        std::fs::write(&path, [0xff]).unwrap();
+        let editor = Editor::new(Buffer::open(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        let pixels = paint(&editor, 6);
+
+        // Номера строк и курсора нет, надпись стоит посередине области текста.
+        assert!(
+            area(&pixels, 0, 0..WIDTH)
+                .iter()
+                .all(|&pixel| pixel == BACKGROUND)
+        );
+        assert!(
+            area(&pixels, 2, 0..40)
+                .iter()
+                .all(|&pixel| pixel == BACKGROUND)
+        );
+        assert!(
+            area(&pixels, 2, 40..WIDTH - 40)
+                .iter()
+                .any(|&pixel| pixel != BACKGROUND)
+        );
     }
 
     #[test]

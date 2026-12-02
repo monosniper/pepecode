@@ -13,13 +13,18 @@ pub struct Buffer {
     pub(crate) text: Rope,
     /// Перевод строки файла: им разделяются новые строки.
     pub(crate) line_break: &'static str,
+    /// Файл прочитан как текст; иначе текст пуст и не правится.
+    pub(crate) supported: bool,
     /// Оценка сверху длины самой длинной строки, см. `longest_line`.
     longest: usize,
 }
 
 impl Buffer {
+    /// Читает файл. Файл не в UTF-8 открывается без текста: см. `is_supported`.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let text = Rope::from_reader(BufReader::new(File::open(path)?))?;
+        let read = Rope::from_reader(BufReader::new(File::open(path)?));
+        let supported = !matches!(&read, Err(error) if error.kind() == io::ErrorKind::InvalidData);
+        let text = if supported { read? } else { Rope::new() };
         let first = text.line(0);
         let end = |back: usize| first.len_chars().checked_sub(back).map(|at| first.char(at));
         let line_break = match (end(2), end(1)) {
@@ -33,7 +38,14 @@ impl Buffer {
             longest: longest(text.lines()),
             text,
             line_break,
+            supported,
         })
+    }
+
+    /// Прочитан ли файл как текст. Текст неподдерживаемого файла пуст и не правится,
+    /// поэтому на диск такой файл не записывается.
+    pub fn is_supported(&self) -> bool {
+        self.supported
     }
 
     /// Длина самой длинной строки в символах, оценка сверху: с переводом строки, и после правки,
@@ -186,5 +198,17 @@ pub(crate) mod tests {
     #[test]
     fn missing_file_is_an_error() {
         assert!(Buffer::open(Path::new("/nonexistent/pepe")).is_err());
+    }
+
+    #[test]
+    fn file_that_is_not_text_opens_without_text() {
+        let path = std::env::temp_dir().join(format!("pepe-core-{}-binary", std::process::id()));
+        std::fs::write(&path, [0x00, 0xff, 0xfe, b'a']).unwrap();
+        let buffer = Buffer::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(!buffer.is_supported());
+        assert_eq!((buffer.line_count(), buffer.line_len(0)), (1, 0));
+        assert!(self::buffer("text", "а").is_supported());
     }
 }

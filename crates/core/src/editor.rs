@@ -318,7 +318,8 @@ impl Editor {
 
     /// Заменяет символы `range` на `text` и ставит курсор после вставленного.
     fn edit(&mut self, range: Range<usize>, text: &str, typed: bool) -> bool {
-        if range.is_empty() && text.is_empty() {
+        // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск.
+        if (range.is_empty() && text.is_empty()) || !self.buffer.supported {
             return false;
         }
         let removed = self.buffer.text.slice(range.clone()).to_string();
@@ -1026,5 +1027,19 @@ mod tests {
         editor.apply(Command::NewLine);
         assert_eq!(text(&editor), "а\rб\r\n\nв");
         assert_eq!(editor.cursor(), Cursor { line: 2, column: 0 });
+    }
+
+    #[test]
+    fn unsupported_file_is_never_edited() {
+        let path = std::env::temp_dir().join(format!("pepe-core-{}-opaque", std::process::id()));
+        std::fs::write(&path, [0xff]).unwrap();
+        let mut editor = Editor::new(Buffer::open(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(!editor.apply(Command::Type("а".into())));
+        assert!(!editor.apply(Command::Insert("а\nб".into())));
+        assert!(!editor.apply(Command::NewLine));
+        assert!(!editor.is_dirty());
+        assert_eq!(editor.buffer().line_len(0), 0);
     }
 }
