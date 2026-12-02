@@ -249,6 +249,7 @@ impl App {
                     if self.tabs[index].buffer().path().starts_with(&path) {
                         let closed = self.tabs.remove(index);
                         self.colors.remove(closed.buffer().path());
+                        self.pictures.remove(closed.buffer().path());
                         self.active = after_close(self.active, index, self.tabs.len());
                     }
                 }

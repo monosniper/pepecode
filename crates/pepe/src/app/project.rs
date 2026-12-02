@@ -15,7 +15,7 @@ use winit::{
 use super::{
     App, Ask, Event, LISTING, OPENING, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale,
 };
-use crate::{paint, settings};
+use crate::{paint, picture, settings};
 
 const TAB_UNSAVED: &str =
     "в файле несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - закрыть без сохранения";
@@ -64,6 +64,11 @@ impl App {
             let loaded = regular
                 .and_then(|()| Buffer::open(&path))
                 .map_err(|error| format!("{}: {error}", path.display()));
+            // Картинка приходит раньше вкладки: вкладка встаёт уже с ней.
+            if loaded.is_ok() && picture::is_picture(&path) {
+                let pictured = Event::Pictured(path.clone(), picture::open(&path));
+                let _ = proxy.send_event(pictured);
+            }
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Loaded(loaded));
         });
@@ -122,6 +127,7 @@ impl App {
         }
         let closed = self.tabs.remove(index);
         self.colors.remove(closed.buffer().path());
+        self.pictures.remove(closed.buffer().path());
         self.active = after_close(self.active, index, self.tabs.len());
         self.settle();
     }
@@ -155,6 +161,7 @@ impl App {
             .get(self.active)
             .map(|editor| editor.buffer().path());
         (self.painter).tint(shown.and_then(|path| self.colors.get(path).cloned()));
+        (self.painter).picture(shown.and_then(|path| self.pictures.get(path).cloned()));
         self.slide_tabs(0, true);
         self.blinked = Instant::now();
         self.redraw();

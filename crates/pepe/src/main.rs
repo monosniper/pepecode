@@ -6,6 +6,7 @@ mod app;
 mod clipboard;
 mod dialog;
 mod paint;
+mod picture;
 mod save;
 mod scroll;
 mod settings;

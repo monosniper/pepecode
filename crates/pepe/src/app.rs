@@ -26,6 +26,7 @@ use crate::{
     clipboard::Clipboard,
     dialog::Chooser,
     paint::{self, Area, Canvas, Painter},
+    picture::Picture,
     save,
     scroll::Scroller,
     settings,
@@ -116,6 +117,8 @@ pub enum Event {
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(PathBuf, Result<Colors, String>),
+    /// Картинка из файла декодирована, либо текст ошибки.
+    Pictured(PathBuf, Result<Picture, String>),
     /// Файл, изменившийся на диске, прочитан заново; номер - состояние текста вкладки при сверке.
     Reloaded(Buffer, u64),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
@@ -158,6 +161,8 @@ struct App {
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
+    /// Картинки открытых файлов.
+    pictures: HashMap<PathBuf, Arc<Picture>>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
@@ -444,7 +449,12 @@ impl App {
             .unwrap_or(path)
             .display();
         if !editor.buffer().is_supported() {
-            return format!(" {path}{tail}");
+            let size = self.pictures.get(editor.buffer().path());
+            let size = size.map_or(String::new(), |picture| {
+                format!(" · {}x{}", picture.width, picture.height)
+            });
+
+            return format!(" {path}{size}{tail}");
         }
 
         format!(
@@ -638,6 +648,13 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
+            Event::Pictured(path, Ok(picture)) => {
+                // Вкладка этого файла встаёт следом: картинку ей отдаёт `settle`.
+                self.pictures.insert(path, Arc::new(picture));
+            }
+            Event::Pictured(path, Err(error)) => {
+                return self.say(format!("{}: {error}", path.display()));
+            }
             Event::Reloaded(buffer, state) => return self.reloaded(buffer, state),
             Event::Filed(Ok(filed)) => return self.filed(filed),
             Event::Filed(Err(error)) => return self.say(error),
@@ -979,6 +996,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         notice: problems.into_iter().next(),
         syntax: Some(syntax::start(proxy.clone())),
         colors: HashMap::new(),
+        pictures: HashMap::new(),
         languages: settings.languages,
         busy: Vec::new(),
         prompt: None,
