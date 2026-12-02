@@ -43,7 +43,11 @@ impl App {
             return self.typed(&event);
         }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
-            return self.open_settings();
+            return if shift {
+                self.connectors()
+            } else {
+                self.open_settings()
+            };
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {

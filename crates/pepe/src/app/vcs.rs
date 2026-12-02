@@ -9,7 +9,7 @@ use std::{
     time::SystemTime,
 };
 
-use super::{App, BRANCHING, Event, Hit, VIEWING};
+use super::{App, BRANCHING, CONNECTING, Event, Hit, VIEWING};
 use crate::git::{self, Blame, Review};
 
 /// Что показать в отдельном окне, не трогая рабочий каталог проекта.
@@ -106,6 +106,25 @@ impl App {
         self.redraw();
     }
 
+    /// Ctrl+Shift+запятая: собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab,
+    /// ключи SSH) и открывает его вкладкой.
+    pub(super) fn connectors(&mut self) {
+        let Some(report) = crate::log::state().map(|state| state.join("connectors.txt")) else {
+            return self.say("не найден каталог состояния: не задан HOME".into());
+        };
+        let root = self.has_project().then(|| self.tree.root().to_owned());
+        let proxy = self.proxy.clone();
+        self.begin(CONNECTING);
+        thread::spawn(move || {
+            let written = (report.parent().map_or(Ok(()), fs::create_dir_all))
+                .and_then(|()| fs::write(&report, connectors(root.as_deref())))
+                .map(|()| report.clone())
+                .map_err(|error| format!("{}: {error}", report.display()));
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Connected(written));
+        });
+    }
+
     /// Готовит в фоновом потоке отдельный рабочий каталог с веткой или запросом на слияние
     /// и открывает его в новом окне; итог приходит событием `Viewed`.
     pub(super) fn view(&mut self, target: Target) {
@@ -163,6 +182,147 @@ impl App {
             let _ = proxy.send_event(Event::Changed(path, git::changed(&diff)));
         });
     }
+}
+
+/// Отчёт о подключениях: git, GitHub, GitLab, ключи SSH. Спрашивает программы и серверы, поэтому
+/// вызывается из фонового потока; значения токенов в отчёт не попадают.
+fn connectors(root: Option<&Path>) -> String {
+    let told = |program: &str, arguments: &[&str]| {
+        let output = Process::new(program).args(arguments).output().ok()?;
+        let said = [output.stdout, output.stderr].concat();
+
+        Some(String::from_utf8_lossy(&said).trim().to_owned())
+    };
+    let or = |answer: Option<String>, none: &str| {
+        answer
+            .filter(|said| !said.is_empty())
+            .unwrap_or(none.into())
+    };
+    let ssh = |host: &str| {
+        let target = format!("git@{host}");
+        let said = told(
+            "ssh",
+            &[
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=5",
+                &target,
+            ],
+        );
+
+        or(
+            said.map(|said| said.lines().last().unwrap_or_default().to_owned()),
+            "не отвечает",
+        )
+    };
+    let origin = root.and_then(|root| git(root, &["remote", "get-url", "origin"]).ok());
+    let origin = origin.map(|origin| origin.trim().to_owned());
+    // Узел из адреса origin: `git@узел:путь` или `https://узел/путь`.
+    let host = origin.as_deref().and_then(|origin| {
+        let rest = origin
+            .split_once('@')
+            .or_else(|| origin.split_once("://"))?
+            .1;
+
+        rest.split([':', '/']).next().map(str::to_owned)
+    });
+    let mut report = vec![
+        "Подключения PepeCode. Файл собран заново при открытии; правки в нём ни на что не влияют."
+            .to_owned(),
+        String::new(),
+        format!("git: {}", or(told("git", &["--version"]), "не установлен")),
+        format!(
+            "  имя: {}",
+            or(
+                told("git", &["config", "--global", "user.name"]),
+                "не задано"
+            )
+        ),
+        format!(
+            "  почта: {}",
+            or(
+                told("git", &["config", "--global", "user.email"]),
+                "не задана"
+            )
+        ),
+        format!("  origin проекта: {}", origin.as_deref().unwrap_or("нет")),
+        String::new(),
+        "GitHub".to_owned(),
+        format!(
+            "  gh: {}",
+            or(
+                told("gh", &["api", "user", "--jq", ".login"]),
+                "не установлен или не вошёл"
+            )
+        ),
+        format!("  SSH: {}", ssh("github.com")),
+        String::new(),
+    ];
+    match host.filter(|host| host != "github.com") {
+        Some(host) => {
+            let token = env::var("GITLAB_TOKEN")
+                .ok()
+                .filter(|token| !token.is_empty());
+            let user = token.as_ref().and_then(|token| {
+                let header = format!("PRIVATE-TOKEN: {token}");
+                let address = format!("https://{host}/api/v4/user");
+                let said = told(
+                    "curl",
+                    &["-s", "--max-time", "5", "--header", &header, &address],
+                )?;
+                let name = said.split_once("\"username\":\"")?.1.split('"').next()?;
+
+                Some(name.to_owned())
+            });
+            report.extend([
+                format!("GitLab ({host})"),
+                format!(
+                    "  токен GITLAB_TOKEN: {}",
+                    if token.is_some() {
+                        "задан"
+                    } else {
+                        "не задан"
+                    }
+                ),
+                format!(
+                    "  API: {}",
+                    user.map_or(
+                        "не отвечает или токен не принят".into(),
+                        |user| format!("пользователь {user}")
+                    )
+                ),
+                format!("  SSH: {}", ssh(&host)),
+            ]);
+        }
+        None => report.push(
+            "GitLab: узел берётся из origin открытого проекта; у этого проекта он не GitLab."
+                .into(),
+        ),
+    }
+    let keys =
+        env::var_os("HOME").and_then(|home| fs::read_dir(PathBuf::from(home).join(".ssh")).ok());
+    let keys = keys
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let mut keys: Vec<_> = keys.filter(|name| name.ends_with(".pub")).collect();
+    keys.sort();
+    report.extend([
+        String::new(),
+        format!(
+            "Ключи SSH: {}",
+            if keys.is_empty() {
+                "нет".into()
+            } else {
+                keys.join(", ")
+            }
+        ),
+    ]);
+
+    report.join("\n") + "\n"
 }
 
 /// Готовит рабочий каталог с тем, что просили показать, в каталоге кэша редактора. Возвращает его

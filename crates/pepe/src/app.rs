@@ -66,6 +66,7 @@ const CHOOSING: &str = "жду выбора папки";
 const SEARCHING: &str = "ищу";
 const BRANCHING: &str = "обновляю ветки";
 const VIEWING: &str = "загружаю с сервера";
+const CONNECTING: &str = "проверяю подключения";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -129,6 +130,8 @@ pub enum Event {
     /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
     /// считать изменения, либо текст ошибки.
     Viewed(Result<(PathBuf, Option<String>), String>),
+    /// Отчёт о подключениях записан в этот файл, либо текст ошибки.
+    Connected(Result<PathBuf, String>),
     /// Файлы, изменённые от ревизии просмотра.
     Reviewed(Vec<Hit>),
     /// Строки файла, изменённые от ревизии просмотра.
@@ -680,6 +683,7 @@ impl ApplicationHandler<Event> for App {
             Event::Saved(_) => Some(SAVING),
             Event::Chosen(_) => Some(CHOOSING),
             Event::Viewed(_) => Some(VIEWING),
+            Event::Connected(_) => Some(CONNECTING),
             Event::Found(..) | Event::Hits(..) | Event::Files(_) => Some(SEARCHING),
             _ => None,
         };
@@ -714,7 +718,18 @@ impl ApplicationHandler<Event> for App {
             Event::Blamed(path, lines) => return self.blamed(path, lines),
             Event::Branches(names, last) => return self.branched(names, last),
             Event::Viewed(Ok((root, base))) => return self.launch(root, base),
-            Event::Viewed(Err(error)) => return self.say(error),
+            Event::Viewed(Err(error)) | Event::Connected(Err(error)) => return self.say(error),
+            Event::Connected(Ok(report)) => {
+                // Отчёт собран заново: открытая вкладка с прежним получает новый текст.
+                match self.tab_of(&report) {
+                    Some(index) => {
+                        self.activate(index);
+                        self.sync();
+                    }
+                    None => self.open_file(report),
+                }
+                return;
+            }
             Event::Reviewed(hits) => {
                 self.offer(hits);
                 self.focus(true);
