@@ -5,7 +5,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, Place, rows};
+use super::{App, Ask, Follow, OPENING, Place, rows};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
@@ -78,6 +78,10 @@ impl App {
         }
         if self.is_welcome() {
             return self.greet(&event.logical_key);
+        }
+        // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
+        if self.busy.contains(&OPENING) {
+            return;
         }
         if self.browsing {
             return self.browse(&event.logical_key);
@@ -152,8 +156,9 @@ impl App {
         let asked = self.pasting.take();
         let now = self.tabs.get(self.active).map(place);
         match pasted {
-            // Пока клавиши у панели файлов, текст не правится: вставка легла бы вслепую.
-            Ok(Some(text)) if asked == now && !self.browsing => {
+            // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
+            // вслепую, а найденные вхождения устарели бы.
+            Ok(Some(text)) if asked == now && !self.browsing && self.prompt.is_none() => {
                 self.act(Command::Insert(text), Follow::Reveal);
             }
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),

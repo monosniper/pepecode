@@ -325,7 +325,7 @@ impl App {
             }
         };
         if self.listing {
-            return self.roll_hits(lines.round() as isize);
+            return self.roll_hits(lines);
         }
         if self.tree.scroll(lines, self.tree_page()) {
             window.request_redraw();

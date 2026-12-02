@@ -111,7 +111,7 @@ pub enum Event {
     /// Строки, найденные поиском по проекту: номер запроса и список.
     Hits(u64, Vec<Hit>),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
-    Files(Vec<PathBuf>),
+    Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла при состоянии текста с этим номером либо текст ошибки.
     Colored(PathBuf, u64, Result<Colors, String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
@@ -132,17 +132,18 @@ struct App {
     prompt: Option<Prompt>,
     /// Список в панели файлов: найденное в проекте или файлы для быстрого открытия.
     hits: Vec<Hit>,
-    /// Выбранная и первая видимая строка списка.
+    /// Выбранная строка списка и позиция его области просмотра в строках.
     hit: usize,
-    hits_top: usize,
+    hits_top: f64,
     /// Панель файлов показывает список, а не дерево.
     listing: bool,
-    /// Вхождения поиска в показанном файле.
-    found: Vec<(usize, usize, usize)>,
-    /// Номер последнего запроса поиска: ответы на прежние отбрасываются.
+    /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
+    found: Arc<Vec<(usize, usize, usize)>>,
+    /// Номера последних запросов поиска в файле и по проекту: ответы на прежние отбрасываются.
     searched: u64,
-    /// Файлы проекта для быстрого открытия.
-    files: Vec<PathBuf>,
+    grepped: u64,
+    /// Файлы проекта для быстрого открытия, пути от его корня.
+    files: Vec<String>,
     /// Файл и место в нём, на которое курсор встанет после открытия.
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса.
@@ -311,7 +312,7 @@ impl App {
         if self.listing {
             let rows = self.hits.iter().map(|hit| hit.label.as_str());
             self.painter
-                .list(&mut panel, scale, rows, self.hit, self.hits_top);
+                .list(&mut panel, scale, rows, self.hit, self.hits_top as usize);
         } else {
             self.painter
                 .tree(&mut panel, scale, &self.tree, shown, self.browsing);
@@ -602,6 +603,8 @@ impl ApplicationHandler<Event> for App {
             Event::Loaded(Err(message))
             | Event::Listed(_, Err(message))
             | Event::Failed(message) => {
+                // Файл, ради места в котором его открывали, не открылся.
+                self.landing = None;
                 return self.say(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
@@ -950,10 +953,11 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         prompt: None,
         hits: Vec::new(),
         hit: 0,
-        hits_top: 0,
+        hits_top: 0.0,
         listing: false,
-        found: Vec::new(),
+        found: Arc::default(),
         searched: 0,
+        grepped: 0,
         files: Vec::new(),
         landing: None,
         surface: None,

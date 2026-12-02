@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command as Process,
+    sync::Arc,
     thread,
 };
 
@@ -67,21 +68,25 @@ impl App {
         self.refresh();
     }
 
-    /// Клавиша, нажатая при открытой строке ввода.
+    /// Клавиша, нажатая при открытой строке ввода. Мимо строки проходит только Alt+1:
+    /// остальные сочетания ждут её закрытия.
     pub(super) fn typed(&mut self, event: &KeyEvent) {
-        let (ctrl, shift) = (self.modifiers.control_key(), self.modifiers.shift_key());
+        let modifiers = self.modifiers;
+        let held = modifiers.control_key() || modifiers.alt_key() || modifiers.super_key();
         let Some(prompt) = &mut self.prompt else {
             return;
         };
+        let listed = prompt.ask == Ask::File;
         match (&event.logical_key, &event.text) {
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
-            (Key::Named(NamedKey::Enter), _) => return self.submit(shift),
-            (Key::Named(NamedKey::ArrowDown), _) => return self.step(1),
-            (Key::Named(NamedKey::ArrowUp), _) => return self.step(-1),
+            (Key::Named(NamedKey::Enter), _) => return self.submit(modifiers.shift_key()),
+            // Список под строкой ввода есть только у быстрого открытия.
+            (Key::Named(NamedKey::ArrowDown), _) if listed => return self.step(1),
+            (Key::Named(NamedKey::ArrowUp), _) if listed => return self.step(-1),
             (Key::Named(NamedKey::Backspace), _) => {
                 prompt.text.pop();
             }
-            (_, Some(text)) if !ctrl && !text.chars().any(char::is_control) => {
+            (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
                 prompt.text.push_str(text);
             }
             _ => return,
@@ -112,38 +117,51 @@ impl App {
         }
     }
 
-    /// Закрывает строку ввода: подсветка найденного гаснет, список файлов уступает дереву.
+    /// Закрывает строку ввода: подсветка найденного гаснет, список файлов уступает дереву,
+    /// идущий поиск по проекту остаётся без получателя.
     pub(super) fn dismiss(&mut self) {
         if let Some(prompt) = self.prompt.take() {
-            self.found.clear();
-            self.painter.mark(Vec::new());
+            self.found = Arc::default();
+            self.painter.mark(Arc::default());
             self.listing &= prompt.ask != Ask::File;
+            self.grepped += 1;
             self.redraw();
         }
     }
 
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
-    /// событием `Found`.
+    /// событием `Found`. Пустую строку искать незачем.
     fn seek(&mut self) {
         let (Some(prompt), Some(editor)) = (&self.prompt, self.tabs.get(self.active)) else {
             return;
         };
         self.searched += 1;
+        if prompt.text.is_empty() {
+            self.found = Arc::default();
+            return self.painter.mark(Arc::default());
+        }
         let snapshot = editor.buffer().snapshot();
         let (id, query) = (self.searched, Query::new(&prompt.text));
         let proxy = self.proxy.clone();
         self.begin(SEARCHING);
+        // ponytail: поток на каждую букву, без отмены прежних; общий поток с очередью,
+        // если быстрый набор на огромном файле займёт все ядра.
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Found(id, snapshot.find(&query)));
         });
     }
 
-    /// Вхождения поиска `id` в показанном файле; ответ на устаревший запрос отбрасывается.
+    /// Вхождения поиска `id` в показанном файле. Ответ на устаревший запрос и ответ, пришедший
+    /// после закрытия строки поиска, отбрасываются.
     pub(super) fn found(&mut self, id: u64, found: Vec<(usize, usize, usize)>) {
-        if id == self.searched && self.prompt.is_some() {
-            self.painter.mark(found.clone());
-            self.found = found;
+        let finding = self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.ask == Ask::Find);
+        if id == self.searched && finding {
+            self.found = Arc::new(found);
+            self.painter.mark(self.found.clone());
             self.jump(0);
             self.redraw();
         }
@@ -169,12 +187,14 @@ impl App {
     /// Номер выделенного вхождения с единицы и их число, для строки ввода.
     pub(super) fn counter(&self) -> String {
         let start = (self.tabs.get(self.active)).and_then(|editor| editor.selection());
-        let start = start.map(|(start, _)| (start.line, start.column));
-        let at = self
-            .found
-            .iter()
-            .position(|&(line, column, _)| Some((line, column)) == start);
+        let at = start.and_then(|(start, _)| {
+            let at = (start.line, start.column);
 
+            (self
+                .found
+                .binary_search_by_key(&at, |&(line, column, _)| (line, column)))
+            .ok()
+        });
         match (at, self.found.len()) {
             (_, 0) => String::new(),
             (Some(at), count) => format!("  {}/{count}", at + 1),
@@ -183,43 +203,45 @@ impl App {
     }
 
     /// Ищет текст строки ввода по файлам проекта в фоновом потоке; найденные строки приходят
-    /// событием `Hits`.
+    /// событием `Hits`. Строка ввода остаётся открытой, пока они не придут: клавиши не уходят
+    /// в текст, повторный Enter начинает поиск заново.
     fn grep(&mut self) {
-        let Some(prompt) = self.prompt.take() else {
+        let Some(prompt) = self
+            .prompt
+            .as_ref()
+            .filter(|prompt| !prompt.text.is_empty())
+        else {
             return;
         };
-        if prompt.text.is_empty() {
-            return self.redraw();
-        }
-        self.searched += 1;
+        self.grepped += 1;
         let (id, root, proxy) = (
-            self.searched,
+            self.grepped,
             self.tree.root().to_owned(),
             self.proxy.clone(),
         );
+        let query = Query::new(&prompt.text);
         self.begin(SEARCHING);
         thread::spawn(move || {
-            let query = Query::new(&prompt.text);
             let files = files(&root).into_iter();
-            let hits = files
-                .flat_map(|file| search(&root, &file, &query))
-                .take(HITS)
-                .collect();
+            let hits = files.flat_map(|file| search(&root, &file, &query));
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Hits(id, hits));
+            let _ = proxy.send_event(Event::Hits(id, hits.take(HITS + 1).collect()));
         });
     }
 
-    /// Строки, найденные поиском по проекту `id`: встают списком в панель файлов.
-    pub(super) fn hits(&mut self, id: u64, hits: Vec<Hit>) {
-        if id != self.searched {
+    /// Строки, найденные поиском по проекту `id`: встают списком в панель файлов, клавиши
+    /// переходят к ней. Ответ на устаревший или отменённый запрос отбрасывается.
+    pub(super) fn hits(&mut self, id: u64, mut hits: Vec<Hit>) {
+        if id != self.grepped {
             return;
         }
         let found = match hits.len() {
             0 => "ничего не найдено".into(),
-            HITS => format!("найдено строк: больше {HITS}, показаны первые"),
+            count if count > HITS => format!("найдено строк: больше {HITS}, показаны первые"),
             count => format!("найдено строк: {count}"),
         };
+        hits.truncate(HITS);
+        self.prompt = None;
         self.offer(hits);
         self.focus(true);
         self.say(found);
@@ -227,7 +249,7 @@ impl App {
 
     /// Показывает список в панели файлов вместо дерева.
     fn offer(&mut self, hits: Vec<Hit>) {
-        (self.hits, self.hit, self.hits_top, self.listing) = (hits, 0, 0, true);
+        (self.hits, self.hit, self.hits_top, self.listing) = (hits, 0, 0.0, true);
         if self.split.panel == 0.0 {
             self.split.panel = self.kept;
         }
@@ -238,46 +260,52 @@ impl App {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(SEARCHING);
         thread::spawn(move || {
+            let files = files(&root).into_iter();
+            let files = files
+                .map(|file| file.to_string_lossy().into_owned())
+                .collect();
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Files(files(&root)));
+            let _ = proxy.send_event(Event::Files(files));
         });
     }
 
     /// Список файлов проекта прочитан.
-    pub(super) fn files(&mut self, files: Vec<PathBuf>) {
+    pub(super) fn files(&mut self, files: Vec<String>) {
         self.files = files;
-        if self
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.ask == Ask::File)
-        {
+        if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
             self.filter();
             self.redraw();
         }
     }
 
     /// Файлы проекта, подходящие под текст строки ввода, лучшие первыми.
+    // ponytail: оценка всех путей на каждую букву в UI-потоке; в фоновый поток с номером
+    // запроса, когда проект в сотни тысяч файлов выйдет за бюджет кадра.
     fn filter(&mut self) {
         let Some(prompt) = &self.prompt else {
             return;
         };
-        let scored = self.files.iter().filter_map(|file| {
-            let label = file.to_string_lossy();
-
-            Some((score(&prompt.text, &label)?, label.into_owned(), file))
-        });
+        let scored = self
+            .files
+            .iter()
+            .filter_map(|file| Some((score(&prompt.text, file)?, file)));
         let mut scored: Vec<_> = scored.collect();
         // Лучшие первыми; при равных - путь короче и раньше по алфавиту.
-        scored.sort_by(|a, b| {
-            b.0.cmp(&a.0)
+        let order = |a: &(i32, &String), b: &(i32, &String)| {
+            (b.0.cmp(&a.0))
                 .then_with(|| a.1.len().cmp(&b.1.len()))
-                .then_with(|| a.1.cmp(&b.1))
-        });
+                .then_with(|| a.1.cmp(b.1))
+        };
+        if scored.len() > FILES {
+            scored.select_nth_unstable_by(FILES, order);
+            scored.truncate(FILES);
+        }
+        scored.sort_by(order);
         let root = self.tree.root();
-        let hits = scored.into_iter().take(FILES).map(|(_, label, file)| Hit {
+        let hits = scored.into_iter().map(|(_, file)| Hit {
             path: root.join(file),
             place: None,
-            label,
+            label: file.clone(),
         });
         let hits = hits.collect();
         self.offer(hits);
@@ -286,28 +314,34 @@ impl App {
     /// Двигает выбор в списке на `rows` строк и прокручивает список за ним.
     pub(super) fn step(&mut self, rows: isize) {
         let last = self.hits.len().saturating_sub(1);
-        self.hit = self.hit.saturating_add_signed(rows).min(last);
-        let page = (self.tree_page() as usize).max(1);
-        self.hits_top = self
-            .hits_top
-            .clamp(self.hit.saturating_sub(page - 1), self.hit);
-        self.redraw();
-    }
-
-    /// Выбирает строку списка `row`, считая от первой видимой, и открывает её.
-    pub(super) fn pick_hit(&mut self, row: usize) {
-        if self.hits_top + row < self.hits.len() {
-            self.hit = self.hits_top + row;
-            self.open_hit();
+        let hit = self.hit.saturating_add_signed(rows).min(last);
+        if std::mem::replace(&mut self.hit, hit) != hit {
+            let (hit, page) = (hit as f64, self.tree_page().max(1.0));
+            self.hits_top = self.hits_top.clamp((hit + 1.0 - page).max(0.0), hit);
+            self.redraw();
         }
     }
 
-    /// Прокручивает список на `rows` строк.
-    pub(super) fn roll_hits(&mut self, rows: isize) {
-        let page = (self.tree_page() as usize).max(1);
-        let last = self.hits.len().saturating_sub(page);
-        self.hits_top = self.hits_top.saturating_add_signed(rows).min(last);
-        self.redraw();
+    /// Выбирает строку списка `row`, считая от первой видимой, и открывает её; список файлов
+    /// быстрого открытия на этом закрывается, как по Enter.
+    pub(super) fn pick_hit(&mut self, row: usize) {
+        let row = self.hits_top as usize + row;
+        if row < self.hits.len() {
+            self.hit = row;
+            self.open_hit();
+            if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
+                self.dismiss();
+            }
+        }
+    }
+
+    /// Прокручивает список на `rows` строк, не дальше его концов.
+    pub(super) fn roll_hits(&mut self, rows: f64) {
+        let last = (self.hits.len() as f64 - self.tree_page()).max(0.0);
+        let top = (self.hits_top + rows).clamp(0.0, last);
+        if std::mem::replace(&mut self.hits_top, top) != top {
+            self.redraw();
+        }
     }
 
     /// Открывает выбранную строку списка: файл, а в нём найденное место.
@@ -316,6 +350,7 @@ impl App {
             return;
         };
         let (path, place) = (hit.path.clone(), hit.place);
+        // Место прошлого открытия, которое не состоялось, забывается.
         self.landing = place.map(|place| (path.clone(), place));
         self.focus(false);
         match self.tab_of(&path) {
@@ -358,14 +393,14 @@ fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usi
 /// Насколько путь подходит под набранное: все знаки набранного идут в пути по порядку, без учёта
 /// регистра. Знаки подряд и совпадение с начала имени файла ценятся выше; `None` - не подходит.
 fn score(typed: &str, path: &str) -> Option<i32> {
-    let name = path.rfind('/').map_or(0, |slash| slash + 1);
-    let mut wanted = typed.chars().flat_map(char::to_lowercase).peekable();
+    let lower = |sign: char| sign.to_lowercase().next().unwrap_or(sign);
+    let name = path
+        .rfind('/')
+        .map_or(0, |slash| path[..=slash].chars().count());
+    let mut wanted = typed.chars().map(lower).peekable();
     let (mut score, mut last) = (0, None);
-    for (at, sign) in path.char_indices() {
-        if wanted
-            .peek()
-            .is_some_and(|&next| sign.to_lowercase().next() == Some(next))
-        {
+    for (at, sign) in path.chars().enumerate() {
+        if wanted.peek() == Some(&lower(sign)) {
             score += match last {
                 Some(last) if last + 1 == at => 5,
                 _ => 1,
@@ -435,8 +470,9 @@ fn search(root: &Path, file: &Path, query: &Query) -> Vec<Hit> {
     if text.contains(&0) {
         return Vec::new();
     }
-    let text = String::from_utf8_lossy(&text);
-    let lines = text.lines().enumerate();
+    // Строки делятся так же, как в редакторе: `\n`, `\r\n` и одиночный `\r`.
+    let text = String::from_utf8_lossy(&text).replace("\r\n", "\n");
+    let lines = text.split(['\n', '\r']).enumerate();
     let hits = lines.filter_map(|(line, text)| {
         let (column, _) = *query.matches(text).first()?;
         let preview: String = text.trim().chars().take(PREVIEW).collect();
@@ -482,6 +518,9 @@ mod tests {
         // Начало имени файла и знаки подряд ценятся выше разбросанных по пути.
         assert!(score("app", "src/app.rs") > score("app", "assets/pepe.desktop"));
         assert!(score("paint", "src/paint.rs") > score("paint", "src/paint/chrome.rs"));
+        // Знаки подряд считаются по знакам, а не по байтам.
+        assert_eq!(score("аб", "аб"), score("ab", "ab"));
+        assert!(score("отчёт", "доки/отчёт.md") > score("отчёт", "о/т/ч/ё/т.md"));
     }
 
     #[test]
@@ -490,7 +529,11 @@ mod tests {
         fs::create_dir_all(root.join("src/deep")).unwrap();
         fs::create_dir_all(root.join("target")).unwrap();
         fs::create_dir_all(root.join(".hidden")).unwrap();
-        fs::write(root.join("src/a.rs"), "fn main() {}\n    let Needle = 1;\n").unwrap();
+        fs::write(
+            root.join("src/a.rs"),
+            "fn main() {}\r    let Needle = 1;\r\n",
+        )
+        .unwrap();
         fs::write(root.join("src/deep/b.rs"), "needle\n").unwrap();
         fs::write(root.join("src/bin.dat"), b"needle\0").unwrap();
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();

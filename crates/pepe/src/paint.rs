@@ -53,7 +53,7 @@ pub struct Painter {
     signs: (f32, HashMap<char, Laid>),
     theme: Theme,
     /// Вхождения поиска в показанном файле: строка и столбцы начала и конца, по порядку.
-    marks: Vec<(usize, usize, usize)>,
+    marks: Arc<Vec<(usize, usize, usize)>>,
     /// Цвета подсветки синтаксиса строк показанного файла.
     tints: Option<Arc<Colors>>,
 }
@@ -173,7 +173,7 @@ impl Painter {
             labels: (0.0, HashMap::new()),
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
-            marks: Vec::new(),
+            marks: Arc::default(),
             tints: None,
         }
     }
@@ -381,7 +381,7 @@ impl Painter {
     }
 
     /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
-    pub fn mark(&mut self, marks: Vec<(usize, usize, usize)>) {
+    pub fn mark(&mut self, marks: Arc<Vec<(usize, usize, usize)>>) {
         self.marks = marks;
     }
 
@@ -1604,7 +1604,7 @@ mod tests {
             pixels
         };
         let plain = frame(&mut painter);
-        painter.mark(vec![(0, 4, 7), (1, 0, 3)]);
+        painter.mark(Arc::new(vec![(0, 4, 7), (1, 0, 3)]));
         let marked = frame(&mut painter);
         let found = Theme::DARK.found;
 
