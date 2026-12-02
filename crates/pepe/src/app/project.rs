@@ -127,7 +127,7 @@ impl App {
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         self.scroller.stop();
         self.sideways.stop();
         (self.dragging, self.grabbed, self.clicked) = (false, None, None);
@@ -217,6 +217,16 @@ impl App {
                 }
                 _ => {}
             };
+        }
+        // Удаление ждёт второго нажатия Delete подряд: другая клавиша его отменяет.
+        if *key != NamedKey::Delete {
+            self.doomed = None;
+        }
+        match key {
+            NamedKey::Insert => return self.ask_create(),
+            NamedKey::F2 => return self.ask_rename(),
+            NamedKey::Delete => return self.trash(),
+            _ => {}
         }
         let row = self.tree.selected();
         let node = row.and_then(|row| self.tree.nodes().get(row));
@@ -350,7 +360,7 @@ impl App {
 
 /// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
 /// та же, что была, а после закрытия показанной - её правая соседка или последняя.
-fn after_close(active: usize, closed: usize, left: usize) -> usize {
+pub(super) fn after_close(active: usize, closed: usize, left: usize) -> usize {
     if closed < active || active == left {
         active.saturating_sub(1)
     } else {

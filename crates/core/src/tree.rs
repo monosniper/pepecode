@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::HashMap,
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -11,6 +12,7 @@ pub struct Entry {
 }
 
 /// Видимая строка дерева файлов.
+#[derive(Clone)]
 pub struct Node {
     pub path: PathBuf,
     /// Число каталогов между строкой и корнем.
@@ -110,8 +112,9 @@ impl Tree {
     }
 
     /// Содержимое каталога `dir` прочитано: его строки встают под ним, каталоги первыми,
-    /// по имени без учёта регистра. Каталог, свёрнутый за время чтения, не трогается.
-    /// Возвращает, изменилось ли дерево.
+    /// по имени без учёта регистра. Каталог, который был раскрыт под ним, остаётся раскрытым
+    /// со своими строками; каталог, свёрнутый за время чтения, не трогается.
+    /// Возвращает, найден ли каталог в дереве.
     pub fn list(&mut self, dir: &Path, mut entries: Vec<Entry>) -> bool {
         let (at, depth) = if dir == self.root {
             (0, 0)
@@ -128,13 +131,27 @@ impl Tree {
         };
         entries
             .sort_by_cached_key(|entry| (!entry.dir, entry.name.to_string_lossy().to_lowercase()));
-        let nodes = entries.into_iter().map(|entry| Node {
-            path: dir.join(entry.name),
-            depth,
-            dir: entry.dir,
-            open: false,
-        });
-        self.nodes.splice(at..self.end(at, depth), nodes);
+        let end = self.end(at, depth);
+        let old: Vec<Node> = self.nodes.drain(at..end).collect();
+        let opened = old
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.depth == depth && node.open);
+        let opened: HashMap<&Path, usize> = opened.map(|(at, node)| (&*node.path, at)).collect();
+        let mut fresh = Vec::with_capacity(old.len().max(entries.len()));
+        for entry in entries {
+            let path = dir.join(entry.name);
+            let kept = opened.get(&*path).copied().filter(|_| entry.dir);
+            let under = kept.map_or(&[][..], |at| &old[at + 1..]);
+            fresh.push(Node {
+                path,
+                depth,
+                dir: entry.dir,
+                open: kept.is_some(),
+            });
+            fresh.extend(under.iter().take_while(|node| node.depth > depth).cloned());
+        }
+        self.nodes.splice(at..at, fresh);
 
         true
     }
@@ -247,6 +264,24 @@ mod tests {
         // Повторное чтение каталога заменяет его строки, а не дублирует их.
         assert!(tree.list(Path::new("/p/src/app"), entries(&["keys.rs", "guard.rs"])));
         assert_eq!(tree.nodes().len(), 8);
+        // Повторное чтение каталога выше оставляет раскрытые под ним каталоги раскрытыми,
+        // а пропавшие с диска убирает вместе со строками под ними.
+        assert!(tree.list(Path::new("/p"), entries(&["src/", "new.rs", ".git/"])));
+        assert_eq!(
+            rows(&tree),
+            [
+                ".git/+",
+                "src/-",
+                " app/-",
+                "  guard.rs",
+                "  keys.rs",
+                " main.rs",
+                "new.rs"
+            ]
+        );
+        assert!(tree.list(Path::new("/p/src"), entries(&["main.rs"])));
+        assert_eq!(rows(&tree), [".git/+", "src/-", " main.rs", "new.rs"]);
+        tree.list(Path::new("/p"), entries(&["b.rs", "src/", "A.md", ".git/"]));
         assert_eq!(tree.toggle(1), None);
         assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
     }

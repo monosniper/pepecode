@@ -32,6 +32,7 @@ use crate::{
     syntax::{self, Colors, Language, Request},
 };
 
+mod files;
 mod guard;
 mod keys;
 mod pointer;
@@ -39,6 +40,7 @@ mod project;
 mod prompt;
 mod welcome;
 
+use files::Filed;
 use guard::{Guard, Next};
 use prompt::{Ask, Hit, Prompt};
 
@@ -114,6 +116,10 @@ pub enum Event {
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(PathBuf, Result<Colors, String>),
+    /// Файл, изменившийся на диске, прочитан заново; номер - состояние текста вкладки при сверке.
+    Reloaded(Buffer, u64),
+    /// Итог создания, переименования или удаления файла либо текст ошибки.
+    Filed(Result<Filed, String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -144,6 +150,10 @@ struct App {
     grepped: u64,
     /// Файлы проекта для быстрого открытия, пути от его корня.
     files: Vec<String>,
+    /// Каталог, в котором строка ввода создаёт новое, либо путь, который она переименовывает.
+    target: PathBuf,
+    /// Путь, удаление которого ждёт второго нажатия Delete.
+    doomed: Option<PathBuf>,
     /// Файл и место в нём, на которое курсор встанет после открытия.
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
@@ -414,6 +424,8 @@ impl App {
                 Ask::Find => ("Найти", self.counter()),
                 Ask::Grep => ("Найти в проекте", String::new()),
                 Ask::File => ("Открыть файл", String::new()),
+                Ask::Create => ("Новый файл (с / в конце - папка)", String::new()),
+                Ask::Rename => ("Новое имя", String::new()),
             };
 
             return format!(" {label}: {}▏{counter}{work}", prompt.text);
@@ -626,6 +638,9 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
+            Event::Reloaded(buffer, state) => return self.reloaded(buffer, state),
+            Event::Filed(Ok(filed)) => return self.filed(filed),
+            Event::Filed(Err(error)) => return self.say(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
                 let mut failure = None;
@@ -778,6 +793,9 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 self.blinked = Instant::now();
+                if focused {
+                    self.sync();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let Some(surface) = &self.surface else {
@@ -973,6 +991,8 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         grepped: 0,
         files: Vec::new(),
         landing: None,
+        target: PathBuf::new(),
+        doomed: None,
         surface: None,
         tabs: Vec::new(),
         active: 0,

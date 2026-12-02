@@ -1,6 +1,7 @@
 use std::{
     iter::Peekable,
     ops::Range,
+    path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -108,6 +109,22 @@ impl Editor {
 
     pub fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// Заменяет текст прочитанным с диска заново: файл изменился вне редактора. История правок
+    /// сбрасывается, курсор и область просмотра остаются на своих местах, насколько хватает
+    /// нового текста.
+    pub fn reload(&mut self, buffer: Buffer) {
+        self.buffer = buffer;
+        (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
+        let cursor = self.clamp(self.cursor);
+        (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
+        self.top = self.top.min((self.buffer.line_count() - 1) as f64);
+    }
+
+    /// Файл переименован или перенесён: текст и история правок остаются.
+    pub fn retarget(&mut self, path: PathBuf) {
+        self.buffer.path = path;
     }
 
     /// Позиция области просмотра в строках, возможно дробная.
@@ -1097,5 +1114,21 @@ mod tests {
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "а");
         assert!(!editor.is_dirty());
+    }
+
+    #[test]
+    fn reload_takes_the_new_text_and_keeps_the_place() {
+        let mut editor = Editor::new(buffer("reload", "раз\nдва\nтри\nчетыре"));
+        editor.apply(Command::Scroll(3.0));
+        place(&mut editor, 3, 5, false);
+        editor.apply(Command::Type("!".into()));
+        editor.reload(buffer("reload", "раз\nдва"));
+
+        assert_eq!(text(&editor), "раз\nдва");
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 3 });
+        assert_eq!(editor.top(), 1.0);
+        assert!(!editor.is_dirty() && !editor.apply(Command::Undo));
+        editor.retarget("/x/y.rs".into());
+        assert_eq!(editor.buffer().path(), std::path::Path::new("/x/y.rs"));
     }
 }

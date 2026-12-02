@@ -33,6 +33,10 @@ pub(super) enum Ask {
     Grep,
     /// Открытие файла проекта по части имени.
     File,
+    /// Имя нового файла или каталога.
+    Create,
+    /// Новое имя файла или каталога.
+    Rename,
 }
 
 /// Строка ввода на месте строки статуса.
@@ -118,6 +122,8 @@ impl App {
                 self.open_hit();
                 self.dismiss();
             }
+            Some(Ask::Create) => self.create(),
+            Some(Ask::Rename) => self.rename(),
             None => {}
         }
     }
