@@ -34,6 +34,9 @@ const DRAG_STEP: f64 = 0.05;
 const BLINK: Duration = Duration::from_millis(530);
 /// Наибольшее время между нажатиями двойного клика.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
+const BAR_HOLD: Duration = Duration::from_secs(1);
+const BAR_FADE: Duration = Duration::from_millis(200);
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
 const UNSAVED: &str =
@@ -163,6 +166,16 @@ struct App {
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     editor: Option<Editor>,
     scroller: Scroller,
+    /// Доезд горизонтальной прокрутки колесом, в символах.
+    sideways: Scroller,
+    /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
+    shown: f64,
+    /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
+    scrolled: Option<Instant>,
+    /// Указатель стоит на полосе прокрутки.
+    hovered: bool,
+    /// Ползунок взят мышью на столько пикселей ниже своего верха.
+    grabbed: Option<f64>,
     pointer: PhysicalPosition<f64>,
     /// Левая кнопка мыши зажата после нажатия в тексте.
     dragging: bool,
@@ -205,8 +218,16 @@ impl App {
     }
 
     fn draw(&mut self) -> Outcome {
-        self.caret = caret(self.focused, self.blinked.elapsed());
+        let now = Instant::now();
+        self.caret = caret(self.focused, now - self.blinked);
         let status = self.status();
+        if self.sideways.is_gliding() {
+            let columns = self.sideways.step(now);
+            // Доезд упёрся в край строк.
+            if columns != 0.0 && !self.slide(columns) {
+                self.sideways.stop();
+            }
+        }
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
@@ -218,13 +239,24 @@ impl App {
             return Ok(());
         };
         if self.scroller.is_gliding() {
-            let lines = self.scroller.step(Instant::now());
+            let lines = self.scroller.step(now);
             // Доезд упёрся в край файла.
             if let Some(editor) = &mut self.editor
                 && lines != 0.0
                 && !editor.apply(Command::Scroll(lines))
             {
                 self.scroller.stop();
+            }
+        }
+        let mut bar = 0;
+        if let Some(editor) = &self.editor {
+            if std::mem::replace(&mut self.shown, editor.top()) != editor.top() {
+                self.scrolled = Some(now);
+            }
+            let held = self.hovered || self.grabbed.is_some();
+            bar = bar_alpha(held, self.scrolled.map(|at| now - at));
+            if bar == 0 {
+                self.scrolled = None;
             }
         }
         surface.resize(width, height)?;
@@ -239,8 +271,14 @@ impl App {
             self.caret,
             &status,
         );
+        if let Some(editor) = &self.editor
+            && bar != 0
+        {
+            paint::bar(&mut frame, size.width as usize, scale, editor, bar);
+        }
         frame.present()?;
-        if self.scroller.is_gliding() {
+        // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
+        if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
             surface.window().request_redraw();
         }
 
@@ -258,6 +296,7 @@ impl App {
         // выделила бы не то, что пользователь тянул.
         self.dragging = false;
         self.scroller.stop();
+        self.sideways.stop();
         self.blinked = Instant::now();
         let changed = editor.apply(command);
         let shift = |glide| {
@@ -300,11 +339,10 @@ impl App {
     }
 
     /// Сдвигает область просмотра по горизонтали на `columns` символов: не левее начала строк
-    /// и не правее конца самой длинной видимой строки.
-    fn slide(&mut self, columns: f64) {
-        let (Some(surface), Some(editor), true) = (&self.surface, &mut self.editor, columns != 0.0)
-        else {
-            return;
+    /// и не правее конца самой длинной видимой строки. Возвращает, сдвинулась ли она.
+    fn slide(&mut self, columns: f64) -> bool {
+        let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+            return false;
         };
         let window = surface.window();
         let buffer = editor.buffer();
@@ -320,7 +358,76 @@ impl App {
             editor,
         );
         let shift = slide(columns, editor.left(), longest as f64 + 1.0 - visible);
-        if editor.apply(Command::Shift(shift)) {
+
+        editor.apply(Command::Shift(shift))
+    }
+
+    /// Стоит ли указатель на полосе прокрутки.
+    fn over_bar(&self) -> bool {
+        let (Some(surface), Some(editor)) = (&self.surface, &self.editor) else {
+            return false;
+        };
+        let window = surface.window();
+        let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
+
+        self.pointer.x >= paint::bar_left(size.width as usize, scale) as f64
+            && (0.0..text_height(window)).contains(&self.pointer.y)
+            && paint::thumb(size.height as usize, scale, editor).is_some()
+    }
+
+    /// Указатель встал на полосу прокрутки или сошёл с неё: она видна, пока он на ней.
+    fn hover(&mut self, hovered: bool) {
+        if std::mem::replace(&mut self.hovered, hovered) != hovered
+            && let Some(surface) = &self.surface
+        {
+            let window = surface.window();
+            window.set_cursor(if hovered {
+                CursorIcon::Default
+            } else {
+                CursorIcon::Text
+            });
+            self.scrolled = Some(Instant::now());
+            window.request_redraw();
+        }
+    }
+
+    /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
+    /// ставит ползунок серединой под указатель.
+    fn grab(&mut self) {
+        let (Some(surface), Some(editor)) = (&self.surface, &self.editor) else {
+            return;
+        };
+        let window = surface.window();
+        let (height, scale) = (
+            window.inner_size().height as usize,
+            window.scale_factor() as f32,
+        );
+        if let Some((top, length)) = paint::thumb(height, scale, editor) {
+            let grip = self.pointer.y - top;
+            let grip = if (0.0..length).contains(&grip) {
+                grip
+            } else {
+                length / 2.0
+            };
+            self.grabbed = Some(grip);
+            self.scroller.stop();
+            self.pull(grip);
+        }
+    }
+
+    /// Ведёт за указателем ползунок, взятый на `grip` пикселей ниже своего верха.
+    fn pull(&mut self, grip: f64) {
+        let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+            return;
+        };
+        let window = surface.window();
+        let lines = paint::thumb_scroll(
+            self.pointer.y - grip,
+            window.inner_size().height as usize,
+            window.scale_factor() as f32,
+            editor,
+        );
+        if editor.apply(Command::Scroll(lines)) {
             window.request_redraw();
         }
     }
@@ -528,6 +635,10 @@ impl App {
 
     fn say(&mut self, notice: String) {
         self.notice = Some(notice);
+        self.redraw();
+    }
+
+    fn redraw(&self) {
         if let Some(surface) = &self.surface {
             surface.window().request_redraw();
         }
@@ -626,9 +737,7 @@ impl ApplicationHandler<Event> for App {
                 self.follow(next, event_loop);
             }
         }
-        if let Some(surface) = &self.surface {
-            surface.window().request_redraw();
-        }
+        self.redraw();
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
@@ -650,18 +759,22 @@ impl ApplicationHandler<Event> for App {
         let (Some(surface), Some(_)) = (&self.surface, &self.editor) else {
             return;
         };
-        let elapsed = self.blinked.elapsed();
-        if caret(self.focused, elapsed) != self.caret {
+        let now = Instant::now();
+        let elapsed = now - self.blinked;
+        // Время, с которого полоса прокрутки гаснет, если её не держит указатель.
+        let fade = self
+            .scrolled
+            .filter(|_| !self.hovered && self.grabbed.is_none())
+            .map(|at| at + BAR_HOLD);
+        if caret(self.focused, elapsed) != self.caret || fade.is_some_and(|at| at <= now) {
             surface.window().request_redraw();
         }
-        event_loop.set_control_flow(if self.focused {
-            // Пробуждение к следующей смене фазы мигания.
-            let phases = elapsed.as_millis() / BLINK.as_millis() + 1;
-
-            ControlFlow::WaitUntil(self.blinked + BLINK * phases as u32)
-        } else {
-            ControlFlow::Wait
-        });
+        // Пробуждение к следующей смене фазы мигания и к началу угасания полосы прокрутки.
+        // Наступившее время не ставится: если кадры не идут, цикл крутился бы без остановки.
+        let phases = elapsed.as_millis() / BLINK.as_millis() + 1;
+        let blink = self.focused.then(|| self.blinked + BLINK * phases as u32);
+        let wake = blink.into_iter().chain(fade.filter(|&at| at > now)).min();
+        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -669,9 +782,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::CloseRequested => {
                 let next = self.guard.close(self.is_dirty());
                 self.follow(next, event_loop);
-                if let Some(surface) = &self.surface {
-                    surface.window().request_redraw();
-                }
+                self.redraw();
             }
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
@@ -702,7 +813,10 @@ impl ApplicationHandler<Event> for App {
                             self.scroller.push(-f64::from(along) * WHEEL_LINES, now);
                             window.request_redraw();
                         }
-                        self.slide(-f64::from(across) * WHEEL_LINES);
+                        if across != 0.0 {
+                            self.sideways.push(-f64::from(across) * WHEEL_LINES, now);
+                            window.request_redraw();
+                        }
                     }
                     MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
                         self.scroller.release(now);
@@ -713,7 +827,10 @@ impl ApplicationHandler<Event> for App {
                     // Жест идёт по той оси, по которой пальцы сдвинулись дальше.
                     MouseScrollDelta::PixelDelta(pixels) if pixels.x.abs() > pixels.y.abs() => {
                         let cell = f64::from(self.painter.cell_width(scale));
-                        self.slide(-pixels.x * TOUCHPAD_SPEED / cell);
+                        self.sideways.stop();
+                        if self.slide(-pixels.x * TOUCHPAD_SPEED / cell) {
+                            self.redraw();
+                        }
                     }
                     MouseScrollDelta::PixelDelta(pixels) => {
                         let lines = -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64;
@@ -734,6 +851,11 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = position;
+                if let Some(grip) = self.grabbed {
+                    self.pull(grip);
+                } else if !self.dragging {
+                    self.hover(self.over_bar());
+                }
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
                 if self.drag_speed() != 0.0
@@ -743,12 +865,26 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
-            WindowEvent::CursorLeft { .. } => self.dragging = false,
+            WindowEvent::CursorLeft { .. } => {
+                (self.dragging, self.grabbed) = (false, None);
+                self.hover(false);
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
-            } => self.dragging = state == ElementState::Pressed && self.click(),
+            } => {
+                let pressed = state == ElementState::Pressed;
+                if pressed && self.hovered {
+                    self.clicked = None;
+                    self.grab();
+                } else if self.grabbed.take().is_some() {
+                    self.scrolled = Some(Instant::now());
+                    self.hover(self.over_bar());
+                } else {
+                    self.dragging = pressed && self.click();
+                }
+            }
             _ => {}
         }
     }
@@ -830,6 +966,20 @@ fn caret(focused: bool, elapsed: Duration) -> bool {
     !focused || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
 }
 
+/// Видимость полосы прокрутки от 0 до 255: полная, пока её держит указатель (`held`)
+/// и `BAR_HOLD` после прокрутки, затем гаснет за `BAR_FADE`; `idle` - время с прокрутки.
+fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
+    match idle {
+        _ if held => 255,
+        None => 0,
+        Some(idle) => {
+            let faded = idle.saturating_sub(BAR_HOLD).as_secs_f64() / BAR_FADE.as_secs_f64();
+
+            (255.0 * (1.0 - faded.min(1.0))) as u32
+        }
+    }
+}
+
 /// Высота области текста в окне, в пикселях: всё, что выше строки статуса, включая неполную
 /// нижнюю строку - по ней можно кликнуть, и автопрокрутка с неё не начинается.
 fn text_height(window: &Window) -> f64 {
@@ -892,6 +1042,11 @@ pub fn run(path: PathBuf) -> Outcome {
         surface: None,
         editor: None,
         scroller: Scroller::new(Instant::now()),
+        sideways: Scroller::new(Instant::now()),
+        shown: 0.0,
+        scrolled: None,
+        hovered: false,
+        grabbed: None,
         pointer: PhysicalPosition::default(),
         dragging: false,
         dragged: None,
@@ -946,6 +1101,17 @@ mod tests {
         assert!(!caret(true, BLINK));
         assert!(caret(true, BLINK * 2));
         assert!(caret(false, BLINK));
+    }
+
+    #[test]
+    fn bar_is_shown_while_held_and_fades_after_the_scroll() {
+        assert_eq!(bar_alpha(false, None), 0);
+        assert_eq!(bar_alpha(true, None), 255);
+        assert_eq!(bar_alpha(true, Some(BAR_HOLD * 9)), 255);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD)), 255);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE / 2)), 127);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE)), 0);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD * 9)), 0);
     }
 
     #[test]

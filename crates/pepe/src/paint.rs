@@ -20,6 +20,14 @@ const DIM: u32 = 0x7d8794;
 const CURSOR: u32 = 0xffb454;
 const SELECTION: u32 = 0x26374d;
 const CURSOR_WIDTH: f32 = 2.0;
+/// Ширина полосы прокрутки у правого края кадра и отступ ползунка от её краёв.
+const BAR_WIDTH: f32 = 12.0;
+const BAR_INSET: f32 = 2.0;
+const THUMB: u32 = 0x7d8794;
+/// Непрозрачность полностью видимого ползунка, из 255.
+const THUMB_ALPHA: u32 = 110;
+/// Наименьшая длина ползунка.
+const THUMB_MIN: f32 = 24.0;
 
 pub struct Painter {
     fonts: FontSystem,
@@ -437,6 +445,49 @@ fn draw(
             for (pixel, &alpha) in pixels.iter_mut().zip(&coverage[from..to]) {
                 *pixel = blend(*pixel, color, alpha as u32);
             }
+        }
+    }
+}
+
+/// Левый край полосы прокрутки в кадре шириной `width`.
+pub fn bar_left(width: usize, scale: f32) -> usize {
+    width.saturating_sub((BAR_WIDTH * scale) as usize)
+}
+
+/// Верх и длина ползунка в кадре высотой `height`, в пикселях: ход ползунка по области текста
+/// отвечает прокрутке от первой строки до последней. `None`, если прокручивать нечего.
+pub fn thumb(height: usize, scale: f32, editor: &Editor) -> Option<(f64, f64)> {
+    let height = text_height(height, scale) as f64;
+    let rows = height / line_height(scale) as f64;
+    let last = (editor.buffer().line_count() - 1) as f64;
+    let length = (height * rows / (last + rows)).max(f64::from(THUMB_MIN * scale));
+
+    (last > 0.0 && length < height).then(|| ((height - length) * editor.top() / last, length))
+}
+
+/// Прокрутка в строках, после которой верх ползунка встанет на высоту `y` или на ближайший
+/// к ней край своего хода.
+pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
+    let Some((top, length)) = thumb(height, scale, editor) else {
+        return 0.0;
+    };
+    let travel = text_height(height, scale) as f64 - length;
+    let last = (editor.buffer().line_count() - 1) as f64;
+
+    (y.clamp(0.0, travel) - top) / travel * last
+}
+
+/// Рисует ползунок полосы прокрутки поверх кадра; `alpha` - его видимость от 0 до 255.
+pub fn bar(pixels: &mut [u32], width: usize, scale: f32, editor: &Editor, alpha: u32) {
+    let Some((top, length)) = thumb(pixels.len() / width, scale, editor) else {
+        return;
+    };
+    let inset = (BAR_INSET * scale) as usize;
+    let right = width.saturating_sub(inset);
+    let left = (bar_left(width, scale) + inset).min(right);
+    for y in top as usize..(top + length) as usize {
+        for pixel in &mut pixels[y * width..][left..right] {
+            *pixel = blend(*pixel, THUMB, alpha * THUMB_ALPHA / 255);
         }
     }
 }
@@ -1144,6 +1195,54 @@ mod tests {
         Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
 
         assert!(pixels.iter().all(|&pixel| pixel != BACKGROUND));
+    }
+
+    #[test]
+    fn thumb_travels_the_text_height_and_follows_the_pointer() {
+        // 11 строк текста и строка статуса; файл в 100 строк.
+        let (height, text) = (ROW * 12, (ROW * 11) as f64);
+        let mut editor = editor("thumb", &"строка\n".repeat(99));
+        let (top, length) = thumb(height, 1.0, &editor).unwrap();
+        assert_eq!((top, length), (0.0, text * 11.0 / 110.0));
+
+        // Ползунок ведут в середину хода и за нижний край.
+        let middle = (text - length) / 2.0;
+        editor.apply(Command::Scroll(thumb_scroll(middle, height, 1.0, &editor)));
+        assert_eq!(editor.top(), 49.5);
+        assert_eq!(thumb(height, 1.0, &editor).unwrap().0, middle);
+        editor.apply(Command::Scroll(thumb_scroll(1e6, height, 1.0, &editor)));
+        assert_eq!(editor.top(), 99.0);
+        assert_eq!(thumb(height, 1.0, &editor).unwrap().0, text - length);
+
+        // Короткий ползунок не короче наименьшего; в файле из одной строки его нет.
+        let long = self::editor("thumb-long", &"строка\n".repeat(9999));
+        assert_eq!(thumb(height, 1.0, &long).unwrap().1, f64::from(THUMB_MIN));
+        let one = self::editor("thumb-one", "строка");
+        assert_eq!(thumb(height, 1.0, &one), None);
+    }
+
+    #[test]
+    fn bar_tints_only_the_thumb() {
+        let mut editor = editor("bar", &"строка\n".repeat(99));
+        editor.apply(Command::Scroll(99.0));
+        let plain = paint(&editor, 12);
+        let mut pixels = plain.clone();
+        bar(&mut pixels, WIDTH, 1.0, &editor, 255);
+        let (top, _) = thumb(ROW * 12, 1.0, &editor).unwrap();
+        let (top, left) = (top as usize, bar_left(WIDTH, 1.0) + BAR_INSET as usize);
+
+        assert_eq!(pixels[..top * WIDTH], plain[..top * WIDTH]);
+        assert_eq!(pixels[ROW * 11 * WIDTH..], plain[ROW * 11 * WIDTH..]);
+        let row = top * WIDTH..(top + 1) * WIDTH;
+        assert_eq!(pixels[row.clone()][..left], plain[row.clone()][..left]);
+        assert!(
+            pixels[row][left..WIDTH - BAR_INSET as usize]
+                .iter()
+                .all(|&pixel| pixel == blend(BACKGROUND, THUMB, THUMB_ALPHA))
+        );
+        let mut hidden = plain.clone();
+        bar(&mut hidden, WIDTH, 1.0, &editor, 0);
+        assert_eq!(hidden, plain);
     }
 
     #[test]
