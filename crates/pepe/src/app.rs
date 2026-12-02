@@ -1,12 +1,13 @@
 use std::{
     error::Error,
+    fs,
     num::NonZeroU32,
     path::PathBuf,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, Command, Cursor, Editor};
+use pepe_core::{Buffer, Command, Cursor, Editor, Entry, Snapshot, Tree};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
@@ -20,7 +21,7 @@ use winit::{
 
 use crate::{
     clipboard::Clipboard,
-    paint::{self, Painter},
+    paint::{self, Area, Canvas, Painter},
     save,
     scroll::Scroller,
 };
@@ -28,6 +29,7 @@ use crate::{
 mod guard;
 mod keys;
 mod pointer;
+mod project;
 
 use guard::{Guard, Next};
 
@@ -41,8 +43,16 @@ const BAR_HOLD: Duration = Duration::from_secs(1);
 const BAR_FADE: Duration = Duration::from_millis(200);
 
 type Outcome = Result<(), Box<dyn Error>>;
-/// Состояние текста, курсор и выделение: место, в которое просили вставить текст.
-type Place = (u64, Cursor, Option<(Cursor, Cursor)>);
+/// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
+type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
+
+/// Часть окна под указателем мыши.
+#[derive(Clone, Copy, PartialEq)]
+enum Zone {
+    Panel,
+    Tabs,
+    Pane,
+}
 
 /// Что делать с областью просмотра после команды.
 enum Follow {
@@ -59,8 +69,10 @@ pub enum Event {
     Loaded(Result<Buffer, String>),
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
     Pasted(Result<Option<String>, String>),
-    /// Состояние редактора, записанное на диск, либо текст ошибки.
-    Saved(Result<u64, String>),
+    /// Содержимое каталога для дерева файлов либо текст ошибки.
+    Listed(PathBuf, Result<Vec<Entry>, String>),
+    /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
+    Saved(Vec<(PathBuf, Result<u64, String>)>),
 }
 
 struct App {
@@ -72,7 +84,10 @@ struct App {
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    editor: Option<Editor>,
+    /// Открытые файлы в порядке вкладок и номер показанного.
+    tabs: Vec<Editor>,
+    active: usize,
+    tree: Tree,
     scroller: Scroller,
     /// Доезд горизонтальной прокрутки колесом, в символах.
     sideways: Scroller,
@@ -84,7 +99,11 @@ struct App {
     hovered: bool,
     /// Ползунок взят мышью на столько пикселей ниже своего верха.
     grabbed: Option<f64>,
+    /// Указатель мыши в пикселях от левого верхнего угла редактора.
     pointer: PhysicalPosition<f64>,
+    zone: Zone,
+    /// Вид указателя, выставленный окну.
+    icon: CursorIcon,
     /// Левая кнопка мыши зажата после нажатия в тексте.
     dragging: bool,
     /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
@@ -149,7 +168,7 @@ impl App {
         if self.scroller.is_gliding() {
             let lines = self.scroller.step(now);
             // Доезд упёрся в край файла.
-            if let Some(editor) = &mut self.editor
+            if let Some(editor) = self.tabs.get_mut(self.active)
                 && lines != 0.0
                 && !editor.apply(Command::Scroll(lines))
             {
@@ -157,7 +176,7 @@ impl App {
             }
         }
         let mut bar = 0;
-        if let Some(editor) = &self.editor {
+        if let Some(editor) = self.tabs.get(self.active) {
             if std::mem::replace(&mut self.shown, editor.top()) != editor.top() {
                 self.scrolled = Some(now);
             }
@@ -171,19 +190,22 @@ impl App {
         // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно недоступно.
         surface.window().pre_present_notify();
         let mut frame = surface.buffer_mut()?;
-        self.painter.paint(
-            &mut frame,
-            size.width as usize,
-            scale,
-            self.editor.as_ref(),
-            self.caret,
-            &status,
-        );
-        if let Some(editor) = &self.editor
+        let stride = size.width as usize;
+        let layout = paint::layout(stride, size.height as usize, scale);
+        let editor = self.tabs.get(self.active);
+        let mut pane = Canvas::new(&mut frame, stride, layout.pane);
+        self.painter
+            .pane(&mut pane, scale, editor, self.caret, &status);
+        if let Some(editor) = editor
             && bar != 0
         {
-            paint::bar(&mut frame, size.width as usize, scale, editor, bar);
+            paint::bar(&mut pane, scale, editor, bar);
         }
+        let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
+        self.painter.tabs(&mut tabs, scale, &self.tabs, self.active);
+        let mut panel = Canvas::new(&mut frame, stride, layout.panel);
+        let shown = editor.map(|editor| editor.buffer().path());
+        self.painter.tree(&mut panel, scale, &self.tree, shown);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
@@ -196,7 +218,7 @@ impl App {
     /// Применяет команду и ведёт область просмотра за курсором. Начатое движение прерывается,
     /// предупреждение в строке статуса гаснет.
     fn act(&mut self, command: Command, follow: Follow) {
-        let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
             return;
         };
         let noticed = self.guard.acted() | self.notice.take().is_some();
@@ -234,9 +256,7 @@ impl App {
         let slid = !matches!(follow, Follow::Stay) && {
             let window = surface.window();
             let scale = window.scale_factor() as f32;
-            let columns =
-                self.painter
-                    .text_columns(window.inner_size().width as usize, scale, editor);
+            let columns = self.painter.text_columns(pane(window).width, scale, editor);
             let shift = reveal_column(paint::cursor_column(editor), editor.left(), columns);
 
             editor.apply(Command::Shift(shift))
@@ -249,27 +269,31 @@ impl App {
     /// Сдвигает область просмотра по горизонтали на `columns` символов: не левее начала строк
     /// и не правее конца самой длинной строки файла. Возвращает, сдвинулась ли она.
     fn slide(&mut self, columns: f64) -> bool {
-        let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
             return false;
         };
         let window = surface.window();
         let longest = editor.buffer().longest_line();
-        let visible = self.painter.text_columns(
-            window.inner_size().width as usize,
-            window.scale_factor() as f32,
-            editor,
-        );
+        let visible =
+            self.painter
+                .text_columns(pane(window).width, window.scale_factor() as f32, editor);
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
         editor.apply(Command::Shift(shift))
     }
 
     fn status(&self) -> String {
-        match (self.guard.notice().or(self.notice.as_deref()), &self.editor) {
+        match (
+            self.guard.notice().or(self.notice.as_deref()),
+            self.tabs.get(self.active),
+        ) {
             (Some(notice), _) => format!(" {notice}"),
             (None, Some(editor)) => format!(
                 " {}{} · {}:{} · строк: {}{}",
-                editor.buffer().path().display(),
+                (editor.buffer().path())
+                    .strip_prefix(self.tree.root())
+                    .unwrap_or(editor.buffer().path())
+                    .display(),
                 if editor.is_dirty() {
                     " · не сохранён"
                 } else {
@@ -287,22 +311,32 @@ impl App {
         }
     }
 
-    /// Выполняет решение `Guard`: пишет файл в фоновом потоке или закрывает окно.
+    /// Выполняет решение `Guard`: пишет все файлы с несохранёнными правками в фоновом потоке
+    /// или закрывает окно.
     fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
-        match (next, &self.editor) {
-            (Next::Save, Some(editor)) => {
-                let (snapshot, state) = (editor.snapshot(), editor.state());
+        match next {
+            Next::Save => {
+                let dirty = self.tabs.iter().filter(|editor| editor.is_dirty());
+                let jobs: Vec<_> = dirty
+                    .map(|editor| (editor.snapshot(), editor.state()))
+                    .collect();
                 let proxy = self.proxy.clone();
                 self.saver = Some(thread::spawn(move || {
-                    let saved = save::write(&snapshot)
-                        .map(|()| state)
-                        .map_err(|error| format!("не удалось сохранить: {error}"));
+                    let write = |(snapshot, state): (Snapshot, u64)| {
+                        let path = snapshot.path().to_owned();
+                        let saved = save::write(&snapshot).map(|()| state).map_err(|error| {
+                            format!("не удалось сохранить {}: {error}", path.display())
+                        });
+
+                        (path, saved)
+                    };
+                    let saved = jobs.into_iter().map(write).collect();
                     // Ошибка отправки означает, что цикл событий уже завершён.
                     let _ = proxy.send_event(Event::Saved(saved));
                 }));
             }
-            (Next::Exit, _) => event_loop.exit(),
-            _ => {}
+            Next::Exit => event_loop.exit(),
+            Next::Stay => {}
         }
     }
 
@@ -318,7 +352,7 @@ impl App {
     }
 
     fn is_dirty(&self) -> bool {
-        self.editor.as_ref().is_some_and(Editor::is_dirty)
+        self.tabs.iter().any(Editor::is_dirty)
     }
 
     fn check(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
@@ -337,13 +371,27 @@ impl ApplicationHandler<Event> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
-            Event::Loaded(Ok(buffer)) => self.editor = Some(Editor::new(buffer)),
-            Event::Loaded(Err(message)) => return self.check(Err(message.into()), event_loop),
+            Event::Loaded(Ok(buffer)) => self.show(buffer),
+            Event::Listed(dir, Ok(entries)) => {
+                self.tree.list(&dir, entries);
+            }
+            Event::Loaded(Err(message)) | Event::Listed(_, Err(message)) => {
+                return self.say(message);
+            }
             Event::Pasted(pasted) => return self.pasted(pasted),
             Event::Saved(saved) => {
-                let failure = saved.as_ref().err().cloned();
-                if let (Ok(state), Some(editor)) = (saved, &mut self.editor) {
-                    editor.apply(Command::Saved(state));
+                let mut failure = None;
+                for (path, saved) in saved {
+                    match (saved, self.tab_of(&path)) {
+                        (Ok(state), Some(index)) => {
+                            self.tabs[index].apply(Command::Saved(state));
+                        }
+                        // Вкладку закрыли, пока файл писался.
+                        (Ok(_), None) => {}
+                        (Err(error), _) => {
+                            failure.get_or_insert(error);
+                        }
+                    }
                 }
                 let next = self.guard.saved(failure, self.is_dirty());
                 self.follow(next, event_loop);
@@ -368,8 +416,9 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(surface), Some(_)) = (&self.surface, &self.editor) else {
-            return;
+        let (Some(surface), Some(_)) = (&self.surface, self.tabs.get(self.active)) else {
+            // Без открытого файла мигать нечему: прошлое время пробуждения крутило бы цикл.
+            return event_loop.set_control_flow(ControlFlow::Wait);
         };
         let now = Instant::now();
         let elapsed = now - self.blinked;
@@ -406,8 +455,10 @@ impl ApplicationHandler<Event> for App {
                     surface.window().request_redraw();
                 }
             }
+            WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+                let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active))
+                else {
                     return;
                 };
                 let (window, now) = (surface.window(), Instant::now());
@@ -462,11 +513,26 @@ impl ApplicationHandler<Event> for App {
                 self.blinked = Instant::now();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.pointer = position;
+                let Some(surface) = &self.surface else {
+                    return;
+                };
+                let layout = layout(surface.window());
+                self.zone = if position.x < layout.panel.width as f64 {
+                    Zone::Panel
+                } else if position.y < layout.tabs.height as f64 {
+                    Zone::Tabs
+                } else {
+                    Zone::Pane
+                };
+                self.pointer = PhysicalPosition::new(
+                    position.x - layout.pane.left as f64,
+                    position.y - layout.pane.top as f64,
+                );
                 if let Some(grip) = self.grabbed {
                     self.pull(grip);
                 } else if !self.dragging {
                     self.hover(self.over_bar());
+                    self.aim();
                 }
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
@@ -487,6 +553,11 @@ impl ApplicationHandler<Event> for App {
                 ..
             } => {
                 let pressed = state == ElementState::Pressed;
+                match self.zone {
+                    Zone::Panel if pressed => return self.pick(),
+                    Zone::Tabs if pressed => return self.tab(),
+                    _ => {}
+                }
                 if pressed {
                     // Полоса могла появиться или пропасть под неподвижным указателем.
                     self.hover(self.over_bar());
@@ -496,6 +567,7 @@ impl ApplicationHandler<Event> for App {
                     self.grab();
                 } else if self.grabbed.take().is_some() {
                     self.hover(self.over_bar());
+                    self.aim();
                 } else {
                     self.dragging = pressed && self.click();
                 }
@@ -546,18 +618,27 @@ fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 /// Высота области текста в окне, в пикселях: всё, что выше строки статуса, включая неполную
 /// нижнюю строку - по ней можно кликнуть, и автопрокрутка с неё не начинается.
 fn text_height(window: &Window) -> f64 {
-    paint::text_height(
-        window.inner_size().height as usize,
+    paint::text_height(pane(window).height, window.scale_factor() as f32) as f64
+}
+
+fn layout(window: &Window) -> paint::Layout {
+    let size = window.inner_size();
+
+    paint::layout(
+        size.width as usize,
+        size.height as usize,
         window.scale_factor() as f32,
-    ) as f64
+    )
+}
+
+/// Редактор в окне: всё правее панели файлов и ниже вкладок.
+fn pane(window: &Window) -> Area {
+    layout(window).pane
 }
 
 /// Число строк текста, целиком помещающихся в окно.
 fn rows(window: &Window) -> usize {
-    paint::page(
-        window.inner_size().height as usize,
-        window.scale_factor() as f32,
-    )
+    paint::page(pane(window).height, window.scale_factor() as f32)
 }
 
 /// Сдвиг области просмотра из `rows` строк с верхом `top`: на `glide` строк, но не дальше
@@ -575,22 +656,24 @@ fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
     target + reveal - top
 }
 
+/// Открывает окно с проектом: `path` - его каталог либо файл, тогда проект - каталог файла.
 pub fn run(path: PathBuf) -> Outcome {
+    let path = fs::canonicalize(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let (root, file) = match path.parent() {
+        Some(parent) if !path.is_dir() => (parent.to_owned(), Some(path)),
+        _ => (path, None),
+    };
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
-    let loader = proxy.clone();
-    thread::spawn(move || {
-        let loaded = Buffer::open(&path).map_err(|error| format!("{}: {error}", path.display()));
-        // Ошибка отправки означает, что цикл событий уже завершён.
-        let _ = loader.send_event(Event::Loaded(loaded));
-    });
     let mut app = App {
         painter: Painter::new(),
         clipboard: None,
         pasting: None,
         notice: None,
         surface: None,
-        editor: None,
+        tabs: Vec::new(),
+        active: 0,
+        tree: Tree::new(root.clone()),
         scroller: Scroller::new(Instant::now()),
         sideways: Scroller::new(Instant::now()),
         shown: 0.0,
@@ -598,6 +681,8 @@ pub fn run(path: PathBuf) -> Outcome {
         hovered: false,
         grabbed: None,
         pointer: PhysicalPosition::default(),
+        zone: Zone::Pane,
+        icon: CursorIcon::Text,
         dragging: false,
         dragged: None,
         modifiers: ModifiersState::empty(),
@@ -610,6 +695,10 @@ pub fn run(path: PathBuf) -> Outcome {
         proxy,
         error: None,
     };
+    app.list(root);
+    if let Some(file) = file {
+        app.open_file(file);
+    }
     event_loop.run_app(&mut app)?;
 
     app.error.map_or(Ok(()), Err)

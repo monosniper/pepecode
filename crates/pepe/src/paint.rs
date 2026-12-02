@@ -6,6 +6,10 @@ use cosmic_text::{
 };
 use pepe_core::{Cursor, Editor};
 
+mod chrome;
+
+pub use chrome::{Layout, layout, tree_page, tree_row};
+
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";
 const FONT_SIZE: f32 = 14.0;
@@ -38,6 +42,8 @@ pub struct Painter {
     rows_for: (usize, f32, usize),
     /// Ширина символа при масштабе из `rows_for`.
     cell: f32,
+    /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
+    labels: (f32, HashMap<String, Laid>),
 }
 
 /// Разложенное окно строки файла.
@@ -90,18 +96,50 @@ struct Laid {
     stops: Vec<f32>,
 }
 
-struct Canvas<'a> {
-    pixels: &'a mut [u32],
-    width: usize,
+/// Прямоугольник кадра, в пикселях.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub left: usize,
+    pub top: usize,
+    pub width: usize,
+    pub height: usize,
 }
 
-impl Canvas<'_> {
-    /// Закрашивает колонки от `left` до `right` в строке текста с верхом `top` и высотой `height`.
+/// Область кадра, в которую рисуют: координаты отсчитываются от её левого верхнего угла,
+/// за её края рисунок не выходит.
+pub struct Canvas<'a> {
+    pixels: &'a mut [u32],
+    /// Ширина кадра.
+    stride: usize,
+    area: Area,
+}
+
+impl<'a> Canvas<'a> {
+    /// `pixels` - кадр шириной `stride` в формате 0x00RRGGBB; `area` лежит внутри него.
+    pub fn new(pixels: &'a mut [u32], stride: usize, area: Area) -> Self {
+        Self {
+            pixels,
+            stride,
+            area,
+        }
+    }
+
+    /// Пиксели строки `y` области; ниже её края - пустой срез.
+    fn row(&mut self, y: usize) -> &mut [u32] {
+        if y >= self.area.height {
+            return &mut [];
+        }
+        let start = (self.area.top + y) * self.stride + self.area.left;
+
+        &mut self.pixels[start..start + self.area.width]
+    }
+
+    /// Закрашивает колонки от `left` до `right` в полосе с верхом `top` и высотой `height`.
     fn fill(&mut self, left: f32, right: f32, top: i32, height: usize, color: u32) {
-        let column = |x: f32| (x.round().max(0.0) as usize).min(self.width);
+        let column = |x: f32| (x.round().max(0.0) as usize).min(self.area.width);
+        let columns = column(left)..column(right);
         for y in top.max(0)..top + height as i32 {
-            let row = y as usize * self.width;
-            if let Some(pixels) = self.pixels.get_mut(row + column(left)..row + column(right)) {
+            if let Some(pixels) = self.row(y as usize).get_mut(columns.clone()) {
                 pixels.fill(color);
             }
         }
@@ -119,23 +157,46 @@ impl Painter {
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0),
             cell: 0.0,
+            labels: (0.0, HashMap::new()),
         }
     }
 
-    /// `pixels` - кадр шириной `width` (не ноль) в формате 0x00RRGGBB; `caret` - рисовать ли курсор.
-    pub fn paint(
+    /// Рисует редактор: текст файла и под ним строку статуса; `caret` - рисовать ли курсор.
+    pub fn pane(
         &mut self,
-        pixels: &mut [u32],
-        width: usize,
+        canvas: &mut Canvas,
         scale: f32,
         editor: Option<&Editor>,
         caret: bool,
         status: &str,
     ) {
-        pixels.fill(BACKGROUND);
-        let Some(editor) = editor else {
-            return;
-        };
+        let Area { width, height, .. } = canvas.area;
+        canvas.fill(0.0, width as f32, 0, height, BACKGROUND);
+        if let Some(editor) = editor {
+            self.text(canvas, scale, editor, caret);
+        }
+        let status_top = text_height(height, scale) as i32;
+        canvas.fill(
+            0.0,
+            width as f32,
+            status_top,
+            line_height(scale),
+            STATUS_BACKGROUND,
+        );
+        let status = shape(&mut self.fonts, status, scale);
+        draw(
+            canvas,
+            &mut self.fonts,
+            &mut self.glyphs,
+            &status,
+            0.0,
+            status_top,
+            DIM,
+        );
+    }
+
+    fn text(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, caret: bool) {
+        let Area { width, height, .. } = canvas.area;
         let buffer = editor.buffer();
         let digits = buffer.line_count().ilog10() as usize + 1;
         let Self {
@@ -144,6 +205,7 @@ impl Painter {
             rows,
             rows_for,
             cell,
+            ..
         } = self;
         let laid_for = (width, scale, digits);
         if *rows_for != laid_for {
@@ -153,13 +215,12 @@ impl Painter {
         }
         let cell = *cell;
         let line_height = line_height(scale);
-        let status_top = text_height(pixels.len() / width, scale);
+        let status_top = text_height(height, scale);
         let (first, hidden) = origin(editor, scale);
         let count = (status_top + hidden)
             .div_ceil(line_height)
             .min(buffer.line_count() - first);
         let (cursor, selection) = (editor.cursor(), editor.selection());
-        let mut canvas = Canvas { pixels, width };
         // Сдвиг текста влево в целых пикселях и видимые ячейки строки: от `start` до `end`.
         let shift = (editor.left() as f32 * cell).round();
         let (start, end) = (
@@ -216,7 +277,7 @@ impl Painter {
                 canvas.fill(left, right, top, line_height, SELECTION);
             }
             let origin = gutter - shift + row.from_cell as f32 * cell;
-            draw(&mut canvas, fonts, glyphs, &row.text, origin, top, TEXT);
+            draw(canvas, fonts, glyphs, &row.text, origin, top, TEXT);
             let shown = row.from..row.from + row.text.stops.len();
             if caret && cursor.line == index && shown.contains(&cursor.column) {
                 let left = stop(cursor.column);
@@ -225,19 +286,13 @@ impl Painter {
             }
             // Номер строки закрывает текст, выделение и курсор, уехавшие под него.
             canvas.fill(0.0, gutter, top, line_height, BACKGROUND);
-            draw(&mut canvas, fonts, glyphs, &row.number, 0.0, top, DIM);
+            draw(canvas, fonts, glyphs, &row.number, 0.0, top, DIM);
         }
-        canvas.pixels[status_top * width..].fill(STATUS_BACKGROUND);
-        let status = shape(fonts, status, scale);
-        draw(
-            &mut canvas,
-            fonts,
-            glyphs,
-            &status,
-            0.0,
-            status_top as i32,
-            DIM,
-        );
+    }
+
+    /// Забывает разложенные строки: показан другой файл.
+    pub fn forget(&mut self) {
+        self.rows.clear();
     }
 
     /// Ближайшая к точке кадра высотой `height` граница между символами.
@@ -320,7 +375,7 @@ impl Painter {
         }
     }
 
-    /// Сколько символов помещается правее номеров строк в кадре шириной `width`, не меньше одного.
+    /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше одного.
     pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
         let digits = editor.buffer().line_count().ilog10() + 1;
         let columns = (width as f32 / self.cell_width(scale)) as f64 - f64::from(digits + 3);
@@ -416,7 +471,9 @@ fn draw(
     for glyph in &laid.glyphs {
         // Глифы за левым или правым краем кадра не ищутся в кэше растров; запас в ширину глифа
         // оставляет выступающие за свою ячейку части.
-        if left + glyph.x + 2.0 * glyph.w < 0.0 || left + glyph.x - glyph.w >= canvas.width as f32 {
+        if left + glyph.x + 2.0 * glyph.w < 0.0
+            || left + glyph.x - glyph.w >= canvas.area.width as f32
+        {
             continue;
         }
         let physical = glyph.physical((left, top as f32 + laid.baseline), 1.0);
@@ -429,7 +486,7 @@ fn draw(
         let top = physical.y - image.placement.top;
         // Видимые колонки глифа.
         let from = (-left).clamp(0, width as i32) as usize;
-        let to = (canvas.width as i32 - left).clamp(0, width as i32) as usize;
+        let to = (canvas.area.width as i32 - left).clamp(0, width as i32) as usize;
         if from == to {
             continue;
         }
@@ -438,8 +495,8 @@ fn draw(
             if y < 0 {
                 continue;
             }
-            let start = y as usize * canvas.width + (left + from as i32) as usize;
-            let Some(pixels) = canvas.pixels.get_mut(start..start + to - from) else {
+            let start = (left + from as i32) as usize;
+            let Some(pixels) = canvas.row(y as usize).get_mut(start..start + to - from) else {
                 break;
             };
             for (pixel, &alpha) in pixels.iter_mut().zip(&coverage[from..to]) {
@@ -449,12 +506,12 @@ fn draw(
     }
 }
 
-/// Левый край полосы прокрутки в кадре шириной `width`.
+/// Левый край полосы прокрутки в редакторе шириной `width`.
 pub fn bar_left(width: usize, scale: f32) -> usize {
     width.saturating_sub((BAR_WIDTH * scale) as usize)
 }
 
-/// Верх и длина ползунка в кадре высотой `height`, в пикселях: ход ползунка по области текста
+/// Верх и длина ползунка в редакторе высотой `height`, в пикселях: ход ползунка по области текста
 /// отвечает прокрутке от первой строки до последней. `None`, если прокручивать нечего.
 pub fn thumb(height: usize, scale: f32, editor: &Editor) -> Option<(f64, f64)> {
     let height = text_height(height, scale) as f64;
@@ -477,9 +534,10 @@ pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
     (y.clamp(0.0, travel) - top) / travel * last
 }
 
-/// Рисует ползунок полосы прокрутки поверх кадра; `alpha` - его видимость от 0 до 255.
-pub fn bar(pixels: &mut [u32], width: usize, scale: f32, editor: &Editor, alpha: u32) {
-    let Some((top, length)) = thumb(pixels.len() / width, scale, editor) else {
+/// Рисует ползунок полосы прокрутки поверх редактора; `alpha` - его видимость от 0 до 255.
+pub fn bar(canvas: &mut Canvas, scale: f32, editor: &Editor, alpha: u32) {
+    let Area { width, height, .. } = canvas.area;
+    let Some((top, length)) = thumb(height, scale, editor) else {
         return;
     };
     let inset = (BAR_INSET * scale) as usize;
@@ -491,7 +549,7 @@ pub fn bar(pixels: &mut [u32], width: usize, scale: f32, editor: &Editor, alpha:
         // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
         let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
         let rise = (radius - depth).max(0.0);
-        for (x, pixel) in pixels[y * width..][left..right].iter_mut().enumerate() {
+        for (x, pixel) in canvas.row(y)[left..right].iter_mut().enumerate() {
             let run = x as f32 + 0.5 - radius;
             // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
             let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
@@ -513,7 +571,7 @@ pub fn line_height(scale: f32) -> usize {
     ((LINE_HEIGHT * scale).round() as usize).max(1)
 }
 
-/// Высота области текста в кадре высотой `height`: всё выше строки статуса.
+/// Высота области текста в редакторе высотой `height`: всё выше строки статуса.
 pub fn text_height(height: usize, scale: f32) -> usize {
     height.saturating_sub(line_height(scale))
 }
@@ -528,7 +586,7 @@ fn blend(under: u32, over: u32, alpha: u32) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::time::Instant;
 
     use pepe_core::{Buffer, Command, Motion};
@@ -538,7 +596,7 @@ mod tests {
     const WIDTH: usize = 400;
     const ROW: usize = LINE_HEIGHT as usize;
 
-    fn editor(name: &str, content: &str) -> Editor {
+    pub fn editor(name: &str, content: &str) -> Editor {
         let path = std::env::temp_dir().join(format!("pepe-paint-{}-{name}", std::process::id()));
         std::fs::write(&path, content).unwrap();
         let buffer = Buffer::open(&path).unwrap();
@@ -547,13 +605,32 @@ mod tests {
         Editor::new(buffer)
     }
 
+    /// Область во весь кадр шириной `width`.
+    fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
+        let height = pixels.len() / width;
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+
+        Canvas::new(pixels, width, area)
+    }
+
     fn frame(name: &str, content: &str, rows: usize) -> Vec<u32> {
         paint(&editor(name, content), rows)
     }
 
     fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
         let mut pixels = vec![0; WIDTH * ROW * rows];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(editor), true, " статус");
+        Painter::new().pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(editor),
+            true,
+            " статус",
+        );
 
         pixels
     }
@@ -649,7 +726,13 @@ mod tests {
             editor.apply(Command::Scroll(scroll));
             let frame = |painter: &mut Painter| {
                 let mut pixels = vec![0; width * ROW * 6];
-                painter.paint(&mut pixels, width, scale, Some(&editor), true, " статус");
+                painter.pane(
+                    &mut whole(&mut pixels, width),
+                    scale,
+                    Some(&editor),
+                    true,
+                    " статус",
+                );
 
                 pixels
             };
@@ -676,7 +759,13 @@ mod tests {
                     select: false,
                 });
                 let mut pixels = vec![0; WIDTH * ROW * 6];
-                painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), true, " статус");
+                painter.pane(
+                    &mut whole(&mut pixels, WIDTH),
+                    1.0,
+                    Some(editor),
+                    true,
+                    " статус",
+                );
                 let row = &pixels[line * ROW * WIDTH..][..WIDTH];
                 let x = row.iter().position(|&pixel| pixel == CURSOR).unwrap();
                 let y = (line * ROW + ROW / 2) as f64;
@@ -710,7 +799,13 @@ mod tests {
             select: false,
         });
         let mut pixels = vec![0; WIDTH * ROW * 6];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        painter.pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
         let ink = (plain[0] - 4..WIDTH)
             .find(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
             .unwrap();
@@ -737,9 +832,8 @@ mod tests {
         let mut painter = Painter::new();
         let stops = cursor_columns(&mut editor, &mut painter, 3, 10);
         editor.apply(Command::Scroll(2.5));
-        painter.paint(
-            &mut vec![0; WIDTH * ROW * 6],
-            WIDTH,
+        painter.pane(
+            &mut whole(&mut vec![0; WIDTH * ROW * 6], WIDTH),
             1.0,
             Some(&editor),
             true,
@@ -778,7 +872,13 @@ mod tests {
         place(1, 3, false);
         place(3, 2, true);
         let mut pixels = vec![0; WIDTH * ROW * 6];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        painter.pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
         // Колонки кадра, закрашенные выделением в верхнем ряду пикселей строки `line`.
         let selected = |line: usize| -> Vec<usize> {
             (0..WIDTH)
@@ -815,7 +915,13 @@ mod tests {
         let mut painter = Painter::new();
         let mut frame = |caret| {
             let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), caret, " статус");
+            painter.pane(
+                &mut whole(&mut pixels, WIDTH),
+                1.0,
+                Some(&editor),
+                caret,
+                " статус",
+            );
 
             pixels
         };
@@ -841,12 +947,24 @@ mod tests {
                 .map(|cursor| cursor.line)
         };
         let mut pixels = vec![0; WIDTH * ROW * 6];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        painter.pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
         assert_eq!(line(&painter, &editor), Some(4));
 
         editor.apply(Command::Scroll(7.0));
         assert_eq!(line(&painter, &editor), None);
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        painter.pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
         assert_eq!(line(&painter, &editor), Some(11));
     }
 
@@ -856,7 +974,13 @@ mod tests {
         let mut painter = Painter::new();
         let frame = |painter: &mut Painter, editor: &Editor| {
             let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), false, " статус");
+            painter.pane(
+                &mut whole(&mut pixels, WIDTH),
+                1.0,
+                Some(editor),
+                false,
+                " статус",
+            );
 
             pixels
         };
@@ -882,7 +1006,13 @@ mod tests {
         let cell = painter.cell_width(1.0);
         let frame = |painter: &mut Painter, editor: &Editor| {
             let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), false, " статус");
+            painter.pane(
+                &mut whole(&mut pixels, WIDTH),
+                1.0,
+                Some(editor),
+                false,
+                " статус",
+            );
 
             pixels
         };
@@ -949,7 +1079,13 @@ mod tests {
             editor.apply(command);
             let frame = |painter: &mut Painter| {
                 let mut pixels = vec![0; WIDTH * ROW * 6];
-                painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+                painter.pane(
+                    &mut whole(&mut pixels, WIDTH),
+                    1.0,
+                    Some(&editor),
+                    true,
+                    " статус",
+                );
 
                 pixels
             };
@@ -969,7 +1105,13 @@ mod tests {
         let mut editor = editor("tail", &"x".repeat(cells));
         let frame = |painter: &mut Painter, editor: &Editor| {
             let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), true, " статус");
+            painter.pane(
+                &mut whole(&mut pixels, WIDTH),
+                1.0,
+                Some(editor),
+                true,
+                " статус",
+            );
 
             pixels
         };
@@ -991,9 +1133,8 @@ mod tests {
         let mut editor = editor("anchor", &format!("a\t{}", "x".repeat(300)));
         let mut painter = Painter::new();
         let paint = |painter: &mut Painter, editor: &Editor| {
-            painter.paint(
-                &mut vec![0; WIDTH * ROW * 4],
-                WIDTH,
+            painter.pane(
+                &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
                 1.0,
                 Some(editor),
                 true,
@@ -1019,9 +1160,8 @@ mod tests {
         let mut editor = editor("gutter-click", &format!("{}\nabc", "x".repeat(300)));
         let mut painter = Painter::new();
         let paint = |painter: &mut Painter, editor: &Editor| {
-            painter.paint(
-                &mut vec![0; WIDTH * ROW * 4],
-                WIDTH,
+            painter.pane(
+                &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
                 1.0,
                 Some(editor),
                 true,
@@ -1067,13 +1207,25 @@ mod tests {
         });
         editor.apply(Command::Shift(28.5));
         let mut pixels = vec![0; WIDTH * ROW * 4];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        painter.pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
         let row = &pixels[..WIDTH];
 
         assert!(!row[..gutter].contains(&SELECTION) && !row[..gutter].contains(&CURSOR));
         assert!(row[gutter..].contains(&SELECTION) && row[gutter..].contains(&CURSOR));
         editor.apply(Command::Shift(10.0));
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        painter.pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
         let row = &pixels[..WIDTH];
         assert!(!row.contains(&SELECTION) && !row.contains(&CURSOR));
     }
@@ -1119,7 +1271,13 @@ mod tests {
             select: false,
         });
         let mut pixels = vec![0; WIDTH * ROW * 4];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        Painter::new().pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
 
         assert!(!pixels.contains(&CURSOR));
     }
@@ -1147,9 +1305,8 @@ mod tests {
     fn click_outside_the_text_is_not_located() {
         let editor = editor("outside", "текст");
         let mut painter = Painter::new();
-        painter.paint(
-            &mut vec![0; WIDTH * ROW * 4],
-            WIDTH,
+        painter.pane(
+            &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
             1.0,
             Some(&editor),
             true,
@@ -1191,7 +1348,13 @@ mod tests {
         let editor = editor("wide", &"x".repeat(500));
         for scale in [1.0, 1.5] {
             let mut pixels = vec![0; WIDTH * 100];
-            Painter::new().paint(&mut pixels, WIDTH, scale, Some(&editor), true, " статус");
+            Painter::new().pane(
+                &mut whole(&mut pixels, WIDTH),
+                scale,
+                Some(&editor),
+                true,
+                " статус",
+            );
             let mut edge = pixels[..WIDTH * 20]
                 .chunks(WIDTH)
                 .flat_map(|row| &row[WIDTH - 20..]);
@@ -1204,7 +1367,13 @@ mod tests {
     fn frame_lower_than_a_line_is_painted_without_panic() {
         let editor = editor("low", "текст");
         let mut pixels = vec![0; WIDTH * 5];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
+        Painter::new().pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            Some(&editor),
+            true,
+            " статус",
+        );
 
         assert!(pixels.iter().all(|&pixel| pixel != BACKGROUND));
     }
@@ -1242,7 +1411,7 @@ mod tests {
         editor.apply(Command::Scroll(99.0));
         let plain = paint(&editor, 12);
         let mut pixels = plain.clone();
-        bar(&mut pixels, WIDTH, 1.0, &editor, 255);
+        bar(&mut whole(&mut pixels, WIDTH), 1.0, &editor, 255);
         let (top, _) = thumb(ROW * 12, 1.0, &editor).unwrap();
         let (top, left) = (top as usize, bar_left(WIDTH, 1.0) + BAR_INSET as usize);
 
@@ -1258,7 +1427,7 @@ mod tests {
                 .all(|&pixel| pixel == blend(BACKGROUND, THUMB, THUMB_ALPHA))
         );
         let mut hidden = plain.clone();
-        bar(&mut hidden, WIDTH, 1.0, &editor, 0);
+        bar(&mut whole(&mut hidden, WIDTH), 1.0, &editor, 0);
         assert_eq!(hidden, plain);
     }
 
@@ -1301,7 +1470,13 @@ mod tests {
                         let target = (editor.top() + step) % lines;
                         editor.apply(Command::Scroll(target - editor.top()));
                         let started = Instant::now();
-                        painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+                        painter.pane(
+                            &mut whole(&mut pixels, width),
+                            1.0,
+                            Some(&editor),
+                            true,
+                            " статус",
+                        );
 
                         started.elapsed().as_secs_f64() * 1e3
                     })
@@ -1324,7 +1499,13 @@ mod tests {
                     }
                     editor.apply(Command::Shift(step));
                     let started = Instant::now();
-                    painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+                    painter.pane(
+                        &mut whole(&mut pixels, width),
+                        1.0,
+                        Some(&editor),
+                        true,
+                        " статус",
+                    );
 
                     started.elapsed().as_secs_f64() * 1e3
                 })
@@ -1347,7 +1528,13 @@ mod tests {
                     let target = (editor.top() + page) % lines;
                     editor.apply(Command::Scroll(target - editor.top()));
                     let started = Instant::now();
-                    painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+                    painter.pane(
+                        &mut whole(&mut pixels, width),
+                        1.0,
+                        Some(&editor),
+                        true,
+                        " статус",
+                    );
 
                     started.elapsed().as_secs_f64() * 1e3
                 })
@@ -1376,7 +1563,13 @@ mod tests {
                     .map(|_| {
                         let started = Instant::now();
                         editor.apply(Command::Type("я".into()));
-                        painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+                        painter.pane(
+                            &mut whole(&mut pixels, width),
+                            1.0,
+                            Some(&editor),
+                            true,
+                            " статус",
+                        );
 
                         started.elapsed().as_secs_f64() * 1e3
                     })

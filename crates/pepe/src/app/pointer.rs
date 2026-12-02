@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use pepe_core::{Command, Cursor};
 use winit::window::CursorIcon;
 
-use super::{App, Follow, text_height};
+use super::{App, Follow, Zone, pane, text_height};
 use crate::paint;
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
@@ -14,15 +14,15 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 impl App {
     /// Стоит ли указатель на полосе прокрутки.
     pub(super) fn over_bar(&self) -> bool {
-        let (Some(surface), Some(editor)) = (&self.surface, &self.editor) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
             return false;
         };
         let window = surface.window();
-        let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
+        let (size, scale) = (pane(window), window.scale_factor() as f32);
 
-        self.pointer.x >= paint::bar_left(size.width as usize, scale) as f64
+        self.pointer.x >= paint::bar_left(size.width, scale) as f64
             && (0.0..text_height(window)).contains(&self.pointer.y)
-            && paint::thumb(size.height as usize, scale, editor).is_some()
+            && paint::thumb(size.height, scale, editor).is_some()
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё: она видна, пока он на ней.
@@ -30,28 +30,33 @@ impl App {
         if std::mem::replace(&mut self.hovered, hovered) != hovered
             && let Some(surface) = &self.surface
         {
-            let window = surface.window();
-            window.set_cursor(if hovered {
-                CursorIcon::Default
-            } else {
-                CursorIcon::Text
-            });
             self.scrolled = Some(Instant::now());
-            window.request_redraw();
+            surface.window().request_redraw();
+        }
+    }
+
+    /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью.
+    pub(super) fn aim(&mut self) {
+        let icon = if self.zone == Zone::Pane && !self.hovered {
+            CursorIcon::Text
+        } else {
+            CursorIcon::Default
+        };
+        if std::mem::replace(&mut self.icon, icon) != icon
+            && let Some(surface) = &self.surface
+        {
+            surface.window().set_cursor(icon);
         }
     }
 
     /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
     /// ставит ползунок серединой под указатель.
     pub(super) fn grab(&mut self) {
-        let (Some(surface), Some(editor)) = (&self.surface, &self.editor) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
             return;
         };
         let window = surface.window();
-        let (height, scale) = (
-            window.inner_size().height as usize,
-            window.scale_factor() as f32,
-        );
+        let (height, scale) = (pane(window).height, window.scale_factor() as f32);
         if let Some((top, length)) = paint::thumb(height, scale, editor) {
             let grip = self.pointer.y - top;
             let grip = if (0.0..length).contains(&grip) {
@@ -66,7 +71,7 @@ impl App {
 
     /// Ведёт за указателем ползунок, взятый на `grip` пикселей ниже своего верха.
     pub(super) fn pull(&mut self, grip: f64) {
-        let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
             return;
         };
         let window = surface.window();
@@ -74,7 +79,7 @@ impl App {
         self.scroller.stop();
         let lines = paint::thumb_scroll(
             self.pointer.y - grip,
-            window.inner_size().height as usize,
+            pane(window).height,
             window.scale_factor() as f32,
             editor,
         );
@@ -90,9 +95,9 @@ impl App {
         self.painter.locate(
             self.pointer.x,
             y,
-            window.inner_size().height as usize,
+            pane(window).height,
             window.scale_factor() as f32,
-            self.editor.as_ref()?,
+            self.tabs.get(self.active)?,
         )
     }
 
@@ -127,9 +132,9 @@ impl App {
         self.painter.cell(
             self.pointer.x,
             self.pointer.y,
-            window.inner_size().height as usize,
+            pane(window).height,
             window.scale_factor() as f32,
-            self.editor.as_ref()?,
+            self.tabs.get(self.active)?,
         )
     }
 
@@ -143,7 +148,7 @@ impl App {
             .pointer
             .y
             .clamp(0.0, text_height(surface.window()) - 1.0);
-        if let (Some(cursor), Some(editor)) = (self.pointed(y), &mut self.editor) {
+        if let (Some(cursor), Some(editor)) = (self.pointed(y), self.tabs.get_mut(self.active)) {
             let select = true;
             if editor.apply(Command::Place { cursor, select }) {
                 self.blinked = Instant::now();
@@ -170,7 +175,7 @@ impl App {
     /// Возвращает, нужен ли следующий кадр.
     pub(super) fn drag_scroll(&mut self, now: Instant) -> bool {
         let speed = self.drag_speed();
-        let (Some(editor), true) = (&mut self.editor, speed != 0.0) else {
+        let (Some(editor), true) = (self.tabs.get_mut(self.active), speed != 0.0) else {
             self.dragged = None;
 
             return false;

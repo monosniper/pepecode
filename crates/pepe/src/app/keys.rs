@@ -1,11 +1,11 @@
-use pepe_core::{Command, Motion};
+use pepe_core::{Command, Editor, Motion};
 use winit::{
     event::KeyEvent,
     event_loop::ActiveEventLoop,
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Follow, rows};
+use super::{App, Follow, Place, rows};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
@@ -38,7 +38,7 @@ impl App {
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {
                 // Удержание клавиши не ставит запись в очередь повторно.
-                's' if !event.repeat && self.editor.is_some() => {
+                's' if !event.repeat && !self.tabs.is_empty() => {
                     let next = self.guard.save();
                     self.follow(next, event_loop);
                 }
@@ -47,6 +47,7 @@ impl App {
                 'y' => self.act(Command::Redo, Follow::Reveal),
                 'a' => self.act(Command::SelectAll, Follow::Stay),
                 'c' | 'x' | 'v' => self.exchange(letter),
+                'w' => self.close(self.active),
                 _ => {}
             }
 
@@ -65,6 +66,7 @@ impl App {
             Key::Named(NamedKey::End) => self.press(Motion::LineEnd),
             Key::Named(NamedKey::PageUp) => self.turn_page(-1),
             Key::Named(NamedKey::PageDown) => self.turn_page(1),
+            Key::Named(NamedKey::Tab) if ctrl => self.cycle(if shift { -1 } else { 1 }),
             Key::Named(NamedKey::Enter) => self.act(Command::NewLine, Follow::Reveal),
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}
@@ -95,12 +97,12 @@ impl App {
 
     /// Ctrl+C, Ctrl+X и Ctrl+V.
     fn exchange(&mut self, letter: char) {
-        let (Some(clipboard), Some(editor)) = (&self.clipboard, &self.editor) else {
+        let (Some(clipboard), Some(editor)) = (&self.clipboard, self.tabs.get(self.active)) else {
             return;
         };
         match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
             Exchange::Paste => {
-                self.pasting = Some((editor.state(), editor.cursor(), editor.selection()));
+                self.pasting = Some(place(editor));
                 clipboard.paste();
             }
             Exchange::Copy { cut } => {
@@ -120,10 +122,7 @@ impl App {
     /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
     pub(super) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
         let asked = self.pasting.take();
-        let now = self
-            .editor
-            .as_ref()
-            .map(|editor| (editor.state(), editor.cursor(), editor.selection()));
+        let now = self.tabs.get(self.active).map(place);
         match pasted {
             Ok(Some(text)) if asked == now => self.act(Command::Insert(text), Follow::Reveal),
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
@@ -131,6 +130,16 @@ impl App {
             Err(error) => self.say(format!("буфер обмена: {error}")),
         }
     }
+}
+
+/// Место, в которое вставка легла бы сейчас.
+fn place(editor: &Editor) -> Place {
+    (
+        editor.buffer().path().to_owned(),
+        editor.state(),
+        editor.cursor(),
+        editor.selection(),
+    )
 }
 
 /// Буква сочетания с Ctrl: латинская буква раскладки, а если клавиша даёт букву другого
@@ -147,6 +156,7 @@ fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
             KeyCode::KeyC => Some('c'),
             KeyCode::KeyS => Some('s'),
             KeyCode::KeyV => Some('v'),
+            KeyCode::KeyW => Some('w'),
             KeyCode::KeyX => Some('x'),
             KeyCode::KeyY => Some('y'),
             KeyCode::KeyZ => Some('z'),
