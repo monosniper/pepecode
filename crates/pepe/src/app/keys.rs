@@ -1,0 +1,220 @@
+use pepe_core::{Command, Motion};
+use winit::{
+    event::KeyEvent,
+    event_loop::ActiveEventLoop,
+    keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
+};
+
+use super::{App, Follow, rows};
+
+/// Текст, который вставляет клавиша Tab.
+const INDENT: &str = "    ";
+const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
+const PASTE_DROPPED: &str = "вставка отменена: текст или курсор изменились, пока она шла";
+
+impl App {
+    /// Движение курсора с клавиатуры; с Shift тянет выделение.
+    fn press(&mut self, motion: Motion) {
+        let select = self.modifiers.shift_key();
+        self.act(Command::Move { motion, select }, Follow::Reveal);
+    }
+
+    /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
+    fn turn_page(&mut self, sign: isize) {
+        if let Some(surface) = &self.surface {
+            let lines = sign * rows(surface.window()) as isize;
+            let select = self.modifiers.shift_key();
+            let motion = Motion::Lines(lines);
+            self.act(
+                Command::Move { motion, select },
+                Follow::Glide(lines as f64),
+            );
+        }
+    }
+
+    pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
+        self.clicked = None;
+        let (ctrl, shift) = (self.modifiers.control_key(), self.modifiers.shift_key());
+        if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
+            match letter {
+                // Удержание клавиши не ставит запись в очередь повторно.
+                's' if !event.repeat && self.editor.is_some() => {
+                    let next = self.guard.save();
+                    self.follow(next, event_loop);
+                }
+                'z' if shift => self.act(Command::Redo, Follow::Reveal),
+                'z' => self.act(Command::Undo, Follow::Reveal),
+                'y' => self.act(Command::Redo, Follow::Reveal),
+                'a' => self.act(Command::SelectAll, Follow::Stay),
+                'c' | 'x' | 'v' => self.exchange(letter),
+                _ => {}
+            }
+
+            return;
+        }
+        match event.logical_key {
+            Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
+            Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
+            Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),
+            Key::Named(NamedKey::End) if ctrl => self.press(Motion::FileEnd),
+            Key::Named(NamedKey::ArrowLeft) => self.press(Motion::Left),
+            Key::Named(NamedKey::ArrowRight) => self.press(Motion::Right),
+            Key::Named(NamedKey::ArrowUp) => self.press(Motion::Lines(-1)),
+            Key::Named(NamedKey::ArrowDown) => self.press(Motion::Lines(1)),
+            Key::Named(NamedKey::Home) => self.press(Motion::LineStart),
+            Key::Named(NamedKey::End) => self.press(Motion::LineEnd),
+            Key::Named(NamedKey::PageUp) => self.turn_page(-1),
+            Key::Named(NamedKey::PageDown) => self.turn_page(1),
+            Key::Named(NamedKey::Enter) => self.act(Command::NewLine, Follow::Reveal),
+            // Shift+Tab ничего не вставляет.
+            Key::Named(NamedKey::Tab) if shift => {}
+            Key::Named(NamedKey::Tab) => self.act(Command::Insert(INDENT.into()), Follow::Reveal),
+            Key::Named(NamedKey::Backspace) => {
+                let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
+                self.act(Command::Delete(motion), Follow::Reveal);
+            }
+            Key::Named(NamedKey::Delete) => {
+                let motion = if ctrl {
+                    Motion::WordRight
+                } else {
+                    Motion::Right
+                };
+                self.act(Command::Delete(motion), Follow::Reveal);
+            }
+            _ => {
+                let modified = ctrl || self.modifiers.alt_key() || self.modifiers.super_key();
+                if let Some(text) = event.text
+                    && !modified
+                    && !text.chars().any(char::is_control)
+                {
+                    self.act(Command::Type(text.as_str().into()), Follow::Reveal);
+                }
+            }
+        }
+    }
+
+    /// Ctrl+C, Ctrl+X и Ctrl+V.
+    fn exchange(&mut self, letter: char) {
+        let (Some(clipboard), Some(editor)) = (&self.clipboard, &self.editor) else {
+            return;
+        };
+        match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
+            Exchange::Paste => {
+                self.pasting = Some((editor.state(), editor.cursor(), editor.selection()));
+                clipboard.paste();
+            }
+            Exchange::Copy { cut } => {
+                if let Some(text) = editor.selected_text() {
+                    clipboard.copy(text);
+                }
+                if cut {
+                    self.act(Command::Delete(Motion::Left), Follow::Reveal);
+                }
+            }
+            Exchange::Busy => self.say(CLIPBOARD_BUSY.into()),
+            Exchange::Nothing => {}
+        }
+    }
+
+    /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
+    /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
+    pub(super) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
+        let asked = self.pasting.take();
+        let now = self
+            .editor
+            .as_ref()
+            .map(|editor| (editor.state(), editor.cursor(), editor.selection()));
+        match pasted {
+            Ok(Some(text)) if asked == now => self.act(Command::Insert(text), Follow::Reveal),
+            Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
+            Ok(None) => {}
+            Err(error) => self.say(format!("буфер обмена: {error}")),
+        }
+    }
+}
+
+/// Буква сочетания с Ctrl: латинская буква раскладки, а если клавиша даёт букву другого
+/// алфавита - буква, стоящая на этой клавише в QWERTY.
+fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
+    let Key::Character(text) = logical else {
+        return None;
+    };
+    let mut letters = text.chars();
+    match (letters.next()?, letters.next(), physical) {
+        (letter, None, _) if letter.is_ascii_alphabetic() => Some(letter.to_ascii_lowercase()),
+        (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => match code {
+            KeyCode::KeyA => Some('a'),
+            KeyCode::KeyC => Some('c'),
+            KeyCode::KeyS => Some('s'),
+            KeyCode::KeyV => Some('v'),
+            KeyCode::KeyX => Some('x'),
+            KeyCode::KeyY => Some('y'),
+            KeyCode::KeyZ => Some('z'),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Что делать по Ctrl+C, Ctrl+X или Ctrl+V.
+#[derive(Debug, PartialEq)]
+enum Exchange {
+    Paste,
+    /// Скопировать выделение; `cut` - затем удалить его.
+    Copy {
+        cut: bool,
+    },
+    /// Сообщить, что буфер обмена занят.
+    Busy,
+    Nothing,
+}
+
+/// Пока на запрос вставки нет ответа (`busy`), поток буфера обмена занят: копирование встало бы
+/// в очередь за ним, и вырезание удалило бы текст, не скопировав его.
+fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
+    match (letter, busy, selected) {
+        ('v', false, _) => Exchange::Paste,
+        ('v', true, _) | (_, true, true) => Exchange::Busy,
+        (_, false, true) => Exchange::Copy { cut: letter == 'x' },
+        (_, _, false) => Exchange::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_follows_latin_layouts_and_falls_back_to_the_key_place() {
+        let key = |text: &str| Key::Character(text.into());
+        let code = PhysicalKey::Code;
+
+        assert_eq!(shortcut(&key("s"), code(KeyCode::KeyS)), Some('s'));
+        assert_eq!(shortcut(&key("Z"), code(KeyCode::KeyZ)), Some('z'));
+        // AZERTY: буква Z стоит на месте W.
+        assert_eq!(shortcut(&key("z"), code(KeyCode::KeyW)), Some('z'));
+        // Русская раскладка: Ы на месте S.
+        assert_eq!(shortcut(&key("ы"), code(KeyCode::KeyS)), Some('s'));
+        assert_eq!(shortcut(&key("щ"), code(KeyCode::KeyO)), None);
+        assert_eq!(shortcut(&key("м"), code(KeyCode::KeyV)), Some('v'));
+        // Dvorak: на месте Z стоит точка с запятой.
+        assert_eq!(shortcut(&key(";"), code(KeyCode::KeyZ)), None);
+        assert_eq!(
+            shortcut(&Key::Named(NamedKey::Enter), code(KeyCode::Enter)),
+            None
+        );
+    }
+
+    #[test]
+    fn busy_clipboard_neither_copies_nor_cuts() {
+        assert_eq!(exchange('v', false, false), Exchange::Paste);
+        assert_eq!(exchange('v', false, true), Exchange::Paste);
+        assert_eq!(exchange('c', false, true), Exchange::Copy { cut: false });
+        assert_eq!(exchange('x', false, true), Exchange::Copy { cut: true });
+        assert_eq!(exchange('x', false, false), Exchange::Nothing);
+        assert_eq!(exchange('x', true, true), Exchange::Busy);
+        assert_eq!(exchange('c', true, true), Exchange::Busy);
+        assert_eq!(exchange('v', true, false), Exchange::Busy);
+        assert_eq!(exchange('c', true, false), Exchange::Nothing);
+    }
+}

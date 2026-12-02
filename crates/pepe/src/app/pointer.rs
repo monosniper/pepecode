@@ -1,0 +1,239 @@
+use std::time::{Duration, Instant};
+
+use pepe_core::{Command, Cursor};
+use winit::window::CursorIcon;
+
+use super::{App, Follow, text_height};
+use crate::paint;
+
+/// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
+const DRAG_STEP: f64 = 0.05;
+/// Наибольшее время между нажатиями двойного клика.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+impl App {
+    /// Стоит ли указатель на полосе прокрутки.
+    pub(super) fn over_bar(&self) -> bool {
+        let (Some(surface), Some(editor)) = (&self.surface, &self.editor) else {
+            return false;
+        };
+        let window = surface.window();
+        let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
+
+        self.pointer.x >= paint::bar_left(size.width as usize, scale) as f64
+            && (0.0..text_height(window)).contains(&self.pointer.y)
+            && paint::thumb(size.height as usize, scale, editor).is_some()
+    }
+
+    /// Указатель встал на полосу прокрутки или сошёл с неё: она видна, пока он на ней.
+    pub(super) fn hover(&mut self, hovered: bool) {
+        if std::mem::replace(&mut self.hovered, hovered) != hovered
+            && let Some(surface) = &self.surface
+        {
+            let window = surface.window();
+            window.set_cursor(if hovered {
+                CursorIcon::Default
+            } else {
+                CursorIcon::Text
+            });
+            self.scrolled = Some(Instant::now());
+            window.request_redraw();
+        }
+    }
+
+    /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
+    /// ставит ползунок серединой под указатель.
+    pub(super) fn grab(&mut self) {
+        let (Some(surface), Some(editor)) = (&self.surface, &self.editor) else {
+            return;
+        };
+        let window = surface.window();
+        let (height, scale) = (
+            window.inner_size().height as usize,
+            window.scale_factor() as f32,
+        );
+        if let Some((top, length)) = paint::thumb(height, scale, editor) {
+            let grip = self.pointer.y - top;
+            let grip = if (0.0..length).contains(&grip) {
+                grip
+            } else {
+                length / 2.0
+            };
+            self.grabbed = Some(grip);
+            self.pull(grip);
+        }
+    }
+
+    /// Ведёт за указателем ползунок, взятый на `grip` пикселей ниже своего верха.
+    pub(super) fn pull(&mut self, grip: f64) {
+        let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
+            return;
+        };
+        let window = surface.window();
+        // Доезд увёл бы ползунок из-под указателя.
+        self.scroller.stop();
+        let lines = paint::thumb_scroll(
+            self.pointer.y - grip,
+            window.inner_size().height as usize,
+            window.scale_factor() as f32,
+            editor,
+        );
+        if editor.apply(Command::Scroll(lines)) {
+            window.request_redraw();
+        }
+    }
+
+    /// Место в тексте под указателем мыши, стоящим на высоте `y`.
+    fn pointed(&self, y: f64) -> Option<Cursor> {
+        let window = self.surface.as_ref()?.window();
+
+        self.painter.locate(
+            self.pointer.x,
+            y,
+            window.inner_size().height as usize,
+            window.scale_factor() as f32,
+            self.editor.as_ref()?,
+        )
+    }
+
+    /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
+    /// в то же место выделяет слово. Возвращает, начинается ли протяжка.
+    pub(super) fn click(&mut self) -> bool {
+        let Some(cursor) = self.pointed(self.pointer.y) else {
+            self.clicked = None;
+
+            return false;
+        };
+        let now = Instant::now();
+        let double = self
+            .clicked
+            .replace((now, cursor))
+            .is_some_and(|(at, place)| is_double_click(now - at, place, cursor));
+        let select = self.modifiers.shift_key();
+        match (double, self.under_pointer()) {
+            (true, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Reveal),
+            // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
+            // тут же выделила бы соседний символ.
+            _ => self.act(Command::Place { cursor, select }, Follow::Stay),
+        }
+
+        !double
+    }
+
+    /// Символ под указателем мыши.
+    fn under_pointer(&self) -> Option<Cursor> {
+        let window = self.surface.as_ref()?.window();
+
+        self.painter.cell(
+            self.pointer.x,
+            self.pointer.y,
+            window.inner_size().height as usize,
+            window.scale_factor() as f32,
+            self.editor.as_ref()?,
+        )
+    }
+
+    /// Протяжка: выделение тянется до указателя; указатель за краем текста считается стоящим
+    /// на крайней целой строке. Область просмотра не двигается, это дело `drag_scroll`.
+    pub(super) fn drag(&mut self) {
+        let (Some(surface), true) = (&self.surface, self.dragging) else {
+            return;
+        };
+        let y = self
+            .pointer
+            .y
+            .clamp(0.0, text_height(surface.window()) - 1.0);
+        if let (Some(cursor), Some(editor)) = (self.pointed(y), &mut self.editor) {
+            let select = true;
+            if editor.apply(Command::Place { cursor, select }) {
+                self.blinked = Instant::now();
+                surface.window().request_redraw();
+            }
+        }
+    }
+
+    /// Скорость автопрокрутки в строках в секунду: не ноль, пока при протяжке указатель стоит
+    /// за краем текста.
+    pub(super) fn drag_speed(&self) -> f64 {
+        match &self.surface {
+            Some(surface) if self.dragging => {
+                let window = surface.window();
+                let line_height = paint::line_height(window.scale_factor() as f32) as f64;
+
+                drag_speed(self.pointer.y, text_height(window), line_height)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// Шаг автопрокрутки: область просмотра едет в сторону указателя.
+    /// Возвращает, нужен ли следующий кадр.
+    pub(super) fn drag_scroll(&mut self, now: Instant) -> bool {
+        let speed = self.drag_speed();
+        let (Some(editor), true) = (&mut self.editor, speed != 0.0) else {
+            self.dragged = None;
+
+            return false;
+        };
+        // Первый шаг только запоминает время: путь считается от него.
+        let Some(before) = self.dragged.replace(now) else {
+            return true;
+        };
+        let elapsed = (now - before).as_secs_f64().min(DRAG_STEP);
+
+        editor.apply(Command::Scroll(speed * elapsed))
+    }
+}
+
+/// Второе нажатие спустя `elapsed` после первого: в том же месте и достаточно скоро.
+fn is_double_click(elapsed: Duration, first: Cursor, second: Cursor) -> bool {
+    first == second && elapsed < DOUBLE_CLICK
+}
+
+/// Скорость автопрокрутки в строках в секунду для указателя на высоте `y` при тексте высотой
+/// `height`: ноль внутри текста, за краем растёт с расстоянием до него.
+fn drag_speed(y: f64, height: f64, line_height: f64) -> f64 {
+    let over = if y < 0.0 { y } else { (y - height).max(0.0) };
+    if over == 0.0 {
+        return 0.0;
+    }
+
+    (10.0 + over.abs() / line_height * 15.0)
+        .min(300.0)
+        .copysign(over)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_speed_grows_with_the_distance_beyond_the_text() {
+        let speed = |y| drag_speed(y, 660.0, 22.0);
+
+        assert_eq!(speed(0.0), 0.0);
+        assert_eq!(speed(659.0), 0.0);
+        assert_eq!(speed(660.0), 0.0);
+        assert_eq!(speed(682.0), 25.0);
+        assert_eq!(speed(-22.0), -25.0);
+        assert_eq!(speed(-44.0), -40.0);
+        assert_eq!(speed(1e6), 300.0);
+    }
+
+    #[test]
+    fn double_click_needs_the_same_place_and_a_short_pause() {
+        let place = |column| Cursor { line: 3, column };
+
+        assert!(is_double_click(
+            Duration::from_millis(100),
+            place(5),
+            place(5)
+        ));
+        assert!(!is_double_click(
+            Duration::from_millis(100),
+            place(5),
+            place(6)
+        ));
+        assert!(!is_double_click(DOUBLE_CLICK, place(5), place(5)));
+    }
+}
