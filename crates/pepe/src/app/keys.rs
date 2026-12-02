@@ -22,7 +22,7 @@ impl App {
     /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
     fn turn_page(&mut self, sign: isize) {
         if let Some(surface) = &self.surface {
-            let lines = sign * rows(surface.window()) as isize;
+            let lines = sign * rows(surface.window(), self.split) as isize;
             let select = self.modifiers.shift_key();
             let motion = Motion::Lines(lines);
             self.act(
@@ -35,8 +35,14 @@ impl App {
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         self.clicked = None;
         let (ctrl, shift) = (self.modifiers.control_key(), self.modifiers.shift_key());
+        // Место клавиши, а не её символ: сочетание не зависит от раскладки.
+        if self.modifiers.alt_key() && event.physical_key == PhysicalKey::Code(KeyCode::Digit1) {
+            return self.toggle_panel();
+        }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {
+                // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую.
+                'z' | 'y' | 'a' | 'c' | 'x' | 'v' if self.browsing => {}
                 // Удержание клавиши не ставит запись в очередь повторно.
                 's' if !event.repeat && !self.tabs.is_empty() => {
                     let next = self.guard.save();
@@ -54,6 +60,12 @@ impl App {
 
             return;
         }
+        if ctrl && event.logical_key == Key::Named(NamedKey::Tab) {
+            return self.cycle(if shift { -1 } else { 1 });
+        }
+        if self.browsing {
+            return self.browse(&event.logical_key);
+        }
         match event.logical_key {
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
@@ -67,7 +79,6 @@ impl App {
             Key::Named(NamedKey::End) => self.press(Motion::LineEnd),
             Key::Named(NamedKey::PageUp) => self.turn_page(-1),
             Key::Named(NamedKey::PageDown) => self.turn_page(1),
-            Key::Named(NamedKey::Tab) if ctrl => self.cycle(if shift { -1 } else { 1 }),
             Key::Named(NamedKey::Enter) => self.act(Command::NewLine, Follow::Reveal),
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}

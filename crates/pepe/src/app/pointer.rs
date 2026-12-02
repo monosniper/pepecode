@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use pepe_core::{Command, Cursor};
-use winit::window::CursorIcon;
+use winit::{dpi::PhysicalPosition, window::CursorIcon};
 
-use super::{App, Follow, Zone, pane, text_height};
+use super::{App, Follow, Zone, layout, pane, text_height};
 use crate::paint;
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
@@ -18,10 +18,10 @@ impl App {
             return false;
         };
         let window = surface.window();
-        let (size, scale) = (pane(window), window.scale_factor() as f32);
+        let (size, scale) = (pane(window, self.split), window.scale_factor() as f32);
 
         self.pointer.x >= paint::bar_left(size.width, scale) as f64
-            && (0.0..text_height(window)).contains(&self.pointer.y)
+            && (0.0..text_height(window, self.split)).contains(&self.pointer.y)
             && paint::thumb(size.height, scale, editor).is_some()
     }
 
@@ -35,12 +35,37 @@ impl App {
         }
     }
 
-    /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью.
-    pub(super) fn aim(&mut self) {
-        let icon = if self.zone == Zone::Pane && !self.hovered {
-            CursorIcon::Text
+    /// Часть окна под указателем и его место относительно редактора: считаются заново после
+    /// движения мыши и смены раскладки окна.
+    pub(super) fn point(&mut self) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let window = surface.window();
+        let (layout, at) = (layout(window, self.split), self.mouse);
+        let scale = window.scale_factor() as f32;
+        self.zone = if paint::on_grip(at.x, layout.panel.width, scale) {
+            Zone::Grip
+        } else if at.x < layout.panel.width as f64 {
+            Zone::Panel
+        } else if at.y < layout.tabs.height as f64 {
+            Zone::Tabs
         } else {
-            CursorIcon::Default
+            Zone::Pane
+        };
+        self.pointer = PhysicalPosition::new(
+            at.x - layout.pane.left as f64,
+            at.y - layout.pane.top as f64,
+        );
+    }
+
+    /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью,
+    /// двойная стрелка на границе панели.
+    pub(super) fn aim(&mut self) {
+        let icon = match self.zone {
+            Zone::Grip => CursorIcon::EwResize,
+            Zone::Pane if !self.hovered => CursorIcon::Text,
+            _ => CursorIcon::Default,
         };
         if std::mem::replace(&mut self.icon, icon) != icon
             && let Some(surface) = &self.surface
@@ -56,7 +81,10 @@ impl App {
             return;
         };
         let window = surface.window();
-        let (height, scale) = (pane(window).height, window.scale_factor() as f32);
+        let (height, scale) = (
+            pane(window, self.split).height,
+            window.scale_factor() as f32,
+        );
         if let Some((top, length)) = paint::thumb(height, scale, editor) {
             let grip = self.pointer.y - top;
             let grip = if (0.0..length).contains(&grip) {
@@ -79,7 +107,7 @@ impl App {
         self.scroller.stop();
         let lines = paint::thumb_scroll(
             self.pointer.y - grip,
-            pane(window).height,
+            pane(window, self.split).height,
             window.scale_factor() as f32,
             editor,
         );
@@ -95,7 +123,7 @@ impl App {
         self.painter.locate(
             self.pointer.x,
             y,
-            pane(window).height,
+            pane(window, self.split).height,
             window.scale_factor() as f32,
             self.tabs.get(self.active)?,
         )
@@ -132,7 +160,7 @@ impl App {
         self.painter.cell(
             self.pointer.x,
             self.pointer.y,
-            pane(window).height,
+            pane(window, self.split).height,
             window.scale_factor() as f32,
             self.tabs.get(self.active)?,
         )
@@ -147,7 +175,7 @@ impl App {
         let y = self
             .pointer
             .y
-            .clamp(0.0, text_height(surface.window()) - 1.0);
+            .clamp(0.0, text_height(surface.window(), self.split) - 1.0);
         if let (Some(cursor), Some(editor)) = (self.pointed(y), self.tabs.get_mut(self.active)) {
             let select = true;
             if editor.apply(Command::Place { cursor, select }) {
@@ -165,7 +193,7 @@ impl App {
                 let window = surface.window();
                 let line_height = paint::line_height(window.scale_factor() as f32) as f64;
 
-                drag_speed(self.pointer.y, text_height(window), line_height)
+                drag_speed(self.pointer.y, text_height(window, self.split), line_height)
             }
             _ => 0.0,
         }

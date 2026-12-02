@@ -41,15 +41,29 @@ const BLINK: Duration = Duration::from_millis(530);
 /// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
 const BAR_HOLD: Duration = Duration::from_secs(1);
 const BAR_FADE: Duration = Duration::from_millis(200);
+/// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
+const PANEL_WIDTH: f32 = 260.0;
+const PANEL_MIN: f32 = 120.0;
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
 type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
 
+/// То, от чего зависит раскладка окна.
+#[derive(Clone, Copy)]
+struct Split {
+    /// Ширина панели файлов в пикселях до масштабирования; ноль - панель спрятана.
+    panel: f32,
+    /// Число рядов вкладок на экране, по расчёту последнего кадра.
+    tab_rows: usize,
+}
+
 /// Часть окна под указателем мыши.
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
     Panel,
+    /// Граница панели файлов, за которую её тянут.
+    Grip,
     Tabs,
     Pane,
 }
@@ -88,6 +102,15 @@ struct App {
     tabs: Vec<Editor>,
     active: usize,
     tree: Tree,
+    split: Split,
+    /// Ширина, с которой спрятанная панель покажется снова.
+    kept: f32,
+    /// Границу панели тянут мышью.
+    resizing: bool,
+    /// Клавиши принимает панель файлов, а не редактор.
+    browsing: bool,
+    /// Верхний видимый ряд вкладок.
+    tab_top: usize,
     scroller: Scroller,
     /// Доезд горизонтальной прокрутки колесом, в символах.
     sideways: Scroller,
@@ -99,7 +122,9 @@ struct App {
     hovered: bool,
     /// Ползунок взят мышью на столько пикселей ниже своего верха.
     grabbed: Option<f64>,
-    /// Указатель мыши в пикселях от левого верхнего угла редактора.
+    /// Указатель мыши в пикселях от левого верхнего угла окна.
+    mouse: PhysicalPosition<f64>,
+    /// Он же от левого верхнего угла редактора.
     pointer: PhysicalPosition<f64>,
     zone: Zone,
     /// Вид указателя, выставленный окну.
@@ -148,6 +173,7 @@ impl App {
         let now = Instant::now();
         self.caret = caret(self.focused, now - self.blinked);
         let status = self.status();
+        self.fit_tabs();
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
             // Доезд упёрся в край строк.
@@ -191,21 +217,29 @@ impl App {
         surface.window().pre_present_notify();
         let mut frame = surface.buffer_mut()?;
         let stride = size.width as usize;
-        let layout = paint::layout(stride, size.height as usize, scale);
+        let Split { panel, tab_rows } = self.split;
+        let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows);
         let editor = self.tabs.get(self.active);
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
-        self.painter
-            .pane(&mut pane, scale, editor, self.caret, &status);
+        self.painter.pane(
+            &mut pane,
+            scale,
+            editor,
+            self.caret && !self.browsing,
+            &status,
+        );
         if let Some(editor) = editor
             && bar != 0
         {
             paint::bar(&mut pane, scale, editor, bar);
         }
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
-        self.painter.tabs(&mut tabs, scale, &self.tabs, self.active);
+        self.painter
+            .tabs(&mut tabs, scale, &self.tabs, self.active, self.tab_top);
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         let shown = editor.map(|editor| editor.buffer().path());
-        self.painter.tree(&mut panel, scale, &self.tree, shown);
+        self.painter
+            .tree(&mut panel, scale, &self.tree, shown, self.browsing);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
@@ -234,7 +268,7 @@ impl App {
                 editor.cursor().line as f64,
                 editor.top(),
                 (editor.buffer().line_count() - 1) as f64,
-                rows(surface.window()) as f64,
+                rows(surface.window(), self.split) as f64,
                 glide,
             )
         };
@@ -256,8 +290,11 @@ impl App {
         let slid = !matches!(follow, Follow::Stay) && {
             let window = surface.window();
             let scale = window.scale_factor() as f32;
-            let columns = self.painter.text_columns(pane(window).width, scale, editor);
-            let shift = reveal_column(paint::cursor_column(editor), editor.left(), columns);
+            let columns = self
+                .painter
+                .text_columns(pane(window, self.split).width, scale, editor);
+            let column = paint::cursor_column(editor);
+            let shift = reveal(column, column + 1.0, editor.left(), columns);
 
             editor.apply(Command::Shift(shift))
         };
@@ -274,9 +311,11 @@ impl App {
         };
         let window = surface.window();
         let longest = editor.buffer().longest_line();
-        let visible =
-            self.painter
-                .text_columns(pane(window).width, window.scale_factor() as f32, editor);
+        let visible = self.painter.text_columns(
+            pane(window, self.split).width,
+            window.scale_factor() as f32,
+            editor,
+        );
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
         editor.apply(Command::Shift(shift))
@@ -459,6 +498,9 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
+            WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {
+                self.roll_tabs(delta);
+            }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active))
                 else {
@@ -519,18 +561,15 @@ impl ApplicationHandler<Event> for App {
                 let Some(surface) = &self.surface else {
                     return;
                 };
-                let layout = layout(surface.window());
-                self.zone = if position.x < layout.panel.width as f64 {
-                    Zone::Panel
-                } else if position.y < layout.tabs.height as f64 {
-                    Zone::Tabs
-                } else {
-                    Zone::Pane
-                };
-                self.pointer = PhysicalPosition::new(
-                    position.x - layout.pane.left as f64,
-                    position.y - layout.pane.top as f64,
-                );
+                let window = surface.window();
+                let scale = window.scale_factor();
+                if self.resizing {
+                    let half = (f64::from(window.inner_size().width) / scale / 2.0) as f32;
+                    self.split.panel = ((position.x / scale) as f32).min(half).max(PANEL_MIN);
+                    window.request_redraw();
+                }
+                self.mouse = position;
+                self.point();
                 if let Some(grip) = self.grabbed {
                     self.pull(grip);
                 } else if !self.dragging {
@@ -547,7 +586,7 @@ impl ApplicationHandler<Event> for App {
             }
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
-                (self.dragging, self.grabbed) = (false, None);
+                (self.dragging, self.grabbed, self.resizing) = (false, None, false);
                 self.hover(false);
             }
             WindowEvent::MouseInput {
@@ -556,9 +595,14 @@ impl ApplicationHandler<Event> for App {
                 ..
             } => {
                 let pressed = state == ElementState::Pressed;
+                if !pressed && std::mem::take(&mut self.resizing) {
+                    return;
+                }
                 match self.zone {
+                    Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
                     Zone::Tabs if pressed => return self.tab(),
+                    Zone::Pane if pressed => self.browsing = false,
                     _ => {}
                 }
                 if pressed {
@@ -580,13 +624,13 @@ impl ApplicationHandler<Event> for App {
     }
 }
 
-/// Сдвиг области просмотра шириной `columns` символов с левым краем `left`, после которого
-/// символ в позиции `column` виден целиком.
-fn reveal_column(column: f64, left: f64, columns: f64) -> f64 {
-    if column < left {
-        column - left
-    } else if column + 1.0 > left + columns {
-        column + 1.0 - columns - left
+/// Сдвиг области просмотра размером `size` с началом `left`, после которого отрезок
+/// от `start` до `end` виден целиком; отрезок длиннее области виден с начала.
+fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
+    if start < left {
+        start - left
+    } else if end > left + size {
+        (end - size).min(start) - left
     } else {
         0.0
     }
@@ -620,28 +664,30 @@ fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 
 /// Высота области текста в окне, в пикселях: всё, что выше строки статуса, включая неполную
 /// нижнюю строку - по ней можно кликнуть, и автопрокрутка с неё не начинается.
-fn text_height(window: &Window) -> f64 {
-    paint::text_height(pane(window).height, window.scale_factor() as f32) as f64
+fn text_height(window: &Window, split: Split) -> f64 {
+    paint::text_height(pane(window, split).height, window.scale_factor() as f32) as f64
 }
 
-fn layout(window: &Window) -> paint::Layout {
+fn layout(window: &Window, split: Split) -> paint::Layout {
     let size = window.inner_size();
 
     paint::layout(
         size.width as usize,
         size.height as usize,
         window.scale_factor() as f32,
+        split.panel,
+        split.tab_rows,
     )
 }
 
 /// Редактор в окне: всё правее панели файлов и ниже вкладок.
-fn pane(window: &Window) -> Area {
-    layout(window).pane
+fn pane(window: &Window, split: Split) -> Area {
+    layout(window, split).pane
 }
 
 /// Число строк текста, целиком помещающихся в окно.
-fn rows(window: &Window) -> usize {
-    paint::page(pane(window).height, window.scale_factor() as f32)
+fn rows(window: &Window, split: Split) -> usize {
+    paint::page(pane(window, split).height, window.scale_factor() as f32)
 }
 
 /// Сдвиг области просмотра из `rows` строк с верхом `top`: на `glide` строк, но не дальше
@@ -677,12 +723,21 @@ pub fn run(path: PathBuf) -> Outcome {
         tabs: Vec::new(),
         active: 0,
         tree: Tree::new(root.clone()),
+        split: Split {
+            panel: PANEL_WIDTH,
+            tab_rows: 1,
+        },
+        kept: PANEL_WIDTH,
+        resizing: false,
+        browsing: false,
+        tab_top: 0,
         scroller: Scroller::new(Instant::now()),
         sideways: Scroller::new(Instant::now()),
         shown: 0.0,
         scrolled: None,
         hovered: false,
         grabbed: None,
+        mouse: PhysicalPosition::default(),
         pointer: PhysicalPosition::default(),
         zone: Zone::Pane,
         icon: CursorIcon::Text,
@@ -754,11 +809,13 @@ mod tests {
         assert_eq!(slide(5.0, 120.0, 100.0), 0.0);
         assert_eq!(slide(-5.0, 120.0, 100.0), -5.0);
 
-        assert_eq!(reveal_column(3.0, 10.0, 80.0), -7.0);
-        assert_eq!(reveal_column(10.0, 10.0, 80.0), 0.0);
-        assert_eq!(reveal_column(89.0, 10.0, 80.0), 0.0);
-        assert_eq!(reveal_column(90.0, 10.0, 80.0), 1.0);
-        assert_eq!(reveal_column(0.0, 10.5, 80.0), -10.5);
+        assert_eq!(reveal(3.0, 4.0, 10.0, 80.0), -7.0);
+        assert_eq!(reveal(10.0, 11.0, 10.0, 80.0), 0.0);
+        assert_eq!(reveal(89.0, 90.0, 10.0, 80.0), 0.0);
+        assert_eq!(reveal(90.0, 91.0, 10.0, 80.0), 1.0);
+        assert_eq!(reveal(0.0, 1.0, 10.5, 80.0), -10.5);
+        // Вкладка шире полосы: видно её начало.
+        assert_eq!(reveal(100.0, 300.0, 0.0, 150.0), 100.0);
     }
 
     #[test]

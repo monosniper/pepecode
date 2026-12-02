@@ -6,9 +6,12 @@ use std::{
 };
 
 use pepe_core::{Buffer, Editor, Entry};
-use winit::event::MouseScrollDelta;
+use winit::{
+    event::MouseScrollDelta,
+    keyboard::{Key, NamedKey},
+};
 
-use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout};
+use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout, pane, reveal};
 use crate::paint;
 
 const TAB_UNSAVED: &str =
@@ -97,32 +100,136 @@ impl App {
         self.hovered = self.over_bar();
         self.aim();
         self.painter.forget();
+        self.slide_tabs(0, true);
         self.blinked = Instant::now();
         self.redraw();
     }
 
-    /// Нажатие в панели файлов: каталог раскрывается или сворачивается, файл открывается.
+    /// Нажатие в панели файлов: панель принимает клавиши, строка под указателем выбирается;
+    /// каталог раскрывается или сворачивается, файл открывается.
     pub(super) fn pick(&mut self) {
         let Some(surface) = &self.surface else {
             return;
         };
         let window = surface.window();
-        let (layout, scale) = (layout(window), window.scale_factor() as f32);
-        let y = self.pointer.y + layout.pane.top as f64;
-        let row = paint::tree_row(y, scale, &self.tree);
+        let y = self.pointer.y + pane(window, self.split).top as f64;
+        let row = paint::tree_row(y, window.scale_factor() as f32, &self.tree);
+        self.browsing = true;
+        if row < self.tree.nodes().len() {
+            self.tree.select(row);
+            self.enter(row);
+        }
+        self.redraw();
+    }
+
+    /// Раскрывает или сворачивает каталог в строке `row`; файл открывает и отдаёт клавиши ему.
+    fn enter(&mut self, row: usize) {
         match self.tree.nodes().get(row) {
             Some(node) if node.dir => {
                 if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
                     self.list(dir);
                 }
                 // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
-                let page = paint::tree_page(layout.panel.height, scale);
-                self.tree.scroll(0.0, page);
-                self.redraw();
+                self.tree.scroll(0.0, self.tree_page());
             }
-            Some(node) => self.open_file(node.path.clone()),
+            Some(node) => {
+                self.browsing = false;
+                self.open_file(node.path.clone());
+            }
             None => {}
         }
+    }
+
+    /// Клавиша, нажатая, пока клавиши принимает панель файлов: стрелки ходят по дереву,
+    /// Enter раскрывает каталог или открывает файл, Escape возвращает клавиши редактору.
+    pub(super) fn browse(&mut self, key: &Key) {
+        let Key::Named(key) = key else {
+            return;
+        };
+        let row = self.tree.selected();
+        let node = row.and_then(|row| self.tree.nodes().get(row));
+        let folder = node.map(|node| (node.dir, node.open));
+        match (key, row) {
+            (NamedKey::ArrowDown, _) => self.tree.step(1),
+            (NamedKey::ArrowUp, _) => self.tree.step(-1),
+            (NamedKey::Escape, _) => self.browsing = false,
+            (NamedKey::Enter, Some(row)) => self.enter(row),
+            // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
+            (NamedKey::ArrowRight, Some(row)) if folder == Some((true, false)) => self.enter(row),
+            (NamedKey::ArrowRight, Some(_)) if folder == Some((true, true)) => self.tree.step(1),
+            // Влево: раскрытый каталог сворачивается, с остальных строк выбор идёт на их каталог.
+            (NamedKey::ArrowLeft, Some(row)) if folder == Some((true, true)) => self.enter(row),
+            (NamedKey::ArrowLeft, Some(row)) => {
+                if let Some(parent) = self.tree.parent(row) {
+                    self.tree.select(parent);
+                }
+            }
+            _ => return,
+        }
+        self.tree.reveal(self.tree_page());
+        self.blinked = Instant::now();
+        self.redraw();
+    }
+
+    /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
+    /// клавиши, а уже принимающая их - прячется.
+    pub(super) fn toggle_panel(&mut self) {
+        if self.split.panel == 0.0 {
+            self.split.panel = self.kept;
+        } else if self.browsing {
+            self.kept = std::mem::take(&mut self.split.panel);
+        }
+        self.browsing = self.split.panel != 0.0;
+        self.point();
+        self.aim();
+        self.blinked = Instant::now();
+        self.redraw();
+    }
+
+    /// Число строк дерева, помещающихся в панель файлов.
+    fn tree_page(&self) -> f64 {
+        self.surface.as_ref().map_or(0.0, |surface| {
+            let window = surface.window();
+            let height = layout(window, self.split).panel.height;
+
+            paint::tree_page(height, window.scale_factor() as f32)
+        })
+    }
+
+    /// Число рядов вкладок по ширине окна: считается перед кадром. С ним сдвигается редактор,
+    /// поэтому место указателя относительно него считается заново.
+    pub(super) fn fit_tabs(&mut self) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let window = surface.window();
+        // Ширина полосы вкладок от числа их рядов не зависит.
+        let width = layout(window, self.split).tabs.width;
+        let rows = (self.painter).tab_rows(window.scale_factor() as f32, &self.tabs, width);
+        let shown = rows.min(paint::TAB_ROWS);
+        self.tab_top = self.tab_top.min(rows - shown);
+        if std::mem::replace(&mut self.split.tab_rows, shown) != shown {
+            self.point();
+        }
+    }
+
+    /// Прокручивает вкладки на `shift` рядов, не дальше последнего ряда; `show` - ещё
+    /// и настолько, чтобы показанная вкладка была видна.
+    pub(super) fn slide_tabs(&mut self, shift: isize, show: bool) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let window = surface.window();
+        let scale = window.scale_factor() as f32;
+        let width = layout(window, self.split).tabs.width;
+        let rows = self.painter.tab_rows(scale, &self.tabs, width);
+        let page = rows.min(paint::TAB_ROWS);
+        let mut top = self.tab_top.saturating_add_signed(shift) as f64;
+        if show {
+            let row = self.painter.tab_row(self.active, scale, &self.tabs, width) as f64;
+            top += reveal(row, row + 1.0, top, page as f64);
+        }
+        self.tab_top = (top as usize).min(rows - page);
     }
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
@@ -131,7 +238,12 @@ impl App {
             return;
         };
         let scale = surface.window().scale_factor() as f32;
-        match self.painter.tab_at(self.pointer.x, scale, &self.tabs) {
+        self.browsing = false;
+        let layout = layout(surface.window(), self.split);
+        // Вкладки стоят над редактором: от его верха до указателя - отрицательная высота.
+        let point = (self.pointer.x, self.pointer.y + layout.tabs.height as f64);
+        let hit = (self.painter).tab_at(point, scale, &self.tabs, layout.tabs.width, self.tab_top);
+        match hit {
             Some((index, true)) => self.close(index),
             Some((index, false)) => self.activate(index),
             None => {}
@@ -151,9 +263,18 @@ impl App {
                 -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64
             }
         };
-        let page = paint::tree_page(layout(window).panel.height, scale);
-        if self.tree.scroll(lines, page) {
+        if self.tree.scroll(lines, self.tree_page()) {
             window.request_redraw();
+        }
+    }
+
+    /// Колесо над вкладками прокручивает их по рядам.
+    pub(super) fn roll_tabs(&mut self, delta: MouseScrollDelta) {
+        if let MouseScrollDelta::LineDelta(_, along) = delta
+            && along != 0.0
+        {
+            self.slide_tabs(if along < 0.0 { 1 } else { -1 }, false);
+            self.redraw();
         }
     }
 }

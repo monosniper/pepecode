@@ -35,6 +35,8 @@ pub struct Tree {
     nodes: Vec<Node>,
     /// Позиция области просмотра в строках дерева.
     top: f64,
+    /// Строка, выбранная клавиатурой или щелчком; хранится путём, чтобы пережить вставку строк.
+    selected: Option<PathBuf>,
 }
 
 impl Tree {
@@ -43,6 +45,7 @@ impl Tree {
             root,
             nodes: Vec::new(),
             top: 0.0,
+            selected: None,
         }
     }
 
@@ -56,6 +59,54 @@ impl Tree {
 
     pub fn top(&self) -> f64 {
         self.top
+    }
+
+    /// Номер выбранной строки.
+    pub fn selected(&self) -> Option<usize> {
+        let selected = self.selected.as_deref()?;
+
+        self.nodes.iter().position(|node| node.path == selected)
+    }
+
+    /// Выбирает строку `index`; номер за концом дерева - последнюю.
+    pub fn select(&mut self, index: usize) {
+        let last = self.nodes.len().saturating_sub(1);
+        self.selected = self
+            .nodes
+            .get(index.min(last))
+            .map(|node| node.path.clone());
+    }
+
+    /// Двигает выбор на `rows` строк; без выбранной строки выбирает первую.
+    pub fn step(&mut self, rows: isize) {
+        let index = self
+            .selected()
+            .map_or(0, |index| index.saturating_add_signed(rows));
+        self.select(index);
+    }
+
+    /// Строка каталога, в котором лежит строка `index`.
+    pub fn parent(&self, index: usize) -> Option<usize> {
+        let depth = self.nodes.get(index)?.depth.checked_sub(1)?;
+
+        self.nodes[..index]
+            .iter()
+            .rposition(|node| node.depth == depth)
+    }
+
+    /// Прокручивает дерево настолько, чтобы выбранная строка была видна целиком при `page`
+    /// видимых строках. Возвращает, сдвинулось ли оно.
+    pub fn reveal(&mut self, page: f64) -> bool {
+        let Some(row) = self.selected().map(|row| row as f64) else {
+            return false;
+        };
+        let shift = if row < self.top {
+            row - self.top
+        } else {
+            (row + 1.0 - page - self.top).max(0.0)
+        };
+
+        self.scroll(shift, page)
     }
 
     /// Содержимое каталога `dir` прочитано: его строки встают под ним, каталоги первыми,
@@ -95,6 +146,13 @@ impl Tree {
         node.open = !node.open;
         if !node.open {
             let end = self.end(index + 1, self.nodes[index].depth + 1);
+            // Выбранная строка внутри свёрнутого каталога: выбор переходит на сам каталог.
+            if self
+                .selected()
+                .is_some_and(|row| (index + 1..end).contains(&row))
+            {
+                self.select(index);
+            }
             self.nodes.drain(index + 1..end);
 
             return None;
@@ -219,6 +277,47 @@ mod tests {
         tree.scroll(3.0, 1.0);
         tree.list(Path::new("/p"), entries(&["a"]));
         assert!(tree.scroll(0.0, 1.0));
+        assert_eq!(tree.top(), 0.0);
+    }
+
+    #[test]
+    fn selection_steps_over_rows_and_survives_listings() {
+        let mut tree = tree();
+        assert_eq!(tree.selected(), None);
+        tree.step(1);
+        assert_eq!(tree.selected(), Some(0));
+        tree.step(2);
+        tree.step(-1);
+        assert_eq!(tree.selected(), Some(1));
+        tree.step(99);
+        assert_eq!(tree.selected(), Some(3));
+        tree.step(-99);
+        assert_eq!(tree.selected(), Some(0));
+
+        // Выбран файл b.rs; раскрытие каталога выше сдвигает его строку, выбор остаётся на нём.
+        tree.select(3);
+        tree.toggle(1);
+        tree.list(Path::new("/p/src"), entries(&["main.rs", "app/"]));
+        assert_eq!(tree.selected(), Some(5));
+        assert_eq!(tree.parent(5), None);
+        assert_eq!(tree.parent(3), Some(1));
+        assert_eq!(tree.parent(99), None);
+        // Выбрана строка внутри каталога, который сворачивают: выбран сам каталог.
+        tree.select(3);
+        tree.toggle(1);
+        assert_eq!(tree.selected(), Some(1));
+    }
+
+    #[test]
+    fn reveal_scrolls_to_the_selected_row() {
+        let mut tree = tree();
+        assert!(!tree.reveal(2.0));
+        tree.select(3);
+        assert!(tree.reveal(2.0));
+        assert_eq!(tree.top(), 2.0);
+        assert!(!tree.reveal(2.0));
+        tree.select(0);
+        assert!(tree.reveal(2.0));
         assert_eq!(tree.top(), 0.0);
     }
 }

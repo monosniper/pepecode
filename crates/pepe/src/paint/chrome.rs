@@ -8,9 +8,13 @@ use super::{
     line_height, shape,
 };
 
-/// Ширина панели файлов; в узком окне панель занимает не больше его половины.
-const PANEL_WIDTH: f32 = 260.0;
+/// Цвет строки дерева с показанным файлом; выбранная строка красится как выделение текста.
+const SHOWN: u32 = 0x1a222c;
+/// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
+const GRIP: f32 = 6.0;
+/// Высота ряда вкладок и наибольшее число рядов на экране.
 const TABS_HEIGHT: f32 = 30.0;
+pub const TAB_ROWS: usize = 3;
 /// Отступ строки дерева на каждый уровень вложенности, в символах.
 const INDENT: usize = 2;
 /// Символы вкладки помимо имени файла: пробел, имя, пробел, знак закрытия, пробел.
@@ -30,9 +34,11 @@ pub struct Layout {
     pub pane: Area,
 }
 
-pub fn layout(width: usize, height: usize, scale: f32) -> Layout {
-    let panel = ((PANEL_WIDTH * scale) as usize).min(width / 2);
-    let tabs = ((TABS_HEIGHT * scale) as usize).min(height);
+/// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана) и вкладках
+/// в `tab_rows` рядов; в узком окне панель занимает не больше его половины.
+pub fn layout(width: usize, height: usize, scale: f32, panel: f32, tab_rows: usize) -> Layout {
+    let panel = ((panel * scale) as usize).min(width / 2);
+    let tabs = (tab_height(scale) * tab_rows).min(height);
     let area = |left, top, width, height| Area {
         left,
         top,
@@ -47,6 +53,30 @@ pub fn layout(width: usize, height: usize, scale: f32) -> Layout {
     }
 }
 
+/// Стоит ли точка в `x` пикселях от левого края окна на границе панели шириной `panel` пикселей.
+pub fn on_grip(x: f64, panel: usize, scale: f32) -> bool {
+    panel > 0 && (x - panel as f64).abs() <= f64::from(GRIP * scale) / 2.0
+}
+
+fn tab_height(scale: f32) -> usize {
+    (TABS_HEIGHT * scale) as usize
+}
+
+/// Ряд, левый и правый край каждой вкладки в полосе шириной `width` пикселей при ширине символа
+/// `cell`: вкладка, не поместившаяся в ряд, начинает следующий.
+fn places(tabs: &[Editor], cell: f32, width: f32) -> impl Iterator<Item = (usize, f32, f32)> + '_ {
+    let (mut row, mut left) = (0, 0.0);
+    tabs.iter().map(move |editor| {
+        let size = (name(editor).chars().count() + TAB_PADDING) as f32 * cell;
+        if left > 0.0 && left + size > width {
+            (row, left) = (row + 1, 0.0);
+        }
+        left += size;
+
+        (row, left - size, left)
+    })
+}
+
 /// Строка дерева под точкой на высоте `y` от верха панели.
 pub fn tree_row(y: f64, scale: f32, tree: &Tree) -> usize {
     (y / line_height(scale) as f64 + tree.top()) as usize
@@ -58,69 +88,106 @@ pub fn tree_page(height: usize, scale: f32) -> f64 {
 }
 
 impl Painter {
-    /// Вкладка под точкой в `x` пикселях от левого края полосы вкладок и то, стоит ли точка
-    /// на знаке закрытия.
-    pub fn tab_at(&mut self, x: f64, scale: f32, tabs: &[Editor]) -> Option<(usize, bool)> {
-        let mut cell = x / f64::from(self.cell_width(scale));
-        if cell < 0.0 {
-            return None;
-        }
-        for (index, editor) in tabs.iter().enumerate() {
-            let width = (name(editor).chars().count() + TAB_PADDING) as f64;
-            if cell < width {
-                return Some((index, cell >= width - CLOSE_WIDTH as f64));
-            }
-            cell -= width;
-        }
+    /// Число рядов, которые вкладки занимают в полосе шириной `width` пикселей, не меньше одного.
+    pub fn tab_rows(&mut self, scale: f32, tabs: &[Editor], width: usize) -> usize {
+        let cell = self.cell_width(scale);
 
-        None
+        places(tabs, cell, width as f32)
+            .last()
+            .map_or(1, |(row, ..)| row + 1)
     }
 
-    /// Рисует полосу вкладок: имена открытых файлов, вкладка `active` выделена.
-    /// У файла с несохранёнными правками вместо знака закрытия стоит точка.
-    pub fn tabs(&mut self, canvas: &mut Canvas, scale: f32, tabs: &[Editor], active: usize) {
+    /// Ряд вкладки `index` в полосе шириной `width` пикселей.
+    pub fn tab_row(&mut self, index: usize, scale: f32, tabs: &[Editor], width: usize) -> usize {
+        let cell = self.cell_width(scale);
+
+        places(tabs, cell, width as f32)
+            .nth(index)
+            .map_or(0, |(row, ..)| row)
+    }
+
+    /// Вкладка под точкой (`x`, `y`) полосы шириной `width`, верхний видимый ряд которой - `top`,
+    /// и то, стоит ли точка на знаке закрытия.
+    pub fn tab_at(
+        &mut self,
+        (x, y): (f64, f64),
+        scale: f32,
+        tabs: &[Editor],
+        width: usize,
+        top: usize,
+    ) -> Option<(usize, bool)> {
+        let cell = self.cell_width(scale);
+        let (x, row) = (
+            x as f32,
+            top + y.max(0.0) as usize / tab_height(scale).max(1),
+        );
+        let close = CLOSE_WIDTH as f32 * cell;
+
+        places(tabs, cell, width as f32)
+            .enumerate()
+            .find(|&(_, (at, left, right))| at == row && (left..right).contains(&x))
+            .map(|(index, (_, _, right))| (index, x >= right - close))
+    }
+
+    /// Рисует ряды вкладок начиная с ряда `top`: имена открытых файлов, вкладка `active`
+    /// выделена. У файла с несохранёнными правками вместо знака закрытия точка.
+    pub fn tabs(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        tabs: &[Editor],
+        active: usize,
+        top: usize,
+    ) {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, STATUS_BACKGROUND);
         let cell = self.cell_width(scale);
-        let top = (height as i32 - line_height(scale) as i32) / 2;
-        let mut left = 0.0;
-        for (index, editor) in tabs.iter().enumerate() {
+        let row_height = tab_height(scale);
+        let inset = (row_height as i32 - line_height(scale) as i32) / 2;
+        let places = places(tabs, cell, width as f32);
+        for (index, (editor, (row, left, right))) in tabs.iter().zip(places).enumerate() {
+            let Some(row) = row.checked_sub(top) else {
+                continue;
+            };
+            let row_top = (row * row_height) as i32;
             let mark = if editor.is_dirty() { '•' } else { '×' };
             let text = format!(" {} {mark} ", name(editor));
-            let right = left + text.chars().count() as f32 * cell;
             let color = if index == active {
-                canvas.fill(left, right, 0, height, BACKGROUND);
+                canvas.fill(left, right, row_top, row_height, BACKGROUND);
 
                 TEXT
             } else {
                 DIM
             };
             let laid = label(&mut self.labels, &mut self.fonts, text, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                left,
-                top,
-                color,
-            );
-            left = right;
+            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
+            draw(canvas, fonts, glyphs, laid, left, row_top + inset, color);
         }
     }
 
-    /// Рисует панель файлов: видимые строки дерева, строка файла `active` выделена.
-    pub fn tree(&mut self, canvas: &mut Canvas, scale: f32, tree: &Tree, active: Option<&Path>) {
+    /// Рисует панель файлов: видимые строки дерева. Строка файла `shown` подсвечена;
+    /// выбранная строка выделена, пока панель принимает клавиши (`focused`).
+    pub fn tree(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        tree: &Tree,
+        shown: Option<&Path>,
+        focused: bool,
+    ) {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, STATUS_BACKGROUND);
         let line_height = line_height(scale);
         let offset = (tree.top() * line_height as f64).round() as usize;
         let (first, hidden) = (offset / line_height, offset % line_height);
         let count = (height + hidden).div_ceil(line_height);
+        let selected = tree.selected().filter(|_| focused);
         for (row, node) in tree.nodes().iter().skip(first).take(count).enumerate() {
             let top = (row * line_height) as i32 - hidden as i32;
-            if active == Some(&node.path) {
+            if selected == Some(first + row) {
                 canvas.fill(0.0, width as f32, top, line_height, SELECTION);
+            } else if shown == Some(&node.path) {
+                canvas.fill(0.0, width as f32, top, line_height, SHOWN);
             }
             let mark = match (node.dir, node.open) {
                 (true, true) => '▾',
@@ -180,7 +247,7 @@ mod tests {
 
     #[test]
     fn layout_splits_the_window_without_gaps() {
-        let Layout { panel, tabs, pane } = layout(1000, 500, 1.0);
+        let Layout { panel, tabs, pane } = layout(1000, 500, 1.0, 260.0, 1);
 
         assert_eq!((panel.width, panel.height), (260, 500));
         assert_eq!(
@@ -192,10 +259,17 @@ mod tests {
             (260, 30, 740, 470)
         );
         // Узкое и низкое окно: панель не шире половины, вкладки не выше окна.
-        let Layout { panel, tabs, pane } = layout(300, 20, 2.0);
+        let Layout { panel, tabs, pane } = layout(300, 20, 2.0, 260.0, 1);
         assert_eq!((panel.width, tabs.height, pane.height), (150, 20, 0));
-        let Layout { pane, .. } = layout(0, 0, 1.0);
+        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1);
         assert_eq!((pane.width, pane.height), (0, 0));
+        // Спрятанная панель: редактор от левого края, границы для протяжки нет.
+        let Layout { panel, pane, .. } = layout(1000, 500, 1.0, 0.0, 3);
+        assert_eq!((panel.width, pane.left, pane.width), (0, 0, 1000));
+        assert_eq!((pane.top, pane.height), (90, 410));
+        assert!(!on_grip(1.0, 0, 1.0));
+        assert!(on_grip(262.0, 260, 1.0) && on_grip(257.0, 260, 1.0));
+        assert!(!on_grip(264.0, 260, 1.0));
     }
 
     #[test]
@@ -205,13 +279,33 @@ mod tests {
         let cell = f64::from(painter.cell_width(1.0));
         // Имена файлов теста начинаются с общего префикса: ширина считается по полному имени.
         let first = (tabs[0].buffer().path().file_name().unwrap().len() + TAB_PADDING) as f64;
-        let at = |painter: &mut Painter, cells: f64| painter.tab_at(cells * cell, 1.0, &tabs);
+        let at = |painter: &mut Painter, cells: f64| {
+            painter.tab_at((cells * cell, 5.0), 1.0, &tabs, 5000, 0)
+        };
 
         assert_eq!(at(&mut painter, 0.5), Some((0, false)));
         assert_eq!(at(&mut painter, first - 3.5), Some((0, false)));
         assert_eq!(at(&mut painter, first - 2.5), Some((0, true)));
         assert_eq!(at(&mut painter, first + 0.5), Some((1, false)));
         assert_eq!(at(&mut painter, -1.0), None);
+        assert_eq!(at(&mut painter, 1e4), None);
+
+        // Полоса, в которую помещается одна вкладка: вторая уходит во второй ряд.
+        let narrow = (first * cell) as usize + 1;
+        assert_eq!(painter.tab_rows(1.0, &tabs, narrow), 2);
+        assert_eq!(painter.tab_rows(1.0, &tabs, 5000), 1);
+        assert_eq!(painter.tab_rows(1.0, &[], 5000), 1);
+        assert_eq!(painter.tab_row(1, 1.0, &tabs, narrow), 1);
+        assert_eq!(
+            painter.tab_at((5.0, 35.0), 1.0, &tabs, narrow, 0),
+            Some((1, false))
+        );
+        assert_eq!(
+            painter.tab_at((5.0, 5.0), 1.0, &tabs, narrow, 1),
+            Some((1, false))
+        );
+        // Вкладка шире полосы занимает свой ряд одна.
+        assert_eq!(painter.tab_rows(1.0, &tabs, 1), 2);
         assert_eq!(at(&mut painter, 1e4), None);
     }
 
@@ -226,7 +320,7 @@ mod tests {
             height: 30,
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
-        painter.tabs(&mut Canvas::new(&mut pixels, WIDTH, area), 1.0, &tabs, 1);
+        painter.tabs(&mut Canvas::new(&mut pixels, WIDTH, area), 1.0, &tabs, 1, 0);
         let name = tabs[0].buffer().path().file_name().unwrap().len();
         let width = ((name + TAB_PADDING) as f32 * painter.cell_width(1.0)) as usize;
 
@@ -260,11 +354,12 @@ mod tests {
             1.0,
             &tree,
             active,
+            false,
         );
         let row = line_height(1.0);
 
         assert_eq!(pixels[0], STATUS_BACKGROUND);
-        assert_eq!(pixels[row * WIDTH], SELECTION);
+        assert_eq!(pixels[row * WIDTH], SHOWN);
         assert_eq!(pixels[2 * row * WIDTH], STATUS_BACKGROUND);
         assert_eq!(pixels[200], 0);
         // В первой строке есть текст.
