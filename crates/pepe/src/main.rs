@@ -21,8 +21,13 @@ fn main() -> ExitCode {
     let mut arguments = env::args_os().skip(1);
     let (path, base) = (arguments.next(), arguments.next());
     log!("запуск {}: {path:?} {base:?}", env!("CARGO_PKG_VERSION"));
-    // Второй аргумент - ревизия git, от которой окно показывает изменения.
+    // Второй аргумент - ревизия git, от которой окно показывает изменения: её полный хеш.
     let base = base.map(|base| base.to_string_lossy().into_owned());
+    if let Some(base) = base.as_ref().filter(|base| !is_revision(base)) {
+        eprintln!("pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита");
+
+        return ExitCode::from(2);
+    }
     let run = app::run(path.map(Into::into), base);
     if let Err(error) = &run {
         eprintln!("pepe: {error}");
@@ -35,4 +40,9 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Хеш коммита: 40 или 64 шестнадцатеричных знака.
+fn is_revision(base: &str) -> bool {
+    matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

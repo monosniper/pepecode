@@ -12,7 +12,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, Follow, SEARCHING, vcs::Target};
+use super::{App, Event, Follow, SEARCHING, keys::shortcut, vcs::Target};
 use crate::git;
 
 /// Наибольшее число строк, найденных в проекте, и файлов в списке быстрого открытия.
@@ -103,8 +103,8 @@ impl App {
                 prompt.text.pop();
             }
             // Ctrl+V: текст из буфера обмена дописывается в строку, когда придёт.
-            (Key::Character(key), _)
-                if modifiers.control_key() && matches!(key.as_str(), "v" | "V" | "м" | "М") =>
+            _ if modifiers.control_key()
+                && shortcut(&event.logical_key, event.physical_key) == Some('v') =>
             {
                 if let Some(clipboard) = &self.clipboard {
                     self.pasting_prompt = true;
@@ -389,6 +389,10 @@ impl App {
         let row = self.hits_top as usize + row;
         if row < self.hits.len() {
             self.hit = row;
+            // У списка веток строка - не файл: щелчок выбирает ветку, как Enter.
+            if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::Branch) {
+                return self.submit(false);
+            }
             self.open_hit();
             if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
                 self.dismiss();

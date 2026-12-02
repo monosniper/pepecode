@@ -29,9 +29,13 @@ language.html = on
 
 # Подпись после строки с курсором: кто и когда менял её последним (git blame).
 blame = on
+
+# Узел GitLab для отчёта о подключениях (Ctrl+Shift+запятая). Токен из переменной
+# окружения GITLAB_TOKEN отправляется только на этот узел.
+# gitlab = git.example.ru
 ";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub theme: Theme,
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
@@ -40,6 +44,9 @@ pub struct Settings {
     pub languages: [bool; Language::MODULES.len()],
     /// Показывать ли после строки с курсором, кто менял её последним.
     pub blame: bool,
+    /// Узел GitLab: только ему отчёт о подключениях показывает токен `GITLAB_TOKEN`.
+    /// Пустая строка - узел не задан.
+    pub gitlab: String,
 }
 
 impl Default for Settings {
@@ -49,6 +56,7 @@ impl Default for Settings {
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
             blame: true,
+            gitlab: String::new(),
         }
     }
 }
@@ -106,6 +114,18 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                     uncommented(size)
                 )),
             },
+            Some(("gitlab", host)) => {
+                let host = uncommented(host);
+                let named = host
+                    .chars()
+                    .all(|sign| sign.is_alphanumeric() || ".-:".contains(sign));
+                if named && !host.starts_with('-') {
+                    settings.gitlab = host.to_owned();
+                    None
+                } else {
+                    Some(format!("узел GitLab \"{host}\" - не имя узла"))
+                }
+            }
             Some(("blame", switch)) => match uncommented(switch) {
                 switch @ ("on" | "off") => {
                     settings.blame = switch == "on";

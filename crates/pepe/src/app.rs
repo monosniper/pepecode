@@ -125,8 +125,8 @@ pub enum Event {
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(PathBuf, Result<Colors, String>),
-    /// Ветки origin; `true` - список после обновления с сервера, последний.
-    Branches(Vec<String>, bool),
+    /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
+    Branches(Option<Vec<String>>),
     /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
     /// считать изменения, либо текст ошибки.
     Viewed(Result<(PathBuf, Option<String>), String>),
@@ -188,6 +188,8 @@ struct App {
     base: Option<String>,
     /// Строки открытых файлов, изменённые от ревизии просмотра.
     changes: HashMap<PathBuf, Arc<Vec<usize>>>,
+    /// Узел GitLab из настроек: только ему показывается токен.
+    gitlab: String,
     /// Ветки origin для строки выбора ветки.
     branch_names: Vec<String>,
     /// Вставку из буфера обмена просила строка ввода.
@@ -292,6 +294,7 @@ impl App {
         let now = Instant::now();
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
+        let changed = self.changed();
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -345,6 +348,7 @@ impl App {
         let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows);
         let editor = self.tabs.get(self.active);
         self.painter.annotate(note);
+        self.painter.changed(changed);
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         self.painter
             .pane(&mut pane, scale, editor, self.caret, &status);
@@ -585,6 +589,7 @@ impl App {
         let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
+        self.gitlab = settings.gitlab;
         if std::mem::replace(&mut self.blaming, settings.blame) != settings.blame {
             self.blames.clear();
             (0..self.tabs.len()).for_each(|index| self.blame(index));
@@ -716,7 +721,7 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
-            Event::Branches(names, last) => return self.branched(names, last),
+            Event::Branches(names) => return self.branched(names),
             Event::Viewed(Ok((root, base))) => return self.launch(root, base),
             Event::Viewed(Err(error)) | Event::Connected(Err(error)) => return self.say(error),
             Event::Connected(Ok(report)) => {
@@ -730,20 +735,16 @@ impl ApplicationHandler<Event> for App {
                 }
                 return;
             }
+            // Без изменений список не заменяет дерево файлов.
+            Event::Reviewed(hits) if hits.is_empty() => {
+                return self.say("от ревизии просмотра изменений нет".into());
+            }
             Event::Reviewed(hits) => {
                 self.offer(hits);
                 self.focus(true);
             }
             Event::Changed(path, lines) => {
-                let lines = Arc::new(lines);
-                if self
-                    .tabs
-                    .get(self.active)
-                    .is_some_and(|editor| editor.buffer().path() == path)
-                {
-                    self.painter.changed(lines.clone());
-                }
-                self.changes.insert(path, lines);
+                self.changes.insert(path, Arc::new(lines));
             }
             Event::Stamped(path, stamp) => {
                 match stamp {
@@ -1107,6 +1108,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         blames: HashMap::new(),
         base,
         changes: HashMap::new(),
+        gitlab: settings.gitlab.clone(),
         branch_names: Vec::new(),
         pasting_prompt: false,
         blaming: settings.blame,

@@ -1,16 +1,27 @@
-//! Git в окне редактора: чья строка под курсором, быстрый просмотр ветки и запроса на слияние.
+//! Git в окне редактора: чья строка под курсором, быстрый просмотр ветки и запроса на слияние,
+//! отчёт о подключениях. Внешние программы запускаются в фоновых потоках и не живут дольше
+//! отведённого срока.
 
 use std::{
+    collections::hash_map::DefaultHasher,
     env, fs,
+    hash::{Hash, Hasher},
+    io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command as Process,
+    process::{Command as Process, Stdio},
     sync::Arc,
     thread,
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
-use super::{App, BRANCHING, CONNECTING, Event, Hit, VIEWING};
+use super::{App, Ask, BRANCHING, CONNECTING, Event, Hit, VIEWING};
 use crate::git::{self, Blame, Review};
+
+/// Срок на команду git, читающую локальный репозиторий, и на команду, идущую в сеть.
+const LOCAL: Duration = Duration::from_secs(20);
+const NETWORK: Duration = Duration::from_secs(120);
+/// Срок на проверку одного подключения в отчёте.
+const PROBE: Duration = Duration::from_secs(8);
 
 /// Что показать в отдельном окне, не трогая рабочий каталог проекта.
 pub enum Target {
@@ -22,22 +33,24 @@ pub enum Target {
 
 impl App {
     /// Спрашивает у git в фоновом потоке, кто менял строки файла вкладки `index`; ответ приходит
-    /// событием `Blamed`. Файл вне репозитория остаётся без подписей.
+    /// событием `Blamed`. Файл вне репозитория остаётся без подписей. В окне просмотра ветки
+    /// подписей нет: репозиторий в кэше склонирован без файлов, и git тянул бы с сервера каждую
+    /// прежнюю версию файла.
     pub(super) fn blame(&self, index: usize) {
         let buffer = self.tabs[index].buffer();
-        if !self.blaming || !buffer.is_supported() {
+        if !self.blaming || !buffer.is_supported() || self.base.is_some() {
             return;
         }
         let (path, proxy) = (buffer.path().to_owned(), self.proxy.clone());
         thread::spawn(move || {
-            let blamed = run(&path, &["blame", "--porcelain", "--"]).unwrap_or_default();
+            let blamed = about(&path, &["blame", "--porcelain", "--"]).unwrap_or_default();
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Blamed(path, git::blame(&blamed)));
         });
     }
 
     /// Ответ git о строках файла `path`.
-    pub(super) fn blamed(&mut self, path: std::path::PathBuf, lines: Vec<Option<Blame>>) {
+    pub(super) fn blamed(&mut self, path: PathBuf, lines: Vec<Option<Blame>>) {
         if self.tab_of(&path).is_some() {
             self.blames.insert(path, Arc::new(lines));
             self.redraw();
@@ -47,87 +60,87 @@ impl App {
     /// Подпись строки под курсором: кто и когда менял её последним. Её нет у файла
     /// с несохранёнными правками: номера строк в нём уже не те, что знает git.
     pub(super) fn note(&self) -> Option<(usize, String)> {
-        let editor = self
-            .tabs
-            .get(self.active)
-            .filter(|editor| !editor.is_dirty())?;
+        let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
         let line = editor.cursor().line;
-        let blame = self
-            .blames
-            .get(editor.buffer().path())?
-            .get(line)?
-            .as_ref()?;
+        let blame = (self.blames.get(editor.buffer().path())?.get(line)?).as_ref()?;
         let ago = git::ago(blame.time, SystemTime::now());
 
         Some((line, format!("{}, {ago} · {}", blame.author, blame.summary)))
     }
 
-    /// Читает ветки origin в фоновом потоке: сначала известные локально, затем после обновления
-    /// с сервера. Список приходит событием `Branches`.
+    /// Строки показанного файла, изменённые от ревизии просмотра. У файла с несохранёнными
+    /// правками их нет: номера строк уже не те.
+    pub(super) fn changed(&self) -> Arc<Vec<usize>> {
+        let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty());
+        let changed = editor.and_then(|editor| self.changes.get(editor.buffer().path()));
+
+        changed.cloned().unwrap_or_default()
+    }
+
+    /// Читает ветки origin в фоновом потоке: сначала известные локально, затем список с сервера.
+    /// Сервер только читается: в репозитории проекта ничего не меняется. Списки приходят
+    /// событием `Branches`.
     pub(super) fn branches(&mut self) {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(BRANCHING);
         thread::spawn(move || {
-            let listed = |last: bool| {
-                let refs = [
-                    "for-each-ref",
-                    "--format=%(refname:short)",
-                    "refs/remotes/origin",
-                ];
-                let names = git(&root, &refs).unwrap_or_default();
-                let names = names
-                    .lines()
-                    .filter_map(|name| name.strip_prefix("origin/"));
-                let names = names
-                    .filter(|name| *name != "HEAD")
-                    .map(str::to_owned)
-                    .collect();
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Branches(names, last));
-            };
-            listed(false);
+            let known = [
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/remotes/origin",
+            ];
+            let known = git(&root, &known, LOCAL).unwrap_or_default();
+            let known = known
+                .lines()
+                .filter_map(|name| name.strip_prefix("origin/"));
+            let known = known
+                .filter(|name| *name != "HEAD")
+                .map(str::to_owned)
+                .collect();
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Branches(Some(known)));
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
-            let _ = git(&root, &["fetch", "--prune", "origin"]);
-            listed(true);
+            let served = git(&root, &["ls-remote", "--heads", "origin"], NETWORK).ok();
+            let served = served.map(|served| {
+                let names = served
+                    .lines()
+                    .filter_map(|line| line.split_once("\trefs/heads/"));
+
+                names.map(|(_, name)| name.to_owned()).collect()
+            });
+            let _ = proxy.send_event(Event::Branches(served));
+            // Пустое событие закрывает работу: подпись в строке статуса гаснет.
+            let _ = proxy.send_event(Event::Branches(None));
         });
     }
 
-    /// Список веток origin; `last` - после обновления с сервера.
-    pub(super) fn branched(&mut self, names: Vec<String>, last: bool) {
-        if last && let Some(at) = self.busy.iter().position(|&work| work == BRANCHING) {
-            self.busy.remove(at);
-        }
-        let changed = self.branch_names != names;
-        self.branch_names = names;
-        if changed && (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == super::Ask::Branch)
-        {
+    /// Список веток origin; `None` - чтение закончено. Выбор в показанном списке остаётся
+    /// на той же ветке.
+    pub(super) fn branched(&mut self, names: Option<Vec<String>>) {
+        let Some(names) = names else {
+            self.busy.retain(|&work| work != BRANCHING);
+            return self.redraw();
+        };
+        let asking = (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::Branch);
+        if std::mem::replace(&mut self.branch_names, names.clone()) != names && asking {
+            let picked = self.hits.get(self.hit).map(|hit| hit.label.clone());
             self.refresh();
+            let kept =
+                picked.and_then(|picked| self.hits.iter().position(|hit| hit.label == picked));
+            self.hit = kept.unwrap_or(0);
+            self.step(0);
         }
         self.redraw();
-    }
-
-    /// Ctrl+Shift+запятая: собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab,
-    /// ключи SSH) и открывает его вкладкой.
-    pub(super) fn connectors(&mut self) {
-        let Some(report) = crate::log::state().map(|state| state.join("connectors.txt")) else {
-            return self.say("не найден каталог состояния: не задан HOME".into());
-        };
-        let root = self.has_project().then(|| self.tree.root().to_owned());
-        let proxy = self.proxy.clone();
-        self.begin(CONNECTING);
-        thread::spawn(move || {
-            let written = (report.parent().map_or(Ok(()), fs::create_dir_all))
-                .and_then(|()| fs::write(&report, connectors(root.as_deref())))
-                .map(|()| report.clone())
-                .map_err(|error| format!("{}: {error}", report.display()));
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Connected(written));
-        });
     }
 
     /// Готовит в фоновом потоке отдельный рабочий каталог с веткой или запросом на слияние
     /// и открывает его в новом окне; итог приходит событием `Viewed`.
     pub(super) fn view(&mut self, target: Target) {
+        if let Target::Branch(name) = &target
+            && !git::is_branch(name)
+        {
+            return self.say(format!("\"{name}\" не годится как имя ветки"));
+        }
         let root = self.has_project().then(|| self.tree.root().to_owned());
         let proxy = self.proxy.clone();
         self.begin(VIEWING);
@@ -139,28 +152,20 @@ impl App {
 
     /// Окно показывает изменения от ревизии `base`: список изменённых файлов встаёт в панель.
     pub(super) fn review(&mut self) {
-        let (Some(base), root, proxy) = (
-            self.base.clone(),
-            self.tree.root().to_owned(),
-            self.proxy.clone(),
-        ) else {
+        let Some(base) = self.base.clone() else {
             return;
         };
+        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         thread::spawn(move || {
-            let listed = git(
-                &root,
-                &["diff", "--name-status", "--no-renames", &base, "HEAD"],
-            );
-            let listed = listed.unwrap_or_default();
-            let hits = listed.lines().filter_map(|line| {
-                let (status, file) = line.split_once('\t')?;
-
-                Some(Hit {
+            let range = ["diff", "--name-status", "--no-renames", "-z", &base, "HEAD"];
+            let listed = git(&root, &range, NETWORK).unwrap_or_default();
+            let hits = git::statuses(&listed)
+                .into_iter()
+                .map(|(status, file)| Hit {
                     path: root.join(file),
                     place: None,
                     label: format!("{status}  {file}"),
-                })
-            });
+                });
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Reviewed(hits.collect()));
         });
@@ -169,38 +174,55 @@ impl App {
     /// Спрашивает у git строки файла вкладки `index`, изменённые от ревизии просмотра; ответ
     /// приходит событием `Changed`.
     pub(super) fn diff(&self, index: usize) {
-        let (Some(base), path, proxy) = (
-            self.base.clone(),
-            self.tabs[index].buffer().path().to_owned(),
-            self.proxy.clone(),
-        ) else {
+        let Some(base) = self.base.clone() else {
             return;
         };
+        let (path, proxy) = (
+            self.tabs[index].buffer().path().to_owned(),
+            self.proxy.clone(),
+        );
         thread::spawn(move || {
-            let diff = run(&path, &["diff", "-U0", &base, "HEAD", "--"]).unwrap_or_default();
+            let diff = about(&path, &["diff", "-U0", &base, "HEAD", "--"]).unwrap_or_default();
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Changed(path, git::changed(&diff)));
+        });
+    }
+
+    /// Ctrl+Shift+запятая: собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab,
+    /// ключи SSH) и открывает его вкладкой.
+    pub(super) fn connectors(&mut self) {
+        let Some(report) = crate::log::state().map(|state| state.join("connectors.txt")) else {
+            return self.say("не найден каталог состояния: не задан HOME".into());
+        };
+        let root = self.has_project().then(|| self.tree.root().to_owned());
+        let (gitlab, proxy) = (self.gitlab.clone(), self.proxy.clone());
+        self.begin(CONNECTING);
+        thread::spawn(move || {
+            let written = (report.parent().map_or(Ok(()), fs::create_dir_all))
+                .and_then(|()| fs::write(&report, connectors(root.as_deref(), &gitlab)))
+                .map(|()| report.clone())
+                .map_err(|error| format!("{}: {error}", report.display()));
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Connected(written));
         });
     }
 }
 
 /// Отчёт о подключениях: git, GitHub, GitLab, ключи SSH. Спрашивает программы и серверы, поэтому
-/// вызывается из фонового потока; значения токенов в отчёт не попадают.
-fn connectors(root: Option<&Path>) -> String {
-    let told = |program: &str, arguments: &[&str]| {
-        let output = Process::new(program).args(arguments).output().ok()?;
-        let said = [output.stdout, output.stderr].concat();
-
-        Some(String::from_utf8_lossy(&said).trim().to_owned())
-    };
+/// вызывается из фонового потока. Значения токенов и пароль из адреса origin в отчёт не попадают;
+/// токен GitLab уходит только на узел `gitlab` из настроек.
+fn connectors(root: Option<&Path>, gitlab: &str) -> String {
+    let told = |program: &str, arguments: &[&str]| call(program, arguments, None, None, PROBE).ok();
     let or = |answer: Option<String>, none: &str| {
+        let answer = answer.map(|said| said.trim().to_owned());
+
         answer
             .filter(|said| !said.is_empty())
             .unwrap_or(none.into())
     };
     let ssh = |host: &str| {
         let target = format!("git@{host}");
-        let said = told(
+        let said = call(
             "ssh",
             &[
                 "-T",
@@ -210,123 +232,85 @@ fn connectors(root: Option<&Path>) -> String {
                 "ConnectTimeout=5",
                 &target,
             ],
+            None,
+            None,
+            PROBE,
         );
+        // Узел отвечает приветствием и кодом отказа: оболочки он не даёт.
+        let said = said.unwrap_or_else(|error| error);
 
-        or(
-            said.map(|said| said.lines().last().unwrap_or_default().to_owned()),
-            "не отвечает",
-        )
+        or(said.lines().last().map(str::to_owned), "не отвечает")
     };
-    let origin = root.and_then(|root| git(root, &["remote", "get-url", "origin"]).ok());
-    let origin = origin.map(|origin| origin.trim().to_owned());
-    // Узел из адреса origin: `git@узел:путь` или `https://узел/путь`.
-    let host = origin.as_deref().and_then(|origin| {
-        let rest = origin
-            .split_once('@')
-            .or_else(|| origin.split_once("://"))?
-            .1;
-
-        rest.split([':', '/']).next().map(str::to_owned)
-    });
+    let origin = root.and_then(|root| git(root, &["remote", "get-url", "origin"], LOCAL).ok());
+    let origin = origin.as_deref().and_then(git::origin);
+    let origin = origin.map_or("нет".into(), |(host, path)| format!("{host}: {path}"));
     let mut report = vec![
-        "Подключения PepeCode. Файл собран заново при открытии; правки в нём ни на что не влияют."
-            .to_owned(),
+        "Подключения PepeCode. Файл собирается заново при каждом открытии; правки в нём ни на что не влияют.".to_owned(),
         String::new(),
         format!("git: {}", or(told("git", &["--version"]), "не установлен")),
-        format!(
-            "  имя: {}",
-            or(
-                told("git", &["config", "--global", "user.name"]),
-                "не задано"
-            )
-        ),
-        format!(
-            "  почта: {}",
-            or(
-                told("git", &["config", "--global", "user.email"]),
-                "не задана"
-            )
-        ),
-        format!("  origin проекта: {}", origin.as_deref().unwrap_or("нет")),
+        format!("  имя: {}", or(told("git", &["config", "--global", "user.name"]), "не задано")),
+        format!("  почта: {}", or(told("git", &["config", "--global", "user.email"]), "не задана")),
+        format!("  origin проекта: {origin}"),
         String::new(),
         "GitHub".to_owned(),
-        format!(
-            "  gh: {}",
-            or(
-                told("gh", &["api", "user", "--jq", ".login"]),
-                "не установлен или не вошёл"
-            )
-        ),
+        format!("  gh: {}", or(told("gh", &["api", "user", "--jq", ".login"]), "не установлен или не вошёл")),
         format!("  SSH: {}", ssh("github.com")),
         String::new(),
     ];
-    match host.filter(|host| host != "github.com") {
-        Some(host) => {
-            let token = env::var("GITLAB_TOKEN")
-                .ok()
-                .filter(|token| !token.is_empty());
-            let user = token.as_ref().and_then(|token| {
-                let header = format!("PRIVATE-TOKEN: {token}");
-                let address = format!("https://{host}/api/v4/user");
-                let said = told(
-                    "curl",
-                    &["-s", "--max-time", "5", "--header", &header, &address],
-                )?;
-                let name = said.split_once("\"username\":\"")?.1.split('"').next()?;
+    if gitlab.is_empty() {
+        report.push("GitLab: узел не задан. Строка `gitlab = git.example.ru` в настройках.".into());
+    } else {
+        let token = env::var("GITLAB_TOKEN")
+            .ok()
+            .filter(|token| !token.is_empty());
+        let user = token.as_ref().and_then(|token| {
+            // Заголовок с токеном идёт через stdin: в списке процессов его не видно.
+            let header = format!("PRIVATE-TOKEN: {token}");
+            let address = format!("https://{gitlab}/api/v4/user");
+            let asked = ["-s", "--max-time", "5", "--header", "@-", &address];
+            let said = call("curl", &asked, None, Some(&header), PROBE).ok()?;
+            let name = said.split_once("\"username\":\"")?.1.split('"').next()?;
 
-                Some(name.to_owned())
-            });
-            report.extend([
-                format!("GitLab ({host})"),
-                format!(
-                    "  токен GITLAB_TOKEN: {}",
-                    if token.is_some() {
-                        "задан"
-                    } else {
-                        "не задан"
-                    }
-                ),
-                format!(
-                    "  API: {}",
-                    user.map_or(
-                        "не отвечает или токен не принят".into(),
-                        |user| format!("пользователь {user}")
-                    )
-                ),
-                format!("  SSH: {}", ssh(&host)),
-            ]);
-        }
-        None => report.push(
-            "GitLab: узел берётся из origin открытого проекта; у этого проекта он не GitLab."
-                .into(),
-        ),
+            Some(format!("пользователь {name}"))
+        });
+        report.extend([
+            format!("GitLab ({gitlab})"),
+            format!(
+                "  токен GITLAB_TOKEN: {}",
+                if token.is_some() {
+                    "задан"
+                } else {
+                    "не задан"
+                }
+            ),
+            format!(
+                "  API: {}",
+                user.unwrap_or("не отвечает или токен не принят".into())
+            ),
+            format!("  SSH: {}", ssh(gitlab)),
+        ]);
     }
     let keys =
         env::var_os("HOME").and_then(|home| fs::read_dir(PathBuf::from(home).join(".ssh")).ok());
-    let keys = keys
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let keys = keys.into_iter().flatten().flatten();
+    let keys = keys.map(|entry| entry.file_name().to_string_lossy().into_owned());
     let mut keys: Vec<_> = keys.filter(|name| name.ends_with(".pub")).collect();
     keys.sort();
-    report.extend([
-        String::new(),
-        format!(
-            "Ключи SSH: {}",
-            if keys.is_empty() {
-                "нет".into()
-            } else {
-                keys.join(", ")
-            }
-        ),
-    ]);
+    let keys = if keys.is_empty() {
+        "нет".into()
+    } else {
+        keys.join(", ")
+    };
+    report.extend([String::new(), format!("Ключи SSH: {keys}")]);
 
     report.join("\n") + "\n"
 }
 
 /// Готовит рабочий каталог с тем, что просили показать, в каталоге кэша редактора. Возвращает его
-/// путь и ревизию, от которой считать изменения: общего предка с основной веткой.
+/// путь и ревизию, от которой считать изменения: общего предка с основной веткой сервера.
+///
+/// В репозитории меняется только служебное: ссылки `refs/pepe/*` с забранными головами и запись
+/// о рабочем каталоге. Ветки, метки, индекс и рабочий каталог проекта остаются как были.
 fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<String>), String> {
     let cache = cache().ok_or("не найден каталог кэша: не задан HOME")?;
     let (repository, reference, name) = match target {
@@ -336,7 +320,7 @@ fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<Stri
             (
                 root.to_owned(),
                 format!("refs/heads/{branch}"),
-                branch.clone(),
+                format!("branch-{branch}"),
             )
         }
         Target::Review(review) => {
@@ -349,16 +333,39 @@ fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<Stri
             )
         }
     };
-    git(&repository, &["fetch", "origin", &reference])?;
-    let head = git(&repository, &["rev-parse", "FETCH_HEAD"])?
-        .trim()
-        .to_owned();
+    // Основная ветка сервера: от неё считаются изменения. Она забирается вместе с головой,
+    // иначе общий предок считался бы от устаревшей локальной копии.
+    let main = git(
+        &repository,
+        &["ls-remote", "--symref", "origin", "HEAD"],
+        NETWORK,
+    )?;
+    let main = main
+        .lines()
+        .find_map(|line| line.strip_prefix("ref: ")?.split('\t').next());
+    let main = main.filter(|main| main.starts_with("refs/heads/") && git::is_branch(&main[11..]));
+    // Головы кладутся в свои ссылки: общий FETCH_HEAD перезаписал бы соседний просмотр.
+    let (head, base) = (
+        format!("refs/pepe/{}", slug(&name)),
+        "refs/pepe/base".to_owned(),
+    );
+    let mut fetch = vec![
+        "fetch".to_owned(),
+        "--no-tags".into(),
+        "origin".into(),
+        format!("+{reference}:{head}"),
+    ];
+    fetch.extend(main.map(|main| format!("+{main}:{base}")));
+    let fetch: Vec<&str> = fetch.iter().map(String::as_str).collect();
+    git(&repository, &fetch, NETWORK)?;
+    let revision = |name: &str| git(&repository, &["rev-parse", "--verify", name], LOCAL);
+    let head = revision(&head)?.trim().to_owned();
     let place = cache
         .join("worktrees")
         .join(slug(&repository.to_string_lossy()))
         .join(slug(&name));
     if place.join(".git").exists() {
-        git(&place, &["checkout", "--detach", &head])?;
+        git(&place, &["checkout", "--detach", &head], NETWORK)?;
     } else {
         let parent = place.parent().ok_or("у каталога кэша нет родителя")?;
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -371,59 +378,46 @@ fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<Stri
                 &place.to_string_lossy(),
                 &head,
             ],
+            NETWORK,
         )?;
     }
-    // Основная ветка сервера; у клона без неё пробуются привычные имена.
-    let main = git(
-        &repository,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    );
-    let mains = main
-        .iter()
-        .map(|main| main.trim())
-        .chain(["origin/main", "origin/master"]);
-    let fork = mains
-        .filter_map(|main| git(&repository, &["merge-base", &head, main]).ok())
-        .next();
-    let base = fork
-        .map(|base| base.trim().to_owned())
-        .filter(|base| *base != head);
+    let fork = main.and_then(|_| git(&repository, &["merge-base", &head, &base], LOCAL).ok());
+    let fork = fork
+        .map(|fork| fork.trim().to_owned())
+        .filter(|fork| *fork != head);
 
-    Ok((place, base))
+    Ok((place, fork))
 }
 
 /// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же
 /// репозиторий, иначе клон в каталоге кэша (без файлов: они подгружаются по надобности).
 fn repository(root: Option<&Path>, review: &Review, cache: &Path) -> Result<PathBuf, String> {
+    let host = review.host.split(':').next().unwrap_or_default();
     let same = |root: &&Path| {
-        let origin = git(root, &["remote", "get-url", "origin"]).unwrap_or_default();
-        let origin = origin.trim().trim_end_matches(".git");
+        let origin = git(root, &["remote", "get-url", "origin"], LOCAL).unwrap_or_default();
 
-        origin.contains(&review.host) && origin.ends_with(&review.repository)
+        git::origin(&origin) == Some((host, review.repository.as_str()))
     };
     if let Some(root) = root.filter(same) {
         return Ok(root.to_owned());
     }
-    let clone = cache
-        .join("repos")
-        .join(&review.host)
-        .join(&review.repository);
+    let clone = cache.join("repos").join(host).join(&review.repository);
     if !clone.join(".git").exists() {
         fs::create_dir_all(&clone).map_err(|error| error.to_string())?;
         let place = clone.to_string_lossy();
-        let ssh = format!("git@{}:{}.git", review.host, review.repository);
+        let ssh = format!("git@{host}:{}.git", review.repository);
         let https = format!("https://{}/{}.git", review.host, review.repository);
         let cloned = |address: &str| {
-            git(
-                cache,
-                &[
-                    "clone",
-                    "--filter=blob:none",
-                    "--no-checkout",
-                    address,
-                    &place,
-                ],
-            )
+            let clone = [
+                "clone",
+                "--filter=blob:none",
+                "--no-checkout",
+                "--",
+                address,
+                &place,
+            ];
+
+            git(cache, &clone, NETWORK)
         };
         cloned(&ssh).or_else(|_| cloned(&https))?;
     }
@@ -439,56 +433,110 @@ fn cache() -> Option<PathBuf> {
     Some(cache.join("pepe"))
 }
 
-/// Имя каталога из произвольной строки: всё, кроме букв, цифр, точки и дефиса, становится `_`.
+/// Имя каталога или ссылки git из произвольной строки: всё, кроме латинских букв, цифр, точки
+/// и дефиса, становится `_`; хвост из хеша строки отличает строки, давшие одно имя.
 fn slug(name: &str) -> String {
-    let keep = |sign: char| sign.is_alphanumeric() || matches!(sign, '.' | '-');
-
-    name.trim_matches('/')
+    let keep = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
+    let plain: String = name
         .chars()
         .map(|sign| if keep(sign) { sign } else { '_' })
-        .collect()
+        .collect();
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+
+    format!("{}-{:08x}", plain.trim_matches('_'), hasher.finish() as u32)
 }
 
-/// Запускает `git` в каталоге `directory`. Сетевые команды не ждут ввода и недоступного сервера:
-/// пароль не спрашивается, соединение по SSH обрывается через 10 секунд.
-fn git(directory: &Path, arguments: &[&str]) -> Result<String, String> {
-    let output = Process::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(arguments)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env(
-            "GIT_SSH_COMMAND",
-            "ssh -o BatchMode=yes -o ConnectTimeout=10",
-        )
-        .output()
-        .map_err(|error| format!("не удалось запустить git: {error}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        let reason = String::from_utf8_lossy(&output.stderr);
+/// Запускает `git` в каталоге `directory`.
+fn git(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+    let said = call("git", arguments, Some(directory), None, limit);
 
-        Err(format!(
-            "git {}: {}",
-            arguments.first().unwrap_or(&""),
-            reason.trim()
-        ))
-    }
+    said.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
 }
 
 /// Запускает `git` с аргументами `arguments` и именем файла `path` в каталоге этого файла.
-/// `None` - git не запустился или отказал: файл вне репозитория, git не установлен.
-fn run(path: &Path, arguments: &[&str]) -> Option<String> {
-    let (directory, name) = (path.parent()?, path.file_name()?);
-    let output = Process::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(arguments)
-        .arg(name)
-        .output();
-    let output = output.ok().filter(|output| output.status.success())?;
+fn about(path: &Path, arguments: &[&str]) -> Option<String> {
+    let (directory, name) = (path.parent()?, path.file_name()?.to_str()?);
+    let arguments: Vec<&str> = arguments.iter().copied().chain([name]).collect();
 
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    git(directory, &arguments, NETWORK).ok()
+}
+
+/// Запускает программу и ждёт её не дольше `limit`: дольше - программа убивается. Ввода с экрана
+/// она не ждёт: пароль не спрашивается ни в терминале, ни окном. `input` уходит в её stdin.
+/// Возвращает её вывод; при отказе - её сообщение об ошибке.
+fn call(
+    program: &str,
+    arguments: &[&str],
+    directory: Option<&Path>,
+    input: Option<&str>,
+    limit: Duration,
+) -> Result<String, String> {
+    let mut command = Process::new(program);
+    command
+        .args(arguments)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env("SSH_ASKPASS_REQUIRE", "never");
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("не удалось запустить {program}: {error}"))?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    // Вывод читают отдельные потоки: заполненный канал остановил бы программу.
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || {
+            let mut said = Vec::new();
+            let _ = pipe.read_to_end(&mut said);
+
+            String::from_utf8_lossy(&said).into_owned()
+        })
+    };
+    let said = child.stdout.take().map(|pipe| read(Box::new(pipe)));
+    let failed = child.stderr.take().map(|pipe| read(Box::new(pipe)));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                // Срок вышел: программа убивается, её потомки закрывают каналы следом.
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let join = |reader: Option<thread::JoinHandle<String>>| {
+        reader
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or_default()
+    };
+    let (said, failed) = (join(said), join(failed));
+    match status {
+        Some(status) if status.success() => Ok(said),
+        Some(_) => Err(if failed.trim().is_empty() {
+            said
+        } else {
+            failed
+        }
+        .trim()
+        .to_owned()),
+        None => Err(format!("нет ответа за {} с", limit.as_secs())),
+    }
 }
 
 #[cfg(test)]
@@ -496,10 +544,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slug_is_a_single_directory_name() {
-        assert_eq!(slug("/home/u/code/pepe"), "home_u_code_pepe");
-        assert_eq!(slug("feature/DP-12 fix"), "feature_DP-12_fix");
-        assert_eq!(slug("../../etc"), ".._.._etc");
-        assert_eq!(slug("ветка.1"), "ветка.1");
+    fn slug_is_a_single_name_and_differs_for_different_sources() {
+        assert!(slug("/home/u/code/pepe").starts_with("home_u_code_pepe-"));
+        assert!(slug("../../etc").starts_with("etc-") && !slug("../../etc").contains('/'));
+        // Строки, дающие одно имя, различает хвост.
+        assert_ne!(slug("feature/x"), slug("feature_x"));
+        assert_eq!(slug("feature/x"), slug("feature/x"));
+        assert!(!slug("ветка").contains('в'));
+    }
+
+    #[test]
+    fn call_returns_the_output_the_error_or_gives_up_in_time() {
+        assert_eq!(
+            call("printf", &["привет"], None, None, PROBE),
+            Ok("привет".into())
+        );
+        assert_eq!(
+            call("cat", &[], None, Some("ввод"), PROBE),
+            Ok("ввод".into())
+        );
+        assert_eq!(
+            call("sh", &["-c", "echo плохо >&2; exit 3"], None, None, PROBE),
+            Err("плохо".into())
+        );
+        assert!(call("нет-такой-программы", &[], None, None, PROBE).is_err());
+        let started = Instant::now();
+        let slow = call("sleep", &["30"], None, None, Duration::from_millis(200));
+        assert_eq!(slow, Err("нет ответа за 0 с".into()));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

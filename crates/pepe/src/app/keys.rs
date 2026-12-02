@@ -197,7 +197,7 @@ fn place(editor: &Editor) -> Place {
 
 /// Буква сочетания с Ctrl: латинская буква раскладки, а если клавиша даёт букву другого
 /// алфавита - буква, стоящая на этой клавише в QWERTY.
-fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
+pub(super) fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
     let Key::Character(text) = logical else {
         return None;
     };

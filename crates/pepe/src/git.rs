@@ -1,7 +1,10 @@
 //! Чтение git: чья строка (blame), ссылки на merge request и pull request, изменённые строки.
 //! Только разбор текста; команды `git` запускают фоновые потоки окна.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 /// Кто и когда последним менял строку.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,33 +18,28 @@ pub struct Blame {
 /// Разбирает вывод `git blame --porcelain`: по записи на каждую строку файла, `None` - строка
 /// ещё не записана в историю.
 pub fn blame(porcelain: &str) -> Vec<Option<Blame>> {
-    let mut commits: Vec<(&str, Blame)> = Vec::new();
+    let mut commits: HashMap<&str, Blame> = HashMap::new();
     let mut lines = Vec::new();
     let mut current = "";
     for line in porcelain.lines() {
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
-        let known = commits.iter_mut().rev().find(|(hash, _)| *hash == current);
-        match (key, known) {
+        match (key, commits.get_mut(current)) {
             // Строка с текстом файла завершает запись о строке.
-            _ if line.starts_with('\t') => {
-                let known = commits.iter().rev().find(|(hash, _)| *hash == current);
+            (_, known) if line.starts_with('\t') => {
                 let committed = !current.bytes().all(|byte| byte == b'0');
-                lines.push(known.filter(|_| committed).map(|(_, blame)| blame.clone()));
+                lines.push(known.filter(|_| committed).map(|blame| blame.clone()));
             }
-            ("author", Some((_, blame))) => blame.author = value.to_owned(),
-            ("author-time", Some((_, blame))) => blame.time = value.parse().unwrap_or(0),
-            ("summary", Some((_, blame))) => blame.summary = value.to_owned(),
+            ("author", Some(blame)) => blame.author = value.to_owned(),
+            ("author-time", Some(blame)) => blame.time = value.parse().unwrap_or(0),
+            ("summary", Some(blame)) => blame.summary = value.to_owned(),
             // Заголовок записи: хеш из 40 знаков и номера строк.
             (hash, _) if hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
                 current = hash;
-                if !commits.iter().any(|(known, _)| *known == hash) {
-                    let empty = Blame {
-                        author: String::new(),
-                        time: 0,
-                        summary: String::new(),
-                    };
-                    commits.push((hash, empty));
-                }
+                commits.entry(hash).or_insert(Blame {
+                    author: String::new(),
+                    time: 0,
+                    summary: String::new(),
+                });
             }
             _ => {}
         }
@@ -62,7 +60,8 @@ pub fn ago(time: u64, now: SystemTime) -> String {
         60..3600 => (passed / 60, ["минуту", "минуты", "минут"]),
         3600..86_400 => (passed / 3600, ["час", "часа", "часов"]),
         86_400..2_592_000 => (passed / 86_400, ["день", "дня", "дней"]),
-        2_592_000..31_536_000 => (passed / 2_592_000, ["месяц", "месяца", "месяцев"]),
+        // Месяц считается за 30 дней: последние дни года остаются одиннадцатым месяцем.
+        2_592_000..31_536_000 => ((passed / 2_592_000).min(11), ["месяц", "месяца", "месяцев"]),
         _ => (passed / 31_536_000, ["год", "года", "лет"]),
     };
     // Форма слова по числу: 1 час, 2 часа, 5 часов, 11 часов, 21 час.
@@ -106,7 +105,16 @@ pub fn review(link: &str) -> Option<Review> {
     };
     // За номером в ссылке может идти вкладка: `/diffs`, `/files`.
     let number = number.split('/').next()?.parse().ok()?;
-    let named = !host.is_empty() && repository.split('/').all(|part| !part.is_empty());
+    // Узел и части пути становятся каталогами кэша и аргументами git: в них нет ни выхода
+    // из каталога, ни начала опции, ни пробелов.
+    let plain = |part: &str| {
+        let signs = part
+            .chars()
+            .all(|sign| sign.is_alphanumeric() || "._-".contains(sign));
+
+        signs && !part.is_empty() && part != "." && part != ".." && !part.starts_with('-')
+    };
+    let named = plain(host.split(':').next()?) && repository.split('/').all(plain);
 
     named.then(|| Review {
         host: host.to_owned(),
@@ -114,6 +122,56 @@ pub fn review(link: &str) -> Option<Review> {
         number,
         reference: format!("refs/{kind}/{number}/head"),
     })
+}
+
+/// Годится ли строка как имя ветки для `git fetch origin refs/heads/<имя>`: без двоеточия
+/// (оно превратило бы имя в указание, куда писать ссылку), без начала опции, шаблонов
+/// и пробелов.
+pub fn is_branch(name: &str) -> bool {
+    let banned = |sign: char| sign.is_control() || " :*?[\\^~".contains(sign);
+
+    !name.is_empty()
+        && !name.starts_with(['-', '/'])
+        && !name.ends_with(['/', '.'])
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.contains(banned)
+}
+
+/// Узел и путь репозитория из адреса origin: `git@узел:путь.git`, `ssh://git@узел:порт/путь`,
+/// `https://имя:пароль@узел/путь`.
+pub fn origin(address: &str) -> Option<(&str, &str)> {
+    let address = address
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let (host, path) = match address.split_once("://") {
+        Some((_, rest)) => {
+            let (host, path) = rest.split_once('/')?;
+            // Перед узлом - имя и пароль, после - порт.
+            let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+
+            (host.split(':').next()?, path)
+        }
+        None => {
+            let (host, path) = address.split_once(':')?;
+
+            (host.rsplit_once('@').map_or(host, |(_, host)| host), path)
+        }
+    };
+
+    (!host.is_empty() && !path.is_empty()).then_some((host, path))
+}
+
+/// Изменённые файлы по выводу `git diff --name-status -z`: статус и путь от корня репозитория.
+pub fn statuses(listed: &str) -> Vec<(&str, &str)> {
+    let mut parts = listed.split('\0').filter(|part| !part.is_empty());
+    let mut files = Vec::new();
+    while let (Some(status), Some(file)) = (parts.next(), parts.next()) {
+        files.push((status, file));
+    }
+
+    files
 }
 
 /// Строки, добавленные или изменённые в новой версии файла, по выводу `git diff -U0`: номера
@@ -173,6 +231,8 @@ mod tests {
         assert_eq!(ago(21 * 3600), "21 час назад");
         assert_eq!(ago(2 * 86_400), "2 дня назад");
         assert_eq!(ago(40 * 86_400), "1 месяц назад");
+        assert_eq!(ago(364 * 86_400), "11 месяцев назад");
+        assert_eq!(ago(366 * 86_400), "1 год назад");
         assert_eq!(ago(5 * 31_536_000 / 10), "6 месяцев назад");
         // Время из будущего (часы сбились) не даёт отрицательного срока.
         assert_eq!(super::ago(200_000_000, now), "только что");
@@ -199,6 +259,12 @@ mod tests {
         assert_eq!(review("https://github.com/owner/repo/pull/abc"), None);
         assert_eq!(review("github.com/owner/repo/pull/1"), None);
         assert_eq!(review("https:///pull/1"), None);
+        // Путь из ссылки не выводит из каталога кэша и не становится опцией git.
+        assert_eq!(review("https://github.com/a/../../../x/pull/1"), None);
+        assert_eq!(review("https://github.com/-o/repo/pull/1"), None);
+        assert_eq!(review("https://github.com/a b/repo/pull/1"), None);
+        assert_eq!(review("https://-host/a/b/pull/1"), None);
+        assert!(review("https://git.x.ru:8443/a/b/-/merge_requests/7").is_some());
     }
 
     #[test]
@@ -207,5 +273,60 @@ mod tests {
 
         assert_eq!(changed(diff), [2, 3, 19]);
         assert_eq!(changed(""), []);
+    }
+
+    #[test]
+    fn branch_names_cannot_smuggle_a_refspec_or_an_option() {
+        for name in ["main", "feature/DP-12", "релиз-1.2", "a.b"] {
+            assert!(is_branch(name), "{name}");
+        }
+        for name in [
+            "",
+            "feat:other",
+            "x:refs/tags/y",
+            "-f",
+            "a b",
+            "a..b",
+            "a*",
+            "/a",
+            "a/",
+            "a//b",
+            "a^",
+            "a~1",
+        ] {
+            assert!(!is_branch(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn origin_address_gives_the_host_and_the_path() {
+        assert_eq!(
+            origin("git@github.com:owner/repo.git\n"),
+            Some(("github.com", "owner/repo"))
+        );
+        assert_eq!(
+            origin("https://github.com/owner/repo"),
+            Some(("github.com", "owner/repo"))
+        );
+        assert_eq!(
+            origin("https://oauth2:glpat-секрет@git.x.ru/a/b/c.git"),
+            Some(("git.x.ru", "a/b/c"))
+        );
+        assert_eq!(
+            origin("ssh://git@git.x.ru:2222/a/b.git"),
+            Some(("git.x.ru", "a/b"))
+        );
+        assert_eq!(origin("/srv/git/repo"), None);
+        // Чужой репозиторий с похожим именем не совпадает с путём из ссылки.
+        assert_ne!(origin("git@github.com:xfoo/bar.git").unwrap().1, "foo/bar");
+    }
+
+    #[test]
+    fn changed_files_are_read_from_the_nul_separated_listing() {
+        assert_eq!(
+            statuses("M\0src/a.rs\0A\0доки/файл с пробелом.md\0"),
+            [("M", "src/a.rs"), ("A", "доки/файл с пробелом.md")]
+        );
+        assert_eq!(statuses(""), []);
     }
 }

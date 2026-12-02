@@ -185,8 +185,7 @@ impl App {
             .map(|editor| editor.buffer().path());
         (self.painter).tint(shown.and_then(|path| self.colors.get(path).cloned()));
         (self.painter).picture(shown.and_then(|path| self.pictures.get(path).cloned()));
-        let changed = shown.and_then(|path| self.changes.get(path).cloned());
-        self.painter.changed(changed.unwrap_or_default());
+
         self.slide_tabs(0, true);
         self.blinked = Instant::now();
         self.redraw();
