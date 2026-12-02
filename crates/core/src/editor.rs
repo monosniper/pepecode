@@ -1,6 +1,14 @@
-use std::{iter::Peekable, ops::Range};
+use std::{
+    iter::Peekable,
+    ops::Range,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crate::buffer::{Buffer, Cursor, Snapshot};
+
+/// Число правок во всех редакторах: номер состояния текста не повторяется у файла, закрытого
+/// и открытого заново, и запись прежнего редактора не помечает новый сохранённым.
+static EDITS: AtomicU64 = AtomicU64::new(0);
 
 pub enum Motion {
     Left,
@@ -74,8 +82,6 @@ pub struct Editor {
     goal: usize,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
-    /// Номер последней правки: источник `Edit::id`.
-    edits: u64,
     /// Состояние, записанное на диск.
     saved: u64,
     /// Последней командой был набор текста: следующий набранный символ продолжает ту же правку.
@@ -95,7 +101,6 @@ impl Editor {
             goal: 0,
             undo: Vec::new(),
             redo: Vec::new(),
-            edits: 0,
             saved: 0,
             typing: false,
         }
@@ -318,17 +323,17 @@ impl Editor {
         }
         let removed = self.buffer.text.slice(range.clone()).to_string();
         self.buffer.replace(range.clone(), text);
-        self.edits += 1;
+        let id = EDITS.fetch_add(1, Ordering::Relaxed) + 1;
         match self.undo.last_mut() {
             // Набор продолжается с места, где закончилась прошлая правка: между ними не было
             // ни одной команды, двигающей курсор.
             Some(last) if typed && self.typing => {
                 debug_assert!(removed.is_empty());
                 last.inserted.push_str(text);
-                last.id = self.edits;
+                last.id = id;
             }
             _ => self.undo.push(Edit {
-                id: self.edits,
+                id,
                 at: range.start,
                 removed,
                 inserted: text.to_owned(),

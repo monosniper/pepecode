@@ -8,7 +8,7 @@ use std::{
 use pepe_core::{Buffer, Editor, Entry};
 use winit::event::MouseScrollDelta;
 
-use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES};
+use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout};
 use crate::paint;
 
 const TAB_UNSAVED: &str =
@@ -81,9 +81,7 @@ impl App {
             return self.say(TAB_UNSAVED.into());
         }
         self.tabs.remove(index);
-        if index < self.active || self.active == self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
-        }
+        self.active = after_close(self.active, index, self.tabs.len());
         self.settle();
     }
 
@@ -93,7 +91,11 @@ impl App {
         self.sideways.stop();
         (self.dragging, self.grabbed, self.clicked) = (false, None, None);
         self.notice = None;
+        self.guard.acted();
         self.shown = self.tabs.get(self.active).map_or(0.0, Editor::top);
+        self.scrolled = None;
+        self.hovered = self.over_bar();
+        self.aim();
         self.painter.forget();
         self.blinked = Instant::now();
         self.redraw();
@@ -105,8 +107,7 @@ impl App {
             return;
         };
         let window = surface.window();
-        let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
-        let layout = paint::layout(size.width as usize, size.height as usize, scale);
+        let (layout, scale) = (layout(window), window.scale_factor() as f32);
         let y = self.pointer.y + layout.pane.top as f64;
         let row = paint::tree_row(y, scale, &self.tree);
         match self.tree.nodes().get(row) {
@@ -143,20 +144,27 @@ impl App {
             return;
         };
         let window = surface.window();
-        let (size, scale) = (window.inner_size(), window.scale_factor() as f32);
+        let scale = window.scale_factor() as f32;
         let lines = match delta {
             MouseScrollDelta::LineDelta(_, along) => -f64::from(along) * WHEEL_LINES,
             MouseScrollDelta::PixelDelta(pixels) => {
                 -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64
             }
         };
-        let panel = paint::layout(size.width as usize, size.height as usize, scale).panel;
-        if self
-            .tree
-            .scroll(lines, paint::tree_page(panel.height, scale))
-        {
+        let page = paint::tree_page(layout(window).panel.height, scale);
+        if self.tree.scroll(lines, page) {
             window.request_redraw();
         }
+    }
+}
+
+/// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
+/// та же, что была, а после закрытия показанной - её правая соседка или последняя.
+fn after_close(active: usize, closed: usize, left: usize) -> usize {
+    if closed < active || active == left {
+        active.saturating_sub(1)
+    } else {
+        active
     }
 }
 
@@ -172,4 +180,20 @@ fn read(dir: &Path) -> io::Result<Vec<Entry>> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_a_tab_keeps_the_shown_file_or_moves_to_its_neighbour() {
+        // Закрыта вкладка левее и правее показанной: показан тот же файл.
+        assert_eq!(after_close(2, 0, 3), 1);
+        assert_eq!(after_close(1, 3, 3), 1);
+        // Закрыта показанная: её место занимает правая соседка, у последней - левая.
+        assert_eq!(after_close(1, 1, 3), 1);
+        assert_eq!(after_close(3, 3, 3), 2);
+        assert_eq!(after_close(0, 0, 0), 0);
+    }
 }

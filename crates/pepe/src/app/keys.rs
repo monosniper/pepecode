@@ -47,7 +47,8 @@ impl App {
                 'y' => self.act(Command::Redo, Follow::Reveal),
                 'a' => self.act(Command::SelectAll, Follow::Stay),
                 'c' | 'x' | 'v' => self.exchange(letter),
-                'w' => self.close(self.active),
+                // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает предупреждение.
+                'w' if !event.repeat => self.close(self.active),
                 _ => {}
             }
 

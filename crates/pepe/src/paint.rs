@@ -586,7 +586,7 @@ fn blend(under: u32, over: u32, alpha: u32) -> u32 {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use std::time::Instant;
 
     use pepe_core::{Buffer, Command, Motion};
@@ -596,7 +596,7 @@ pub mod tests {
     const WIDTH: usize = 400;
     const ROW: usize = LINE_HEIGHT as usize;
 
-    pub fn editor(name: &str, content: &str) -> Editor {
+    pub(super) fn editor(name: &str, content: &str) -> Editor {
         let path = std::env::temp_dir().join(format!("pepe-paint-{}-{name}", std::process::id()));
         std::fs::write(&path, content).unwrap();
         let buffer = Buffer::open(&path).unwrap();

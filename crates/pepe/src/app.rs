@@ -373,7 +373,10 @@ impl ApplicationHandler<Event> for App {
         match event {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
             Event::Listed(dir, Ok(entries)) => {
-                self.tree.list(&dir, entries);
+                // Каталог свернули, пока он читался: дерево не изменилось.
+                if !self.tree.list(&dir, entries) {
+                    return;
+                }
             }
             Event::Loaded(Err(message)) | Event::Listed(_, Err(message)) => {
                 return self.say(message);
