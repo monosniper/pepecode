@@ -1,4 +1,4 @@
-//! Чтение git: чья строка (blame).
+//! Чтение git: чья строка (blame), ссылки на merge request и pull request, изменённые строки.
 //! Только разбор текста; команды `git` запускают фоновые потоки окна.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -76,6 +76,65 @@ pub fn ago(time: u64, now: SystemTime) -> String {
     format!("{count} {form} назад")
 }
 
+/// Запрос на слияние по ссылке: где лежит репозиторий и какую ссылку git в нём забирать.
+#[derive(Debug, PartialEq)]
+pub struct Review {
+    /// Узел, например `github.com`.
+    pub host: String,
+    /// Путь репозитория на узле, например `owner/repo`.
+    pub repository: String,
+    pub number: u64,
+    /// Ссылка git с головой запроса на сервере.
+    pub reference: String,
+}
+
+/// Разбирает ссылку на pull request GitHub (`https://github.com/owner/repo/pull/45`) или
+/// merge request GitLab (`https://узел/группа/проект/-/merge_requests/123`).
+pub fn review(link: &str) -> Option<Review> {
+    let link = link.trim().split(['?', '#']).next()?;
+    let address = link
+        .strip_prefix("https://")
+        .or_else(|| link.strip_prefix("http://"))?;
+    let (host, path) = address.split_once('/')?;
+    let (repository, number, kind) = match path.split_once("/-/merge_requests/") {
+        Some((repository, number)) => (repository, number, "merge-requests"),
+        None => {
+            let (repository, number) = path.split_once("/pull/")?;
+
+            (repository, number, "pull")
+        }
+    };
+    // За номером в ссылке может идти вкладка: `/diffs`, `/files`.
+    let number = number.split('/').next()?.parse().ok()?;
+    let named = !host.is_empty() && repository.split('/').all(|part| !part.is_empty());
+
+    named.then(|| Review {
+        host: host.to_owned(),
+        repository: repository.to_owned(),
+        number,
+        reference: format!("refs/{kind}/{number}/head"),
+    })
+}
+
+/// Строки, добавленные или изменённые в новой версии файла, по выводу `git diff -U0`: номера
+/// с нуля, по порядку.
+pub fn changed(diff: &str) -> Vec<usize> {
+    let hunks = diff.lines().filter_map(|line| {
+        // Заголовок участка: `@@ -старое +начало,число @@`; число 1, если его нет.
+        let new = line
+            .strip_prefix("@@ ")?
+            .split(' ')
+            .nth(1)?
+            .strip_prefix('+')?;
+        let (start, count) = new.split_once(',').unwrap_or((new, "1"));
+        let (start, count) = (start.parse::<usize>().ok()?, count.parse::<usize>().ok()?);
+
+        Some(start.saturating_sub(1)..start.saturating_sub(1) + count)
+    });
+
+    hunks.flatten().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +176,36 @@ mod tests {
         assert_eq!(ago(5 * 31_536_000 / 10), "6 месяцев назад");
         // Время из будущего (часы сбились) не даёт отрицательного срока.
         assert_eq!(super::ago(200_000_000, now), "только что");
+    }
+
+    #[test]
+    fn review_links_of_github_and_gitlab_are_parsed() {
+        let github = review("https://github.com/monosniper/pepecode/pull/45/files?w=1").unwrap();
+        assert_eq!(github.host, "github.com");
+        assert_eq!(github.repository, "monosniper/pepecode");
+        assert_eq!(
+            (github.number, github.reference.as_str()),
+            (45, "refs/pull/45/head")
+        );
+
+        let gitlab =
+            review(" https://git.example.ru/core/sub/backend/-/merge_requests/123/diffs#note_1\n")
+                .unwrap();
+        assert_eq!(gitlab.host, "git.example.ru");
+        assert_eq!(gitlab.repository, "core/sub/backend");
+        assert_eq!(gitlab.reference, "refs/merge-requests/123/head");
+
+        assert_eq!(review("https://github.com/owner/repo"), None);
+        assert_eq!(review("https://github.com/owner/repo/pull/abc"), None);
+        assert_eq!(review("github.com/owner/repo/pull/1"), None);
+        assert_eq!(review("https:///pull/1"), None);
+    }
+
+    #[test]
+    fn changed_lines_come_from_the_hunk_headers() {
+        let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -3 +3,2 @@ fn f() {\n-a\n+b\n+c\n@@ -10,2 +11,0 @@\n-d\n-e\n@@ -20,0 +20 @@\n+f\n";
+
+        assert_eq!(changed(diff), [2, 3, 19]);
+        assert_eq!(changed(""), []);
     }
 }

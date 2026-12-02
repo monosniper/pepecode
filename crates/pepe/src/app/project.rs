@@ -100,6 +100,7 @@ impl App {
             self.tabs.push(Editor::new(buffer));
             self.highlight(self.tabs.len() - 1);
             self.blame(self.tabs.len() - 1);
+            self.diff(self.tabs.len() - 1);
 
             self.tabs.len() - 1
         });
@@ -150,6 +151,7 @@ impl App {
         self.pictures.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);
+        self.changes.remove(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
@@ -183,6 +185,8 @@ impl App {
             .map(|editor| editor.buffer().path());
         (self.painter).tint(shown.and_then(|path| self.colors.get(path).cloned()));
         (self.painter).picture(shown.and_then(|path| self.pictures.get(path).cloned()));
+        let changed = shown.and_then(|path| self.changes.get(path).cloned());
+        self.painter.changed(changed.unwrap_or_default());
         self.slide_tabs(0, true);
         self.blinked = Instant::now();
         self.redraw();

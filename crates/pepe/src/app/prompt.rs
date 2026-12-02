@@ -12,7 +12,8 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, Follow, SEARCHING};
+use super::{App, Event, Follow, SEARCHING, vcs::Target};
+use crate::git;
 
 /// Наибольшее число строк, найденных в проекте, и файлов в списке быстрого открытия.
 const HITS: usize = 1000;
@@ -37,6 +38,10 @@ pub(super) enum Ask {
     Create,
     /// Новое имя файла или каталога.
     Rename,
+    /// Ветка из origin для быстрого просмотра.
+    Branch,
+    /// Ссылка на merge request или pull request.
+    Review,
 }
 
 /// Строка ввода на месте строки статуса.
@@ -47,9 +52,9 @@ pub(super) struct Prompt {
 
 /// Строка списка в панели: найденное место или файл.
 pub struct Hit {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     /// Место в файле, на которое встаёт курсор.
-    place: Option<Cursor>,
+    pub(super) place: Option<Cursor>,
     pub(super) label: String,
 }
 
@@ -65,8 +70,10 @@ impl App {
             ask,
             text: String::new(),
         });
-        if ask == Ask::File {
-            self.index();
+        match ask {
+            Ask::File => self.index(),
+            Ask::Branch => self.branches(),
+            _ => {}
         }
         self.refresh();
     }
@@ -79,7 +86,7 @@ impl App {
         let Some(prompt) = &mut self.prompt else {
             return;
         };
-        let listed = prompt.ask == Ask::File;
+        let listed = matches!(prompt.ask, Ask::File | Ask::Branch);
         match (&event.logical_key, &event.text) {
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
@@ -89,11 +96,21 @@ impl App {
                 return self.submit(modifiers.shift_key());
             }
             (Key::Named(NamedKey::Enter), _) => return,
-            // Список под строкой ввода есть только у быстрого открытия.
+            // Список под строкой ввода есть у быстрого открытия и выбора ветки.
             (Key::Named(NamedKey::ArrowDown), _) if listed => return self.step(1),
             (Key::Named(NamedKey::ArrowUp), _) if listed => return self.step(-1),
             (Key::Named(NamedKey::Backspace), _) => {
                 prompt.text.pop();
+            }
+            // Ctrl+V: текст из буфера обмена дописывается в строку, когда придёт.
+            (Key::Character(key), _)
+                if modifiers.control_key() && matches!(key.as_str(), "v" | "V" | "м" | "М") =>
+            {
+                if let Some(clipboard) = &self.clipboard {
+                    self.pasting_prompt = true;
+                    clipboard.paste();
+                }
+                return;
             }
             (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
                 prompt.text.push_str(text);
@@ -104,10 +121,10 @@ impl App {
     }
 
     /// Текст в строке ввода изменился: поиск в файле и список файлов идут за ним.
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
         match self.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.seek(),
-            Some(Ask::File) => self.filter(),
+            Some(Ask::File | Ask::Branch) => self.filter(),
             _ => {}
         }
         self.redraw();
@@ -122,6 +139,29 @@ impl App {
                 self.open_hit();
                 self.dismiss();
             }
+            Some(Ask::Branch) => {
+                // Ветка из списка, а без подходящих в списке - набранная как есть.
+                let typed = self.prompt.as_ref().map(|prompt| prompt.text.clone());
+                let name = self
+                    .hits
+                    .get(self.hit)
+                    .map(|hit| hit.label.clone())
+                    .or(typed);
+                self.dismiss();
+                name.into_iter()
+                    .for_each(|name| self.view(Target::Branch(name)));
+            }
+            Some(Ask::Review) => {
+                let link = self
+                    .prompt
+                    .take()
+                    .map(|prompt| prompt.text)
+                    .unwrap_or_default();
+                match git::review(&link) {
+                    Some(review) => self.view(Target::Review(review)),
+                    None => self.say("не похоже на ссылку merge request или pull request".into()),
+                }
+            }
             Some(Ask::Create) => self.create(),
             Some(Ask::Rename) => self.rename(),
             None => {}
@@ -134,7 +174,7 @@ impl App {
         if let Some(prompt) = self.prompt.take() {
             self.found = Arc::default();
             self.painter.mark(Arc::default());
-            self.listing &= prompt.ask != Ask::File;
+            self.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch);
             self.grepped += 1;
             self.redraw();
         }
@@ -259,7 +299,7 @@ impl App {
     }
 
     /// Показывает список в панели файлов вместо дерева.
-    fn offer(&mut self, hits: Vec<Hit>) {
+    pub(super) fn offer(&mut self, hits: Vec<Hit>) {
         (self.hits, self.hit, self.hits_top, self.listing) = (hits, 0, 0.0, true);
         if self.split.panel == 0.0 {
             self.split.panel = self.kept;
@@ -291,15 +331,18 @@ impl App {
         }
     }
 
-    /// Файлы проекта, подходящие под текст строки ввода, лучшие первыми.
+    /// Файлы проекта или ветки, подходящие под текст строки ввода, лучшие первыми.
     // ponytail: оценка всех путей на каждую букву в UI-потоке; в фоновый поток с номером
     // запроса, когда проект в сотни тысяч файлов выйдет за бюджет кадра.
     fn filter(&mut self) {
         let Some(prompt) = &self.prompt else {
             return;
         };
-        let scored = self
-            .files
+        let (branch, names) = match prompt.ask {
+            Ask::Branch => (true, &self.branch_names),
+            _ => (false, &self.files),
+        };
+        let scored = names
             .iter()
             .filter_map(|file| Some((score(&prompt.text, file)?, file)));
         let mut scored: Vec<_> = scored.collect();
@@ -316,7 +359,11 @@ impl App {
         scored.sort_by(order);
         let root = self.tree.root();
         let hits = scored.into_iter().map(|(_, file)| Hit {
-            path: root.join(file),
+            path: if branch {
+                PathBuf::new()
+            } else {
+                root.join(file)
+            },
             place: None,
             label: file.clone(),
         });

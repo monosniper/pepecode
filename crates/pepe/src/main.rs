@@ -18,9 +18,12 @@ use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
     log::start();
-    let path = env::args_os().nth(1);
-    log!("запуск {}: {path:?}", env!("CARGO_PKG_VERSION"));
-    let run = app::run(path.map(Into::into));
+    let mut arguments = env::args_os().skip(1);
+    let (path, base) = (arguments.next(), arguments.next());
+    log!("запуск {}: {path:?} {base:?}", env!("CARGO_PKG_VERSION"));
+    // Второй аргумент - ревизия git, от которой окно показывает изменения.
+    let base = base.map(|base| base.to_string_lossy().into_owned());
+    let run = app::run(path.map(Into::into), base);
     if let Err(error) = &run {
         eprintln!("pepe: {error}");
         log!("завершение с ошибкой: {error}");

@@ -64,6 +64,8 @@ const LISTING: &str = "читаю каталог";
 const SAVING: &str = "сохраняю";
 const CHOOSING: &str = "жду выбора папки";
 const SEARCHING: &str = "ищу";
+const BRANCHING: &str = "обновляю ветки";
+const VIEWING: &str = "загружаю с сервера";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -122,6 +124,15 @@ pub enum Event {
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(PathBuf, Result<Colors, String>),
+    /// Ветки origin; `true` - список после обновления с сервера, последний.
+    Branches(Vec<String>, bool),
+    /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
+    /// считать изменения, либо текст ошибки.
+    Viewed(Result<(PathBuf, Option<String>), String>),
+    /// Файлы, изменённые от ревизии просмотра.
+    Reviewed(Vec<Hit>),
+    /// Строки файла, изменённые от ревизии просмотра.
+    Changed(PathBuf, Vec<usize>),
     /// Кто менял строки файла, по записи на строку; у файла вне репозитория список пуст.
     Blamed(PathBuf, Vec<Option<Blame>>),
     /// Картинка из файла декодирована, либо текст ошибки.
@@ -170,6 +181,14 @@ struct App {
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
+    /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
+    base: Option<String>,
+    /// Строки открытых файлов, изменённые от ревизии просмотра.
+    changes: HashMap<PathBuf, Arc<Vec<usize>>>,
+    /// Ветки origin для строки выбора ветки.
+    branch_names: Vec<String>,
+    /// Вставку из буфера обмена просила строка ввода.
+    pasting_prompt: bool,
     /// Кто менял строки открытых файлов, по сведениям git.
     blames: HashMap<PathBuf, Arc<Vec<Option<Blame>>>>,
     /// Показывать ли подпись строки под курсором: из настроек.
@@ -445,6 +464,11 @@ impl App {
                 Ask::Find => ("Найти", self.counter()),
                 Ask::Grep => ("Найти в проекте", String::new()),
                 Ask::File => ("Открыть файл", String::new()),
+                Ask::Branch => ("Показать ветку", String::new()),
+                Ask::Review => (
+                    "Ссылка на merge request или pull request (Ctrl+V)",
+                    String::new(),
+                ),
                 Ask::Create => ("Новый файл (с / в конце - папка)", String::new()),
                 Ask::Rename => ("Новое имя", String::new()),
             };
@@ -655,6 +679,7 @@ impl ApplicationHandler<Event> for App {
             Event::Listed(..) => Some(LISTING),
             Event::Saved(_) => Some(SAVING),
             Event::Chosen(_) => Some(CHOOSING),
+            Event::Viewed(_) => Some(VIEWING),
             Event::Found(..) | Event::Hits(..) | Event::Files(_) => Some(SEARCHING),
             _ => None,
         };
@@ -687,6 +712,24 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
+            Event::Branches(names, last) => return self.branched(names, last),
+            Event::Viewed(Ok((root, base))) => return self.launch(root, base),
+            Event::Viewed(Err(error)) => return self.say(error),
+            Event::Reviewed(hits) => {
+                self.offer(hits);
+                self.focus(true);
+            }
+            Event::Changed(path, lines) => {
+                let lines = Arc::new(lines);
+                if self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|editor| editor.buffer().path() == path)
+                {
+                    self.painter.changed(lines.clone());
+                }
+                self.changes.insert(path, lines);
+            }
             Event::Stamped(path, stamp) => {
                 match stamp {
                     Some(stamp) => self.stamps.insert(path, stamp),
@@ -1016,8 +1059,9 @@ fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
 }
 
 /// Открывает окно с проектом: `path` - его каталог либо файл, тогда проект - каталог файла.
-/// Без пути окно открывается со стартовым экраном.
-pub fn run(path: Option<PathBuf>) -> Outcome {
+/// Без пути окно открывается со стартовым экраном. `base` - ревизия git, от которой окно
+/// показывает изменения.
+pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
     let (root, file) = match path {
         Some(path) => {
             let path =
@@ -1046,6 +1090,10 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         pictures: HashMap::new(),
         stamps: HashMap::new(),
         blames: HashMap::new(),
+        base,
+        changes: HashMap::new(),
+        branch_names: Vec::new(),
+        pasting_prompt: false,
         blaming: settings.blame,
         languages: settings.languages,
         busy: Vec::new(),
@@ -1102,7 +1150,10 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
     };
     app.painter.set_theme(settings.theme);
     match root {
-        Some(root) => app.open_project(root),
+        Some(root) => {
+            app.open_project(root);
+            app.review();
+        }
         None => app.recall(),
     }
     if let Some(file) = file {

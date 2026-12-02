@@ -16,7 +16,7 @@ theme = dark
 font_size = 14
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
-# background, chrome, text, dim, cursor, selection, shown, thumb, found,
+# background, chrome, text, dim, cursor, selection, shown, thumb, found, changed,
 # а для подсветки синтаксиса: keyword, string, comment, function, type, constant, property, tag.
 # color.cursor = #ffb454
 

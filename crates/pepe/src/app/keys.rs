@@ -67,6 +67,8 @@ impl App {
                 'f' if shift => self.ask(Ask::Grep),
                 'f' => self.ask(Ask::Find),
                 'p' => self.ask(Ask::File),
+                'b' if shift => self.ask(Ask::Branch),
+                'm' if shift => self.ask(Ask::Review),
                 // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает предупреждение.
                 'w' if !event.repeat => self.close(self.active),
                 _ => {}
@@ -154,6 +156,16 @@ impl App {
     /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
     /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
     pub(super) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
+        // Вставку просила строка ввода: в неё идёт первая строка текста.
+        if std::mem::take(&mut self.pasting_prompt) {
+            if let (Some(prompt), Ok(Some(text))) = (&mut self.prompt, &pasted) {
+                prompt
+                    .text
+                    .push_str(text.lines().next().unwrap_or_default().trim());
+                self.refresh();
+            }
+            return;
+        }
         let asked = self.pasting.take();
         let now = self.tabs.get(self.active).map(place);
         match pasted {
@@ -190,7 +202,9 @@ fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
         (letter, None, _) if letter.is_ascii_alphabetic() => Some(letter.to_ascii_lowercase()),
         (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => match code {
             KeyCode::KeyA => Some('a'),
+            KeyCode::KeyB => Some('b'),
             KeyCode::KeyC => Some('c'),
+            KeyCode::KeyM => Some('m'),
             KeyCode::KeyF => Some('f'),
             KeyCode::KeyP => Some('p'),
             KeyCode::KeyO => Some('o'),

@@ -64,6 +64,8 @@ pub struct Painter {
     scaled: Option<((usize, usize), Vec<u32>)>,
     /// Подпись после конца строки с этим номером.
     note: Option<(usize, String)>,
+    /// Номера изменённых строк показанного файла, по порядку: их фон подкрашен.
+    changed: Arc<Vec<usize>>,
 }
 
 /// Разложенное окно строки файла.
@@ -186,6 +188,7 @@ impl Painter {
             picture: None,
             scaled: None,
             note: None,
+            changed: Arc::default(),
         }
     }
 
@@ -278,6 +281,7 @@ impl Painter {
             tints,
             note,
             labels,
+            changed,
             ..
         } = self;
         let laid_for = (width, scale, digits);
@@ -331,6 +335,9 @@ impl Painter {
             let gutter = row.number.width;
             // Граница символа `column` от левого края кадра.
             let stop = |column: usize| gutter - shift + row.stop(column, cell);
+            if changed.binary_search(&index).is_ok() {
+                canvas.fill(gutter, width as f32, top, line_height, theme.changed);
+            }
             let found = marks.partition_point(|&(line, ..)| line < index);
             for &(_, start, end) in marks[found..].iter().take_while(|mark| mark.0 == index) {
                 canvas.fill(stop(start), stop(end), top, line_height, theme.found);
@@ -437,6 +444,11 @@ impl Painter {
     /// Задаёт цвета подсветки синтаксиса показанного файла; `None` - текст одного цвета.
     pub fn tint(&mut self, tints: Option<Arc<Colors>>) {
         self.tints = tints;
+    }
+
+    /// Задаёт строки показанного файла, изменённые в просматриваемой ветке.
+    pub fn changed(&mut self, changed: Arc<Vec<usize>>) {
+        self.changed = changed;
     }
 
     /// Задаёт подпись, которая рисуется приглушённым цветом после конца строки `line`.
