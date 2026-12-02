@@ -1,5 +1,6 @@
 mod app;
 mod paint;
+mod save;
 mod scroll;
 
 use std::{env, process::ExitCode};

@@ -1,0 +1,160 @@
+use std::{
+    ffi::OsString,
+    fs::{self, File},
+    io::{self, BufWriter, Write},
+    os::unix::fs::OpenOptionsExt,
+};
+
+use pepe_core::Snapshot;
+
+/// Пишет снимок во временный файл рядом с исходным и переименовывает его поверх исходного:
+/// при сбое посреди записи исходный файл остаётся целым. Одновременно вызывать нельзя:
+/// имя временного файла у процесса одно.
+pub fn write(snapshot: &Snapshot) -> io::Result<()> {
+    // Через символическую ссылку пишется сам файл, а не подменяется ссылка.
+    let path = fs::canonicalize(snapshot.path()).unwrap_or_else(|_| snapshot.path().to_owned());
+    let mut name = OsString::from(".");
+    name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    name.push(format!(".{}.pepe-save", std::process::id()));
+    let temporary = path.with_file_name(name);
+    // Чужой файл с таким именем не затирается; до установки прав исходного текст доступен
+    // только владельцу.
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)
+        .map_err(|error| {
+            io::Error::new(error.kind(), format!("{}: {error}", temporary.display()))
+        })?;
+    let written = (|| {
+        if let Ok(metadata) = fs::metadata(&path) {
+            file.set_permissions(metadata.permissions())?;
+        }
+        let mut writer = BufWriter::new(&file);
+        snapshot.write_to(&mut writer)?;
+        writer.flush()?;
+        file.sync_all()?;
+
+        fs::rename(&temporary, &path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        path::{Path, PathBuf},
+    };
+
+    use pepe_core::{Buffer, Command, Editor};
+
+    use super::*;
+
+    /// Каталог теста; удаляется вызывающим.
+    fn directory(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("pepe-save-{}-{name}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+
+        directory
+    }
+
+    /// Снимок файла `path` с добавленным в начало восклицательным знаком.
+    fn edited(path: &Path) -> Snapshot {
+        let mut editor = Editor::new(Buffer::open(path).unwrap());
+        editor.apply(Command::Type("!".into()));
+
+        editor.snapshot()
+    }
+
+    fn names(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+
+        names
+    }
+
+    #[test]
+    fn file_is_replaced_keeping_its_permissions() {
+        let directory = directory("replace");
+        let path = directory.join("файл.txt");
+        fs::write(&path, "раз\r\nдва").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        write(&edited(&path)).unwrap();
+        let written = fs::read_to_string(&path).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let names = names(&directory);
+        fs::remove_dir_all(&directory).unwrap();
+
+        assert_eq!(written, "!раз\r\nдва");
+        assert_eq!(mode, 0o640);
+        assert_eq!(names, ["файл.txt"]);
+    }
+
+    #[test]
+    fn symlink_is_written_through_and_a_removed_file_is_recreated() {
+        let directory = directory("link");
+        let (target, link) = (directory.join("цель.txt"), directory.join("ссылка.txt"));
+        fs::write(&target, "текст").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        write(&edited(&link)).unwrap();
+        let through = fs::read_to_string(&target).unwrap();
+        let linked = fs::symlink_metadata(&link).unwrap().is_symlink();
+        let snapshot = edited(&target);
+        fs::remove_file(&link).unwrap();
+        fs::remove_file(&target).unwrap();
+        write(&snapshot).unwrap();
+        let recreated = fs::read_to_string(&target).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
+
+        assert_eq!((through.as_str(), linked), ("!текст", true));
+        assert_eq!(recreated, "!!текст");
+    }
+
+    #[test]
+    fn foreign_temporary_file_is_named_and_left_alone() {
+        let directory = directory("foreign");
+        let path = directory.join("файл.txt");
+        let temporary = directory.join(format!(".файл.txt.{}.pepe-save", std::process::id()));
+        fs::write(&path, "текст").unwrap();
+        fs::write(&temporary, "чужое").unwrap();
+        let error = write(&edited(&path)).unwrap_err().to_string();
+        let kept = (
+            fs::read_to_string(&path).unwrap(),
+            fs::read_to_string(&temporary).unwrap(),
+        );
+        fs::remove_dir_all(&directory).unwrap();
+
+        assert!(error.contains(".pepe-save"), "{error}");
+        assert_eq!(kept, ("текст".to_owned(), "чужое".to_owned()));
+    }
+
+    #[test]
+    fn read_only_directory_fails_without_leftovers() {
+        let directory = directory("locked");
+        let path = directory.join("файл.txt");
+        fs::write(&path, "текст").unwrap();
+        let snapshot = edited(&path);
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o555)).unwrap();
+        // Суперпользователь пишет и в закрытый каталог: тогда проверять нечего.
+        if File::create(directory.join("проба")).is_ok() {
+            return fs::remove_dir_all(&directory).unwrap();
+        }
+        let failed = write(&snapshot).is_err();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        let kept = (fs::read_to_string(&path).unwrap(), names(&directory));
+        fs::remove_dir_all(&directory).unwrap();
+
+        assert!(failed);
+        assert_eq!(kept, ("текст".to_owned(), vec!["файл.txt".to_owned()]));
+    }
+}

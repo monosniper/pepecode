@@ -2,6 +2,8 @@ use std::{
     borrow::Cow,
     fs::File,
     io::{self, BufReader},
+    iter::Peekable,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -10,15 +12,27 @@ use ropey::{Rope, RopeSlice};
 pub struct Buffer {
     path: PathBuf,
     text: Rope,
+    /// Перевод строки файла: им разделяются новые строки.
+    line_break: &'static str,
+    revision: u64,
 }
 
 impl Buffer {
     pub fn open(path: &Path) -> io::Result<Self> {
         let text = Rope::from_reader(BufReader::new(File::open(path)?))?;
+        let first = text.line(0);
+        let end = |back: usize| first.len_chars().checked_sub(back).map(|at| first.char(at));
+        let line_break = match (end(2), end(1)) {
+            (Some('\r'), Some('\n')) => "\r\n",
+            (_, Some('\r')) => "\r",
+            _ => "\n",
+        };
 
         Ok(Self {
             path: path.to_owned(),
             text,
+            line_break,
+            revision: 0,
         })
     }
 
@@ -38,6 +52,11 @@ impl Buffer {
         line.slice(..line.len_chars().min(limit)).into()
     }
 
+    /// Растёт с каждой правкой текста.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Строка без завершающего перевода строки.
     fn content(&self, index: usize) -> RopeSlice<'_> {
         let line = self.text.line(index);
@@ -47,6 +66,46 @@ impl Buffer {
         }
 
         line.slice(..len)
+    }
+
+    /// Номер символа от начала текста.
+    fn index(&self, cursor: Cursor) -> usize {
+        self.text.line_to_char(cursor.line) + cursor.column
+    }
+
+    /// Место символа с номером `index`. Номер между `\r` и `\n` одного перевода строки
+    /// даёт конец строки перед ним.
+    fn cursor(&self, index: usize) -> Cursor {
+        let line = self.text.char_to_line(index);
+        let column = index - self.text.line_to_char(line);
+
+        Cursor {
+            line,
+            column: column.min(self.content(line).len_chars()),
+        }
+    }
+
+    /// Заменяет символы `range` на `text`.
+    fn replace(&mut self, range: Range<usize>, text: &str) {
+        self.text.remove(range.clone());
+        self.text.insert(range.start, text);
+        self.revision += 1;
+    }
+}
+
+/// Снимок текста для записи на диск вне UI-потока.
+pub struct Snapshot {
+    path: PathBuf,
+    text: Rope,
+}
+
+impl Snapshot {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn write_to(&self, writer: impl io::Write) -> io::Result<()> {
+        self.text.write_to(writer)
     }
 }
 
@@ -76,9 +135,43 @@ pub enum Command {
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
     Scroll(f64),
     /// Движение курсора; при `select` выделение тянется за ним, иначе снимается.
-    Move { motion: Motion, select: bool },
+    Move {
+        motion: Motion,
+        select: bool,
+    },
     /// Курсор в заданное место; строка и колонка за пределами файла прижимаются к его границам.
-    Place { cursor: Cursor, select: bool },
+    Place {
+        cursor: Cursor,
+        select: bool,
+    },
+    /// Выделяет слово, знаки или пробелы, в которые входит символ справа от заданного места
+    /// (в конце строки - слева).
+    SelectWord(Cursor),
+    SelectAll,
+    /// Набранный текст вместо выделения; набранное подряд отменяется одним шагом.
+    Type(String),
+    /// Вставленный текст вместо выделения; отменяется отдельным шагом.
+    Insert(String),
+    /// Перевод строки вместо выделения, с отступом текущей строки.
+    NewLine,
+    /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт движение.
+    Delete(Motion),
+    Undo,
+    Redo,
+    /// Состояние `state`, снятое вместе со снимком, записано на диск.
+    Saved(u64),
+}
+
+/// Правка текста и то, что нужно для её отмены.
+struct Edit {
+    id: u64,
+    /// Номер первого затронутого символа.
+    at: usize,
+    removed: String,
+    inserted: String,
+    /// Курсор и якорь до правки.
+    cursor: Cursor,
+    anchor: Cursor,
 }
 
 pub struct Editor {
@@ -89,6 +182,14 @@ pub struct Editor {
     anchor: Cursor,
     /// Колонка, к которой курсор стремится при движении по строкам.
     goal: usize,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+    /// Номер последней правки: источник `Edit::id`.
+    edits: u64,
+    /// Состояние, записанное на диск.
+    saved: u64,
+    /// Последней командой был набор текста: следующий набранный символ продолжает ту же правку.
+    typing: bool,
 }
 
 impl Editor {
@@ -101,6 +202,11 @@ impl Editor {
             cursor: start,
             anchor: start,
             goal: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            edits: 0,
+            saved: 0,
+            typing: false,
         }
     }
 
@@ -123,31 +229,146 @@ impl Editor {
             .then(|| (self.anchor.min(self.cursor), self.anchor.max(self.cursor)))
     }
 
-    /// Возвращает, изменились ли область просмотра, курсор или выделение.
+    /// Отличается ли текст от записанного на диск.
+    pub fn is_dirty(&self) -> bool {
+        self.state() != self.saved
+    }
+
+    /// Состояние текста: меняется с каждой правкой и возвращается к прежнему при её отмене.
+    pub fn state(&self) -> u64 {
+        self.undo.last().map_or(0, |edit| edit.id)
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            path: self.buffer.path.clone(),
+            text: self.buffer.text.clone(),
+        }
+    }
+
+    /// Возвращает, изменилось ли что-либо из видимого: текст, курсор, выделение,
+    /// область просмотра, признак несохранённых правок.
     pub fn apply(&mut self, command: Command) -> bool {
-        let last = self.buffer.line_count() - 1;
-        let (cursor, select, vertical) = match command {
+        let typed = matches!(command, Command::Type(_));
+        let changed = match command {
+            // Прокрутка и отметка о записи не прерывают набор текста: шаг отмены остаётся тем же.
             Command::Scroll(lines) => {
                 if !lines.is_finite() {
                     return false;
                 }
+                let last = self.buffer.line_count() - 1;
                 let top = (self.top + lines).max(0.0).min(last as f64);
 
                 return std::mem::replace(&mut self.top, top) != top;
             }
+            Command::Saved(state) => return std::mem::replace(&mut self.saved, state) != state,
             Command::Move { motion, select } => {
                 let vertical = matches!(motion, Motion::Lines(_));
 
-                (self.target(motion, select), select, vertical)
+                self.put(self.target(motion, select), select, vertical)
             }
-            Command::Place { cursor, select } => {
-                let line = cursor.line.min(last);
-                let column = cursor.column.min(self.len(line));
+            Command::Place { cursor, select } => self.put(self.clamp(cursor), select, false),
+            Command::SelectWord(cursor) => {
+                let Cursor { line, column } = self.clamp(cursor);
+                let content = self.buffer.content(line);
+                let kind = content
+                    .chars_at(column)
+                    .next()
+                    .or_else(|| content.chars_at(column).reversed().next())
+                    .map(Kind::of);
+                let run =
+                    |chars| kind.map_or(0, |kind| count(&mut Iterator::peekable(chars), kind));
+                let start = column - run(content.chars_at(column).reversed());
+                let end = column + run(content.chars_at(column));
 
-                (Cursor { line, column }, select, false)
+                self.select(
+                    Cursor {
+                        line,
+                        column: start,
+                    },
+                    Cursor { line, column: end },
+                )
             }
+            Command::SelectAll => {
+                let end = self.buffer.cursor(self.buffer.text.len_chars());
+
+                self.select(Cursor { line: 0, column: 0 }, end)
+            }
+            Command::Type(text) | Command::Insert(text) => self.edit(self.selected(), &text, typed),
+            Command::NewLine => {
+                let start = self.selection().map_or(self.cursor, |(start, _)| start);
+                let indent = self
+                    .buffer
+                    .content(start.line)
+                    .chars()
+                    .take(start.column)
+                    .take_while(|ch| matches!(ch, ' ' | '\t'));
+                let range = self.selected();
+                let text = &self.buffer.text;
+                let before = range.start.checked_sub(1).map(|at| text.char(at));
+                let after = (range.end < text.len_chars()).then(|| text.char(range.end));
+                // Одиночные `\r` и `\n` рядом слились бы в один перевод строки.
+                let line_break = match (self.buffer.line_break, before, after) {
+                    ("\n", Some('\r'), _) | ("\r", _, Some('\n')) => "\r\n",
+                    (line_break, ..) => line_break,
+                };
+                let text: String = line_break.chars().chain(indent).collect();
+
+                self.edit(range, &text, false)
+            }
+            Command::Delete(motion) => {
+                let mut range = self.selected();
+                if range.is_empty() {
+                    let target = self.buffer.index(self.target(motion, true));
+                    range = range.start.min(target)..range.start.max(target);
+                }
+
+                self.edit(range, "", false)
+            }
+            Command::Undo => match self.undo.pop() {
+                Some(edit) => {
+                    let end = edit.at + edit.inserted.chars().count();
+                    self.buffer.replace(edit.at..end, &edit.removed);
+                    (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
+                    self.goal = edit.cursor.column;
+                    self.redo.push(edit);
+
+                    true
+                }
+                None => false,
+            },
+            Command::Redo => match self.redo.pop() {
+                Some(edit) => {
+                    let end = edit.at + edit.removed.chars().count();
+                    self.buffer.replace(edit.at..end, &edit.inserted);
+                    self.settle(edit.at + edit.inserted.chars().count());
+                    self.undo.push(edit);
+
+                    true
+                }
+                None => false,
+            },
         };
-        if !vertical {
+        self.typing = typed && changed;
+        // После удаления строк область просмотра не остаётся за концом файла.
+        self.top = self.top.min((self.buffer.line_count() - 1) as f64);
+
+        changed
+    }
+
+    /// Выделяет текст от `start` до `end`, курсор в `end`. Возвращает, изменилось ли что-то.
+    fn select(&mut self, start: Cursor, end: Cursor) -> bool {
+        self.goal = end.column;
+
+        (
+            std::mem::replace(&mut self.cursor, end),
+            std::mem::replace(&mut self.anchor, start),
+        ) != (end, start)
+    }
+
+    /// Ставит курсор; без `select` якорь переезжает к нему. Возвращает, изменилось ли что-то.
+    fn put(&mut self, cursor: Cursor, select: bool, keep_goal: bool) -> bool {
+        if !keep_goal {
             self.goal = cursor.column;
         }
         let anchor = if select { self.anchor } else { cursor };
@@ -156,6 +377,59 @@ impl Editor {
             std::mem::replace(&mut self.cursor, cursor),
             std::mem::replace(&mut self.anchor, anchor),
         ) != (cursor, anchor)
+    }
+
+    /// Заменяет символы `range` на `text` и ставит курсор после вставленного.
+    fn edit(&mut self, range: Range<usize>, text: &str, typed: bool) -> bool {
+        if range.is_empty() && text.is_empty() {
+            return false;
+        }
+        let removed = self.buffer.text.slice(range.clone()).to_string();
+        self.buffer.replace(range.clone(), text);
+        self.edits += 1;
+        match self.undo.last_mut() {
+            // Набор продолжается с места, где закончилась прошлая правка: между ними не было
+            // ни одной команды, двигающей курсор.
+            Some(last) if typed && self.typing => {
+                debug_assert!(removed.is_empty());
+                last.inserted.push_str(text);
+                last.id = self.edits;
+            }
+            _ => self.undo.push(Edit {
+                id: self.edits,
+                at: range.start,
+                removed,
+                inserted: text.to_owned(),
+                cursor: self.cursor,
+                anchor: self.anchor,
+            }),
+        }
+        self.redo.clear();
+        self.settle(range.start + text.chars().count());
+
+        true
+    }
+
+    /// Курсор без выделения на символ с номером `index`.
+    fn settle(&mut self, index: usize) {
+        let cursor = self.buffer.cursor(index);
+        (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
+    }
+
+    /// Номера символов выделения; без выделения - пустой промежуток на курсоре.
+    fn selected(&self) -> Range<usize> {
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+
+        self.buffer.index(start)..self.buffer.index(end)
+    }
+
+    fn clamp(&self, cursor: Cursor) -> Cursor {
+        let line = cursor.line.min(self.buffer.line_count() - 1);
+
+        Cursor {
+            line,
+            column: cursor.column.min(self.len(line)),
+        }
     }
 
     /// Место, в которое `motion` приводит курсор.
@@ -203,25 +477,45 @@ impl Editor {
     }
 }
 
-/// Число символов в начале `chars`, занятых пробелами и следующим за ними словом:
-/// слово - подряд идущие буквы, цифры и `_` либо подряд идущие прочие знаки.
-fn word(chars: impl Iterator<Item = char>) -> usize {
-    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
-    let mut chars = chars.peekable();
-    let mut count = 0;
-    while chars.next_if(|ch| ch.is_whitespace()).is_some() {
-        count += 1;
-    }
-    if let Some(first) = chars.peek().map(|&ch| is_word(ch)) {
-        while chars
-            .next_if(|&ch| !ch.is_whitespace() && is_word(ch) == first)
-            .is_some()
-        {
-            count += 1;
+/// Род символа для движения и выделения по словам.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Space,
+    /// Буквы, цифры и `_`.
+    Word,
+    Other,
+}
+
+impl Kind {
+    fn of(ch: char) -> Self {
+        if ch.is_whitespace() {
+            Self::Space
+        } else if ch.is_alphanumeric() || ch == '_' {
+            Self::Word
+        } else {
+            Self::Other
         }
+    }
+}
+
+/// Число символов рода `kind` в начале `chars`.
+fn count(chars: &mut Peekable<impl Iterator<Item = char>>, kind: Kind) -> usize {
+    let mut count = 0;
+    while chars.next_if(|&ch| Kind::of(ch) == kind).is_some() {
+        count += 1;
     }
 
     count
+}
+
+/// Число символов в начале `chars`, занятых пробелами и следующим за ними словом:
+/// слово - подряд идущие символы одного рода.
+fn word(chars: impl Iterator<Item = char>) -> usize {
+    let mut chars = chars.peekable();
+    let spaces = count(&mut chars, Kind::Space);
+    let kind = chars.peek().map(|&ch| Kind::of(ch));
+
+    spaces + kind.map_or(0, |kind| count(&mut chars, kind))
 }
 
 #[cfg(test)]
@@ -477,6 +771,275 @@ mod tests {
             cursor: Cursor { line: 1, column: 3 },
             select: false
         }));
+    }
+
+    /// Текст буфера с переводами строк, как он был бы записан на диск.
+    fn text(editor: &Editor) -> String {
+        editor.buffer.text.to_string()
+    }
+
+    fn place(editor: &mut Editor, line: usize, column: usize, select: bool) {
+        let cursor = Cursor { line, column };
+        editor.apply(Command::Place { cursor, select });
+    }
+
+    #[test]
+    fn typed_text_replaces_the_selection_and_undoes_in_one_step() {
+        let mut editor = Editor::new(buffer("type", "раз два три"));
+        place(&mut editor, 0, 4, false);
+        place(&mut editor, 0, 7, true);
+        for ch in ["д", "в", "е"] {
+            assert!(editor.apply(Command::Type(ch.into())));
+        }
+
+        assert_eq!(text(&editor), "раз две три");
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 7 });
+        assert!(editor.apply(Command::Undo));
+        assert_eq!(text(&editor), "раз два три");
+        assert_eq!(
+            editor
+                .selection()
+                .map(|(start, end)| (start.column, end.column)),
+            Some((4, 7))
+        );
+        assert!(editor.apply(Command::Redo));
+        assert_eq!(text(&editor), "раз две три");
+        assert!(!editor.apply(Command::Redo));
+    }
+
+    #[test]
+    fn cursor_move_starts_a_new_undo_step() {
+        let mut editor = Editor::new(buffer("steps-undo", ""));
+        editor.apply(Command::Type("а".into()));
+        editor.apply(Command::Type("б".into()));
+        place(&mut editor, 0, 0, false);
+        editor.apply(Command::Type("в".into()));
+
+        assert_eq!(text(&editor), "ваб");
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "аб");
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "");
+        assert!(!editor.apply(Command::Undo));
+    }
+
+    #[test]
+    fn delete_removes_the_selection_or_up_to_the_motion_target() {
+        let mut editor = Editor::new(buffer("delete", "первая\nвторая строка\nтретья"));
+        place(&mut editor, 1, 0, false);
+
+        assert!(editor.apply(Command::Delete(Motion::Left)));
+        assert_eq!(text(&editor), "перваявторая строка\nтретья");
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 6 });
+        assert!(editor.apply(Command::Delete(Motion::WordRight)));
+        assert_eq!(text(&editor), "первая строка\nтретья");
+        assert!(editor.apply(Command::Delete(Motion::Right)));
+        assert_eq!(text(&editor), "перваястрока\nтретья");
+        place(&mut editor, 1, 3, true);
+        assert!(editor.apply(Command::Delete(Motion::Left)));
+        assert_eq!(text(&editor), "перваятья");
+        place(&mut editor, 0, 0, false);
+        assert!(!editor.apply(Command::Delete(Motion::Left)));
+        for _ in 0..4 {
+            editor.apply(Command::Undo);
+        }
+        assert_eq!(text(&editor), "первая\nвторая строка\nтретья");
+    }
+
+    #[test]
+    fn new_line_keeps_the_indent_and_the_line_break_of_the_file() {
+        let end = Command::Move {
+            motion: Motion::LineEnd,
+            select: false,
+        };
+        let mut editor = Editor::new(buffer("newline", "    если {\r\n\tконец"));
+        editor.apply(end);
+        editor.apply(Command::NewLine);
+        assert_eq!(text(&editor), "    если {\r\n    \r\n\tконец");
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 4 });
+
+        // Внутри отступа переносится только его часть слева от курсора.
+        place(&mut editor, 0, 2, false);
+        editor.apply(Command::NewLine);
+        assert_eq!(text(&editor), "  \r\n    если {\r\n    \r\n\tконец");
+
+        // Выделение заменяется переводом строки с отступом его первой строки.
+        place(&mut editor, 1, 6, false);
+        place(&mut editor, 3, 1, true);
+        editor.apply(Command::NewLine);
+        assert_eq!(text(&editor), "  \r\n    ес\r\n    конец");
+    }
+
+    #[test]
+    fn lone_carriage_returns_stay_valid_line_breaks() {
+        let mut editor = Editor::new(buffer("cr", "а\rX\nб"));
+        place(&mut editor, 1, 0, false);
+        editor.apply(Command::NewLine);
+        assert_eq!(text(&editor), "а\r\rX\nб");
+
+        // Удаление X сливает `\r` и `\n` в один перевод строки: курсор встаёт в конец строки перед ним.
+        place(&mut editor, 2, 1, false);
+        editor.apply(Command::Delete(Motion::Left));
+        assert_eq!(text(&editor), "а\r\r\nб");
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 0 });
+        for motion in [
+            Motion::WordLeft,
+            Motion::WordRight,
+            Motion::Left,
+            Motion::Right,
+        ] {
+            editor.apply(Command::Move {
+                motion,
+                select: false,
+            });
+        }
+        editor.apply(Command::Delete(Motion::WordRight));
+        editor.apply(Command::Undo);
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "а\r\rX\nб");
+        editor.apply(Command::Redo);
+        assert_eq!(text(&editor), "а\r\r\nб");
+    }
+
+    #[test]
+    fn scroll_between_typed_characters_keeps_one_undo_step() {
+        let mut editor = Editor::new(buffer("typing-scroll", "а\nб\nв"));
+        editor.apply(Command::Type("x".into()));
+        editor.apply(Command::Scroll(1.0));
+        editor.apply(Command::Saved(0));
+        editor.apply(Command::Type("y".into()));
+        editor.apply(Command::Undo);
+
+        assert_eq!(text(&editor), "а\nб\nв");
+    }
+
+    #[test]
+    fn new_edit_after_undo_drops_the_redo_and_stays_dirty() {
+        let mut editor = Editor::new(buffer("branch", ""));
+        editor.apply(Command::Insert("а".into()));
+        editor.apply(Command::Saved(editor.state()));
+        editor.apply(Command::Undo);
+        editor.apply(Command::Insert("б".into()));
+
+        assert!(editor.is_dirty());
+        assert!(!editor.apply(Command::Redo));
+        assert_eq!(text(&editor), "б");
+    }
+
+    #[test]
+    fn save_of_an_older_state_leaves_the_text_dirty() {
+        let mut editor = Editor::new(buffer("stale", ""));
+        editor.apply(Command::Insert("а".into()));
+        let state = editor.state();
+        editor.apply(Command::Insert("б".into()));
+        editor.apply(Command::Saved(state));
+
+        assert!(editor.is_dirty());
+    }
+
+    #[test]
+    fn dirty_follows_the_saved_state_through_undo_and_redo() {
+        let mut editor = Editor::new(buffer("dirty", "текст"));
+        assert!(!editor.is_dirty());
+        editor.apply(Command::Type("а".into()));
+        assert!(editor.is_dirty());
+        let state = editor.state();
+        assert!(editor.apply(Command::Saved(state)));
+        assert!(!editor.is_dirty());
+        editor.apply(Command::Type("б".into()));
+        assert!(editor.is_dirty());
+        editor.apply(Command::Undo);
+        assert!(
+            editor.is_dirty(),
+            "набранное подряд - одна правка, её отмена уводит от сохранённого"
+        );
+        editor.apply(Command::Redo);
+        editor.apply(Command::Saved(editor.state()));
+        editor.apply(Command::Undo);
+        assert!(editor.is_dirty());
+        editor.apply(Command::Redo);
+        assert!(!editor.is_dirty());
+    }
+
+    #[test]
+    fn word_and_whole_text_are_selected() {
+        let mut editor = Editor::new(buffer("select-word", "foo(привет_мир)  бар\nвторая"));
+        let mut word = |column| {
+            editor.apply(Command::SelectWord(Cursor { line: 0, column }));
+
+            editor
+                .selection()
+                .map(|(start, end)| (start.column, end.column))
+        };
+
+        assert_eq!(word(1), Some((0, 3)));
+        assert_eq!(word(3), Some((3, 4)));
+        assert_eq!(word(8), Some((4, 14)));
+        assert_eq!(word(15), Some((15, 17)));
+        assert_eq!(word(99), Some((17, 20)));
+        assert!(!editor.apply(Command::SelectWord(Cursor {
+            line: 0,
+            column: 99
+        })));
+        assert!(editor.apply(Command::SelectAll));
+        assert!(!editor.apply(Command::SelectAll));
+        assert_eq!(
+            editor.selection(),
+            Some((Cursor { line: 0, column: 0 }, Cursor { line: 1, column: 6 }))
+        );
+        assert!(editor.apply(Command::Delete(Motion::Left)));
+        assert_eq!(text(&editor), "");
+        assert_eq!(editor.buffer().line_count(), 1);
+    }
+
+    #[test]
+    fn nothing_is_selected_in_an_empty_file() {
+        let mut editor = Editor::new(buffer("empty-select", ""));
+
+        assert!(!editor.apply(Command::SelectAll));
+        assert!(!editor.apply(Command::SelectWord(Cursor { line: 0, column: 0 })));
+        assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn edit_keeps_the_view_inside_the_file_and_bumps_the_revision() {
+        let mut editor = Editor::new(buffer("shrink", "а\nб\nв\nг"));
+        editor.apply(Command::Scroll(3.0));
+        editor.apply(Command::SelectAll);
+        let revision = editor.buffer().revision();
+        editor.apply(Command::Type("я".into()));
+
+        assert_eq!(editor.top(), 0.0);
+        assert!(editor.buffer().revision() > revision);
+    }
+
+    #[test]
+    fn snapshot_holds_the_text_as_it_was_taken() {
+        let mut editor = Editor::new(buffer("snapshot", "раз\r\nдва"));
+        let snapshot = editor.snapshot();
+        editor.apply(Command::Type("!".into()));
+        let mut written = Vec::new();
+        snapshot.write_to(&mut written).unwrap();
+
+        assert_eq!(written, "раз\r\nдва".as_bytes());
+        assert_eq!(snapshot.path(), editor.buffer().path());
+    }
+
+    #[test]
+    fn new_line_does_not_merge_with_a_lone_neighbour_break() {
+        let mut editor = Editor::new(buffer("mixed", "а\nб\rв"));
+        place(&mut editor, 2, 0, false);
+        editor.apply(Command::NewLine);
+        assert_eq!(text(&editor), "а\nб\r\r\nв");
+        assert_eq!(editor.cursor(), Cursor { line: 3, column: 0 });
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "а\nб\rв");
+
+        let mut editor = Editor::new(buffer("mixed-cr", "а\rб\nв"));
+        place(&mut editor, 1, 1, false);
+        editor.apply(Command::NewLine);
+        assert_eq!(text(&editor), "а\rб\r\n\nв");
+        assert_eq!(editor.cursor(), Cursor { line: 2, column: 0 });
     }
 
     #[test]

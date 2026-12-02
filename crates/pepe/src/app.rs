@@ -2,7 +2,7 @@ use std::{
     error::Error,
     num::NonZeroU32,
     path::PathBuf,
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -12,13 +12,14 @@ use winit::{
     application::ApplicationHandler,
     dpi::PhysicalPosition,
     event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
-    keyboard::{Key, ModifiersState, NamedKey},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
+    keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
     window::{CursorIcon, Theme, Window, WindowId},
 };
 
 use crate::{
     paint::{self, Painter},
+    save,
     scroll::Scroller,
 };
 
@@ -29,9 +30,119 @@ const TOUCHPAD_SPEED: f64 = 1.5;
 const DRAG_STEP: f64 = 0.05;
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
 const BLINK: Duration = Duration::from_millis(530);
+/// Наибольшее время между нажатиями двойного клика.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Текст, который вставляет клавиша Tab.
+const INDENT: &str = "    ";
+const UNSAVED: &str =
+    "есть несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - выйти без сохранения";
+const CLOSING: &str = "окно закроется, когда файл запишется";
 
 type Outcome = Result<(), Box<dyn Error>>;
-type Loaded = Result<Buffer, String>;
+
+/// Что делать с областью просмотра после команды.
+enum Follow {
+    /// Не трогать.
+    Stay,
+    /// Сразу сдвинуть так, чтобы курсор был виден.
+    Reveal,
+    /// Проехать доездом столько строк вместе с курсором.
+    Glide(f64),
+}
+
+/// Что делать после запроса закрыть окно или конца записи файла.
+#[derive(Debug, PartialEq)]
+enum Next {
+    Stay,
+    /// Начать запись файла.
+    Save,
+    Exit,
+}
+
+/// Запись файла и закрытие окна: следит, чтобы правки не терялись молча.
+#[derive(Default)]
+struct Guard {
+    /// Идёт запись файла.
+    saving: bool,
+    /// За время записи запрошено ещё одно сохранение.
+    resave: bool,
+    /// Окно закроется, как только завершится запись.
+    quitting: bool,
+    /// Показано предупреждение о несохранённых правках.
+    warned: bool,
+    /// Ошибка последней записи.
+    failure: Option<String>,
+}
+
+impl Guard {
+    /// Запрос сохранения: записи идут по одной, повторный запрос ждёт конца текущей.
+    fn save(&mut self) -> Next {
+        if std::mem::replace(&mut self.saving, true) {
+            self.resave = true;
+
+            Next::Stay
+        } else {
+            Next::Save
+        }
+    }
+
+    /// Конец записи с ошибкой `failure`; `dirty` - остались ли несохранённые правки.
+    fn saved(&mut self, failure: Option<String>, dirty: bool) -> Next {
+        self.saving = false;
+        if failure.is_some() {
+            // После отказа записи закрытие снова начинается с предупреждения.
+            (self.quitting, self.warned) = (false, false);
+        }
+        self.failure = failure;
+        // Правок не осталось - предупреждать не о чем.
+        self.warned &= dirty;
+        if std::mem::take(&mut self.resave) {
+            self.save()
+        } else if std::mem::take(&mut self.quitting) {
+            self.close(dirty)
+        } else {
+            Next::Stay
+        }
+    }
+
+    /// Запрос закрыть окно: идущая запись дожидается, первое закрытие с правками только
+    /// предупреждает.
+    fn close(&mut self, dirty: bool) -> Next {
+        if self.saving {
+            self.quitting = true;
+        } else if dirty && !self.warned {
+            self.warned = true;
+        } else {
+            return Next::Exit;
+        }
+
+        Next::Stay
+    }
+
+    /// Действие пользователя: предупреждение гаснет, отложенное закрытие отменяется.
+    /// Возвращает, изменилась ли строка статуса.
+    fn acted(&mut self) -> bool {
+        std::mem::take(&mut self.warned) | std::mem::take(&mut self.quitting)
+    }
+
+    /// Сообщение, которое занимает строку статуса целиком.
+    fn notice(&self) -> Option<&'static str> {
+        if self.quitting {
+            Some(CLOSING)
+        } else if self.warned {
+            Some(UNSAVED)
+        } else {
+            None
+        }
+    }
+}
+
+/// Результат работы фонового потока.
+enum Event {
+    Loaded(Result<Buffer, String>),
+    /// Состояние редактора, записанное на диск, либо текст ошибки.
+    Saved(Result<u64, String>),
+}
 
 struct App {
     painter: Painter,
@@ -49,6 +160,12 @@ struct App {
     blinked: Instant,
     /// Виден ли курсор по расчёту последнего кадра.
     caret: bool,
+    /// Время и место прошлого нажатия кнопки мыши: по ним распознаётся двойной клик.
+    clicked: Option<(Instant, Cursor)>,
+    guard: Guard,
+    /// Поток, пишущий файл.
+    saver: Option<JoinHandle<()>>,
+    proxy: EventLoopProxy<Event>,
     error: Option<Box<dyn Error>>,
 }
 
@@ -67,6 +184,7 @@ impl App {
 
     fn draw(&mut self) -> Outcome {
         self.caret = caret(self.focused, self.blinked.elapsed());
+        let status = self.status();
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
@@ -97,6 +215,7 @@ impl App {
             scale,
             self.editor.as_ref(),
             self.caret,
+            &status,
         );
         frame.present()?;
         if self.scroller.is_gliding() {
@@ -106,30 +225,40 @@ impl App {
         Ok(())
     }
 
-    /// Двигает курсор и ведёт за ним область просмотра: `glide` строк доездом вместе с курсором,
-    /// без доезда - сразу. Начатое движение прерывается.
-    fn move_cursor(&mut self, command: Command, glide: f64) {
+    /// Применяет команду и ведёт область просмотра за курсором. Начатое движение прерывается,
+    /// предупреждение в строке статуса гаснет.
+    fn act(&mut self, command: Command, follow: Follow) {
         let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
             return;
         };
+        let noticed = self.guard.acted();
         self.scroller.stop();
         self.blinked = Instant::now();
-        let moved = editor.apply(command);
-        let shift = follow(
-            editor.cursor().line as f64,
-            editor.top(),
-            (editor.buffer().line_count() - 1) as f64,
-            rows(surface.window()) as f64,
-            glide,
-        );
-        let scrolled = if glide == 0.0 {
-            editor.apply(Command::Scroll(shift))
-        } else {
-            self.scroller.push(shift, Instant::now());
-
-            shift != 0.0
+        let changed = editor.apply(command);
+        let shift = |glide| {
+            follow_cursor(
+                editor.cursor().line as f64,
+                editor.top(),
+                (editor.buffer().line_count() - 1) as f64,
+                rows(surface.window()) as f64,
+                glide,
+            )
         };
-        if moved || scrolled {
+        let scrolled = match follow {
+            Follow::Stay => false,
+            Follow::Reveal => {
+                let shift = shift(0.0);
+
+                editor.apply(Command::Scroll(shift))
+            }
+            Follow::Glide(lines) => {
+                let shift = shift(lines);
+                self.scroller.push(shift, Instant::now());
+
+                shift != 0.0
+            }
+        };
+        if changed || scrolled || noticed {
             surface.window().request_redraw();
         }
     }
@@ -137,7 +266,7 @@ impl App {
     /// Движение курсора с клавиатуры; с Shift тянет выделение.
     fn press(&mut self, motion: Motion) {
         let select = self.modifiers.shift_key();
-        self.move_cursor(Command::Move { motion, select }, 0.0);
+        self.act(Command::Move { motion, select }, Follow::Reveal);
     }
 
     /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
@@ -146,7 +275,10 @@ impl App {
             let lines = sign * rows(surface.window()) as isize;
             let select = self.modifiers.shift_key();
             let motion = Motion::Lines(lines);
-            self.move_cursor(Command::Move { motion, select }, lines as f64);
+            self.act(
+                Command::Move { motion, select },
+                Follow::Glide(lines as f64),
+            );
         }
     }
 
@@ -163,16 +295,39 @@ impl App {
         )
     }
 
-    /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением.
-    /// Возвращает, попало ли нажатие в текст.
+    /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
+    /// в то же место выделяет слово. Возвращает, начинается ли протяжка.
     fn click(&mut self) -> bool {
         let Some(cursor) = self.pointed(self.pointer.y) else {
+            self.clicked = None;
+
             return false;
         };
+        let now = Instant::now();
+        let double = self
+            .clicked
+            .replace((now, cursor))
+            .is_some_and(|(at, place)| is_double_click(now - at, place, cursor));
         let select = self.modifiers.shift_key();
-        self.move_cursor(Command::Place { cursor, select }, 0.0);
+        match (double, self.under_pointer()) {
+            (true, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Reveal),
+            _ => self.act(Command::Place { cursor, select }, Follow::Reveal),
+        }
 
-        true
+        !double
+    }
+
+    /// Символ под указателем мыши.
+    fn under_pointer(&self) -> Option<Cursor> {
+        let window = self.surface.as_ref()?.window();
+
+        self.painter.cell(
+            self.pointer.x,
+            self.pointer.y,
+            window.inner_size().height as usize,
+            window.scale_factor() as f32,
+            self.editor.as_ref()?,
+        )
     }
 
     /// Протяжка: выделение тянется до указателя; указатель за краем текста считается стоящим
@@ -226,6 +381,112 @@ impl App {
         editor.apply(Command::Scroll(speed * elapsed))
     }
 
+    fn status(&self) -> String {
+        match (self.guard.notice(), &self.editor) {
+            (Some(notice), _) => format!(" {notice}"),
+            (None, Some(editor)) => format!(
+                " {}{} · {}:{} · строк: {}{}",
+                editor.buffer().path().display(),
+                if editor.is_dirty() {
+                    " · не сохранён"
+                } else {
+                    ""
+                },
+                editor.cursor().line + 1,
+                editor.cursor().column + 1,
+                editor.buffer().line_count(),
+                self.guard
+                    .failure
+                    .as_ref()
+                    .map_or(String::new(), |failure| format!(" · {failure}")),
+            ),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// Выполняет решение `Guard`: пишет файл в фоновом потоке или закрывает окно.
+    fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
+        match (next, &self.editor) {
+            (Next::Save, Some(editor)) => {
+                let (snapshot, state) = (editor.snapshot(), editor.state());
+                let proxy = self.proxy.clone();
+                self.saver = Some(thread::spawn(move || {
+                    let saved = save::write(&snapshot)
+                        .map(|()| state)
+                        .map_err(|error| format!("не удалось сохранить: {error}"));
+                    // Ошибка отправки означает, что цикл событий уже завершён.
+                    let _ = proxy.send_event(Event::Saved(saved));
+                }));
+            }
+            (Next::Exit, _) => event_loop.exit(),
+            _ => {}
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::is_dirty)
+    }
+
+    fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
+        self.clicked = None;
+        let (ctrl, shift) = (self.modifiers.control_key(), self.modifiers.shift_key());
+        if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
+            match letter {
+                // Удержание клавиши не ставит запись в очередь повторно.
+                's' if !event.repeat && self.editor.is_some() => {
+                    let next = self.guard.save();
+                    self.follow(next, event_loop);
+                }
+                'z' if shift => self.act(Command::Redo, Follow::Reveal),
+                'z' => self.act(Command::Undo, Follow::Reveal),
+                'y' => self.act(Command::Redo, Follow::Reveal),
+                'a' => self.act(Command::SelectAll, Follow::Stay),
+                _ => {}
+            }
+
+            return;
+        }
+        match event.logical_key {
+            Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
+            Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
+            Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),
+            Key::Named(NamedKey::End) if ctrl => self.press(Motion::FileEnd),
+            Key::Named(NamedKey::ArrowLeft) => self.press(Motion::Left),
+            Key::Named(NamedKey::ArrowRight) => self.press(Motion::Right),
+            Key::Named(NamedKey::ArrowUp) => self.press(Motion::Lines(-1)),
+            Key::Named(NamedKey::ArrowDown) => self.press(Motion::Lines(1)),
+            Key::Named(NamedKey::Home) => self.press(Motion::LineStart),
+            Key::Named(NamedKey::End) => self.press(Motion::LineEnd),
+            Key::Named(NamedKey::PageUp) => self.turn_page(-1),
+            Key::Named(NamedKey::PageDown) => self.turn_page(1),
+            Key::Named(NamedKey::Enter) => self.act(Command::NewLine, Follow::Reveal),
+            // Shift+Tab ничего не вставляет.
+            Key::Named(NamedKey::Tab) if shift => {}
+            Key::Named(NamedKey::Tab) => self.act(Command::Insert(INDENT.into()), Follow::Reveal),
+            Key::Named(NamedKey::Backspace) => {
+                let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
+                self.act(Command::Delete(motion), Follow::Reveal);
+            }
+            Key::Named(NamedKey::Delete) => {
+                let motion = if ctrl {
+                    Motion::WordRight
+                } else {
+                    Motion::Right
+                };
+                self.act(Command::Delete(motion), Follow::Reveal);
+            }
+            _ => {
+                let modified = ctrl || self.modifiers.alt_key() || self.modifiers.super_key();
+                if let Some(text) = event.text
+                    && !modified
+                    && !text.chars().any(char::is_control)
+                {
+                    self.act(Command::Type(text.as_str().into()), Follow::Reveal);
+                }
+            }
+        }
+    }
+
     fn check(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
         if let Err(error) = result {
             self.error.get_or_insert(error);
@@ -234,21 +495,27 @@ impl App {
     }
 }
 
-impl ApplicationHandler<Loaded> for App {
+impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let result = self.open(event_loop);
         self.check(result, event_loop);
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, loaded: Loaded) {
-        match loaded {
-            Ok(buffer) => {
-                self.editor = Some(Editor::new(buffer));
-                if let Some(surface) = &self.surface {
-                    surface.window().request_redraw();
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        match event {
+            Event::Loaded(Ok(buffer)) => self.editor = Some(Editor::new(buffer)),
+            Event::Loaded(Err(message)) => return self.check(Err(message.into()), event_loop),
+            Event::Saved(saved) => {
+                let failure = saved.as_ref().err().cloned();
+                if let (Ok(state), Some(editor)) = (saved, &mut self.editor) {
+                    editor.apply(Command::Saved(state));
                 }
+                let next = self.guard.saved(failure, self.is_dirty());
+                self.follow(next, event_loop);
             }
-            Err(message) => self.check(Err(message.into()), event_loop),
+        }
+        if let Some(surface) = &self.surface {
+            surface.window().request_redraw();
         }
     }
 
@@ -272,7 +539,13 @@ impl ApplicationHandler<Loaded> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                let next = self.guard.close(self.is_dirty());
+                self.follow(next, event_loop);
+                if let Some(surface) = &self.surface {
+                    surface.window().request_redraw();
+                }
+            }
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
                 let result = self.draw();
@@ -310,31 +583,8 @@ impl ApplicationHandler<Loaded> for App {
                     }
                 }
             }
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        logical_key: Key::Named(key),
-                        state: ElementState::Pressed,
-                        ..
-                    },
-                ..
-            } => {
-                let ctrl = self.modifiers.control_key();
-                match key {
-                    NamedKey::ArrowLeft if ctrl => self.press(Motion::WordLeft),
-                    NamedKey::ArrowRight if ctrl => self.press(Motion::WordRight),
-                    NamedKey::Home if ctrl => self.press(Motion::FileStart),
-                    NamedKey::End if ctrl => self.press(Motion::FileEnd),
-                    NamedKey::ArrowLeft => self.press(Motion::Left),
-                    NamedKey::ArrowRight => self.press(Motion::Right),
-                    NamedKey::ArrowUp => self.press(Motion::Lines(-1)),
-                    NamedKey::ArrowDown => self.press(Motion::Lines(1)),
-                    NamedKey::Home => self.press(Motion::LineStart),
-                    NamedKey::End => self.press(Motion::LineEnd),
-                    NamedKey::PageUp => self.turn_page(-1),
-                    NamedKey::PageDown => self.turn_page(1),
-                    _ => {}
-                }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.key(event, event_loop);
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(focused) => {
@@ -361,6 +611,31 @@ impl ApplicationHandler<Loaded> for App {
             _ => {}
         }
     }
+}
+
+/// Буква сочетания с Ctrl: латинская буква раскладки, а если клавиша даёт букву другого
+/// алфавита - буква, стоящая на этой клавише в QWERTY.
+fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
+    let Key::Character(text) = logical else {
+        return None;
+    };
+    let mut letters = text.chars();
+    match (letters.next()?, letters.next(), physical) {
+        (letter, None, _) if letter.is_ascii_alphabetic() => Some(letter.to_ascii_lowercase()),
+        (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => match code {
+            KeyCode::KeyA => Some('a'),
+            KeyCode::KeyS => Some('s'),
+            KeyCode::KeyY => Some('y'),
+            KeyCode::KeyZ => Some('z'),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Второе нажатие спустя `elapsed` после первого: в том же месте и достаточно скоро.
+fn is_double_click(elapsed: Duration, first: Cursor, second: Cursor) -> bool {
+    first == second && elapsed < DOUBLE_CLICK
 }
 
 /// Виден ли курсор спустя `elapsed` после последнего действия с ним:
@@ -397,7 +672,7 @@ fn rows(window: &Window) -> usize {
 
 /// Сдвиг области просмотра из `rows` строк с верхом `top`: на `glide` строк, но не дальше
 /// границ файла (последняя строка - `last`), и ещё настолько, чтобы строка `line` была видна целиком.
-fn follow(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
+fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
     let target = (top + glide).clamp(0.0, last);
     let reveal = if line < target {
         line - target
@@ -411,12 +686,13 @@ fn follow(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
 }
 
 pub fn run(path: PathBuf) -> Outcome {
-    let event_loop = EventLoop::<Loaded>::with_user_event().build()?;
+    let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
+    let loader = proxy.clone();
     thread::spawn(move || {
         let loaded = Buffer::open(&path).map_err(|error| format!("{}: {error}", path.display()));
         // Ошибка отправки означает, что цикл событий уже завершён.
-        let _ = proxy.send_event(loaded);
+        let _ = loader.send_event(Event::Loaded(loaded));
     });
     let mut app = App {
         painter: Painter::new(),
@@ -430,9 +706,18 @@ pub fn run(path: PathBuf) -> Outcome {
         focused: false,
         blinked: Instant::now(),
         caret: true,
+        clicked: None,
+        guard: Guard::default(),
+        saver: None,
+        proxy,
         error: None,
     };
-    event_loop.run_app(&mut app)?;
+    let run = event_loop.run_app(&mut app);
+    // Начатая запись файла доводится до конца при любом выходе.
+    if let Some(saver) = app.saver.take() {
+        let _ = saver.join();
+    }
+    run?;
 
     app.error.map_or(Ok(()), Err)
 }
@@ -443,7 +728,7 @@ mod tests {
 
     #[test]
     fn follow_scrolls_only_as_far_as_the_line_needs() {
-        let reveal = |line, top| follow(line, top, 100.0, 20.0, 0.0);
+        let reveal = |line, top| follow_cursor(line, top, 100.0, 20.0, 0.0);
 
         assert_eq!(reveal(5.0, 10.0), -5.0);
         assert_eq!(reveal(10.0, 10.0), 0.0);
@@ -476,20 +761,155 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_follows_latin_layouts_and_falls_back_to_the_key_place() {
+        let key = |text: &str| Key::Character(text.into());
+        let code = PhysicalKey::Code;
+
+        assert_eq!(shortcut(&key("s"), code(KeyCode::KeyS)), Some('s'));
+        assert_eq!(shortcut(&key("Z"), code(KeyCode::KeyZ)), Some('z'));
+        // AZERTY: буква Z стоит на месте W.
+        assert_eq!(shortcut(&key("z"), code(KeyCode::KeyW)), Some('z'));
+        // Русская раскладка: Ы на месте S.
+        assert_eq!(shortcut(&key("ы"), code(KeyCode::KeyS)), Some('s'));
+        assert_eq!(shortcut(&key("щ"), code(KeyCode::KeyO)), None);
+        // Dvorak: на месте Z стоит точка с запятой.
+        assert_eq!(shortcut(&key(";"), code(KeyCode::KeyZ)), None);
+        assert_eq!(
+            shortcut(&Key::Named(NamedKey::Enter), code(KeyCode::Enter)),
+            None
+        );
+    }
+
+    #[test]
+    fn double_click_needs_the_same_place_and_a_short_pause() {
+        let place = |column| Cursor { line: 3, column };
+
+        assert!(is_double_click(
+            Duration::from_millis(100),
+            place(5),
+            place(5)
+        ));
+        assert!(!is_double_click(
+            Duration::from_millis(100),
+            place(5),
+            place(6)
+        ));
+        assert!(!is_double_click(DOUBLE_CLICK, place(5), place(5)));
+    }
+
+    fn failure() -> Option<String> {
+        Some("отказ".into())
+    }
+
+    #[test]
+    fn close_warns_once_about_unsaved_edits() {
+        let mut guard = Guard::default();
+
+        assert_eq!(guard.close(false), Next::Exit);
+        assert_eq!(guard.close(true), Next::Stay);
+        assert_eq!(guard.notice(), Some(UNSAVED));
+        assert_eq!(guard.close(true), Next::Exit);
+        // Действие между закрытиями возвращает предупреждение.
+        let mut guard = Guard::default();
+        guard.close(true);
+        assert!(guard.acted());
+        assert_eq!(guard.notice(), None);
+        assert_eq!(guard.close(true), Next::Stay);
+    }
+
+    #[test]
+    fn saves_run_one_at_a_time() {
+        let mut guard = Guard::default();
+
+        assert_eq!(guard.save(), Next::Save);
+        assert_eq!(guard.save(), Next::Stay);
+        assert_eq!(guard.save(), Next::Stay);
+        assert_eq!(guard.saved(None, true), Next::Save);
+        assert_eq!(guard.saved(None, false), Next::Stay);
+        assert_eq!(guard.save(), Next::Save);
+    }
+
+    #[test]
+    fn close_waits_for_a_running_save() {
+        let mut guard = Guard::default();
+        guard.save();
+
+        assert_eq!(guard.close(true), Next::Stay);
+        assert_eq!(guard.notice(), Some(CLOSING));
+        assert_eq!(guard.close(true), Next::Stay);
+        assert_eq!(guard.saved(None, false), Next::Exit);
+        // Закрыть, сохранить по подсказке: после удачной записи предупреждение гаснет,
+        // а во время ожидания закрытия показано именно ожидание.
+        let mut guard = Guard::default();
+        guard.close(true);
+        guard.save();
+        assert_eq!(guard.saved(None, false), Next::Stay);
+        assert_eq!(guard.notice(), None);
+        guard.close(true);
+        guard.close(true);
+        guard.save();
+        guard.close(true);
+        assert_eq!(guard.notice(), Some(CLOSING));
+        // Правки, сделанные после снимка, не теряются: вместо выхода - предупреждение.
+        let mut guard = Guard::default();
+        guard.save();
+        guard.close(true);
+        assert_eq!(guard.saved(None, true), Next::Stay);
+        assert_eq!(guard.notice(), Some(UNSAVED));
+        // Повторный Ctrl+S перед закрытием: выход только после второй записи.
+        let mut guard = Guard::default();
+        guard.save();
+        guard.save();
+        guard.close(true);
+        assert_eq!(guard.saved(None, true), Next::Save);
+        assert_eq!(guard.saved(None, false), Next::Exit);
+        // Действие пользователя отменяет отложенное закрытие.
+        let mut guard = Guard::default();
+        guard.save();
+        guard.close(true);
+        assert!(guard.acted());
+        assert_eq!(guard.saved(None, false), Next::Stay);
+    }
+
+    #[test]
+    fn failed_save_never_lets_the_window_close_silently() {
+        // Закрыть, сохранить по подсказке, отказ записи: следующее закрытие предупреждает заново.
+        let mut guard = Guard::default();
+        guard.close(true);
+        guard.save();
+        assert_eq!(guard.saved(failure(), true), Next::Stay);
+        assert_eq!(guard.close(true), Next::Stay);
+        assert_eq!(guard.notice(), Some(UNSAVED));
+        // Закрытие во время записи, отказ: окно остаётся, предупреждение впереди.
+        let mut guard = Guard::default();
+        guard.save();
+        guard.close(true);
+        assert_eq!(guard.saved(failure(), true), Next::Stay);
+        assert_eq!(guard.notice(), None);
+        assert_eq!(guard.failure, failure());
+        assert_eq!(guard.close(true), Next::Stay);
+        // Старая ошибка не заслоняет предупреждение и гаснет после удачной записи.
+        assert_eq!(guard.notice(), Some(UNSAVED));
+        guard.save();
+        guard.saved(None, false);
+        assert_eq!(guard.failure, None);
+    }
+
+    #[test]
     fn follow_keeps_the_line_in_place_when_a_page_turns() {
         // Курсор и область просмотра сдвинулись на страницу: докручивать нечего.
-        assert_eq!(follow(35.0, 10.0, 100.0, 20.0, 20.0), 20.0);
+        assert_eq!(follow_cursor(35.0, 10.0, 100.0, 20.0, 20.0), 20.0);
         // Курсор был за окном: доезд приводит к нему.
-        assert_eq!(follow(80.0, 10.0, 100.0, 20.0, 20.0), 51.0);
+        assert_eq!(follow_cursor(80.0, 10.0, 100.0, 20.0, 20.0), 51.0);
     }
 
     #[test]
     fn follow_stops_the_page_at_the_file_edges() {
-        assert_eq!(follow(100.0, 95.0, 100.0, 20.0, 20.0), 5.0);
-        assert_eq!(follow(0.0, 2.0, 100.0, 20.0, -20.0), -2.0);
+        assert_eq!(follow_cursor(100.0, 95.0, 100.0, 20.0, 20.0), 5.0);
+        assert_eq!(follow_cursor(0.0, 2.0, 100.0, 20.0, -20.0), -2.0);
         // Область просмотра в конце файла, курсор далеко выше: страница вниз приводит к курсору.
-        assert_eq!(follow(55.0, 999.0, 999.0, 45.0, 45.0), -944.0);
+        assert_eq!(follow_cursor(55.0, 999.0, 999.0, 45.0, 45.0), -944.0);
         // Область просмотра в начале файла, курсор далеко ниже: страница вверх приводит к курсору.
-        assert_eq!(follow(455.0, 10.0, 999.0, 45.0, -45.0), 401.0);
+        assert_eq!(follow_cursor(455.0, 10.0, 999.0, 45.0, -45.0), 401.0);
     }
 }

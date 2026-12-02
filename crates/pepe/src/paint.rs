@@ -26,8 +26,8 @@ pub struct Painter {
     glyphs: SwashCache,
     /// Разложенные номер и текст видимых строк файла по индексу строки.
     rows: HashMap<usize, (Laid, Laid)>,
-    /// Ширина кадра и масштаб, для которых разложены `rows`.
-    rows_for: (usize, f32),
+    /// Ширина кадра, масштаб и версия текста, для которых разложены `rows`.
+    rows_for: (usize, f32, u64),
 }
 
 struct Laid {
@@ -66,7 +66,7 @@ impl Painter {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
-            rows_for: (0, 0.0),
+            rows_for: (0, 0.0, 0),
         }
     }
 
@@ -78,6 +78,7 @@ impl Painter {
         scale: f32,
         editor: Option<&Editor>,
         caret: bool,
+        status: &str,
     ) {
         pixels.fill(BACKGROUND);
         let Some(editor) = editor else {
@@ -89,11 +90,12 @@ impl Painter {
             rows,
             rows_for,
         } = self;
-        if *rows_for != (width, scale) {
-            rows.clear();
-            *rows_for = (width, scale);
-        }
         let buffer = editor.buffer();
+        let laid_for = (width, scale, buffer.revision());
+        if *rows_for != laid_for {
+            rows.clear();
+            *rows_for = laid_for;
+        }
         let line_height = line_height(scale);
         let status_top = status_top(pixels.len() / width, scale);
         let (first, hidden) = origin(editor, scale);
@@ -141,14 +143,7 @@ impl Painter {
             }
         }
         canvas.pixels[status_top * width..].fill(STATUS_BACKGROUND);
-        let status = format!(
-            " {} · {}:{} · строк: {}",
-            buffer.path().display(),
-            cursor.line + 1,
-            cursor.column + 1,
-            buffer.line_count()
-        );
-        let status = shape(fonts, &status, scale);
+        let status = shape(fonts, status, scale);
         draw(
             &mut canvas,
             fonts,
@@ -160,7 +155,7 @@ impl Painter {
         );
     }
 
-    /// Место в тексте под точкой кадра высотой `height`.
+    /// Ближайшая к точке кадра высотой `height` граница между символами.
     /// `None` - точка вне области текста или её строка не нарисована.
     pub fn locate(
         &self,
@@ -170,6 +165,42 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<Cursor> {
+        let (line, x, stops) = self.row(x, y, height, scale, editor)?;
+        let right = stops.partition_point(|&stop| stop < x);
+        let column = match (right.checked_sub(1), stops.get(right)) {
+            (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
+            (Some(left), None) => left,
+            _ => right,
+        };
+
+        Some(Cursor { line, column })
+    }
+
+    /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.
+    pub fn cell(
+        &self,
+        x: f64,
+        y: f64,
+        height: usize,
+        scale: f32,
+        editor: &Editor,
+    ) -> Option<Cursor> {
+        let (line, x, stops) = self.row(x, y, height, scale, editor)?;
+        let right = stops.partition_point(|&stop| stop <= x);
+        let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
+
+        Some(Cursor { line, column })
+    }
+
+    /// Строка файла под точкой, положение точки от начала её текста и границы её символов.
+    fn row(
+        &self,
+        x: f64,
+        y: f64,
+        height: usize,
+        scale: f32,
+        editor: &Editor,
+    ) -> Option<(usize, f32, &[f32])> {
         if y < 0.0 || y as usize >= status_top(height, scale) {
             return None;
         }
@@ -177,16 +208,8 @@ impl Painter {
         let line = (first + (y as usize + hidden) / line_height(scale))
             .min(editor.buffer().line_count() - 1);
         let (number, text) = self.rows.get(&line)?;
-        let x = x as f32 - number.width;
-        // Ближайшая к точке граница между символами.
-        let right = text.stops.partition_point(|&stop| stop < x);
-        let column = match (right.checked_sub(1), text.stops.get(right)) {
-            (Some(left), Some(stop)) if x - text.stops[left] < stop - x => left,
-            (Some(left), None) => left,
-            _ => right,
-        };
 
-        Some(Cursor { line, column })
+        Some((line, x as f32 - number.width, &text.stops))
     }
 }
 
@@ -320,7 +343,7 @@ mod tests {
 
     fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
         let mut pixels = vec![0; WIDTH * ROW * rows];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(editor), true);
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(editor), true, " статус");
 
         pixels
     }
@@ -416,7 +439,7 @@ mod tests {
             editor.apply(Command::Scroll(scroll));
             let frame = |painter: &mut Painter| {
                 let mut pixels = vec![0; width * ROW * 6];
-                painter.paint(&mut pixels, width, scale, Some(&editor), true);
+                painter.paint(&mut pixels, width, scale, Some(&editor), true, " статус");
 
                 pixels
             };
@@ -443,7 +466,7 @@ mod tests {
                     select: false,
                 });
                 let mut pixels = vec![0; WIDTH * ROW * 6];
-                painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), true);
+                painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), true, " статус");
                 let row = &pixels[line * ROW * WIDTH..][..WIDTH];
                 let x = row.iter().position(|&pixel| pixel == CURSOR).unwrap();
                 let y = (line * ROW + ROW / 2) as f64;
@@ -477,7 +500,7 @@ mod tests {
             select: false,
         });
         let mut pixels = vec![0; WIDTH * ROW * 6];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
         let ink = (plain[0] - 4..WIDTH)
             .find(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
             .unwrap();
@@ -510,6 +533,7 @@ mod tests {
             1.0,
             Some(&editor),
             true,
+            " статус",
         );
         // Строка 3 при прокрутке на 2.5 строки занимает пиксели с 11 по 32.
         let locate = |x: f64| painter.locate(x, 20.0, ROW * 6, 1.0, &editor).unwrap();
@@ -544,7 +568,7 @@ mod tests {
         place(1, 3, false);
         place(3, 2, true);
         let mut pixels = vec![0; WIDTH * ROW * 6];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
         // Колонки кадра, закрашенные выделением в верхнем ряду пикселей строки `line`.
         let selected = |line: usize| -> Vec<usize> {
             (0..WIDTH)
@@ -581,7 +605,7 @@ mod tests {
         let mut painter = Painter::new();
         let mut frame = |caret| {
             let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), caret);
+            painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), caret, " статус");
 
             pixels
         };
@@ -607,13 +631,36 @@ mod tests {
                 .map(|cursor| cursor.line)
         };
         let mut pixels = vec![0; WIDTH * ROW * 6];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
         assert_eq!(line(&painter, &editor), Some(4));
 
         editor.apply(Command::Scroll(7.0));
         assert_eq!(line(&painter, &editor), None);
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
         assert_eq!(line(&painter, &editor), Some(11));
+    }
+
+    #[test]
+    fn edited_line_is_repainted() {
+        let mut editor = editor("edited", "было\nвторая");
+        let mut painter = Painter::new();
+        let frame = |painter: &mut Painter, editor: &Editor| {
+            let mut pixels = vec![0; WIDTH * ROW * 4];
+            painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), false, " статус");
+
+            pixels
+        };
+        let before = frame(&mut painter, &editor);
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Insert("стало\nвторая".into()));
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 0, column: 0 },
+            select: false,
+        });
+        let after = frame(&mut painter, &editor);
+
+        assert_ne!(after, before);
+        assert_eq!(after, frame(&mut Painter::new(), &editor));
     }
 
     #[test]
@@ -627,9 +674,28 @@ mod tests {
             select: false,
         });
         let mut pixels = vec![0; WIDTH * ROW * 4];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
 
         assert!(!pixels.contains(&CURSOR));
+    }
+
+    #[test]
+    fn cell_is_the_character_under_the_point() {
+        let mut editor = editor("cell", "foo(бар");
+        let mut painter = Painter::new();
+        let stops = cursor_columns(&mut editor, &mut painter, 0, 7);
+        let cell = |x: usize| {
+            painter
+                .cell(x as f64, 5.0, ROW * 6, 1.0, &editor)
+                .unwrap()
+                .column
+        };
+
+        // Правая половина последней буквы слова - всё ещё эта буква, а не скобка за ней.
+        assert_eq!(cell(stops[3] - 1), 2);
+        assert_eq!(cell(stops[3] + 1), 3);
+        assert_eq!(cell(0), 0);
+        assert_eq!(cell(WIDTH - 1), 6);
     }
 
     #[test]
@@ -642,6 +708,7 @@ mod tests {
             1.0,
             Some(&editor),
             true,
+            " статус",
         );
         let locate = |x, y| painter.locate(x, y, ROW * 4, 1.0, &editor);
 
@@ -679,7 +746,7 @@ mod tests {
         let editor = editor("wide", &"x".repeat(500));
         for scale in [1.0, 1.5] {
             let mut pixels = vec![0; WIDTH * 100];
-            Painter::new().paint(&mut pixels, WIDTH, scale, Some(&editor), true);
+            Painter::new().paint(&mut pixels, WIDTH, scale, Some(&editor), true, " статус");
             let mut edge = pixels[..WIDTH * 20]
                 .chunks(WIDTH)
                 .flat_map(|row| &row[WIDTH - 20..]);
@@ -692,7 +759,7 @@ mod tests {
     fn frame_lower_than_a_line_is_painted_without_panic() {
         let editor = editor("low", "текст");
         let mut pixels = vec![0; WIDTH * 5];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true, " статус");
 
         assert!(pixels.iter().all(|&pixel| pixel != BACKGROUND));
     }
@@ -703,7 +770,7 @@ mod tests {
         assert_eq!(page(10, 1.0), 1);
     }
 
-    /// Критерий приёмки этапа 2: `cargo test --release -- --ignored --nocapture`.
+    /// Критерии приёмки этапов 2 и 4: `cargo test --release -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn frame_fits_the_budget() {
@@ -736,7 +803,7 @@ mod tests {
                         let target = (editor.top() + step) % lines;
                         editor.apply(Command::Scroll(target - editor.top()));
                         let started = Instant::now();
-                        painter.paint(&mut pixels, width, 1.0, Some(&editor), true);
+                        painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
 
                         started.elapsed().as_secs_f64() * 1e3
                     })
@@ -749,6 +816,31 @@ mod tests {
                 let checked = if sustained { p99 } else { median };
                 assert!(checked < BUDGET, "{kind}, {name}: {checked:.2} мс");
             }
+            // Правка в середине файла: каждый набранный символ сбрасывает кэш строк.
+            let middle = (lines / 2.0) as usize;
+            editor.apply(Command::Scroll(middle as f64 - editor.top()));
+            let cursor = Cursor {
+                line: middle + 5,
+                column: 10,
+            };
+            editor.apply(Command::Place {
+                cursor,
+                select: false,
+            });
+            let mut times: Vec<f64> = (0..300)
+                .map(|_| {
+                    let started = Instant::now();
+                    editor.apply(Command::Type("я".into()));
+                    painter.paint(&mut pixels, width, 1.0, Some(&editor), true, " статус");
+
+                    started.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
+            println!("{kind}, правка: медиана {median:.2} мс, p99 {p99:.2} мс");
+
+            assert!(median < BUDGET, "{kind}, правка: {median:.2} мс");
         }
     }
 }
