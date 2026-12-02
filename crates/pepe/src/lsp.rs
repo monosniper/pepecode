@@ -2,37 +2,47 @@
 //! через его ввод и вывод. Сервер запускается, когда его впервые о чём-то спрашивают.
 
 use std::{
+    ffi::OsString,
     io::{BufRead, BufReader, Write},
+    os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex},
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Sender},
+    },
     thread,
 };
 
+use pepe_core::Snapshot;
 use serde_json::{Value, json};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{app::Event, syntax::Language};
+use crate::app::Event;
+
+/// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
+const LIMIT: usize = 64 << 20;
+static SERVERS: AtomicU64 = AtomicU64::new(1);
+
+/// Текст файла и указатель JSON на место в сообщении, куда его подставляет поток записи:
+/// текст собирается в строку вне UI-потока.
+pub type Text = Option<(Snapshot, &'static str)>;
 
 /// Запущенный языковой сервер.
 pub struct Server {
     process: Child,
-    /// Ввод сервера: в него пишут и окно, и поток чтения ответов.
-    input: Arc<Mutex<ChildStdin>>,
+    /// Номер запуска: с ним приходят события этого сервера.
+    pub id: u64,
+    /// Сообщения серверу: их пишет в его ввод отдельный поток.
+    input: Sender<(Value, Text)>,
     /// Номер следующего запроса.
     next: u64,
 }
 
 impl Server {
     /// Запускает сервер командой `command` (программа и аргументы через пробел) в каталоге
-    /// проекта `root`. Его сообщения приходят событием `Served`, конец работы - событием
-    /// `Stopped`.
-    pub fn start(
-        language: Language,
-        command: &str,
-        root: &Path,
-        proxy: EventLoopProxy<Event>,
-    ) -> Result<Self, String> {
+    /// проекта `root`. Его ответы приходят событием `Served`, конец работы - событием `Stopped`.
+    pub fn start(command: &str, root: &Path, proxy: EventLoopProxy<Event>) -> Result<Self, String> {
         let mut words = command.split_whitespace();
         let program = words.next().ok_or("команда сервера пуста")?;
         let mut process = Command::new(program)
@@ -42,69 +52,95 @@ impl Server {
             .stdout(Stdio::piped())
             // Журнал сервера не нужен ни терминалу редактора, ни его каналам.
             .stderr(Stdio::null())
+            // Своя группа процессов: с сервером завершается и то, что он запустил.
+            .process_group(0)
             .spawn()
             .map_err(|error| format!("не удалось запустить \"{command}\": {error}"))?;
-        let (input, output) = (process.stdin.take(), process.stdout.take());
-        let (Some(input), Some(output)) = (input, output) else {
+        let (pipe, output) = (process.stdin.take(), process.stdout.take());
+        let (Some(mut pipe), Some(output)) = (pipe, output) else {
             return Err("у сервера нет каналов ввода и вывода".into());
         };
-        let input = Arc::new(Mutex::new(input));
+        let id = SERVERS.fetch_add(1, Ordering::Relaxed);
+        let (input, letters) = mpsc::channel::<(Value, Text)>();
+        thread::spawn(move || {
+            for (mut message, text) in letters {
+                if let Some((snapshot, place)) = text {
+                    let mut bytes = Vec::new();
+                    // Запись в память не отказывает.
+                    let _ = snapshot.write_to(&mut bytes);
+                    if let Some(slot) = message.pointer_mut(place) {
+                        *slot = String::from_utf8_lossy(&bytes).into();
+                    }
+                }
+                if write(&mut pipe, &message).is_err() {
+                    return;
+                }
+            }
+        });
         let replies = input.clone();
         thread::spawn(move || {
             let mut output = BufReader::new(output);
             while let Some(message) = read(&mut output) {
-                // Запрос сервера к редактору (настройки, регистрация возможностей) ждёт ответа:
-                // редактор отвечает пустым, иначе сервер может остановиться.
-                if let (Some(id), Some(_)) = (message.get("id"), message.get("method")) {
-                    let reply = json!({"jsonrpc": "2.0", "id": id, "result": null});
-                    if replies
-                        .lock()
-                        .is_ok_and(|mut input| write(&mut *input, &reply).is_err())
-                    {
-                        break;
+                let sent = match (message.get("id"), message.get("method")) {
+                    // Запрос сервера к редактору (настройки, регистрация возможностей) ждёт
+                    // ответа: редактор отвечает пустым, иначе сервер может остановиться.
+                    (Some(request), Some(_)) => {
+                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": null});
+
+                        replies.send((reply, None)).is_ok()
                     }
-                }
-                if proxy.send_event(Event::Served(language, message)).is_err() {
+                    (Some(_), None) => proxy.send_event(Event::Served(id, message)).is_ok(),
+                    // Уведомления сервера (диагностика, ход индексации) редактору не нужны.
+                    _ => true,
+                };
+                if !sent {
                     return;
                 }
             }
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Stopped(language));
+            let _ = proxy.send_event(Event::Stopped(id));
         });
 
         Ok(Self {
             process,
+            id,
             input,
             next: 1,
         })
     }
 
     /// Отправляет запрос и возвращает его номер: с ним придёт ответ.
-    pub fn request(&mut self, method: &str, params: Value) -> Result<u64, String> {
+    pub fn request(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next;
         self.next += 1;
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        self.send(
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            None,
+        );
 
-        Ok(id)
+        id
     }
 
     /// Отправляет уведомление: ответа на него нет.
-    pub fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
-        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    pub fn notify(&self, method: &str, params: Value, text: Text) {
+        self.send(
+            json!({"jsonrpc": "2.0", "method": method, "params": params}),
+            text,
+        );
     }
 
-    fn send(&mut self, message: &Value) -> Result<(), String> {
-        let mut input = self.input.lock().map_err(|error| error.to_string())?;
-
-        write(&mut *input, message)
-            .map_err(|error| format!("сервер не принимает сообщения: {error}"))
+    fn send(&self, message: Value, text: Text) {
+        // Ошибка означает, что сервер завершился: об этом сообщит событие `Stopped`.
+        let _ = self.input.send((message, text));
     }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        // Сервер не переживает редактор. Ошибка означает, что он уже завершился сам.
-        let _ = self.process.kill();
+        // Сервер не переживает редактор: завершается вся его группа, с обёрткой запуска
+        // и потомками. Ошибка означает, что он уже завершился сам.
+        let group = format!("-{}", self.process.id());
+        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
         let _ = self.process.wait();
     }
 }
@@ -134,7 +170,7 @@ fn read(input: &mut impl BufRead) -> Option<Value> {
             length = value.trim().parse::<usize>().ok();
         }
     }
-    let mut body = vec![0; length?];
+    let mut body = vec![0; length.filter(|&length| length <= LIMIT)?];
     input.read_exact(&mut body).ok()?;
 
     serde_json::from_slice(&body).ok()
@@ -157,7 +193,8 @@ pub fn uri(path: &Path) -> String {
 
 /// Путь файла из адреса `file://`.
 pub fn path(uri: &str) -> Option<PathBuf> {
-    let encoded = uri.strip_prefix("file://")?.as_bytes();
+    let local = uri.strip_prefix("file://")?;
+    let encoded = local.strip_prefix("localhost").unwrap_or(local).as_bytes();
     let (mut bytes, mut at) = (Vec::with_capacity(encoded.len()), 0);
     while let Some(&byte) = encoded.get(at) {
         let hex = encoded
@@ -178,7 +215,7 @@ pub fn path(uri: &str) -> Option<PathBuf> {
         }
     }
 
-    Some(String::from_utf8(bytes).ok()?.into())
+    Some(OsString::from_vec(bytes).into())
 }
 
 /// Места из ответа сервера на вопрос об определении: файл, строка и позиция в строке в единицах
@@ -207,16 +244,16 @@ pub fn locations(result: &Value) -> Vec<(PathBuf, usize, usize)> {
     list.iter().filter_map(place).collect()
 }
 
-/// Параметры запроса `initialize`: что редактор умеет принять от сервера.
-pub fn initialize(root: &Path) -> Value {
+/// Параметры запроса `initialize`: что редактор умеет принять от сервера и настройки
+/// сервера `options`.
+pub fn initialize(root: &Path, options: Value) -> Value {
     json!({
         "processId": std::process::id(),
+        "initializationOptions": options,
         "rootUri": uri(root),
         "workspaceFolders": [{"uri": uri(root), "name": "project"}],
         "capabilities": {
-            "general": {"positionEncodings": ["utf-16"]},
             "textDocument": {
-                "synchronization": {"didSave": false},
                 "definition": {"linkSupport": true},
                 "implementation": {"linkSupport": true},
             },
@@ -241,6 +278,8 @@ mod tests {
         assert_eq!(read(&mut input), Some(json!({"id": 1, "текст": "да"})));
         assert_eq!(read(&mut input), Some(json!({})));
         assert_eq!(read(&mut input), None);
+        let huge = format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX);
+        assert_eq!(read(&mut BufReader::new(huge.as_bytes())), None);
         assert_eq!(
             read(&mut BufReader::new(&b"Content-Length: 9\r\n\r\n{}"[..])),
             None
@@ -258,6 +297,11 @@ mod tests {
         );
         assert_eq!(path(&address).as_deref(), Some(file));
         assert_eq!(path("file:///a%2").as_deref(), Some(Path::new("/a%2")));
+        assert_eq!(path("file://localhost/a").as_deref(), Some(Path::new("/a")));
+        assert_eq!(
+            path("file:///%FF").unwrap().as_os_str().as_encoded_bytes(),
+            b"/\xFF"
+        );
         assert_eq!(path("https://x/y"), None);
     }
 

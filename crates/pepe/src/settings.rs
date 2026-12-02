@@ -42,6 +42,7 @@ language.html = on
 # server.javascript = typescript-language-server --stdio
 # server.typescript = typescript-language-server --stdio
 # server.rust = rust-analyzer
+# Языки с одной командой делят один сервер.
 
 # Подпись после строки с курсором: кто и когда менял её последним (git blame).
 blame = on
@@ -258,6 +259,20 @@ mod tests {
                 "настройки, строка 3: нет модуля языка \"cobol\"",
                 "настройки, строка 4: модуль языка включается словом on или off, а не \"maybe\"",
             ]
+        );
+    }
+
+    #[test]
+    fn server_commands_are_set_by_language_name() {
+        let text = "server.php = node /x/i.js --stdio # свой\nserver.rust =\nserver.cobol = c\n";
+        let (settings, problems) = parse(text);
+
+        assert_eq!(settings.servers[0], "node /x/i.js --stdio");
+        assert_eq!(settings.servers[3], "");
+        assert_eq!(settings.servers[1], SERVERS[1]);
+        assert_eq!(
+            problems,
+            ["настройки, строка 3: нет модуля языка \"cobol\""]
         );
     }
 

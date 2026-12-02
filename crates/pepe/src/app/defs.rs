@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, path::PathBuf};
 
-use pepe_core::Cursor;
+use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
 use super::{App, DEFINING, Hit};
@@ -15,11 +15,22 @@ use crate::{
 enum Asked {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
-    /// Мест определения или реализации.
-    Places,
+    /// Мест определения или реализации для файла в этом состоянии текста.
+    Places(PathBuf, u64),
 }
 
-/// Языковой сервер одного языка и то, что редактор ему уже сообщил.
+/// Вопрос серверу: всё о файле и курсоре на момент нажатия.
+struct Question {
+    method: &'static str,
+    language: Language,
+    file: PathBuf,
+    state: u64,
+    text: Snapshot,
+    /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
+    position: (usize, usize),
+}
+
+/// Запущенный языковой сервер и то, что редактор ему уже сообщил.
 pub(super) struct Service {
     server: Server,
     /// Сервер ответил на `initialize`.
@@ -27,20 +38,21 @@ pub(super) struct Service {
     asked: HashMap<u64, Asked>,
     /// Файлы, открытые у сервера: состояние текста, которое он знает, и номер версии.
     opened: HashMap<PathBuf, (u64, i64)>,
-    /// Вопрос, заданный до готовности сервера: метод запроса.
-    wanted: Option<&'static str>,
+    /// Вопрос, заданный до готовности сервера.
+    wanted: Option<Question>,
 }
 
 impl App {
     /// Спрашивает у языкового сервера место определения (`textDocument/definition`) или
-    /// реализации (`textDocument/implementation`) того, что стоит под курсором. Сервер языка
-    /// запускается при первом вопросе; ответ приходит событием `Served`.
+    /// реализации (`textDocument/implementation`) того, что стоит под курсором. Сервер
+    /// запускается при первом вопросе; ответ приходит событием `Served`. Новый вопрос
+    /// отменяет прежний, на который ответа ещё нет.
     pub(super) fn define(&mut self, method: &'static str) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
         let Some(language) = self.language(self.active) else {
-            return self.say("для этого файла нет включённого модуля языка".into());
+            return self.say("языковой сервер: модуль языка выключен или файл больше 1 МБ".into());
         };
         let command = self.commands[language.module()].clone();
         if command.is_empty() {
@@ -49,114 +61,74 @@ impl App {
                 language.id()
             ));
         }
-        if !self.services.contains_key(&language) {
+        let (buffer, cursor) = (editor.buffer(), editor.cursor());
+        let before = buffer.line(cursor.line, 0..cursor.column);
+        let question = Question {
+            method,
+            language,
+            file: buffer.path().to_owned(),
+            state: editor.state(),
+            text: buffer.snapshot(),
+            position: (cursor.line, before.encode_utf16().count()),
+        };
+        if !self.services.contains_key(&command) {
             // Без проекта сервер смотрит на каталог файла.
-            let file = editor.buffer().path();
             let root = match self.has_project() {
                 true => self.tree.root(),
-                false => file.parent().unwrap_or(file),
+                false => question.file.parent().unwrap_or(&question.file),
             };
-            log!("запуск языкового сервера {}: {command}", language.id());
-            let started = Server::start(language, &command, root, self.proxy.clone());
-            let started = started.and_then(|mut server| {
-                let id = server.request("initialize", lsp::initialize(root))?;
-
-                Ok(Service {
-                    server,
-                    ready: false,
-                    asked: HashMap::from([(id, Asked::Start)]),
-                    opened: HashMap::new(),
-                    wanted: None,
-                })
-            });
-            match started {
-                Ok(service) => self.services.insert(language, service),
+            // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
+            // сборки и процедурные макросы.
+            let options = match (language, &self.base) {
+                (Language::Rust, Some(_)) => json!({
+                    "cargo": {"buildScripts": {"enable": false}},
+                    "procMacro": {"enable": false},
+                    "checkOnSave": false,
+                }),
+                _ => Value::Null,
+            };
+            log!("запуск языкового сервера: {command}");
+            match Server::start(&command, root, self.proxy.clone()) {
+                Ok(mut server) => {
+                    let id = server.request("initialize", lsp::initialize(root, options));
+                    let service = Service {
+                        server,
+                        ready: false,
+                        asked: HashMap::from([(id, Asked::Start)]),
+                        opened: HashMap::new(),
+                        wanted: None,
+                    };
+                    self.services.insert(command.clone(), service);
+                }
                 Err(error) => return self.say(error),
-            };
+            }
         }
-        let ready = self.services.get_mut(&language).is_some_and(|service| {
-            service.wanted = Some(method);
-
-            service.ready
-        });
-        self.begin(DEFINING);
-        if ready {
-            self.locate(language);
-        }
-    }
-
-    /// Отправляет готовому серверу отложенный вопрос о показанном файле: сначала текст файла,
-    /// если сервер знает прежний, затем сам вопрос.
-    fn locate(&mut self, language: Language) {
-        let (Some(editor), Some(service)) =
-            (self.tabs.get(self.active), self.services.get_mut(&language))
-        else {
+        let Some(service) = self.services.get_mut(&command) else {
             return;
         };
-        let Some(method) = service.wanted.take() else {
-            return;
-        };
-        let (buffer, cursor) = (editor.buffer(), editor.cursor());
-        let (file, address) = (buffer.path().to_owned(), lsp::uri(buffer.path()));
-        let text = || {
-            let mut text = Vec::new();
-            // Запись в память не отказывает.
-            let _ = buffer.snapshot().write_to(&mut text);
-
-            String::from_utf8_lossy(&text).into_owned()
-        };
-        let state = editor.state();
-        let synced = match service.opened.get(&file).copied() {
-            Some((known, _)) if known == state => Ok(()),
-            Some((_, version)) => {
-                service.opened.insert(file, (state, version + 1));
-                let document = json!({"uri": address, "version": version + 1});
-                let changes = json!([{"text": text()}]);
-                let params = json!({"textDocument": document, "contentChanges": changes});
-
-                service.server.notify("textDocument/didChange", params)
-            }
-            None => {
-                service.opened.insert(file, (state, 1));
-                let document = json!({
-                    "uri": address,
-                    "languageId": language.id(),
-                    "version": 1,
-                    "text": text(),
-                });
-
-                service
-                    .server
-                    .notify("textDocument/didOpen", json!({"textDocument": document}))
-            }
-        };
-        // Позиция в строке считается в единицах UTF-16, как её ждёт сервер.
-        let before = buffer.line(cursor.line, 0..cursor.column);
-        let position = json!({"line": cursor.line, "character": before.encode_utf16().count()});
-        let params = json!({"textDocument": {"uri": address}, "position": position});
-        let asked = synced.and_then(|()| service.server.request(method, params));
-        match asked {
-            Ok(id) => {
-                service.asked.insert(id, Asked::Places);
-            }
-            Err(error) => {
-                self.busy.retain(|&work| work != DEFINING);
-                self.say(error);
-            }
+        service
+            .asked
+            .retain(|_, asked| matches!(asked, Asked::Start));
+        service.wanted = Some(question);
+        if service.ready {
+            ask(service);
+        }
+        if !self.busy.contains(&DEFINING) {
+            self.begin(DEFINING);
         }
     }
 
-    /// Сообщение языкового сервера: ответ на запрос редактора. Остальные сообщения (уведомления,
-    /// запросы сервера) редактору не нужны.
-    pub(super) fn served(&mut self, language: Language, message: Value) {
-        let Some(service) = self.services.get_mut(&language) else {
+    /// Ответ языкового сервера с номером запуска `id` на запрос редактора.
+    pub(super) fn served(&mut self, id: u64, message: Value) {
+        let found = self
+            .services
+            .iter_mut()
+            .find(|(_, service)| service.server.id == id);
+        let Some((command, service)) = found else {
             return;
         };
-        let asked = message
-            .get("id")
-            .and_then(Value::as_u64)
-            .filter(|_| message.get("method").is_none());
-        let Some(asked) = asked.and_then(|id| service.asked.remove(&id)) else {
+        let number = message.get("id").and_then(Value::as_u64);
+        let Some(asked) = number.and_then(|number| service.asked.remove(&number)) else {
             return;
         };
         let failure = message.get("error").map(|error| {
@@ -165,24 +137,37 @@ impl App {
                 .and_then(Value::as_str)
                 .unwrap_or("без объяснения");
 
-            format!("языковой сервер {}: {reason}", language.id())
+            format!("языковой сервер: {reason}")
         });
         match (asked, failure) {
             (Asked::Start, None) => {
                 service.ready = true;
-                if let Err(error) = service.server.notify("initialized", json!({})) {
-                    return self.say(error);
-                }
-                self.locate(language);
+                service.server.notify("initialized", json!({}), None);
+                ask(service);
             }
-            (Asked::Places, None) => {
-                self.busy.retain(|&work| work != DEFINING);
-                let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
-                self.arrive(places);
-            }
-            (_, Some(failure)) => {
-                self.busy.retain(|&work| work != DEFINING);
+            (Asked::Start, Some(failure)) => {
+                // Сервер, который не начал работу, останавливается: следующий вопрос
+                // запустит его заново.
+                let command = command.clone();
+                self.services.remove(&command);
+                self.rest();
                 self.say(failure);
+            }
+            (Asked::Places(file, state), failure) => {
+                self.rest();
+                // Ответ о файле, с которого ушли или который с тех пор правили, отбрасывается.
+                let editor = self.tabs.get(self.active);
+                if editor
+                    .is_none_or(|editor| editor.buffer().path() != file || editor.state() != state)
+                {
+                    return;
+                }
+                match failure {
+                    Some(failure) => self.say(failure),
+                    None => self.arrive(lsp::locations(
+                        message.get("result").unwrap_or(&Value::Null),
+                    )),
+                }
             }
         }
     }
@@ -215,11 +200,92 @@ impl App {
         self.redraw();
     }
 
-    /// Языковой сервер завершился: следующий вопрос запустит его заново.
-    pub(super) fn stopped(&mut self, language: Language) {
-        if self.services.remove(&language).is_some() {
-            self.busy.retain(|&work| work != DEFINING);
-            self.say(format!("языковой сервер {} остановился", language.id()));
+    /// Языковой сервер с номером запуска `id` завершился: следующий вопрос запустит его заново.
+    pub(super) fn stopped(&mut self, id: u64) {
+        let before = self.services.len();
+        self.services.retain(|_, service| service.server.id != id);
+        if self.services.len() != before {
+            self.rest();
+            self.say("языковой сервер остановился".into());
         }
     }
+
+    /// Останавливает серверы, команды которых нет среди команд включённых языков `languages`.
+    pub(super) fn retire(&mut self, languages: &[bool]) {
+        let commands = &self.commands;
+        self.services.retain(|command, _| {
+            (commands.iter().zip(languages)).any(|(kept, &enabled)| enabled && kept == command)
+        });
+        self.rest();
+    }
+
+    /// Вкладка файла закрыта или её текст заменён: серверы забывают свой текст файла
+    /// и читают его с диска.
+    pub(super) fn shut(&mut self, file: &std::path::Path) {
+        for service in self.services.values_mut() {
+            if service.opened.remove(file).is_some() {
+                let document = json!({"textDocument": {"uri": lsp::uri(file)}});
+                service
+                    .server
+                    .notify("textDocument/didClose", document, None);
+            }
+        }
+    }
+
+    /// Снимает подпись о вопросе серверу, когда ответа не ждёт ни один вопрос.
+    fn rest(&mut self) {
+        let waiting = |service: &Service| {
+            let places = |asked| matches!(asked, &Asked::Places(..));
+
+            service.wanted.is_some() || service.asked.values().any(places)
+        };
+        if !self.services.values().any(waiting) {
+            self.busy.retain(|&work| work != DEFINING);
+            self.redraw();
+        }
+    }
+}
+
+/// Отправляет готовому серверу отложенный вопрос: сначала текст файла, если сервер его не знает
+/// или знает другой, затем сам вопрос.
+fn ask(service: &mut Service) {
+    let Some(question) = service.wanted.take() else {
+        return;
+    };
+    let (address, state) = (lsp::uri(&question.file), question.state);
+    match service.opened.get(&question.file).copied() {
+        // Состояние 0 у текста, который не правили с открытия: оно одно и то же до и после
+        // того, как файл перечитан с диска.
+        Some((known, _)) if known == state && state != 0 => {}
+        Some((_, version)) => {
+            service
+                .opened
+                .insert(question.file.clone(), (state, version + 1));
+            let document = json!({"uri": address, "version": version + 1});
+            let params = json!({"textDocument": document, "contentChanges": [{"text": ""}]});
+            let text = Some((question.text, "/params/contentChanges/0/text"));
+            service
+                .server
+                .notify("textDocument/didChange", params, text);
+        }
+        None => {
+            service.opened.insert(question.file.clone(), (state, 1));
+            let language = question.language.id();
+            let document =
+                json!({"uri": address, "languageId": language, "version": 1, "text": ""});
+            let text = Some((question.text, "/params/textDocument/text"));
+            service.server.notify(
+                "textDocument/didOpen",
+                json!({"textDocument": document}),
+                text,
+            );
+        }
+    }
+    let (line, character) = question.position;
+    let position = json!({"line": line, "character": character});
+    let params = json!({"textDocument": {"uri": address}, "position": position});
+    let id = service.server.request(question.method, params);
+    service
+        .asked
+        .insert(id, Asked::Places(question.file, state));
 }

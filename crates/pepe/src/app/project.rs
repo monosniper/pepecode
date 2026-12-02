@@ -147,6 +147,7 @@ impl App {
     pub(super) fn forget(&mut self, index: usize) {
         let closed = self.tabs.remove(index);
         let path = closed.buffer().path();
+        self.shut(path);
         self.colors.remove(path);
         self.pictures.remove(path);
         self.stamps.remove(path);

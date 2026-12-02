@@ -76,6 +76,7 @@ impl App {
                 'f' => self.ask(Ask::Find),
                 'p' => self.ask(Ask::File),
                 'b' if shift => self.ask(Ask::Branch),
+                'b' if event.repeat || self.busy.contains(&OPENING) => {}
                 'b' if self.modifiers.alt_key() => self.define("textDocument/implementation"),
                 'b' => self.define("textDocument/definition"),
                 // В окне просмотра сочетание возвращает список изменённых файлов.

@@ -149,10 +149,10 @@ pub enum Event {
     Reloaded(Buffer, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
-    /// Сообщение языкового сервера этого языка.
-    Served(Language, serde_json::Value),
-    /// Языковой сервер этого языка завершился.
-    Stopped(Language),
+    /// Ответ языкового сервера с этим номером запуска.
+    Served(u64, serde_json::Value),
+    /// Языковой сервер с этим номером запуска завершился.
+    Stopped(u64),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -195,8 +195,8 @@ struct App {
     base: Option<String>,
     /// Строки открытых файлов, изменённые от ревизии просмотра.
     changes: HashMap<PathBuf, Arc<Vec<usize>>>,
-    /// Запущенные языковые серверы и команды их запуска из настроек.
-    services: HashMap<Language, defs::Service>,
+    /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
+    services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
     /// Узел GitLab из настроек: только ему показывается токен.
     gitlab: String,
@@ -600,10 +600,8 @@ impl App {
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
         self.gitlab = settings.gitlab;
-        if std::mem::replace(&mut self.commands, settings.servers.clone()) != settings.servers {
-            // Сервер, запущенный прежней командой, останавливается: следующий вопрос запустит новый.
-            self.services.clear();
-        }
+        self.commands = settings.servers.clone();
+        self.retire(&settings.languages);
         if std::mem::replace(&mut self.blaming, settings.blame) != settings.blame {
             self.blames.clear();
             (0..self.tabs.len()).for_each(|index| self.blame(index));
@@ -735,8 +733,8 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
-            Event::Served(language, message) => return self.served(language, message),
-            Event::Stopped(language) => return self.stopped(language),
+            Event::Served(id, message) => return self.served(id, message),
+            Event::Stopped(id) => return self.stopped(id),
             Event::Branches(names) => return self.branched(names),
             Event::Viewed(Ok((root, base))) => return self.launch(root, base),
             Event::Viewed(Err(error)) | Event::Connected(Err(error)) => return self.say(error),

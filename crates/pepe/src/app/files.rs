@@ -280,6 +280,7 @@ impl App {
                     self.colors.remove(&path);
                     self.blames.remove(&path);
                     self.changes.remove(&path);
+                    self.shut(&path);
                     if let Some(picture) = self.pictures.remove(&path) {
                         self.pictures.insert(moved.clone(), picture);
                     }
