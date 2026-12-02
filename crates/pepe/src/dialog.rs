@@ -1,26 +1,62 @@
 use std::{
     ffi::OsString,
+    io::{self, Read},
     os::unix::ffi::OsStringExt,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
 };
 
-/// Показывает системный диалог выбора каталога и ждёт ответа: вызывать не из UI-потока.
-/// `None` - пользователь закрыл диалог, ничего не выбрав.
-pub fn folder() -> Result<Option<PathBuf>, String> {
-    let output = Command::new("zenity")
-        .args(["--file-selection", "--directory", "--title=Открыть папку"])
-        // Предупреждения GTK не должны попадать в терминал редактора.
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|error| format!("диалог выбора папки: не удалось запустить zenity: {error}"))?;
-    match output.status.code() {
-        Some(0) => Ok(path(output.stdout)),
-        // Отмена и закрытие диалога.
-        Some(1) => Ok(None),
-        code => Err(format!(
-            "диалог выбора папки: zenity завершился с кодом {code:?}"
-        )),
+/// Системный диалог выбора каталога: отдельный процесс `zenity`.
+#[derive(Clone, Default)]
+pub struct Chooser {
+    /// Процесс показанного диалога.
+    shown: Arc<Mutex<Option<Child>>>,
+}
+
+impl Chooser {
+    /// Показывает диалог и ждёт ответа: вызывать не из UI-потока.
+    /// `None` - каталог не выбран: диалог закрыт или `cancel` убрал его.
+    pub fn ask(&self) -> Result<Option<PathBuf>, String> {
+        let mut dialog = Command::new("zenity")
+            .args(["--file-selection", "--directory", "--title=Открыть папку"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            // Предупреждения GTK не должны попадать в терминал редактора.
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => {
+                    "не найден zenity: установите его или запустите pepe <каталог>".into()
+                }
+                _ => format!("диалог выбора папки: {error}"),
+            })?;
+        let stdout = dialog.stdout.take();
+        if let Ok(mut shown) = self.shown.lock() {
+            *shown = Some(dialog);
+        }
+        let mut output = Vec::new();
+        let read = stdout.map(|mut stdout| stdout.read_to_end(&mut output));
+        let dialog = self.shown.lock().ok().and_then(|mut shown| shown.take());
+        let chosen = match (dialog.map(|mut dialog| dialog.wait()), read) {
+            (Some(Ok(status)), Some(Ok(_))) if status.success() => path(output),
+            _ => None,
+        };
+
+        // Коды возврата zenity переопределяются окружением, а для места без локального пути
+        // он печатает мусор: выбранным считается только существующий каталог с полным путём.
+        Ok(chosen.filter(|path| path.is_absolute() && path.is_dir()))
+    }
+
+    /// Убирает показанный диалог: без редактора его окно осталось бы висеть.
+    pub fn cancel(&self) {
+        if let Ok(mut shown) = self.shown.lock()
+            && let Some(mut dialog) = shown.take()
+        {
+            // Ошибка означает, что диалог уже закрылся сам.
+            let _ = dialog.kill();
+            let _ = dialog.wait();
+        }
     }
 }
 

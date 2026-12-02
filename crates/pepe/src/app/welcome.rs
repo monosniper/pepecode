@@ -12,7 +12,7 @@ use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Event};
-use crate::{dialog, paint};
+use crate::paint;
 
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
@@ -67,10 +67,10 @@ impl App {
         if std::mem::replace(&mut self.choosing, true) {
             return;
         }
-        let proxy = self.proxy.clone();
+        let (chooser, proxy) = (self.chooser.clone(), self.proxy.clone());
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Chosen(dialog::folder()));
+            let _ = proxy.send_event(Event::Chosen(chooser.ask()));
         });
     }
 

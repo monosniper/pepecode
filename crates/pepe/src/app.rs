@@ -22,6 +22,7 @@ use winit::{
 
 use crate::{
     clipboard::Clipboard,
+    dialog::Chooser,
     paint::{self, Area, Canvas, Painter},
     save,
     scroll::Scroller,
@@ -113,7 +114,8 @@ struct App {
     recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
     picked: usize,
-    /// Показан диалог выбора папки.
+    chooser: Chooser,
+    /// Показан диалог выбора папки: второй не открывается.
     choosing: bool,
     split: Split,
     /// Ширина, с которой спрятанная панель покажется снова.
@@ -465,6 +467,7 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.chooser.cancel();
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }
@@ -759,6 +762,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         tree: Tree::new(PathBuf::new()),
         recent: Vec::new(),
         picked: 0,
+        chooser: Chooser::default(),
         choosing: false,
         split: Split {
             panel: 0.0,
