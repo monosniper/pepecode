@@ -14,10 +14,12 @@ use winit::{
     event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
+    raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
     window::{CursorIcon, Theme, Window, WindowId},
 };
 
 use crate::{
+    clipboard::Clipboard,
     paint::{self, Painter},
     save,
     scroll::Scroller,
@@ -37,8 +39,12 @@ const INDENT: &str = "    ";
 const UNSAVED: &str =
     "есть несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - выйти без сохранения";
 const CLOSING: &str = "окно закроется, когда файл запишется";
+const CLIPBOARD_BUSY: &str =
+    "буфер обмена ждёт ответа на вставку: копирование и вырезание недоступны";
 
 type Outcome = Result<(), Box<dyn Error>>;
+/// Состояние текста, курсор и выделение: место, в которое просили вставить текст.
+type Place = (u64, Cursor, Option<(Cursor, Cursor)>);
 
 /// Что делать с областью просмотра после команды.
 enum Follow {
@@ -138,14 +144,22 @@ impl Guard {
 }
 
 /// Результат работы фонового потока.
-enum Event {
+pub enum Event {
     Loaded(Result<Buffer, String>),
+    /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
+    Pasted(Result<Option<String>, String>),
     /// Состояние редактора, записанное на диск, либо текст ошибки.
     Saved(Result<u64, String>),
 }
 
 struct App {
     painter: Painter,
+    /// Стоит раньше окна: поток буфера обмена останавливается до закрытия дисплея и при панике.
+    clipboard: Option<Clipboard>,
+    /// Место, куда запрошена вставка, пока на запрос нет ответа.
+    pasting: Option<Place>,
+    /// Сообщение о буфере обмена в строке статуса до следующего действия.
+    notice: Option<String>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     editor: Option<Editor>,
     scroller: Scroller,
@@ -178,6 +192,14 @@ impl App {
         window.set_cursor(CursorIcon::Text);
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
+        let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {
+            return Err("буфер обмена работает только под Wayland".into());
+        };
+        // SAFETY: соединение с дисплеем живёт до конца цикла событий. Поток буфера обмена
+        // останавливается раньше, в `exiting`; если он не остановился, процесс завершается там же,
+        // не закрывая дисплей. При панике то же делает `drop` поля `clipboard`, стоящего до окна.
+        self.clipboard =
+            Some(unsafe { Clipboard::new(display.display.as_ptr(), self.proxy.clone()) });
 
         Ok(())
     }
@@ -231,7 +253,7 @@ impl App {
         let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
             return;
         };
-        let noticed = self.guard.acted();
+        let noticed = self.guard.acted() | self.notice.take().is_some();
         self.scroller.stop();
         self.blinked = Instant::now();
         let changed = editor.apply(command);
@@ -382,7 +404,7 @@ impl App {
     }
 
     fn status(&self) -> String {
-        match (self.guard.notice(), &self.editor) {
+        match (self.guard.notice().or(self.notice.as_deref()), &self.editor) {
             (Some(notice), _) => format!(" {notice}"),
             (None, Some(editor)) => format!(
                 " {}{} · {}:{} · строк: {}{}",
@@ -423,6 +445,51 @@ impl App {
         }
     }
 
+    /// Ctrl+C, Ctrl+X и Ctrl+V. Запросы вставки идут по одному; пока ответа нет, поток буфера
+    /// обмена занят, и вырезание удалило бы текст, не скопировав его.
+    fn exchange(&mut self, letter: char) {
+        let (Some(clipboard), Some(editor)) = (&self.clipboard, &self.editor) else {
+            return;
+        };
+        match (letter, editor.selected_text(), &self.pasting) {
+            ('v', _, None) => {
+                self.pasting = Some((editor.state(), editor.cursor(), editor.selection()));
+                clipboard.paste();
+            }
+            ('v', ..) => {}
+            (_, Some(_), Some(_)) => self.say(CLIPBOARD_BUSY.into()),
+            (_, Some(text), None) => {
+                clipboard.copy(text);
+                if letter == 'x' {
+                    self.act(Command::Delete(Motion::Left), Follow::Reveal);
+                }
+            }
+            (_, None, _) => {}
+        }
+    }
+
+    /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
+    /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
+    fn pasted(&mut self, pasted: Result<Option<String>, String>) {
+        let asked = self.pasting.take();
+        let now = self
+            .editor
+            .as_ref()
+            .map(|editor| (editor.state(), editor.cursor(), editor.selection()));
+        match pasted {
+            Ok(Some(text)) if asked == now => self.act(Command::Insert(text), Follow::Reveal),
+            Ok(_) => {}
+            Err(error) => self.say(format!("буфер обмена: {error}")),
+        }
+    }
+
+    fn say(&mut self, notice: String) {
+        self.notice = Some(notice);
+        if let Some(surface) = &self.surface {
+            surface.window().request_redraw();
+        }
+    }
+
     fn is_dirty(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::is_dirty)
     }
@@ -441,6 +508,7 @@ impl App {
                 'z' => self.act(Command::Undo, Follow::Reveal),
                 'y' => self.act(Command::Redo, Follow::Reveal),
                 'a' => self.act(Command::SelectAll, Follow::Stay),
+                'c' | 'x' | 'v' => self.exchange(letter),
                 _ => {}
             }
 
@@ -505,6 +573,7 @@ impl ApplicationHandler<Event> for App {
         match event {
             Event::Loaded(Ok(buffer)) => self.editor = Some(Editor::new(buffer)),
             Event::Loaded(Err(message)) => return self.check(Err(message.into()), event_loop),
+            Event::Pasted(pasted) => return self.pasted(pasted),
             Event::Saved(saved) => {
                 let failure = saved.as_ref().err().cloned();
                 if let (Ok(state), Some(editor)) = (saved, &mut self.editor) {
@@ -516,6 +585,21 @@ impl ApplicationHandler<Event> for App {
         }
         if let Some(surface) = &self.surface {
             surface.window().request_redraw();
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(saver) = self.saver.take() {
+            let _ = saver.join();
+        }
+        if let Some(clipboard) = &mut self.clipboard
+            && !clipboard.stop()
+        {
+            // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
+            if let Some(error) = &self.error {
+                eprintln!("pepe: {error}");
+            }
+            std::process::exit(self.error.is_some().into());
         }
     }
 
@@ -624,7 +708,10 @@ fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
         (letter, None, _) if letter.is_ascii_alphabetic() => Some(letter.to_ascii_lowercase()),
         (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => match code {
             KeyCode::KeyA => Some('a'),
+            KeyCode::KeyC => Some('c'),
             KeyCode::KeyS => Some('s'),
+            KeyCode::KeyV => Some('v'),
+            KeyCode::KeyX => Some('x'),
             KeyCode::KeyY => Some('y'),
             KeyCode::KeyZ => Some('z'),
             _ => None,
@@ -696,6 +783,9 @@ pub fn run(path: PathBuf) -> Outcome {
     });
     let mut app = App {
         painter: Painter::new(),
+        clipboard: None,
+        pasting: None,
+        notice: None,
         surface: None,
         editor: None,
         scroller: Scroller::new(Instant::now()),
@@ -712,12 +802,7 @@ pub fn run(path: PathBuf) -> Outcome {
         proxy,
         error: None,
     };
-    let run = event_loop.run_app(&mut app);
-    // Начатая запись файла доводится до конца при любом выходе.
-    if let Some(saver) = app.saver.take() {
-        let _ = saver.join();
-    }
-    run?;
+    event_loop.run_app(&mut app)?;
 
     app.error.map_or(Ok(()), Err)
 }
@@ -772,6 +857,7 @@ mod tests {
         // Русская раскладка: Ы на месте S.
         assert_eq!(shortcut(&key("ы"), code(KeyCode::KeyS)), Some('s'));
         assert_eq!(shortcut(&key("щ"), code(KeyCode::KeyO)), None);
+        assert_eq!(shortcut(&key("м"), code(KeyCode::KeyV)), Some('v'));
         // Dvorak: на месте Z стоит точка с запятой.
         assert_eq!(shortcut(&key(";"), code(KeyCode::KeyZ)), None);
         assert_eq!(

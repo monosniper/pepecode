@@ -150,7 +150,7 @@ pub enum Command {
     SelectAll,
     /// Набранный текст вместо выделения; набранное подряд отменяется одним шагом.
     Type(String),
-    /// Вставленный текст вместо выделения; отменяется отдельным шагом.
+    /// Вставленный текст вместо выделения, с переводами строк файла; отменяется отдельным шагом.
     Insert(String),
     /// Перевод строки вместо выделения, с отступом текущей строки.
     NewLine,
@@ -229,6 +229,12 @@ impl Editor {
             .then(|| (self.anchor.min(self.cursor), self.anchor.max(self.cursor)))
     }
 
+    pub fn selected_text(&self) -> Option<String> {
+        let range = self.selected();
+
+        (!range.is_empty()).then(|| self.buffer.text.slice(range).to_string())
+    }
+
     /// Отличается ли текст от записанного на диск.
     pub fn is_dirty(&self) -> bool {
         self.state() != self.saved
@@ -294,7 +300,12 @@ impl Editor {
 
                 self.select(Cursor { line: 0, column: 0 }, end)
             }
-            Command::Type(text) | Command::Insert(text) => self.edit(self.selected(), &text, typed),
+            Command::Type(text) => self.edit(self.selected(), &text, true),
+            Command::Insert(text) => {
+                let range = self.selected();
+
+                self.edit(range.clone(), &self.fit(&text, range), false)
+            }
             Command::NewLine => {
                 let start = self.selection().map_or(self.cursor, |(start, _)| start);
                 let indent = self
@@ -303,18 +314,11 @@ impl Editor {
                     .chars()
                     .take(start.column)
                     .take_while(|ch| matches!(ch, ' ' | '\t'));
-                let range = self.selected();
-                let text = &self.buffer.text;
-                let before = range.start.checked_sub(1).map(|at| text.char(at));
-                let after = (range.end < text.len_chars()).then(|| text.char(range.end));
-                // Одиночные `\r` и `\n` рядом слились бы в один перевод строки.
-                let line_break = match (self.buffer.line_break, before, after) {
-                    ("\n", Some('\r'), _) | ("\r", _, Some('\n')) => "\r\n",
-                    (line_break, ..) => line_break,
-                };
-                let text: String = line_break.chars().chain(indent).collect();
+                let text: String = self.buffer.line_break.chars().chain(indent).collect();
 
-                self.edit(range, &text, false)
+                let range = self.selected();
+
+                self.edit(range.clone(), &self.fit(&text, range), false)
             }
             Command::Delete(motion) => {
                 let mut range = self.selected();
@@ -377,6 +381,30 @@ impl Editor {
             std::mem::replace(&mut self.cursor, cursor),
             std::mem::replace(&mut self.anchor, anchor),
         ) != (cursor, anchor)
+    }
+
+    /// Текст для вставки на место `range`: переводы строк приведены к переводу файла, а на краях
+    /// дополнены так, чтобы не слиться с одиночным соседним `\r` или `\n` в один перевод.
+    fn fit(&self, text: &str, range: Range<usize>) -> String {
+        let rope = &self.buffer.text;
+        let before = range.start.checked_sub(1).map(|at| rope.char(at));
+        let after = (range.end < rope.len_chars()).then(|| rope.char(range.end));
+        let mut text = if text.contains('\r') {
+            text.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            text.to_owned()
+        };
+        if self.buffer.line_break != "\n" {
+            text = text.replace('\n', self.buffer.line_break);
+        }
+        if text.starts_with('\n') && before == Some('\r') {
+            text.insert(0, '\r');
+        }
+        if text.ends_with('\r') && after == Some('\n') {
+            text.push('\n');
+        }
+
+        text
     }
 
     /// Заменяет символы `range` на `text` и ставит курсор после вставленного.
@@ -1023,6 +1051,47 @@ mod tests {
 
         assert_eq!(written, "раз\r\nдва".as_bytes());
         assert_eq!(snapshot.path(), editor.buffer().path());
+    }
+
+    #[test]
+    fn inserted_text_takes_the_line_break_of_the_file() {
+        let pasted = "раз\r\nдва\rтри\nчетыре";
+        for (name, file, expected) in [
+            ("paste-lf", "x\ny", "раз\nдва\nтри\nчетыреx\ny"),
+            ("paste-crlf", "x\r\ny", "раз\r\nдва\r\nтри\r\nчетыреx\r\ny"),
+            ("paste-cr", "x\ry", "раз\rдва\rтри\rчетыреx\ry"),
+        ] {
+            let mut editor = Editor::new(buffer(name, file));
+            editor.apply(Command::Insert(pasted.into()));
+
+            assert_eq!(text(&editor), expected);
+            assert_eq!(editor.cursor(), Cursor { line: 3, column: 6 });
+            editor.apply(Command::Undo);
+            assert_eq!(text(&editor), file);
+        }
+    }
+
+    #[test]
+    fn inserted_line_breaks_do_not_merge_with_lone_neighbours() {
+        let mut editor = Editor::new(buffer("paste-mixed", "а\nб\rв"));
+        place(&mut editor, 2, 0, false);
+        editor.apply(Command::Insert("\nx".into()));
+        assert_eq!(text(&editor), "а\nб\r\r\nxв");
+
+        let mut editor = Editor::new(buffer("paste-mixed-cr", "а\rб\nв"));
+        place(&mut editor, 1, 1, false);
+        editor.apply(Command::Insert("x\n".into()));
+        assert_eq!(text(&editor), "а\rбx\r\n\nв");
+    }
+
+    #[test]
+    fn selected_text_is_copied_with_its_line_breaks() {
+        let mut editor = Editor::new(buffer("copy", "раз\r\nдва"));
+        assert_eq!(editor.selected_text(), None);
+        place(&mut editor, 0, 1, false);
+        place(&mut editor, 1, 2, true);
+
+        assert_eq!(editor.selected_text().as_deref(), Some("аз\r\nдв"));
     }
 
     #[test]
