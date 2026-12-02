@@ -1,0 +1,190 @@
+use std::{
+    borrow::Cow,
+    fs::File,
+    io::{self, BufReader},
+    ops::Range,
+    path::{Path, PathBuf},
+};
+
+use ropey::{Rope, RopeSlice};
+
+pub struct Buffer {
+    pub(crate) path: PathBuf,
+    pub(crate) text: Rope,
+    /// Перевод строки файла: им разделяются новые строки.
+    pub(crate) line_break: &'static str,
+    /// Оценка сверху длины самой длинной строки, см. `longest_line`.
+    longest: usize,
+}
+
+impl Buffer {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let text = Rope::from_reader(BufReader::new(File::open(path)?))?;
+        let first = text.line(0);
+        let end = |back: usize| first.len_chars().checked_sub(back).map(|at| first.char(at));
+        let line_break = match (end(2), end(1)) {
+            (Some('\r'), Some('\n')) => "\r\n",
+            (_, Some('\r')) => "\r",
+            _ => "\n",
+        };
+
+        Ok(Self {
+            path: path.to_owned(),
+            longest: longest(text.lines()),
+            text,
+            line_break,
+        })
+    }
+
+    /// Длина самой длинной строки в символах, оценка сверху: с переводом строки, и после правки,
+    /// укоротившей самую длинную строку, не уменьшается. Точный пересчёт стоит прохода по файлу.
+    pub fn longest_line(&self) -> usize {
+        self.longest
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Число переводов строки плюс один: пустой файл - одна строка, `"a\n"` - две.
+    pub fn line_count(&self) -> usize {
+        self.text.len_lines()
+    }
+
+    /// Число символов строки без завершающего перевода строки.
+    pub fn line_len(&self, index: usize) -> usize {
+        self.content(index).len_chars()
+    }
+
+    /// Символы строки с номерами из `range`, без завершающего перевода строки;
+    /// часть `range` за концом строки отбрасывается.
+    pub fn line(&self, index: usize, range: Range<usize>) -> Cow<'_, str> {
+        self.part(index, range).into()
+    }
+
+    /// Совпадают ли символы строки с номерами из `range` с `text`.
+    pub fn line_is(&self, index: usize, range: Range<usize>, text: &str) -> bool {
+        self.part(index, range) == text
+    }
+
+    pub fn line_chars(&self, index: usize) -> impl Iterator<Item = char> + '_ {
+        self.content(index).chars()
+    }
+
+    fn part(&self, index: usize, range: Range<usize>) -> RopeSlice<'_> {
+        let line = self.content(index);
+        let len = line.len_chars();
+
+        line.slice(range.start.min(len)..range.end.min(len))
+    }
+
+    /// Строка без завершающего перевода строки.
+    pub(crate) fn content(&self, index: usize) -> RopeSlice<'_> {
+        let line = self.text.line(index);
+        let mut len = line.len_chars();
+        while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
+            len -= 1;
+        }
+
+        line.slice(..len)
+    }
+
+    /// Номер символа от начала текста.
+    pub(crate) fn index(&self, cursor: Cursor) -> usize {
+        self.text.line_to_char(cursor.line) + cursor.column
+    }
+
+    /// Место символа с номером `index`. Номер между `\r` и `\n` одного перевода строки
+    /// даёт конец строки перед ним.
+    pub(crate) fn cursor(&self, index: usize) -> Cursor {
+        let line = self.text.char_to_line(index);
+        let column = index - self.text.line_to_char(line);
+
+        Cursor {
+            line,
+            column: column.min(self.content(line).len_chars()),
+        }
+    }
+
+    /// Заменяет символы `range` на `text`.
+    pub(crate) fn replace(&mut self, range: Range<usize>, text: &str) {
+        self.text.remove(range.clone());
+        self.text.insert(range.start, text);
+        let first = self.text.char_to_line(range.start);
+        let last = self.text.char_to_line(range.start + text.chars().count());
+        let touched = self.text.lines_at(first).take(last - first + 1);
+        self.longest = self.longest.max(longest(touched));
+    }
+}
+
+fn longest<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
+    lines.map(|line| line.len_chars()).max().unwrap_or(0)
+}
+
+/// Снимок текста для записи на диск вне UI-потока.
+pub struct Snapshot {
+    pub(crate) path: PathBuf,
+    pub(crate) text: Rope,
+}
+
+impl Snapshot {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn write_to(&self, writer: impl io::Write) -> io::Result<()> {
+        self.text.write_to(writer)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cursor {
+    pub line: usize,
+    /// Число символов строки слева от курсора.
+    pub column: usize,
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn buffer(name: &str, content: &str) -> Buffer {
+        let path = std::env::temp_dir().join(format!("pepe-core-{}-{name}", std::process::id()));
+        std::fs::write(&path, content).unwrap();
+        let buffer = Buffer::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        buffer
+    }
+
+    fn lines(name: &str, content: &str) -> Vec<String> {
+        let buffer = buffer(name, content);
+
+        (0..buffer.line_count())
+            .map(|index| buffer.line(index, 0..5).into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn splits_on_lf_crlf_and_cr() {
+        assert_eq!(
+            lines("breaks", "a\r\nпривет мир\nb\rc"),
+            ["a", "приве", "b", "c"]
+        );
+    }
+
+    #[test]
+    fn empty_file_is_one_empty_line() {
+        assert_eq!(lines("empty", ""), [""]);
+    }
+
+    #[test]
+    fn trailing_line_break_adds_an_empty_line() {
+        assert_eq!(lines("trailing", "a\n"), ["a", ""]);
+    }
+
+    #[test]
+    fn missing_file_is_an_error() {
+        assert!(Buffer::open(Path::new("/nonexistent/pepe")).is_err());
+    }
+}
