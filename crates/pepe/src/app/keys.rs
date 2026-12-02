@@ -85,7 +85,7 @@ impl App {
             return;
         }
         if self.browsing {
-            return self.browse(&event.logical_key);
+            return self.browse(&event.logical_key, event.repeat);
         }
         match event.logical_key {
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),

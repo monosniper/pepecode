@@ -12,6 +12,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
+use super::files::stamp;
 use super::{
     App, Ask, Event, LISTING, OPENING, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale,
 };
@@ -22,11 +23,18 @@ const TAB_UNSAVED: &str =
 
 impl App {
     /// Читает каталог в фоновом потоке; содержимое приходит событием `Listed`.
-    pub(super) fn list(&mut self, dir: PathBuf) {
-        self.begin(LISTING);
+    /// `quiet` - сверка с диском, о которой пользователь не просил: без подписи в строке
+    /// статуса; каталог, который не читается, считается пустым.
+    pub(super) fn list(&mut self, dir: PathBuf, quiet: bool) {
+        if !quiet {
+            self.begin(LISTING);
+        }
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let listed = read(&dir).map_err(|error| format!("{}: {error}", dir.display()));
+            let listed = match read(&dir) {
+                Err(_) if quiet => Ok(Vec::new()),
+                listed => listed.map_err(|error| format!("{}: {error}", dir.display())),
+            };
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Listed(dir, listed));
         });
@@ -56,6 +64,7 @@ impl App {
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let created = template.map_or(Ok(()), |template| create(&path, template));
+            let known = stamp(&path);
             // Канал или устройство читались бы без конца, и клавиши ждали бы файла вечно.
             let regular = created.and_then(|()| match fs::metadata(&path)?.is_file() {
                 true => Ok(()),
@@ -64,6 +73,8 @@ impl App {
             let loaded = regular
                 .and_then(|()| Buffer::open(&path))
                 .map_err(|error| format!("{}: {error}", path.display()));
+            // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
+            let _ = proxy.send_event(Event::Stamped(path.clone(), known));
             // Картинка приходит раньше вкладки: вкладка встаёт уже с ней.
             if loaded.is_ok() && picture::is_picture(&path) {
                 let pictured = Event::Pictured(path.clone(), picture::open(&path));
@@ -125,11 +136,18 @@ impl App {
 
             return self.say(TAB_UNSAVED.into());
         }
-        let closed = self.tabs.remove(index);
-        self.colors.remove(closed.buffer().path());
-        self.pictures.remove(closed.buffer().path());
+        self.forget(index);
         self.active = after_close(self.active, index, self.tabs.len());
         self.settle();
+    }
+
+    /// Убирает вкладку `index` и всё, что помнилось о её файле.
+    pub(super) fn forget(&mut self, index: usize) {
+        let closed = self.tabs.remove(index);
+        let path = closed.buffer().path();
+        self.colors.remove(path);
+        self.pictures.remove(path);
+        self.stamps.remove(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
@@ -137,6 +155,7 @@ impl App {
         self.scroller.stop();
         self.sideways.stop();
         (self.dragging, self.grabbed, self.clicked) = (false, None, None);
+        self.doomed = None;
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self
             .prompt
@@ -175,6 +194,7 @@ impl App {
         };
         let window = surface.window();
         let scale = scale(window, self.split);
+        self.doomed = None;
         if self.listing {
             return self.pick_hit((self.mouse.y / paint::line_height(scale) as f64) as usize);
         }
@@ -192,7 +212,7 @@ impl App {
         match self.tree.nodes().get(row) {
             Some(node) if node.dir => {
                 if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
-                    self.list(dir);
+                    self.list(dir, false);
                 }
                 // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
                 self.tree.scroll(0.0, self.tree_page());
@@ -207,7 +227,7 @@ impl App {
 
     /// Клавиша, нажатая, пока клавиши принимает панель файлов: стрелки ходят по дереву,
     /// Enter раскрывает каталог или открывает файл, Escape возвращает клавиши редактору.
-    pub(super) fn browse(&mut self, key: &Key) {
+    pub(super) fn browse(&mut self, key: &Key, repeat: bool) {
         let Key::Named(key) = key else {
             return;
         };
@@ -232,6 +252,8 @@ impl App {
         match key {
             NamedKey::Insert => return self.ask_create(),
             NamedKey::F2 => return self.ask_rename(),
+            // Удержание Delete не считается вторым нажатием.
+            NamedKey::Delete if repeat => return,
             NamedKey::Delete => return self.trash(),
             _ => {}
         }

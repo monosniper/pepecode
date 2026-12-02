@@ -79,6 +79,12 @@ impl Tree {
             .map(|node| node.path.clone());
     }
 
+    /// Выбирает строку с путём `path`; её может ещё не быть в дереве: выбор встанет на неё,
+    /// когда её каталог будет прочитан.
+    pub fn choose(&mut self, path: PathBuf) {
+        self.selected = Some(path);
+    }
+
     /// Двигает выбор на `rows` строк; без выбранной строки выбирает первую.
     pub fn step(&mut self, rows: isize) {
         let index = self
@@ -281,7 +287,15 @@ mod tests {
         );
         assert!(tree.list(Path::new("/p/src"), entries(&["main.rs"])));
         assert_eq!(rows(&tree), [".git/+", "src/-", " main.rs", "new.rs"]);
+        // Раскрытый каталог стал файлом: строк под ним нет.
+        tree.list(Path::new("/p"), entries(&["src", "new.rs"]));
+        assert_eq!(rows(&tree), ["new.rs", "src"]);
+        // Выбор по пути встаёт на строку, когда она появляется.
+        tree.choose("/p/b.rs".into());
+        assert_eq!(tree.selected(), None);
         tree.list(Path::new("/p"), entries(&["b.rs", "src/", "A.md", ".git/"]));
+        assert_eq!(tree.selected(), Some(3));
+        assert_eq!(tree.toggle(1), Some(Path::new("/p/src")));
         assert_eq!(tree.toggle(1), None);
         assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
     }

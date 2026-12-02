@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, mpsc::Sender},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use pepe_core::{Buffer, Command, Cursor, Editor, Entry, Snapshot, Tree};
@@ -78,6 +78,9 @@ struct Split {
     zoom: f32,
 }
 
+/// Время правки и размер файла на диске.
+type Stamp = (Option<SystemTime>, u64);
+
 /// Часть окна под указателем мыши.
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
@@ -119,6 +122,8 @@ pub enum Event {
     Colored(PathBuf, Result<Colors, String>),
     /// Картинка из файла декодирована, либо текст ошибки.
     Pictured(PathBuf, Result<Picture, String>),
+    /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
+    Stamped(PathBuf, Option<Stamp>),
     /// Файл, изменившийся на диске, прочитан заново; номер - состояние текста вкладки при сверке.
     Reloaded(Buffer, u64),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
@@ -161,6 +166,8 @@ struct App {
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
+    /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
+    stamps: HashMap<PathBuf, Stamp>,
     /// Картинки открытых файлов.
     pictures: HashMap<PathBuf, Arc<Picture>>,
     /// Цвета подсветки открытых файлов.
@@ -478,15 +485,30 @@ impl App {
                 self.begin(SAVING);
                 let dirty = self.tabs.iter_mut().filter(|editor| editor.is_dirty());
                 let jobs: Vec<_> = dirty
-                    .map(|editor| (editor.snapshot(), editor.state()))
+                    .map(|editor| {
+                        let known = self.stamps.get(editor.buffer().path()).copied();
+
+                        (editor.snapshot(), editor.state(), known)
+                    })
                     .collect();
                 let proxy = self.proxy.clone();
                 self.saver = Some(thread::spawn(move || {
-                    let write = |(snapshot, state): (Snapshot, u64)| {
+                    let write = |(snapshot, state, known): (Snapshot, u64, Option<Stamp>)| {
                         let path = snapshot.path().to_owned();
-                        let saved = save::write(&snapshot).map(|()| state).map_err(|error| {
-                            format!("не удалось сохранить {}: {error}", path.display())
-                        });
+                        let now = files::stamp(&path);
+                        // Файл на диске не тот, что редактор читал или писал: запись затёрла бы
+                        // чужие изменения. Отметка обновляется, и повторное сохранение пишет.
+                        let saved = if now.is_some() && known.is_some() && now != known {
+                            Err(format!(
+                                "{} изменён на диске вне редактора: Ctrl+S ещё раз запишет поверх",
+                                path.display()
+                            ))
+                        } else {
+                            save::write(&snapshot).map(|()| state).map_err(|error| {
+                                format!("не удалось сохранить {}: {error}", path.display())
+                            })
+                        };
+                        let _ = proxy.send_event(Event::Stamped(path.clone(), files::stamp(&path)));
 
                         (path, saved)
                     };
@@ -634,12 +656,15 @@ impl ApplicationHandler<Event> for App {
                 if !self.tree.list(&dir, entries) {
                     return;
                 }
+                // Строк могло стать меньше, чем над областью просмотра дерева.
+                self.tree.scroll(0.0, self.tree_page());
             }
-            Event::Loaded(Err(message))
-            | Event::Listed(_, Err(message))
-            | Event::Failed(message) => {
+            Event::Loaded(Err(message)) => {
                 // Файл, ради места в котором его открывали, не открылся.
                 self.landing = None;
+                return self.say(message);
+            }
+            Event::Listed(_, Err(message)) | Event::Failed(message) => {
                 return self.say(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
@@ -648,6 +673,13 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
+            Event::Stamped(path, stamp) => {
+                match stamp {
+                    Some(stamp) => self.stamps.insert(path, stamp),
+                    None => self.stamps.remove(&path),
+                };
+                return;
+            }
             Event::Pictured(path, Ok(picture)) => {
                 // Вкладка этого файла встаёт следом: картинку ей отдаёт `settle`.
                 self.pictures.insert(path, Arc::new(picture));
@@ -997,6 +1029,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         syntax: Some(syntax::start(proxy.clone())),
         colors: HashMap::new(),
         pictures: HashMap::new(),
+        stamps: HashMap::new(),
         languages: settings.languages,
         busy: Vec::new(),
         prompt: None,

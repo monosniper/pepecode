@@ -9,9 +9,10 @@ use std::{
     thread,
 };
 
-use pepe_core::Buffer;
+use pepe_core::{Buffer, Command, Editor};
 
-use super::{App, Ask, Event, Prompt, project::after_close};
+use super::{App, Ask, Event, Prompt, Stamp, project::after_close};
+use crate::settings;
 
 /// Что сделано с файлом или каталогом на диске.
 pub enum Filed {
@@ -30,25 +31,26 @@ impl App {
         if self.has_project() {
             let open = self.tree.nodes().iter().filter(|node| node.open);
             let dirs: Vec<_> = open.map(|node| node.path.clone()).collect();
-            self.list(self.tree.root().to_owned());
-            dirs.into_iter().for_each(|dir| self.list(dir));
+            self.list(self.tree.root().to_owned(), true);
+            dirs.into_iter().for_each(|dir| self.list(dir, true));
         }
-        // Файл с несохранёнными правками не перечитывается: правки важнее.
+        // Файл с несохранёнными правками не перечитывается: правки важнее. Читается только
+        // файл, у которого на диске сменились время правки или размер.
         let clean = self.tabs.iter().filter(|editor| !editor.is_dirty());
         for editor in clean.filter(|editor| editor.buffer().is_supported()) {
-            let (text, state, proxy) = (
-                editor.buffer().snapshot(),
+            let path = editor.buffer().path().to_owned();
+            let (known, state, proxy) = (
+                self.stamps.get(&path).copied(),
                 editor.state(),
                 self.proxy.clone(),
             );
             thread::spawn(move || {
-                let mut ours = Vec::new();
-                // Запись в память не отказывает.
-                let _ = text.write_to(&mut ours);
-                // Файл, который не читается, остаётся в редакторе как был.
-                let changed = fs::read(text.path()).is_ok_and(|disk| disk != ours);
-                if let Some(buffer) = changed.then(|| Buffer::open(text.path()).ok()).flatten() {
+                let now = stamp(&path);
+                // Файл, который пропал или не читается, остаётся в редакторе как был.
+                let changed = now.is_some() && now != known;
+                if let Some(buffer) = changed.then(|| Buffer::open(&path).ok()).flatten() {
                     // Ошибка отправки означает, что цикл событий уже завершён.
+                    let _ = proxy.send_event(Event::Stamped(path, now));
                     let _ = proxy.send_event(Event::Reloaded(buffer, state));
                 }
             });
@@ -56,19 +58,30 @@ impl App {
     }
 
     /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
-    /// не правили.
+    /// не правили и несохранённых правок в ней нет.
     pub(super) fn reloaded(&mut self, buffer: Buffer, state: u64) {
         let Some(index) = self.tab_of(buffer.path()) else {
             return;
         };
-        if self.tabs[index].state() != state || !buffer.is_supported() {
+        let editor = &self.tabs[index];
+        if editor.state() != state || editor.is_dirty() || !buffer.is_supported() {
             return;
         }
         log!("перечитан с диска {}", buffer.path().display());
-        self.tabs[index].reload(buffer);
+        self.tabs[index].apply(Command::Reload(buffer));
         self.highlight(index);
+        if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
+            self.configure(index);
+        }
         if index == self.active {
-            self.dismiss();
+            // Вхождения поиска относились к прежнему тексту.
+            if self
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| prompt.ask == Ask::Find)
+            {
+                self.dismiss();
+            }
             self.painter.forget();
             self.redraw();
         }
@@ -90,6 +103,7 @@ impl App {
 
     /// Insert в панели файлов: строка ввода имени нового файла или каталога.
     pub(super) fn ask_create(&mut self) {
+        self.doomed = None;
         self.target = self.base();
         self.prompt = Some(Prompt {
             ask: Ask::Create,
@@ -104,6 +118,7 @@ impl App {
             .tree
             .selected()
             .and_then(|row| self.tree.nodes().get(row));
+        self.doomed = None;
         if let Some(node) = node {
             self.target = node.path.clone();
             self.prompt = Some(Prompt {
@@ -137,7 +152,8 @@ impl App {
         });
     }
 
-    /// Переименовывает выбранное в имя из строки ввода. Занятое имя не затирается.
+    /// Переименовывает выбранное в имя из строки ввода. Занятое имя проверяется перед
+    /// переименованием и не затирается.
     pub(super) fn rename(&mut self) {
         let Some(prompt) = self.prompt.take() else {
             return;
@@ -198,7 +214,11 @@ impl App {
                 .output();
             match trashed {
                 Ok(output) if output.status.success() => Ok(Filed::Gone(path.clone())),
-                Ok(output) => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+                Ok(output) => {
+                    let reason = String::from_utf8_lossy(&output.stderr);
+
+                    Err(format!("корзина: {}: {}", path.display(), reason.trim()))
+                }
                 Err(error) => Err(format!("корзина: не удалось запустить gio: {error}")),
             }
         });
@@ -214,13 +234,25 @@ impl App {
         self.redraw();
     }
 
+    /// Читает заново каталоги дерева, в которых лежит `path`: после создания, переименования
+    /// или удаления.
+    fn relist(&mut self, path: &Path) {
+        let root = self.tree.root().to_owned();
+        let above = path
+            .ancestors()
+            .skip(1)
+            .take_while(|dir| dir.starts_with(&root));
+        let above: Vec<_> = above.map(Path::to_owned).collect();
+        above.into_iter().for_each(|dir| self.list(dir, true));
+    }
+
     /// Работа с диском завершена: дерево и вкладки приводятся к новому состоянию диска.
     pub(super) fn filed(&mut self, filed: Filed) {
-        let parent = |path: &Path| path.parent().map(Path::to_owned);
         match filed {
             Filed::Made(path, dir) => {
                 log!("создан {}", path.display());
-                parent(&path).into_iter().for_each(|dir| self.list(dir));
+                self.relist(&path);
+                self.tree.choose(path.clone());
                 if !dir {
                     self.open_file(path);
                 }
@@ -228,37 +260,61 @@ impl App {
             Filed::Moved(old, new) => {
                 log!("переименован {} в {}", old.display(), new.display());
                 for index in 0..self.tabs.len() {
-                    let path = self.tabs[index].buffer().path();
-                    if let Ok(rest) = path.strip_prefix(&old) {
-                        // Путь самого файла совпадает с прежним целиком: остатка нет.
-                        let moved = if rest.as_os_str().is_empty() {
-                            new.clone()
-                        } else {
-                            new.join(rest)
-                        };
-                        self.colors.remove(path);
-                        self.tabs[index].retarget(moved);
-                        self.highlight(index);
+                    let path = self.tabs[index].buffer().path().to_owned();
+                    let Ok(rest) = path.strip_prefix(&old) else {
+                        continue;
+                    };
+                    // Путь самого файла совпадает с прежним целиком: остатка нет.
+                    let moved = if rest.as_os_str().is_empty() {
+                        new.clone()
+                    } else {
+                        new.join(rest)
+                    };
+                    // Всё, что помнилось по прежнему пути, переезжает на новый.
+                    self.colors.remove(&path);
+                    if let Some(picture) = self.pictures.remove(&path) {
+                        self.pictures.insert(moved.clone(), picture);
                     }
+                    if let Some(stamp) = self.stamps.remove(&path) {
+                        self.stamps.insert(moved.clone(), stamp);
+                    }
+                    self.tabs[index].apply(Command::Retarget(moved));
+                    self.highlight(index);
                 }
-                parent(&old).into_iter().for_each(|dir| self.list(dir));
+                self.relist(&old);
+                self.tree.choose(new);
             }
             Filed::Gone(path) => {
                 log!("убран в корзину {}", path.display());
-                for index in (0..self.tabs.len()).rev() {
-                    if self.tabs[index].buffer().path().starts_with(&path) {
-                        let closed = self.tabs.remove(index);
-                        self.colors.remove(closed.buffer().path());
-                        self.pictures.remove(closed.buffer().path());
-                        self.active = after_close(self.active, index, self.tabs.len());
-                    }
+                // Вкладка, в которой за время удаления появились правки, остаётся: её текст
+                // больше нигде не лежит.
+                let gone = |editor: &Editor| {
+                    !editor.is_dirty() && editor.buffer().path().starts_with(&path)
+                };
+                let doomed: Vec<_> = (0..self.tabs.len())
+                    .rev()
+                    .filter(|&index| gone(&self.tabs[index]))
+                    .collect();
+                for &index in &doomed {
+                    self.forget(index);
+                    self.active = after_close(self.active, index, self.tabs.len());
                 }
-                self.settle();
-                parent(&path).into_iter().for_each(|dir| self.list(dir));
+                if !doomed.is_empty() {
+                    self.settle();
+                }
+                self.relist(&path);
             }
         }
         self.redraw();
     }
+}
+
+/// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
+/// `None` - файла нет или он не читается.
+pub(super) fn stamp(path: &Path) -> Option<Stamp> {
+    let file = fs::metadata(path).ok()?;
+
+    Some((file.modified().ok(), file.len()))
 }
 
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце

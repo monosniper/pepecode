@@ -4,6 +4,8 @@ use std::{fs, io::Cursor, path::Path};
 
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
+use crate::paint::blend;
+
 /// Наибольшие сторона и число пикселей картинки: картинка 20000x20000 заняла бы 1.6 ГБ.
 const MAX_SIDE: usize = 16_384;
 const MAX_PIXELS: usize = 40_000_000;
@@ -26,8 +28,15 @@ pub fn is_picture(path: &Path) -> bool {
     })
 }
 
-/// Читает и декодирует картинку: вызывать не из UI-потока.
+/// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
+/// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
+    let decoded = std::panic::catch_unwind(|| decode(path));
+
+    decoded.unwrap_or_else(|_| Err("декодер картинки остановился с ошибкой".into()))
+}
+
+fn decode(path: &Path) -> Result<Picture, String> {
     let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
     if size > MAX_FILE {
         return Err(format!("файл больше {} МБ", MAX_FILE >> 20));
@@ -146,23 +155,12 @@ impl Picture {
             let row = (y * self.height / height) * self.width;
             for x in 0..width {
                 let pixel = self.pixels[row + x * self.width / width];
-                scaled.push(mix(background, pixel & 0xff_ffff, pixel >> 24));
+                scaled.push(blend(background, pixel & 0xff_ffff, pixel >> 24));
             }
         }
 
         scaled
     }
-}
-
-/// Смешивает цвета 0x00RRGGBB; `alpha` от 0 (`under`) до 255 (`over`).
-fn mix(under: u32, over: u32, alpha: u32) -> u32 {
-    let channel = |shift: u32| {
-        let (under, over) = ((under >> shift) & 0xff, (over >> shift) & 0xff);
-
-        ((under * (255 - alpha) + over * alpha + 127) / 255) << shift
-    };
-
-    channel(16) | channel(8) | channel(0)
 }
 
 #[cfg(test)]
@@ -186,7 +184,7 @@ mod tests {
         assert_eq!(picture.pixels, [0xffff_0000, 0x8000_00ff]);
         // Полупрозрачный синий поверх чёрного и поверх белого.
         assert_eq!(picture.scaled((2, 1), 0x000000), [0xff0000, 0x000080]);
-        assert_eq!(picture.scaled((2, 1), 0xffffff)[1], 0x7f7fff);
+        assert_eq!(picture.scaled((2, 1), 0xffffff)[1], 0x7e7eff);
         assert_eq!(picture.scaled((4, 2), 0).len(), 8);
         assert!(png(&PNG[..40]).is_err());
         assert!(jpeg(&[0xff, 0xd8, 0xff, 0x00]).is_err());

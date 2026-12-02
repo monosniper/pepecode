@@ -48,7 +48,7 @@ impl App {
         log!("проект {}", root.display());
         self.tree = Tree::new(root.clone());
         self.split.panel = self.kept;
-        self.list(root.clone());
+        self.list(root.clone(), false);
         // Ошибка записи списка недавних проектов работе не мешает.
         thread::spawn(move || remember(&root));
         if let Some(surface) = &self.surface {
