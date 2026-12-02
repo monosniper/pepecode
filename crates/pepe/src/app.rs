@@ -39,8 +39,8 @@ const INDENT: &str = "    ";
 const UNSAVED: &str =
     "есть несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - выйти без сохранения";
 const CLOSING: &str = "окно закроется, когда файл запишется";
-const CLIPBOARD_BUSY: &str =
-    "буфер обмена ждёт ответа на вставку: копирование и вырезание недоступны";
+const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
+const PASTE_DROPPED: &str = "вставка отменена: текст или курсор изменились, пока она шла";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -445,26 +445,26 @@ impl App {
         }
     }
 
-    /// Ctrl+C, Ctrl+X и Ctrl+V. Запросы вставки идут по одному; пока ответа нет, поток буфера
-    /// обмена занят, и вырезание удалило бы текст, не скопировав его.
+    /// Ctrl+C, Ctrl+X и Ctrl+V.
     fn exchange(&mut self, letter: char) {
         let (Some(clipboard), Some(editor)) = (&self.clipboard, &self.editor) else {
             return;
         };
-        match (letter, editor.selected_text(), &self.pasting) {
-            ('v', _, None) => {
+        match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
+            Exchange::Paste => {
                 self.pasting = Some((editor.state(), editor.cursor(), editor.selection()));
                 clipboard.paste();
             }
-            ('v', ..) => {}
-            (_, Some(_), Some(_)) => self.say(CLIPBOARD_BUSY.into()),
-            (_, Some(text), None) => {
-                clipboard.copy(text);
-                if letter == 'x' {
+            Exchange::Copy { cut } => {
+                if let Some(text) = editor.selected_text() {
+                    clipboard.copy(text);
+                }
+                if cut {
                     self.act(Command::Delete(Motion::Left), Follow::Reveal);
                 }
             }
-            (_, None, _) => {}
+            Exchange::Busy => self.say(CLIPBOARD_BUSY.into()),
+            Exchange::Nothing => {}
         }
     }
 
@@ -478,7 +478,8 @@ impl App {
             .map(|editor| (editor.state(), editor.cursor(), editor.selection()));
         match pasted {
             Ok(Some(text)) if asked == now => self.act(Command::Insert(text), Follow::Reveal),
-            Ok(_) => {}
+            Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
+            Ok(None) => {}
             Err(error) => self.say(format!("буфер обмена: {error}")),
         }
     }
@@ -720,6 +721,30 @@ fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
     }
 }
 
+/// Что делать по Ctrl+C, Ctrl+X или Ctrl+V.
+#[derive(Debug, PartialEq)]
+enum Exchange {
+    Paste,
+    /// Скопировать выделение; `cut` - затем удалить его.
+    Copy {
+        cut: bool,
+    },
+    /// Сообщить, что буфер обмена занят.
+    Busy,
+    Nothing,
+}
+
+/// Пока на запрос вставки нет ответа (`busy`), поток буфера обмена занят: копирование встало бы
+/// в очередь за ним, и вырезание удалило бы текст, не скопировав его.
+fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
+    match (letter, busy, selected) {
+        ('v', false, _) => Exchange::Paste,
+        ('v', true, _) | (_, true, true) => Exchange::Busy,
+        (_, false, true) => Exchange::Copy { cut: letter == 'x' },
+        (_, _, false) => Exchange::Nothing,
+    }
+}
+
 /// Второе нажатие спустя `elapsed` после первого: в том же месте и достаточно скоро.
 fn is_double_click(elapsed: Duration, first: Cursor, second: Cursor) -> bool {
     first == second && elapsed < DOUBLE_CLICK
@@ -864,6 +889,19 @@ mod tests {
             shortcut(&Key::Named(NamedKey::Enter), code(KeyCode::Enter)),
             None
         );
+    }
+
+    #[test]
+    fn busy_clipboard_neither_copies_nor_cuts() {
+        assert_eq!(exchange('v', false, false), Exchange::Paste);
+        assert_eq!(exchange('v', false, true), Exchange::Paste);
+        assert_eq!(exchange('c', false, true), Exchange::Copy { cut: false });
+        assert_eq!(exchange('x', false, true), Exchange::Copy { cut: true });
+        assert_eq!(exchange('x', false, false), Exchange::Nothing);
+        assert_eq!(exchange('x', true, true), Exchange::Busy);
+        assert_eq!(exchange('c', true, true), Exchange::Busy);
+        assert_eq!(exchange('v', true, false), Exchange::Busy);
+        assert_eq!(exchange('c', true, false), Exchange::Nothing);
     }
 
     #[test]
