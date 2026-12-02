@@ -485,9 +485,21 @@ pub fn bar(pixels: &mut [u32], width: usize, scale: f32, editor: &Editor, alpha:
     let inset = (BAR_INSET * scale) as usize;
     let right = width.saturating_sub(inset);
     let left = (bar_left(width, scale) + inset).min(right);
-    for y in top as usize..(top + length) as usize {
-        for pixel in &mut pixels[y * width..][left..right] {
-            *pixel = blend(*pixel, THUMB, alpha * THUMB_ALPHA / 255);
+    let (top, bottom) = (top as usize, (top + length) as usize);
+    let radius = (right - left) as f32 / 2.0;
+    for y in top..bottom {
+        // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
+        let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
+        let rise = (radius - depth).max(0.0);
+        for (x, pixel) in pixels[y * width..][left..right].iter_mut().enumerate() {
+            let run = x as f32 + 0.5 - radius;
+            // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
+            let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
+            *pixel = blend(
+                *pixel,
+                THUMB,
+                (alpha * THUMB_ALPHA / 255 * (cover * 256.0) as u32) >> 8,
+            );
         }
     }
 }
@@ -1233,7 +1245,9 @@ mod tests {
 
         assert_eq!(pixels[..top * WIDTH], plain[..top * WIDTH]);
         assert_eq!(pixels[ROW * 11 * WIDTH..], plain[ROW * 11 * WIDTH..]);
-        let row = top * WIDTH..(top + 1) * WIDTH;
+        // Концы ползунка скруглены: угол не закрашен, строка ниже скругления закрашена целиком.
+        assert_eq!(pixels[top * WIDTH + left], plain[top * WIDTH + left]);
+        let row = (top + 4) * WIDTH..(top + 5) * WIDTH;
         assert_eq!(pixels[row.clone()][..left], plain[row.clone()][..left]);
         assert!(
             pixels[row][left..WIDTH - BAR_INSET as usize]

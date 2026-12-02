@@ -339,25 +339,19 @@ impl App {
     }
 
     /// Сдвигает область просмотра по горизонтали на `columns` символов: не левее начала строк
-    /// и не правее конца самой длинной видимой строки. Возвращает, сдвинулась ли она.
+    /// и не правее конца самой длинной строки файла. Возвращает, сдвинулась ли она.
     fn slide(&mut self, columns: f64) -> bool {
         let (Some(surface), Some(editor)) = (&self.surface, &mut self.editor) else {
             return false;
         };
         let window = surface.window();
-        let buffer = editor.buffer();
-        let first = editor.top() as usize;
-        let longest = (first..buffer.line_count())
-            .take(rows(window) + 1)
-            .map(|line| buffer.line_len(line))
-            .max()
-            .unwrap_or(0);
+        let longest = editor.buffer().longest_line();
         let visible = self.painter.text_columns(
             window.inner_size().width as usize,
             window.scale_factor() as f32,
             editor,
         );
-        let shift = slide(columns, editor.left(), longest as f64 + 1.0 - visible);
+        let shift = slide(columns, editor.left(), longest as f64 - visible);
 
         editor.apply(Command::Shift(shift))
     }

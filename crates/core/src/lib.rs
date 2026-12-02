@@ -14,6 +14,8 @@ pub struct Buffer {
     text: Rope,
     /// Перевод строки файла: им разделяются новые строки.
     line_break: &'static str,
+    /// Оценка сверху длины самой длинной строки, см. `longest_line`.
+    longest: usize,
 }
 
 impl Buffer {
@@ -29,9 +31,16 @@ impl Buffer {
 
         Ok(Self {
             path: path.to_owned(),
+            longest: longest(text.lines()),
             text,
             line_break,
         })
+    }
+
+    /// Длина самой длинной строки в символах, оценка сверху: с переводом строки, и после правки,
+    /// укоротившей самую длинную строку, не уменьшается. Точный пересчёт стоит прохода по файлу.
+    pub fn longest_line(&self) -> usize {
+        self.longest
     }
 
     pub fn path(&self) -> &Path {
@@ -102,7 +111,15 @@ impl Buffer {
     fn replace(&mut self, range: Range<usize>, text: &str) {
         self.text.remove(range.clone());
         self.text.insert(range.start, text);
+        let first = self.text.char_to_line(range.start);
+        let last = self.text.char_to_line(range.start + text.chars().count());
+        let touched = self.text.lines_at(first).take(last - first + 1);
+        self.longest = self.longest.max(longest(touched));
     }
+}
+
+fn longest<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
+    lines.map(|line| line.len_chars()).max().unwrap_or(0)
 }
 
 /// Снимок текста для записи на диск вне UI-потока.
@@ -627,6 +644,21 @@ mod tests {
         assert!(editor.apply(Command::Scroll(-10.0)));
         assert_eq!(editor.top(), 0.0);
         assert!(!editor.apply(Command::Scroll(-1.0)));
+    }
+
+    #[test]
+    fn longest_line_grows_with_edits_and_never_shrinks() {
+        let mut editor = Editor::new(buffer("longest", "аб\nабвг\nа"));
+        assert_eq!(editor.buffer().longest_line(), 5);
+
+        editor.apply(Command::Move {
+            motion: Motion::FileEnd,
+            select: false,
+        });
+        editor.apply(Command::Insert("123456\n12".into()));
+        assert_eq!(editor.buffer().longest_line(), 8);
+        editor.apply(Command::Undo);
+        assert_eq!(editor.buffer().longest_line(), 8);
     }
 
     #[test]
