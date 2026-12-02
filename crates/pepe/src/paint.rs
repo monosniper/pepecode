@@ -1231,6 +1231,9 @@ mod tests {
         assert_eq!(thumb(height, 1.0, &long).unwrap().1, f64::from(THUMB_MIN));
         let one = self::editor("thumb-one", "строка");
         assert_eq!(thumb(height, 1.0, &one), None);
+        // В окне ниже наименьшего ползунка его тоже нет.
+        assert_eq!(thumb(ROW * 2, 1.0, &long), None);
+        assert_eq!(thumb_scroll(5.0, ROW * 2, 1.0, &long), 0.0);
     }
 
     #[test]

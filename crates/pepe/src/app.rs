@@ -404,7 +404,6 @@ impl App {
                 length / 2.0
             };
             self.grabbed = Some(grip);
-            self.scroller.stop();
             self.pull(grip);
         }
     }
@@ -415,6 +414,8 @@ impl App {
             return;
         };
         let window = surface.window();
+        // Доезд увёл бы ползунок из-под указателя.
+        self.scroller.stop();
         let lines = paint::thumb_scroll(
             self.pointer.y - grip,
             window.inner_size().height as usize,
@@ -869,11 +870,14 @@ impl ApplicationHandler<Event> for App {
                 ..
             } => {
                 let pressed = state == ElementState::Pressed;
+                if pressed {
+                    // Полоса могла появиться или пропасть под неподвижным указателем.
+                    self.hover(self.over_bar());
+                }
                 if pressed && self.hovered {
                     self.clicked = None;
                     self.grab();
                 } else if self.grabbed.take().is_some() {
-                    self.scrolled = Some(Instant::now());
                     self.hover(self.over_bar());
                 } else {
                     self.dragging = pressed && self.click();
