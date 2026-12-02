@@ -254,6 +254,9 @@ impl App {
             return;
         };
         let noticed = self.guard.acted() | self.notice.take().is_some();
+        // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
+        // выделила бы не то, что пользователь тянул.
+        self.dragging = false;
         self.scroller.stop();
         self.blinked = Instant::now();
         let changed = editor.apply(command);
@@ -287,7 +290,7 @@ impl App {
             let columns =
                 self.painter
                     .text_columns(window.inner_size().width as usize, scale, editor);
-            let shift = reveal_column(self.painter.cursor_column(editor), editor.left(), columns);
+            let shift = reveal_column(paint::cursor_column(editor), editor.left(), columns);
 
             editor.apply(Command::Shift(shift))
         };
@@ -370,7 +373,9 @@ impl App {
         let select = self.modifiers.shift_key();
         match (double, self.under_pointer()) {
             (true, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Reveal),
-            _ => self.act(Command::Place { cursor, select }, Follow::Reveal),
+            // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
+            // тут же выделила бы соседний символ.
+            _ => self.act(Command::Place { cursor, select }, Follow::Stay),
         }
 
         !double
@@ -825,9 +830,13 @@ fn caret(focused: bool, elapsed: Duration) -> bool {
     !focused || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
 }
 
-/// Высота целых строк текста в окне, в пикселях.
+/// Высота области текста в окне, в пикселях: всё, что выше строки статуса, включая неполную
+/// нижнюю строку - по ней можно кликнуть, и автопрокрутка с неё не начинается.
 fn text_height(window: &Window) -> f64 {
-    (rows(window) * paint::line_height(window.scale_factor() as f32)) as f64
+    paint::text_height(
+        window.inner_size().height as usize,
+        window.scale_factor() as f32,
+    ) as f64
 }
 
 /// Скорость автопрокрутки в строках в секунду для указателя на высоте `y` при тексте высотой

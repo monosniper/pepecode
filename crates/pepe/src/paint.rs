@@ -145,7 +145,7 @@ impl Painter {
         }
         let cell = *cell;
         let line_height = line_height(scale);
-        let status_top = status_top(pixels.len() / width, scale);
+        let status_top = text_height(pixels.len() / width, scale);
         let (first, hidden) = origin(editor, scale);
         let count = (status_top + hidden)
             .div_ceil(line_height)
@@ -287,7 +287,7 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<(usize, f32, &Row)> {
-        if y < 0.0 || y as usize >= status_top(height, scale) {
+        if y < 0.0 || y as usize >= text_height(height, scale) {
             return None;
         }
         let (first, hidden) = origin(editor, scale);
@@ -319,17 +319,17 @@ impl Painter {
 
         columns.max(1.0)
     }
+}
 
-    /// Ячейка строки, в которой стоит курсор.
-    pub fn cursor_column(&self, editor: &Editor) -> f64 {
-        let cursor = editor.cursor();
-        let (_, cell) = seek(
-            editor.buffer().line_chars(cursor.line).take(cursor.column),
-            usize::MAX,
-        );
+/// Ячейка строки, в которой стоит курсор.
+pub fn cursor_column(editor: &Editor) -> f64 {
+    let cursor = editor.cursor();
+    let (_, cell) = seek(
+        editor.buffer().line_chars(cursor.line).take(cursor.column),
+        usize::MAX,
+    );
 
-        cell as f64
-    }
+    cell as f64
 }
 
 /// Номер первого символа из `chars`, который начинается в ячейке не левее `cell`, и его ячейка;
@@ -443,15 +443,15 @@ fn draw(
 
 /// Число строк текста, целиком помещающихся в кадр высотой `height`, не меньше одной.
 pub fn page(height: usize, scale: f32) -> usize {
-    (status_top(height, scale) / line_height(scale)).max(1)
+    (text_height(height, scale) / line_height(scale)).max(1)
 }
 
 pub fn line_height(scale: f32) -> usize {
     ((LINE_HEIGHT * scale).round() as usize).max(1)
 }
 
-/// Верхняя граница строки статуса, она же высота области текста.
-fn status_top(height: usize, scale: f32) -> usize {
+/// Высота области текста в кадре высотой `height`: всё выше строки статуса.
+pub fn text_height(height: usize, scale: f32) -> usize {
     height.saturating_sub(line_height(scale))
 }
 
@@ -1038,7 +1038,7 @@ mod tests {
         });
         let mut painter = Painter::new();
 
-        assert_eq!(painter.cursor_column(&editor), 5.0);
+        assert_eq!(cursor_column(&editor), 5.0);
         assert_eq!(
             painter.text_columns(WIDTH, 1.0, &editor).floor(),
             (WIDTH as f32 / painter.cell_width(1.0)).floor() as f64 - 4.0
