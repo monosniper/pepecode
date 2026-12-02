@@ -7,3 +7,5 @@ mkdir -p ~/.local/bin ~/.local/share/applications
 ln -sf "$PWD/target/release/pepe" ~/.local/bin/pepe
 # Меню приложений запускает ярлык без пользовательского PATH: путь к команде полный.
 sed "s|^Exec=pepe|Exec=\"$HOME/.local/bin/pepe\"|" assets/pepe.desktop > ~/.local/share/applications/pepe.desktop
+# Без этого ярлык может не появиться в "Открыть с помощью"; программы может не быть.
+update-desktop-database ~/.local/share/applications 2>/dev/null || true

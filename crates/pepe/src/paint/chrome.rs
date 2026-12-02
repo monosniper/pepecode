@@ -101,6 +101,8 @@ pub fn welcome_fit(height: usize, scale: f32) -> usize {
 pub fn welcome_row(y: f64, height: usize, scale: f32) -> Option<usize> {
     let row = (y / line_height(scale) as f64) as usize;
     match row {
+        // Строка статуса и всё ниже неё - не список.
+        _ if row >= text_height(height, scale) / line_height(scale) => None,
         WELCOME_OPEN => Some(0),
         WELCOME_RECENT.. => {
             Some(row - WELCOME_RECENT + 1).filter(|&row| row <= welcome_fit(height, scale))
@@ -143,6 +145,10 @@ impl Painter {
             None => WELCOME_OPEN,
         };
         for (row, text, color) in fixed.into_iter().chain(heading).chain(projects) {
+            // Строка, не поместившаяся над строкой статуса, не рисуется.
+            if (row + 1) * line_height > text_height(height, scale) {
+                continue;
+            }
             let top = (row * line_height) as i32;
             if row == chosen {
                 canvas.fill(0.0, width, top, line_height, SELECTION);
@@ -359,6 +365,8 @@ mod tests {
         assert_eq!(at(9.5), None);
         assert_eq!(welcome_fit(height, 1.0), 3);
         assert_eq!(welcome_fit(line_height(1.0) * 4, 1.0), 0);
+        // Редактор в 4 строки: на строке пункта "Открыть папку" стоит строка статуса.
+        assert_eq!(welcome_row(row * 3.5, line_height(1.0) * 4, 1.0), None);
 
         let area = Area {
             left: 0,

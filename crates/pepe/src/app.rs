@@ -90,9 +90,10 @@ pub enum Event {
     Listed(PathBuf, Result<Vec<Entry>, String>),
     /// Недавние проекты для стартового экрана: каталог и его подпись.
     Recent(Vec<(PathBuf, String)>),
-    /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки
-    /// диалога или запуска окна с выбранной папкой.
+    /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
     Chosen(Result<Option<PathBuf>, String>),
+    /// Ошибка фонового потока, которую надо показать в строке статуса.
+    Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
     Saved(Vec<(PathBuf, Result<u64, String>)>),
 }
@@ -441,7 +442,9 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
             }
-            Event::Loaded(Err(message)) | Event::Listed(_, Err(message)) => {
+            Event::Loaded(Err(message))
+            | Event::Listed(_, Err(message))
+            | Event::Failed(message) => {
                 return self.say(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
@@ -469,7 +472,7 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.chooser.cancel();
+        self.chooser.close();
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }

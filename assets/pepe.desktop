@@ -6,4 +6,3 @@ Exec=pepe %f
 Terminal=false
 Categories=Development;TextEditor;
 MimeType=text/plain;
-StartupWMClass=pepe

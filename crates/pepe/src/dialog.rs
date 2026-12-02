@@ -11,16 +11,26 @@ use std::{
 /// Системный диалог выбора каталога: отдельный процесс `zenity`.
 #[derive(Clone, Default)]
 pub struct Chooser {
+    shown: Arc<Mutex<Shown>>,
+}
+
+#[derive(Default)]
+struct Shown {
     /// Процесс показанного диалога.
-    shown: Arc<Mutex<Option<Child>>>,
+    dialog: Option<Child>,
+    /// Редактор закрывается: диалог не показывается.
+    closed: bool,
 }
 
 impl Chooser {
     /// Показывает диалог и ждёт ответа: вызывать не из UI-потока.
-    /// `None` - каталог не выбран: диалог закрыт или `cancel` убрал его.
+    /// `None` - каталог не выбран: диалог закрыт или `close` убрал его.
     pub fn ask(&self) -> Result<Option<PathBuf>, String> {
-        // Процесс запускается под замком: `cancel` между запуском и записью его упустил бы.
+        // Процесс запускается под замком: `close` между запуском и записью его упустил бы.
         let mut shown = self.shown.lock().map_err(|error| error.to_string())?;
+        if shown.closed {
+            return Ok(None);
+        }
         let mut dialog = Command::new("zenity")
             .args(["--file-selection", "--directory", "--title=Открыть папку"])
             .stdin(Stdio::null())
@@ -35,11 +45,11 @@ impl Chooser {
                 _ => format!("диалог выбора папки: {error}"),
             })?;
         let stdout = dialog.stdout.take();
-        *shown = Some(dialog);
+        shown.dialog = Some(dialog);
         drop(shown);
         let mut output = Vec::new();
         let read = stdout.map(|mut stdout| stdout.read_to_end(&mut output));
-        let dialog = self.shown.lock().ok().and_then(|mut shown| shown.take());
+        let dialog = (self.shown.lock().ok()).and_then(|mut shown| shown.dialog.take());
         let chosen = match (dialog.map(|mut dialog| dialog.wait()), read) {
             (Some(Ok(status)), Some(Ok(_))) if status.success() => path(output),
             _ => None,
@@ -55,11 +65,14 @@ impl Chooser {
             .filter(|path| path.is_dir()))
     }
 
-    /// Убирает показанный диалог: без редактора его окно осталось бы висеть.
-    pub fn cancel(&self) {
-        if let Ok(mut shown) = self.shown.lock()
-            && let Some(mut dialog) = shown.take()
-        {
+    /// Редактор закрывается: показанный диалог убирается, иначе его окно осталось бы висеть,
+    /// а ещё не показанный не показывается.
+    pub fn close(&self) {
+        let Ok(mut shown) = self.shown.lock() else {
+            return;
+        };
+        shown.closed = true;
+        if let Some(mut dialog) = shown.dialog.take() {
             // Ошибка означает, что диалог уже закрылся сам.
             let _ = dialog.kill();
             let _ = dialog.wait();

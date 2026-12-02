@@ -97,10 +97,11 @@ impl App {
             pane(window, self.split).height,
             window.scale_factor() as f32,
         );
+        // Окно могли уменьшить: выбор остаётся на видимой строке.
+        let last = self.recent.len().min(fit);
+        self.picked = self.picked.min(last);
         match key {
-            Key::Named(NamedKey::ArrowDown) => {
-                self.picked = (self.picked + 1).min(self.recent.len().min(fit));
-            }
+            Key::Named(NamedKey::ArrowDown) => self.picked = (self.picked + 1).min(last),
             Key::Named(NamedKey::ArrowUp) => self.picked = self.picked.saturating_sub(1),
             Key::Named(NamedKey::Enter) => return self.accept(),
             _ => return,
@@ -108,8 +109,7 @@ impl App {
         self.redraw();
     }
 
-    /// Запускает ещё одно окно редактора с проектом `root`; ошибка запуска приходит событием
-    /// `Chosen`, как ошибка диалога.
+    /// Запускает ещё одно окно редактора с проектом `root`; ошибка приходит событием `Failed`.
     fn launch(&self, root: PathBuf) {
         let proxy = self.proxy.clone();
         thread::spawn(move || {
@@ -117,11 +117,13 @@ impl App {
             // пересборки. Завершившееся окно дожидается этот же поток.
             let command = env::args_os().next().unwrap_or_default();
             let run = Command::new(command).arg(root).spawn();
-            if let Err(error) = run.and_then(|mut window| window.wait()) {
-                let failure = format!("не удалось открыть окно: {error}");
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Chosen(Err(failure)));
-            }
+            let failure = match run.and_then(|mut window| window.wait()) {
+                Ok(status) if status.success() => return,
+                Ok(status) => format!("второе окно завершилось с ошибкой: {status}"),
+                Err(error) => format!("не удалось открыть окно: {error}"),
+            };
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Failed(failure));
         });
     }
 
@@ -196,9 +198,14 @@ fn remember(root: &Path) -> io::Result<()> {
 
     // Запись через временный файл: второе окно не прочтёт список обрезанным.
     let draft = store.with_extension(std::process::id().to_string());
-    fs::write(&draft, promote(root, &listed))?;
+    let written =
+        fs::write(&draft, promote(root, &listed)).and_then(|()| fs::rename(&draft, store));
+    if written.is_err() {
+        // Недописанный файл не остаётся рядом со списком.
+        let _ = fs::remove_file(draft);
+    }
 
-    fs::rename(draft, store)
+    written
 }
 
 /// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
