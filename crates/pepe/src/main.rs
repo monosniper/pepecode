@@ -8,6 +8,8 @@ mod dialog;
 mod paint;
 mod save;
 mod scroll;
+mod settings;
+mod theme;
 
 use std::{env, process::ExitCode};
 

@@ -26,6 +26,7 @@ use crate::{
     paint::{self, Area, Canvas, Painter},
     save,
     scroll::Scroller,
+    settings::{self, Settings},
 };
 
 mod guard;
@@ -59,6 +60,8 @@ struct Split {
     panel: f32,
     /// Число рядов вкладок на экране, по расчёту последнего кадра.
     tab_rows: usize,
+    /// Во сколько раз интерфейс крупнее исходного: из размера шрифта в настройках.
+    zoom: f32,
 }
 
 /// Часть окна под указателем мыши.
@@ -92,6 +95,8 @@ pub enum Event {
     Recent(Vec<(PathBuf, String)>),
     /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
     Chosen(Result<Option<PathBuf>, String>),
+    /// Настройки, перечитанные после сохранения их файла, и строки, которые не удалось понять.
+    Settings(Settings, Vec<String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
@@ -207,7 +212,7 @@ impl App {
             return Ok(());
         };
         let size = surface.window().inner_size();
-        let scale = surface.window().scale_factor() as f32;
+        let scale = scale(surface.window(), self.split);
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
         else {
@@ -239,7 +244,9 @@ impl App {
         surface.window().pre_present_notify();
         let mut frame = surface.buffer_mut()?;
         let stride = size.width as usize;
-        let Split { panel, tab_rows } = self.split;
+        let Split {
+            panel, tab_rows, ..
+        } = self.split;
         let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows);
         let editor = self.tabs.get(self.active);
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
@@ -248,7 +255,7 @@ impl App {
         if let Some(editor) = editor
             && bar != 0
         {
-            paint::bar(&mut pane, scale, editor, bar);
+            self.painter.bar(&mut pane, scale, editor, bar);
         }
         if welcome {
             self.painter
@@ -310,7 +317,7 @@ impl App {
         // По горизонтали область просмотра встаёт к курсору сразу.
         let slid = !matches!(follow, Follow::Stay) && {
             let window = surface.window();
-            let scale = window.scale_factor() as f32;
+            let scale = scale(window, self.split);
             let columns = self
                 .painter
                 .text_columns(pane(window, self.split).width, scale, editor);
@@ -334,7 +341,7 @@ impl App {
         let longest = editor.buffer().longest_line();
         let visible = self.painter.text_columns(
             pane(window, self.split).width,
-            window.scale_factor() as f32,
+            scale(window, self.split),
             editor,
         );
         let shift = slide(columns, editor.left(), longest as f64 - visible);
@@ -417,6 +424,27 @@ impl App {
         }
     }
 
+    /// Применяет настройки: тему и размер шрифта.
+    fn configure(&mut self, settings: Settings, problems: Vec<String>) {
+        self.painter.set_theme(settings.theme);
+        self.split.zoom = settings.zoom;
+        match problems.into_iter().next() {
+            Some(problem) => self.say(problem),
+            None => self.redraw(),
+        }
+    }
+
+    /// Перечитывает файл настроек в фоновом потоке; они приходят событием `Settings`.
+    fn reconfigure(&self, path: PathBuf) {
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let (settings, problems) =
+                settings::parse(&fs::read_to_string(path).unwrap_or_default());
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Settings(settings, problems));
+        });
+    }
+
     fn is_dirty(&self) -> bool {
         self.tabs.iter().any(Editor::is_dirty)
     }
@@ -451,6 +479,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
             Event::Recent(recent) => self.recent = recent,
+            Event::Settings(settings, problems) => return self.configure(settings, problems),
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Saved(saved) => {
                 let mut failure = None;
@@ -459,6 +488,9 @@ impl ApplicationHandler<Event> for App {
                         (Ok(state), Some(index)) => {
                             self.tabs[index].apply(Command::Saved(state));
                             log!("записан {}", path.display());
+                            if settings::path().as_deref() == Some(&path) {
+                                self.reconfigure(path);
+                            }
                         }
                         // Вкладку закрыли, пока файл писался.
                         (Ok(_), None) => {}
@@ -548,7 +580,7 @@ impl ApplicationHandler<Event> for App {
                     return;
                 };
                 let (window, now) = (surface.window(), Instant::now());
-                let scale = window.scale_factor() as f32;
+                let scale = scale(window, self.split);
                 let sideways = self.modifiers.shift_key();
                 match delta {
                     // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
@@ -603,8 +635,8 @@ impl ApplicationHandler<Event> for App {
                     return;
                 };
                 let window = surface.window();
-                let scale = window.scale_factor();
                 if self.resizing {
+                    let scale = f64::from(scale(window, self.split));
                     let half = (f64::from(window.inner_size().width) / scale / 2.0) as f32;
                     self.split.panel = ((position.x / scale) as f32).min(half).max(PANEL_MIN);
                     window.request_redraw();
@@ -707,7 +739,12 @@ fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 /// Высота области текста в окне, в пикселях: всё, что выше строки статуса, включая неполную
 /// нижнюю строку - по ней можно кликнуть, и автопрокрутка с неё не начинается.
 fn text_height(window: &Window, split: Split) -> f64 {
-    paint::text_height(pane(window, split).height, window.scale_factor() as f32) as f64
+    paint::text_height(pane(window, split).height, scale(window, split)) as f64
+}
+
+/// Масштаб интерфейса: масштаб окна, умноженный на размер шрифта из настроек.
+fn scale(window: &Window, split: Split) -> f32 {
+    window.scale_factor() as f32 * split.zoom
 }
 
 fn layout(window: &Window, split: Split) -> paint::Layout {
@@ -716,7 +753,7 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
     paint::layout(
         size.width as usize,
         size.height as usize,
-        window.scale_factor() as f32,
+        scale(window, split),
         split.panel,
         split.tab_rows,
     )
@@ -729,7 +766,7 @@ fn pane(window: &Window, split: Split) -> Area {
 
 /// Число строк текста, целиком помещающихся в окно.
 fn rows(window: &Window, split: Split) -> usize {
-    paint::page(pane(window, split).height, window.scale_factor() as f32)
+    paint::page(pane(window, split).height, scale(window, split))
 }
 
 /// Сдвиг области просмотра из `rows` строк с верхом `top`: на `glide` строк, но не дальше
@@ -761,13 +798,19 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         }
         None => (None, None),
     };
+    // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
+    let text = settings::path().and_then(|path| fs::read_to_string(path).ok());
+    let (settings, problems) = settings::parse(&text.unwrap_or_default());
+    for problem in &problems {
+        log!("{problem}");
+    }
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
         painter: Painter::new(),
         clipboard: None,
         pasting: None,
-        notice: None,
+        notice: problems.into_iter().next(),
         surface: None,
         tabs: Vec::new(),
         active: 0,
@@ -779,6 +822,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         split: Split {
             panel: 0.0,
             tab_rows: 1,
+            zoom: settings.zoom,
         },
         kept: PANEL_WIDTH,
         resizing: false,
@@ -806,6 +850,7 @@ pub fn run(path: Option<PathBuf>) -> Outcome {
         proxy,
         error: None,
     };
+    app.painter.set_theme(settings.theme);
     match root {
         Some(root) => app.open_project(root),
         None => app.recall(),

@@ -6,6 +6,8 @@ use cosmic_text::{
 };
 use pepe_core::{Cursor, Editor};
 
+use crate::theme::Theme;
+
 mod chrome;
 
 pub use chrome::{
@@ -19,19 +21,12 @@ const LINE_HEIGHT: f32 = 22.0;
 const TAB_WIDTH: u16 = 4;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
-const BACKGROUND: u32 = 0x0f1216;
-const STATUS_BACKGROUND: u32 = 0x0b0d10;
-const TEXT: u32 = 0xc5cbd3;
-const DIM: u32 = 0x7d8794;
-const CURSOR: u32 = 0xffb454;
-const SELECTION: u32 = 0x26374d;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Надпись на месте текста файла, который не читается как текст.
 const UNSUPPORTED: &str = "формат файла не поддерживается";
 /// Ширина полосы прокрутки у правого края кадра и отступ ползунка от её краёв.
 const BAR_WIDTH: f32 = 12.0;
 const BAR_INSET: f32 = 2.0;
-const THUMB: u32 = 0x7d8794;
 /// Непрозрачность полностью видимого ползунка, из 255.
 const THUMB_ALPHA: u32 = 110;
 /// Наименьшая длина ползунка.
@@ -48,6 +43,7 @@ pub struct Painter {
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
     labels: (f32, HashMap<String, Laid>),
+    theme: Theme,
 }
 
 /// Разложенное окно строки файла.
@@ -162,6 +158,7 @@ impl Painter {
             rows_for: (0, 0.0, 0),
             cell: (0.0, 0.0),
             labels: (0.0, HashMap::new()),
+            theme: Theme::DARK,
         }
     }
 
@@ -174,8 +171,9 @@ impl Painter {
         caret: bool,
         status: &str,
     ) {
+        let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
-        canvas.fill(0.0, width as f32, 0, height, BACKGROUND);
+        canvas.fill(0.0, width as f32, 0, height, theme.background);
         let status_top = text_height(height, scale) as i32;
         match editor {
             Some(editor) if editor.buffer().is_supported() => {
@@ -192,7 +190,7 @@ impl Painter {
                     laid,
                     left,
                     top,
-                    DIM,
+                    theme.dim,
                 );
             }
             None => {}
@@ -202,7 +200,7 @@ impl Painter {
             width as f32,
             status_top,
             line_height(scale),
-            STATUS_BACKGROUND,
+            theme.chrome,
         );
         let status = shape(&mut self.fonts, status, scale);
         draw(
@@ -212,11 +210,12 @@ impl Painter {
             &status,
             0.0,
             status_top,
-            DIM,
+            theme.dim,
         );
     }
 
     fn text(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, caret: bool) {
+        let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let cell = self.cell_width(scale);
         let buffer = editor.buffer();
@@ -293,20 +292,54 @@ impl Painter {
                 } else {
                     stop(usize::MAX) + cell
                 };
-                canvas.fill(left, right, top, line_height, SELECTION);
+                canvas.fill(left, right, top, line_height, theme.selection);
             }
             let origin = gutter - shift + row.from_cell as f32 * cell;
-            draw(canvas, fonts, glyphs, &row.text, origin, top, TEXT);
+            draw(canvas, fonts, glyphs, &row.text, origin, top, theme.text);
             let shown = row.from..row.from + row.text.stops.len();
             if caret && cursor.line == index && shown.contains(&cursor.column) {
                 let left = stop(cursor.column);
                 let width = (CURSOR_WIDTH * scale).round().max(1.0);
-                canvas.fill(left, left + width, top, line_height, CURSOR);
+                canvas.fill(left, left + width, top, line_height, theme.cursor);
             }
             // Номер строки закрывает текст, выделение и курсор, уехавшие под него.
-            canvas.fill(0.0, gutter, top, line_height, BACKGROUND);
-            draw(canvas, fonts, glyphs, &row.number, 0.0, top, DIM);
+            canvas.fill(0.0, gutter, top, line_height, theme.background);
+            draw(canvas, fonts, glyphs, &row.number, 0.0, top, theme.dim);
         }
+    }
+
+    /// Рисует ползунок полосы прокрутки поверх редактора; `alpha` - его видимость от 0 до 255.
+    pub fn bar(&self, canvas: &mut Canvas, scale: f32, editor: &Editor, alpha: u32) {
+        let theme = self.theme;
+        let Area { width, height, .. } = canvas.area;
+        let Some((top, length)) = thumb(height, scale, editor) else {
+            return;
+        };
+        let inset = (BAR_INSET * scale) as usize;
+        let right = width.saturating_sub(inset);
+        let left = (bar_left(width, scale) + inset).min(right);
+        let (top, bottom) = (top as usize, (top + length) as usize);
+        let radius = (right - left) as f32 / 2.0;
+        for y in top..bottom {
+            // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
+            let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
+            let rise = (radius - depth).max(0.0);
+            for (x, pixel) in canvas.row(y)[left..right].iter_mut().enumerate() {
+                let run = x as f32 + 0.5 - radius;
+                // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
+                let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
+                *pixel = blend(
+                    *pixel,
+                    theme.thumb,
+                    (alpha * THUMB_ALPHA / 255 * (cover * 256.0) as u32) >> 8,
+                );
+            }
+        }
+    }
+
+    /// Меняет цвета интерфейса.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
     }
 
     /// Забывает разложенные строки: показан другой файл.
@@ -553,34 +586,6 @@ pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
     (y.clamp(0.0, travel) - top) / travel * last
 }
 
-/// Рисует ползунок полосы прокрутки поверх редактора; `alpha` - его видимость от 0 до 255.
-pub fn bar(canvas: &mut Canvas, scale: f32, editor: &Editor, alpha: u32) {
-    let Area { width, height, .. } = canvas.area;
-    let Some((top, length)) = thumb(height, scale, editor) else {
-        return;
-    };
-    let inset = (BAR_INSET * scale) as usize;
-    let right = width.saturating_sub(inset);
-    let left = (bar_left(width, scale) + inset).min(right);
-    let (top, bottom) = (top as usize, (top + length) as usize);
-    let radius = (right - left) as f32 / 2.0;
-    for y in top..bottom {
-        // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
-        let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
-        let rise = (radius - depth).max(0.0);
-        for (x, pixel) in canvas.row(y)[left..right].iter_mut().enumerate() {
-            let run = x as f32 + 0.5 - radius;
-            // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
-            let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
-            *pixel = blend(
-                *pixel,
-                THUMB,
-                (alpha * THUMB_ALPHA / 255 * (cover * 256.0) as u32) >> 8,
-            );
-        }
-    }
-}
-
 /// Число строк текста, целиком помещающихся в кадр высотой `height`, не меньше одной.
 pub fn page(height: usize, scale: f32) -> usize {
     (text_height(height, scale) / line_height(scale)).max(1)
@@ -611,6 +616,13 @@ mod tests {
     use pepe_core::{Buffer, Command, Motion};
 
     use super::*;
+
+    const BACKGROUND: u32 = Theme::DARK.background;
+    const CURSOR: u32 = Theme::DARK.cursor;
+    const SELECTION: u32 = Theme::DARK.selection;
+    const TEXT: u32 = Theme::DARK.text;
+    const DIM: u32 = Theme::DARK.dim;
+    const THUMB: u32 = Theme::DARK.thumb;
 
     const WIDTH: usize = 400;
     const ROW: usize = LINE_HEIGHT as usize;
@@ -1430,7 +1442,7 @@ mod tests {
         editor.apply(Command::Scroll(99.0));
         let plain = paint(&editor, 12);
         let mut pixels = plain.clone();
-        bar(&mut whole(&mut pixels, WIDTH), 1.0, &editor, 255);
+        Painter::new().bar(&mut whole(&mut pixels, WIDTH), 1.0, &editor, 255);
         let (top, _) = thumb(ROW * 12, 1.0, &editor).unwrap();
         let (top, left) = (top as usize, bar_left(WIDTH, 1.0) + BAR_INSET as usize);
 
@@ -1446,7 +1458,7 @@ mod tests {
                 .all(|&pixel| pixel == blend(BACKGROUND, THUMB, THUMB_ALPHA))
         );
         let mut hidden = plain.clone();
-        bar(&mut whole(&mut hidden, WIDTH), 1.0, &editor, 0);
+        Painter::new().bar(&mut whole(&mut hidden, WIDTH), 1.0, &editor, 0);
         assert_eq!(hidden, plain);
     }
 

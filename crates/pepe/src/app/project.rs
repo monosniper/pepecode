@@ -1,5 +1,6 @@
 use std::{
-    fs, io,
+    fs::{self, OpenOptions},
+    io::{self, Write},
     path::{Path, PathBuf},
     thread,
     time::Instant,
@@ -11,8 +12,8 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal};
-use crate::paint;
+use super::{App, Event, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale};
+use crate::{paint, settings};
 
 const TAB_UNSAVED: &str =
     "в файле несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - закрыть без сохранения";
@@ -31,13 +32,29 @@ impl App {
     /// Показывает файл во вкладке: открытый - сразу, иначе читает его в фоновом потоке,
     /// текст приходит событием `Loaded`.
     pub(super) fn open_file(&mut self, path: PathBuf) {
+        self.load(path, None);
+    }
+
+    /// Ctrl+запятая: файл настроек открывается вкладкой; если его нет, он создаётся с образцом.
+    pub(super) fn open_settings(&mut self) {
+        match settings::path() {
+            Some(path) => self.load(path, Some(settings::TEMPLATE)),
+            None => self.say("не найден каталог настроек: не задан HOME".into()),
+        }
+    }
+
+    /// Показывает файл во вкладке, читая его в фоновом потоке; несуществующий файл сначала
+    /// создаётся с текстом `template`.
+    fn load(&mut self, path: PathBuf, template: Option<&'static str>) {
         if let Some(index) = self.tab_of(&path) {
             return self.activate(index);
         }
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let loaded =
-                Buffer::open(&path).map_err(|error| format!("{}: {error}", path.display()));
+            let created = template.map_or(Ok(()), |template| create(&path, template));
+            let loaded = created
+                .and_then(|()| Buffer::open(&path))
+                .map_err(|error| format!("{}: {error}", path.display()));
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Loaded(loaded));
         });
@@ -121,7 +138,7 @@ impl App {
             return;
         };
         let window = surface.window();
-        let row = paint::tree_row(self.mouse.y, window.scale_factor() as f32, &self.tree);
+        let row = paint::tree_row(self.mouse.y, scale(window, self.split), &self.tree);
         self.focus(true);
         if row < self.tree.nodes().len() {
             self.tree.select(row);
@@ -184,8 +201,8 @@ impl App {
     /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
     /// клавиши, а уже принимающая их - прячется.
     pub(super) fn toggle_panel(&mut self) {
-        // На стартовом экране панели нет: показывать в ней нечего.
-        if self.is_welcome() {
+        // Без проекта панели нет: показывать в ней нечего.
+        if !self.has_project() {
             return;
         }
         if self.split.panel == 0.0 {
@@ -203,7 +220,7 @@ impl App {
             let window = surface.window();
             let height = layout(window, self.split).panel.height;
 
-            paint::tree_page(height, window.scale_factor() as f32)
+            paint::tree_page(height, scale(window, self.split))
         })
     }
 
@@ -223,7 +240,7 @@ impl App {
             return false;
         };
         let window = surface.window();
-        let scale = window.scale_factor() as f32;
+        let scale = scale(window, self.split);
         // Ширина полосы вкладок от числа их рядов не зависит.
         let width = layout(window, self.split).tabs.width;
         let rows = self.painter.tab_rows(scale, &self.tabs, width);
@@ -240,7 +257,7 @@ impl App {
         let Some(surface) = &self.surface else {
             return;
         };
-        let scale = surface.window().scale_factor() as f32;
+        let scale = scale(surface.window(), self.split);
         let width = layout(surface.window(), self.split).tabs.width;
         let point = (self.pointer.x, self.mouse.y);
         let hit = (self.painter).tab_at(point, scale, &self.tabs, width, self.tab_top);
@@ -258,7 +275,7 @@ impl App {
             return;
         };
         let window = surface.window();
-        let scale = window.scale_factor() as f32;
+        let scale = scale(window, self.split);
         let lines = match delta {
             MouseScrollDelta::LineDelta(_, along) => -f64::from(along) * WHEEL_LINES,
             MouseScrollDelta::PixelDelta(pixels) => {
@@ -300,6 +317,18 @@ fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<usiz
     }
 
     (top as usize).min(rows - page)
+}
+
+/// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
+fn create(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory)?;
+    }
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => file.write_all(text.as_bytes()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn read(dir: &Path) -> io::Result<Vec<Entry>> {

@@ -11,16 +11,20 @@ use std::{
 use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Event, pane};
+use super::{App, Event, pane, scale};
 use crate::{log, paint};
 
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
 
 impl App {
-    /// Проект не открыт: на месте редактора стартовый экран.
+    pub(super) fn has_project(&self) -> bool {
+        !self.tree.root().as_os_str().is_empty()
+    }
+
+    /// На месте редактора стартовый экран: нет ни проекта, ни открытых файлов.
     pub(super) fn is_welcome(&self) -> bool {
-        self.tree.root().as_os_str().is_empty()
+        !self.has_project() && self.tabs.is_empty()
     }
 
     /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
@@ -80,7 +84,7 @@ impl App {
     pub(super) fn chosen(&mut self, chosen: Result<Option<PathBuf>, String>) {
         self.choosing = false;
         match chosen {
-            Ok(Some(root)) if self.is_welcome() => self.open_project(root),
+            Ok(Some(root)) if !self.has_project() => self.open_project(root),
             Ok(Some(root)) => self.launch(root),
             Ok(None) => {}
             Err(error) => self.say(error),
@@ -94,10 +98,7 @@ impl App {
             return;
         };
         let window = surface.window();
-        let fit = paint::welcome_fit(
-            pane(window, self.split).height,
-            window.scale_factor() as f32,
-        );
+        let fit = paint::welcome_fit(pane(window, self.split).height, scale(window, self.split));
         // Окно могли уменьшить: выбор остаётся на видимой строке.
         let last = self.recent.len().min(fit);
         self.picked = self.picked.min(last);
@@ -134,10 +135,7 @@ impl App {
             return;
         };
         let window = surface.window();
-        let (height, scale) = (
-            pane(window, self.split).height,
-            window.scale_factor() as f32,
-        );
+        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
         if let Some(row) = paint::welcome_row(self.pointer.y, height, scale)
             && row <= self.recent.len()
         {

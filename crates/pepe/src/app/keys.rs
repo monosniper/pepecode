@@ -39,6 +39,9 @@ impl App {
         if self.modifiers.alt_key() && event.physical_key == PhysicalKey::Code(KeyCode::Digit1) {
             return self.toggle_panel();
         }
+        if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
+            return self.open_settings();
+        }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {
                 // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую.

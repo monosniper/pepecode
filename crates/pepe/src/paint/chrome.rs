@@ -6,13 +6,8 @@ use std::{
 use cosmic_text::FontSystem;
 use pepe_core::{Editor, Tree};
 
-use super::{
-    Area, BACKGROUND, Canvas, DIM, Laid, Painter, SELECTION, STATUS_BACKGROUND, TEXT, draw,
-    line_height, shape, text_height,
-};
+use super::{Area, Canvas, Laid, Painter, draw, line_height, shape, text_height};
 
-/// Цвет строки дерева с показанным файлом; выбранная строка красится как выделение текста.
-const SHOWN: u32 = 0x1a222c;
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
 /// Высота ряда вкладок и наибольшее число рядов на экране.
@@ -131,15 +126,20 @@ impl Painter {
         recent: &[(PathBuf, String)],
         picked: usize,
     ) {
+        let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let width = width as f32;
         let line_height = line_height(scale);
         let recent = &recent[..recent.len().min(welcome_fit(height, scale))];
         let left = WELCOME_LEFT * self.cell_width(scale);
-        let heading = (!recent.is_empty()).then_some((WELCOME_RECENT - 1, HEADING, DIM));
-        let fixed = [(WELCOME_TITLE, "PepeCode", DIM), (WELCOME_OPEN, OPEN, TEXT)];
+        let heading = (!recent.is_empty()).then_some((WELCOME_RECENT - 1, HEADING, theme.dim));
+        let fixed = [
+            (WELCOME_TITLE, "PepeCode", theme.dim),
+            (WELCOME_OPEN, OPEN, theme.text),
+        ];
         let projects = recent.iter().enumerate();
-        let projects = projects.map(|(index, (_, label))| (WELCOME_RECENT + index, &**label, TEXT));
+        let projects =
+            projects.map(|(index, (_, label))| (WELCOME_RECENT + index, &**label, theme.text));
         let chosen = match picked.checked_sub(1) {
             Some(index) => WELCOME_RECENT + index,
             None => WELCOME_OPEN,
@@ -151,7 +151,7 @@ impl Painter {
             }
             let top = (row * line_height) as i32;
             if row == chosen {
-                canvas.fill(0.0, width, top, line_height, SELECTION);
+                canvas.fill(0.0, width, top, line_height, theme.selection);
             }
             let laid = label(&mut self.labels, &mut self.fonts, text, scale);
             draw(
@@ -217,8 +217,9 @@ impl Painter {
         active: usize,
         top: usize,
     ) {
+        let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
-        canvas.fill(0.0, width as f32, 0, height, STATUS_BACKGROUND);
+        canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let cell = self.cell_width(scale);
         let row_height = tab_height(scale);
         let inset = (row_height as i32 - line_height(scale) as i32) / 2;
@@ -231,11 +232,11 @@ impl Painter {
             let mark = if editor.is_dirty() { '•' } else { '×' };
             let text = format!(" {} {mark} ", name(editor));
             let color = if index == active {
-                canvas.fill(left, right, row_top, row_height, BACKGROUND);
+                canvas.fill(left, right, row_top, row_height, theme.background);
 
-                TEXT
+                theme.text
             } else {
-                DIM
+                theme.dim
             };
             let laid = label(&mut self.labels, &mut self.fonts, text, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
@@ -253,8 +254,9 @@ impl Painter {
         shown: Option<&Path>,
         focused: bool,
     ) {
+        let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
-        canvas.fill(0.0, width as f32, 0, height, STATUS_BACKGROUND);
+        canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let line_height = line_height(scale);
         let offset = (tree.top() * line_height as f64).round() as usize;
         let (first, hidden) = (offset / line_height, offset % line_height);
@@ -263,9 +265,9 @@ impl Painter {
         for (row, node) in tree.nodes().iter().skip(first).take(count).enumerate() {
             let top = (row * line_height) as i32 - hidden as i32;
             if selected == Some(first + row) {
-                canvas.fill(0.0, width as f32, top, line_height, SELECTION);
+                canvas.fill(0.0, width as f32, top, line_height, theme.selection);
             } else if shown == Some(&node.path) {
-                canvas.fill(0.0, width as f32, top, line_height, SHOWN);
+                canvas.fill(0.0, width as f32, top, line_height, theme.shown);
             }
             let mark = match (node.dir, node.open) {
                 (true, true) => '▾',
@@ -282,7 +284,7 @@ impl Painter {
                 laid,
                 0.0,
                 top,
-                TEXT,
+                theme.text,
             );
         }
     }
@@ -319,6 +321,12 @@ mod tests {
     use pepe_core::Entry;
 
     use super::{super::tests::editor, *};
+    use crate::theme::Theme;
+
+    const BACKGROUND: u32 = Theme::DARK.background;
+    const STATUS_BACKGROUND: u32 = Theme::DARK.chrome;
+    const SELECTION: u32 = Theme::DARK.selection;
+    const SHOWN: u32 = Theme::DARK.shown;
 
     const WIDTH: usize = 600;
     const HEIGHT: usize = 200;

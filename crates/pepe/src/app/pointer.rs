@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use pepe_core::{Command, Cursor};
 use winit::{dpi::PhysicalPosition, window::CursorIcon};
 
-use super::{App, Follow, Zone, layout, pane, text_height};
+use super::{App, Follow, Zone, layout, pane, scale, text_height};
 use crate::paint;
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
@@ -18,7 +18,7 @@ impl App {
             return false;
         };
         let window = surface.window();
-        let (size, scale) = (pane(window, self.split), window.scale_factor() as f32);
+        let (size, scale) = (pane(window, self.split), scale(window, self.split));
 
         self.pointer.x >= paint::bar_left(size.width, scale) as f64
             && (0.0..text_height(window, self.split)).contains(&self.pointer.y)
@@ -43,7 +43,7 @@ impl App {
         };
         let window = surface.window();
         let (layout, at) = (layout(window, self.split), self.mouse);
-        let scale = window.scale_factor() as f32;
+        let scale = scale(window, self.split);
         self.zone = if paint::on_grip(at.x, layout.panel.width, scale) {
             Zone::Grip
         } else if at.x < layout.panel.width as f64 {
@@ -85,10 +85,7 @@ impl App {
             return;
         };
         let window = surface.window();
-        let (height, scale) = (
-            pane(window, self.split).height,
-            window.scale_factor() as f32,
-        );
+        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
         if let Some((top, length)) = paint::thumb(height, scale, editor) {
             let grip = self.pointer.y - top;
             let grip = if (0.0..length).contains(&grip) {
@@ -112,7 +109,7 @@ impl App {
         let lines = paint::thumb_scroll(
             self.pointer.y - grip,
             pane(window, self.split).height,
-            window.scale_factor() as f32,
+            scale(window, self.split),
             editor,
         );
         if editor.apply(Command::Scroll(lines)) {
@@ -128,7 +125,7 @@ impl App {
             self.pointer.x,
             y,
             pane(window, self.split).height,
-            window.scale_factor() as f32,
+            scale(window, self.split),
             self.tabs.get(self.active)?,
         )
     }
@@ -165,7 +162,7 @@ impl App {
             self.pointer.x,
             self.pointer.y,
             pane(window, self.split).height,
-            window.scale_factor() as f32,
+            scale(window, self.split),
             self.tabs.get(self.active)?,
         )
     }
@@ -199,7 +196,7 @@ impl App {
             return (0.0, 0.0);
         };
         let window = surface.window();
-        let scale = window.scale_factor() as f32;
+        let scale = scale(window, self.split);
         let (width, at) = (pane(window, self.split).width, self.pointer);
         let cell = f64::from(self.painter.cell_width(scale));
         let numbers = width as f64 - self.painter.text_columns(width, scale, editor) * cell;
