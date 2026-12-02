@@ -8,7 +8,7 @@ use pepe_core::{Cursor, Editor};
 
 mod chrome;
 
-pub use chrome::{Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row};
+pub use chrome::{Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_row};
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";

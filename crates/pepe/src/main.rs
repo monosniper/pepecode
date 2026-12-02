@@ -1,5 +1,6 @@
 mod app;
 mod clipboard;
+mod dialog;
 mod paint;
 mod save;
 mod scroll;
@@ -7,12 +8,7 @@ mod scroll;
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
-    let Some(path) = env::args_os().nth(1) else {
-        eprintln!("usage: pepe <path>");
-
-        return ExitCode::from(2);
-    };
-    match app::run(path.into()) {
+    match app::run(env::args_os().nth(1).map(Into::into)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("pepe: {error}");

@@ -15,6 +15,7 @@ use winit::{
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
     keyboard::ModifiersState,
+    platform::wayland::WindowAttributesExtWayland,
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
     window::{CursorIcon, Theme, Window, WindowId},
 };
@@ -30,6 +31,7 @@ mod guard;
 mod keys;
 mod pointer;
 mod project;
+mod welcome;
 
 use guard::{Guard, Next};
 
@@ -85,6 +87,10 @@ pub enum Event {
     Pasted(Result<Option<String>, String>),
     /// Содержимое каталога для дерева файлов либо текст ошибки.
     Listed(PathBuf, Result<Vec<Entry>, String>),
+    /// Недавние проекты для стартового экрана: каталог и его подпись.
+    Recent(Vec<(PathBuf, String)>),
+    /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
+    Chosen(Result<Option<PathBuf>, String>),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
     Saved(Vec<(PathBuf, Result<u64, String>)>),
 }
@@ -101,7 +107,14 @@ struct App {
     /// Открытые файлы в порядке вкладок и номер показанного.
     tabs: Vec<Editor>,
     active: usize,
+    /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
     tree: Tree,
+    /// Недавние проекты на стартовом экране: каталог и его подпись.
+    recent: Vec<(PathBuf, String)>,
+    /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
+    picked: usize,
+    /// Показан диалог выбора папки.
+    choosing: bool,
     split: Split,
     /// Ширина, с которой спрятанная панель покажется снова.
     kept: f32,
@@ -151,7 +164,9 @@ struct App {
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
         let attributes = Window::default_attributes()
-            .with_title("PepeCode")
+            .with_title(self.title())
+            // Идентификатор окна совпадает с именем ярлыка `pepe.desktop`.
+            .with_name("pepe", "pepe")
             .with_theme(Some(Theme::Dark));
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
@@ -230,6 +245,9 @@ impl App {
             && bar != 0
         {
             paint::bar(&mut pane, scale, editor, bar);
+        }
+        if self.tree.root().as_os_str().is_empty() {
+            (self.painter).welcome(&mut pane, scale, &self.recent, self.picked);
         }
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
         self.painter
@@ -423,6 +441,8 @@ impl ApplicationHandler<Event> for App {
                 return self.say(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
+            Event::Recent(recent) => self.recent = recent,
+            Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Saved(saved) => {
                 let mut failure = None;
                 for (path, saved) in saved {
@@ -608,6 +628,7 @@ impl ApplicationHandler<Event> for App {
                     Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
                     Zone::Tabs if pressed => return self.tab(),
+                    Zone::Pane if pressed && self.is_welcome() => return self.greet_click(),
                     Zone::Pane if pressed => self.focus(false),
                     _ => {}
                 }
@@ -712,11 +733,18 @@ fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
 }
 
 /// Открывает окно с проектом: `path` - его каталог либо файл, тогда проект - каталог файла.
-pub fn run(path: PathBuf) -> Outcome {
-    let path = fs::canonicalize(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let (root, file) = match path.parent() {
-        Some(parent) if !path.is_dir() => (parent.to_owned(), Some(path)),
-        _ => (path, None),
+/// Без пути окно открывается со стартовым экраном.
+pub fn run(path: Option<PathBuf>) -> Outcome {
+    let (root, file) = match path {
+        Some(path) => {
+            let path =
+                fs::canonicalize(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            match path.parent() {
+                Some(parent) if !path.is_dir() => (Some(parent.to_owned()), Some(path)),
+                _ => (Some(path), None),
+            }
+        }
+        None => (None, None),
     };
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
@@ -728,9 +756,12 @@ pub fn run(path: PathBuf) -> Outcome {
         surface: None,
         tabs: Vec::new(),
         active: 0,
-        tree: Tree::new(root.clone()),
+        tree: Tree::new(PathBuf::new()),
+        recent: Vec::new(),
+        picked: 0,
+        choosing: false,
         split: Split {
-            panel: PANEL_WIDTH,
+            panel: 0.0,
             tab_rows: 1,
         },
         kept: PANEL_WIDTH,
@@ -759,7 +790,10 @@ pub fn run(path: PathBuf) -> Outcome {
         proxy,
         error: None,
     };
-    app.list(root);
+    match root {
+        Some(root) => app.open_project(root),
+        None => app.recall(),
+    }
     if let Some(file) = file {
         app.open_file(file);
     }

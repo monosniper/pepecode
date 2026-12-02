@@ -1,0 +1,8 @@
+#!/bin/sh -e
+# Собирает редактор, ставит команду `pepe` и ярлык в меню приложений текущего пользователя.
+cd "$(dirname "$0")"
+nice -n 15 cargo build --release -j 3
+mkdir -p ~/.local/bin ~/.local/share/applications
+ln -sf "$PWD/target/release/pepe" ~/.local/bin/pepe
+# Меню приложений запускает ярлык без пользовательского PATH: путь к команде полный.
+sed "s|^Exec=pepe|Exec=$HOME/.local/bin/pepe|" assets/pepe.desktop > ~/.local/share/applications/pepe.desktop

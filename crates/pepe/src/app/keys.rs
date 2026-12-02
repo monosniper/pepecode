@@ -56,6 +56,7 @@ impl App {
                 'y' => self.act(Command::Redo, Follow::Reveal),
                 'a' => self.act(Command::SelectAll, Follow::Stay),
                 'c' | 'x' | 'v' => self.exchange(letter),
+                'o' if !event.repeat => self.choose(),
                 // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает предупреждение.
                 'w' if !event.repeat => self.close(self.active),
                 _ => {}
@@ -65,6 +66,9 @@ impl App {
         }
         if ctrl && event.logical_key == Key::Named(NamedKey::Tab) {
             return self.cycle(if shift { -1 } else { 1 });
+        }
+        if self.is_welcome() {
+            return self.greet(&event.logical_key);
         }
         if self.browsing {
             return self.browse(&event.logical_key);
@@ -172,6 +176,7 @@ fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
         (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => match code {
             KeyCode::KeyA => Some('a'),
             KeyCode::KeyC => Some('c'),
+            KeyCode::KeyO => Some('o'),
             KeyCode::KeyS => Some('s'),
             KeyCode::KeyV => Some('v'),
             KeyCode::KeyW => Some('w'),
@@ -223,7 +228,7 @@ mod tests {
         assert_eq!(shortcut(&key("z"), code(KeyCode::KeyW)), Some('z'));
         // Русская раскладка: Ы на месте S.
         assert_eq!(shortcut(&key("ы"), code(KeyCode::KeyS)), Some('s'));
-        assert_eq!(shortcut(&key("щ"), code(KeyCode::KeyO)), None);
+        assert_eq!(shortcut(&key("щ"), code(KeyCode::KeyO)), Some('o'));
         assert_eq!(shortcut(&key("м"), code(KeyCode::KeyV)), Some('v'));
         // Dvorak: на месте Z стоит точка с запятой.
         assert_eq!(shortcut(&key(";"), code(KeyCode::KeyZ)), None);

@@ -175,6 +175,10 @@ impl App {
     /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
     /// клавиши, а уже принимающая их - прячется.
     pub(super) fn toggle_panel(&mut self) {
+        // На стартовом экране панели нет: показывать в ней нечего.
+        if self.is_welcome() {
+            return;
+        }
         if self.split.panel == 0.0 {
             self.split.panel = self.kept;
         } else if self.browsing {

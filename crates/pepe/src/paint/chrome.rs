@@ -1,4 +1,7 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use cosmic_text::FontSystem;
 use pepe_core::{Editor, Tree};
@@ -23,6 +26,8 @@ const TAB_PADDING: usize = 4;
 const CLOSE_WIDTH: usize = 3;
 /// Число подписей, после которого кэш подписей сбрасывается.
 const LABELS: usize = 2048;
+const OPEN: &str = "Открыть папку…    Ctrl+O";
+const HEADING: &str = "Недавние проекты";
 
 /// Части окна.
 pub struct Layout {
@@ -77,6 +82,26 @@ fn places(tabs: &[Editor], cell: f32, width: f32) -> impl Iterator<Item = (usize
     })
 }
 
+/// Строки стартового экрана, считая от верха редактора: заголовок, пункт "Открыть папку",
+/// подпись списка и первый недавний проект.
+const WELCOME_TITLE: usize = 1;
+const WELCOME_OPEN: usize = 3;
+const WELCOME_RECENT: usize = 6;
+/// Отступ строк стартового экрана от левого края, в символах.
+const WELCOME_LEFT: f32 = 4.0;
+
+/// Строка списка стартового экрана под точкой на высоте `y` от верха редактора: ноль - пункт
+/// "Открыть папку", дальше недавние проекты по порядку.
+pub fn welcome_row(y: f64, scale: f32) -> Option<usize> {
+    let row = (y.max(0.0) / line_height(scale) as f64) as usize;
+    match row {
+        _ if y < 0.0 => None,
+        WELCOME_OPEN => Some(0),
+        WELCOME_RECENT.. => Some(row - WELCOME_RECENT + 1),
+        _ => None,
+    }
+}
+
 /// Строка дерева под точкой на высоте `y` от верха панели.
 pub fn tree_row(y: f64, scale: f32, tree: &Tree) -> usize {
     (y / line_height(scale) as f64 + tree.top()) as usize
@@ -88,6 +113,44 @@ pub fn tree_page(height: usize, scale: f32) -> f64 {
 }
 
 impl Painter {
+    /// Рисует стартовый экран поверх пустого редактора: пункт "Открыть папку" и недавние
+    /// проекты `recent` с подписями; строка `picked` выделена.
+    pub fn welcome(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        recent: &[(PathBuf, String)],
+        picked: usize,
+    ) {
+        let width = canvas.area.width as f32;
+        let line_height = line_height(scale);
+        let left = WELCOME_LEFT * self.cell_width(scale);
+        let heading = (!recent.is_empty()).then_some((WELCOME_RECENT - 1, HEADING, DIM));
+        let fixed = [(WELCOME_TITLE, "PepeCode", DIM), (WELCOME_OPEN, OPEN, TEXT)];
+        let projects = recent.iter().enumerate();
+        let projects = projects.map(|(index, (_, label))| (WELCOME_RECENT + index, &**label, TEXT));
+        let chosen = match picked.checked_sub(1) {
+            Some(index) => WELCOME_RECENT + index,
+            None => WELCOME_OPEN,
+        };
+        for (row, text, color) in fixed.into_iter().chain(heading).chain(projects) {
+            let top = (row * line_height) as i32;
+            if row == chosen {
+                canvas.fill(0.0, width, top, line_height, SELECTION);
+            }
+            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                left,
+                top,
+                color,
+            );
+        }
+    }
+
     /// Число рядов, которые вкладки занимают в полосе шириной `width` пикселей, не меньше одного.
     pub fn tab_rows(&mut self, scale: f32, tabs: &[Editor], width: usize) -> usize {
         let cell = self.cell_width(scale);
@@ -270,6 +333,38 @@ mod tests {
         assert!(!on_grip(1.0, 0, 1.0));
         assert!(on_grip(262.0, 260, 1.0) && on_grip(257.0, 260, 1.0));
         assert!(!on_grip(264.0, 260, 1.0));
+    }
+
+    #[test]
+    fn welcome_rows_are_found_and_the_picked_one_is_highlighted() {
+        let row = line_height(1.0) as f64;
+        assert_eq!(welcome_row(-1.0, 1.0), None);
+        assert_eq!(welcome_row(row * 1.5, 1.0), None);
+        assert_eq!(welcome_row(row * 3.5, 1.0), Some(0));
+        assert_eq!(welcome_row(row * 5.5, 1.0), None);
+        assert_eq!(welcome_row(row * 6.5, 1.0), Some(1));
+        assert_eq!(welcome_row(row * 8.5, 1.0), Some(3));
+
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        let recent = [
+            ("/p/a".into(), "~/a".to_owned()),
+            ("/p/b".into(), "~/b".to_owned()),
+        ];
+        let mut pixels = vec![0; WIDTH * HEIGHT];
+        Painter::new().welcome(&mut Canvas::new(&mut pixels, WIDTH, area), 1.0, &recent, 2);
+        let row = line_height(1.0);
+
+        // Выделен второй недавний проект, а не пункт "Открыть папку" и не первый проект.
+        assert_eq!(pixels[7 * row * WIDTH], SELECTION);
+        assert_eq!(pixels[6 * row * WIDTH], 0);
+        assert_eq!(pixels[3 * row * WIDTH], 0);
+        let open = &pixels[3 * row * WIDTH..4 * row * WIDTH];
+        assert!(open.iter().any(|&pixel| pixel != 0));
     }
 
     #[test]

@@ -68,7 +68,7 @@ impl App {
         }
         let icon = match self.zone {
             Zone::Grip => CursorIcon::EwResize,
-            Zone::Pane if !self.hovered => CursorIcon::Text,
+            Zone::Pane if !self.hovered && !self.is_welcome() => CursorIcon::Text,
             _ => CursorIcon::Default,
         };
         if std::mem::replace(&mut self.icon, icon) != icon

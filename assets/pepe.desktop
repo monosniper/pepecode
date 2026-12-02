@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PepeCode
+Comment=Редактор кода
+Exec=pepe %f
+Terminal=false
+Categories=Development;TextEditor;
+MimeType=text/plain;inode/directory;
+StartupWMClass=pepe
