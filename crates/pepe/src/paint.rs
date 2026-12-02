@@ -1,7 +1,8 @@
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 use cosmic_text::{
-    Attrs, AttrsList, Family, FontSystem, Hinting, ShapeLine, Shaping, SwashCache, Wrap, fontdb,
+    Attrs, AttrsList, Family, FontSystem, Hinting, LayoutGlyph, ShapeLine, Shaping, SwashCache,
+    Wrap, fontdb,
 };
 use pepe_core::Editor;
 
@@ -20,6 +21,17 @@ const DIM: u32 = 0x7d8794;
 pub struct Painter {
     fonts: FontSystem,
     glyphs: SwashCache,
+    /// Разложенные номер и текст видимых строк файла по индексу строки.
+    rows: HashMap<usize, (Laid, Laid)>,
+    /// Ширина кадра и масштаб, для которых разложены `rows`.
+    rows_for: (usize, f32),
+}
+
+struct Laid {
+    glyphs: Vec<LayoutGlyph>,
+    /// Расстояние от верха строки до базовой линии.
+    baseline: f32,
+    width: f32,
 }
 
 struct Canvas<'a> {
@@ -35,6 +47,8 @@ impl Painter {
         Self {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             glyphs: SwashCache::new(),
+            rows: HashMap::new(),
+            rows_for: (0, 0.0),
         }
     }
 
@@ -44,25 +58,40 @@ impl Painter {
         let Some(editor) = editor else {
             return;
         };
+        let Self {
+            fonts,
+            glyphs,
+            rows,
+            rows_for,
+        } = self;
+        if *rows_for != (width, scale) {
+            rows.clear();
+            *rows_for = (width, scale);
+        }
         let buffer = editor.buffer();
         let line_height = line_height(scale);
         let status_top = status_top(pixels.len() / width, scale);
         // Позиция в целых пикселях: первая видимая строка и её часть, ушедшая за верхний край.
         let offset = (editor.top() * line_height as f64).round() as usize;
         let (first, hidden) = (offset / line_height, offset % line_height);
-        let rows = (status_top + hidden)
+        let count = (status_top + hidden)
             .div_ceil(line_height)
             .min(buffer.line_count() - first);
         let digits = buffer.line_count().ilog10() as usize + 1;
         let mut canvas = Canvas { pixels, width };
-        for row in 0..rows {
-            let top = (row * line_height) as i32 - hidden as i32;
-            let number = format!(" {:>digits$}  ", first + row + 1);
-            let gutter = self.text(&mut canvas, &number, 0.0, top, scale, DIM);
-            // Шрифт моноширинный: ширина символа - ширина номера, делённая на его длину.
-            let columns = (width as f32 * number.len() as f32 / gutter).ceil() as usize;
-            let line = buffer.line(first + row, columns);
-            self.text(&mut canvas, &line, gutter, top, scale, TEXT);
+        rows.retain(|index, _| (first..first + count).contains(index));
+        for index in first..first + count {
+            let top = ((index - first) * line_height) as i32 - hidden as i32;
+            let (number, text) = rows.entry(index).or_insert_with(|| {
+                let number = format!(" {:>digits$}  ", index + 1);
+                let laid = shape(fonts, &number, scale);
+                // Шрифт моноширинный: ширина символа - ширина номера, делённая на его длину.
+                let columns = (width as f32 * number.len() as f32 / laid.width).ceil() as usize;
+
+                (laid, shape(fonts, &buffer.line(index, columns), scale))
+            });
+            draw(&mut canvas, fonts, glyphs, number, 0.0, top, DIM);
+            draw(&mut canvas, fonts, glyphs, text, number.width, top, TEXT);
         }
         canvas.pixels[status_top * width..].fill(STATUS_BACKGROUND);
         let status = format!(
@@ -70,75 +99,86 @@ impl Painter {
             buffer.path().display(),
             buffer.line_count()
         );
-        self.text(&mut canvas, &status, 0.0, status_top as i32, scale, DIM);
+        let status = shape(fonts, &status, scale);
+        draw(
+            &mut canvas,
+            fonts,
+            glyphs,
+            &status,
+            0.0,
+            status_top as i32,
+            DIM,
+        );
     }
+}
 
-    /// Рисует одну строку от точки (`left`, `top`) и возвращает её ширину.
-    fn text(
-        &mut self,
-        canvas: &mut Canvas,
-        text: &str,
-        left: f32,
-        top: i32,
-        scale: f32,
-        color: u32,
-    ) -> f32 {
-        // ShapeLine паникует на строке из нескольких параграфов разного направления.
-        let text: Cow<str> = if text.contains(PARAGRAPH_BREAKS) {
-            text.replace(PARAGRAPH_BREAKS, " ").into()
-        } else {
-            text.into()
+fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
+    // ShapeLine паникует на строке из нескольких параграфов разного направления.
+    let text: Cow<str> = if text.contains(PARAGRAPH_BREAKS) {
+        text.replace(PARAGRAPH_BREAKS, " ").into()
+    } else {
+        text.into()
+    };
+    let attrs = AttrsList::new(&Attrs::new().family(Family::Name(FAMILY)));
+    let line = ShapeLine::new(fonts, &text, &attrs, Shaping::Basic, TAB_WIDTH)
+        .layout(
+            FONT_SIZE * scale,
+            None,
+            Wrap::None,
+            None,
+            None,
+            Hinting::Disabled,
+        )
+        .swap_remove(0);
+    let mut glyphs = line.glyphs;
+    // У таба нет глифа в шрифте, вместо него рисовалась бы заглушка.
+    glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
+
+    Laid {
+        glyphs,
+        baseline: (line_height(scale) as f32 + line.max_ascent - line.max_descent) / 2.0,
+        width: line.w,
+    }
+}
+
+/// Рисует разложенную строку от точки (`left`, `top`).
+fn draw(
+    canvas: &mut Canvas,
+    fonts: &mut FontSystem,
+    glyphs: &mut SwashCache,
+    laid: &Laid,
+    left: f32,
+    top: i32,
+    color: u32,
+) {
+    for glyph in &laid.glyphs {
+        let physical = glyph.physical((left, top as f32 + laid.baseline), 1.0);
+        let Some(image) = glyphs.get_image(fonts, physical.cache_key) else {
+            continue;
         };
-        let attrs = AttrsList::new(&Attrs::new().family(Family::Name(FAMILY)));
-        let lines = ShapeLine::new(&mut self.fonts, &text, &attrs, Shaping::Basic, TAB_WIDTH)
-            .layout(
-                FONT_SIZE * scale,
-                None,
-                Wrap::None,
-                None,
-                None,
-                Hinting::Disabled,
-            );
-        let Some(line) = lines.first() else {
-            return 0.0;
-        };
-        let baseline =
-            top as f32 + (line_height(scale) as f32 + line.max_ascent - line.max_descent) / 2.0;
-        for glyph in &line.glyphs {
-            // У таба нет глифа в шрифте, вместо него рисовалась бы заглушка.
-            if text.as_bytes()[glyph.start] == b'\t' {
+        // Встроенный шрифт без цветных глифов: в `data` один байт покрытия на пиксель.
+        let width = image.placement.width as usize;
+        let left = physical.x + image.placement.left;
+        let top = physical.y - image.placement.top;
+        // Видимые колонки глифа.
+        let from = (-left).clamp(0, width as i32) as usize;
+        let to = (canvas.width as i32 - left).clamp(0, width as i32) as usize;
+        if from == to {
+            continue;
+        }
+        for (row, coverage) in image.data.chunks_exact(width).enumerate() {
+            let y = top + row as i32;
+            if y < 0 {
                 continue;
             }
-            let physical = glyph.physical((left, baseline), 1.0);
-            let Some(image) = self.glyphs.get_image(&mut self.fonts, physical.cache_key) else {
-                continue;
+            let start = y as usize * canvas.width + (left + from as i32) as usize;
+            let Some(pixels) = canvas.pixels.get_mut(start..start + to - from) else {
+                break;
             };
-            // Встроенный шрифт без цветных глифов: в `data` один байт покрытия на пиксель.
-            let width = image.placement.width as usize;
-            let left = physical.x + image.placement.left;
-            let top = physical.y - image.placement.top;
-            // Видимые колонки глифа.
-            let from = (-left).clamp(0, width as i32) as usize;
-            let to = (canvas.width as i32 - left).clamp(0, width as i32) as usize;
-            if from == to {
-                continue;
-            }
-            for (row, coverage) in image.data.chunks_exact(width).enumerate() {
-                let y = top + row as i32;
-                if y < 0 {
-                    continue;
-                }
-                let start = y as usize * canvas.width + (left + from as i32) as usize;
-                let Some(pixels) = canvas.pixels.get_mut(start..start + to - from) else {
-                    break;
-                };
-                for (pixel, &alpha) in pixels.iter_mut().zip(&coverage[from..to]) {
-                    *pixel = blend(*pixel, color, alpha as u32);
-                }
+            for (pixel, &alpha) in pixels.iter_mut().zip(&coverage[from..to]) {
+                *pixel = blend(*pixel, color, alpha as u32);
             }
         }
-
-        line.w
     }
 }
 
@@ -269,6 +309,38 @@ mod tests {
     }
 
     #[test]
+    fn reused_painter_draws_the_same_as_a_fresh_one() {
+        let content: String = (0..200)
+            .map(|index| format!("{index} {}\n", "длинная строка ".repeat(40)))
+            .collect();
+        let mut editor = editor("reuse", &content);
+        let mut painter = Painter::new();
+        // Сдвиг, возврат на строку, прыжок, затем на месте: кадр шире и другой масштаб.
+        for (scroll, width, scale) in [
+            (0.0, 250, 1.0),
+            (1.3, 250, 1.0),
+            (-1.0, 250, 1.0),
+            (150.0, 250, 1.0),
+            (0.0, WIDTH, 1.0),
+            (0.0, WIDTH, 1.5),
+        ] {
+            editor.apply(Command::Scroll(scroll));
+            let frame = |painter: &mut Painter| {
+                let mut pixels = vec![0; width * ROW * 6];
+                painter.paint(&mut pixels, width, scale, Some(&editor));
+
+                pixels
+            };
+
+            assert_eq!(
+                frame(&mut painter),
+                frame(&mut Painter::new()),
+                "прокрутка {scroll}, ширина {width}, масштаб {scale}"
+            );
+        }
+    }
+
+    #[test]
     fn fractional_scroll_shifts_the_frame_by_pixels() {
         let mut editor = editor("fraction", "один\nдва\nтри\nчетыре\nпять\nшесть");
         let whole = paint(&editor, 6);
@@ -322,7 +394,7 @@ mod tests {
     /// Критерий приёмки этапа 2: `cargo test --release -- --ignored --nocapture`.
     #[test]
     #[ignore]
-    fn frame_fits_the_budget_on_scroll_page_and_jump() {
+    fn frame_fits_the_budget() {
         const BUDGET: f64 = 8.3;
         let (width, height) = (1920, 1013);
         let line = "    let value = compute(index, &mut state); // комментарий к строке";
@@ -333,13 +405,14 @@ mod tests {
                 format!("{}\n", line.repeat(30)).repeat(10_000),
             ),
         ];
-        let mut painter = Painter::new();
         let mut pixels = vec![0; width * height];
         let page = page(height, 1.0) as f64;
         for (kind, content) in files {
+            let mut painter = Painter::new();
             let mut editor = editor("budget", &content);
             let lines = editor.buffer().line_count() as f64;
             for (name, step) in [
+                ("доезд", 0.3),
                 ("скролл", 3.3),
                 ("страница", page),
                 ("прыжок", 7919.5 * 131.0),

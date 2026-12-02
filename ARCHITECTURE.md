@@ -9,7 +9,7 @@
 | Rust | stable, edition 2024 | язык |
 | `winit` | 0.30 | окно и события; фичи `rwh_06`, `wayland`, `wayland-dlopen`, `wayland-csd-adwaita-notitle` |
 | `softbuffer` | 0.4 | вывод кадра, отрисовка на процессоре; фичи `wayland`, `wayland-dlopen` |
-| `cosmic-text` | 0.19 | шейпинг и растеризация глифов: режим `Shaping::Basic`, один встроенный шрифт, только видимые строки; фичи `std`, `swash` |
+| `cosmic-text` | 0.19 | шейпинг и растеризация глифов: режим `Shaping::Basic`, один встроенный шрифт, только видимые строки, кэш разложенных строк; фичи `std`, `swash` |
 | `ropey` | 1.6 | буфер текста: `default-features = false`, фичи `cr_lines` и `simd` |
 
 Зависимость подключается этапом, который приносит первый код, использующий её. Фичи зависимостей перечисляются явно, `default-features = false`.
