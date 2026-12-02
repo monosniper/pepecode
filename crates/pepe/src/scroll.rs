@@ -84,8 +84,10 @@ impl Scroller {
         moved
     }
 
+    /// Прерывает доезд и забывает скорость пальцев.
     pub fn stop(&mut self) {
         self.rest = 0.0;
+        self.impulse = 0.0;
     }
 
     pub fn is_gliding(&self) -> bool {

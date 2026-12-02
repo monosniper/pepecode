@@ -4,7 +4,7 @@ use cosmic_text::{
     Attrs, AttrsList, Family, FontSystem, Hinting, LayoutGlyph, ShapeLine, Shaping, SwashCache,
     Wrap, fontdb,
 };
-use pepe_core::Editor;
+use pepe_core::{Cursor, Editor};
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";
@@ -17,6 +17,8 @@ const BACKGROUND: u32 = 0x0f1216;
 const STATUS_BACKGROUND: u32 = 0x0b0d10;
 const TEXT: u32 = 0xc5cbd3;
 const DIM: u32 = 0x7d8794;
+const CURSOR: u32 = 0xffb454;
+const CURSOR_WIDTH: f32 = 2.0;
 
 pub struct Painter {
     fonts: FontSystem,
@@ -32,6 +34,8 @@ struct Laid {
     /// Расстояние от верха строки до базовой линии.
     baseline: f32,
     width: f32,
+    /// Левый край каждого символа и правый край последнего, в порядке символов строки.
+    stops: Vec<f32>,
 }
 
 struct Canvas<'a> {
@@ -71,13 +75,12 @@ impl Painter {
         let buffer = editor.buffer();
         let line_height = line_height(scale);
         let status_top = status_top(pixels.len() / width, scale);
-        // Позиция в целых пикселях: первая видимая строка и её часть, ушедшая за верхний край.
-        let offset = (editor.top() * line_height as f64).round() as usize;
-        let (first, hidden) = (offset / line_height, offset % line_height);
+        let (first, hidden) = origin(editor, scale);
         let count = (status_top + hidden)
             .div_ceil(line_height)
             .min(buffer.line_count() - first);
         let digits = buffer.line_count().ilog10() as usize + 1;
+        let cursor = editor.cursor();
         let mut canvas = Canvas { pixels, width };
         rows.retain(|index, _| (first..first + count).contains(index));
         for index in first..first + count {
@@ -92,11 +95,28 @@ impl Painter {
             });
             draw(&mut canvas, fonts, glyphs, number, 0.0, top, DIM);
             draw(&mut canvas, fonts, glyphs, text, number.width, top, TEXT);
+            if cursor.line == index
+                && let Some(stop) = text.stops.get(cursor.column)
+            {
+                let left = (number.width + stop).round() as usize;
+                let right = left + (CURSOR_WIDTH * scale).round().max(1.0) as usize;
+                for y in top.max(0)..top + line_height as i32 {
+                    let row = y as usize * width;
+                    if let Some(pixels) = canvas
+                        .pixels
+                        .get_mut(row + left.min(width)..row + right.min(width))
+                    {
+                        pixels.fill(CURSOR);
+                    }
+                }
+            }
         }
         canvas.pixels[status_top * width..].fill(STATUS_BACKGROUND);
         let status = format!(
-            " {} · строк: {}",
+            " {} · {}:{} · строк: {}",
             buffer.path().display(),
+            cursor.line + 1,
+            cursor.column + 1,
             buffer.line_count()
         );
         let status = shape(fonts, &status, scale);
@@ -110,6 +130,44 @@ impl Painter {
             DIM,
         );
     }
+
+    /// Место в тексте под точкой кадра высотой `height`.
+    /// `None` - точка вне области текста или её строка не нарисована.
+    pub fn locate(
+        &self,
+        x: f64,
+        y: f64,
+        height: usize,
+        scale: f32,
+        editor: &Editor,
+    ) -> Option<Cursor> {
+        if y < 0.0 || y as usize >= status_top(height, scale) {
+            return None;
+        }
+        let (first, hidden) = origin(editor, scale);
+        let line = (first + (y as usize + hidden) / line_height(scale))
+            .min(editor.buffer().line_count() - 1);
+        let (number, text) = self.rows.get(&line)?;
+        let x = x as f32 - number.width;
+        // Ближайшая к точке граница между символами.
+        let right = text.stops.partition_point(|&stop| stop < x);
+        let column = match (right.checked_sub(1), text.stops.get(right)) {
+            (Some(left), Some(stop)) if x - text.stops[left] < stop - x => left,
+            (Some(left), None) => left,
+            _ => right,
+        };
+
+        Some(Cursor { line, column })
+    }
+}
+
+/// Позиция области просмотра в целых пикселях:
+/// первая видимая строка и её часть, ушедшая за верхний край.
+fn origin(editor: &Editor, scale: f32) -> (usize, usize) {
+    let line_height = line_height(scale);
+    let offset = (editor.top() * line_height as f64).round() as usize;
+
+    (offset / line_height, offset % line_height)
 }
 
 fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
@@ -131,6 +189,7 @@ fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
         )
         .swap_remove(0);
     let mut glyphs = line.glyphs;
+    let stops = glyphs.iter().map(|glyph| glyph.x).chain([line.w]).collect();
     // У таба нет глифа в шрифте, вместо него рисовалась бы заглушка.
     glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
 
@@ -138,6 +197,7 @@ fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
         glyphs,
         baseline: (line_height(scale) as f32 + line.max_ascent - line.max_descent) / 2.0,
         width: line.w,
+        stops,
     }
 }
 
@@ -338,6 +398,119 @@ mod tests {
                 "прокрутка {scroll}, ширина {width}, масштаб {scale}"
             );
         }
+    }
+
+    /// Колонки кадра, в которых курсор нарисован в каждой позиции строки `line` из `len` символов.
+    fn cursor_columns(
+        editor: &mut Editor,
+        painter: &mut Painter,
+        line: usize,
+        len: usize,
+    ) -> Vec<usize> {
+        (0..=len)
+            .map(|column| {
+                editor.apply(Command::Place(Cursor { line, column }));
+                let mut pixels = vec![0; WIDTH * ROW * 6];
+                painter.paint(&mut pixels, WIDTH, 1.0, Some(editor));
+                let row = &pixels[line * ROW * WIDTH..][..WIDTH];
+                let x = row.iter().position(|&pixel| pixel == CURSOR).unwrap();
+                let y = (line * ROW + ROW / 2) as f64;
+
+                assert_eq!(
+                    painter.locate(x as f64, y, ROW * 6, 1.0, editor),
+                    Some(Cursor { line, column })
+                );
+
+                x
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cursor_advances_one_cell_per_character_and_to_the_tab_stop() {
+        let mut editor = editor("cells", "привет\nя🙂z\nя\tz");
+        let mut painter = Painter::new();
+        let plain = cursor_columns(&mut editor, &mut painter, 0, 6);
+        let cell = (plain[6] - plain[0]) as f32 / 6.0;
+        let cells = |columns: Vec<usize>| -> Vec<f32> {
+            columns
+                .iter()
+                .map(|&x| ((x - plain[0]) as f32 / cell).round())
+                .collect()
+        };
+
+        // Курсор в начале строки стоит вплотную к левому краю её первой буквы.
+        editor.apply(Command::Place(Cursor { line: 1, column: 0 }));
+        let mut pixels = vec![0; WIDTH * ROW * 6];
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor));
+        let ink = (plain[0] - 4..WIDTH)
+            .find(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
+            .unwrap();
+        assert!(
+            (plain[0]..plain[0] + 3).contains(&ink),
+            "{ink} и {}",
+            plain[0]
+        );
+
+        assert_eq!(cells(plain.clone()), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(
+            cells(cursor_columns(&mut editor, &mut painter, 1, 3)),
+            [0.0, 1.0, 2.0, 3.0]
+        );
+        assert_eq!(
+            cells(cursor_columns(&mut editor, &mut painter, 2, 3)),
+            [0.0, 1.0, 4.0, 5.0]
+        );
+    }
+
+    #[test]
+    fn click_picks_the_nearest_boundary_also_in_a_scrolled_frame() {
+        let mut editor = editor("click", "раз\nдва\nтри\nпривет мир\nпять\nшесть\nсемь");
+        let mut painter = Painter::new();
+        let stops = cursor_columns(&mut editor, &mut painter, 3, 10);
+        editor.apply(Command::Scroll(2.5));
+        painter.paint(&mut vec![0; WIDTH * ROW * 6], WIDTH, 1.0, Some(&editor));
+        // Строка 3 при прокрутке на 2.5 строки занимает пиксели с 11 по 32.
+        let locate = |x: f64| painter.locate(x, 20.0, ROW * 6, 1.0, &editor).unwrap();
+        let (left, right) = (stops[6] as f64, stops[7] as f64);
+
+        assert_eq!(locate(left + 1.0), Cursor { line: 3, column: 6 });
+        assert_eq!(locate(right - 1.0), Cursor { line: 3, column: 7 });
+        assert_eq!(locate(0.0), Cursor { line: 3, column: 0 });
+        assert_eq!(
+            painter
+                .locate(left, 5.0, ROW * 6, 1.0, &editor)
+                .unwrap()
+                .line,
+            2
+        );
+    }
+
+    #[test]
+    fn cursor_beyond_the_laid_columns_is_not_drawn() {
+        let mut editor = editor("beyond", &"x".repeat(500));
+        editor.apply(Command::Place(Cursor {
+            line: 0,
+            column: 400,
+        }));
+        let mut pixels = vec![0; WIDTH * ROW * 4];
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor));
+
+        assert!(!pixels.contains(&CURSOR));
+    }
+
+    #[test]
+    fn click_outside_the_text_is_not_located() {
+        let editor = editor("outside", "текст");
+        let mut painter = Painter::new();
+        painter.paint(&mut vec![0; WIDTH * ROW * 4], WIDTH, 1.0, Some(&editor));
+        let locate = |x, y| painter.locate(x, y, ROW * 4, 1.0, &editor);
+
+        assert_eq!(locate(0.0, 0.0), Some(Cursor { line: 0, column: 0 }));
+        assert_eq!(locate(399.0, 10.0), Some(Cursor { line: 0, column: 5 }));
+        assert_eq!(locate(399.0, 60.0), Some(Cursor { line: 0, column: 5 }));
+        assert_eq!(locate(100.0, 70.0), None);
+        assert_eq!(locate(100.0, -1.0), None);
     }
 
     #[test]
