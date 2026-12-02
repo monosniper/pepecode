@@ -50,7 +50,7 @@ impl Buffer {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Cursor {
     pub line: usize,
     /// Число символов строки слева от курсора.
@@ -60,34 +60,46 @@ pub struct Cursor {
 pub enum Motion {
     Left,
     Right,
+    /// К началу слова слева.
+    WordLeft,
+    /// К концу слова справа.
+    WordRight,
     /// На число строк: положительное - вниз.
     Lines(isize),
     LineStart,
     LineEnd,
+    FileStart,
+    FileEnd,
 }
 
 pub enum Command {
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
     Scroll(f64),
-    Move(Motion),
+    /// Движение курсора; при `select` выделение тянется за ним, иначе снимается.
+    Move { motion: Motion, select: bool },
     /// Курсор в заданное место; строка и колонка за пределами файла прижимаются к его границам.
-    Place(Cursor),
+    Place { cursor: Cursor, select: bool },
 }
 
 pub struct Editor {
     buffer: Buffer,
     top: f64,
     cursor: Cursor,
+    /// Второй край выделения; совпадает с курсором, когда выделения нет.
+    anchor: Cursor,
     /// Колонка, к которой курсор стремится при движении по строкам.
     goal: usize,
 }
 
 impl Editor {
     pub fn new(buffer: Buffer) -> Self {
+        let start = Cursor { line: 0, column: 0 };
+
         Self {
             buffer,
             top: 0.0,
-            cursor: Cursor { line: 0, column: 0 },
+            cursor: start,
+            anchor: start,
             goal: 0,
         }
     }
@@ -105,13 +117,16 @@ impl Editor {
         self.cursor
     }
 
-    /// Возвращает, изменились ли область просмотра или курсор.
+    /// Начало и конец выделения в порядке текста.
+    pub fn selection(&self) -> Option<(Cursor, Cursor)> {
+        (self.anchor != self.cursor)
+            .then(|| (self.anchor.min(self.cursor), self.anchor.max(self.cursor)))
+    }
+
+    /// Возвращает, изменились ли область просмотра, курсор или выделение.
     pub fn apply(&mut self, command: Command) -> bool {
         let last = self.buffer.line_count() - 1;
-        let Cursor { line, column } = self.cursor;
-        let len = |line| self.buffer.content(line).len_chars();
-        let vertical = matches!(command, Command::Move(Motion::Lines(_)));
-        let (line, column) = match command {
+        let (cursor, select, vertical) = match command {
             Command::Scroll(lines) => {
                 if !lines.is_finite() {
                     return false;
@@ -120,31 +135,93 @@ impl Editor {
 
                 return std::mem::replace(&mut self.top, top) != top;
             }
-            Command::Move(Motion::Lines(lines)) => {
-                let line = line.saturating_add_signed(lines).min(last);
+            Command::Move { motion, select } => {
+                let vertical = matches!(motion, Motion::Lines(_));
 
-                (line, self.goal.min(len(line)))
+                (self.target(motion, select), select, vertical)
             }
-            Command::Move(Motion::Left) if column > 0 => (line, column - 1),
-            Command::Move(Motion::Left) if line > 0 => (line - 1, len(line - 1)),
-            Command::Move(Motion::Right) if column < len(line) => (line, column + 1),
-            Command::Move(Motion::Right) if line < last => (line + 1, 0),
-            Command::Move(Motion::Left | Motion::Right) => (line, column),
-            Command::Move(Motion::LineStart) => (line, 0),
-            Command::Move(Motion::LineEnd) => (line, len(line)),
-            Command::Place(cursor) => {
+            Command::Place { cursor, select } => {
                 let line = cursor.line.min(last);
+                let column = cursor.column.min(self.len(line));
 
-                (line, cursor.column.min(len(line)))
+                (Cursor { line, column }, select, false)
             }
         };
         if !vertical {
-            self.goal = column;
+            self.goal = cursor.column;
         }
-        let cursor = Cursor { line, column };
+        let anchor = if select { self.anchor } else { cursor };
 
-        std::mem::replace(&mut self.cursor, cursor) != cursor
+        (
+            std::mem::replace(&mut self.cursor, cursor),
+            std::mem::replace(&mut self.anchor, anchor),
+        ) != (cursor, anchor)
     }
+
+    /// Место, в которое `motion` приводит курсор.
+    fn target(&self, motion: Motion, select: bool) -> Cursor {
+        let last = self.buffer.line_count() - 1;
+        let Cursor { line, column } = self.cursor;
+        let (line, column) = match (motion, self.selection()) {
+            // Без Shift стрелка снимает выделение и встаёт на его край.
+            (Motion::Left, Some((start, _))) if !select => return start,
+            (Motion::Right, Some((_, end))) if !select => return end,
+            (Motion::Left | Motion::WordLeft, _) if column == 0 && line > 0 => {
+                (line - 1, self.len(line - 1))
+            }
+            (Motion::Right | Motion::WordRight, _) if column == self.len(line) && line < last => {
+                (line + 1, 0)
+            }
+            (Motion::Left, _) => (line, column.saturating_sub(1)),
+            (Motion::Right, _) => (line, (column + 1).min(self.len(line))),
+            (Motion::WordLeft, _) => {
+                let before = self.buffer.content(line).chars_at(column).reversed();
+
+                (line, column - word(before))
+            }
+            (Motion::WordRight, _) => {
+                let after = self.buffer.content(line).chars_at(column);
+
+                (line, column + word(after))
+            }
+            (Motion::Lines(lines), _) => {
+                let line = line.saturating_add_signed(lines).min(last);
+
+                (line, self.goal.min(self.len(line)))
+            }
+            (Motion::LineStart, _) => (line, 0),
+            (Motion::LineEnd, _) => (line, self.len(line)),
+            (Motion::FileStart, _) => (0, 0),
+            (Motion::FileEnd, _) => (last, self.len(last)),
+        };
+
+        Cursor { line, column }
+    }
+
+    fn len(&self, line: usize) -> usize {
+        self.buffer.content(line).len_chars()
+    }
+}
+
+/// Число символов в начале `chars`, занятых пробелами и следующим за ними словом:
+/// слово - подряд идущие буквы, цифры и `_` либо подряд идущие прочие знаки.
+fn word(chars: impl Iterator<Item = char>) -> usize {
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut chars = chars.peekable();
+    let mut count = 0;
+    while chars.next_if(|ch| ch.is_whitespace()).is_some() {
+        count += 1;
+    }
+    if let Some(first) = chars.peek().map(|&ch| is_word(ch)) {
+        while chars
+            .next_if(|&ch| !ch.is_whitespace() && is_word(ch) == first)
+            .is_some()
+        {
+            count += 1;
+        }
+    }
+
+    count
 }
 
 #[cfg(test)]
@@ -211,7 +288,10 @@ mod tests {
     }
 
     fn moved(editor: &mut Editor, motion: Motion) -> (usize, usize) {
-        editor.apply(Command::Move(motion));
+        editor.apply(Command::Move {
+            motion,
+            select: false,
+        });
 
         (editor.cursor().line, editor.cursor().column)
     }
@@ -225,20 +305,29 @@ mod tests {
         assert_eq!(moved(&mut editor, Motion::Right), (1, 0));
         assert_eq!(moved(&mut editor, Motion::Right), (1, 1));
         assert_eq!(moved(&mut editor, Motion::LineEnd), (1, 3));
-        assert!(!editor.apply(Command::Move(Motion::Right)));
+        assert!(!editor.apply(Command::Move {
+            motion: Motion::Right,
+            select: false
+        }));
         assert_eq!(moved(&mut editor, Motion::LineStart), (1, 0));
         assert_eq!(moved(&mut editor, Motion::Left), (0, 2));
         assert_eq!(moved(&mut editor, Motion::LineStart), (0, 0));
-        assert!(!editor.apply(Command::Move(Motion::Left)));
+        assert!(!editor.apply(Command::Move {
+            motion: Motion::Left,
+            select: false
+        }));
     }
 
     #[test]
     fn cursor_keeps_its_column_across_shorter_lines() {
         let mut editor = Editor::new(buffer("goal", "длинная строка\nкор\nещё длинная"));
-        editor.apply(Command::Place(Cursor {
-            line: 0,
-            column: 10,
-        }));
+        editor.apply(Command::Place {
+            cursor: Cursor {
+                line: 0,
+                column: 10,
+            },
+            select: false,
+        });
 
         assert_eq!(moved(&mut editor, Motion::Lines(1)), (1, 3));
         assert_eq!(moved(&mut editor, Motion::Lines(1)), (2, 10));
@@ -249,12 +338,21 @@ mod tests {
     #[test]
     fn horizontal_move_resets_the_kept_column() {
         let mut editor = Editor::new(buffer("reset", "длинная строка\nкор\nещё длинная"));
-        editor.apply(Command::Place(Cursor {
-            line: 0,
-            column: 10,
-        }));
-        editor.apply(Command::Move(Motion::Lines(1)));
-        editor.apply(Command::Move(Motion::Left));
+        editor.apply(Command::Place {
+            cursor: Cursor {
+                line: 0,
+                column: 10,
+            },
+            select: false,
+        });
+        editor.apply(Command::Move {
+            motion: Motion::Lines(1),
+            select: false,
+        });
+        editor.apply(Command::Move {
+            motion: Motion::Left,
+            select: false,
+        });
 
         assert_eq!(moved(&mut editor, Motion::Lines(1)), (2, 2));
     }
@@ -268,7 +366,10 @@ mod tests {
             Motion::LineEnd,
             Motion::Lines(1),
         ] {
-            assert!(!editor.apply(Command::Move(motion)));
+            assert!(!editor.apply(Command::Move {
+                motion,
+                select: false,
+            }));
         }
         let mut editor = Editor::new(buffer("extreme", "а\nб\nв"));
 
@@ -276,13 +377,106 @@ mod tests {
         assert_eq!(moved(&mut editor, Motion::Lines(isize::MIN)), (0, 0));
     }
 
+    fn selecting(editor: &mut Editor, motion: Motion) -> Option<((usize, usize), (usize, usize))> {
+        editor.apply(Command::Move {
+            motion,
+            select: true,
+        });
+
+        editor
+            .selection()
+            .map(|(start, end)| ((start.line, start.column), (end.line, end.column)))
+    }
+
+    #[test]
+    fn cursor_jumps_over_words_and_to_the_file_edges() {
+        let mut editor = Editor::new(buffer("words", "  привет_мир, foo(x)\nвторая"));
+
+        assert_eq!(moved(&mut editor, Motion::WordRight), (0, 12));
+        assert_eq!(moved(&mut editor, Motion::WordRight), (0, 13));
+        assert_eq!(moved(&mut editor, Motion::WordRight), (0, 17));
+        assert_eq!(moved(&mut editor, Motion::WordRight), (0, 18));
+        assert_eq!(moved(&mut editor, Motion::WordLeft), (0, 17));
+        assert_eq!(moved(&mut editor, Motion::WordLeft), (0, 14));
+        assert_eq!(moved(&mut editor, Motion::LineEnd), (0, 20));
+        assert_eq!(moved(&mut editor, Motion::WordRight), (1, 0));
+        assert_eq!(moved(&mut editor, Motion::WordLeft), (0, 20));
+        assert_eq!(moved(&mut editor, Motion::FileEnd), (1, 6));
+        assert_eq!(moved(&mut editor, Motion::FileStart), (0, 0));
+        assert_eq!(moved(&mut editor, Motion::WordLeft), (0, 0));
+    }
+
+    #[test]
+    fn word_jump_stops_at_the_line_start_and_crosses_blank_runs() {
+        let mut editor = Editor::new(buffer("jump", "первая\n  два2 \tтри\n   "));
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 1, column: 4 },
+            select: false,
+        });
+
+        assert_eq!(moved(&mut editor, Motion::WordLeft), (1, 2));
+        assert_eq!(moved(&mut editor, Motion::WordLeft), (1, 0));
+        assert_eq!(moved(&mut editor, Motion::WordRight), (1, 6));
+        assert_eq!(moved(&mut editor, Motion::WordRight), (1, 11));
+        assert_eq!(
+            selecting(&mut editor, Motion::WordLeft),
+            Some(((1, 8), (1, 11)))
+        );
+        assert_eq!(moved(&mut editor, Motion::FileEnd), (2, 3));
+        assert_eq!(moved(&mut editor, Motion::WordLeft), (2, 0));
+        assert_eq!(moved(&mut editor, Motion::WordRight), (2, 3));
+    }
+
+    #[test]
+    fn selection_follows_the_cursor_and_collapses_to_its_edge() {
+        let mut editor = Editor::new(buffer("select", "раз два\nтри"));
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 0, column: 4 },
+            select: false,
+        });
+
+        assert_eq!(editor.selection(), None);
+        assert_eq!(
+            selecting(&mut editor, Motion::Lines(1)),
+            Some(((0, 4), (1, 3)))
+        );
+        assert_eq!(
+            selecting(&mut editor, Motion::FileStart),
+            Some(((0, 0), (0, 4)))
+        );
+        assert_eq!(
+            selecting(&mut editor, Motion::Right),
+            Some(((0, 1), (0, 4)))
+        );
+        assert_eq!(moved(&mut editor, Motion::Right), (0, 4));
+        assert_eq!(editor.selection(), None);
+        selecting(&mut editor, Motion::WordLeft);
+        assert_eq!(moved(&mut editor, Motion::Left), (0, 0));
+        assert!(editor.apply(Command::Place {
+            cursor: Cursor { line: 1, column: 1 },
+            select: true,
+        }));
+        assert_eq!(editor.selection().map(|(start, _)| start.column), Some(0));
+        assert!(editor.apply(Command::Move {
+            motion: Motion::Lines(0),
+            select: false,
+        }));
+        assert_eq!(editor.selection(), None);
+    }
+
     #[test]
     fn placed_cursor_stays_inside_the_file() {
         let mut editor = Editor::new(buffer("place", "раз\nдва"));
 
-        assert!(editor.apply(Command::Place(Cursor { line: 9, column: 9 })));
+        assert!(editor.apply(Command::Place {
+            cursor: Cursor { line: 9, column: 9 },
+            select: false
+        }));
         assert_eq!(editor.cursor(), Cursor { line: 1, column: 3 });
-        assert!(!editor.apply(Command::Place(Cursor { line: 1, column: 3 })));
+        assert!(!editor.apply(Command::Place {
+            cursor: Cursor { line: 1, column: 3 },
+            select: false
+        }));
     }
 
     #[test]

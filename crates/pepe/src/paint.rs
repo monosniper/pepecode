@@ -18,6 +18,7 @@ const STATUS_BACKGROUND: u32 = 0x0b0d10;
 const TEXT: u32 = 0xc5cbd3;
 const DIM: u32 = 0x7d8794;
 const CURSOR: u32 = 0xffb454;
+const SELECTION: u32 = 0x26374d;
 const CURSOR_WIDTH: f32 = 2.0;
 
 pub struct Painter {
@@ -43,6 +44,19 @@ struct Canvas<'a> {
     width: usize,
 }
 
+impl Canvas<'_> {
+    /// Закрашивает колонки от `left` до `right` в строке текста с верхом `top` и высотой `height`.
+    fn fill(&mut self, left: f32, right: f32, top: i32, height: usize, color: u32) {
+        let column = |x: f32| (x.round().max(0.0) as usize).min(self.width);
+        for y in top.max(0)..top + height as i32 {
+            let row = y as usize * self.width;
+            if let Some(pixels) = self.pixels.get_mut(row + column(left)..row + column(right)) {
+                pixels.fill(color);
+            }
+        }
+    }
+}
+
 impl Painter {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
@@ -56,8 +70,15 @@ impl Painter {
         }
     }
 
-    /// `pixels` - кадр шириной `width` (не ноль) в формате 0x00RRGGBB.
-    pub fn paint(&mut self, pixels: &mut [u32], width: usize, scale: f32, editor: Option<&Editor>) {
+    /// `pixels` - кадр шириной `width` (не ноль) в формате 0x00RRGGBB; `caret` - рисовать ли курсор.
+    pub fn paint(
+        &mut self,
+        pixels: &mut [u32],
+        width: usize,
+        scale: f32,
+        editor: Option<&Editor>,
+        caret: bool,
+    ) {
         pixels.fill(BACKGROUND);
         let Some(editor) = editor else {
             return;
@@ -80,7 +101,7 @@ impl Painter {
             .div_ceil(line_height)
             .min(buffer.line_count() - first);
         let digits = buffer.line_count().ilog10() as usize + 1;
-        let cursor = editor.cursor();
+        let (cursor, selection) = (editor.cursor(), editor.selection());
         let mut canvas = Canvas { pixels, width };
         rows.retain(|index, _| (first..first + count).contains(index));
         for index in first..first + count {
@@ -88,27 +109,35 @@ impl Painter {
             let (number, text) = rows.entry(index).or_insert_with(|| {
                 let number = format!(" {:>digits$}  ", index + 1);
                 let laid = shape(fonts, &number, scale);
-                // Шрифт моноширинный: ширина символа - ширина номера, делённая на его длину.
-                let columns = (width as f32 * number.len() as f32 / laid.width).ceil() as usize;
+                // Шрифт моноширинный: ширина любого символа равна ширине первого символа номера.
+                let columns = (width as f32 / laid.stops[1]).ceil() as usize;
 
                 (laid, shape(fonts, &buffer.line(index, columns), scale))
             });
+            // Граница символа `column` от левого края кадра; за пределом разложенных колонок - конец строки.
+            let stop = |column: usize| number.width + text.stops[column.min(text.stops.len() - 1)];
+            if let Some((start, end)) = selection
+                && (start.line..=end.line).contains(&index)
+            {
+                let left = if index == start.line {
+                    stop(start.column)
+                } else {
+                    number.width
+                };
+                // Выделенный перевод строки показан ещё одной ячейкой.
+                let right = if index == end.line {
+                    stop(end.column)
+                } else {
+                    stop(usize::MAX) + number.stops[1]
+                };
+                canvas.fill(left, right, top, line_height, SELECTION);
+            }
             draw(&mut canvas, fonts, glyphs, number, 0.0, top, DIM);
             draw(&mut canvas, fonts, glyphs, text, number.width, top, TEXT);
-            if cursor.line == index
-                && let Some(stop) = text.stops.get(cursor.column)
-            {
-                let left = (number.width + stop).round() as usize;
-                let right = left + (CURSOR_WIDTH * scale).round().max(1.0) as usize;
-                for y in top.max(0)..top + line_height as i32 {
-                    let row = y as usize * width;
-                    if let Some(pixels) = canvas
-                        .pixels
-                        .get_mut(row + left.min(width)..row + right.min(width))
-                    {
-                        pixels.fill(CURSOR);
-                    }
-                }
+            if caret && cursor.line == index && cursor.column < text.stops.len() {
+                let left = stop(cursor.column);
+                let width = (CURSOR_WIDTH * scale).round().max(1.0);
+                canvas.fill(left, left + width, top, line_height, CURSOR);
             }
         }
         canvas.pixels[status_top * width..].fill(STATUS_BACKGROUND);
@@ -291,7 +320,7 @@ mod tests {
 
     fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
         let mut pixels = vec![0; WIDTH * ROW * rows];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(editor));
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(editor), true);
 
         pixels
     }
@@ -387,7 +416,7 @@ mod tests {
             editor.apply(Command::Scroll(scroll));
             let frame = |painter: &mut Painter| {
                 let mut pixels = vec![0; width * ROW * 6];
-                painter.paint(&mut pixels, width, scale, Some(&editor));
+                painter.paint(&mut pixels, width, scale, Some(&editor), true);
 
                 pixels
             };
@@ -409,9 +438,12 @@ mod tests {
     ) -> Vec<usize> {
         (0..=len)
             .map(|column| {
-                editor.apply(Command::Place(Cursor { line, column }));
+                editor.apply(Command::Place {
+                    cursor: Cursor { line, column },
+                    select: false,
+                });
                 let mut pixels = vec![0; WIDTH * ROW * 6];
-                painter.paint(&mut pixels, WIDTH, 1.0, Some(editor));
+                painter.paint(&mut pixels, WIDTH, 1.0, Some(editor), true);
                 let row = &pixels[line * ROW * WIDTH..][..WIDTH];
                 let x = row.iter().position(|&pixel| pixel == CURSOR).unwrap();
                 let y = (line * ROW + ROW / 2) as f64;
@@ -440,9 +472,12 @@ mod tests {
         };
 
         // Курсор в начале строки стоит вплотную к левому краю её первой буквы.
-        editor.apply(Command::Place(Cursor { line: 1, column: 0 }));
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 1, column: 0 },
+            select: false,
+        });
         let mut pixels = vec![0; WIDTH * ROW * 6];
-        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor));
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
         let ink = (plain[0] - 4..WIDTH)
             .find(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
             .unwrap();
@@ -469,7 +504,13 @@ mod tests {
         let mut painter = Painter::new();
         let stops = cursor_columns(&mut editor, &mut painter, 3, 10);
         editor.apply(Command::Scroll(2.5));
-        painter.paint(&mut vec![0; WIDTH * ROW * 6], WIDTH, 1.0, Some(&editor));
+        painter.paint(
+            &mut vec![0; WIDTH * ROW * 6],
+            WIDTH,
+            1.0,
+            Some(&editor),
+            true,
+        );
         // Строка 3 при прокрутке на 2.5 строки занимает пиксели с 11 по 32.
         let locate = |x: f64| painter.locate(x, 20.0, ROW * 6, 1.0, &editor).unwrap();
         let (left, right) = (stops[6] as f64, stops[7] as f64);
@@ -487,14 +528,106 @@ mod tests {
     }
 
     #[test]
+    fn selection_covers_exactly_the_selected_characters_and_line_breaks() {
+        let content = "первая\nвторая\n\nчетвёртая";
+        let mut painter = Painter::new();
+        let mut plain = editor("stops", content);
+        let second = cursor_columns(&mut plain, &mut painter, 1, 6);
+        let fourth = cursor_columns(&mut plain, &mut painter, 3, 9);
+        let cell = second[1] - second[0];
+
+        let mut editor = editor("selection", content);
+        let mut place = |line, column, select| {
+            let cursor = Cursor { line, column };
+            editor.apply(Command::Place { cursor, select });
+        };
+        place(1, 3, false);
+        place(3, 2, true);
+        let mut pixels = vec![0; WIDTH * ROW * 6];
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        // Колонки кадра, закрашенные выделением в верхнем ряду пикселей строки `line`.
+        let selected = |line: usize| -> Vec<usize> {
+            (0..WIDTH)
+                .filter(|x| pixels[line * ROW * WIDTH + x] == SELECTION)
+                .collect()
+        };
+        // Левый край и ширина сплошной закрашенной полосы.
+        let band = |line: usize| {
+            let columns = selected(line);
+            let left = columns[0];
+            assert_eq!(columns, (left..left + columns.len()).collect::<Vec<_>>());
+
+            (left, columns.len())
+        };
+        // Ширина ячейки дробная, поэтому полоса из целого числа ячеек может быть шире на пиксель.
+        let cells =
+            |width: usize, count: usize| (count * cell..=count * cell + count).contains(&width);
+
+        assert_eq!(selected(0), []);
+        assert_eq!(band(1).0, second[3]);
+        assert!(cells(band(1).1, 4), "{:?}", band(1));
+        assert_eq!(band(2).0, second[0]);
+        assert!(cells(band(2).1, 1), "{:?}", band(2));
+        assert_eq!(band(3), (fourth[0], fourth[2] - fourth[0]));
+        // Буквы нарисованы поверх выделения.
+        let letters = area(&pixels, 1, second[3]..second[6]);
+        assert!(letters.iter().any(|&pixel| pixel != SELECTION));
+        assert!(!letters.contains(&BACKGROUND));
+    }
+
+    #[test]
+    fn hidden_caret_leaves_the_rest_of_the_frame_intact() {
+        let editor = editor("blink", "привет");
+        let mut painter = Painter::new();
+        let mut frame = |caret| {
+            let mut pixels = vec![0; WIDTH * ROW * 4];
+            painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), caret);
+
+            pixels
+        };
+        let (shown, hidden) = (frame(true), frame(false));
+
+        assert!(shown.contains(&CURSOR) && !hidden.contains(&CURSOR));
+        assert!(
+            shown
+                .iter()
+                .zip(&hidden)
+                .all(|(shown, hidden)| shown == hidden || *shown == CURSOR)
+        );
+    }
+
+    #[test]
+    fn scrolled_in_line_is_located_only_after_its_frame_is_painted() {
+        let content: String = (0..50).map(|index| format!("строка {index}\n")).collect();
+        let mut editor = editor("fresh", &content);
+        let mut painter = Painter::new();
+        let line = |painter: &Painter, editor: &Editor| {
+            painter
+                .locate(60.0, 100.0, ROW * 6, 1.0, editor)
+                .map(|cursor| cursor.line)
+        };
+        let mut pixels = vec![0; WIDTH * ROW * 6];
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        assert_eq!(line(&painter, &editor), Some(4));
+
+        editor.apply(Command::Scroll(7.0));
+        assert_eq!(line(&painter, &editor), None);
+        painter.paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
+        assert_eq!(line(&painter, &editor), Some(11));
+    }
+
+    #[test]
     fn cursor_beyond_the_laid_columns_is_not_drawn() {
         let mut editor = editor("beyond", &"x".repeat(500));
-        editor.apply(Command::Place(Cursor {
-            line: 0,
-            column: 400,
-        }));
+        editor.apply(Command::Place {
+            cursor: Cursor {
+                line: 0,
+                column: 400,
+            },
+            select: false,
+        });
         let mut pixels = vec![0; WIDTH * ROW * 4];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor));
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
 
         assert!(!pixels.contains(&CURSOR));
     }
@@ -503,7 +636,13 @@ mod tests {
     fn click_outside_the_text_is_not_located() {
         let editor = editor("outside", "текст");
         let mut painter = Painter::new();
-        painter.paint(&mut vec![0; WIDTH * ROW * 4], WIDTH, 1.0, Some(&editor));
+        painter.paint(
+            &mut vec![0; WIDTH * ROW * 4],
+            WIDTH,
+            1.0,
+            Some(&editor),
+            true,
+        );
         let locate = |x, y| painter.locate(x, y, ROW * 4, 1.0, &editor);
 
         assert_eq!(locate(0.0, 0.0), Some(Cursor { line: 0, column: 0 }));
@@ -540,7 +679,7 @@ mod tests {
         let editor = editor("wide", &"x".repeat(500));
         for scale in [1.0, 1.5] {
             let mut pixels = vec![0; WIDTH * 100];
-            Painter::new().paint(&mut pixels, WIDTH, scale, Some(&editor));
+            Painter::new().paint(&mut pixels, WIDTH, scale, Some(&editor), true);
             let mut edge = pixels[..WIDTH * 20]
                 .chunks(WIDTH)
                 .flat_map(|row| &row[WIDTH - 20..]);
@@ -553,7 +692,7 @@ mod tests {
     fn frame_lower_than_a_line_is_painted_without_panic() {
         let editor = editor("low", "текст");
         let mut pixels = vec![0; WIDTH * 5];
-        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor));
+        Painter::new().paint(&mut pixels, WIDTH, 1.0, Some(&editor), true);
 
         assert!(pixels.iter().all(|&pixel| pixel != BACKGROUND));
     }
@@ -597,7 +736,7 @@ mod tests {
                         let target = (editor.top() + step) % lines;
                         editor.apply(Command::Scroll(target - editor.top()));
                         let started = Instant::now();
-                        painter.paint(&mut pixels, width, 1.0, Some(&editor));
+                        painter.paint(&mut pixels, width, 1.0, Some(&editor), true);
 
                         started.elapsed().as_secs_f64() * 1e3
                     })
