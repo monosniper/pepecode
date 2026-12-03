@@ -378,6 +378,8 @@ struct App {
     /// Подчёркивания ошибок по файлам и файлы с ошибками: считаются, когда ошибки меняются,
     /// а не на каждом кадре.
     underlined: HashMap<PathBuf, problems::Underlines>,
+    /// Последние фразы дополнения: файл, ревизия, строка и набранное - и найденное.
+    phrased: Option<complete::Phrased>,
     broken: Arc<Vec<PathBuf>>,
     check_generation: u64,
     check_seen: HashMap<PathBuf, u64>,
@@ -2433,6 +2435,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         checked: HashMap::new(),
         check_queue: None,
         underlined: HashMap::new(),
+        phrased: None,
         broken: Arc::default(),
         check_generation: 0,
         check_seen: HashMap::new(),

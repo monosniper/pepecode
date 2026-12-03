@@ -22,6 +22,13 @@ const PHRASE: &str = "фраза";
 const ABBREVIATION: usize = 6;
 
 /// Вариант дополнения.
+/// Найденные фразы дополнения и то, для чего они найдены: файл, ревизия текста, строка и
+/// набранное.
+pub(super) struct Phrased {
+    key: (PathBuf, u64, usize, String),
+    found: Vec<Item>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Item {
     pub(super) label: String,
@@ -123,7 +130,25 @@ impl App {
                 && matches(&item.filter, &prefix)
                 && item.filter.trim_start_matches('$') != prefix
         });
-        let found = phrases(&self.tabs, self.active, &before, &prefix);
+        // Фразы зависят от текста, строки и набранного: ответ сервера на тот же набор их не
+        // пересчитывает.
+        let key = (
+            file.clone(),
+            editor.buffer().revision(),
+            cursor.line,
+            prefix.clone(),
+        );
+        let found = match &self.phrased {
+            Some(phrased) if phrased.key == key => phrased.found.clone(),
+            _ => {
+                let found = phrases(&self.tabs, self.active, &before, &prefix);
+                self.phrased = Some(Phrased {
+                    key,
+                    found: found.clone(),
+                });
+                found
+            }
+        };
         let items: Vec<Item> = found.into_iter().chain(items).collect();
         let line = cursor.line;
         if items.is_empty() {
@@ -431,16 +456,19 @@ fn words(editor: &Editor, prefix: &str) -> Vec<Item> {
     let buffer = editor.buffer();
     let line = editor.cursor().line;
     let lines = line.saturating_sub(NEAR)..(line + NEAR).min(buffer.line_count());
+    let wanted: Vec<char> = prefix.chars().flat_map(char::to_lowercase).collect();
+    // Начинается ли слово с набранного без учёта регистра - без строк на каждое слово.
+    let starts = |word: &str| {
+        let mut letters = word.chars().flat_map(char::to_lowercase);
+        wanted.iter().all(|sign| letters.next() == Some(*sign))
+    };
     let mut seen = HashSet::new();
     let mut found = Vec::new();
     for index in lines {
         let text = buffer.line(index, 0..buffer.line_len(index));
         let split = text.split(|sign: char| !sign.is_alphanumeric() && sign != '_');
         for word in split {
-            if word.len() > prefix.len()
-                && word.to_lowercase().starts_with(&prefix.to_lowercase())
-                && seen.insert(word.to_owned())
-            {
+            if word.len() > prefix.len() && starts(word) && seen.insert(word.to_owned()) {
                 found.push(word.to_owned());
             }
         }
