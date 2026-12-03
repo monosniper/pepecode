@@ -111,6 +111,9 @@ impl App {
                     let next = self.guard.save();
                     self.follow(next, event_loop);
                 }
+                'd' if !self.browsing && !self.busy.contains(&OPENING) => {
+                    self.act(Command::Duplicate, Follow::Reveal);
+                }
                 'z' if shift => self.act(Command::Redo, Follow::Reveal),
                 'z' => self.act(Command::Undo, Follow::Reveal),
                 'y' => self.act(Command::Redo, Follow::Reveal),

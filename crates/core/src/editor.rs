@@ -66,6 +66,8 @@ pub enum Command {
     NewLine,
     /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт движение.
     Delete(Motion),
+    /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
+    Duplicate,
     Undo,
     Redo,
     /// Состояние `state`, снятое вместе со снимком, записано на диск.
@@ -377,6 +379,36 @@ impl Editor {
                 let range = self.selected();
 
                 self.edit(range.clone(), &self.fit(&text, range), false)
+            }
+            Command::Duplicate => {
+                let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+                // Выделение до начала строки эту строку не захватывает.
+                let last = match end.line > start.line && end.column == 0 {
+                    true => end.line - 1,
+                    false => end.line,
+                };
+                let from = self.buffer.index(Cursor {
+                    line: start.line,
+                    column: 0,
+                });
+                let to = self.buffer.index(Cursor {
+                    line: last,
+                    column: self.buffer.line_len(last),
+                });
+                let lines = self.buffer.text.slice(from..to).to_string();
+                let text = format!("{}{lines}", self.buffer.line_break);
+                let (cursor, anchor) = (self.cursor, self.anchor);
+                if !self.edit(to..to, &text, false) {
+                    return false;
+                }
+                let down = |at: Cursor| Cursor {
+                    line: at.line + last - start.line + 1,
+                    ..at
+                };
+                (self.cursor, self.anchor) = (down(cursor), down(anchor));
+                self.goal = self.cursor.column;
+
+                true
             }
             Command::Delete(motion) => {
                 let mut range = self.selected();
@@ -1133,6 +1165,22 @@ mod tests {
         place(&mut editor, 3, 1, true);
         editor.apply(Command::NewLine);
         assert_eq!(text(&editor), "  \r\n    ес\r\n    конец");
+    }
+
+    #[test]
+    fn line_is_duplicated_below() {
+        let mut editor = Editor::new(buffer("dup", "раз\nдва\nтри"));
+        place(&mut editor, 0, 1, false);
+        editor.apply(Command::Duplicate);
+        assert_eq!(text(&editor), "раз\nраз\nдва\nтри");
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 1 });
+        // Строки выделения - целиком, выделение переезжает на копию.
+        place(&mut editor, 2, 1, true);
+        editor.apply(Command::Duplicate);
+        assert_eq!(text(&editor), "раз\nраз\nдва\nраз\nдва\nтри");
+        assert_eq!(editor.cursor(), Cursor { line: 4, column: 1 });
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "раз\nраз\nдва\nтри");
     }
 
     #[test]

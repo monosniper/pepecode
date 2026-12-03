@@ -1004,6 +1004,7 @@ impl App {
                 | Command::Insert(_)
                 | Command::NewLine
                 | Command::Delete(_)
+                | Command::Duplicate
                 | Command::Undo
                 | Command::Redo
         );
