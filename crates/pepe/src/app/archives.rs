@@ -106,7 +106,7 @@ impl App {
         };
         let count = view.entries().len();
 
-        view.scroll.wheel(wheel, count, page)
+        view.scroll.wheel(wheel, Instant::now(), count, page)
     }
 
     /// Шаг доезда списка архива в кадре; `true` - ещё едет.

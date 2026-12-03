@@ -858,12 +858,17 @@ impl Painter {
     /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше
     /// одного.
     pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
-        let digits = editor.buffer().line_count().ilog10() + 1;
-        let columns = (width as f32 / self.cell_width(scale)) as f64
-            - f64::from(digits + 1 + GUTTER.len() as u32);
+        let columns = (width as f32 / self.cell_width(scale)) as f64 - gutter_cells(editor) as f64;
 
         columns.max(1.0)
     }
+}
+
+/// Ширина колонки номеров строк редактора в ячейках: пробел, цифры и место знаков.
+pub fn gutter_cells(editor: &Editor) -> usize {
+    let digits = editor.buffer().line_count().ilog10() as usize + 1;
+
+    1 + digits + GUTTER.len()
 }
 
 /// Ячейка строки, в которой стоит курсор.

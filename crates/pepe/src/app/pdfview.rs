@@ -163,11 +163,11 @@ impl App {
         if over_strip {
             let (count, page) = strip_size(view, frame);
 
-            return view.strip.wheel(wheel, count, page);
+            return view.strip.wheel(wheel, Instant::now(), count, page);
         }
         let (count, page) = Self::pdf_size(view, frame);
 
-        view.scroll.wheel(wheel, count, page)
+        view.scroll.wheel(wheel, Instant::now(), count, page)
     }
 
     /// Миниатюра под указателем.

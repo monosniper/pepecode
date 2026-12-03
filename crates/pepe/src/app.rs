@@ -28,7 +28,7 @@ use crate::{
     picture::Picture,
     preview::Preview,
     save,
-    scroll::{self, Scroller, Wheel},
+    scroll::{self, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
     syntax::{self, Language, Request},
 };
@@ -991,7 +991,7 @@ impl App {
             paint::line_height(scale(surface.window(), self.split)) as f64
         });
 
-        scroll::wheel(delta, phase, line)
+        wheel_of(delta, phase, line)
     }
 
     /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
@@ -1945,6 +1945,15 @@ impl ApplicationHandler<Event> for App {
             } => self.left_release(),
             _ => {}
         }
+    }
+}
+
+/// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
+fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
+    match delta {
+        MouseScrollDelta::LineDelta(_, along) => Wheel::Push(-f64::from(along) * WHEEL_LINES),
+        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => Wheel::Release,
+        MouseScrollDelta::PixelDelta(pixels) => Wheel::Drag(-pixels.y * TOUCHPAD_SPEED / line),
     }
 }
 

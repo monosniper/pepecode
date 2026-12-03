@@ -3,8 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use winit::event::{MouseScrollDelta, TouchPhase};
-
 /// Строк на щелчок колеса.
 pub const WHEEL_LINES: f64 = 3.0;
 /// Во сколько раз путь пальцев на тачпаде длиннее пути текста.
@@ -29,26 +27,17 @@ pub enum Wheel {
     Release,
 }
 
-/// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
-pub fn wheel(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
-    match delta {
-        MouseScrollDelta::LineDelta(_, along) => Wheel::Push(-f64::from(along) * WHEEL_LINES),
-        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => Wheel::Release,
-        MouseScrollDelta::PixelDelta(pixels) => Wheel::Drag(-pixels.y * TOUCHPAD_SPEED / line),
-    }
-}
-
 /// Прокручиваемый список: верх в строках, дробный, и плавность.
 pub struct List {
     top: f64,
-    glide: Scroller,
+    scroller: Scroller,
 }
 
 impl Default for List {
     fn default() -> Self {
         Self {
             top: 0.0,
-            glide: Scroller::new(Instant::now()),
+            scroller: Scroller::new(Instant::now()),
         }
     }
 }
@@ -63,38 +52,39 @@ impl List {
         (y / line + self.top).max(0.0) as usize
     }
 
-    /// Колесо или тачпад над списком из `count` строк, `page` видимых; `true` - нужен кадр.
-    pub fn wheel(&mut self, wheel: Wheel, count: usize, page: usize) -> bool {
+    /// Колесо или тачпад в момент `now` над списком из `count` строк, `page` видимых; `true` -
+    /// нужен кадр.
+    pub fn wheel(&mut self, wheel: Wheel, now: Instant, count: usize, page: usize) -> bool {
         let (top, last) = (&mut self.top, last(count, page));
 
-        self.glide
-            .feed(wheel, Instant::now(), |lines| shift(top, lines, last))
+        self.scroller
+            .feed(wheel, now, |lines| shift(top, lines, last))
     }
 
     /// Шаг доезда в кадре; `true` - список ещё едет.
     pub fn step(&mut self, count: usize, page: usize, now: Instant) -> bool {
         let (top, last) = (&mut self.top, last(count, page));
 
-        self.glide.glide(now, |lines| shift(top, lines, last))
+        self.scroller.glide(now, |lines| shift(top, lines, last))
     }
 
     /// Строка `row` видна целиком среди `page` видимых; доезд прерывается.
     pub fn show(&mut self, row: usize, page: usize) {
         let (row, page) = (row as f64, page.max(1) as f64);
         self.top = self.top.clamp((row + 1.0 - page).max(0.0), row);
-        self.glide.stop();
+        self.scroller.stop();
     }
 
     /// Верх на `top` строк (в пределах краёв), без доезда.
     pub fn jump(&mut self, top: f64, count: usize, page: usize) {
         self.top = top.clamp(0.0, last(count, page));
-        self.glide.stop();
+        self.scroller.stop();
     }
 
     /// К началу, без доезда: список сменился.
     pub fn reset(&mut self) {
         self.top = 0.0;
-        self.glide.stop();
+        self.scroller.stop();
     }
 }
 
@@ -111,7 +101,7 @@ fn shift(top: &mut f64, lines: f64, last: f64) -> bool {
 }
 
 #[derive(PartialEq)]
-enum Glide {
+enum Mode {
     /// Доезд после щелчка колеса или клавиши.
     Push,
     /// Инерция после отрыва пальцев.
@@ -120,7 +110,7 @@ enum Glide {
 
 /// Плавность прокрутки: доезд после щелчка колеса или клавиши и инерция после отрыва пальцев.
 pub struct Scroller {
-    glide: Glide,
+    mode: Mode,
     /// Остаток доезда в строках.
     rest: f64,
     stepped: Instant,
@@ -132,7 +122,7 @@ pub struct Scroller {
 impl Scroller {
     pub fn new(now: Instant) -> Self {
         Self {
-            glide: Glide::Push,
+            mode: Mode::Push,
             rest: 0.0,
             stepped: now,
             impulse: 0.0,
@@ -142,8 +132,8 @@ impl Scroller {
 
     /// Щелчок колеса или клавиша: путь добавляется к доезду.
     pub fn push(&mut self, lines: f64, now: Instant) {
-        if self.glide == Glide::Inertia || self.rest == 0.0 {
-            self.glide = Glide::Push;
+        if self.mode == Mode::Inertia || self.rest == 0.0 {
+            self.mode = Mode::Push;
             self.rest = 0.0;
             self.stepped = now;
         }
@@ -163,7 +153,7 @@ impl Scroller {
         let rest = self.impulse(now) / VELOCITY_DECAY * INERTIA_DECAY;
         self.impulse = 0.0;
         if rest.abs() >= REST_END {
-            self.glide = Glide::Inertia;
+            self.mode = Mode::Inertia;
             self.rest = rest;
             self.stepped = now;
         }
@@ -171,9 +161,9 @@ impl Scroller {
 
     /// Путь доезда в строках, пройденный с прошлого шага.
     pub fn step(&mut self, now: Instant) -> f64 {
-        let decay = match self.glide {
-            Glide::Push => PUSH_DECAY,
-            Glide::Inertia => INERTIA_DECAY,
+        let decay = match self.mode {
+            Mode::Push => PUSH_DECAY,
+            Mode::Inertia => INERTIA_DECAY,
         };
         let mut moved = self.rest * (1.0 - fade(now - self.stepped, decay));
         self.stepped = now;
@@ -245,16 +235,17 @@ mod tests {
     #[test]
     fn list_glides_within_its_edges() {
         let mut list = List::default();
-        assert!(list.wheel(Wheel::Push(3.0), 10, 4));
-        let later = Instant::now() + Duration::from_secs(5);
+        let now = Instant::now();
+        assert!(list.wheel(Wheel::Push(3.0), now, 10, 4));
+        let later = now + Duration::from_secs(5);
         list.step(10, 4, later);
         assert_eq!(list.top(), 3.0);
         // Доезд за край упирается и гаснет.
-        list.wheel(Wheel::Push(30.0), 10, 4);
+        list.wheel(Wheel::Push(30.0), later, 10, 4);
         assert!(!list.step(10, 4, later + Duration::from_secs(5)));
         assert_eq!(list.top(), 6.0);
         // Пальцы двигают сразу и дробно.
-        list.wheel(Wheel::Drag(-0.25), 10, 4);
+        list.wheel(Wheel::Drag(-0.25), later, 10, 4);
         assert_eq!(list.top(), 5.75);
         assert_eq!(list.row_at(10.0, 20.0), 6);
         list.show(0, 4);

@@ -12,7 +12,7 @@ use winit::{
 use super::{App, Follow, Zone, layout, pane, scale, setup, text_height};
 use crate::{
     paint,
-    scroll::{self, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
+    scroll::{TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
 };
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
@@ -102,14 +102,21 @@ impl App {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
                 let (count, page) = (self.find.grep.lines.len(), self.finder_page());
-                if self.find.grep.scroll.wheel(wheel, count, page) {
+                if self
+                    .find
+                    .grep
+                    .scroll
+                    .wheel(wheel, Instant::now(), count, page)
+                {
                     self.redraw();
                 }
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);
                 if let Some(menu) = &mut self.menu
-                    && menu.scroll.wheel(wheel, menu.rows.len(), super::menu::FEW)
+                    && menu
+                        .scroll
+                        .wheel(wheel, Instant::now(), menu.rows.len(), super::menu::FEW)
                 {
                     self.redraw();
                 }
@@ -117,7 +124,11 @@ impl App {
             WheelTarget::Finder => {
                 let wheel = self.wheel(delta, phase);
                 let (count, page) = (self.find.hits.len(), self.finder_page());
-                if self.find.hits_scroll.wheel(wheel, count, page) {
+                if self
+                    .find
+                    .hits_scroll
+                    .wheel(wheel, Instant::now(), count, page)
+                {
                     self.redraw();
                 }
             }
@@ -183,7 +194,7 @@ impl App {
                 }
             }
             MouseScrollDelta::PixelDelta(_) => {
-                let wheel = scroll::wheel(delta, phase, paint::line_height(scale) as f64);
+                let wheel = super::wheel_of(delta, phase, paint::line_height(scale) as f64);
                 let scroll = |lines| editor.apply(Command::Scroll(lines));
                 if self.scroller.feed(wheel, now, scroll) {
                     window.request_redraw();

@@ -503,6 +503,7 @@ impl App {
         let moved = match self.find.listing {
             true => (self.find.hits_scroll).wheel(
                 wheel,
+                Instant::now(),
                 self.find.hits.len(),
                 page.floor().max(1.0) as usize,
             ),

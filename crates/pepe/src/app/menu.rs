@@ -259,11 +259,8 @@ impl App {
     /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
     pub(super) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
         let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
-        // Ширина колонки номеров строк считается так же, как при отрисовке.
         let scale = scale(surface.window(), self.split);
-        let digits = editor.buffer().line_count().ilog10() as f64 + 1.0;
-        // Колонка номеров строк: пробел, цифры и место знаков.
-        let column = digits + 6.0 + cursor.column as f64 - editor.left();
+        let column = paint::gutter_cells(editor) as f64 + cursor.column as f64 - editor.left();
         let x = column * f64::from(self.painter.cell_width(scale));
         let y = (editor.row_of(cursor.line) as f64 - editor.top() + 1.0)
             * paint::line_height(scale) as f64;
@@ -273,47 +270,50 @@ impl App {
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
     pub(super) fn menu_key(&mut self, key: &Key, text: Option<&str>) {
-        let Some(mut menu) = self.menu.take() else {
+        let held = self.mouse.modifiers.control_key() || self.mouse.modifiers.alt_key();
+        let Some(menu) = &mut self.menu else {
             return;
         };
-        let held = self.mouse.modifiers.control_key() || self.mouse.modifiers.alt_key();
         // Набранное, пока список открыт, - быстрый поиск по его строкам.
         match (key, text) {
             (Key::Named(NamedKey::Backspace), _) if !menu.filter.is_empty() => {
                 menu.filter.pop();
                 menu.refilter();
-                self.menu = Some(menu);
                 return self.redraw();
             }
-            (Key::Named(NamedKey::Escape), _) => return self.redraw(),
+            (Key::Named(NamedKey::Escape), _) => {
+                self.menu = None;
+                return self.redraw();
+            }
             (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
                 menu.filter.push_str(text);
                 menu.refilter();
-                self.menu = Some(menu);
                 return self.redraw();
             }
             _ => {}
         }
         let count = menu.rows.len();
-        if count == 0 && !matches!(key, Key::Named(NamedKey::Enter)) {
-            self.menu = Some(menu);
-            return self.redraw();
-        }
+        let enter = matches!(key, Key::Named(NamedKey::Enter));
         match key {
+            // В пустом списке клавиши, кроме Enter, его не закрывают.
+            _ if count == 0 => return self.redraw(),
             Key::Named(NamedKey::ArrowDown) => menu.picked = (menu.picked + 1) % count,
             Key::Named(NamedKey::ArrowUp) => menu.picked = (menu.picked + count - 1) % count,
             Key::Named(NamedKey::PageDown) => menu.picked = (menu.picked + FEW).min(count - 1),
             Key::Named(NamedKey::PageUp) => menu.picked = menu.picked.saturating_sub(FEW),
-            Key::Named(NamedKey::Enter) if count > 0 => return self.choose_item(menu, None),
-            Key::Named(NamedKey::Enter) => {
-                self.menu = Some(menu);
+            _ if enter => {
+                if let Some(menu) = self.menu.take() {
+                    self.choose_item(menu, None);
+                }
+                return;
+            }
+            _ => {
+                self.menu = None;
                 return self.redraw();
             }
-            _ => return self.redraw(),
         }
         // Выбранная строка остаётся видимой.
         menu.scroll.show(menu.picked, FEW);
-        self.menu = Some(menu);
         self.redraw();
     }
 
