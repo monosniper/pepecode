@@ -65,21 +65,28 @@ impl App {
                 let size = (now.zoom * paint::FONT_SIZE).round();
                 // Стили подсветки: карточка - фон темы и образец кода цветами стиля.
                 let base = Theme::named(&now.theme_name).unwrap_or(now.theme);
-                let palettes = theme::PALETTES.iter().map(|(_, label, colors)| {
-                    let colors = colors.unwrap_or(base.syntax);
-
+                let palettes = theme::STYLES.iter().map(|(_, style)| {
+                    let styled = base.styled(style);
+                    let color = |scope| {
+                        crate::syntax::Class::of(scope)
+                            .map_or(styled.text, |class| styled.syntax[class.index()])
+                    };
                     let sample = vec![
-                        ("fn ", colors[0]),
-                        ("go", colors[3]),
-                        ("(", base.text),
-                        ("'s'", colors[1]),
-                        (")", base.text),
+                        ("fn ", color("keyword")),
+                        ("go", color("function")),
+                        ("(", color("punctuation")),
+                        ("$s", color("variable")),
+                        (")", color("punctuation")),
                     ];
 
-                    ((*label).to_owned(), base.background, base.text, sample)
+                    (
+                        theme::label(style).to_owned(),
+                        base.background,
+                        base.text,
+                        sample,
+                    )
                 });
-                let style =
-                    (theme::PALETTES.iter()).position(|(name, ..)| *name == now.syntax_name);
+                let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
                 vec![
                     row("", Control::Swatches(cards.collect(), chosen.unwrap_or(0))),
                     info("Подсветка синтаксиса"),
@@ -265,7 +272,7 @@ impl App {
             }
             (0, 1) => return,
             (0, 2) => {
-                let names: Vec<&str> = theme::PALETTES.iter().map(|(name, ..)| *name).collect();
+                let names: Vec<&str> = theme::STYLES.iter().map(|(name, _)| *name).collect();
                 let at = (names.iter())
                     .position(|name| *name == now.syntax_name)
                     .unwrap_or(0);

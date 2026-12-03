@@ -7,18 +7,24 @@ use crate::syntax::{Class, Colors, Span};
 /// Токен: строка, начало и длина в символах, класс цвета.
 pub type Token = (usize, usize, usize, Class);
 
-/// Класс цвета вида токена из протокола LSP; переменные и параметры остаются цветом текста.
+/// Вид подсветки токена из протокола LSP; переменные и параметры остаются за грамматикой:
+/// она различает `$this`, параметры и свойства не хуже.
 pub fn class(kind: &str) -> Option<Class> {
-    Some(match kind {
-        "namespace" | "class" | "interface" | "enum" | "type" | "typeParameter" | "struct" => {
-            Class::Type
-        }
-        "property" | "decorator" => Class::Property,
-        "enumMember" | "number" => Class::Constant,
-        "function" | "method" | "macro" => Class::Function,
-        "keyword" | "modifier" => Class::Keyword,
-        "comment" => Class::Comment,
-        "string" | "regexp" => Class::String,
+    Class::of(match kind {
+        "namespace" => "namespace",
+        "class" | "interface" | "enum" | "type" | "struct" => "type",
+        "typeParameter" => "type.parameter",
+        "property" => "variable.other.member",
+        "decorator" => "attribute",
+        "enumMember" => "type.enum.variant",
+        "number" => "constant.numeric",
+        "function" => "function",
+        "method" => "function.method",
+        "macro" => "function.macro",
+        "keyword" | "modifier" => "keyword",
+        "comment" => "comment",
+        "string" => "string",
+        "regexp" => "string.regexp",
         _ => return None,
     })
 }

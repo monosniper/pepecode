@@ -13,8 +13,9 @@ pub const TEMPLATE: &str = "\
 # Тема: dark, light, midnight, sand, forest.
 theme = dark
 
-# Стиль подсветки синтаксиса поверх темы: theme (как в теме), darcula, one-dark, monokai,
-# dracula, nord, solarized, gruvbox, github-light.
+# Стиль подсветки синтаксиса поверх темы: theme (как в теме), idea (Darcula из IDEA), темы
+# Helix darcula, onedark, monokai, dracula, nord, solarized_dark, gruvbox, catppuccin_mocha,
+# tokyonight, github_dark, github_light.
 syntax = theme
 
 # Размер шрифта в пикселях, от 8 до 40. Вместе с ним масштабируется весь интерфейс.
@@ -154,10 +155,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             },
             Some(("syntax", name)) => {
                 let name = uncommented(name);
-                match crate::theme::PALETTES
-                    .iter()
-                    .any(|(known, ..)| *known == name)
-                {
+                match crate::theme::STYLES.iter().any(|(known, _)| *known == name) {
                     true => {
                         settings.syntax_name = name.to_owned();
                         None
@@ -275,11 +273,11 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         problems.extend(problem.map(|problem| (number, problem)));
     }
     // Стиль подсветки и отдельные цвета ложатся поверх темы, где бы в файле она ни была выбрана.
-    let palette = crate::theme::PALETTES
+    let style = crate::theme::STYLES
         .iter()
-        .find(|(name, ..)| *name == settings.syntax_name);
-    if let Some((_, _, Some(colors))) = palette {
-        settings.theme.syntax = *colors;
+        .find(|(name, _)| *name == settings.syntax_name);
+    if let Some((_, style)) = style {
+        settings.theme = settings.theme.styled(style);
     }
     for (number, name, value) in colors {
         let color = value.strip_prefix('#');

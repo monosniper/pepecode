@@ -1077,7 +1077,7 @@ fn draw_tinted(
     laid: &Laid,
     (left, top): (f32, i32),
     color: u32,
-    tint: Option<(&[Span], usize, &[u32; 8])>,
+    tint: Option<(&[Span], usize, &[u32; crate::syntax::SCOPES.len()])>,
 ) {
     let mut span = 0;
     for glyph in &laid.glyphs {
@@ -1089,7 +1089,7 @@ fn draw_tinted(
                 span += 1;
             }
             match spans.get(span) {
-                Some(&(start, _, class)) if start <= byte => palette[class as usize],
+                Some(&(start, _, class)) if start <= byte => palette[class.index()],
                 _ => color,
             }
         });

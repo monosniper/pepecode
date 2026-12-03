@@ -26,48 +26,141 @@ pub type Span = (u32, u32, Class);
 /// Цвета строк файла: по списку участков на строку, участки идут по порядку и не пересекаются.
 pub type Colors = Vec<Vec<Span>>;
 
-/// Класс цвета: какой цвет темы получает участок.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Class {
-    Keyword,
-    String,
-    Comment,
-    Function,
-    Type,
-    Constant,
-    Property,
-    Tag,
-}
+/// Вид подсветки: номер в `SCOPES`. Цвет каждому виду даёт стиль подсветки.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Class(pub u8);
 
+/// Базовые классы встроенных тем: у них по цвету на класс, а не на вид.
+const KEYWORD: u8 = 0;
+const STRING: u8 = 1;
+const COMMENT: u8 = 2;
+const FUNCTION: u8 = 3;
+const TYPE: u8 = 4;
+const CONSTANT: u8 = 5;
+const PROPERTY: u8 = 6;
+const TAG: u8 = 7;
+/// Без базового класса - цветом текста.
+pub const TEXT: u8 = u8::MAX;
+
+/// Виды подсветки (имена захватов Helix) и базовый класс каждого. Первые восемь - сами
+/// базовые классы, в их порядке.
+pub const SCOPES: [(&str, u8); 75] = [
+    ("keyword", KEYWORD),
+    ("string", STRING),
+    ("comment", COMMENT),
+    ("function", FUNCTION),
+    ("type", TYPE),
+    ("constant", CONSTANT),
+    ("variable.other.member", PROPERTY),
+    ("tag", TAG),
+    ("keyword.control", KEYWORD),
+    ("keyword.control.conditional", KEYWORD),
+    ("keyword.control.repeat", KEYWORD),
+    ("keyword.control.import", KEYWORD),
+    ("keyword.control.return", KEYWORD),
+    ("keyword.control.exception", KEYWORD),
+    ("keyword.operator", KEYWORD),
+    ("keyword.directive", KEYWORD),
+    ("keyword.function", KEYWORD),
+    ("keyword.storage", KEYWORD),
+    ("keyword.storage.type", KEYWORD),
+    ("keyword.storage.modifier", KEYWORD),
+    ("string.regexp", STRING),
+    ("string.special", STRING),
+    ("string.special.path", STRING),
+    ("string.special.symbol", STRING),
+    ("string.special.url", STRING),
+    ("comment.line", COMMENT),
+    ("comment.block", COMMENT),
+    ("comment.block.documentation", COMMENT),
+    ("comment.line.documentation", COMMENT),
+    ("function.method", FUNCTION),
+    ("function.builtin", FUNCTION),
+    ("function.macro", FUNCTION),
+    ("function.special", FUNCTION),
+    ("constructor", FUNCTION),
+    ("type.builtin", TYPE),
+    ("type.parameter", TYPE),
+    ("type.enum", TYPE),
+    ("type.enum.variant", TYPE),
+    ("constant.builtin", CONSTANT),
+    ("constant.builtin.boolean", CONSTANT),
+    ("constant.character", CONSTANT),
+    ("constant.character.escape", STRING),
+    ("constant.numeric", CONSTANT),
+    ("constant.numeric.integer", CONSTANT),
+    ("constant.numeric.float", CONSTANT),
+    ("constant.macro", CONSTANT),
+    ("variable", TEXT),
+    ("variable.builtin", KEYWORD),
+    ("variable.parameter", TEXT),
+    ("variable.other", TEXT),
+    ("namespace", TYPE),
+    ("attribute", PROPERTY),
+    ("label", CONSTANT),
+    ("operator", TEXT),
+    ("punctuation", TEXT),
+    ("punctuation.bracket", TEXT),
+    ("punctuation.delimiter", TEXT),
+    ("punctuation.special", TEXT),
+    ("special", TEXT),
+    ("markup.heading", FUNCTION),
+    ("markup.bold", TYPE),
+    ("markup.italic", TYPE),
+    ("markup.strikethrough", TEXT),
+    ("markup.link", PROPERTY),
+    ("markup.link.url", PROPERTY),
+    ("markup.link.text", PROPERTY),
+    ("markup.link.label", PROPERTY),
+    ("markup.raw", STRING),
+    ("markup.quote", TEXT),
+    ("markup.list", TEXT),
+    ("diff.plus", STRING),
+    ("diff.minus", TAG),
+    ("diff.delta", TYPE),
+    ("markup.heading.marker", FUNCTION),
+    ("markup.raw.block", STRING),
+];
+
+/// Захваты правил самих грамматик под именами, которых нет в Helix: их вид в `SCOPES`.
+const ALIASES: [(&str, &str); 7] = [
+    ("property", "variable.other.member"),
+    ("number", "constant.numeric"),
+    ("module", "namespace"),
+    ("escape", "constant.character.escape"),
+    ("variable.member", "variable.other.member"),
+    ("boolean", "constant.builtin.boolean"),
+    ("function.call", "function"),
+];
+
+#[allow(non_upper_case_globals)]
 impl Class {
-    /// Класс для имени захвата из запроса подсветки грамматики; `None` - красится как текст.
-    fn of(capture: &str) -> Option<Self> {
-        let kind = capture.split('.').next().unwrap_or_default();
-        Some(match kind {
-            _ if capture == "variable.builtin" => Self::Keyword,
-            _ if capture.starts_with("variable.other.member") => Self::Property,
-            // Переменные PHP - цветом свойств: в Darcula IDEA у них один цвет.
-            _ if capture == "variable.php" => Self::Property,
-            _ if capture.starts_with("diff.plus") => Self::String,
-            _ if capture.starts_with("diff.minus") => Self::Tag,
-            _ if capture.starts_with("diff.delta") => Self::Type,
-            _ if capture.starts_with("markup.heading") => Self::Function,
-            _ if capture.starts_with("markup.link") => Self::Property,
-            _ if capture.starts_with("markup.raw") => Self::String,
-            _ if capture.starts_with("markup.bold") || capture.starts_with("markup.italic") => {
-                Self::Type
+    pub const Keyword: Self = Self(KEYWORD);
+    pub const String: Self = Self(STRING);
+    pub const Comment: Self = Self(COMMENT);
+    pub const Function: Self = Self(FUNCTION);
+    pub const Type: Self = Self(TYPE);
+    pub const Constant: Self = Self(CONSTANT);
+    pub const Property: Self = Self(PROPERTY);
+    pub const Tag: Self = Self(TAG);
+
+    /// Вид по имени захвата: сам захват или ближайший вид выше по точкам
+    /// (`keyword.control.php` - `keyword.control`); `None` - красится как текст.
+    pub fn of(capture: &str) -> Option<Self> {
+        let capture = (ALIASES.iter())
+            .find(|(alias, _)| capture == *alias || capture.starts_with(&format!("{alias}.")))
+            .map_or(capture, |(_, scope)| scope);
+        let mut name = capture;
+        loop {
+            if let Some(index) = SCOPES.iter().position(|(scope, _)| *scope == name) {
+                return Some(Self(index as u8));
             }
-            "namespace" => Self::Type,
-            "keyword" => Self::Keyword,
-            "string" | "escape" => Self::String,
-            "comment" => Self::Comment,
-            "function" | "constructor" => Self::Function,
-            "type" | "module" => Self::Type,
-            "number" | "constant" | "label" => Self::Constant,
-            "property" | "attribute" => Self::Property,
-            "tag" => Self::Tag,
-            _ => return None,
-        })
+            name = &name[..name.rfind('.')?];
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self.0 as usize
     }
 }
 
@@ -1016,10 +1109,12 @@ mod tests {
             .collect()
     }
 
+    /// Есть ли участок `text` вида `class` или вида с базовым классом `class`.
     fn has(colored: &[(String, Class)], text: &str, class: Class) -> bool {
-        colored
-            .iter()
-            .any(|(part, kind)| part == text && *kind == class)
+        let base = |kind: Class| SCOPES[kind.index()].1;
+
+        (colored.iter())
+            .any(|(part, kind)| part == text && (*kind == class || base(*kind) == class.0))
     }
 
     #[test]
@@ -1077,8 +1172,9 @@ mod tests {
     #[test]
     fn php_variable_is_one_color_with_its_dollar() {
         let line = colored(Language::Php, "<?php\n$cookieName = $this->name;\n", 1);
-        assert!(has(&line, "$cookieName", Class::Property), "{line:?}");
-        assert!(has(&line, "$this", Class::Property), "{line:?}");
+        let variable = Class::of("variable").unwrap();
+        assert!(has(&line, "$cookieName", variable), "{line:?}");
+        assert!(has(&line, "$this", variable), "{line:?}");
     }
 
     #[test]
@@ -1188,7 +1284,8 @@ mod tests {
         let text =
             "// заметка\nfn main() {\n    let s: &'static str = r#\"a\"b\"#;\n    let n = 42;\n}\n";
         let first = colored(Language::Rust, text, 0);
-        assert_eq!(first, [("// заметка".to_owned(), Class::Comment)]);
+        assert_eq!(first.len(), 1);
+        assert!(has(&first, "// заметка", Class::Comment));
         let second = colored(Language::Rust, text, 1);
         assert!(has(&second, "fn", Class::Keyword) && has(&second, "main", Class::Function));
         let third = colored(Language::Rust, text, 2);

@@ -71,7 +71,7 @@ impl Painter {
         let share = (editor.top() as f32 / rows).clamp(0.0, 1.0);
         let shift = share * (self.document.height - view).max(0.0);
         let left = MARGIN * cell;
-        let color = |class: Class| theme.syntax[class as usize];
+        let color = |class: Class| theme.syntax[class.index()];
         for index in 0..self.document.lines.len() {
             let laid = &self.document.lines[index];
             let top = (laid.top - shift + line / 2.0) as i32;

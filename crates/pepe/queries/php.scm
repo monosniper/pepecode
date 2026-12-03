@@ -5,8 +5,8 @@
 
 (relative_scope) @variable.builtin
 
-; Переменная целиком, со знаком доллара и `$this`, - одним цветом, как в IDEA.
-(variable_name) @variable.php
+; Переменная целиком, со знаком доллара и `$this`, - одним видом.
+(variable_name) @variable
 
 ((name) @constant
  (#match? @constant "^_?[A-Z][A-Z\\d_]+$"))

@@ -1,65 +1,53 @@
-/// Стили подсветки синтаксиса поверх темы: имя в настройках, подпись и цвета по порядку
-/// `Class` (ключевое слово, строка, комментарий, функция, тип, константа, свойство, тег).
-/// Первый - цвета самой темы.
-pub const PALETTES: [(&str, &str, Option<[u32; 8]>); 9] = [
-    ("theme", "как в теме", None),
+use crate::syntax::{SCOPES, TEXT};
+
+/// Стили подсветки поверх темы: имя в настройках и строки `вид = #rrggbb` (первая -
+/// `# Подпись`). Пустой - цвета самой темы. Стили из тем Helix сводит `tools/helix-styles.py`.
+pub const STYLES: [(&str, &str); 13] = [
+    ("theme", "# как в теме"),
+    ("idea", include_str!("../styles/idea.conf")),
+    ("darcula", include_str!("../styles/darcula.conf")),
+    ("onedark", include_str!("../styles/onedark.conf")),
+    ("monokai", include_str!("../styles/monokai.conf")),
+    ("dracula", include_str!("../styles/dracula.conf")),
+    ("nord", include_str!("../styles/nord.conf")),
     (
-        "darcula",
-        "Darcula",
-        Some([
-            0xcc7832, 0x6a8759, 0x808080, 0xffc66d, 0xa9b7c6, 0x9876aa, 0x9876aa, 0xe8bf6a,
-        ]),
+        "solarized_dark",
+        include_str!("../styles/solarized_dark.conf"),
     ),
+    ("gruvbox", include_str!("../styles/gruvbox.conf")),
     (
-        "one-dark",
-        "One Dark",
-        Some([
-            0xc678dd, 0x98c379, 0x5c6370, 0x61afef, 0xe5c07b, 0xd19a66, 0xe06c75, 0xe06c75,
-        ]),
+        "catppuccin_mocha",
+        include_str!("../styles/catppuccin_mocha.conf"),
     ),
-    (
-        "monokai",
-        "Monokai",
-        Some([
-            0xf92672, 0xe6db74, 0x75715e, 0xa6e22e, 0x66d9ef, 0xae81ff, 0xfd971f, 0xf92672,
-        ]),
-    ),
-    (
-        "dracula",
-        "Dracula",
-        Some([
-            0xff79c6, 0xf1fa8c, 0x6272a4, 0x50fa7b, 0x8be9fd, 0xbd93f9, 0xffb86c, 0xff79c6,
-        ]),
-    ),
-    (
-        "nord",
-        "Nord",
-        Some([
-            0x81a1c1, 0xa3be8c, 0x616e88, 0x88c0d0, 0x8fbcbb, 0xb48ead, 0xd8dee9, 0x81a1c1,
-        ]),
-    ),
-    (
-        "solarized",
-        "Solarized",
-        Some([
-            0x859900, 0x2aa198, 0x657b83, 0x268bd2, 0xb58900, 0xd33682, 0xcb4b16, 0x268bd2,
-        ]),
-    ),
-    (
-        "gruvbox",
-        "Gruvbox",
-        Some([
-            0xfb4934, 0xb8bb26, 0x928374, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xfe8019,
-        ]),
-    ),
-    (
-        "github-light",
-        "GitHub светлый",
-        Some([
-            0xcf222e, 0x0a3069, 0x6e7781, 0x8250df, 0x953800, 0x0550ae, 0x116329, 0x116329,
-        ]),
-    ),
+    ("tokyonight", include_str!("../styles/tokyonight.conf")),
+    ("github_dark", include_str!("../styles/github_dark.conf")),
+    ("github_light", include_str!("../styles/github_light.conf")),
 ];
+
+/// Подпись стиля - первая строка его текста.
+pub fn label(style: &str) -> &str {
+    style
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('#')
+        .trim()
+}
+
+/// Цвета видов подсветки из восьми цветов встроенной темы: вид берёт цвет своего базового
+/// класса, а без него - цвет текста.
+const fn spread(base: [u32; 8], text: u32) -> [u32; SCOPES.len()] {
+    let mut colors = [text; SCOPES.len()];
+    let mut index = 0;
+    while index < SCOPES.len() {
+        if SCOPES[index].1 != TEXT {
+            colors[index] = base[SCOPES[index].1 as usize];
+        }
+        index += 1;
+    }
+
+    colors
+}
 
 /// Имена встроенных тем, какими их пишут в настройках.
 pub const NAMES: [&str; 5] = ["dark", "light", "midnight", "sand", "forest"];
@@ -85,8 +73,8 @@ pub struct Theme {
     pub found: u32,
     /// Фон строк, изменённых в просматриваемой ветке или запросе на слияние.
     pub changed: u32,
-    /// Цвета подсветки синтаксиса по классам, в порядке `Class`.
-    pub syntax: [u32; 8],
+    /// Цвета видов подсветки, в порядке `syntax::SCOPES`.
+    pub syntax: [u32; SCOPES.len()],
 }
 
 impl Theme {
@@ -101,9 +89,12 @@ impl Theme {
         thumb: 0x7d8794,
         found: 0x4d4420,
         changed: 0x14291c,
-        syntax: [
-            0xff8f6b, 0xa5d17a, 0x5f6b7a, 0x6cb6ff, 0xe5c07b, 0xd4a8ff, 0x8fd0e8, 0xe06c75,
-        ],
+        syntax: spread(
+            [
+                0xff8f6b, 0xa5d17a, 0x5f6b7a, 0x6cb6ff, 0xe5c07b, 0xd4a8ff, 0x8fd0e8, 0xe06c75,
+            ],
+            0xc5cbd3,
+        ),
     };
     const LIGHT: Self = Self {
         background: 0xfbfbfa,
@@ -116,9 +107,12 @@ impl Theme {
         thumb: 0x7b8490,
         found: 0xffe58f,
         changed: 0xdff5e1,
-        syntax: [
-            0xb3371f, 0x22722f, 0x6a737d, 0x0550ae, 0x8a5a00, 0x7a3fb0, 0x0b6e99, 0x116329,
-        ],
+        syntax: spread(
+            [
+                0xb3371f, 0x22722f, 0x6a737d, 0x0550ae, 0x8a5a00, 0x7a3fb0, 0x0b6e99, 0x116329,
+            ],
+            0x24292f,
+        ),
     };
     const MIDNIGHT: Self = Self {
         background: 0x0b1020,
@@ -131,9 +125,12 @@ impl Theme {
         thumb: 0x6c7693,
         found: 0x45401f,
         changed: 0x13283a,
-        syntax: [
-            0xf5a97f, 0xa6da95, 0x6c7693, 0x8aadf4, 0xeed49f, 0xc6a0f6, 0x91d7e3, 0xed8796,
-        ],
+        syntax: spread(
+            [
+                0xf5a97f, 0xa6da95, 0x6c7693, 0x8aadf4, 0xeed49f, 0xc6a0f6, 0x91d7e3, 0xed8796,
+            ],
+            0xcdd6f4,
+        ),
     };
     const SAND: Self = Self {
         background: 0xf4ecd8,
@@ -146,9 +143,12 @@ impl Theme {
         thumb: 0x8c7d63,
         found: 0xe8c96a,
         changed: 0xdfe8c0,
-        syntax: [
-            0xa3421c, 0x4f6b1f, 0x8c7d63, 0x1f5d8a, 0x8a5a00, 0x7b3f8a, 0x2a6f6f, 0x9c2f1c,
-        ],
+        syntax: spread(
+            [
+                0xa3421c, 0x4f6b1f, 0x8c7d63, 0x1f5d8a, 0x8a5a00, 0x7b3f8a, 0x2a6f6f, 0x9c2f1c,
+            ],
+            0x4a3f2f,
+        ),
     };
     const FOREST: Self = Self {
         background: 0x101a14,
@@ -161,9 +161,12 @@ impl Theme {
         thumb: 0x71836f,
         found: 0x3f4a1c,
         changed: 0x1c3324,
-        syntax: [
-            0xe6b673, 0xa6e3a1, 0x5f7560, 0x7fc8d8, 0xe3d38a, 0xd8a6e3, 0x9fd8c8, 0xe69a8a,
-        ],
+        syntax: spread(
+            [
+                0xe6b673, 0xa6e3a1, 0x5f7560, 0x7fc8d8, 0xe3d38a, 0xd8a6e3, 0x9fd8c8, 0xe69a8a,
+            ],
+            0xc8d6c3,
+        ),
     };
 
     /// Встроенная тема по имени из `NAMES`.
@@ -191,15 +194,68 @@ impl Theme {
             "thumb" => &mut self.thumb,
             "found" => &mut self.found,
             "changed" => &mut self.changed,
-            "keyword" => &mut self.syntax[0],
-            "string" => &mut self.syntax[1],
-            "comment" => &mut self.syntax[2],
-            "function" => &mut self.syntax[3],
-            "type" => &mut self.syntax[4],
-            "constant" => &mut self.syntax[5],
-            "property" => &mut self.syntax[6],
-            "tag" => &mut self.syntax[7],
-            _ => return None,
+            "property" => &mut self.syntax[crate::syntax::Class::Property.index()],
+            // Любой вид подсветки по имени: `keyword.control`, `variable`...
+            _ => &mut self.syntax[SCOPES.iter().position(|(scope, _)| *scope == name)?],
         })
+    }
+
+    /// Тема со стилем подсветки `style` (текст из `STYLES`): вид получает цвет самого
+    /// длинного совпадающего начала своего имени (`keyword.control` - `keyword`), а если стиль
+    /// о нём молчит - цвет текста. Пустой стиль оставляет цвета темы.
+    pub fn styled(mut self, style: &str) -> Self {
+        let colors: Vec<(&str, u32)> = (style.lines())
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split_once('='))
+            .filter_map(|(scope, color)| {
+                let hex = color.trim().strip_prefix('#')?;
+                Some((scope.trim(), u32::from_str_radix(hex, 16).ok()?))
+            })
+            .collect();
+        if colors.is_empty() {
+            return self;
+        }
+        for (index, (scope, _)) in SCOPES.iter().enumerate() {
+            let mut name = *scope;
+            self.syntax[index] = loop {
+                if let Some((_, color)) = colors.iter().find(|(known, _)| *known == name) {
+                    break *color;
+                }
+                match name.rfind('.') {
+                    Some(dot) => name = &name[..dot],
+                    None => break self.text,
+                }
+            };
+        }
+
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::Class;
+
+    #[test]
+    fn style_colors_scopes_by_their_longest_known_prefix() {
+        let idea = STYLES.iter().find(|(name, _)| *name == "idea").unwrap().1;
+        let theme = Theme::DARK.styled(idea);
+        let color = |scope| theme.syntax[Class::of(scope).unwrap().index()];
+        assert_eq!(color("variable"), 0x9876aa);
+        assert_eq!(color("keyword.control.return"), 0xcc7832);
+        assert_eq!(color("punctuation.bracket"), 0xa9b7c6);
+        // Вид, о котором стиль молчит, - цвет текста.
+        assert_eq!(color("special"), Theme::DARK.text);
+        assert_eq!(label(idea), "IDEA Darcula");
+        // Встроенная тема: вид берёт цвет базового класса.
+        assert_eq!(
+            Theme::DARK.syntax[Class::of("keyword.control").unwrap().index()],
+            Theme::DARK.syntax[0]
+        );
+        assert_eq!(
+            Theme::DARK.syntax[Class::of("variable").unwrap().index()],
+            Theme::DARK.text
+        );
     }
 }
