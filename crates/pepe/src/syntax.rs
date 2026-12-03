@@ -67,11 +67,13 @@ pub enum Language {
     Tsx,
     Rust,
     Html,
+    Json,
 }
 
 impl Language {
     /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 5] = ["php", "javascript", "typescript", "rust", "html"];
+    pub const MODULES: [&'static str; 6] =
+        ["php", "javascript", "typescript", "rust", "html", "json"];
 
     /// Язык файла по расширению.
     pub fn of(path: &Path) -> Option<Self> {
@@ -83,6 +85,7 @@ impl Language {
             "tsx" => Self::Tsx,
             "rs" => Self::Rust,
             "html" | "htm" => Self::Html,
+            "json" => Self::Json,
             _ => return None,
         })
     }
@@ -96,6 +99,7 @@ impl Language {
             Self::Tsx => "typescriptreact",
             Self::Rust => "rust",
             Self::Html => "html",
+            Self::Json => "json",
         }
     }
 
@@ -107,6 +111,7 @@ impl Language {
             Self::TypeScript | Self::Tsx => 2,
             Self::Rust => 3,
             Self::Html => 4,
+            Self::Json => 5,
         }
     }
 
@@ -141,6 +146,10 @@ impl Language {
             Self::Html => (
                 tree_sitter_html::LANGUAGE.into(),
                 tree_sitter_html::HIGHLIGHTS_QUERY.into(),
+            ),
+            Self::Json => (
+                tree_sitter_json::LANGUAGE.into(),
+                tree_sitter_json::HIGHLIGHTS_QUERY.into(),
             ),
         }
     }
@@ -305,7 +314,7 @@ mod tests {
     #[test]
     fn every_grammar_loads_its_query() {
         use Language::*;
-        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html] {
+        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html, Json] {
             assert!(Grammar::new(language).is_ok(), "{language:?}");
         }
     }

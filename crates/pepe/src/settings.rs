@@ -11,6 +11,7 @@ const SERVERS: [&str; Language::MODULES.len()] = [
     "typescript-language-server --stdio",
     "rust-analyzer",
     "",
+    "",
 ];
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
@@ -35,6 +36,7 @@ language.javascript = on
 language.typescript = on
 language.rust = on
 language.html = on
+language.json = on
 
 # Языковые серверы: переход к определению (Ctrl+B, Ctrl+щелчок) и к реализации
 # (Ctrl+Alt+B). Сервер запускается при первом вопросе к нему, если модуль языка включён.
@@ -264,7 +266,7 @@ mod tests {
             "language.php = off\nlanguage.rust = on # да\nlanguage.cobol = on\nlanguage.html = maybe\n",
         );
 
-        assert_eq!(settings.languages, [false, true, true, true, true]);
+        assert_eq!(settings.languages, [false, true, true, true, true, true]);
         assert_eq!(
             problems,
             [
