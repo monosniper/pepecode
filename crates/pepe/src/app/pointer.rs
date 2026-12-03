@@ -66,8 +66,22 @@ impl App {
         if self.dragging || self.grabbed.is_some() || self.resizing {
             return;
         }
+        // Над знаком свёртки в колонке номеров строк указатель - рука.
+        let folding = self
+            .surface
+            .as_ref()
+            .zip(self.tabs.get(self.active))
+            .is_some_and(|(surface, editor)| {
+                let window = surface.window();
+                let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
+
+                self.painter
+                    .fold_at(self.pointer.x, self.pointer.y, height, scale, editor)
+                    .is_some()
+            });
         let icon = match self.zone {
             Zone::Grip => CursorIcon::EwResize,
+            Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
             Zone::Pane if self.link.is_some() && !self.hovered => CursorIcon::Pointer,
             // Над картинкой и файлом без текста выделять нечего.
