@@ -14,6 +14,7 @@ mod markdown;
 mod paint;
 mod pdf;
 mod picture;
+mod preview;
 mod process;
 mod save;
 mod scroll;

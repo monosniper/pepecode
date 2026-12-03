@@ -1,8 +1,6 @@
 //! Предпросмотр CSV справа от текста: таблица, строки вровень со строками текста, первая
 //! строка - закреплённая шапка.
 
-use std::path::PathBuf;
-
 use pepe_core::Editor;
 
 use super::{Area, Canvas, Painter, blend, line_height};
@@ -14,12 +12,31 @@ const SAMPLE: usize = 2000;
 const NARROW: usize = 3;
 const WIDE: usize = 40;
 
-/// Разметка таблицы для файла и номера его текста: разделитель и ширины колонок в знаках.
-#[derive(Default)]
-pub struct Table {
-    key: Option<(PathBuf, u64)>,
-    separator: char,
-    widths: Vec<usize>,
+/// Разметка таблицы: разделитель и ширины колонок в знаках. Считается в фоне по тексту
+/// файла (`measure`), отрисовка берёт готовую.
+#[derive(Debug, Default, PartialEq)]
+pub struct Shape {
+    pub separator: char,
+    pub widths: Vec<usize>,
+}
+
+/// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
+/// `SAMPLE` строкам. Вызывать не из UI-потока.
+pub fn measure(text: &str) -> Shape {
+    let mut lines = text.lines();
+    let separator = separator(lines.clone().next().unwrap_or_default());
+    let mut widths: Vec<usize> = Vec::new();
+    for line in lines.by_ref().take(SAMPLE) {
+        for (column, cell) in cells(line, separator).iter().enumerate() {
+            let size = cell.chars().count().clamp(NARROW, WIDE);
+            match widths.get_mut(column) {
+                Some(width) => *width = (*width).max(size),
+                None => widths.push(size),
+            }
+        }
+    }
+
+    Shape { separator, widths }
 }
 
 /// Таблица ли файл: CSV или TSV по расширению.
@@ -84,34 +101,16 @@ impl Painter {
     /// Рисует таблицу файла `editor` в области `canvas`: строка `n` таблицы стоит там же, где
     /// строка `n` текста, шапка - сверху поверх; строка курсора выделена, таблица сдвинута
     /// вбок так, чтобы колонка курсора была видна.
-    pub fn table(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor) {
+    pub fn table(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, shape: &Shape) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
         canvas.fill(0.0, scale.max(1.0), 0, height, theme.shown);
         let buffer = editor.buffer();
         let line_text = |index: usize| buffer.line(index, 0..buffer.line_len(index)).to_string();
-        let key = (buffer.path().to_owned(), buffer.revision());
-        if self.table.key.as_ref() != Some(&key) {
-            let separator = separator(&line_text(0));
-            let mut widths: Vec<usize> = Vec::new();
-            for index in 0..buffer.line_count().min(SAMPLE) {
-                for (column, cell) in cells(&line_text(index), separator).iter().enumerate() {
-                    let size = cell.chars().count().clamp(NARROW, WIDE);
-                    match widths.get_mut(column) {
-                        Some(width) => *width = (*width).max(size),
-                        None => widths.push(size),
-                    }
-                }
-            }
-            self.table = Table {
-                key: Some(key),
-                separator,
-                widths,
-            };
-        }
         let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let separator = self.table.separator;
+        let Shape { separator, widths } = shape;
+        let separator = *separator;
         // Первая колонка слева - та, после которой колонка курсора помещается целиком.
         let cursor = editor.cursor();
         let wanted = column_of(&line_text(cursor.line), separator, cursor.column);
@@ -123,18 +122,14 @@ impl Painter {
                 .map(|width| width + 2)
                 .sum::<usize>()
         };
-        while first < wanted
-            && !self.table.widths.is_empty()
-            && span(first, wanted, &self.table.widths) > room
-        {
+        while first < wanted && !widths.is_empty() && span(first, wanted, widths) > room {
             first += 1;
         }
-        let widths = self.table.widths.clone();
         let top = editor.top();
         let offset = (top * line as f64).round() as i64;
         let rows = height.div_ceil(line) + 1;
         let start = (top.floor() as usize).max(1);
-        let numeric = theme.syntax[Class::of("constant.numeric").map_or(0, Class::index)];
+        let numeric = theme.syntax[Class::NUMBER.index()];
         let mut row = |canvas: &mut Canvas, index: usize, y: i32, header: bool| {
             if header {
                 canvas.fill(0.0, width as f32, y, line, theme.shown);
@@ -206,9 +201,10 @@ mod tests {
         let mut painter = Painter::new();
         let mut pixels = vec![0; 300 * 200];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 300);
-        painter.table(&mut canvas, 1.0, &editor);
-        assert_eq!(painter.table.separator, ';');
-        assert_eq!(painter.table.widths, [3, 10, 5]);
+        let shape = measure(text);
+        assert_eq!(shape.separator, ';');
+        assert_eq!(shape.widths, [3, 10, 5]);
+        painter.table(&mut canvas, 1.0, &editor, &shape);
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
     }
 

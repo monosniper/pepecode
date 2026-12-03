@@ -28,6 +28,7 @@ use crate::{
     git::Blame,
     paint::{self, Area, Canvas, Painter},
     picture::Picture,
+    preview::Preview,
     save,
     scroll::{self, List, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
@@ -233,9 +234,9 @@ pub enum Event {
     ArchiveOpened(PathBuf, crate::archive::Format),
     /// Содержимое архива прочитано, либо текст, почему предпросмотра нет.
     ArchiveListed(PathBuf, Result<crate::archive::Listing, String>, String),
-    /// Документ Markdown разобран для предпросмотра: файл и блоки. Поток разбирает просьбы
-    /// по порядку, так что пришедшее - не старее показанного.
-    Blocks(PathBuf, Arc<Vec<crate::markdown::Block>>),
+    /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
+    /// пришедшее - не старее показанного.
+    Preview(PathBuf, crate::preview::Preview),
     /// Видео: строка сведений о нём; кадр-превью приходит как `Pictured`.
     Video(PathBuf, String),
     /// Архив распакован: в эту папку или файл, либо текст ошибки.
@@ -348,7 +349,7 @@ struct App {
     resumed: Option<PathBuf>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     parsed: HashMap<PathBuf, view::Parsed>,
-    /// Очередь потока разбора Markdown для предпросмотра.
+    /// Очередь потока разбора для предпросмотра справа.
     blocks_queue: Option<std::sync::mpsc::Sender<(PathBuf, pepe_core::Snapshot)>>,
     /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
     /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
@@ -1035,15 +1036,18 @@ impl App {
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
-            match paint::is_table(editor.buffer().path()) {
-                true => self.painter.table(&mut aside, scale, editor),
-                false => {
-                    let blocks = self.parsed.get(editor.buffer().path());
-                    let blocks = blocks
-                        .and_then(|parsed| parsed.blocks.clone())
-                        .unwrap_or_default();
+            let ready = self.parsed.get(editor.buffer().path());
+            match ready.and_then(|parsed| parsed.preview.clone()) {
+                Some(Preview::Table(shape)) => {
+                    self.painter.table(&mut aside, scale, editor, &shape)
+                }
+                Some(Preview::Markdown(blocks)) => {
                     self.painter.markdown(&mut aside, scale, editor, &blocks);
                 }
+                // Ещё не разобрано: пусто, без мигания чужим содержимым.
+                None => self
+                    .painter
+                    .markdown(&mut aside, scale, editor, &Arc::default()),
             }
         }
         let mut title = Canvas::new(&mut frame, stride, layout.title);
@@ -1597,14 +1601,15 @@ impl App {
     /// Просит поток подсветки разобрать текст вкладки `index`; цвета приходят событием
     /// `Colored`. Файл выключенного языка и файл больше порога остаются без цветов.
     fn highlight(&mut self, index: usize) {
-        // Документ Markdown для предпросмотра разбирается в фоне по каждому новому тексту.
-        if Language::of(self.tabs[index].buffer().path()) == Some(Language::Markdown) {
+        // Предпросмотр справа (Markdown, таблица) разбирается в фоне по каждому новому тексту.
+        let path = self.tabs[index].buffer().path();
+        if Language::of(path) == Some(Language::Markdown) || paint::is_table(path) {
             let buffer = self.tabs[index].buffer();
             let ask = (buffer.path().to_owned(), buffer.snapshot());
             let proxy = self.proxy.clone();
             let queue = self
                 .blocks_queue
-                .get_or_insert_with(|| crate::markdown::worker(proxy));
+                .get_or_insert_with(|| crate::preview::worker(proxy));
             let _ = queue.send(ask);
         }
         let buffer = self.tabs[index].buffer();
@@ -1869,9 +1874,9 @@ impl ApplicationHandler<Event> for App {
                 return self.redraw();
             }
             Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
-            Event::Blocks(path, blocks) => {
+            Event::Preview(path, ready) => {
                 if self.tab_of(&path).is_some() {
-                    self.parsed.entry(path).or_default().blocks = Some(blocks);
+                    self.parsed.entry(path).or_default().preview = Some(ready);
                 }
                 return self.redraw();
             }

@@ -146,6 +146,8 @@ impl Class {
     pub const Constant: Self = Self(CONSTANT);
     pub const Property: Self = Self(PROPERTY);
     pub const Tag: Self = Self(TAG);
+    /// Число: вид `constant.numeric` (его номер в `SCOPES` проверяет тест).
+    pub const NUMBER: Self = Self(42);
 
     /// Вид по имени захвата: сам захват или ближайший вид выше по точкам
     /// (`keyword.control.php` - `keyword.control`); `None` - красится как текст.
@@ -1314,6 +1316,11 @@ mod tests {
             "{plural:?}"
         );
         assert!(has(&plural, "\"с\"", Class::String), "{plural:?}");
+    }
+
+    #[test]
+    fn named_classes_point_at_their_scopes() {
+        assert_eq!(Class::of("constant.numeric"), Some(Class::NUMBER));
     }
 
     #[test]
