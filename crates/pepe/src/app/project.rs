@@ -229,8 +229,10 @@ impl App {
         let Some(editor) = self.tabs.get(index) else {
             return;
         };
-        let warned = index == self.active && self.notice.as_deref() == Some(TAB_UNSAVED);
+        let path = editor.buffer().path();
+        let warned = index == self.active && self.file_ops.closing.as_deref() == Some(path);
         if editor.is_dirty() && !warned {
+            self.file_ops.closing = Some(path.to_owned());
             self.activate(index);
 
             return self.say(TAB_UNSAVED.into());
@@ -245,13 +247,21 @@ impl App {
         let closed = self.tabs.remove(index);
         self.active = after_close(self.active, index, self.tabs.len());
         let path = closed.buffer().path();
+        self.hang_up(path);
+        self.forget_path(path);
+    }
+
+    /// Забывает всё, что помнилось о тексте файла `path`, которого больше нет во вкладке под
+    /// этим путём (закрыта или переехала). Замечания своих проверок остаются: они о файле на
+    /// диске и показываются в дереве.
+    pub(super) fn forget_path(&mut self, path: &Path) {
         self.file_ops.disk.remove(path);
         self.shut(path);
-        self.hang_up(path);
         self.parsed.remove(path);
         self.defs.parents.retain(|(file, _), _| file != path);
         self.views.remove(path);
         self.file_ops.stamps.remove(path);
+        self.hint.infos.retain(|(file, ..), _| file != path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
@@ -275,6 +285,11 @@ impl App {
         if self.notice.as_deref() == Some(TAB_UNSAVED) {
             self.notice = None;
         }
+        let shown = self
+            .tabs
+            .get(self.active)
+            .map(|editor| editor.buffer().path());
+        (self.file_ops.closing).take_if(|path| Some(path.as_path()) != shown);
         self.guard.acted();
         self.shown = self.tabs.get(self.active).map_or(0.0, Editor::top);
         self.scrolled = None;

@@ -275,9 +275,8 @@ impl App {
                     } else {
                         new.join(rest)
                     };
-                    // Всё, что помнилось по прежнему пути, переезжает на новый.
-                    self.parsed.remove(&path);
-                    self.shut(&path);
+                    // Вид и отметка диска переезжают на новый путь, остальное о прежнем
+                    // забывается и для нового считается заново.
                     if let Some(mut view) = self.views.remove(&path) {
                         // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
                         if let super::view::View::Pdf(pdf) = &mut view {
@@ -288,6 +287,11 @@ impl App {
                     if let Some(stamp) = self.file_ops.stamps.remove(&path) {
                         self.file_ops.stamps.insert(moved.clone(), stamp);
                     }
+                    self.forget_path(&path);
+                    // Замечания проверок прежнего пути снимаются: новый путь проверяется
+                    // заново из `text_changed`.
+                    self.checks.checked.remove(&path);
+                    self.remerge(&path);
                     self.tabs[index].apply(Command::Retarget(moved));
                     self.text_changed(index);
                     self.blame(index);
@@ -349,6 +353,8 @@ pub(super) struct FileOps {
     pub(super) target: PathBuf,
     /// Путь, удаление которого ждёт второго нажатия Delete.
     pub(super) doomed: Option<PathBuf>,
+    /// Вкладка файла с правками, закрытие которой уже предупредило: второе закрывает.
+    pub(super) closing: Option<PathBuf>,
     /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
     pub(super) stamps: HashMap<PathBuf, Stamp>,
     /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.

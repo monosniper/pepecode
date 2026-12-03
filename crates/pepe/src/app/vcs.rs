@@ -204,6 +204,7 @@ impl App {
             }
             hits.push(Hit {
                 label: format!("{title} ({})", names.len()),
+                shown: None,
                 aim: super::prompt::Aim::Title,
             });
             hits.extend(names.into_iter().map(|name| {
@@ -219,6 +220,7 @@ impl App {
 
                 Hit {
                     label: format!(" {mark} {name}"),
+                    shown: None,
                     aim,
                 }
             }));
@@ -757,8 +759,8 @@ pub(super) fn cache() -> Option<PathBuf> {
     Some(cache.join("pepe"))
 }
 
-/// Имя каталога или ссылки git из произвольной строки: всё, кроме латинских букв, цифр, точки
-/// и дефиса, становится `_`; хвост из хеша строки отличает строки, давшие одно имя.
+/// Имя каталога или ссылки git из произвольной строки: всё, кроме латинских букв, цифр и
+/// дефиса, становится `_`; хвост из хеша строки отличает строки, давшие одно имя.
 fn slug(name: &str) -> String {
     let keep = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
     let plain: String = name
@@ -799,8 +801,9 @@ fn about(path: &Path, arguments: &[&str], limit: Duration) -> Option<String> {
 pub(super) struct Vcs {
     /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
     pub(super) base: Option<String>,
-    /// Подпись просматриваемой ветки или запроса на слияние и число изменённых в нём файлов.
+    /// Подпись просматриваемой ветки или запроса на слияние.
     pub(super) label: Option<String>,
+    /// Число файлов, изменённых в просмотре.
     pub(super) reviewed_files: usize,
     /// Шаг подготовки просмотра, пока она идёт.
     pub(super) viewing: Option<usize>,
@@ -808,7 +811,7 @@ pub(super) struct Vcs {
     pub(super) reviewed: HashSet<PathBuf>,
     /// Список изменённых файлов просили показать в панели.
     pub(super) listing_review: bool,
-    /// Показывать ли подпись строки под курсором: из настроек.
+    /// Колонка авторов строк включена: Ctrl+Alt+A.
     pub(super) blaming: bool,
     /// Номер последнего вопроса git о строках файлов.
     pub(super) blames: u64,

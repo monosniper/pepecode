@@ -935,7 +935,6 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, family: &str) -> L
     }
 }
 
-/// Рисует разложенную строку от точки (`left`, `top`) одним цветом.
 impl Painter {
     /// Пишет подпись `text` от точки `at` цветом `color` через кэш подписей; возвращает её
     /// ширину.
@@ -1136,6 +1135,7 @@ fn gutter(
     }
 }
 
+/// Рисует разложенную строку от точки (`left`, `top`) одним цветом.
 fn draw(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,

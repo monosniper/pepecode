@@ -284,7 +284,7 @@ impl App {
         let count = menu.rows.len();
         let enter = matches!(key, Key::Named(NamedKey::Enter));
         match key {
-            // В пустом списке клавиши, кроме Enter, его не закрывают.
+            // Пустой после фильтра список остальные клавиши не трогают: правят набранное или Esc.
             _ if count == 0 => return self.redraw(),
             Key::Named(NamedKey::ArrowDown) => menu.picked = (menu.picked + 1) % count,
             Key::Named(NamedKey::ArrowUp) => menu.picked = (menu.picked + count - 1) % count,

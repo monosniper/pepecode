@@ -315,10 +315,13 @@ impl App {
         }
         let root = self.tree.root().to_owned();
         let hits = symbols(result).into_iter().map(|(name, path, place)| {
-            let shown = path.strip_prefix(&root).unwrap_or(&path).display();
-            let label = format!("{name}   {shown}");
+            let shown = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
 
-            super::Hit::file(label, path, Some(place))
+            super::Hit::symbol(name, shown, path, place)
         });
         self.offer(hits.collect());
         self.redraw();

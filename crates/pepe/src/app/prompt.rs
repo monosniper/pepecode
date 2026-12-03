@@ -109,6 +109,8 @@ impl Prompt {
 /// Строка списка: подпись и то, к чему она ведёт.
 pub struct Hit {
     pub(super) label: String,
+    /// Где лежит символ проекта: путь справа от его имени в окошке.
+    pub(super) shown: Option<String>,
     pub(super) aim: Aim,
 }
 
@@ -130,7 +132,17 @@ impl Hit {
     pub(super) fn file(label: String, path: PathBuf, place: Option<Cursor>) -> Self {
         Self {
             label,
+            shown: None,
             aim: Aim::File { path, place },
+        }
+    }
+
+    /// Строка о символе `name` проекта: он в файле `path` (от корня проекта - `shown`) на месте
+    /// `place`.
+    pub(super) fn symbol(name: String, shown: String, path: PathBuf, place: Cursor) -> Self {
+        Self {
+            shown: Some(shown),
+            ..Self::file(name, path, Some(place))
         }
     }
 
@@ -572,6 +584,7 @@ impl App {
         let hits = scored.into_iter().map(|file| match branch {
             true => Hit {
                 label: file.clone(),
+                shown: None,
                 aim: Aim::Branch {
                     name: file.clone(),
                     remote: false,
@@ -764,8 +777,8 @@ impl Finder {
         root_name: &str,
     ) -> paint::FoundRow<'a> {
         let hit = &self.hits[index];
-        let (text, place) = match hit.label.split_once("   ") {
-            Some((symbol, path)) => (symbol, path.to_owned()),
+        let (text, place) = match &hit.shown {
+            Some(shown) => (hit.label.as_str(), shown.clone()),
             None => {
                 let (dir, name) = (hit.label.rsplit_once('/')).unwrap_or(("", hit.label.as_str()));
                 let dir = if dir.is_empty() { root_name } else { dir };
