@@ -282,6 +282,9 @@ struct App {
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
+    /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
+    /// номеров строк.
+    menu_at: Option<(f64, f64)>,
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     setup: Option<(usize, usize)>,
     /// Строки последнего отчёта о подключениях.
@@ -1371,8 +1374,9 @@ impl ApplicationHandler<Event> for App {
                 ..
             } => {
                 let pressed = state == ElementState::Pressed;
-                if pressed && self.menu.is_some() {
-                    return self.menu_click();
+                // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.
+                if pressed && self.menu.is_some() && self.menu_click() {
+                    return;
                 }
                 if !pressed && std::mem::take(&mut self.resizing) {
                     return;
@@ -1557,6 +1561,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         setup: None,
         report: Vec::new(),
         menu: None,
+        menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),
         claude: settings.claude.clone(),

@@ -187,6 +187,10 @@ impl App {
                     Follow::Stay,
                 );
                 self.define("textDocument/implementation");
+                self.menu_at = Some((
+                    at.0,
+                    at.1 + f64::from(paint::line_height(scale) as u32) / 2.0,
+                ));
 
                 return false;
             }

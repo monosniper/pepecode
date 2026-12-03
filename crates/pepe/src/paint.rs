@@ -37,6 +37,8 @@ const FOLD: f32 = 1.5;
 /// Знак реализаций: на сколько ширин символа левее правого края колонки он начинается
 /// и какой он ширины.
 const MARK_LEFT: f32 = 4.0;
+/// Цвет знака реализаций: зелёный в любой теме.
+const MARK_COLOR: u32 = 0x59a869;
 const MARK: f32 = 2.0;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ подписи строки от её конца, в символах.
@@ -490,7 +492,7 @@ impl Painter {
                     above,
                     size as usize,
                     size / 2.0,
-                    theme.changed,
+                    MARK_COLOR,
                 );
                 let sign = chrome::label(labels, fonts, "↓", scale);
                 draw(

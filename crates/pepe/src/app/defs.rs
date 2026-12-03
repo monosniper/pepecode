@@ -439,6 +439,12 @@ impl App {
     // расходится, если левее на строке есть знаки вне основной плоскости (эмодзи).
     pub(super) fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
+        // Точка у знака нужна только всплывающему списку этого ответа.
+        let at = self
+            .menu_at
+            .take()
+            .filter(|_| places.len() > 1 && places.len() <= FEW);
+        self.menu_at = at;
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
         if self.tabs.get(self.active).is_some_and(constructs) {

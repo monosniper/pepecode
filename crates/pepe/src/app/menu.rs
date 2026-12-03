@@ -138,6 +138,8 @@ impl App {
             .into_iter()
             .map(|(label, file, place)| ((label, String::new()), (file, place)))
             .unzip();
+        // Список, открытый щелчком по знаку в колонке номеров, встаёт у знака.
+        let (x, y) = self.menu_at.take().unwrap_or((x, y));
         self.menu = Some(Menu {
             at: (x.max(0.0), y.max(0.0)),
             picked: 0,
@@ -166,10 +168,10 @@ impl App {
     }
 
     /// Нажатие левой кнопки при открытом списке: строка под указателем выполняется, список
-    /// закрывается.
-    pub(super) fn menu_click(&mut self) {
+    /// закрывается. `false` - нажатие мимо списка: оно достаётся тому, что под указателем.
+    pub(super) fn menu_click(&mut self) -> bool {
         let (Some(menu), Some(surface)) = (self.menu.take(), &self.surface) else {
-            return;
+            return false;
         };
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
@@ -184,6 +186,8 @@ impl App {
         if row.is_some() {
             self.choose_item(menu, row);
         }
+
+        row.is_some()
     }
 
     /// Выполняет строку `row` списка, а без неё - выбранную клавишами.
