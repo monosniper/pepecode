@@ -14,6 +14,8 @@ use winit::keyboard::{Key, NamedKey};
 use super::{App, CHOOSING, Event, pane, scale};
 use crate::{log, paint};
 
+/// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
+pub(super) const KEEP: std::time::Duration = std::time::Duration::from_secs(2);
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
 
@@ -49,6 +51,7 @@ impl App {
         self.tree = Tree::new(root.clone());
         self.split.panel = self.kept;
         self.list(root.clone(), false);
+        self.session_read = false;
         self.recall_session();
         // Ошибка записи списка недавних проектов работе не мешает.
         thread::spawn(move || remember(&root));
@@ -67,16 +70,11 @@ impl App {
         Some(log::state()?.join("sessions").join(name))
     }
 
-    /// Запоминает раскрытые каталоги и вкладки проекта, чтобы следующий запуск открыл их же.
-    /// Окно просмотра ветки сеанса не ведёт. Файл в несколько строк пишется прямо здесь:
-    /// окно закрывается или проект сменяется, фоновый поток мог бы не успеть.
-    pub(super) fn keep_session(&self) {
-        let Some(session) = self
-            .session()
-            .filter(|_| self.has_project() && self.base.is_none())
-        else {
-            return;
-        };
+    /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки и показанная вкладка. Сеанса
+    /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
+    fn session_state(&self) -> Option<(PathBuf, String)> {
+        let ready = self.has_project() && self.base.is_none() && self.session_read;
+        let session = self.session().filter(|_| ready)?;
         let line = |kind: &str, path: &Path| format!("{kind} {}\n", path.display());
         let dirs = self
             .tree
@@ -94,11 +92,51 @@ impl App {
                 .get(self.active)
                 .map(|editor| line("shown", editor.buffer().path())),
         );
-        // Ошибка записи работе не мешает: проект откроется без прошлого сеанса.
-        let _ = session
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(session, text));
+
+        Some((session, text))
+    }
+
+    /// Запоминает, развёрнуто ли окно и какого оно размера, и сеанс проекта, если они изменились:
+    /// следующий запуск начнёт с них. В работе - не чаще раза в две секунды и в фоновом потоке;
+    /// при выходе и смене проекта (`now`) - сразу и на месте: поток мог бы не успеть.
+    pub(super) fn keep(&mut self, now: bool) {
+        self.keep_due = !now && self.kept_at.elapsed() < KEEP;
+        if self.keep_due {
+            return;
+        }
+        self.kept_at = std::time::Instant::now();
+        let window = self
+            .surface
+            .as_ref()
+            .zip(log::state())
+            .map(|(surface, state)| {
+                let (window, size) = (surface.window(), surface.window().inner_size());
+                let kept = match window.is_maximized() {
+                    true => "maximized".to_owned(),
+                    false => format!("{} {}", size.width, size.height),
+                };
+
+                (state.join("window"), kept)
+            });
+        let files: Vec<(PathBuf, String)> =
+            window.into_iter().chain(self.session_state()).collect();
+        if files == self.written {
+            return;
+        }
+        self.written.clone_from(&files);
+        let write = move || {
+            for (file, text) in files {
+                // Ошибка записи работе не мешает: окно и проект откроются как впервые.
+                let _ = file
+                    .parent()
+                    .map_or(Ok(()), fs::create_dir_all)
+                    .and_then(|()| fs::write(file, text));
+            }
+        };
+        match now {
+            true => write(),
+            false => drop(thread::spawn(write)),
+        }
     }
 
     /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `Resumed`.
@@ -134,6 +172,7 @@ impl App {
         tabs: Vec<PathBuf>,
         shown: Option<PathBuf>,
     ) {
+        self.session_read = true;
         self.unfold = dirs.into_iter().collect();
         self.unfold();
         self.resumed =

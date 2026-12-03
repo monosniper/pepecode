@@ -199,7 +199,7 @@ impl App {
                 "есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой проекта".into(),
             );
         }
-        self.keep_session();
+        self.keep(true);
         while !self.tabs.is_empty() {
             self.forget(0);
         }

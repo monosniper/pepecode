@@ -241,6 +241,13 @@ struct App {
     forward: Vec<(PathBuf, Cursor)>,
     /// Идёт переход по истории: он сам в неё не записывается.
     traveling: bool,
+    /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
+    session_read: bool,
+    /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
+    written: Vec<(PathBuf, String)>,
+    kept_at: Instant,
+    /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
+    keep_due: bool,
     /// Каталоги, которые дерево раскроет, как только они появятся в нём: из прошлого сеанса.
     unfold: HashSet<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
@@ -683,23 +690,6 @@ impl App {
         rows.collect()
     }
 
-    /// Запоминает перед выходом, развёрнуто ли окно и какого оно размера. Файл в несколько
-    /// байт пишется прямо здесь: окно уже закрывается, а фоновый поток мог бы не успеть.
-    fn keep_window(&self) {
-        let (Some(surface), Some(state)) = (&self.surface, crate::log::state()) else {
-            return;
-        };
-        let window = surface.window();
-        let size = window.inner_size();
-        let kept = match window.is_maximized() {
-            true => "maximized".to_owned(),
-            false => format!("{} {}", size.width, size.height),
-        };
-        // Ошибка записи работе не мешает: окно встанет исходного размера.
-        let _ = fs::create_dir_all(&state).and_then(|()| fs::write(state.join("window"), kept));
-        self.keep_session();
-    }
-
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
     fn spin(&self) -> Option<(usize, Instant)> {
         let since = self.busy_since.filter(|_| !self.busy.is_empty())?;
@@ -837,7 +827,7 @@ impl App {
                 }));
             }
             Next::Exit => {
-                self.keep_window();
+                self.keep(true);
                 event_loop.exit();
             }
             Next::Stay => {}
@@ -1128,6 +1118,9 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.keep(false);
+        // Отложенная запись состояния будит цикл один раз, когда выйдет её срок.
+        let due = self.keep_due.then(|| self.kept_at + welcome::KEEP);
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
         self.busy_since = match self.busy.is_empty() {
             true => None,
@@ -1143,8 +1136,12 @@ impl ApplicationHandler<Event> for App {
         let text = (self.tabs.get(self.active)).filter(|editor| editor.buffer().is_supported());
         let (Some(surface), Some(_)) = (&self.surface, text) else {
             // Без текста на экране мигать нечему: прошлое время пробуждения крутило бы цикл.
-            return event_loop
-                .set_control_flow(spin.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+            return event_loop.set_control_flow(
+                spin.into_iter()
+                    .chain(due)
+                    .min()
+                    .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
+            );
         };
         let now = Instant::now();
         let elapsed = now - self.blinked;
@@ -1167,6 +1164,7 @@ impl ApplicationHandler<Event> for App {
             .into_iter()
             .chain(fade.filter(|&at| at > now))
             .chain(spin)
+            .chain(due)
             .min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -1470,6 +1468,10 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         commands: settings.servers.clone(),
         indexed: None,
         link: None,
+        session_read: false,
+        written: Vec::new(),
+        kept_at: Instant::now(),
+        keep_due: false,
         unfold: HashSet::new(),
         resumed: None,
         back: Vec::new(),
