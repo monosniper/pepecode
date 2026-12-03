@@ -12,16 +12,57 @@ use serde_json::Value;
 use super::App;
 use crate::lsp;
 
-/// Ошибка или предупреждение сервера в файле.
-#[derive(Debug, PartialEq)]
-pub(super) struct Problem {
+/// Ошибка или предупреждение сервера или своей проверки в файле.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
     start: Cursor,
     end: Cursor,
     error: bool,
     message: String,
 }
 
+impl Problem {
+    /// Замечание своей проверки `check` к строке `line` (от нуля): от первого непробельного
+    /// знака `from` до конца строки.
+    pub fn noted(check: &str, line: usize, from: usize, message: &str) -> Self {
+        Self {
+            start: Cursor { line, column: from },
+            end: Cursor {
+                line,
+                column: usize::MAX,
+            },
+            error: false,
+            message: format!("{check}: {message}"),
+        }
+    }
+}
+
 impl App {
+    /// Ошибки файла `file` для показа: от языкового сервера и от своих проверок.
+    pub(super) fn remerge(&mut self, file: &Path) {
+        let served = self.served.get(file).into_iter().flatten();
+        let all: Vec<Problem> = served
+            .chain(self.checked.get(file).into_iter().flatten())
+            .cloned()
+            .collect();
+        if all.is_empty() {
+            self.problems.remove(file);
+        } else {
+            self.problems.insert(file.to_owned(), all);
+        }
+        self.redraw();
+    }
+
+    /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
+    pub(super) fn remerge_all(&mut self) {
+        let files: Vec<PathBuf> = (self.problems.keys())
+            .chain(self.served.keys())
+            .chain(self.checked.keys())
+            .cloned()
+            .collect();
+        files.iter().for_each(|file| self.remerge(file));
+    }
+
     /// Уведомление `textDocument/publishDiagnostics`: ошибки файла заменяют прежние.
     pub(super) fn diagnosed(&mut self, params: &Value) {
         let Some(file) = params
@@ -33,11 +74,11 @@ impl App {
         };
         let problems = problems(params);
         if problems.is_empty() {
-            self.problems.remove(&file);
+            self.served.remove(&file);
         } else {
-            self.problems.insert(file, problems);
+            self.served.insert(file.clone(), problems);
         }
-        self.redraw();
+        self.remerge(&file);
     }
 
     /// Нажатие у правого края на отметку строки с ошибкой: курсор встаёт к первой ошибке этой

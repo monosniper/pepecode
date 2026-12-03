@@ -739,7 +739,8 @@ impl App {
         self.services.retain(|_, service| service.server.id != id);
         if self.services.len() != before {
             // Ошибки остановленного сервера уже никто не обновит.
-            self.problems.clear();
+            self.served.clear();
+            self.remerge_all();
             self.rest();
             self.say("языковой сервер остановился".into());
         }
@@ -754,7 +755,8 @@ impl App {
                 .any(|(&module, kept)| languages[module] && kept == command)
         });
         if self.services.is_empty() {
-            self.problems.clear();
+            self.served.clear();
+            self.remerge_all();
         }
         self.rest();
     }
@@ -762,7 +764,9 @@ impl App {
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
     pub(super) fn stop_servers(&mut self) {
         self.services.clear();
-        self.problems.clear();
+        self.served.clear();
+        self.checked.clear();
+        self.remerge_all();
         self.rest();
     }
 
@@ -778,7 +782,8 @@ impl App {
             }
             service.wanted.take_if(|question| question.file == file);
         }
-        self.problems.remove(file);
+        self.served.remove(file);
+        self.remerge(file);
         self.tip = None;
         self.rest();
     }

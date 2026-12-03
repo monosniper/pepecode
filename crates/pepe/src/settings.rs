@@ -44,6 +44,13 @@ language.sql = on
 # окружения GITLAB_TOKEN отправляется только на этот узел.
 # gitlab = git.example.ru
 
+# Свои проверки кода (раздел "Проверки" на экране настроек): команда получает пути файлов
+# и печатает замечания строками "файл:строка: сообщение"; {files} - место путей в команде.
+# Область: changed - изменённые в git файлы и только изменённые строки, project - весь проект.
+# checks.scope = changed
+# check.my-rule = php ~/.config/pepe/checks/my-rule.php {files}
+# check.my-rule.files = php
+
 # Чаты Claude Code (Ctrl+L - сообщение, Ctrl+Shift+L - сохранённые чаты): команда запуска.
 # Режим разрешений и модель задаются её аргументами.
 # claude = claude --permission-mode acceptEdits
@@ -67,6 +74,21 @@ pub struct Settings {
     pub gitlab: String,
     /// Команда запуска Claude Code для чатов.
     pub claude: String,
+    /// Свои проверки кода и что они проверяют: только изменённые файлы или весь проект.
+    pub checks: Vec<Check>,
+    pub whole_project: bool,
+}
+
+/// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
+/// `файл:строка: сообщение` (или `файл:строка:столбец: сообщение`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    pub name: String,
+    /// Команда; `{files}` заменяется путями файлов, без него пути дописываются в конец.
+    pub command: String,
+    /// Расширения проверяемых файлов без точки; пусто - любые.
+    pub extensions: Vec<String>,
+    pub enabled: bool,
 }
 
 impl Default for Settings {
@@ -80,6 +102,8 @@ impl Default for Settings {
             servers: Default::default(),
             gitlab: String::new(),
             claude: CLAUDE.to_owned(),
+            checks: Vec::new(),
+            whole_project: false,
         }
     }
 }
@@ -139,6 +163,54 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                         None
                     }
                     false => Some(format!("нет стиля подсветки \"{name}\"")),
+                }
+            }
+            Some(("checks.scope", scope)) => match uncommented(scope) {
+                "changed" | "project" => {
+                    settings.whole_project = uncommented(scope) == "project";
+                    None
+                }
+                other => Some(format!(
+                    "область проверок - changed или project, а не \"{other}\""
+                )),
+            },
+            Some((key, value)) if key.starts_with("check.") => {
+                let rest = &key["check.".len()..];
+                let (name, part) = rest.split_once('.').unwrap_or((rest, ""));
+                let value = uncommented(value);
+                let at = match settings.checks.iter().position(|check| check.name == name) {
+                    Some(at) => at,
+                    None => {
+                        settings.checks.push(Check {
+                            name: name.to_owned(),
+                            command: String::new(),
+                            extensions: Vec::new(),
+                            enabled: true,
+                        });
+                        settings.checks.len() - 1
+                    }
+                };
+                let check = &mut settings.checks[at];
+                match part {
+                    "" => {
+                        check.command = value.to_owned();
+                        None
+                    }
+                    "files" => {
+                        let list = value
+                            .split([',', ' '])
+                            .map(|part| part.trim_start_matches("*.").trim());
+                        check.extensions = list
+                            .filter(|part| !part.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        None
+                    }
+                    "enabled" => {
+                        check.enabled = value != "off";
+                        None
+                    }
+                    other => Some(format!("у проверки нет настройки \"{other}\"")),
                 }
             }
             Some(("font_size", size)) => match uncommented(size).parse::<f32>() {
@@ -221,6 +293,8 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             (_, None) => problems.push((number, format!("цвет \"{value}\" не в виде #rrggbb"))),
         }
     }
+    // Проверка без команды ничего не проверит.
+    settings.checks.retain(|check| !check.command.is_empty());
     problems.sort();
     let problems = problems.into_iter();
 

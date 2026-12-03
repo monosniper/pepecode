@@ -46,8 +46,36 @@ impl App {
     /// Ядро сообщило об изменениях путей `paths`; `lost` - часть событий потеряна, и всё
     /// сверяется заново.
     pub(super) fn disk_changed(&mut self, paths: Vec<PathBuf>, lost: bool) {
+        // Копии правленого текста для своих проверок живут миг и к проекту не относятся.
+        let copy = |path: &PathBuf| {
+            (path.file_name())
+                .is_some_and(|name| name.to_string_lossy().starts_with(super::checks::COPY))
+        };
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|path| !copy(path)).collect();
+        if paths.is_empty() && !lost {
+            return;
+        }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
         self.grep.forget();
+        // Свои проверки: по всему проекту - только изменившиеся файлы, а по изменённым файлам
+        // область могла смениться (файл закоммичен, появился новый).
+        if !self.settings.checks.is_empty() {
+            match self.settings.whole_project {
+                true => {
+                    let targets = (paths.iter())
+                        .filter(|path| path.is_file() && self.tab_of(path).is_none())
+                        .map(|path| super::checks::Target {
+                            path: path.clone(),
+                            text: None,
+                        });
+                    let targets: Vec<_> = targets.collect();
+                    if !targets.is_empty() {
+                        self.run_checks(targets, false);
+                    }
+                }
+                false => self.check_scope(),
+            }
+        }
         if lost {
             return self.sync();
         }

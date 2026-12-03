@@ -55,12 +55,15 @@ impl App {
             watcher.clear();
             watcher.watch(&root);
         }
+        self.checked.clear();
         self.tree = Tree::new(root.clone());
         self.split.panel = self.kept;
         self.list(root.clone(), false);
         self.session_read = false;
         self.recall_session();
         self.heads();
+        // Свои проверки проходят по области из настроек.
+        self.check_scope();
         // Ошибка записи списка недавних проектов работе не мешает.
         thread::spawn(move || remember(&root));
         if let Some(surface) = &self.surface {

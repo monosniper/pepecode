@@ -13,7 +13,20 @@ use crate::{
     theme::{self, Theme},
 };
 
-pub(super) const SECTIONS: [&str; 4] = ["Вид", "Языки", "Подключения", "Claude Code"];
+pub(super) const SECTIONS: [&str; 5] = ["Вид", "Языки", "Подключения", "Claude Code", "Проверки"];
+/// Номер раздела своих проверок.
+const CHECKS: usize = 4;
+/// Образец своей проверки: что она получает и что печатает.
+const CHECK_TEMPLATE: &str = "#!/bin/sh
+# Своя проверка PepeCode. Получает пути файлов, печатает замечания строками
+#   файл:строка: сообщение
+# Редактор показывает их жёлтой волной по ходу набора и в фоне - по изменённым файлам
+# или всему проекту (настройки, раздел \"Проверки\").
+# Пример: строки длиннее 120 символов.
+for file in \"$@\"; do
+    awk -v file=\"$file\" 'length > 120 { print file \":\" NR \": строка длиннее 120 символов\" }' \"$file\"
+done
+";
 /// Номер раздела подключений.
 pub(super) const CONNECTIONS: usize = 2;
 
@@ -128,6 +141,46 @@ impl App {
 
                 rows
             }
+            CHECKS => {
+                let scope = match now.whole_project {
+                    true => "‹ весь проект ›",
+                    false => "‹ изменённые файлы: только изменённые строки ›",
+                };
+                let mut rows = vec![row("Что проверять", Control::Value(scope.into()))];
+                for check in &now.checks {
+                    let files = match check.extensions.is_empty() {
+                        true => "любые файлы".to_owned(),
+                        false => check
+                            .extensions
+                            .iter()
+                            .map(|ext| format!("*.{ext}"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    };
+                    rows.push(row(&check.name, Control::Toggle(check.enabled, files)));
+                    let code = script(&check.command).unwrap_or_else(|| check.command.clone());
+                    rows.push(row(
+                        "    код",
+                        Control::Value(format!("{code}   Enter - открыть")),
+                    ));
+                }
+                rows.push(row(
+                    "Добавить проверку",
+                    Control::Value("образец откроется вкладкой".into()),
+                ));
+                rows.push(info(""));
+                rows.push(info(
+                    "Проверка - команда: получает пути файлов, печатает замечания строками",
+                ));
+                rows.push(info(
+                    "\"файл:строка: сообщение\". В настройках - check.имя = команда {files}.",
+                ));
+                rows.push(info(
+                    "Замечания - жёлтая волна, отметки у полосы прокрутки и подсказка.",
+                ));
+
+                rows
+            }
             _ => vec![
                 row(
                     "Команда запуска",
@@ -234,9 +287,62 @@ impl App {
             (CONNECTIONS, 0) => return self.edit(Ask::Gitlab, now.gitlab.clone()),
             (CONNECTIONS, 1) => return self.connectors(),
             (3, 0) => return self.edit(Ask::Claude, now.claude.clone()),
+            (CHECKS, 0) => (
+                "checks.scope".into(),
+                if now.whole_project {
+                    "changed"
+                } else {
+                    "project"
+                }
+                .into(),
+            ),
+            (CHECKS, row) if row <= 2 * now.checks.len() => {
+                let check = &now.checks[(row - 1) / 2];
+                // Нечётная строка - переключатель проверки, чётная - её код.
+                if row % 2 == 1 {
+                    (
+                        format!("check.{}.enabled", check.name),
+                        switch(check.enabled),
+                    )
+                } else {
+                    let home = std::env::var("HOME").unwrap_or_default();
+                    return match script(&check.command) {
+                        Some(path) => {
+                            let path = std::path::PathBuf::from(path.replace('~', &home));
+                            self.setup = None;
+                            self.load(path, None);
+                        }
+                        None => self.open_settings(),
+                    };
+                }
+            }
+            (CHECKS, row) if row == 2 * now.checks.len() + 1 => return self.add_check(),
             _ => return,
         };
         self.store(key, value);
+    }
+
+    /// Новая своя проверка: образец её кода во вкладке и строки в настройках.
+    fn add_check(&mut self) {
+        let taken = |number: usize| {
+            let name = format!("check-{number}");
+            self.settings.checks.iter().any(|check| check.name == name)
+        };
+        let number = (1..).find(|&number| !taken(number)).unwrap_or(1);
+        let name = format!("check-{number}");
+        let Some(folder) = settings::path().and_then(|path| Some(path.parent()?.join("checks")))
+        else {
+            return;
+        };
+        let script = folder.join(format!("{name}.sh"));
+        let shown = format!("~/.config/pepe/checks/{name}.sh");
+        self.store_all(vec![
+            (format!("check.{name}"), format!("sh {shown} {{files}}")),
+            (format!("check.{name}.files"), "php".into()),
+        ]);
+        let _ = fs::create_dir_all(&folder);
+        self.setup = None;
+        self.load(script, Some(CHECK_TEMPLATE.into()));
     }
 
     /// Открывает строку ввода значения настройки с нынешним значением.
@@ -264,6 +370,11 @@ impl App {
     /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
     /// событием `Tuned`.
     fn store(&mut self, key: String, value: String) {
+        self.store_all(vec![(key, value)]);
+    }
+
+    /// Записывает несколько значений в файл настроек одной записью.
+    fn store_all(&mut self, values: Vec<(String, String)>) {
         // Прошлая запись ещё идёт: новая прочла бы файл без неё.
         if self.busy.contains(&TUNING) {
             return;
@@ -281,7 +392,9 @@ impl App {
                 read => read,
             };
             let written = text.and_then(|text| {
-                let text = settings::set(&text, &key, &value);
+                let text = values
+                    .iter()
+                    .fold(text, |text, (key, value)| settings::set(&text, key, value));
                 path.parent().map_or(Ok(()), fs::create_dir_all)?;
                 fs::write(&path, &text)?;
 
@@ -320,4 +433,14 @@ impl App {
             let _ = proxy.send_event(Event::Connected(report));
         });
     }
+}
+
+/// Путь к файлу кода проверки в её команде: первое слово с расширением скрипта.
+fn script(command: &str) -> Option<String> {
+    let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
+
+    command
+        .split_whitespace()
+        .find(|word| scripts.iter().any(|extension| word.ends_with(extension)))
+        .map(str::to_owned)
 }

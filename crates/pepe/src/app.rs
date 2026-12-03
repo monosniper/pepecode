@@ -34,6 +34,7 @@ use crate::{
     syntax::{self, Colors, Language, Request},
 };
 
+mod checks;
 mod complete;
 mod defs;
 mod disk;
@@ -161,6 +162,10 @@ pub enum Event {
     /// Строки, найденные поиском по проекту: номер запроса и список.
     /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
     Grepped(u64, Vec<grep::Line>, bool, Option<String>),
+    /// Набор затих: пора проверить файл своими проверками (номер ожидания и файл).
+    CheckDue(u64, PathBuf),
+    /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
+    Checked(Vec<(PathBuf, Vec<problems::Problem>)>, bool),
     /// Указатель простоял на слове: номер ожидания.
     Lingered(u64),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
@@ -343,8 +348,13 @@ struct App {
     /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
     hot: paint::Hover,
     pointing: bool,
-    /// Ошибки и предупреждения языковых серверов по файлам.
+    /// Ошибки и предупреждения по файлам для показа: от языковых серверов (`served`) и своих
+    /// проверок (`checked`) вместе.
     problems: HashMap<PathBuf, Vec<problems::Problem>>,
+    served: HashMap<PathBuf, Vec<problems::Problem>>,
+    checked: HashMap<PathBuf, Vec<problems::Problem>>,
+    /// Номер ожидания проверки показанного файла после правки.
+    check_due: u64,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
     tip: Option<((f64, f64), String)>,
     /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
@@ -1300,7 +1310,14 @@ impl App {
     /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
     /// показывается в строке статуса.
     fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
+        let checks = (self.settings.checks.clone(), self.settings.whole_project);
         self.settings = settings.clone();
+        // Проверки или их область сменились: замечания собираются заново.
+        if checks != (settings.checks.clone(), settings.whole_project) {
+            self.checked.clear();
+            self.remerge_all();
+            self.check_scope();
+        }
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
         self.gitlab = settings.gitlab;
@@ -1359,6 +1376,7 @@ impl App {
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
         self.tell_server(index);
+        self.check_soon(index);
     }
 
     /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
@@ -1498,6 +1516,8 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
             Event::Lingered(id) => return self.lingered(id),
+            Event::CheckDue(id, path) => return self.check_due(id, path),
+            Event::Checked(results, whole) => return self.checked(results, whole),
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
@@ -1583,6 +1603,7 @@ impl ApplicationHandler<Event> for App {
                             log!("записан {}", path.display());
                             // Записанный текст и есть файл на диске: вопрос о нём снят.
                             self.disk.remove(&path);
+                            self.check_soon(index);
                             self.blame(index);
                             // Правка, набранная за время записи, на диск не попала:
                             // настройки применит её сохранение.
@@ -2114,6 +2135,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         hot: paint::Hover::Nothing,
         pointing: false,
         problems: HashMap::new(),
+        served: HashMap::new(),
+        checked: HashMap::new(),
+        check_due: 0,
         tip: None,
         lingering: None,
         linger_id: 0,
