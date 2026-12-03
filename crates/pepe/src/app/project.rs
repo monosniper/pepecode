@@ -373,8 +373,9 @@ impl App {
             return;
         };
         let scale = scale(surface.window(), self.split);
-        let width = layout(surface.window(), self.split).tabs.width;
-        let point = (self.pointer.x, self.mouse.y);
+        let tabs = layout(surface.window(), self.split).tabs;
+        let width = tabs.width;
+        let point = (self.mouse.x - tabs.left as f64, self.mouse.y);
         let hit = (self.painter).tab_at(point, scale, &self.tabs, width, self.tab_top);
         self.focus(false);
         match hit {

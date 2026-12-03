@@ -34,10 +34,6 @@ language.json = on
 # открыт первый файл языка. Своя команда сервера вместо встроенной:
 # server.php = программа аргументы
 
-# Колонка авторов строк слева от текста (git blame) при запуске; на ходу её включает
-# Ctrl+Alt+A и меню по правой кнопке.
-blame = off
-
 # Узел GitLab для отчёта о подключениях (Ctrl+Shift+запятая). Токен из переменной
 # окружения GITLAB_TOKEN отправляется только на этот узел.
 # gitlab = git.example.ru
@@ -58,8 +54,6 @@ pub struct Settings {
     pub languages: [bool; Language::MODULES.len()],
     /// Свои команды запуска языковых серверов по тем же номерам; пустая - встроенная.
     pub servers: [String; Language::MODULES.len()],
-    /// Показывать ли после строки с курсором, кто менял её последним.
-    pub blame: bool,
     /// Узел GitLab: только ему отчёт о подключениях показывает токен `GITLAB_TOKEN`.
     /// Пустая строка - узел не задан.
     pub gitlab: String,
@@ -75,7 +69,6 @@ impl Default for Settings {
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
             servers: Default::default(),
-            blame: false,
             gitlab: String::new(),
             claude: CLAUDE.to_owned(),
         }
@@ -152,15 +145,8 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                     Some(format!("узел GitLab \"{host}\" - не имя узла"))
                 }
             }
-            Some(("blame", switch)) => match uncommented(switch) {
-                switch @ ("on" | "off") => {
-                    settings.blame = switch == "on";
-                    None
-                }
-                switch => Some(format!(
-                    "blame включается словом on или off, а не \"{switch}\""
-                )),
-            },
+            // Колонка авторов строк включается на ходу: ключ принимается, но не действует.
+            Some(("blame", _)) => None,
             Some((key, command)) if key.starts_with("server.") => {
                 let name = &key["server.".len()..];
                 match Language::MODULES.iter().position(|&module| module == name) {

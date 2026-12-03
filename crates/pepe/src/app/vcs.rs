@@ -86,7 +86,10 @@ impl App {
     pub(super) fn authors(&self) -> Option<Arc<Vec<Option<Blame>>>> {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
 
-        self.blames.get(editor.buffer().path()).cloned()
+        // У файла вне репозитория авторов нет: колонка для него не нужна.
+        let blames = self.blames.get(editor.buffer().path())?;
+
+        blames.iter().any(Option::is_some).then(|| blames.clone())
     }
 
     /// Подпись строки под курсором: кто и когда менял её последним. Её нет у файла

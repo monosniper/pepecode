@@ -175,29 +175,27 @@ impl Painter {
                 Control::Toggle(on, state) => {
                     write(self, canvas, &row.label, ROWS_LEFT, top, theme.text);
                     if fits(top) {
-                        // Переключатель: дорожка и ползунок, сдвинутый вправо у включённого.
-                        let (left, inset) = (VALUE_LEFT * cell, (4.0 * scale) as i32);
-                        let (track, knob) = (3.0 * cell, 1.2 * cell);
-                        let tall = line.saturating_sub(2 * inset as usize);
-                        canvas.fill(
-                            left,
-                            left + track,
-                            y + inset,
-                            tall,
-                            if *on { theme.cursor } else { theme.shown },
-                        );
+                        // Переключатель: дорожка-пилюля и круглый ползунок, сдвинутый вправо
+                        // у включённого.
+                        let (wide, tall, gap) =
+                            (34.0 * scale, (18.0 * scale) as usize, 3.0 * scale);
+                        let left = VALUE_LEFT * cell;
+                        let above = y + (line.saturating_sub(tall) / 2) as i32;
+                        let track = if *on { theme.cursor } else { theme.shown };
+                        canvas.round((left, left + wide), above, tall, tall as f32 / 2.0, track);
+                        let knob = tall as f32 - 2.0 * gap;
                         let from = if *on {
-                            left + track - knob - scale
+                            left + wide - gap - knob
                         } else {
-                            left + scale
+                            left + gap
                         };
-                        let small = tall.saturating_sub(2 * scale as usize);
-                        canvas.fill(
-                            from,
-                            from + knob,
-                            y + inset + scale as i32,
-                            small,
-                            if *on { theme.background } else { theme.dim },
+                        let dot = if *on { theme.background } else { theme.dim };
+                        canvas.round(
+                            (from, from + knob),
+                            above + gap as i32,
+                            knob as usize,
+                            knob / 2.0,
+                            dot,
                         );
                     }
                     write(self, canvas, state, VALUE_LEFT + 5.0, top, theme.dim);
@@ -216,14 +214,15 @@ impl Painter {
                             theme.shown
                         };
                         let edge = 2.0 * scale;
-                        canvas.fill(
-                            left - edge,
-                            right + edge,
+                        let corner = 6.0 * scale;
+                        canvas.round(
+                            (left - edge, right + edge),
                             y - edge as i32,
                             tall + 2 * edge as usize,
+                            corner + edge,
                             frame,
                         );
-                        canvas.fill(left, right, y, tall, *background);
+                        canvas.round((left, right), y, tall, corner, *background);
                         let laid = label(&mut self.labels, &mut self.fonts, "fn", scale);
                         draw(
                             canvas,

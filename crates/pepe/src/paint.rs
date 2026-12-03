@@ -168,6 +168,41 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+
+    /// Закрашивает прямоугольник со скруглёнными углами радиуса `radius`; край сглажен
+    /// на ширину пикселя.
+    fn round(
+        &mut self,
+        (left, right): (f32, f32),
+        top: i32,
+        height: usize,
+        radius: f32,
+        color: u32,
+    ) {
+        let radius = radius.min((right - left) / 2.0).min(height as f32 / 2.0);
+        let (first, last) = (
+            left.floor().max(0.0) as usize,
+            (right.ceil() as usize).min(self.area.width),
+        );
+        let bottom = top as f32 + height as f32;
+        for y in top.max(0)..top + height as i32 {
+            let middle = y as f32 + 0.5;
+            let rise = (top as f32 + radius - middle)
+                .max(middle - (bottom - radius))
+                .max(0.0);
+            let Some(pixels) = self.row(y as usize).get_mut(first..last) else {
+                continue;
+            };
+            for (x, pixel) in pixels.iter_mut().enumerate() {
+                let middle = (first + x) as f32 + 0.5;
+                let run = (left + radius - middle)
+                    .max(middle - (right - radius))
+                    .max(0.0);
+                let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
+                *pixel = blend(*pixel, color, (cover * 255.0) as u32);
+            }
+        }
+    }
 }
 
 impl Painter {
@@ -866,6 +901,27 @@ mod tests {
     #[test]
     fn paragraph_separators_of_mixed_direction_do_not_panic() {
         frame("bidi", "x\u{2029}שלום\n\u{1c}ש\u{85}x", 4);
+    }
+
+    #[test]
+    fn rounded_shape_fills_its_middle_and_leaves_its_corners() {
+        let mut pixels = vec![0u32; 40 * 20];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 40,
+            height: 20,
+        };
+        Canvas::new(&mut pixels, 40, area).round((4.0, 36.0), 2, 16, 8.0, 0xffffff);
+        let at = |x: usize, y: usize| pixels[y * 40 + x];
+
+        assert_eq!(
+            (at(20, 10), at(5, 10), at(34, 10)),
+            (0xffffff, 0xffffff, 0xffffff)
+        );
+        assert_eq!((at(4, 2), at(35, 17), at(3, 10), at(20, 1)), (0, 0, 0, 0));
+        // Край сглажен: на дуге есть полутон.
+        assert!((0..40).any(|x| !matches!(at(x, 3), 0 | 0xffffff)));
     }
 
     #[test]

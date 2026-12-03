@@ -799,10 +799,6 @@ impl App {
             self.provided.clear();
         }
         self.retire(&settings.languages);
-        if std::mem::replace(&mut self.blaming, settings.blame) != settings.blame {
-            self.blames.clear();
-            (0..self.tabs.len()).for_each(|index| self.blame(index));
-        }
         if std::mem::replace(&mut self.languages, settings.languages) != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
             (0..self.tabs.len()).for_each(|index| self.highlight(index));
@@ -1386,7 +1382,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         gitlab: settings.gitlab.clone(),
         branch_names: Vec::new(),
         pasting_prompt: false,
-        blaming: settings.blame,
+        blaming: false,
         languages: settings.languages,
         busy: Vec::new(),
         prompt: None,
