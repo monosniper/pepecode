@@ -246,8 +246,8 @@ struct App {
     providing: HashSet<usize>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
-    /// Меню по правой кнопке: точка в редакторе, у которой оно открыто, и выбранная строка.
-    menu: Option<(f64, f64, usize)>,
+    /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
+    menu: Option<menu::Menu>,
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     setup: Option<(usize, usize)>,
     /// Строки последнего отчёта о подключениях.
@@ -455,9 +455,14 @@ impl App {
             self.painter
                 .welcome(&mut pane, scale, &self.recent, self.picked);
         }
-        if let Some((x, y, picked)) = self.menu {
+        if let Some(menu) = &self.menu {
+            let rows: Vec<_> = menu
+                .rows
+                .iter()
+                .map(|(label, hint)| (label.as_str(), hint.as_str()))
+                .collect();
             self.painter
-                .popup(&mut pane, scale, (x, y), &menu::ITEMS, picked);
+                .popup(&mut pane, scale, menu.at, &rows, menu.picked);
         }
         if let Some((step, rows)) = &steps {
             let rows: Vec<_> = rows

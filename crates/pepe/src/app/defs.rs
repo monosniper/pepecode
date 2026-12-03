@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::PathBuf, thread};
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, Zone};
+use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, Zone, menu::FEW};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -342,8 +342,8 @@ impl App {
         }
     }
 
-    /// Места из ответа сервера: к единственному курсор переходит сразу, несколько встают списком
-    /// в панель файлов.
+    /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
+    /// во всплывающем списке у курсора, а много мест встаёт списком в панель файлов.
     // ponytail: позиция в строке от сервера - в единицах UTF-16, а берётся как число символов;
     // расходится, если левее на строке есть знаки вне основной плоскости (эмодзи).
     fn arrive(&mut self, places: Vec<(PathBuf, usize, usize)>) {
@@ -351,6 +351,16 @@ impl App {
         match places.as_slice() {
             [] => self.say("ничего не найдено".into()),
             [(file, line, column)] => self.go(file.clone(), Some(cursor(*line, *column))),
+            few if few.len() <= FEW => {
+                let root = self.tree.root().to_owned();
+                let named = places.into_iter().map(|(file, line, column)| {
+                    let name = file.strip_prefix(&root).unwrap_or(&file).display();
+
+                    (format!("{name}:{}", line + 1), file, cursor(line, column))
+                });
+                let named = named.collect();
+                self.choose_place(named);
+            }
             _ => {
                 let root = self.tree.root().to_owned();
                 let hits = places.into_iter().map(|(file, line, column)| Hit {

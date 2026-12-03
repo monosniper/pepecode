@@ -1,12 +1,15 @@
-//! Меню по правой кнопке мыши в редакторе.
+//! Всплывающие списки в редакторе: меню по правой кнопке и выбор из нескольких мест.
 
-use pepe_core::Command;
+use std::path::PathBuf;
+
+use pepe_core::{Command, Cursor};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Follow, pane, scale};
+use crate::paint;
 
-/// Строки меню: подпись и сочетание клавиш того же действия.
-pub(super) const ITEMS: [(&str, &str); 6] = [
+/// Строки меню по правой кнопке: подпись и сочетание клавиш того же действия.
+const ITEMS: [(&str, &str); 6] = [
     ("Перейти к определению", "Ctrl+B"),
     ("Найти использования", "Alt+F7"),
     ("Авторы строк", "Ctrl+Alt+A"),
@@ -14,16 +17,25 @@ pub(super) const ITEMS: [(&str, &str); 6] = [
     ("Копировать", "Ctrl+C"),
     ("Вставить", "Ctrl+V"),
 ];
+/// Больше мест, чем это, встаёт списком в панель файлов, а не всплывает у курсора.
+pub(super) const FEW: usize = 12;
+
+/// Всплывающий список у точки редактора.
+pub(super) struct Menu {
+    pub(super) at: (f64, f64),
+    pub(super) picked: usize,
+    /// Подпись строки и пояснение справа.
+    pub(super) rows: Vec<(String, String)>,
+    /// Места, к которым ведут строки; у меню по правой кнопке их нет.
+    places: Vec<(PathBuf, Cursor)>,
+}
 
 impl App {
     /// Правая кнопка в редакторе: меню у указателя. Без выделения курсор встаёт под указатель,
     /// чтобы действия меню относились к этому месту.
     pub(super) fn open_menu(&mut self) {
-        let Some(editor) = self
-            .tabs
-            .get(self.active)
-            .filter(|editor| editor.buffer().is_supported())
-        else {
+        let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
+        let Some(editor) = self.tabs.get(self.active).filter(text) else {
             return;
         };
         if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.pointer.y)) {
@@ -36,42 +48,87 @@ impl App {
             );
         }
         self.focus(false);
-        self.menu = Some((self.pointer.x, self.pointer.y, 0));
+        let rows = ITEMS.map(|(label, hint)| (label.to_owned(), hint.to_owned()));
+        self.menu = Some(Menu {
+            at: (self.pointer.x, self.pointer.y),
+            picked: 0,
+            rows: rows.into(),
+            places: Vec::new(),
+        });
         self.redraw();
     }
 
-    /// Клавиша при открытом меню: стрелки выбирают строку, Enter выполняет, остальные закрывают.
-    pub(super) fn menu_key(&mut self, key: &Key) {
-        let Some((x, y, picked)) = self.menu.take() else {
+    /// Несколько мест определения: список под курсором, выбранное открывается.
+    pub(super) fn choose_place(&mut self, places: Vec<(String, PathBuf, Cursor)>) {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
             return;
         };
-        match key {
-            Key::Named(NamedKey::ArrowDown) => self.menu = Some((x, y, (picked + 1) % ITEMS.len())),
-            Key::Named(NamedKey::ArrowUp) => {
-                self.menu = Some((x, y, picked.checked_sub(1).unwrap_or(ITEMS.len() - 1)));
-            }
-            Key::Named(NamedKey::Enter) => self.choose_item(picked),
-            _ => {}
-        }
+        // Точка под курсором: ширина колонки номеров строк считается так же, как при отрисовке.
+        let scale = scale(surface.window(), self.split);
+        let (cursor, buffer) = (editor.cursor(), editor.buffer());
+        let digits = buffer.line_count().ilog10() as f64 + 1.0;
+        let column = digits + 2.0 + cursor.column as f64 - editor.left();
+        let x = column * f64::from(self.painter.cell_width(scale));
+        let y = (cursor.line as f64 - editor.top() + 1.0) * paint::line_height(scale) as f64;
+        let (rows, places) = places
+            .into_iter()
+            .map(|(label, file, place)| ((label, String::new()), (file, place)))
+            .unzip();
+        self.menu = Some(Menu {
+            at: (x.max(0.0), y.max(0.0)),
+            picked: 0,
+            rows,
+            places,
+        });
         self.redraw();
     }
 
-    /// Нажатие левой кнопки при открытом меню: строка под указателем выполняется, меню закрывается.
+    /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
+    pub(super) fn menu_key(&mut self, key: &Key) {
+        let Some(mut menu) = self.menu.take() else {
+            return;
+        };
+        let count = menu.rows.len();
+        match key {
+            Key::Named(NamedKey::ArrowDown) => menu.picked = (menu.picked + 1) % count,
+            Key::Named(NamedKey::ArrowUp) => menu.picked = (menu.picked + count - 1) % count,
+            Key::Named(NamedKey::Enter) => return self.choose_item(menu, None),
+            _ => return self.redraw(),
+        }
+        self.menu = Some(menu);
+        self.redraw();
+    }
+
+    /// Нажатие левой кнопки при открытом списке: строка под указателем выполняется, список
+    /// закрывается.
     pub(super) fn menu_click(&mut self) {
-        let (Some((x, y, _)), Some(surface)) = (self.menu.take(), &self.surface) else {
+        let (Some(menu), Some(surface)) = (self.menu.take(), &self.surface) else {
             return;
         };
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
-        let at = (self.pointer.x, self.pointer.y);
-        let row = self.painter.popup_row(at, (x, y), scale, &ITEMS, area);
+        let rows: Vec<_> = menu
+            .rows
+            .iter()
+            .map(|(label, hint)| (label.as_str(), hint.as_str()))
+            .collect();
+        let point = (self.pointer.x, self.pointer.y);
+        let row = self.painter.popup_row(point, menu.at, scale, &rows, area);
         self.redraw();
-        if let Some(row) = row {
-            self.choose_item(row);
+        if row.is_some() {
+            self.choose_item(menu, row);
         }
     }
 
-    fn choose_item(&mut self, item: usize) {
+    /// Выполняет строку `row` списка, а без неё - выбранную клавишами.
+    fn choose_item(&mut self, mut menu: Menu, row: Option<usize>) {
+        let item = row.unwrap_or(menu.picked);
+        self.redraw();
+        if item < menu.places.len() {
+            let (file, place) = menu.places.swap_remove(item);
+
+            return self.go(file, Some(place));
+        }
         match item {
             0 => self.define("textDocument/definition"),
             1 => self.define("textDocument/references"),
