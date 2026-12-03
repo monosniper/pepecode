@@ -139,6 +139,8 @@ impl App {
             }
             // F7 без Alt - следующее изменённое место файла, с Shift - предыдущее.
             Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
+            Key::Named(NamedKey::ArrowLeft) if self.modifiers.alt_key() => self.travel(true),
+            Key::Named(NamedKey::ArrowRight) if self.modifiers.alt_key() => self.travel(false),
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
             Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),

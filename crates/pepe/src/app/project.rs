@@ -18,6 +18,8 @@ use super::{
 };
 use crate::{paint, picture, settings};
 
+/// Сколько мест помнит история переходов.
+const HISTORY: usize = 100;
 const TAB_UNSAVED: &str =
     "в файле несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - закрыть без сохранения";
 
@@ -110,6 +112,16 @@ impl App {
         }
         self.activate(index);
         self.land();
+        // Вкладки прошлого сеанса открываются в произвольном порядке: показанной остаётся та,
+        // что была показана.
+        if let Some(shown) = self.resumed.as_ref().and_then(|shown| self.tab_of(shown)) {
+            self.traveling = true;
+            self.activate(shown);
+            self.traveling = false;
+        }
+        if !self.busy.contains(&OPENING) {
+            self.resumed = None;
+        }
     }
 
     pub(super) fn tab_of(&self, path: &Path) -> Option<usize> {
@@ -119,10 +131,84 @@ impl App {
     }
 
     pub(super) fn activate(&mut self, index: usize) {
+        if index != self.active {
+            self.trace();
+        }
         self.active = index;
         // Показанный файл сменяет экран настроек.
         self.setup = None;
         self.settle();
+    }
+
+    /// Запоминает показанное место, чтобы к нему можно было вернуться.
+    pub(super) fn trace(&mut self) {
+        let Some(editor) = self.tabs.get(self.active).filter(|_| !self.traveling) else {
+            return;
+        };
+        let place = (editor.buffer().path().to_owned(), editor.cursor());
+        if self.back.last() != Some(&place) {
+            self.back.push(place);
+            self.forward.clear();
+            // История не растёт без конца: самое давнее место забывается.
+            if self.back.len() > HISTORY {
+                self.back.remove(0);
+            }
+        }
+    }
+
+    /// Кнопки мыши "назад" и "вперёд", Alt+влево и Alt+вправо: возвращает к прошлому месту
+    /// (`backward`) или к тому, с которого вернулись.
+    pub(super) fn travel(&mut self, backward: bool) {
+        let here = self
+            .tabs
+            .get(self.active)
+            .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
+        let (from, to) = match backward {
+            true => (&mut self.back, &mut self.forward),
+            false => (&mut self.forward, &mut self.back),
+        };
+        // Место, на котором и так стоит курсор, пропускается.
+        while from
+            .last()
+            .is_some_and(|place| Some(place) == here.as_ref())
+        {
+            from.pop();
+        }
+        let Some((path, cursor)) = from.pop() else {
+            return;
+        };
+        to.extend(here);
+        self.landing = Some((path.clone(), cursor));
+        self.focus(false);
+        self.traveling = true;
+        match self.tab_of(&path) {
+            Some(index) => {
+                self.activate(index);
+                self.land();
+            }
+            None => self.open_file(path),
+        }
+        self.traveling = false;
+    }
+
+    /// Открывает в этом окне другой проект. Несохранённые правки сначала сохраняют: вкладки
+    /// прежнего проекта закрываются.
+    pub(super) fn switch_project(&mut self, root: PathBuf) {
+        if self.is_dirty() {
+            return self.say(
+                "есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой проекта".into(),
+            );
+        }
+        self.keep_session();
+        while !self.tabs.is_empty() {
+            self.forget(0);
+        }
+        self.active = 0;
+        (self.listing, self.setup) = (false, None);
+        self.back.clear();
+        self.forward.clear();
+        self.painter.forget();
+        self.open_project(root);
     }
 
     /// Следующая (`step` 1) или предыдущая (-1) вкладка по кругу.
@@ -214,13 +300,14 @@ impl App {
         if self.mouse.y >= panel.saturating_sub(paint::line_height(scale)) as f64 {
             return self.open_setup(0);
         }
-        // Шапка возвращает дерево на место списка, а в окне просмотра ещё и открывает список
-        // изменённых файлов.
+        // Шапка возвращает дерево на место списка; над деревом она открывает список проектов,
+        // а в окне просмотра - список изменённых файлов.
         let above = (self.head().len() * paint::line_height(scale)) as f64;
         if self.mouse.y < above {
-            return match std::mem::take(&mut self.listing) {
-                true => self.redraw(),
-                false => self.review(true),
+            return match (std::mem::take(&mut self.listing), self.base.is_some()) {
+                (true, _) => self.redraw(),
+                (false, true) => self.review(true),
+                (false, false) => self.project_menu(),
             };
         }
         let y = self.mouse.y - above;

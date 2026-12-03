@@ -28,6 +28,10 @@ pub(super) struct Menu {
     pub(super) rows: Vec<(String, String)>,
     /// Места, к которым ведут строки; у меню по правой кнопке их нет.
     places: Vec<(PathBuf, Cursor)>,
+    /// Проекты, которые открывают строки; за ними идёт строка выбора папки.
+    projects: Vec<PathBuf>,
+    /// Это список проектов.
+    chooser: bool,
 }
 
 impl App {
@@ -54,8 +58,54 @@ impl App {
             picked: 0,
             rows: rows.into(),
             places: Vec::new(),
+            projects: Vec::new(),
+            chooser: false,
         });
         self.redraw();
+    }
+
+    /// Щелчок по имени проекта над деревом: недавние проекты (открываются в этом окне) и выбор
+    /// папки (она открывается в новом окне).
+    pub(super) fn project_menu(&mut self) {
+        let root = self.tree.root();
+        let recent = self
+            .recent
+            .iter()
+            .filter(|(path, _)| path != root)
+            .take(FEW);
+        let (mut rows, projects): (Vec<_>, Vec<_>) = recent
+            .map(|(path, label)| ((label.clone(), "в этом окне".to_owned()), path.clone()))
+            .unzip();
+        rows.push(("Открыть папку…".into(), "в новом окне · Ctrl+O".into()));
+        self.menu = Some(Menu {
+            at: (0.0, 0.0),
+            picked: 0,
+            rows,
+            places: Vec::new(),
+            projects,
+            chooser: true,
+        });
+        self.redraw();
+    }
+
+    /// Указатель двинулся над открытым списком: строка под ним становится выбранной.
+    pub(super) fn menu_hover(&mut self) {
+        let (Some(menu), Some(surface)) = (&mut self.menu, &self.surface) else {
+            return;
+        };
+        let window = surface.window();
+        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+        let rows: Vec<_> = menu
+            .rows
+            .iter()
+            .map(|(label, hint)| (label.as_str(), hint.as_str()))
+            .collect();
+        let point = (self.pointer.x, self.pointer.y);
+        if let Some(row) = self.painter.popup_row(point, menu.at, scale, &rows, area)
+            && std::mem::replace(&mut menu.picked, row) != row
+        {
+            self.redraw();
+        }
     }
 
     /// Несколько мест определения: список под курсором, выбранное открывается.
@@ -79,6 +129,8 @@ impl App {
             picked: 0,
             rows,
             places,
+            projects: Vec::new(),
+            chooser: false,
         });
         self.redraw();
     }
@@ -124,6 +176,12 @@ impl App {
     fn choose_item(&mut self, mut menu: Menu, row: Option<usize>) {
         let item = row.unwrap_or(menu.picked);
         self.redraw();
+        if menu.chooser {
+            return match menu.projects.get(item) {
+                Some(root) => self.switch_project(root.clone()),
+                None => self.choose(),
+            };
+        }
         if item < menu.places.len() {
             let (file, place) = menu.places.swap_remove(item);
 

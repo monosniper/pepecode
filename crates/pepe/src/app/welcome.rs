@@ -49,6 +49,7 @@ impl App {
         self.tree = Tree::new(root.clone());
         self.split.panel = self.kept;
         self.list(root.clone(), false);
+        self.recall_session();
         // Ошибка записи списка недавних проектов работе не мешает.
         thread::spawn(move || remember(&root));
         if let Some(surface) = &self.surface {
@@ -57,6 +58,102 @@ impl App {
         self.point();
         self.aim();
         self.redraw();
+    }
+
+    /// Файл прошлого сеанса проекта в каталоге состояния: по файлу на корень проекта.
+    fn session(&self) -> Option<PathBuf> {
+        let name = self.tree.root().to_string_lossy().replace('/', "%");
+
+        Some(log::state()?.join("sessions").join(name))
+    }
+
+    /// Запоминает раскрытые каталоги и вкладки проекта, чтобы следующий запуск открыл их же.
+    /// Окно просмотра ветки сеанса не ведёт. Файл в несколько строк пишется прямо здесь:
+    /// окно закрывается или проект сменяется, фоновый поток мог бы не успеть.
+    pub(super) fn keep_session(&self) {
+        let Some(session) = self
+            .session()
+            .filter(|_| self.has_project() && self.base.is_none())
+        else {
+            return;
+        };
+        let line = |kind: &str, path: &Path| format!("{kind} {}\n", path.display());
+        let dirs = self
+            .tree
+            .nodes()
+            .iter()
+            .filter(|node| node.dir && node.open);
+        let mut text: String = dirs.map(|node| line("dir", &node.path)).collect();
+        text.extend(
+            self.tabs
+                .iter()
+                .map(|editor| line("tab", editor.buffer().path())),
+        );
+        text.extend(
+            self.tabs
+                .get(self.active)
+                .map(|editor| line("shown", editor.buffer().path())),
+        );
+        // Ошибка записи работе не мешает: проект откроется без прошлого сеанса.
+        let _ = session
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(session, text));
+    }
+
+    /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `Resumed`.
+    fn recall_session(&self) {
+        let Some(session) = self.session().filter(|_| self.base.is_none()) else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let text = fs::read_to_string(session).unwrap_or_default();
+            let of = |kind: &str| {
+                let paths = text
+                    .lines()
+                    .filter_map(|line| line.strip_prefix(kind)?.strip_prefix(' '));
+
+                paths.map(PathBuf::from).collect::<Vec<_>>()
+            };
+            // Файл, которого с прошлого сеанса не стало, не открывается.
+            let tabs = of("tab")
+                .into_iter()
+                .filter(|path| path.is_file())
+                .collect();
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Resumed(of("dir"), tabs, of("shown").pop()));
+        });
+    }
+
+    /// Прошлый сеанс проекта прочитан: каталоги раскрываются по мере появления в дереве,
+    /// вкладки открываются. Файл, открытый при запуске, остаётся показанным.
+    pub(super) fn resume(
+        &mut self,
+        dirs: Vec<PathBuf>,
+        tabs: Vec<PathBuf>,
+        shown: Option<PathBuf>,
+    ) {
+        self.unfold = dirs.into_iter().collect();
+        self.unfold();
+        self.resumed =
+            shown.filter(|_| self.tabs.is_empty() && !self.busy.contains(&super::OPENING));
+        tabs.into_iter().for_each(|path| self.open_file(path));
+    }
+
+    /// Раскрывает каталоги прошлого сеанса, которые уже есть в дереве.
+    pub(super) fn unfold(&mut self) {
+        let closed = |node: &pepe_core::Node| node.dir && !node.open;
+        let rows: Vec<usize> = (0..self.tree.nodes().len())
+            .filter(|&row| {
+                closed(&self.tree.nodes()[row]) && self.unfold.remove(&self.tree.nodes()[row].path)
+            })
+            .collect();
+        for row in rows {
+            if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
+                self.list(dir, true);
+            }
+        }
     }
 
     /// Заголовок окна: имя каталога проекта.

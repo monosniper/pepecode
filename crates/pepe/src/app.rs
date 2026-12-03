@@ -13,7 +13,7 @@ use pepe_core::{Buffer, Command, Cursor, Editor, Entry, Snapshot, Tree};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalPosition,
+    dpi::{PhysicalPosition, PhysicalSize},
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
     keyboard::ModifiersState,
@@ -165,6 +165,8 @@ pub enum Event {
     Reloaded(Buffer, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
+    /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки и показанная вкладка.
+    Resumed(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>),
     /// Файл настроек записан с экрана настроек: его новый текст.
     Tuned(Result<String, String>),
     /// Сохранённые чаты Claude для списка в панели файлов.
@@ -234,6 +236,15 @@ struct App {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
+    /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
+    back: Vec<(PathBuf, Cursor)>,
+    forward: Vec<(PathBuf, Cursor)>,
+    /// Идёт переход по истории: он сам в неё не записывается.
+    traveling: bool,
+    /// Каталоги, которые дерево раскроет, как только они появятся в нём: из прошлого сеанса.
+    unfold: HashSet<PathBuf>,
+    /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
+    resumed: Option<PathBuf>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
@@ -344,6 +355,22 @@ impl App {
             // Идентификатор окна совпадает с именем ярлыка `pepe.desktop`.
             .with_name("pepe", "pepe")
             .with_theme(Some(Theme::Dark));
+        // Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
+        let kept =
+            crate::log::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
+        let size = kept.as_deref().and_then(|kept| {
+            let (width, height) = kept.trim().split_once(' ')?;
+
+            Some(PhysicalSize::new(
+                width.parse::<u32>().ok()?,
+                height.parse::<u32>().ok()?,
+            ))
+        });
+        let attributes = match (kept.as_deref().map(str::trim), size) {
+            (Some("maximized"), _) => attributes.with_maximized(true),
+            (_, Some(size)) => attributes.with_inner_size(size),
+            _ => attributes,
+        };
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
         let context = Context::new(event_loop.owned_display_handle())?;
@@ -621,7 +648,11 @@ impl App {
                     format!("Список: {}", self.hits.len()),
                     "‹ к дереву проекта · Esc".into(),
                 ],
-                false => Vec::new(),
+                // Над деревом - имя проекта: щелчок по нему открывает список проектов.
+                false => match self.tree.root().file_name() {
+                    Some(name) => vec![format!("{} ▾", name.to_string_lossy())],
+                    None => Vec::new(),
+                },
             };
         };
         let view = if self.listing {
@@ -650,6 +681,23 @@ impl App {
             });
 
         rows.collect()
+    }
+
+    /// Запоминает перед выходом, развёрнуто ли окно и какого оно размера. Файл в несколько
+    /// байт пишется прямо здесь: окно уже закрывается, а фоновый поток мог бы не успеть.
+    fn keep_window(&self) {
+        let (Some(surface), Some(state)) = (&self.surface, crate::log::state()) else {
+            return;
+        };
+        let window = surface.window();
+        let size = window.inner_size();
+        let kept = match window.is_maximized() {
+            true => "maximized".to_owned(),
+            false => format!("{} {}", size.width, size.height),
+        };
+        // Ошибка записи работе не мешает: окно встанет исходного размера.
+        let _ = fs::create_dir_all(&state).and_then(|()| fs::write(state.join("window"), kept));
+        self.keep_session();
     }
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
@@ -788,7 +836,10 @@ impl App {
                     let _ = proxy.send_event(Event::Saved(saved));
                 }));
             }
-            Next::Exit => event_loop.exit(),
+            Next::Exit => {
+                self.keep_window();
+                event_loop.exit();
+            }
             Next::Stay => {}
         }
     }
@@ -950,6 +1001,7 @@ impl ApplicationHandler<Event> for App {
                 if !self.tree.list(&dir, entries) {
                     return;
                 }
+                self.unfold();
                 // Строк могло стать меньше, чем над областью просмотра дерева.
                 self.tree.scroll(0.0, self.tree_page());
             }
@@ -977,6 +1029,7 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
+            Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => return self.tuned(written),
             Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),
@@ -1220,6 +1273,7 @@ impl ApplicationHandler<Event> for App {
                     self.hover(self.over_bar());
                     self.aim();
                     self.point_link();
+                    self.menu_hover();
                 }
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
@@ -1234,6 +1288,11 @@ impl ApplicationHandler<Event> for App {
                 (self.dragging, self.grabbed, self.resizing) = (false, None, false);
                 self.hover(false);
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: button @ (MouseButton::Back | MouseButton::Forward),
+                ..
+            } => self.travel(button == MouseButton::Back),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
@@ -1411,6 +1470,11 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         commands: settings.servers.clone(),
         indexed: None,
         link: None,
+        unfold: HashSet::new(),
+        resumed: None,
+        back: Vec::new(),
+        forward: Vec::new(),
+        traveling: false,
         hovering: None,
         provided: HashMap::new(),
         providing: HashSet::new(),
@@ -1480,13 +1544,11 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         error: None,
     };
     app.painter.set_theme(settings.theme);
-    match root {
-        Some(root) => {
-            app.open_project(root);
-            app.review(false);
-        }
-        None => app.recall(),
+    if let Some(root) = root {
+        app.open_project(root);
+        app.review(false);
     }
+    app.recall();
     if let Some(file) = file {
         app.open_file(file);
     }
