@@ -251,7 +251,6 @@ impl App {
         self.stamps.remove(path);
         self.blames.remove(path);
         self.changes.remove(path);
-        self.idle();
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.

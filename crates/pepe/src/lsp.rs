@@ -54,7 +54,10 @@ impl Server {
     pub fn start(command: &str, root: &Path, proxy: EventLoopProxy<Event>) -> Result<Self, String> {
         let mut words = command.split_whitespace();
         let program = words.next().ok_or("команда сервера пуста")?;
-        let mut process = Command::new(program)
+        // Пониженный приоритет: полная индексация большого проекта идёт минутами на нескольких
+        // ядрах и не должна отнимать процессор у окна и остальной системы.
+        let mut process = Command::new("nice")
+            .args(["-n", "10", program])
             .args(words)
             .current_dir(root)
             .stdin(Stdio::piped())

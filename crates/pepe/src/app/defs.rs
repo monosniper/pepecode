@@ -627,14 +627,10 @@ impl App {
         self.rest();
     }
 
-    /// Останавливает серверы языков, файлов которых не осталось во вкладках: следующий открытый
-    /// файл языка запустит сервер заново.
-    pub(super) fn idle(&mut self) {
-        let open = (0..self.tabs.len()).filter_map(|index| self.language(index));
-        let needed: Vec<&String> = open
-            .filter_map(|language| self.provided.get(&language.module()))
-            .collect();
-        self.services.retain(|command, _| needed.contains(&command));
+    /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
+    pub(super) fn stop_servers(&mut self) {
+        self.services.clear();
+        self.problems.clear();
         self.rest();
     }
 
