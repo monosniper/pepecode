@@ -427,10 +427,68 @@ impl App {
         Ok(())
     }
 
-    fn draw(&mut self) -> Outcome {
-        let now = Instant::now();
+    /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
+    /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
+    fn tick(&mut self, now: Instant) -> bool {
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
         self.busy.spun = self.spin().map(|(frame, _)| frame);
+        // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
+        let blamed = self.review.blaming && self.setup.is_none() && self.authors().is_some();
+        self.split.blame = if blamed { BLAME } else { 0.0 };
+        // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
+        let previewed = (self.tabs.get(self.active)).is_some_and(|editor| {
+            let path = editor.buffer().path();
+            Language::of(path) == Some(Language::Markdown) || paint::is_table(path)
+        });
+        self.split.preview = self.markdown && previewed && self.setup.is_none() && !self.grepping();
+        self.slide_tabs(0, false);
+        // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
+        self.point();
+        self.aim();
+        let gliding = self.glide_lists(now) | self.pdf_step(now) | self.archive_step(now);
+        if self.sideways.is_gliding() {
+            let columns = self.sideways.step(now);
+            // Доезд упёрся в край строк.
+            if columns != 0.0 && !self.slide(columns) {
+                self.sideways.stop();
+            }
+        }
+        if self.scroller.is_gliding() {
+            let lines = self.scroller.step(now);
+            // Доезд упёрся в край файла.
+            if let Some(editor) = self.tabs.get_mut(self.active)
+                && lines != 0.0
+                && !editor.apply(Command::Scroll(lines))
+            {
+                self.scroller.stop();
+            }
+        }
+        if let Some(editor) = self.tabs.get(self.active)
+            && std::mem::replace(&mut self.shown, editor.top()) != editor.top()
+        {
+            self.scrolled = Some(now);
+        }
+        if self.bar(now) == 0 {
+            self.scrolled = None;
+        }
+
+        gliding
+    }
+
+    /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
+    fn bar(&self, now: Instant) -> u32 {
+        if self.tabs.get(self.active).is_none() {
+            return 0;
+        }
+        let held = self.mouse.hovered || self.mouse.grabbed.is_some();
+
+        bar_alpha(held, self.scrolled.map(|at| now - at))
+    }
+
+    fn draw(&mut self) -> Outcome {
+        let now = Instant::now();
+        let gliding = self.tick(now);
+        let bar = self.bar(now);
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         let aside = self.aside();
         let changed = self.changed();
@@ -443,32 +501,12 @@ impl App {
         let authors = self
             .authors()
             .filter(|_| self.review.blaming && self.setup.is_none());
-        let blamed = authors.is_some();
-        self.split.blame = if blamed { BLAME } else { 0.0 };
-        // Предпросмотр Markdown стоит справа, пока он включён и показан файл Markdown.
-        let markdown = (self.tabs.get(self.active)).is_some_and(|editor| {
-            let path = editor.buffer().path();
-            Language::of(path) == Some(Language::Markdown) || paint::is_table(path)
-        });
-        self.split.preview = self.markdown && markdown && self.setup.is_none() && !self.grepping();
-        self.slide_tabs(0, false);
-        // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
-        self.point();
-        self.aim();
-        let gliding = self.glide_lists(now) | self.pdf_step(now) | self.archive_step(now);
         let pdf_frame = self.pdf_frame();
         // Кадр анимации картинки показанной вкладки.
         let animated = (self.tabs.get(self.active)).and_then(|editor| {
             let path = editor.buffer().path();
             Some((path.to_owned(), self.frame_now(path)?.0))
         });
-        if self.sideways.is_gliding() {
-            let columns = self.sideways.step(now);
-            // Доезд упёрся в край строк.
-            if columns != 0.0 && !self.slide(columns) {
-                self.sideways.stop();
-            }
-        }
         let heading = self.title();
         // Место подсказки о слове: под его началом.
         // Подсказка о слове и ошибка под указателем встают под начало слова.
@@ -509,27 +547,6 @@ impl App {
         else {
             return Ok(());
         };
-        if self.scroller.is_gliding() {
-            let lines = self.scroller.step(now);
-            // Доезд упёрся в край файла.
-            if let Some(editor) = self.tabs.get_mut(self.active)
-                && lines != 0.0
-                && !editor.apply(Command::Scroll(lines))
-            {
-                self.scroller.stop();
-            }
-        }
-        let mut bar = 0;
-        if let Some(editor) = self.tabs.get(self.active) {
-            if std::mem::replace(&mut self.shown, editor.top()) != editor.top() {
-                self.scrolled = Some(now);
-            }
-            let held = self.mouse.hovered || self.mouse.grabbed.is_some();
-            bar = bar_alpha(held, self.scrolled.map(|at| now - at));
-            if bar == 0 {
-                self.scrolled = None;
-            }
-        }
         surface.resize(width, height)?;
         // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно недоступно.
         surface.window().pre_present_notify();
@@ -742,57 +759,11 @@ impl App {
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         self.painter.compact(modal);
         if modal {
-            let typed = self
-                .find
-                .prompt
-                .as_ref()
-                .map_or("", |prompt| prompt.text.as_str());
+            let typed = (self.find.prompt.as_ref()).map_or("", |prompt| prompt.text.as_str());
             let root_name = (self.tree.root().file_name())
                 .map_or(String::new(), |name| name.to_string_lossy().into_owned());
-            let rows: Vec<_> = (self.find.hits.iter())
-                .map(|hit| {
-                    // Строка - имя и где лежит: у файла путь из подписи, у символа - то, что
-                    // сервер сказал о нём, и путь.
-                    let (text, place) = match hit.label.split_once("   ") {
-                        Some((symbol, path)) => (symbol, path.to_owned()),
-                        None => {
-                            let (dir, name) = hit
-                                .label
-                                .rsplit_once('/')
-                                .unwrap_or(("", hit.label.as_str()));
-                            // Файл в корне - имя папки проекта, а не пустое место.
-                            let dir = match dir.is_empty() {
-                                true => root_name.clone(),
-                                false => dir.to_owned(),
-                            };
-
-                            (name, dir)
-                        }
-                    };
-                    let name = (hit.path())
-                        .and_then(Path::file_name)
-                        .and_then(|name| name.to_str())
-                        .unwrap_or("");
-
-                    paint::FoundRow {
-                        text,
-                        colors: &[],
-                        found: (0, 0),
-                        pieces: (crate::fuzzy::find(typed, text))
-                            .map_or(Vec::new(), |found| found.marks),
-                        name,
-                        place,
-                    }
-                })
-                .collect();
-            let title = match self.find.prompt.as_ref().map(|prompt| prompt.ask) {
-                Some(Ask::Symbol) => "Класс, метод, константа",
-                _ => "Файл",
-            };
-            let status = match self.find.hits.len() {
-                0 => String::new(),
-                count => format!("найдено: {count}"),
-            };
+            let rows = self.find.hit_rows(typed, &root_name);
+            let (title, status) = self.find.hit_heading();
             let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
             let (top, picked) = (self.find.hits_scroll.top(), self.find.hit);
             self.painter.finder(
@@ -805,42 +776,9 @@ impl App {
             );
         }
         if grepping {
-            let rows: Vec<_> = (self.find.grep.lines.iter())
-                .map(|line| {
-                    let name = line.name.rsplit('/').next().unwrap_or(&line.name);
-
-                    paint::FoundRow {
-                        text: &line.text,
-                        colors: &line.colors,
-                        found: line.found,
-                        pieces: Vec::new(),
-                        name,
-                        place: format!("{name}:{}", line.line + 1),
-                    }
-                })
-                .collect();
-            let status = match (
-                self.find.grep.busy,
-                self.find.grep.lines.len(),
-                self.find.grep.more,
-            ) {
-                (true, ..) => "ищу…".to_owned(),
-                (_, 0, _)
-                    if self
-                        .find
-                        .prompt
-                        .as_ref()
-                        .is_some_and(|prompt| prompt.text.is_empty()) =>
-                {
-                    String::new()
-                }
-                (_, 0, _) => match &self.find.grep.guess {
-                    Some(guess) => format!("ничего не найдено. Искать «{guess}»? Enter"),
-                    None => "ничего не найдено".to_owned(),
-                },
-                (_, count, true) => format!("больше {count}, показаны первые"),
-                (_, count, false) => format!("найдено строк: {count}"),
-            };
+            let rows = self.find.grep.rows();
+            let typed = (self.find.prompt.as_ref()).is_some_and(|prompt| !prompt.text.is_empty());
+            let status = self.find.grep.status(typed);
             let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
             let (top, picked) = (self.find.grep.scroll.top(), self.find.grep.picked);
             self.painter.finder(

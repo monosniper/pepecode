@@ -13,7 +13,7 @@ use winit::{
 };
 
 use super::{App, Event, Follow, Work, input::Step, keys::shortcut, vcs::Target};
-use crate::{fuzzy, git, scroll::List};
+use crate::{fuzzy, git, paint, scroll::List};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 const FILES: usize = 200;
@@ -762,6 +762,57 @@ pub(super) struct Finder {
     pub(super) peek_at: Option<(PathBuf, Cursor, Cursor)>,
     /// Вставку из буфера обмена просила строка ввода.
     pub(super) pasting_prompt: bool,
+}
+
+impl Finder {
+    /// Строки окошка поиска файла и символа: имя и где лежит. У файла место - каталог из
+    /// подписи (у файла в корне - имя папки проекта `root_name`), у символа - то, что сервер
+    /// сказал о нём, и путь; куски набранного `typed` подсвечены.
+    pub(super) fn hit_rows<'a>(&'a self, typed: &str, root_name: &str) -> Vec<paint::FoundRow<'a>> {
+        let query = fuzzy::Query::new(typed);
+
+        (self.hits.iter())
+            .map(|hit| {
+                let (text, place) = match hit.label.split_once("   ") {
+                    Some((symbol, path)) => (symbol, path.to_owned()),
+                    None => {
+                        let (dir, name) =
+                            (hit.label.rsplit_once('/')).unwrap_or(("", hit.label.as_str()));
+                        let dir = if dir.is_empty() { root_name } else { dir };
+
+                        (name, dir.to_owned())
+                    }
+                };
+                let name = (hit.path())
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
+
+                paint::FoundRow {
+                    text,
+                    colors: &[],
+                    found: (0, 0),
+                    pieces: query.find(text).map_or(Vec::new(), |found| found.marks),
+                    name,
+                    place,
+                }
+            })
+            .collect()
+    }
+
+    /// Заголовок и строка состояния окошка поиска файла и символа.
+    pub(super) fn hit_heading(&self) -> (&'static str, String) {
+        let title = match self.prompt.as_ref().map(|prompt| prompt.ask) {
+            Some(Ask::Symbol) => "Класс, метод, константа",
+            _ => "Файл",
+        };
+        let status = match self.hits.len() {
+            0 => String::new(),
+            count => format!("найдено: {count}"),
+        };
+
+        (title, status)
+    }
 }
 
 #[cfg(test)]

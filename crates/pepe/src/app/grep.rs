@@ -93,6 +93,40 @@ pub(super) struct Grep {
 }
 
 impl Grep {
+    /// Строки окошка: найденная строка с подсветкой, имя файла и место.
+    pub(super) fn rows(&self) -> Vec<crate::paint::FoundRow<'_>> {
+        (self.lines.iter())
+            .map(|line| {
+                let name = line.name.rsplit('/').next().unwrap_or(&line.name);
+
+                crate::paint::FoundRow {
+                    text: &line.text,
+                    colors: &line.colors,
+                    found: line.found,
+                    pieces: Vec::new(),
+                    name,
+                    place: format!("{name}:{}", line.line + 1),
+                }
+            })
+            .collect()
+    }
+
+    /// Строка состояния окошка; `typed` - набрано ли что-то.
+    pub(super) fn status(&self, typed: bool) -> String {
+        match (self.busy, self.lines.len(), self.more) {
+            (true, ..) => "ищу…".to_owned(),
+            (_, 0, _) if !typed => String::new(),
+            (_, 0, _) => match &self.guess {
+                Some(guess) => format!("ничего не найдено. Искать \"{guess}\"? Enter"),
+                None => "ничего не найдено".to_owned(),
+            },
+            (_, count, true) => format!("больше {count}, показаны первые"),
+            (_, count, false) => format!("найдено строк: {count}"),
+        }
+    }
+}
+
+impl Grep {
     /// Файлы на диске изменились: найденное могло устареть.
     pub(super) fn forget(&mut self) {
         self.searches.clear();
@@ -857,6 +891,20 @@ fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_tells_what_the_search_found() {
+        let mut grep = Grep::default();
+        assert_eq!(grep.status(false), "");
+        assert_eq!(grep.status(true), "ничего не найдено");
+        grep.guess = Some("revokeAll".into());
+        assert_eq!(
+            grep.status(true),
+            "ничего не найдено. Искать \"revokeAll\"? Enter"
+        );
+        grep.busy = true;
+        assert_eq!(grep.status(true), "ищу…");
+    }
 
     #[test]
     fn stale_search_drops_its_work() {
