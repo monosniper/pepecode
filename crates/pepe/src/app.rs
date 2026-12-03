@@ -403,6 +403,9 @@ struct App {
     /// Верхний видимый ряд вкладок.
     tab_top: usize,
     scroller: Scroller,
+    /// Доезд предпросмотра поиска по проекту вниз-вверх и вбок.
+    preview_glide: Scroller,
+    preview_slide: Scroller,
     /// Доезд горизонтальной прокрутки колесом, в символах.
     sideways: Scroller,
     /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
@@ -527,6 +530,19 @@ impl App {
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
         self.aim();
+        // Доезд предпросмотра поиска по проекту; упёрся в край - останавливается.
+        if self.preview_glide.is_gliding() {
+            let lines = self.preview_glide.step(now);
+            if lines != 0.0 && !self.move_preview(lines, 0.0) {
+                self.preview_glide.stop();
+            }
+        }
+        if self.preview_slide.is_gliding() {
+            let columns = self.preview_slide.step(now);
+            if columns != 0.0 && !self.move_preview(0.0, columns) {
+                self.preview_slide.stop();
+            }
+        }
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
             // Доезд упёрся в край строк.
@@ -686,7 +702,7 @@ impl App {
                 colors: preview.colors.as_ref(),
                 line: line.line,
                 found: (line.column, line.column + line.found.1 - line.found.0),
-                shift: self.grep.shift,
+                top: self.grep.shift,
                 left: self.grep.left,
             });
             let status = match (self.grep.busy, self.grep.lines.len(), self.grep.more) {
@@ -787,7 +803,12 @@ impl App {
         self.painter.footer(&mut panel, scale);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
+        let preview = self.preview_glide.is_gliding() || self.preview_slide.is_gliding();
+        if self.scroller.is_gliding()
+            || self.sideways.is_gliding()
+            || preview
+            || (1..255).contains(&bar)
+        {
             surface.window().request_redraw();
         }
 
@@ -1507,78 +1528,57 @@ impl ApplicationHandler<Event> for App {
                     surface.window().request_redraw();
                 }
             }
-            // Над окошком поиска по проекту колесо листает его список.
-            WindowEvent::MouseWheel { delta, .. } if self.grepping() && self.zone == Zone::Pane => {
-                let (across, rows) = match delta {
-                    MouseScrollDelta::LineDelta(across, along) => {
-                        (-across * WHEEL_LINES as f32, -along * WHEEL_LINES as f32)
-                    }
-                    MouseScrollDelta::PixelDelta(at) => {
-                        (-(at.x / 10.0) as f32, -(at.y / 20.0) as f32)
-                    }
+            // Над окошком поиска по проекту колесо листает его список, а над предпросмотром -
+            // файл, так же, как в редакторе: доездом, инерцией и попиксельно на тачпаде.
+            WindowEvent::MouseWheel { delta, phase, .. }
+                if self.grepping() && self.zone == Zone::Pane =>
+            {
+                let Some(surface) = &self.surface else {
+                    return;
                 };
-                // С Shift колесо листает вбок.
-                let (across, rows) = match self.modifiers.shift_key() {
-                    true => (across + rows, 0.0),
-                    false => (across, rows),
-                };
-                let (across, rows) = (across.round() as isize, rows.round() as isize);
-                let over = self.surface.as_ref().is_some_and(|surface| {
-                    let window = surface.window();
-                    let (area, scale) = (pane(window, self.split), scale(window, self.split));
-                    let point = (self.pointer.x, self.pointer.y);
-
-                    self.painter.over_preview(point, scale, area)
-                });
-                // Над предпросмотром колесо листает файл, над списком - список.
-                if over && across != 0 {
-                    let place = self.surface.as_ref().map(|surface| {
-                        let window = surface.window();
-
-                        (pane(window, self.split), scale(window, self.split))
-                    });
-                    if let (Some((area, scale)), Some((line, preview))) =
-                        (place, grep::shown(&self.grep))
-                    {
-                        let shown = paint::FoundPreview {
-                            lines: &preview.lines,
-                            colors: None,
-                            line: line.line,
-                            found: (line.column, line.column + line.found.1 - line.found.0),
-                            shift: self.grep.shift,
-                            left: self.grep.left,
-                        };
-                        // Сдвиг вбок не дальше, чем нужно самой длинной из видимых строк.
-                        let (auto, most) = self.painter.preview_left(scale, area, &shown);
-                        let limit = most.max(auto);
-                        let now = self.grep.left.unwrap_or(auto).min(limit);
-                        let left = (now as isize + across).clamp(0, limit as isize);
-                        self.grep.left = Some(left as usize);
-                        self.redraw();
-                    }
-                }
-                if over && rows != 0 {
-                    let height = self.surface.as_ref().map_or(0, |surface| {
-                        let window = surface.window();
-                        let (area, scale) = (pane(window, self.split), scale(window, self.split));
-
-                        self.painter.finder_frame(scale, area).preview
-                    }) as isize;
-                    let picked = self.grep.lines.get(self.grep.picked);
-                    let lines = self
-                        .shown_preview()
-                        .map_or(0, |(_, preview)| preview.lines.len());
-                    if let Some(line) = picked {
-                        // Сдвиг не уводит предпросмотр за начало и конец файла.
-                        let base = line.line as isize - height / 3;
-                        let last = (lines as isize - height).max(0);
-                        self.grep.shift = (self.grep.shift + rows).clamp(-base, last - base);
-                    }
-                    self.redraw();
-                } else if !over {
+                let (window, now) = (surface.window(), Instant::now());
+                let (area, scale) = (pane(window, self.split), scale(window, self.split));
+                let point = (self.pointer.x, self.pointer.y);
+                if !self.painter.over_preview(point, scale, area) {
+                    let rows = match delta {
+                        MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
+                        MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
+                    };
                     let page = self.finder_page();
-                    self.roll_lines(rows, page);
+                    return self.roll_lines(rows.round() as isize, page);
                 }
+                let sideways = self.modifiers.shift_key();
+                match delta {
+                    MouseScrollDelta::LineDelta(across, along) => {
+                        let (across, along) = if sideways {
+                            (across + along, 0.0)
+                        } else {
+                            (across, along)
+                        };
+                        if along != 0.0 {
+                            self.preview_glide
+                                .push(-f64::from(along) * WHEEL_LINES, now);
+                        }
+                        if across != 0.0 {
+                            self.preview_slide
+                                .push(-f64::from(across) * WHEEL_LINES, now);
+                        }
+                    }
+                    MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
+                        self.preview_glide.release(now);
+                    }
+                    MouseScrollDelta::PixelDelta(pixels) if pixels.x.abs() > pixels.y.abs() => {
+                        let cell = f64::from(self.painter.cell_width(scale));
+                        self.preview_slide.stop();
+                        self.move_preview(0.0, -pixels.x * TOUCHPAD_SPEED / cell);
+                    }
+                    MouseScrollDelta::PixelDelta(pixels) => {
+                        let lines = -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64;
+                        self.preview_glide.drag(lines, now);
+                        self.move_preview(lines, 0.0);
+                    }
+                }
+                self.redraw();
             }
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {
@@ -1971,6 +1971,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         browsing: false,
         tab_top: 0,
         scroller: Scroller::new(Instant::now()),
+        preview_glide: Scroller::new(Instant::now()),
+        preview_slide: Scroller::new(Instant::now()),
         sideways: Scroller::new(Instant::now()),
         shown: 0.0,
         scrolled: None,

@@ -31,10 +31,19 @@ pub struct Preview<'a> {
     pub colors: Option<&'a Colors>,
     pub line: usize,
     pub found: (usize, usize),
-    /// Сдвиг колесом от места, где строка с найденным стоит в трети сверху, в строках.
-    pub shift: isize,
-    /// Первый видимый символ строк, заданный колесом вбок; `None` - сдвиг к найденному.
-    pub left: Option<usize>,
+    /// Первая видимая строка (дробная: прокрутка плавная), заданная колесом; `None` - строка
+    /// с найденным в трети сверху.
+    pub top: Option<f64>,
+    /// Первый видимый символ строк (дробный), заданный колесом вбок; `None` - сдвиг к найденному.
+    pub left: Option<f64>,
+}
+
+/// Пределы прокрутки предпросмотра: где он стоит сам и докуда можно листать вниз и вбок.
+pub struct Bounds {
+    pub top: f64,
+    pub bottom: f64,
+    pub left: f64,
+    pub right: f64,
 }
 
 /// Где стоит окошко: левый край, верх, ширина, сколько строк у списка и у предпросмотра.
@@ -241,57 +250,79 @@ impl Painter {
         // Черта между списком и предпросмотром.
         let rule = y(HEAD + frame.rows) + line as i32 / 2;
         canvas.fill(left, right, rule, scale.max(1.0) as usize, theme.shown);
-        let first = HEAD + frame.rows + 1;
-        // Строка с найденным - в трети предпросмотра сверху.
-        let start = preview_start(&frame, &preview);
         let (digits, _) = preview_room(&frame, cell, preview.lines.len());
         let code = x + (digits + 2) as f32 * cell;
-        // Все строки предпросмотра сдвинуты одинаково: столбцы остаются друг под другом.
-        let (auto, most) = self.preview_left(scale, canvas.area, &preview);
-        let skip = preview.left.map_or(auto, |left| left.min(most.max(auto)));
-        let room = preview_room(&frame, cell, preview.lines.len()).1;
-        for row in 0..frame.preview {
-            let (index, top) = (start + row, y(first + row));
-            let Some(source) = preview.lines.get(index) else {
+        let bounds = self.preview_bounds(scale, canvas.area, &preview);
+        let top = preview.top.unwrap_or(bounds.top).clamp(0.0, bounds.bottom);
+        // Все строки сдвинуты вбок одинаково: столбцы остаются друг под другом.
+        let across = preview.left.unwrap_or(bounds.left).clamp(0.0, bounds.right);
+        let (first, hidden) = (top.floor() as usize, ((top.fract()) * line as f64) as i32);
+        let (skip, slid) = (across.floor() as usize, (across.fract() as f32) * cell);
+        let area_top = y(first_row(&frame)).max(0) as usize;
+        let area_height = frame.preview * line;
+        let numbers_width = (code - left) as usize;
+        let code_width = (right - cell - code).max(0.0) as usize;
+        let room = (code_width as f32 / cell) as usize + 2;
+        let mut numbers = canvas.part(left as usize, area_top, numbers_width, area_height);
+        for row in 0..=frame.preview {
+            let (index, row_top) = (first + row, (row * line) as i32 - hidden);
+            if index >= preview.lines.len() {
                 break;
-            };
+            }
             if index == preview.line {
-                canvas.fill(left, right, top, line, theme.shown);
-                let (from, to) = (preview.found.0 - skip, (preview.found.1 - skip).min(room));
-                if to > from {
-                    let (from, to) = (code + from as f32 * cell, code + to as f32 * cell);
-                    canvas.fill(from, to, top, line, theme.found);
-                }
+                numbers.fill(0.0, numbers_width as f32, row_top, line, theme.shown);
             }
             let number = format!("{:>digits$}", index + 1);
             let laid = label(&mut self.labels, &mut self.fonts, number, scale);
             draw(
-                canvas,
+                &mut numbers,
                 &mut self.fonts,
                 &mut self.glyphs,
                 laid,
-                x,
-                top,
+                cell,
+                row_top,
                 theme.dim,
             );
-            // Строка обрезана по краю окошка; участки цветов считаются в байтах от её начала.
+        }
+        let mut text = canvas.part(
+            code as usize,
+            area_top,
+            code_width + cell as usize,
+            area_height,
+        );
+        for row in 0..=frame.preview {
+            let (index, row_top) = (first + row, (row * line) as i32 - hidden);
+            let Some(source) = preview.lines.get(index) else {
+                break;
+            };
+            if index == preview.line {
+                text.fill(0.0, text.area.width as f32, row_top, line, theme.shown);
+                let at = |column: usize| (column as f32 - skip as f32) * cell - slid;
+                let (from, to) = (at(preview.found.0), at(preview.found.1));
+                text.fill(from, to, row_top, line, theme.found);
+            }
+            // Участки цветов считаются в байтах от начала строки файла.
             let shown: String = source.chars().skip(skip).take(room).collect();
             let laid = shape(&mut self.fonts, &shown, scale);
             let spans = preview.colors.and_then(|colors| colors.get(index));
             let tint = spans.map(|spans| (&spans[..], byte(source, skip), &theme.syntax));
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw_tinted(canvas, fonts, glyphs, &laid, (code, top), theme.text, tint);
+            draw_tinted(
+                &mut text,
+                fonts,
+                glyphs,
+                &laid,
+                (-slid, row_top),
+                theme.text,
+                tint,
+            );
         }
     }
 }
 
-/// Первая показанная строка предпросмотра: строка с найденным в трети сверху, сдвинутая
-/// колесом, не дальше начала и конца файла.
-fn preview_start(frame: &Frame, preview: &Preview) -> usize {
-    let last = preview.lines.len().saturating_sub(frame.preview) as isize;
-    let start = preview.line as isize - (frame.preview / 3) as isize + preview.shift;
-
-    start.clamp(0, last.max(0)) as usize
+/// Строка окошка, с которой начинается предпросмотр.
+fn first_row(frame: &Frame) -> usize {
+    HEAD + frame.rows + 1
 }
 
 /// Ширина колонки номеров и сколько символов строки помещается в предпросмотре файла из
@@ -307,20 +338,31 @@ fn preview_room(frame: &Frame, cell: f32, lines: usize) -> (usize, usize) {
 }
 
 impl Painter {
-    /// Первый видимый символ строк предпросмотра файла из `lines` строк, когда он сдвинут
-    /// к найденному `found`.
-    /// Сдвиг строк предпросмотра вбок: с каким первым символом они показаны сами (к найденному)
-    /// и наибольший сдвиг, при котором самая длинная из видимых строк ещё не ушла за край.
-    pub fn preview_left(&mut self, scale: f32, area: Area, preview: &Preview) -> (usize, usize) {
+    /// Пределы прокрутки предпросмотра: строка с найденным в трети сверху и сдвиг вбок к нему -
+    /// где он стоит сам; листать вниз - до последней строки внизу, вбок - пока самая длинная
+    /// из видимых строк не ушла за край.
+    pub fn preview_bounds(&mut self, scale: f32, area: Area, preview: &Preview) -> Bounds {
         let frame = self.finder_frame(scale, area);
         let (_, room) = preview_room(&frame, self.cell_width(scale), preview.lines.len());
-        let start = preview_start(&frame, preview);
-        let widest = (preview.lines.iter().skip(start).take(frame.preview))
-            .map(|line| line.chars().count())
-            .max()
-            .unwrap_or(0);
+        let bottom = preview.lines.len().saturating_sub(frame.preview) as f64;
+        let auto = (preview.line as f64 - (frame.preview / 3) as f64).clamp(0.0, bottom);
+        let top = preview.top.unwrap_or(auto).clamp(0.0, bottom);
+        let widest = (preview
+            .lines
+            .iter()
+            .skip(top as usize)
+            .take(frame.preview + 1))
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0);
+        let left = skip(preview.found, room) as f64;
 
-        (skip(preview.found, room), widest.saturating_sub(room))
+        Bounds {
+            top: auto,
+            bottom,
+            left,
+            right: (widest.saturating_sub(room) as f64).max(left),
+        }
     }
 }
 

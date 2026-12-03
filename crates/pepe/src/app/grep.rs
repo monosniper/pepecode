@@ -77,9 +77,10 @@ pub(super) struct Grep {
     searches: Vec<(String, Vec<Line>, bool)>,
     /// Первый видимый символ строк предпросмотра, заданный колесом вбок; `None` - строки
     /// сдвинуты сами так, чтобы найденное было видно.
-    pub(super) left: Option<usize>,
-    /// Сдвиг предпросмотра колесом; сбрасывается с выбором другой строки.
-    pub(super) shift: isize,
+    pub(super) left: Option<f64>,
+    /// Первая видимая строка предпросмотра, заданная колесом; сбрасывается с выбором другой
+    /// строки списка.
+    pub(super) shift: Option<f64>,
     /// Прошлое нажатие на строку списка: второе на ту же строку подряд открывает её.
     clicked: Option<(std::time::Instant, usize)>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
@@ -198,7 +199,7 @@ impl App {
                 self.grep.top,
                 self.grep.shift,
                 self.grep.left,
-            ) = (0, 0, 0, None);
+            ) = (0, 0, None, None);
             (self.grep.query, self.grep.stale) = (query, false);
             self.preview();
             return self.redraw();
@@ -248,7 +249,7 @@ impl App {
             self.grep.top,
             self.grep.shift,
             self.grep.left,
-        ) = (0, 0, 0, None);
+        ) = (0, 0, None, None);
         self.grep.query = std::mem::take(&mut self.grep.pending);
         self.grep.stale = false;
         let searches = &mut self.grep.searches;
@@ -288,7 +289,9 @@ impl App {
     /// `page` видимых.
     pub(super) fn pick_line(&mut self, index: usize, page: usize) {
         self.grep.picked = index;
-        (self.grep.shift, self.grep.left) = (0, None);
+        (self.grep.shift, self.grep.left) = (None, None);
+        self.preview_glide.stop();
+        self.preview_slide.stop();
         let page = page.max(1);
         self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
         self.preview();
@@ -357,9 +360,49 @@ impl App {
         }
     }
 
-    /// Предпросмотр файла выбранной строки, если он прочитан.
-    pub(super) fn shown_preview(&self) -> Option<(&Line, &Preview)> {
-        shown(&self.grep)
+    /// Сдвигает предпросмотр на `lines` строк вниз и `columns` символов вправо, не дальше его
+    /// пределов. Возвращает, сдвинулся ли он.
+    pub(super) fn move_preview(&mut self, lines: f64, columns: f64) -> bool {
+        let Some(surface) = &self.surface else {
+            return false;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let Some((line, preview)) = shown(&self.grep) else {
+            return false;
+        };
+        let view = crate::paint::FoundPreview {
+            lines: &preview.lines,
+            colors: None,
+            line: line.line,
+            found: (line.column, line.column + line.found.1 - line.found.0),
+            top: self.grep.shift,
+            left: self.grep.left,
+        };
+        let bounds = self.painter.preview_bounds(scale, area, &view);
+        let (top, left) = (
+            self.grep.shift.unwrap_or(bounds.top),
+            self.grep.left.unwrap_or(bounds.left),
+        );
+        let (next_top, next_left) = (
+            (top + lines).clamp(0.0, bounds.bottom),
+            (left + columns).clamp(0.0, bounds.right),
+        );
+        let moved = next_top != top || next_left != left;
+        if lines != 0.0 {
+            self.grep.shift = Some(next_top);
+        }
+        if columns != 0.0 {
+            self.grep.left = Some(next_left);
+        }
+        if moved {
+            self.redraw();
+        }
+
+        moved
     }
 
     /// Прокручивает список на `rows` строк, не дальше его краёв.

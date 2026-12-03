@@ -206,6 +206,24 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Часть области: прямоугольник от `left`, `top` размером `width` на `height` внутри неё.
+    /// Рисунок в части не выходит за её края.
+    pub fn part(&mut self, left: usize, top: usize, width: usize, height: usize) -> Canvas<'_> {
+        let (left, top) = (left.min(self.area.width), top.min(self.area.height));
+        let area = Area {
+            left: self.area.left + left,
+            top: self.area.top + top,
+            width: width.min(self.area.width - left),
+            height: height.min(self.area.height - top),
+        };
+
+        Canvas {
+            pixels: &mut *self.pixels,
+            stride: self.stride,
+            area,
+        }
+    }
+
     /// Пиксели строки `y` области; ниже её края - пустой срез.
     fn row(&mut self, y: usize) -> &mut [u32] {
         if y >= self.area.height {
