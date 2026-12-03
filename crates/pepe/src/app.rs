@@ -24,7 +24,6 @@ use winit::{
 
 use crate::{
     clipboard::Clipboard,
-    dialog::Chooser,
     git::Blame,
     paint::{self, Area, Canvas, Painter},
     picture::Picture,
@@ -280,6 +279,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
+    session: welcome::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
     review: vcs::Vcs,
     /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
@@ -328,17 +329,6 @@ struct App {
     forward: Vec<(PathBuf, Cursor)>,
     /// Идёт переход по истории: он сам в неё не записывается.
     traveling: bool,
-    /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
-    session_read: bool,
-    /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
-    written: Vec<(PathBuf, String)>,
-    kept_at: Instant,
-    /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
-    keep_due: bool,
-    /// Каталоги, которые дерево раскроет, как только они появятся в нём: из прошлого сеанса.
-    unfold: HashSet<PathBuf>,
-    /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
-    resumed: Option<PathBuf>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     parsed: HashMap<PathBuf, view::Parsed>,
     /// Очередь потока разбора для предпросмотра справа.
@@ -412,13 +402,6 @@ struct App {
     active: usize,
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
     tree: Tree,
-    /// Недавние проекты на стартовом экране: каталог и его подпись.
-    recent: Vec<(PathBuf, String)>,
-    /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
-    picked: usize,
-    chooser: Chooser,
-    /// Показан диалог выбора папки: второй не открывается.
-    choosing: bool,
     split: Split,
     /// Ширина, с которой спрятанная панель покажется снова.
     kept: f32,
@@ -784,7 +767,7 @@ impl App {
                 .form(&mut pane, scale, &setup::SECTIONS, *section, rows, *row);
         } else if welcome {
             self.painter
-                .welcome(&mut pane, scale, &self.recent, self.picked);
+                .welcome(&mut pane, scale, &self.session.recent, self.session.picked);
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
         if let Some((text, counter)) = &finding {
@@ -1734,7 +1717,7 @@ impl ApplicationHandler<Event> for App {
                 return self.say(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
-            Event::Recent(recent) => self.recent = recent,
+            Event::Recent(recent) => self.session.recent = recent,
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
@@ -1899,7 +1882,7 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.chooser.close();
+        self.session.chooser.close();
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }
@@ -1920,7 +1903,10 @@ impl ApplicationHandler<Event> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.keep(false);
         // Отложенная запись состояния будит цикл один раз, когда выйдет её срок.
-        let due = self.keep_due.then(|| self.kept_at + welcome::KEEP);
+        let due = self
+            .session
+            .keep_due
+            .then(|| self.session.kept_at + welcome::KEEP);
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
         self.busy.since = match self.busy.work.is_empty() {
@@ -2398,6 +2384,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        session: Default::default(),
         review: vcs::Vcs {
             base,
             label,
@@ -2422,12 +2409,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         parsed: HashMap::new(),
         blocks_queue: None,
         parents: HashMap::new(),
-        session_read: false,
-        written: Vec::new(),
-        kept_at: Instant::now(),
-        keep_due: false,
-        unfold: HashSet::new(),
-        resumed: None,
         back: Vec::new(),
         forward: Vec::new(),
         traveling: false,
@@ -2471,10 +2452,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         tabs: Vec::new(),
         active: 0,
         tree: Tree::new(PathBuf::new()),
-        recent: Vec::new(),
-        picked: 0,
-        chooser: Chooser::default(),
-        choosing: false,
         split: Split {
             panel: 0.0,
             tab_rows: 1,

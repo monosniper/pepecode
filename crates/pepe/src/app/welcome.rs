@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     env,
     ffi::OsStr,
     fs, io,
@@ -6,13 +7,14 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
+    time::Instant,
 };
 
 use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Event, Work, pane, scale};
-use crate::{log, paint};
+use crate::{dialog::Chooser, log, paint};
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
 pub(super) const KEEP: std::time::Duration = std::time::Duration::from_secs(2);
@@ -61,7 +63,7 @@ impl App {
         self.tree_glide.stop();
         self.split.panel = self.kept;
         self.list(root.clone(), false);
-        self.session_read = false;
+        self.session.session_read = false;
         self.recall_session();
         self.heads();
         // Свои проверки проходят по области из настроек.
@@ -86,7 +88,7 @@ impl App {
     /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки и показанная вкладка. Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     fn session_state(&self) -> Option<(PathBuf, String)> {
-        let ready = self.has_project() && self.review.base.is_none() && self.session_read;
+        let ready = self.has_project() && self.review.base.is_none() && self.session.session_read;
         let session = self.session().filter(|_| ready)?;
         let line = |kind: &str, path: &Path| format!("{kind} {}\n", path.display());
         let dirs = self
@@ -113,11 +115,11 @@ impl App {
     /// следующий запуск начнёт с них. В работе - не чаще раза в две секунды и в фоновом потоке;
     /// при выходе и смене проекта (`now`) - сразу и на месте: поток мог бы не успеть.
     pub(super) fn keep(&mut self, now: bool) {
-        self.keep_due = !now && self.kept_at.elapsed() < KEEP;
-        if self.keep_due {
+        self.session.keep_due = !now && self.session.kept_at.elapsed() < KEEP;
+        if self.session.keep_due {
             return;
         }
-        self.kept_at = std::time::Instant::now();
+        self.session.kept_at = std::time::Instant::now();
         let window = self
             .surface
             .as_ref()
@@ -133,10 +135,10 @@ impl App {
             });
         let files: Vec<(PathBuf, String)> =
             window.into_iter().chain(self.session_state()).collect();
-        if files == self.written {
+        if files == self.session.written {
             return;
         }
-        self.written.clone_from(&files);
+        self.session.written.clone_from(&files);
         let write = move || {
             for (file, text) in files {
                 // Ошибка записи работе не мешает: окно и проект откроются как впервые.
@@ -185,10 +187,10 @@ impl App {
         tabs: Vec<PathBuf>,
         shown: Option<PathBuf>,
     ) {
-        self.session_read = true;
-        self.unfold = dirs.into_iter().collect();
+        self.session.session_read = true;
+        self.session.unfold = dirs.into_iter().collect();
         self.unfold();
-        self.resumed = shown.filter(|_| self.tabs.is_empty() && !self.opening());
+        self.session.resumed = shown.filter(|_| self.tabs.is_empty() && !self.opening());
         tabs.into_iter().for_each(|path| self.open_file(path));
     }
 
@@ -197,7 +199,8 @@ impl App {
         let closed = |node: &pepe_core::Node| node.dir && !node.open;
         let rows: Vec<usize> = (0..self.tree.nodes().len())
             .filter(|&row| {
-                closed(&self.tree.nodes()[row]) && self.unfold.remove(&self.tree.nodes()[row].path)
+                closed(&self.tree.nodes()[row])
+                    && self.session.unfold.remove(&self.tree.nodes()[row].path)
             })
             .collect();
         for row in rows {
@@ -217,11 +220,11 @@ impl App {
 
     /// Показывает системный диалог выбора папки; ответ приходит событием `Chosen`.
     pub(super) fn choose(&mut self) {
-        if std::mem::replace(&mut self.choosing, true) {
+        if std::mem::replace(&mut self.session.choosing, true) {
             return;
         }
         self.begin(Work::Choosing);
-        let (chooser, proxy) = (self.chooser.clone(), self.proxy.clone());
+        let (chooser, proxy) = (self.session.chooser.clone(), self.proxy.clone());
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Chosen(chooser.ask()));
@@ -231,7 +234,7 @@ impl App {
     /// Ответ диалога выбора папки: со стартового экрана проект открывается в этом окне,
     /// при открытом проекте - в новом.
     pub(super) fn chosen(&mut self, chosen: Result<Option<PathBuf>, String>) {
-        self.choosing = false;
+        self.session.choosing = false;
         match chosen {
             Ok(Some(root)) if !self.has_project() => self.open_project(root),
             Ok(Some(root)) => self.launch(root, None, None),
@@ -249,11 +252,15 @@ impl App {
         let window = surface.window();
         let fit = paint::welcome_fit(pane(window, self.split).height, scale(window, self.split));
         // Окно могли уменьшить: выбор остаётся на видимой строке.
-        let last = self.recent.len().min(fit);
-        self.picked = self.picked.min(last);
+        let last = self.session.recent.len().min(fit);
+        self.session.picked = self.session.picked.min(last);
         match key {
-            Key::Named(NamedKey::ArrowDown) => self.picked = (self.picked + 1).min(last),
-            Key::Named(NamedKey::ArrowUp) => self.picked = self.picked.saturating_sub(1),
+            Key::Named(NamedKey::ArrowDown) => {
+                self.session.picked = (self.session.picked + 1).min(last)
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                self.session.picked = self.session.picked.saturating_sub(1)
+            }
             Key::Named(NamedKey::Enter) => return self.accept(),
             _ => return,
         }
@@ -293,9 +300,9 @@ impl App {
         let window = surface.window();
         let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
         if let Some(row) = paint::welcome_row(self.pointer.y, height, scale)
-            && row <= self.recent.len()
+            && row <= self.session.recent.len()
         {
-            self.picked = row;
+            self.session.picked = row;
             self.accept();
         }
     }
@@ -303,8 +310,8 @@ impl App {
     /// Открывает выбранную строку стартового экрана: первая - диалог выбора папки,
     /// остальные - недавние проекты.
     fn accept(&mut self) {
-        match self.picked.checked_sub(1) {
-            Some(index) => self.open_project(self.recent[index].0.clone()),
+        match self.session.picked.checked_sub(1) {
+            Some(index) => self.open_project(self.session.recent[index].0.clone()),
             None => self.choose(),
         }
     }
@@ -384,6 +391,45 @@ fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
     promoted.push(b'\n');
 
     promoted
+}
+
+/// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
+pub(super) struct Session {
+    /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
+    pub(super) session_read: bool,
+    /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
+    pub(super) written: Vec<(PathBuf, String)>,
+    pub(super) kept_at: Instant,
+    /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
+    pub(super) keep_due: bool,
+    /// Каталоги, которые дерево раскроет, как только они появятся в нём: из прошлого сеанса.
+    pub(super) unfold: HashSet<PathBuf>,
+    /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
+    pub(super) resumed: Option<PathBuf>,
+    /// Недавние проекты на стартовом экране: каталог и его подпись.
+    pub(super) recent: Vec<(PathBuf, String)>,
+    /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
+    pub(super) picked: usize,
+    pub(super) chooser: Chooser,
+    /// Показан диалог выбора папки: второй не открывается.
+    pub(super) choosing: bool,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            session_read: false,
+            written: Vec::new(),
+            kept_at: Instant::now(),
+            keep_due: false,
+            unfold: HashSet::new(),
+            resumed: None,
+            recent: Vec::new(),
+            picked: 0,
+            chooser: Chooser::default(),
+            choosing: false,
+        }
+    }
 }
 
 #[cfg(test)]

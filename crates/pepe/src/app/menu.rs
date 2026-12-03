@@ -176,6 +176,7 @@ impl App {
     pub(super) fn project_menu(&mut self) {
         let root = self.tree.root();
         let recent = self
+            .session
             .recent
             .iter()
             .filter(|(path, _)| path != root)

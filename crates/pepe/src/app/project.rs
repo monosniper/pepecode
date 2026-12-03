@@ -161,13 +161,18 @@ impl App {
         self.place_peek();
         // Вкладки прошлого сеанса открываются в произвольном порядке: показанной остаётся та,
         // что была показана.
-        if let Some(shown) = self.resumed.as_ref().and_then(|shown| self.tab_of(shown)) {
+        if let Some(shown) = self
+            .session
+            .resumed
+            .as_ref()
+            .and_then(|shown| self.tab_of(shown))
+        {
             self.traveling = true;
             self.activate(shown);
             self.traveling = false;
         }
         if !self.opening() {
-            self.resumed = None;
+            self.session.resumed = None;
         }
     }
 

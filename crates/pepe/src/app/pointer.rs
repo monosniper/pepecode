@@ -239,7 +239,7 @@ impl App {
                 }
                 if self.is_welcome() {
                     let row = paint::welcome_row(point.1, pane.height, scale)
-                        .filter(|&row| row <= self.recent.len());
+                        .filter(|&row| row <= self.session.recent.len());
 
                     return (row.map_or(Hover::Nothing, Hover::Welcome), row.is_some());
                 }
