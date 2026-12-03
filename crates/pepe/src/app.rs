@@ -143,7 +143,7 @@ pub enum Event {
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(
         PathBuf,
-        Result<(Colors, syntax::Folds, syntax::Folds), String>,
+        Result<(Colors, syntax::Folds, syntax::Contracts), String>,
     ),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
@@ -177,6 +177,8 @@ pub enum Event {
     Resumed(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>),
     /// Файл настроек записан с экрана настроек: его новый текст.
     Tuned(Result<String, String>),
+    /// Реализации интерфейса или его метода, отобранные из использований имени интерфейса.
+    Heirs(Vec<(PathBuf, usize, usize)>),
     /// Сохранённые чаты Claude для списка в панели файлов.
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
@@ -263,7 +265,7 @@ struct App {
     /// Места файлов, где код можно свернуть: из разбора подсветки.
     foldable: HashMap<PathBuf, Arc<Vec<(usize, usize)>>>,
     /// Имена интерфейсов и их методов в файлах: строка и символ в строке.
-    contracts: HashMap<PathBuf, Arc<Vec<(usize, usize)>>>,
+    contracts: HashMap<PathBuf, Arc<syntax::Contracts>>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
@@ -968,7 +970,7 @@ impl App {
     fn colored(
         &mut self,
         path: PathBuf,
-        colored: Result<(Colors, syntax::Folds, syntax::Folds), String>,
+        colored: Result<(Colors, syntax::Folds, syntax::Contracts), String>,
     ) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
@@ -1020,9 +1022,11 @@ impl ApplicationHandler<Event> for App {
             Event::Viewed(_) => Some(VIEWING),
             Event::Switched(_) => Some(SWITCHING),
             Event::Connected(_) => Some(CONNECTING),
-            Event::Found(..) | Event::Hits(..) | Event::Files(_) | Event::Chats(_) => {
-                Some(SEARCHING)
-            }
+            Event::Found(..)
+            | Event::Hits(..)
+            | Event::Files(_)
+            | Event::Chats(_)
+            | Event::Heirs(_) => Some(SEARCHING),
             _ => None,
         };
         if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {
@@ -1066,6 +1070,7 @@ impl ApplicationHandler<Event> for App {
             Event::Blamed(path, lines) => return self.blamed(path, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => return self.tuned(written),
+            Event::Heirs(places) => return self.arrive(places),
             Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),
             Event::Provided(module, command) => return self.provided(module, command),

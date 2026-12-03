@@ -69,8 +69,8 @@ pub struct Painter {
     marks: Arc<Vec<(usize, usize, usize)>>,
     /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
     foldable: Arc<Vec<(usize, usize)>>,
-    /// Имена интерфейсов и их методов: строка и символ в строке.
-    contracts: Arc<Vec<(usize, usize)>>,
+    /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
+    contracts: Arc<crate::syntax::Contracts>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     link: Option<(usize, usize, usize)>,
     /// Цвета подсветки синтаксиса строк показанного файла.
@@ -577,7 +577,7 @@ impl Painter {
     }
 
     /// Задаёт имена интерфейсов и их методов показанного файла: строка и символ в строке.
-    pub fn contracts(&mut self, contracts: Arc<Vec<(usize, usize)>>) {
+    pub fn contracts(&mut self, contracts: Arc<crate::syntax::Contracts>) {
         self.contracts = contracts;
     }
 
@@ -594,10 +594,9 @@ impl Painter {
         let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
         let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
 
-        self.contracts
-            .iter()
-            .find(|mark| sign && mark.0 == line)
-            .copied()
+        let mark = self.contracts.iter().find(|mark| sign && mark.0 == line)?;
+
+        Some((mark.0, mark.1))
     }
 
     /// Свёртка, знак которой стоит под точкой: точка на знаке в колонке номеров строк.

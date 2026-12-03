@@ -247,7 +247,7 @@ fn colors(
     grammars: &mut Grammars,
     language: Language,
     text: &[u8],
-) -> Result<(Colors, Folds, Folds), String> {
+) -> Result<(Colors, Folds, Contracts), String> {
     let mut classes = vec![None; text.len()];
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
         let grammar = grammars
@@ -314,27 +314,42 @@ const METHODS: [&str; 4] = [
     "function_item",
 ];
 
-/// Имена интерфейсов (трейтов) и их методов в дереве разбора: строка и символ в строке.
-/// У таких строк редактор показывает знак перехода к реализациям.
-fn contracts(tree: &Tree, text: &[u8]) -> Folds {
+/// Имена интерфейсов (трейтов) и их методов: строка и символ имени, затем строка и символ
+/// имени интерфейса, которому оно принадлежит (у самого интерфейса - его же).
+pub type Contracts = Vec<(usize, usize, usize, usize)>;
+
+/// Имена интерфейсов (трейтов) и их методов в дереве разбора. У таких строк редактор
+/// показывает знак перехода к реализациям.
+fn contracts(tree: &Tree, text: &[u8]) -> Contracts {
+    // Позиция в строке - в символах, а дерево считает её в байтах.
+    let place = |name: tree_sitter::Node| {
+        let at = name.start_byte();
+        let start = text[..at]
+            .iter()
+            .rposition(|byte| matches!(byte, b'\n' | b'\r'))
+            .map_or(0, |end| end + 1);
+
+        (
+            name.start_position().row,
+            String::from_utf8_lossy(&text[start..at]).chars().count(),
+        )
+    };
     let (mut found, mut cursor) = (Vec::new(), tree.walk());
     loop {
         let node = cursor.node();
-        let inside = || std::iter::successors(node.parent(), |above| above.parent()).take(4);
-        let method = METHODS.contains(&node.kind())
-            && inside().any(|above| CONTRACTS.contains(&above.kind()));
-        if let Some(name) = node
+        let mut above = std::iter::successors(node.parent(), |above| above.parent()).take(4);
+        let owner = match CONTRACTS.contains(&node.kind()) {
+            true => Some(node),
+            false => above
+                .find(|above| CONTRACTS.contains(&above.kind()))
+                .filter(|_| METHODS.contains(&node.kind())),
+        };
+        let names = node
             .child_by_field_name("name")
-            .filter(|_| method || CONTRACTS.contains(&node.kind()))
-        {
-            // Позиция в строке - в символах, а дерево считает её в байтах.
-            let at = name.start_byte();
-            let start = text[..at]
-                .iter()
-                .rposition(|byte| matches!(byte, b'\n' | b'\r'))
-                .map_or(0, |end| end + 1);
-            let column = String::from_utf8_lossy(&text[start..at]).chars().count();
-            found.push((name.start_position().row, column));
+            .zip(owner.and_then(|owner| owner.child_by_field_name("name")));
+        if let Some((name, owner)) = names {
+            let ((line, column), (owner_line, owner_column)) = (place(name), place(owner));
+            found.push((line, column, owner_line, owner_column));
         }
         if cursor.goto_first_child() {
             continue;
@@ -513,11 +528,11 @@ mod tests {
     fn interfaces_and_their_methods_are_marked() {
         let php = "<?php\ninterface Имя\n{\n    public function go(): void;\n}\nclass A { function b() {} }\n";
         let (.., marks) = colors(&mut HashMap::new(), Language::Php, php.as_bytes()).unwrap();
-        assert_eq!(marks, [(1, 10), (3, 20)]);
+        assert_eq!(marks, [(1, 10, 1, 10), (3, 20, 1, 10)]);
 
         let rust = "trait T {\n    fn a(&self);\n}\nfn b() {}\n";
         let (.., marks) = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
-        assert_eq!(marks, [(0, 6), (1, 7)]);
+        assert_eq!(marks, [(0, 6, 0, 6), (1, 7, 0, 6)]);
     }
 
     #[test]
