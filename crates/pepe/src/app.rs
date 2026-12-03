@@ -728,10 +728,8 @@ impl App {
             .foldable(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.foldable)));
         self.painter
             .contracts(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.contracts)));
-        let ups = parsed.map_or_else(Vec::new, |parsed| {
-            parsed.ups.iter().map(|up| up.0).collect()
-        });
-        self.painter.ups(Arc::new(ups));
+        self.painter
+            .ups(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.up_lines)));
         let link = self
             .link
             .as_ref()

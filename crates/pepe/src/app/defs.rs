@@ -290,8 +290,10 @@ impl App {
                 },
             ))
         });
-        let ups = ups.collect();
-        self.parsed.entry(path.to_owned()).or_default().ups = ups;
+        let ups: Vec<(usize, PathBuf, Cursor)> = ups.collect();
+        let parsed = self.parsed.entry(path.to_owned()).or_default();
+        parsed.up_lines = std::sync::Arc::new(ups.iter().map(|up| up.0).collect());
+        parsed.ups = ups;
         self.redraw();
     }
 
