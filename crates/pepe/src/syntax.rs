@@ -46,6 +46,8 @@ impl Class {
         Some(match kind {
             _ if capture == "variable.builtin" => Self::Keyword,
             _ if capture.starts_with("variable.other.member") => Self::Property,
+            // Переменные PHP - цветом свойств: в Darcula IDEA у них один цвет.
+            _ if capture == "variable.php" => Self::Property,
             _ if capture.starts_with("diff.plus") => Self::String,
             _ if capture.starts_with("diff.minus") => Self::Tag,
             _ if capture.starts_with("diff.delta") => Self::Type,
@@ -1070,6 +1072,13 @@ mod tests {
         let line = colored(Language::Twig, text, 1);
         assert!(has(&line, "if", Class::Keyword), "{line:?}");
         assert!(has(&line, "{# заметка #}", Class::Comment), "{line:?}");
+    }
+
+    #[test]
+    fn php_variable_is_one_color_with_its_dollar() {
+        let line = colored(Language::Php, "<?php\n$cookieName = $this->name;\n", 1);
+        assert!(has(&line, "$cookieName", Class::Property), "{line:?}");
+        assert!(has(&line, "$this", Class::Property), "{line:?}");
     }
 
     #[test]
