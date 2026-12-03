@@ -627,25 +627,53 @@ pub(super) fn distance(a: &[char], b: &[char]) -> usize {
     rows[a.len()][b.len()]
 }
 
-/// Насколько путь подходит под набранное: все знаки набранного идут в пути по порядку, без учёта
-/// регистра. Знаки подряд и совпадение с начала имени файла ценятся выше; `None` - не подходит.
+/// Насколько путь подходит под набранное, без учёта регистра; `None` - не подходит. По
+/// убыванию: набранное - начало имени файла, подстрока имени, буквы по порядку в имени,
+/// подстрока пути, буквы по порядку в пути. Внутри каждого вида короче имя - выше.
 fn score(typed: &str, path: &str) -> Option<i32> {
-    let lower = |sign: char| sign.to_lowercase().next().unwrap_or(sign);
-    let name = path
-        .rfind('/')
-        .map_or(0, |slash| path[..=slash].chars().count());
-    let mut wanted = typed.chars().map(lower).peekable();
-    let (mut score, mut last) = (0, None);
-    for (at, sign) in path.chars().enumerate() {
-        if wanted.peek() == Some(&lower(sign)) {
+    let lower = |text: &str| {
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let (typed, path) = (lower(typed), lower(path));
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    let short = -(name.chars().count() as i32);
+    if name.starts_with(&typed) {
+        return Some(5000 + short);
+    }
+    if name.contains(&typed) {
+        return Some(4000 + short);
+    }
+    if let Some(letters) = in_order(&typed, name) {
+        return Some(3000 + letters + short);
+    }
+    if path.contains(&typed) {
+        return Some(2000 + short);
+    }
+
+    in_order(&typed, &path).map(|letters| 1000 + letters + short)
+}
+
+/// Идут ли знаки `typed` в `text` по порядку; число - насколько плотно: знаки подряд и
+/// с начала слова ценятся выше.
+fn in_order(typed: &str, text: &str) -> Option<i32> {
+    let mut wanted = typed.chars().peekable();
+    let (mut score, mut last, mut before) = (0, None, None);
+    for (at, sign) in text.chars().enumerate() {
+        if wanted.peek() == Some(&sign) {
             score += match last {
                 Some(last) if last + 1 == at => 5,
                 _ => 1,
             };
-            score += if at == name { 10 } else { 0 };
+            // Начало слова: после разделителя или в начале текста.
+            if before.is_none_or(|before: char| !before.is_alphanumeric()) {
+                score += 3;
+            }
             last = Some(at);
             wanted.next();
         }
+        before = Some(sign);
     }
 
     wanted.peek().is_none().then_some(score)
@@ -730,7 +758,11 @@ mod tests {
     #[test]
     fn path_is_scored_by_its_letters_in_order() {
         assert_eq!(score("xyz", "src/app.rs"), None);
-        assert_eq!(score("", "src/app.rs"), Some(0));
+        assert!(score("", "src/app.rs").is_some());
+        // Подстрока имени файла выше букв, разбросанных по пути.
+        let deep = "app/src/Security/src/Service/MFA/TOTPSecretEncryptor.php";
+        assert!(score("TOTP", deep) > score("TOTP", "app/src/tests/output/ping.php"));
+        assert!(score("TOTP", deep) > score("TOTP", "app/totp/Service.php"));
         assert!(score("APP", "src/app.rs").is_some());
         // Начало имени файла и знаки подряд ценятся выше разбросанных по пути.
         assert!(score("app", "src/app.rs") > score("app", "assets/pepe.desktop"));
