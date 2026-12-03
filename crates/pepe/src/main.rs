@@ -11,6 +11,7 @@ mod git;
 mod lsp;
 mod markdown;
 mod paint;
+mod pdf;
 mod picture;
 mod process;
 mod save;

@@ -269,6 +269,11 @@ impl App {
                     if let Some(picture) = self.pictures.remove(&path) {
                         self.pictures.insert(moved.clone(), picture);
                     }
+                    // Страницы рисуются для прежнего пути: после переезда их просят заново.
+                    if let Some(mut view) = self.pdfs.remove(&path) {
+                        view.forget();
+                        self.pdfs.insert(moved.clone(), view);
+                    }
                     if let Some(stamp) = self.stamps.remove(&path) {
                         self.stamps.insert(moved.clone(), stamp);
                     }

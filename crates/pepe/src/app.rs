@@ -45,6 +45,7 @@ mod info;
 mod input;
 mod keys;
 mod menu;
+mod pdfview;
 mod pointer;
 mod problems;
 mod project;
@@ -202,6 +203,10 @@ pub enum Event {
     Blamed(PathBuf, Vec<Option<Blame>>),
     /// Картинка из файла декодирована, либо текст ошибки.
     Pictured(PathBuf, Result<Picture, String>),
+    /// PDF разобран, либо текст ошибки.
+    PdfOpened(PathBuf, Result<crate::pdf::Document, String>),
+    /// Страница PDF нарисована: файл, номер, ширина в пикселях.
+    PdfPage(PathBuf, usize, usize, Arc<Picture>),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
@@ -404,6 +409,8 @@ struct App {
     stamps: HashMap<PathBuf, Stamp>,
     /// Картинки открытых файлов.
     pictures: HashMap<PathBuf, Arc<Picture>>,
+    /// Открытые PDF по пути файла.
+    pdfs: HashMap<PathBuf, pdfview::PdfView>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
     /// Подсветка грамматики без семантических токенов и токены от сервера с состоянием текста,
@@ -572,7 +579,8 @@ impl App {
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
         self.aim();
-        let gliding = self.glide_lists(now);
+        let gliding = self.glide_lists(now) | self.pdf_step(now);
+        let pdf_frame = self.pdf_frame();
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
             // Доезд упёрся в край строк.
@@ -713,6 +721,14 @@ impl App {
             self.caret && !grepping,
             (&status, &aside),
         );
+        // PDF - страницы на месте текста.
+        let pdf = behind.and_then(|editor| self.pdfs.get(editor.buffer().path()));
+        if let (Some(view), Some(frame)) = (pdf, pdf_frame) {
+            let placed = crate::pdf::layout(&view.document.pages, frame.width, frame.gap);
+            let top = view.scroll.top() * frame.line as f64;
+            let place = (frame.left, frame.width);
+            (self.painter).pdf(&mut pane, scale, &placed, &view.drawn, place, top);
+        }
         if apart {
             self.painter.tint(shown_tint);
             let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
@@ -1047,7 +1063,9 @@ impl App {
                 | Command::Undo
                 | Command::Redo
         );
-        if edits && Self::is_script(editor.buffer().path()) {
+        // PDF показывается страницами: его текст, даже если он читается, не правится.
+        let path = editor.buffer().path();
+        if edits && (Self::is_script(path) || crate::pdf::is_pdf(path)) {
             return;
         }
         let noticed = self.guard.acted() | self.notice.take().is_some();
@@ -1265,6 +1283,11 @@ impl App {
             .strip_prefix(self.tree.root())
             .unwrap_or(path)
             .display();
+        if let Some(view) = self.pdfs.get(editor.buffer().path()) {
+            let pages = view.document.pages.len();
+
+            return format!(" {path} · стр. {} из {pages}{tail}", view.current + 1);
+        }
         if !editor.buffer().is_supported() {
             let size = self.pictures.get(editor.buffer().path());
             let size = size.map_or(String::new(), |picture| {
@@ -1643,6 +1666,16 @@ impl ApplicationHandler<Event> for App {
             Event::Pictured(path, Err(error)) => {
                 return self.say(format!("{}: {error}", path.display()));
             }
+            Event::PdfOpened(path, Ok(document)) => {
+                self.pdfs.insert(path, pdfview::PdfView::new(document));
+                return self.redraw();
+            }
+            Event::PdfOpened(path, Err(error)) => {
+                return self.say(format!("{}: {error}", path.display()));
+            }
+            Event::PdfPage(path, page, width, picture) => {
+                return self.pdf_page(&path, page, width, picture);
+            }
             Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
             Event::Rechecked(path, state, outcome) => return self.rechecked(path, state, outcome),
             Event::Restored(Ok(buffer), state, stamp) => {
@@ -1825,6 +1858,15 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::MouseWheel { delta, phase, .. } if self.zone == Zone::Tabs => {
                 self.roll_tabs(delta, phase);
+            }
+            // Над PDF колесо листает страницы.
+            WindowEvent::MouseWheel { delta, phase, .. }
+                if self.zone == Zone::Pane && self.shown_pdf().is_some() =>
+            {
+                let wheel = self.wheel(delta, phase);
+                if self.pdf_wheel(wheel) {
+                    self.redraw();
+                }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 // Текст сдвинется под указателем: подсказка о слове уже не о том.
@@ -2149,6 +2191,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         plain: HashMap::new(),
         tokens: HashMap::new(),
         pictures: HashMap::new(),
+        pdfs: HashMap::new(),
         stamps: HashMap::new(),
         blames: HashMap::new(),
         base,

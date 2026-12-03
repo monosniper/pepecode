@@ -80,6 +80,10 @@ impl App {
                 let pictured = Event::Pictured(path.clone(), picture::open(&path));
                 let _ = proxy.send_event(pictured);
             }
+            if loaded.is_ok() && crate::pdf::is_pdf(&path) {
+                let opened = crate::pdf::open(&path, proxy.clone());
+                let _ = proxy.send_event(Event::PdfOpened(path.clone(), opened));
+            }
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Loaded(loaded));
         });
@@ -257,6 +261,7 @@ impl App {
         self.ups.remove(path);
         self.parents.retain(|(file, _), _| file != path);
         self.pictures.remove(path);
+        self.pdfs.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);
         self.changes.remove(path);

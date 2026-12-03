@@ -20,6 +20,7 @@ mod icons;
 mod info;
 mod markdown;
 mod modal;
+mod pdf;
 mod title;
 
 pub use chrome::{

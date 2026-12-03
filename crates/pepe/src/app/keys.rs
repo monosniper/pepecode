@@ -167,6 +167,22 @@ impl App {
 
             return self.redraw();
         }
+        // PDF листается клавишами: стрелки, страница, начало и конец.
+        if self.shown_pdf().is_some() {
+            let lines = match event.logical_key {
+                Key::Named(NamedKey::ArrowUp) => -3.0,
+                Key::Named(NamedKey::ArrowDown) => 3.0,
+                Key::Named(NamedKey::PageUp) => -self.pdf_page_lines(),
+                Key::Named(NamedKey::PageDown) => self.pdf_page_lines(),
+                Key::Named(NamedKey::Home) => -1e9,
+                Key::Named(NamedKey::End) => 1e9,
+                _ => 0.0,
+            };
+            if lines != 0.0 && self.pdf_wheel(crate::scroll::Wheel::Push(lines)) {
+                self.redraw();
+            }
+            return;
+        }
         match event.logical_key {
             // Использования того, что под курсором: Alt+F7 и Shift+F12.
             Key::Named(NamedKey::F7) if self.modifiers.alt_key() && !event.repeat => {
