@@ -512,8 +512,14 @@ impl App {
             self.painter.popup(&mut pane, scale, at, &rows, *step);
         }
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
-        self.painter
-            .tabs(&mut tabs, scale, &self.tabs, self.active, self.tab_top);
+        self.painter.tabs(
+            &mut tabs,
+            scale,
+            &self.tabs,
+            self.active,
+            self.tab_top,
+            self.tree.root(),
+        );
         if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
             let mut column = Canvas::new(&mut frame, stride, layout.blame);
             self.painter

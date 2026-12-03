@@ -10,9 +10,12 @@ use pepe_core::{Editor, Tree};
 use crate::git::{Blame, ago};
 
 use super::{
-    Area, Canvas, Laid, Painter, draw, icons, line_height, shape, shape_with, text_height,
+    Area, Canvas, Laid, Painter, blend, draw, icons, line_height, shape, shape_with, text_height,
 };
 
+/// Каталоги чужих библиотек внутри проекта и цвет, к которому смещено имя такого файла на вкладке.
+const LIBRARIES: [&str; 2] = ["vendor", "node_modules"];
+const FOREIGN: u32 = 0xe8825a;
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
 /// Высота ряда вкладок и наибольшее число рядов на экране.
@@ -227,7 +230,7 @@ impl Painter {
     }
 
     /// Рисует ряды вкладок начиная с ряда `top`: имена открытых файлов, вкладка `active`
-    /// выделена. У файла с несохранёнными правками вместо знака закрытия точка.
+    /// выделена, имя файла не из проекта `root` написано своим цветом. У файла с несохранёнными правками вместо знака закрытия точка.
     pub fn tabs(
         &mut self,
         canvas: &mut Canvas,
@@ -235,6 +238,7 @@ impl Painter {
         tabs: &[Editor],
         active: usize,
         top: usize,
+        root: &Path,
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -264,9 +268,20 @@ impl Painter {
             };
             self.sign(canvas, scale, sign, left + cell, top, tint.unwrap_or(color));
             self.sign(canvas, scale, mark, right - 3.0 * cell, top, color);
+            // Имя файла не из проекта (чужая библиотека, файл вне каталога проекта) написано
+            // тёплым цветом: правка в нём - правка чужого кода.
+            let path = editor.buffer().path();
+            let library =
+                |part: std::path::Component| LIBRARIES.iter().any(|name| part.as_os_str() == *name);
+            let foreign = !path.starts_with(root) || path.components().any(library);
+            let named = if foreign {
+                blend(color, FOREIGN, 170)
+            } else {
+                color
+            };
             let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, color);
+            draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, named);
         }
     }
 
@@ -762,7 +777,14 @@ mod tests {
             height: 30,
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
-        painter.tabs(&mut Canvas::new(&mut pixels, WIDTH, area), 1.0, &tabs, 1, 0);
+        painter.tabs(
+            &mut Canvas::new(&mut pixels, WIDTH, area),
+            1.0,
+            &tabs,
+            1,
+            0,
+            Path::new("/"),
+        );
         let name = tabs[0].buffer().path().file_name().unwrap().len();
         let width = ((name + TAB_PADDING) as f32 * painter.cell_width(1.0)) as usize;
 
