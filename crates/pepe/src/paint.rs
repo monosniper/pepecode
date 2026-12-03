@@ -465,17 +465,6 @@ impl Painter {
             labels,
             ..
         } = self;
-        let Decor {
-            tints,
-            marks,
-            foldable,
-            contracts,
-            ups,
-            link,
-            problems,
-            note,
-            changed,
-        } = decor;
         let laid_for = (width, scale, digits);
         if *rows_for != laid_for {
             rows.clear();
@@ -488,187 +477,60 @@ impl Painter {
             .div_ceil(line_height)
             .min(editor.rows() - first);
         // Строки файла в рядах экрана: свёрнутые строки пропущены.
-        let shown: Vec<usize> = (first..first + count)
+        let lines: Vec<usize> = (first..first + count)
             .map(|row| editor.line_at(row))
             .collect();
-        let (cursor, selection) = (editor.cursor(), editor.selection());
+        let cursor = editor.cursor();
         // Сдвиг текста влево в целых пикселях и видимые ячейки строки: от `start` до `end`.
         let shift = (editor.left() as f32 * cell).round();
-        let (start, end) = (
+        let cells = (
             (shift / cell) as usize,
             ((shift + width as f32) / cell).ceil() as usize,
         );
-        rows.retain(|index, _| shown.contains(index));
-        for (place, index) in shown.into_iter().enumerate() {
-            let top = (place * line_height) as i32 - hidden as i32;
-            if !rows
-                .get(&index)
-                .is_some_and(|row| row.shows(editor, index, start, end))
-            {
-                // При сдвиге окно раскладывается с запасом по краям, чтобы следующий сдвиг его
-                // не раскладывал заново, и с ячейки, кратной ширине таба: от неё шейпер считает
-                // позиции табов так же, как от начала строки.
-                let margin = if start == 0 { 0 } else { (end - start) / 4 };
-                let aligned =
-                    start.saturating_sub(margin) / TAB_WIDTH as usize * TAB_WIDTH as usize;
-                let (from, from_cell) = seek(buffer.line_chars(index), aligned);
-                let limit = end + margin - from_cell.min(end);
-                let source = buffer.line(index, from..from + limit).into_owned();
-                rows.insert(
-                    index,
-                    Row {
-                        number: shape(fonts, &format!(" {:>digits$}{GUTTER}", index + 1), scale),
-                        text: shape(fonts, &source, scale),
-                        state: editor.state(),
-                        source,
-                        from,
-                        limit,
-                        from_cell,
-                    },
-                );
-            }
+        rows.retain(|index, _| lines.contains(index));
+        for (place, index) in lines.into_iter().enumerate() {
+            lay_row(rows, fonts, editor, index, cells, (digits, scale));
             let row = &rows[&index];
-            let gutter = row.number.width;
-            // Граница символа `column` от левого края кадра.
-            let stop = |column: usize| gutter - shift + row.stop(column, cell);
-            if changed.binary_search(&index).is_ok() {
-                canvas.fill(gutter, width as f32, top, line_height, theme.changed);
-            }
-            let found = marks.partition_point(|&(line, ..)| line < index);
-            for &(_, start, end) in marks[found..].iter().take_while(|mark| mark.0 == index) {
-                canvas.fill(stop(start), stop(end), top, line_height, theme.found);
-            }
-            if let Some((_, start, end)) = link.filter(|link| link.0 == index) {
-                // Слово-ссылка: лёгкий фон и черта под ним.
-                let thick = scale.ceil() as usize;
-                let under = top + line_height as i32 - 2 * thick as i32;
-                canvas.fill(stop(start), stop(end), top, line_height, theme.shown);
-                canvas.fill(stop(start), stop(end), under, thick, theme.text);
-            }
-            if let Some((start, end)) = selection
-                && (start.line..=end.line).contains(&index)
-            {
-                let left = if index == start.line {
-                    stop(start.column)
-                } else {
-                    gutter
-                };
-                // Выделенный перевод строки показан ещё одной ячейкой.
-                let right = if index == end.line {
-                    stop(end.column)
-                } else {
-                    stop(usize::MAX) + cell
-                };
-                canvas.fill(left, right, top, line_height, theme.selection);
-            }
-            let origin = gutter - shift + row.from_cell as f32 * cell;
+            let at = OnScreen {
+                index,
+                top: (place * line_height) as i32 - hidden as i32,
+                row,
+                gutter: row.number.width,
+                shift,
+                cell,
+                height: line_height,
+            };
+            backgrounds(canvas, &at, editor, decor, &theme, scale);
+            let origin = at.gutter - shift + row.from_cell as f32 * cell;
             // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
-            let spans = tints.as_ref().and_then(|tints| tints.get(index));
+            let spans = (decor.tints.as_ref()).and_then(|tints| tints.get(index));
             let tint = spans.map(|spans| {
-                let base = if row.from == 0 {
-                    0
-                } else {
-                    buffer.line_byte(index, row.from)
+                let base = match row.from {
+                    0 => 0,
+                    from => buffer.line_byte(index, from),
                 };
 
                 (&spans[..], base, &theme.syntax)
             });
-            draw_tinted(
-                canvas,
-                fonts,
-                glyphs,
-                &row.text,
-                (origin, top),
-                theme.text,
-                tint,
-            );
-            let found = problems.partition_point(|&(line, ..)| line < index);
-            for &(_, start, end, error) in problems[found..]
-                .iter()
-                .take_while(|place| place.0 == index)
-            {
-                let color = if error { ERROR_COLOR } else { WARNING_COLOR };
-                // Конец за пределом строки - до её конца.
-                let right = stop(end).min(stop(usize::MAX)).max(stop(start) + cell);
-                wave(
-                    canvas,
-                    stop(start),
-                    right,
-                    top + line_height as i32,
-                    scale,
-                    color,
-                );
-            }
+            let text_at = (origin, at.top);
+            draw_tinted(canvas, fonts, glyphs, &row.text, text_at, theme.text, tint);
+            underlines(canvas, &at, &decor.problems, scale);
             // Подпись строки стоит после её конца, если конец строки попал в разложенное окно.
-            if let Some((_, text)) = note.as_ref().filter(|(line, _)| *line == index)
+            if let Some((_, text)) = decor.note.as_ref().filter(|(line, _)| *line == index)
                 && buffer.line_len(index) <= row.from + row.limit
             {
-                let left = stop(usize::MAX) + NOTE_GAP * cell;
+                let left = at.stop(usize::MAX) + NOTE_GAP * cell;
                 let laid = chrome::label(labels, fonts, text.as_str(), scale);
-                draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
+                draw(canvas, fonts, glyphs, laid, left, at.top, theme.dim);
             }
-            let shown = row.from..row.from + row.text.stops.len();
-            if caret && cursor.line == index && shown.contains(&cursor.column) {
-                let left = stop(cursor.column);
-                let width = (CURSOR_WIDTH * scale).round().max(1.0);
-                canvas.fill(left, left + width, top, line_height, theme.cursor);
+            let laid = row.from..row.from + row.text.stops.len();
+            if caret && cursor.line == index && laid.contains(&cursor.column) {
+                let left = at.stop(cursor.column);
+                let thick = (CURSOR_WIDTH * scale).round().max(1.0);
+                canvas.fill(left, left + thick, at.top, line_height, theme.cursor);
             }
-            // Номер строки закрывает текст, выделение и курсор, уехавшие под него.
-            canvas.fill(0.0, gutter, top, line_height, theme.background);
-            draw(canvas, fonts, glyphs, &row.number, 0.0, top, theme.dim);
-            // Знак у строки, с которой можно свернуть код: вниз - развёрнуто, вправо - свёрнуто.
-            // Под свёрнутой строкой черта: ниже неё скрыты строки.
-            let folded = editor.folds().iter().any(|fold| fold.0 == index);
-            let foldable = foldable.binary_search_by_key(&index, |fold| fold.0).is_ok();
-            if folded {
-                let under = top + line_height as i32 - scale.ceil() as i32;
-                canvas.fill(
-                    gutter,
-                    width as f32,
-                    under,
-                    scale.ceil() as usize,
-                    theme.dim,
-                );
-            }
-            // Знак между номером строки и знаком свёртки: стрелка вниз - к реализациям, вверх -
-            // к методу интерфейса.
-            let down = contracts.iter().any(|mark| mark.line == index);
-            if down || ups.contains(&index) {
-                let size = (line_height as f32 - 4.0 * scale).min(MARK * cell);
-                let (left, above) = (
-                    gutter - MARK_LEFT * cell,
-                    top + ((line_height as f32 - size) / 2.0) as i32,
-                );
-                canvas.round(
-                    (left, left + size),
-                    above,
-                    size as usize,
-                    size / 2.0,
-                    MARK_COLOR,
-                );
-                let sign = chrome::label(labels, fonts, if down { "↓" } else { "↑" }, scale);
-                draw(
-                    canvas,
-                    fonts,
-                    glyphs,
-                    sign,
-                    left + (size - cell) / 2.0,
-                    top,
-                    theme.background,
-                );
-            }
-            if folded || foldable {
-                let sign = chrome::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
-                draw(
-                    canvas,
-                    fonts,
-                    glyphs,
-                    sign,
-                    gutter - FOLD * cell,
-                    top,
-                    theme.dim,
-                );
-            }
+            let painter = (&mut *fonts, &mut *glyphs, &mut *labels);
+            gutter(canvas, painter, &at, editor, decor, &theme, scale);
         }
     }
 
@@ -1047,6 +909,178 @@ impl Painter {
     /// Ширина подписи `text`: из того же кэша, что и `write`.
     fn measure(&mut self, text: impl AsRef<str>, scale: f32) -> f32 {
         chrome::label(&mut self.labels, &mut self.fonts, text, scale).width
+    }
+}
+
+/// Строка файла на экране: номер, верх, разложенное окно, ширина колонки номеров, сдвиг
+/// текста влево, ширина символа и высота строки.
+struct OnScreen<'a> {
+    index: usize,
+    top: i32,
+    row: &'a Row,
+    gutter: f32,
+    shift: f32,
+    cell: f32,
+    height: usize,
+}
+
+impl OnScreen<'_> {
+    /// Граница символа `column` от левого края кадра.
+    fn stop(&self, column: usize) -> f32 {
+        self.gutter - self.shift + self.row.stop(column, self.cell)
+    }
+}
+
+/// Раскладывает строку `index`, если разложенное окно не показывает ячеек `cells` в её
+/// нынешнем виде. При сдвиге окно раскладывается с запасом по краям, чтобы следующий сдвиг его
+/// не раскладывал заново, и с ячейки, кратной ширине таба: от неё шейпер считает позиции табов
+/// так же, как от начала строки.
+fn lay_row(
+    rows: &mut HashMap<usize, Row>,
+    fonts: &mut FontSystem,
+    editor: &Editor,
+    index: usize,
+    (start, end): (usize, usize),
+    (digits, scale): (usize, f32),
+) {
+    if rows
+        .get(&index)
+        .is_some_and(|row| row.shows(editor, index, start, end))
+    {
+        return;
+    }
+    let buffer = editor.buffer();
+    let margin = if start == 0 { 0 } else { (end - start) / 4 };
+    let aligned = start.saturating_sub(margin) / TAB_WIDTH as usize * TAB_WIDTH as usize;
+    let (from, from_cell) = seek(buffer.line_chars(index), aligned);
+    let limit = end + margin - from_cell.min(end);
+    let source = buffer.line(index, from..from + limit).into_owned();
+    let number = shape(fonts, &format!(" {:>digits$}{GUTTER}", index + 1), scale);
+    let text = shape(fonts, &source, scale);
+    let row = Row {
+        number,
+        text,
+        state: editor.state(),
+        source,
+        from,
+        limit,
+        from_cell,
+    };
+    rows.insert(index, row);
+}
+
+/// Фоны строки под текстом: изменённая строка, вхождения поиска, слово-ссылка, выделение.
+fn backgrounds(
+    canvas: &mut Canvas,
+    at: &OnScreen,
+    editor: &Editor,
+    decor: &Decor,
+    theme: &Theme,
+    scale: f32,
+) {
+    let (index, top, height) = (at.index, at.top, at.height);
+    let width = canvas.area.width as f32;
+    if decor.changed.binary_search(&index).is_ok() {
+        canvas.fill(at.gutter, width, top, height, theme.changed);
+    }
+    let marks = &decor.marks[decor.marks.partition_point(|&(line, ..)| line < index)..];
+    for &(_, from, to) in marks.iter().take_while(|mark| mark.0 == index) {
+        canvas.fill(at.stop(from), at.stop(to), top, height, theme.found);
+    }
+    if let Some((_, from, to)) = decor.link.filter(|link| link.0 == index) {
+        // Слово-ссылка: лёгкий фон и черта под ним.
+        let thick = scale.ceil() as usize;
+        let under = top + height as i32 - 2 * thick as i32;
+        canvas.fill(at.stop(from), at.stop(to), top, height, theme.shown);
+        canvas.fill(at.stop(from), at.stop(to), under, thick, theme.text);
+    }
+    if let Some((from, to)) = editor.selection()
+        && (from.line..=to.line).contains(&index)
+    {
+        let left = match index == from.line {
+            true => at.stop(from.column),
+            false => at.gutter,
+        };
+        // Выделенный перевод строки показан ещё одной ячейкой.
+        let right = match index == to.line {
+            true => at.stop(to.column),
+            false => at.stop(usize::MAX) + at.cell,
+        };
+        canvas.fill(left, right, top, height, theme.selection);
+    }
+}
+
+/// Волны замечаний под строкой; конец за пределом строки - до её конца.
+fn underlines(
+    canvas: &mut Canvas,
+    at: &OnScreen,
+    problems: &[(usize, usize, usize, bool)],
+    scale: f32,
+) {
+    let found = &problems[problems.partition_point(|&(line, ..)| line < at.index)..];
+    for &(_, from, to, error) in found.iter().take_while(|place| place.0 == at.index) {
+        let color = if error { ERROR_COLOR } else { WARNING_COLOR };
+        let right = at
+            .stop(to)
+            .min(at.stop(usize::MAX))
+            .max(at.stop(from) + at.cell);
+        let bottom = at.top + at.height as i32;
+        wave(canvas, at.stop(from), right, bottom, scale, color);
+    }
+}
+
+/// Колонка номеров строки: номер поверх уехавших под него текста, выделения и курсора, знак
+/// перехода между интерфейсом и реализацией и знак свёртки (вниз - развёрнуто, вправо -
+/// свёрнуто; под свёрнутой строкой черта: ниже неё скрыты строки).
+fn gutter(
+    canvas: &mut Canvas,
+    (fonts, glyphs, labels): (&mut FontSystem, &mut SwashCache, &mut chrome::Labels),
+    at: &OnScreen,
+    editor: &Editor,
+    decor: &Decor,
+    theme: &Theme,
+    scale: f32,
+) {
+    let (index, top, height, cell) = (at.index, at.top, at.height, at.cell);
+    canvas.fill(0.0, at.gutter, top, height, theme.background);
+    draw(canvas, fonts, glyphs, &at.row.number, 0.0, top, theme.dim);
+    let folded = editor.folds().iter().any(|fold| fold.0 == index);
+    let foldable = (decor.foldable)
+        .binary_search_by_key(&index, |fold| fold.0)
+        .is_ok();
+    if folded {
+        let thick = scale.ceil() as usize;
+        let under = top + height as i32 - thick as i32;
+        canvas.fill(at.gutter, canvas.area.width as f32, under, thick, theme.dim);
+    }
+    // Стрелка вниз - к реализациям, вверх - к методу интерфейса.
+    let down = decor.contracts.iter().any(|mark| mark.line == index);
+    if down || decor.ups.contains(&index) {
+        let size = (height as f32 - 4.0 * scale).min(MARK * cell);
+        let left = at.gutter - MARK_LEFT * cell;
+        let above = top + ((height as f32 - size) / 2.0) as i32;
+        canvas.round(
+            (left, left + size),
+            above,
+            size as usize,
+            size / 2.0,
+            MARK_COLOR,
+        );
+        let sign = chrome::label(labels, fonts, if down { "↓" } else { "↑" }, scale);
+        let x = left + (size - cell) / 2.0;
+        draw(canvas, fonts, glyphs, sign, x, top, theme.background);
+    }
+    if folded || foldable {
+        let sign = chrome::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
+        draw(
+            canvas,
+            fonts,
+            glyphs,
+            sign,
+            at.gutter - FOLD * cell,
+            top,
+            theme.dim,
+        );
     }
 }
 
