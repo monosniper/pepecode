@@ -141,7 +141,10 @@ pub enum Event {
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
-    Colored(PathBuf, Result<(Colors, syntax::Folds), String>),
+    Colored(
+        PathBuf,
+        Result<(Colors, syntax::Folds, syntax::Folds), String>,
+    ),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
     /// Текущая ветка проекта и его локальные ветки.
@@ -259,6 +262,8 @@ struct App {
     resumed: Option<PathBuf>,
     /// Места файлов, где код можно свернуть: из разбора подсветки.
     foldable: HashMap<PathBuf, Arc<Vec<(usize, usize)>>>,
+    /// Имена интерфейсов и их методов в файлах: строка и символ в строке.
+    contracts: HashMap<PathBuf, Arc<Vec<(usize, usize)>>>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
@@ -486,6 +491,9 @@ impl App {
         self.painter.changed(changed);
         let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
         self.painter.foldable(foldable.cloned().unwrap_or_default());
+        let contracts = editor.and_then(|editor| self.contracts.get(editor.buffer().path()));
+        self.painter
+            .contracts(contracts.cloned().unwrap_or_default());
         let link = self
             .link
             .as_ref()
@@ -957,7 +965,11 @@ impl App {
 
     /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
     /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
-    fn colored(&mut self, path: PathBuf, colored: Result<(Colors, syntax::Folds), String>) {
+    fn colored(
+        &mut self,
+        path: PathBuf,
+        colored: Result<(Colors, syntax::Folds, syntax::Folds), String>,
+    ) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
             .tab_of(&path)
@@ -966,8 +978,9 @@ impl App {
             return;
         };
         match colored {
-            Ok((colors, folds)) => {
+            Ok((colors, folds, contracts)) => {
                 self.foldable.insert(path.clone(), Arc::new(folds));
+                self.contracts.insert(path.clone(), Arc::new(contracts));
                 let colors = Arc::new(colors);
                 if index == self.active {
                     self.painter.tint(Some(colors.clone()));
@@ -1522,6 +1535,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         wish: None,
         link: None,
         foldable: HashMap::new(),
+        contracts: HashMap::new(),
         session_read: false,
         written: Vec::new(),
         kept_at: Instant::now(),

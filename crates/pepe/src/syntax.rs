@@ -247,7 +247,7 @@ fn colors(
     grammars: &mut Grammars,
     language: Language,
     text: &[u8],
-) -> Result<(Colors, Folds), String> {
+) -> Result<(Colors, Folds, Folds), String> {
     let mut classes = vec![None; text.len()];
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
         let grammar = grammars
@@ -262,6 +262,9 @@ fn colors(
     let tree = mark(language, &[], &mut classes)?;
     let mut found = Vec::new();
     folds(tree.as_ref(), &mut found);
+    let declared = tree
+        .as_ref()
+        .map_or(Vec::new(), |tree| contracts(tree, text));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
     let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
         let tree = match ranges.is_empty() {
@@ -294,11 +297,55 @@ fn colors(
     Ok((
         lines(text).map(|line| spans(&classes[line])).collect(),
         found,
+        declared,
     ))
 }
 
 /// Места, где код можно свернуть: строка, которая останется видна, и последняя скрываемая.
 pub type Folds = Vec<(usize, usize)>;
+
+/// Виды узлов, объявляющих то, что реализуют в другом месте: интерфейс PHP и TypeScript,
+/// трейт Rust, и виды узлов их методов.
+const CONTRACTS: [&str; 2] = ["interface_declaration", "trait_item"];
+const METHODS: [&str; 4] = [
+    "method_declaration",
+    "method_signature",
+    "function_signature_item",
+    "function_item",
+];
+
+/// Имена интерфейсов (трейтов) и их методов в дереве разбора: строка и символ в строке.
+/// У таких строк редактор показывает знак перехода к реализациям.
+fn contracts(tree: &Tree, text: &[u8]) -> Folds {
+    let (mut found, mut cursor) = (Vec::new(), tree.walk());
+    loop {
+        let node = cursor.node();
+        let inside = || std::iter::successors(node.parent(), |above| above.parent()).take(4);
+        let method = METHODS.contains(&node.kind())
+            && inside().any(|above| CONTRACTS.contains(&above.kind()));
+        if let Some(name) = node
+            .child_by_field_name("name")
+            .filter(|_| method || CONTRACTS.contains(&node.kind()))
+        {
+            // Позиция в строке - в символах, а дерево считает её в байтах.
+            let at = name.start_byte();
+            let start = text[..at]
+                .iter()
+                .rposition(|byte| matches!(byte, b'\n' | b'\r'))
+                .map_or(0, |end| end + 1);
+            let column = String::from_utf8_lossy(&text[start..at]).chars().count();
+            found.push((name.start_position().row, column));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
+    }
+}
 
 /// Добавляет в `found` свёртки дерева разбора: узлы длиной от трёх строк, кроме корня. Последняя
 /// строка узла остаётся видна: на ней закрывающая скобка или тег.
@@ -421,7 +468,7 @@ mod tests {
 
     /// Текст участков строки `line` с их классами.
     fn colored(language: Language, text: &str, line: usize) -> Vec<(String, Class)> {
-        let (colors, _) = colors(&mut HashMap::new(), language, text.as_bytes()).unwrap();
+        let (colors, ..) = colors(&mut HashMap::new(), language, text.as_bytes()).unwrap();
         let source = text.split('\n').nth(line).unwrap();
         let spans = colors[line].iter();
 
@@ -457,9 +504,20 @@ mod tests {
     #[test]
     fn blocks_of_three_lines_and_more_can_be_folded() {
         let text = "fn a() {\n    let b = [\n        1,\n        2,\n    ];\n}\nfn c() {}\n";
-        let (_, folds) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
+        let (_, folds, _) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
 
         assert_eq!(folds, [(0, 4), (1, 3)]);
+    }
+
+    #[test]
+    fn interfaces_and_their_methods_are_marked() {
+        let php = "<?php\ninterface Имя\n{\n    public function go(): void;\n}\nclass A { function b() {} }\n";
+        let (.., marks) = colors(&mut HashMap::new(), Language::Php, php.as_bytes()).unwrap();
+        assert_eq!(marks, [(1, 10), (3, 20)]);
+
+        let rust = "trait T {\n    fn a(&self);\n}\nfn b() {}\n";
+        let (.., marks) = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
+        assert_eq!(marks, [(0, 6), (1, 7)]);
     }
 
     #[test]
@@ -493,7 +551,7 @@ mod tests {
         );
         assert!(has(&call, "len", Class::Function) && has(&call, "Vec", Class::Type));
         // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
-        let (colors, _) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
+        let (colors, ..) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
         assert_eq!(colors.len(), 6);
     }
 

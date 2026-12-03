@@ -63,6 +63,8 @@ pub struct Painter {
     marks: Arc<Vec<(usize, usize, usize)>>,
     /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
     foldable: Arc<Vec<(usize, usize)>>,
+    /// Имена интерфейсов и их методов: строка и символ в строке.
+    contracts: Arc<Vec<(usize, usize)>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     link: Option<(usize, usize, usize)>,
     /// Цвета подсветки синтаксиса строк показанного файла.
@@ -228,6 +230,7 @@ impl Painter {
             theme: Theme::DARK,
             marks: Arc::default(),
             foldable: Arc::default(),
+            contracts: Arc::default(),
             link: None,
             tints: None,
             picture: None,
@@ -325,6 +328,7 @@ impl Painter {
             marks,
             link,
             foldable,
+            contracts,
             tints,
             note,
             labels,
@@ -468,6 +472,11 @@ impl Painter {
                     theme.dim,
                 );
             }
+            // Знак перехода к реализациям у интерфейса и его методов: в левом краю колонки.
+            if contracts.iter().any(|mark| mark.0 == index) {
+                let sign = chrome::label(labels, fonts, "↓", scale);
+                draw(canvas, fonts, glyphs, sign, 0.0, top, theme.changed);
+            }
             if folded || foldable {
                 let sign = chrome::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
                 draw(
@@ -539,6 +548,29 @@ impl Painter {
     /// скрываемая строка, по порядку строк.
     pub fn foldable(&mut self, foldable: Arc<Vec<(usize, usize)>>) {
         self.foldable = foldable;
+    }
+
+    /// Задаёт имена интерфейсов и их методов показанного файла: строка и символ в строке.
+    pub fn contracts(&mut self, contracts: Arc<Vec<(usize, usize)>>) {
+        self.contracts = contracts;
+    }
+
+    /// Имя интерфейса или его метода, знак реализаций которого стоит под точкой.
+    pub fn contract_at(
+        &self,
+        x: f64,
+        y: f64,
+        height: usize,
+        scale: f32,
+        editor: &Editor,
+    ) -> Option<(usize, usize)> {
+        let (line, ..) = self.row(x, y, height, scale, editor)?;
+        let sign = x >= 0.0 && x < f64::from(self.cell.1 * 1.2);
+
+        self.contracts
+            .iter()
+            .find(|mark| sign && mark.0 == line)
+            .copied()
     }
 
     /// Свёртка, знак которой стоит под точкой: точка на знаке в колонке номеров строк.
