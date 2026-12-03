@@ -39,18 +39,8 @@ impl Painter {
                 self.write(&mut part, scale, &page_label, (x, middle), 0x808080);
                 continue;
             };
-            let columns = picture.width.min(part.area.width.saturating_sub(left));
-            for row in 0..picture.height.min(tall) {
-                let line = y + row as i64;
-                if line < 0 {
-                    continue;
-                }
-                let source = &picture.pixels[row * picture.width..][..columns];
-                let target = part.row(line as usize);
-                if let Some(target) = target.get_mut(left..left + columns) {
-                    target.copy_from_slice(source);
-                }
-            }
+            let rows = picture.height.min(tall);
+            part.blit((&picture.pixels, picture.width), rows, left, y);
         }
     }
 
@@ -91,7 +81,7 @@ impl Painter {
             // Рамка текущей страницы и подсветка под указателем.
             let frame = match (page == current, self.hover == Hover::Thumb(page)) {
                 (true, _) => Some(theme.cursor),
-                (false, true) => Some(blend(theme.chrome, theme.text, 90)),
+                (false, true) => Some(blend(theme.chrome, theme.text, super::HOVER_TEXT)),
                 _ => None,
             };
             if let Some(color) = frame {
@@ -106,17 +96,8 @@ impl Painter {
             }
             match thumbs.get(&page) {
                 Some(picture) => {
-                    let columns = picture.width.min(width);
-                    for row in 0..picture.height.min(tall) {
-                        let line = y + row as i64;
-                        if line < 0 {
-                            continue;
-                        }
-                        let source = &picture.pixels[row * picture.width..][..columns];
-                        if let Some(target) = part.row(line as usize).get_mut(x..x + columns) {
-                            target.copy_from_slice(source);
-                        }
-                    }
+                    let rows = picture.height.min(tall);
+                    part.blit((&picture.pixels, picture.width), rows, x, y);
                 }
                 None => part.fill(x as f32, (x + width) as f32, y as i32, tall, 0xffffff),
             }

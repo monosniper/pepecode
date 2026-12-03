@@ -103,7 +103,6 @@ impl Painter {
         canvas.round(field, y, line, 3.0 * scale, theme.background);
         let room = (FIELD - 1.0) as usize;
         self.input(canvas, scale, (left + MARGIN * cell, y), room, input);
-        // Счётчик: красным, если ничего не найдено.
         let color = if counter == "0" {
             super::ERROR_COLOR
         } else {
@@ -117,7 +116,7 @@ impl Painter {
             let from = buttons + index as f32 * BUTTON * cell;
             let lit = self.hover == Hover::Find(index);
             if lit {
-                let fill = blend(theme.chrome, theme.selection, 200);
+                let fill = blend(theme.chrome, theme.selection, super::HOVER_BUTTON);
                 canvas.round((from, from + BUTTON * cell), y, line, 3.0 * scale, fill);
             }
             let width = self.measure(*sign, scale);

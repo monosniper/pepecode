@@ -111,7 +111,8 @@ impl Chat {
                 if let (Told::Wrote(text), Ok(mut file)) =
                     (&told, OpenOptions::new().append(true).open(&script))
                 {
-                    // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и так.
+                    // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и
+                    // так.
                     let _ = file.write_all(text.as_bytes());
                 }
 

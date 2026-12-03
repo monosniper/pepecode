@@ -1233,7 +1233,8 @@ mod tests {
         editor.apply(Command::NewLine);
         assert_eq!(text(&editor), "а\r\rX\nб");
 
-        // Удаление X сливает `\r` и `\n` в один перевод строки: курсор встаёт в конец строки перед ним.
+        // Удаление X сливает `\r` и `\n` в один перевод строки: курсор встаёт в конец строки перед
+        // ним.
         place(&mut editor, 2, 1, false);
         editor.apply(Command::Delete(Motion::Left));
         assert_eq!(text(&editor), "а\r\r\nб");

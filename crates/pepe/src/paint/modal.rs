@@ -94,9 +94,7 @@ impl Painter {
         let place = self.place(scale, title, text, buttons, canvas.area);
         let (line, cell) = (line_height(scale), self.cell_width(scale));
         let (left, top, right) = (place.left, place.top, place.left + place.width);
-        // Рамка в пиксель и фон.
-        canvas.fill(left - 1.0, right + 1.0, top - 1, ROWS * line + 2, theme.dim);
-        canvas.fill(left, right, top, ROWS * line, theme.chrome);
+        canvas.framed((left, right), top, ROWS * line, theme.dim, theme.chrome);
         let x = left + MARGIN as f32 * cell;
         for (row, text, color) in [(1, title, theme.text), (2, text, theme.dim)] {
             let y = top + (row * line) as i32;
@@ -107,7 +105,7 @@ impl Painter {
             let hovered = self.hover == Hover::Question(index);
             let fill = match (index == focused, hovered) {
                 (true, _) => theme.selection,
-                (false, true) => blend(theme.chrome, theme.selection, 160),
+                (false, true) => blend(theme.chrome, theme.selection, super::HOVER_BUTTON),
                 (false, false) => theme.shown,
             };
             canvas.round((from, to), y, line, 4.0 * scale, fill);

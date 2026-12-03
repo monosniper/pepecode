@@ -268,7 +268,8 @@ impl App {
     }
 
     /// Запускает ещё одно окно редактора с проектом `root`; `base` - ревизия, от которой
-    /// в нём показываются изменения, `label` - подпись просматриваемого. Ошибка приходит событием `Failed`.
+    /// в нём показываются изменения, `label` - подпись просматриваемого. Ошибка приходит событием
+    /// `Failed`.
     pub(super) fn launch(&self, root: PathBuf, base: Option<String>, label: Option<String>) {
         let proxy = self.proxy.clone();
         thread::spawn(move || {

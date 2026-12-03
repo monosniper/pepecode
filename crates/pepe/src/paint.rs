@@ -129,6 +129,11 @@ const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}
 const GUTTER: &str = "     ";
 /// На сколько ширин символа левее правого края колонки номеров стоит знак свёртки.
 const FOLD: f32 = 1.5;
+/// Доли (из 255) смешивания для отклика под указателем: строка списка смещена к цвету
+/// выделения слабо, кнопка - сильно; кнопка на цвете выделения и миниатюра - к цвету текста.
+const HOVER_ROW: u32 = 110;
+const HOVER_BUTTON: u32 = 200;
+const HOVER_TEXT: u32 = 60;
 /// Знак реализаций: на сколько ширин символа левее правого края колонки он начинается
 /// и какой он ширины.
 const MARK_LEFT: f32 = 4.0;
@@ -289,6 +294,8 @@ pub struct Canvas<'a> {
 impl<'a> Canvas<'a> {
     /// `pixels` - кадр шириной `stride` в формате 0x00RRGGBB; `area` лежит внутри него.
     pub fn new(pixels: &'a mut [u32], stride: usize, area: Area) -> Self {
+        debug_assert!(area.left + area.width <= stride);
+        debug_assert!((area.top + area.height) * stride <= pixels.len());
         Self {
             pixels,
             stride,
@@ -322,6 +329,34 @@ impl<'a> Canvas<'a> {
         let start = (self.area.top + y) * self.stride + self.area.left;
 
         &mut self.pixels[start..start + self.area.width]
+    }
+
+    /// Прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом `fill` в
+    /// рамке толщиной в пиксель цветом `border`.
+    fn framed(
+        &mut self,
+        (left, right): (f32, f32),
+        top: i32,
+        height: usize,
+        border: u32,
+        fill: u32,
+    ) {
+        self.fill(left - 1.0, right + 1.0, top - 1, height + 2, border);
+        self.fill(left, right, top, height, fill);
+    }
+
+    /// Копирует первые `rows` строк картинки `pixels` шириной `width` так, что её левый верхний
+    /// угол встаёт в `left`, `top`; что не попало в область, отрезается.
+    fn blit(&mut self, (pixels, width): (&[u32], usize), rows: usize, left: usize, top: i64) {
+        let columns = width.min(self.area.width.saturating_sub(left));
+        for (row, source) in pixels.chunks_exact(width).take(rows).enumerate() {
+            let Ok(y) = usize::try_from(top + row as i64) else {
+                continue;
+            };
+            if let Some(target) = self.row(y).get_mut(left..left + columns) {
+                target.copy_from_slice(&source[..columns]);
+            }
+        }
     }
 
     /// Закрашивает колонки от `left` до `right` в полосе с верхом `top` и высотой `height`.
@@ -817,7 +852,8 @@ impl Painter {
         self.cell.1
     }
 
-    /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше одного.
+    /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше
+    /// одного.
     pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
         let digits = editor.buffer().line_count().ilog10() + 1;
         let columns = (width as f32 / self.cell_width(scale)) as f64
@@ -1315,21 +1351,37 @@ mod tests {
         Canvas::new(pixels, width, area)
     }
 
+    /// Кадр области редактора шириной `width` в `rows` строк при масштабе `scale`: редактор
+    /// `editor` с оформлением `decor`, курсор виден при `caret`.
+    fn render(
+        painter: &mut Painter,
+        (editor, decor): (&Editor, &Decor),
+        (width, rows, scale): (usize, usize, f32),
+        caret: bool,
+    ) -> Vec<u32> {
+        let mut pixels = vec![0; width * ROW * rows];
+        painter.pane(
+            &mut whole(&mut pixels, width),
+            scale,
+            (Some(editor), decor),
+            caret,
+            (" статус", ""),
+        );
+
+        pixels
+    }
+
     fn frame(name: &str, content: &str, rows: usize) -> Vec<u32> {
         paint(&editor(name, content), rows)
     }
 
     fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
-        let mut pixels = vec![0; WIDTH * ROW * rows];
-        Painter::new().pane(
-            &mut whole(&mut pixels, WIDTH),
-            1.0,
-            (Some(editor), &Decor::default()),
+        render(
+            &mut Painter::new(),
+            (editor, &Decor::default()),
+            (WIDTH, rows, 1.0),
             true,
-            (" статус", ""),
-        );
-
-        pixels
+        )
     }
 
     /// Пиксели строки `row` в колонках `columns`.
@@ -1443,16 +1495,12 @@ mod tests {
         ] {
             editor.apply(Command::Scroll(scroll));
             let frame = |painter: &mut Painter| {
-                let mut pixels = vec![0; width * ROW * 6];
-                painter.pane(
-                    &mut whole(&mut pixels, width),
-                    scale,
-                    (Some(&editor), &Decor::default()),
+                render(
+                    painter,
+                    (&editor, &Decor::default()),
+                    (width, 6, scale),
                     true,
-                    (" статус", ""),
-                );
-
-                pixels
+                )
             };
 
             assert_eq!(
@@ -1632,16 +1680,12 @@ mod tests {
         let editor = editor("blink", "привет");
         let mut painter = Painter::new();
         let mut frame = |caret| {
-            let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.pane(
-                &mut whole(&mut pixels, WIDTH),
-                1.0,
-                (Some(&editor), &Decor::default()),
+            render(
+                &mut painter,
+                (&editor, &Decor::default()),
+                (WIDTH, 4, 1.0),
                 caret,
-                (" статус", ""),
-            );
-
-            pixels
+            )
         };
         let (shown, hidden) = (frame(true), frame(false));
 
@@ -1691,16 +1735,7 @@ mod tests {
         let mut editor = editor("edited", "было\nвторая");
         let mut painter = Painter::new();
         let frame = |painter: &mut Painter, editor: &Editor| {
-            let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.pane(
-                &mut whole(&mut pixels, WIDTH),
-                1.0,
-                (Some(editor), &Decor::default()),
-                false,
-                (" статус", ""),
-            );
-
-            pixels
+            render(painter, (editor, &Decor::default()), (WIDTH, 4, 1.0), false)
         };
         let before = frame(&mut painter, &editor);
         editor.apply(Command::SelectAll);
@@ -1723,16 +1758,7 @@ mod tests {
         let gutter = cursor_columns(&mut editor, &mut painter, 0, 0)[0];
         let cell = painter.cell_width(1.0);
         let frame = |painter: &mut Painter, editor: &Editor| {
-            let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.pane(
-                &mut whole(&mut pixels, WIDTH),
-                1.0,
-                (Some(editor), &Decor::default()),
-                false,
-                (" статус", ""),
-            );
-
-            pixels
+            render(painter, (editor, &Decor::default()), (WIDTH, 4, 1.0), false)
         };
         // Колонки кадра правее номеров, в которых на первой строке что-то нарисовано.
         let ink = |pixels: &[u32]| -> Vec<usize> {
@@ -1796,16 +1822,7 @@ mod tests {
         {
             editor.apply(command);
             let frame = |painter: &mut Painter| {
-                let mut pixels = vec![0; WIDTH * ROW * 6];
-                painter.pane(
-                    &mut whole(&mut pixels, WIDTH),
-                    1.0,
-                    (Some(&editor), &Decor::default()),
-                    true,
-                    (" статус", ""),
-                );
-
-                pixels
+                render(painter, (&editor, &Decor::default()), (WIDTH, 6, 1.0), true)
             };
 
             assert!(
@@ -1822,16 +1839,7 @@ mod tests {
         let cells = (WIDTH as f32 / painter.cell_width(1.0)).ceil() as usize;
         let mut editor = editor("tail", &"x".repeat(cells));
         let frame = |painter: &mut Painter, editor: &Editor| {
-            let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.pane(
-                &mut whole(&mut pixels, WIDTH),
-                1.0,
-                (Some(editor), &Decor::default()),
-                true,
-                (" статус", ""),
-            );
-
-            pixels
+            render(painter, (editor, &Decor::default()), (WIDTH, 4, 1.0), true)
         };
         frame(&mut painter, &editor);
         editor.apply(Command::Move {
@@ -2207,16 +2215,7 @@ mod tests {
         let editor = editor("marks", "раз два\nтри\n");
         let mut painter = Painter::new();
         let frame = |painter: &mut Painter, decor: &Decor| {
-            let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.pane(
-                &mut whole(&mut pixels, WIDTH),
-                1.0,
-                (Some(&editor), decor),
-                false,
-                ("", ""),
-            );
-
-            pixels
+            render(painter, (&editor, decor), (WIDTH, 4, 1.0), false)
         };
         let plain = frame(&mut painter, &Decor::default());
         let decor = Decor {
@@ -2238,16 +2237,7 @@ mod tests {
         let mut editor = editor("tint", &format!("{}fn я\n", "ж".repeat(60)));
         let mut painter = Painter::new();
         let frame = |painter: &mut Painter, editor: &Editor, decor: &Decor| {
-            let mut pixels = vec![0; WIDTH * ROW * 3];
-            painter.pane(
-                &mut whole(&mut pixels, WIDTH),
-                1.0,
-                (Some(editor), decor),
-                false,
-                ("", ""),
-            );
-
-            pixels
+            render(painter, (editor, decor), (WIDTH, 3, 1.0), false)
         };
         let keyword = Theme::DARK.syntax[0];
         assert!(!frame(&mut painter, &editor, &Decor::default()).contains(&keyword));
@@ -2268,16 +2258,7 @@ mod tests {
         let editor = editor("note", "раз\nдва\n");
         let mut painter = Painter::new();
         let frame = |painter: &mut Painter, decor: &Decor| {
-            let mut pixels = vec![0; WIDTH * ROW * 4];
-            painter.pane(
-                &mut whole(&mut pixels, WIDTH),
-                1.0,
-                (Some(&editor), decor),
-                false,
-                ("", ""),
-            );
-
-            pixels
+            render(painter, (&editor, decor), (WIDTH, 4, 1.0), false)
         };
         let plain = frame(&mut painter, &Decor::default());
         let decor = Decor {
@@ -2299,6 +2280,14 @@ mod tests {
     }
 
     /// Критерии приёмки этапов 2 и 4: `cargo test --release -- --ignored --nocapture`.
+    /// Медиана, p99 и худший из замеров.
+    fn spread(times: &mut [f64]) -> (f64, f64, f64) {
+        times.sort_by(f64::total_cmp);
+        let count = times.len();
+
+        (times[count / 2], times[count * 99 / 100], times[count - 1])
+    }
+
     #[test]
     #[ignore]
     fn frame_fits_the_budget() {
@@ -2342,9 +2331,7 @@ mod tests {
                         started.elapsed().as_secs_f64() * 1e3
                     })
                     .collect();
-                times.sort_by(f64::total_cmp);
-                let count = times.len();
-                let (median, p99) = (times[count / 2], times[count * 99 / 100]);
+                let (median, p99, _) = spread(&mut times);
                 println!("{kind}, {name}: медиана {median:.2} мс, p99 {p99:.2} мс");
 
                 let checked = if sustained { p99 } else { median };
@@ -2371,12 +2358,7 @@ mod tests {
                     started.elapsed().as_secs_f64() * 1e3
                 })
                 .collect();
-            times.sort_by(f64::total_cmp);
-            let (median, p99, worst) = (
-                times[times.len() / 2],
-                times[times.len() * 99 / 100],
-                times[times.len() - 1],
-            );
+            let (median, p99, worst) = spread(&mut times);
             println!(
                 "{kind}, вбок: медиана {median:.2} мс, p99 {p99:.2} мс, худший кадр {worst:.2} мс"
             );
@@ -2400,8 +2382,7 @@ mod tests {
                     started.elapsed().as_secs_f64() * 1e3
                 })
                 .collect();
-            times.sort_by(f64::total_cmp);
-            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
+            let (median, p99, _) = spread(&mut times);
             println!("{kind}, страница при сдвиге: медиана {median:.2} мс, p99 {p99:.2} мс");
             assert!(
                 median < BUDGET,
@@ -2435,8 +2416,7 @@ mod tests {
                         started.elapsed().as_secs_f64() * 1e3
                     })
                     .collect();
-                times.sort_by(f64::total_cmp);
-                let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
+                let (median, p99, _) = spread(&mut times);
                 println!("{kind}, {name}: медиана {median:.2} мс, p99 {p99:.2} мс");
 
                 assert!(median < BUDGET, "{kind}, {name}: {median:.2} мс");

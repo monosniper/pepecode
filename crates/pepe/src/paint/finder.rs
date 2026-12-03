@@ -140,7 +140,8 @@ impl Painter {
     }
 
     /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, `count` строк (строку по
-    /// номеру даёт `row_at`, спрашиваются только видимые) с верхом списка `top` (дробным: список едет плавно), выбранная `picked`, и предпросмотр её файла.
+    /// номеру даёт `row_at`, спрашиваются только видимые) с верхом списка `top` (дробным: список
+    /// едет плавно), выбранная `picked`, и предпросмотр её файла.
     #[allow(clippy::too_many_arguments)]
     pub fn finder<'r>(
         &mut self,
@@ -156,14 +157,7 @@ impl Painter {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let (left, right) = (frame.left, frame.left + frame.width);
         let height = Self::finder_height(&frame) * line;
-        canvas.fill(
-            left - 1.0,
-            right + 1.0,
-            frame.top - 1,
-            height + 2,
-            theme.dim,
-        );
-        canvas.fill(left, right, frame.top, height, theme.chrome);
+        canvas.framed((left, right), frame.top, height, theme.dim, theme.chrome);
         let y = |row: usize| frame.top + (row * line) as i32;
         let x = left + cell;
         // Заголовок и состояние поиска справа.
@@ -171,7 +165,6 @@ impl Painter {
         let width = self.measure(status, scale);
         let aside = right - width - cell;
         self.write(canvas, scale, status, (aside, y(0)), theme.dim);
-        // Строка ввода.
         let field = (x - cell / 2.0, right - cell / 2.0);
         canvas.round(field, y(1), line, 4.0 * scale, theme.background);
         let room = ((right - cell - x) / cell) as usize;
@@ -201,7 +194,7 @@ impl Painter {
                 if index == picked {
                     canvas.fill(left, right, top, line, theme.selection);
                 } else if self.hover == Hover::Line(index) {
-                    let lit = blend(theme.chrome, theme.selection, 110);
+                    let lit = blend(theme.chrome, theme.selection, super::HOVER_ROW);
                     canvas.fill(left, right, top, line, lit);
                 }
                 // Справа значок типа файла и подпись места, текст строки - сколько влезет левее.

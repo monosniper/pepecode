@@ -28,8 +28,6 @@ fn footer_button(cell: f32) -> (f32, f32) {
 const ICON_CELLS: usize = 3;
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub const POPUP_ROWS: usize = 15;
-/// Доля цвета выделения в подсветке под указателем.
-const HOVER: u32 = 110;
 
 /// Высота ряда вкладок и наибольшее число рядов на экране.
 const TABS_HEIGHT: f32 = 30.0;
@@ -65,7 +63,8 @@ pub struct Layout {
 }
 
 /// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана), вкладках
-/// в `tab_rows` рядов и колонке авторов строк шириной `blame` (ноль - колонки нет); в узком окне панель занимает не больше его половины.
+/// в `tab_rows` рядов и колонке авторов строк шириной `blame` (ноль - колонки нет); в узком окне
+/// панель занимает не больше его половины.
 pub fn layout(
     width: usize,
     height: usize,
@@ -214,7 +213,7 @@ impl Painter {
             if row == chosen {
                 canvas.fill(0.0, width, top, line_height, theme.selection);
             } else if pointed == Some(row) {
-                let lit = blend(theme.background, theme.selection, HOVER);
+                let lit = blend(theme.background, theme.selection, super::HOVER_ROW);
                 canvas.fill(0.0, width, top, line_height, lit);
             }
             self.write(canvas, scale, text, (left, top), color);
@@ -263,7 +262,8 @@ impl Painter {
     }
 
     /// Рисует ряды вкладок начиная с ряда `top`: имена открытых файлов, вкладка `active`
-    /// выделена, имя файла не из проекта `root` написано своим цветом. У файла с несохранёнными правками вместо знака закрытия точка.
+    /// выделена, имя файла не из проекта `root` написано своим цветом. У файла с несохранёнными
+    /// правками вместо знака закрытия точка.
     pub fn tabs(
         &mut self,
         canvas: &mut Canvas,
@@ -291,7 +291,7 @@ impl Painter {
 
                 theme.text
             } else if hovered {
-                let lit = blend(theme.chrome, theme.background, 2 * HOVER);
+                let lit = blend(theme.chrome, theme.background, super::HOVER_BUTTON);
                 canvas.fill(left, right, row_top, row_height, lit);
 
                 theme.text
@@ -310,7 +310,7 @@ impl Painter {
             let closing = self.hover == Hover::Tab(index, true);
             if closing {
                 let (from, to) = (right - 3.25 * cell, right - 0.75 * cell);
-                let lit = blend(theme.chrome, theme.selection, 2 * HOVER);
+                let lit = blend(theme.chrome, theme.selection, super::HOVER_BUTTON);
                 canvas.round((from, to), top, line_height(scale), 3.0 * scale, lit);
             }
             let sign_color = if closing { theme.text } else { color };
@@ -366,7 +366,7 @@ impl Painter {
             if row == picked {
                 canvas.fill(0.0, width as f32, y, line_height, theme.selection);
             } else if self.hover == Hover::Row(row) {
-                let lit = blend(theme.chrome, theme.selection, HOVER);
+                let lit = blend(theme.chrome, theme.selection, super::HOVER_ROW);
                 canvas.fill(0.0, width as f32, y, line_height, lit);
             }
             // Строка о файле начинается с иконки его типа.
@@ -442,7 +442,7 @@ impl Painter {
             } else if shown == Some(&node.path) {
                 canvas.fill(0.0, width as f32, top, line_height, theme.shown);
             } else if self.hover == Hover::Row(first + row) {
-                let lit = blend(theme.chrome, theme.selection, HOVER);
+                let lit = blend(theme.chrome, theme.selection, super::HOVER_ROW);
                 canvas.fill(0.0, width as f32, top, line_height, lit);
             }
             let name = node.name();
@@ -604,15 +604,7 @@ impl Painter {
         } = self.popup_place(at, scale, (rows.len(), widest), canvas.area, files);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
         let height = rows.len().min(POPUP_ROWS) * line_height;
-        // Рамка в один пиксель вокруг списка.
-        canvas.fill(
-            left - 1.0,
-            left + width + 1.0,
-            top - 1,
-            height + 2,
-            theme.dim,
-        );
-        canvas.fill(left, left + width, top, height, theme.chrome);
+        canvas.framed((left, left + width), top, height, theme.dim, theme.chrome);
         // Строки - в части под рамкой: сдвинутая на долю строки за её края не выходит.
         let offset = (scrolled * line_height as f64).round() as usize;
         let (first, hidden) = (offset / line_height, (offset % line_height) as i32);
@@ -658,7 +650,7 @@ impl Painter {
         );
         for (row, line) in lines.iter().enumerate() {
             if self.hover == Hover::Header(row) {
-                let lit = blend(theme.shown, theme.selection, 2 * HOVER);
+                let lit = blend(theme.shown, theme.selection, super::HOVER_BUTTON);
                 let top = (row * line_height) as i32;
                 canvas.fill(0.0, canvas.area.width as f32, top, line_height, lit);
             }

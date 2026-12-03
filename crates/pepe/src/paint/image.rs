@@ -130,11 +130,7 @@ impl Painter {
             self.scaled = Some((key, pixels));
         }
         if let Some((_, pixels)) = &self.scaled {
-            for (y, row) in pixels.chunks_exact(room.0).enumerate() {
-                if let Some(target) = canvas.row(y).get_mut(..room.0) {
-                    target.copy_from_slice(row);
-                }
-            }
+            canvas.blit((pixels, room.0), room.1, 0, 0);
         }
         // Кнопка проигрывания видео: круг с треугольником посередине.
         if self.video {
@@ -188,11 +184,11 @@ impl Painter {
                 height,
             } = place;
             if self.hover == Hover::Zoom(index) {
-                let fill = blend(theme.chrome, theme.selection, 200);
+                let fill = blend(theme.chrome, theme.selection, super::HOVER_BUTTON);
                 canvas.round(
                     (left + 2.0, left + width - 2.0),
                     top + 2,
-                    height - 4,
+                    height.saturating_sub(4),
                     3.0 * scale,
                     fill,
                 );

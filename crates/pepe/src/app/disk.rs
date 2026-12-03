@@ -214,7 +214,8 @@ impl App {
             }
             (Action::Recheck, _) => self.recheck(index),
             (Action::Fail, Read::Failed(error)) => {
-                // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не изменится.
+                // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не
+                // изменится.
                 if let Some(stamp) = stamp {
                     self.file_ops.stamps.insert(path.clone(), stamp);
                 }

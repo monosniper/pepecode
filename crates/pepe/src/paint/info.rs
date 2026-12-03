@@ -11,6 +11,7 @@ const WIDE: usize = 120;
 /// Разбивает текст на строки не длиннее `room` знаков: по пробелам, а слово длиннее строки -
 /// по знакам.
 fn wrap(text: &str, room: usize) -> Vec<String> {
+    let room = room.max(1);
     let mut lines = vec![String::new()];
     for word in text.split(' ') {
         let mut word: Vec<char> = word.chars().collect();
@@ -79,14 +80,7 @@ impl Painter {
         } else {
             (at.1 as i32 - line as i32 - height as i32 - 2).max(0)
         };
-        canvas.fill(
-            left - 1.0,
-            left + width + 1.0,
-            top - 1,
-            height + 2,
-            theme.dim,
-        );
-        canvas.fill(left, left + width, top, height, theme.chrome);
+        canvas.framed((left, left + width), top, height, theme.dim, theme.chrome);
         let (x, mut y) = (left + cell, top + (line / 4) as i32);
         let color = match error {
             Some((_, false)) => super::WARNING_COLOR,
@@ -115,5 +109,6 @@ mod tests {
         assert_eq!(wrap("раз два три", 7), ["раз два", "три"]);
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("коротко", 20), ["коротко"]);
+        assert_eq!(wrap("аб", 0), ["а", "б"]);
     }
 }

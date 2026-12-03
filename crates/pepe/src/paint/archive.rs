@@ -60,7 +60,7 @@ impl Painter {
         } = self.unpack_place(scale, button);
         let lit = self.hover == Hover::Unpack;
         let fill = match lit {
-            true => blend(theme.selection, theme.text, 40),
+            true => blend(theme.selection, theme.text, super::HOVER_TEXT),
             false => theme.selection,
         };
         canvas.round(

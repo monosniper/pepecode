@@ -16,58 +16,77 @@ const FILE: char = '\u{ea7b}';
 
 const GREY: u32 = 0x9aa5b1;
 
+/// Иконки по имени файла целиком (без учёта регистра): имена, знак, цвет.
+const BY_NAME: [(&[&str], char, u32); 5] = [
+    (&["dockerfile"], '\u{e650}', 0x2496ed),
+    (&["makefile"], '\u{e673}', 0xe37933),
+    (&["license", "license.md", "copying"], '\u{e60a}', 0xcbcb41),
+    (
+        &[".gitignore", ".gitattributes", ".gitmodules"],
+        '\u{e702}',
+        0xf14e32,
+    ),
+    (&[".editorconfig"], '\u{e652}', GREY),
+];
+
+/// Иконки по расширению (без учёта регистра): расширения, знак, цвет.
+const BY_EXTENSION: [(&[&str], char, u32); 35] = [
+    (&["php"], '\u{e608}', 0x8892bf),
+    (&["rs"], '\u{e68b}', 0xdea584),
+    (&["js", "mjs", "cjs"], '\u{e60c}', 0xd4b830),
+    (&["ts"], '\u{e628}', 0x3178c6),
+    (&["jsx", "tsx"], '\u{e7ba}', 0x4fb3d1),
+    (&["html", "htm"], '\u{e60e}', 0xe44d26),
+    (&["css"], '\u{e614}', 0x42a5f5),
+    (&["scss", "sass", "less"], '\u{e603}', 0xcd6799),
+    (&["json"], '\u{eb0f}', 0xcbcb41),
+    (&["md"], '\u{e609}', 0x519aba),
+    (&["toml"], '\u{e6b2}', 0xb0683a),
+    (&["yml", "yaml"], '\u{e6a8}', 0xa074c4),
+    (&["xml"], '\u{e619}', 0xe37933),
+    (&["svg"], '\u{e698}', 0xffb13b),
+    (
+        &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"],
+        '\u{e60d}',
+        0xa074c4,
+    ),
+    (&["py"], '\u{e606}', 0x4b8bbe),
+    (&["sh", "bash", "zsh"], '\u{e691}', 0x6fae3f),
+    (&["lock"], '\u{e672}', GREY),
+    (&["sql", "db", "sqlite"], '\u{e64d}', GREY),
+    (&["go"], '\u{e627}', 0x00add8),
+    (&["c", "h"], '\u{e61e}', 0x599eff),
+    (&["cpp", "cc", "hpp"], '\u{e61d}', 0xf34b7d),
+    (&["java"], '\u{e738}', 0xb07219),
+    (&["lua"], '\u{e620}', 0x51a0cf),
+    (&["vue"], '\u{e6a0}', 0x41b883),
+    (&["twig"], '\u{e61c}', 0x8dc149),
+    (&["rb"], '\u{e739}', 0xcc342d),
+    (&["kt"], '\u{e634}', 0xa97bff),
+    (&["swift"], '\u{e755}', 0xf05138),
+    (&["txt", "log"], '\u{e64e}', GREY),
+    (&["pdf"], '\u{e67d}', 0xcc342d),
+    (&["zip", "gz", "tar", "7z", "xz"], '\u{e6aa}', GREY),
+    (&["ttf", "otf", "woff", "woff2"], '\u{e659}', GREY),
+    (&["csv"], '\u{e64a}', 0x8dc149),
+    (&["conf", "ini", "cfg", "env"], '\u{e615}', GREY),
+];
+
 /// Иконка и её цвет для файла с именем `name`: по имени целиком, иначе по расширению.
 /// Цвет `None` - у файла нет своей иконки: рисуется общая, цветом темы.
 pub fn file(name: &str) -> (char, Option<u32>) {
-    // Регистр имени и расширения не важен.
     let name = name.to_ascii_lowercase();
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    let (sign, color) = match (name.as_str(), extension) {
-        ("dockerfile", _) => ('\u{e650}', 0x2496ed),
-        (name, _) if name.starts_with("dockerfile.") => ('\u{e650}', 0x2496ed),
-        ("makefile", _) => ('\u{e673}', 0xe37933),
-        ("license" | "license.md" | "copying", _) => ('\u{e60a}', 0xcbcb41),
-        (".gitignore" | ".gitattributes" | ".gitmodules", _) => ('\u{e702}', 0xf14e32),
-        (".editorconfig", _) => ('\u{e652}', GREY),
-        (_, "php") => ('\u{e608}', 0x8892bf),
-        (_, "rs") => ('\u{e68b}', 0xdea584),
-        (_, "js" | "mjs" | "cjs") => ('\u{e60c}', 0xd4b830),
-        (_, "ts") => ('\u{e628}', 0x3178c6),
-        (_, "jsx" | "tsx") => ('\u{e7ba}', 0x4fb3d1),
-        (_, "html" | "htm") => ('\u{e60e}', 0xe44d26),
-        (_, "css") => ('\u{e614}', 0x42a5f5),
-        (_, "scss" | "sass" | "less") => ('\u{e603}', 0xcd6799),
-        (_, "json") => ('\u{eb0f}', 0xcbcb41),
-        (_, "md") => ('\u{e609}', 0x519aba),
-        (_, "toml") => ('\u{e6b2}', 0xb0683a),
-        (_, "yml" | "yaml") => ('\u{e6a8}', 0xa074c4),
-        (_, "xml") => ('\u{e619}', 0xe37933),
-        (_, "svg") => ('\u{e698}', 0xffb13b),
-        (_, "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico") => ('\u{e60d}', 0xa074c4),
-        (_, "py") => ('\u{e606}', 0x4b8bbe),
-        (_, "sh" | "bash" | "zsh") => ('\u{e691}', 0x6fae3f),
-        (_, "lock") => ('\u{e672}', GREY),
-        (_, "sql" | "db" | "sqlite") => ('\u{e64d}', GREY),
-        (_, "go") => ('\u{e627}', 0x00add8),
-        (_, "c" | "h") => ('\u{e61e}', 0x599eff),
-        (_, "cpp" | "cc" | "hpp") => ('\u{e61d}', 0xf34b7d),
-        (_, "java") => ('\u{e738}', 0xb07219),
-        (_, "lua") => ('\u{e620}', 0x51a0cf),
-        (_, "vue") => ('\u{e6a0}', 0x41b883),
-        (_, "twig") => ('\u{e61c}', 0x8dc149),
-        (_, "rb") => ('\u{e739}', 0xcc342d),
-        (_, "kt") => ('\u{e634}', 0xa97bff),
-        (_, "swift") => ('\u{e755}', 0xf05138),
-        (_, "txt" | "log") => ('\u{e64e}', GREY),
-        (_, "pdf") => ('\u{e67d}', 0xcc342d),
-        (_, "zip" | "gz" | "tar" | "7z" | "xz") => ('\u{e6aa}', GREY),
-        (_, "ttf" | "otf" | "woff" | "woff2") => ('\u{e659}', GREY),
-        (_, "csv") => ('\u{e64a}', 0x8dc149),
-        (_, "conf" | "ini" | "cfg" | "env") => ('\u{e615}', GREY),
-        _ => return (FILE, None),
+    // `Dockerfile.dev` - тот же Dockerfile.
+    let whole = match name.starts_with("dockerfile.") {
+        true => "dockerfile",
+        false => name.as_str(),
     };
+    let by_name = BY_NAME.iter().find(|(names, ..)| names.contains(&whole));
+    let found = by_name
+        .or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| extensions.contains(&extension)));
 
-    (sign, Some(color))
+    found.map_or((FILE, None), |&(_, sign, color)| (sign, Some(color)))
 }
 
 #[cfg(test)]
@@ -90,59 +109,21 @@ mod tests {
     #[test]
     fn every_icon_is_in_the_font() {
         let mut painter = crate::paint::Painter::new();
-        let names = [
-            "Dockerfile",
-            "Makefile",
-            "LICENSE",
-            ".gitignore",
-            ".editorconfig",
-            "a.php",
-            "a.rs",
-            "a.js",
-            "a.ts",
-            "a.tsx",
-            "a.html",
-            "a.css",
-            "a.scss",
-            "a.json",
-            "a.md",
-            "a.toml",
-            "a.yml",
-            "a.xml",
-            "a.svg",
-            "a.png",
-            "a.py",
-            "a.sh",
-            "a.lock",
-            "a.sql",
-            "a.go",
-            "a.c",
-            "a.cpp",
-            "a.java",
-            "a.lua",
-            "a.vue",
-            "a.twig",
-            "a.rb",
-            "a.kt",
-            "a.swift",
-            "a.txt",
-            "a.pdf",
-            "a.zip",
-            "a.ttf",
-            "a.csv",
-            "a.conf",
-            "a",
-        ];
-        let signs = names.iter().map(|name| file(name).0);
+        let files = BY_NAME
+            .iter()
+            .chain(&BY_EXTENSION)
+            .map(|&(_, sign, _)| sign);
         let ui = [
             CHEVRON_RIGHT,
             CHEVRON_DOWN,
             CLOSE,
+            SETTINGS,
             DIRTY,
             FOLDER,
             FOLDER_OPEN,
+            FILE,
         ];
-        for sign in signs.chain(ui) {
+        for sign in files.chain(ui) {
             assert!(painter.has_glyph(sign), "нет знака {sign:?}");
         }
         assert!(!painter.has_glyph('\u{e001}'));
