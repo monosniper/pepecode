@@ -69,11 +69,12 @@ pub enum Language {
     Html,
     Json,
     Css,
+    Sql,
 }
 
 impl Language {
     /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 7] = [
+    pub const MODULES: [&'static str; 8] = [
         "php",
         "javascript",
         "typescript",
@@ -81,6 +82,7 @@ impl Language {
         "html",
         "json",
         "css",
+        "sql",
     ];
 
     /// Язык файла по расширению.
@@ -95,6 +97,7 @@ impl Language {
             "html" | "htm" => Self::Html,
             "json" => Self::Json,
             "css" => Self::Css,
+            "sql" => Self::Sql,
             _ => return None,
         })
     }
@@ -110,6 +113,7 @@ impl Language {
             Self::Html => "html",
             Self::Json => "json",
             Self::Css => "css",
+            Self::Sql => "sql",
         }
     }
 
@@ -123,6 +127,7 @@ impl Language {
             Self::Html => 4,
             Self::Json => 5,
             Self::Css => 6,
+            Self::Sql => 7,
         }
     }
 
@@ -165,6 +170,10 @@ impl Language {
             Self::Css => (
                 tree_sitter_css::LANGUAGE.into(),
                 tree_sitter_css::HIGHLIGHTS_QUERY.into(),
+            ),
+            Self::Sql => (
+                tree_sitter_sequel::LANGUAGE.into(),
+                tree_sitter_sequel::HIGHLIGHTS_QUERY.into(),
             ),
         }
     }
@@ -720,9 +729,16 @@ mod tests {
     }
 
     #[test]
+    fn sql_keywords_and_strings_are_colored() {
+        let sql = colored(Language::Sql, "SELECT id FROM users WHERE name = 'a';\n", 0);
+
+        assert!(has(&sql, "SELECT", Class::Keyword) && has(&sql, "'a'", Class::String));
+    }
+
+    #[test]
     fn every_grammar_loads_its_query() {
         use Language::*;
-        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html, Json, Css] {
+        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html, Json, Css, Sql] {
             assert!(Grammar::new(language).is_ok(), "{language:?}");
         }
     }
