@@ -8,6 +8,7 @@ mod clipboard;
 mod dialog;
 mod git;
 mod lsp;
+mod markdown;
 mod paint;
 mod picture;
 mod process;

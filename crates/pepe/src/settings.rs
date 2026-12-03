@@ -265,7 +265,7 @@ mod tests {
 
         assert_eq!(
             settings.languages,
-            [false, true, true, true, true, true, true, true]
+            [false, true, true, true, true, true, true, true, true]
         );
         assert_eq!(
             problems,

@@ -79,11 +79,12 @@ pub enum Language {
     Json,
     Css,
     Sql,
+    Markdown,
 }
 
 impl Language {
     /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 8] = [
+    pub const MODULES: [&'static str; 9] = [
         "php",
         "javascript",
         "typescript",
@@ -92,6 +93,7 @@ impl Language {
         "json",
         "css",
         "sql",
+        "markdown",
     ];
 
     /// Язык файла по расширению.
@@ -107,6 +109,7 @@ impl Language {
             "json" => Self::Json,
             "css" => Self::Css,
             "sql" => Self::Sql,
+            "md" | "markdown" => Self::Markdown,
             _ => return None,
         })
     }
@@ -123,6 +126,7 @@ impl Language {
             Self::Json => "json",
             Self::Css => "css",
             Self::Sql => "sql",
+            Self::Markdown => "markdown",
         }
     }
 
@@ -137,6 +141,7 @@ impl Language {
             Self::Json => 5,
             Self::Css => 6,
             Self::Sql => 7,
+            Self::Markdown => 8,
         }
     }
 
@@ -186,6 +191,9 @@ impl Language {
                 tree_sitter_sequel::LANGUAGE.into(),
                 tree_sitter_sequel::HIGHLIGHTS_QUERY.into(),
             ),
+            // Markdown размечает `markdown::classes`, грамматика ему не нужна: пустой запрос
+            // ничего не красит.
+            Self::Markdown => (tree_sitter_json::LANGUAGE.into(), String::new()),
         }
     }
 }
@@ -268,6 +276,14 @@ fn colors(
     language: Language,
     text: &[u8],
 ) -> Result<(Colors, Folds, Contracts, Heirs), String> {
+    // Markdown размечается своим разборщиком: у его грамматики tree-sitter два вложенных
+    // разбора, а подсветке хватает разметки CommonMark.
+    if language == Language::Markdown {
+        let classes = crate::markdown::classes(text);
+        let colors = lines(text).map(|line| spans(&classes[line])).collect();
+
+        return Ok((colors, Vec::new(), Vec::new(), Vec::new()));
+    }
     let mut classes = vec![None; text.len()];
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
         let grammar = grammars
@@ -836,7 +852,8 @@ mod tests {
         assert_eq!(Language::of(Path::new("a/B.PHP")), Some(Language::Php));
         assert_eq!(Language::of(Path::new("x.tsx")), Some(Language::Tsx));
         assert_eq!(Language::of(Path::new("Makefile")), None);
-        assert_eq!(Language::of(Path::new("x.md")), None);
+        assert_eq!(Language::of(Path::new("x.md")), Some(Language::Markdown));
+        assert_eq!(Language::of(Path::new("x.txt")), None);
         assert_eq!(Language::MODULES[Language::Tsx.module()], "typescript");
     }
 }
