@@ -30,8 +30,8 @@ pub(super) enum Asked {
     Hover(PathBuf, u64, (usize, usize, usize)),
     /// Вариантов дополнения для файла в этом состоянии текста.
     Complete(PathBuf, u64),
-    /// Подсказки о слове под указателем в файле.
-    Info(PathBuf),
+    /// Подсказки о слове под указателем: файл, состояние его текста и слово.
+    Info(PathBuf, u64, super::info::Word),
     /// Семантических токенов файла в этом состоянии текста.
     Tokens(PathBuf, u64),
     /// Символов проекта по части имени.
@@ -109,7 +109,7 @@ pub(super) enum Kind {
     /// Вариантов дополнения.
     Complete,
     /// Подсказки о слове под указателем.
-    Info,
+    Info(super::info::Word),
 }
 
 impl Kind {
@@ -118,7 +118,7 @@ impl Kind {
             Kind::Places(method) => method,
             Kind::Hover(_) | Kind::Parent(_) => "textDocument/definition",
             Kind::Complete => "textDocument/completion",
-            Kind::Info => "textDocument/hover",
+            Kind::Info(_) => "textDocument/hover",
         }
     }
 }
@@ -391,11 +391,11 @@ impl App {
                 self.completed(file, state, result);
             }
             (Asked::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
-            (Asked::Info(file), None) => {
+            (Asked::Info(file, revision, word), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
-                self.answered_info(file, result);
+                self.answered_info((file, revision, word), result);
             }
-            (Asked::Info(_), Some(_)) => {}
+            (Asked::Info(..), Some(_)) => {}
             (Asked::Tokens(file, revision), None) => {
                 let data = message.pointer("/result/data").and_then(Value::as_array);
                 let numbers: Vec<u64> = data
@@ -605,7 +605,7 @@ pub(super) fn send(service: &mut Service, question: Question) {
         Kind::Hover(word) => Asked::Hover(file, state, word),
         Kind::Parent(interface) => Asked::Parent(file, interface),
         Kind::Complete => Asked::Complete(file, state),
-        Kind::Info => Asked::Info(file),
+        Kind::Info(word) => Asked::Info(file, state, word),
     };
     service.asked.insert(id, asked);
 }

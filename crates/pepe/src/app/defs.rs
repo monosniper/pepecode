@@ -116,7 +116,7 @@ impl App {
     /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
     /// (`textDocument/hover`); ответ приходит событием `Served`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
-    pub(super) fn ask_info(&mut self, cursor: Cursor) {
+    pub(super) fn ask_info(&mut self, word: super::info::Word) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
@@ -136,7 +136,11 @@ impl App {
         service
             .asked
             .retain(|_, asked| !matches!(asked, Asked::Info(..)));
-        let question = Question::at(editor, language, Kind::Info, cursor);
+        let cursor = Cursor {
+            line: word.0,
+            column: word.1,
+        };
+        let question = Question::at(editor, language, Kind::Info(word), cursor);
         send(service, question);
     }
 

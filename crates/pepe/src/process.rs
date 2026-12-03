@@ -45,7 +45,43 @@ pub fn run(
     input: Option<&str>,
     limit: Duration,
 ) -> Result<Ran, String> {
+    let (success, said, failed) = launch(program.as_ref(), arguments, directory, input, limit)?;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+
+    Ok(Ran {
+        success,
+        said: text(said),
+        failed: text(failed),
+    })
+}
+
+/// Вывод программы байтами, как `run` со сроком `limit`; `Err` - не запустилась, не
+/// уложилась в срок или завершилась с ошибкой.
+pub fn output(
+    program: impl AsRef<OsStr>,
+    arguments: &[impl AsRef<OsStr>],
+    limit: Duration,
+) -> Result<Vec<u8>, String> {
     let program = program.as_ref();
+    let (success, said, failed) = launch(program, arguments, None, None, limit)?;
+    match success {
+        true => Ok(said),
+        false => Err(format!(
+            "{}: {}",
+            program.display(),
+            String::from_utf8_lossy(&failed).trim()
+        )),
+    }
+}
+
+/// Запуск для `run` и `output`: успех, stdout и stderr байтами.
+fn launch(
+    program: &OsStr,
+    arguments: &[impl AsRef<OsStr>],
+    directory: Option<&Path>,
+    input: Option<&str>,
+    limit: Duration,
+) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
     let mut command = Command::new(program);
     command
         .process_group(0)
@@ -77,7 +113,7 @@ pub fn run(
             let mut said = Vec::new();
             let _ = pipe.read_to_end(&mut said);
 
-            String::from_utf8_lossy(&said).into_owned()
+            said
         })
     };
     let said = child.stdout.take().map(|pipe| read(Box::new(pipe)));
@@ -93,7 +129,7 @@ pub fn run(
             }
         }
     };
-    let join = |reader: Option<thread::JoinHandle<String>>| {
+    let join = |reader: Option<thread::JoinHandle<Vec<u8>>>| {
         reader
             .and_then(|reader| reader.join().ok())
             .unwrap_or_default()
@@ -101,11 +137,7 @@ pub fn run(
     let (said, failed) = (join(said), join(failed));
     let status = status.ok_or_else(|| format!("нет ответа за {} с", limit.as_secs()))?;
 
-    Ok(Ran {
-        success: status.success(),
-        said,
-        failed,
-    })
+    Ok((status.success(), said, failed))
 }
 
 /// Как `run`, но успех - это вывод программы, а отказ - её сообщение об ошибке.

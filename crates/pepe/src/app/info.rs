@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::Cursor;
 use serde_json::Value;
 
 use super::{App, Event};
@@ -30,9 +29,10 @@ pub struct InfoLine {
     pub(super) code: bool,
 }
 
-/// Показанная подсказка: о каком слове какого файла и её строки.
+/// Показанная подсказка: о каком слове какого файла в каком состоянии текста и её строки.
 pub struct Info {
     pub(super) file: PathBuf,
+    pub(super) revision: u64,
     pub(super) word: Word,
     pub(super) lines: Vec<InfoLine>,
 }
@@ -74,6 +74,7 @@ impl App {
         {
             self.hint.info = Some(Info {
                 file: key.0,
+                revision: key.1,
                 word,
                 lines: lines.clone(),
             });
@@ -85,19 +86,18 @@ impl App {
 
     /// Указатель простоял на слове: о нём спрашивается языковой сервер.
     pub(super) fn lingered(&mut self) {
-        if let Some((line, start, _)) = self.hint.lingering {
-            self.ask_info(Cursor {
-                line,
-                column: start,
-            });
+        if let Some(word) = self.hint.lingering {
+            self.ask_info(word);
         }
     }
 
-    /// Ответ сервера о слове файла `file`: строки подсказки готовятся в фоновом потоке.
-    pub(super) fn answered_info(&mut self, file: PathBuf, result: &Value) {
-        let Some(word) = self.hint.lingering else {
-            return;
-        };
+    /// Ответ сервера о слове `word` файла `file` в состоянии текста `revision`: строки
+    /// подсказки готовятся в фоновом потоке.
+    pub(super) fn answered_info(
+        &mut self,
+        (file, revision, word): (PathBuf, u64, Word),
+        result: &Value,
+    ) {
         let shown = self
             .tabs
             .get(self.active)
@@ -113,7 +113,12 @@ impl App {
         let language = Language::of(&file);
         thread::spawn(move || {
             let lines = lines(&text, language);
-            let info = Info { file, word, lines };
+            let info = Info {
+                file,
+                revision,
+                word,
+                lines,
+            };
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Informed(id, info));
         });
@@ -121,13 +126,12 @@ impl App {
 
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     pub(super) fn informed(&mut self, id: u64, info: Info) {
-        if let Some(key) = self.info_key(info.word) {
-            // ponytail: кэш просто сбрасывается, когда разросся.
-            if self.hint.infos.len() > 500 {
-                self.hint.infos.clear();
-            }
-            self.hint.infos.insert(key, info.lines.clone());
+        // ponytail: кэш просто сбрасывается, когда разросся.
+        if self.hint.infos.len() > 500 {
+            self.hint.infos.clear();
         }
+        let key = (info.file.clone(), info.revision, info.word);
+        self.hint.infos.insert(key, info.lines.clone());
         if id == self.hint.linger_id && self.hint.lingering == Some(info.word) {
             self.hint.info = Some(info);
             self.redraw();

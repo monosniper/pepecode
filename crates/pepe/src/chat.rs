@@ -107,19 +107,24 @@ impl Chat {
         let scribe = move || {
             let (script, proxy) = (script.clone(), proxy.clone());
 
+            // Файл открывается при первой удачной попытке и держится до конца потока.
+            let mut file: Option<fs::File> = None;
             move |told: Told| {
-                if let (Told::Wrote(text), Ok(mut file)) =
-                    (&told, OpenOptions::new().append(true).open(&script))
-                {
+                if let Told::Wrote(text) = &told {
+                    if file.is_none() {
+                        file = OpenOptions::new().append(true).open(&script).ok();
+                    }
                     // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и
                     // так.
-                    let _ = file.write_all(text.as_bytes());
+                    if let Some(file) = &mut file {
+                        let _ = file.write_all(text.as_bytes());
+                    }
                 }
 
                 proxy.send_event(Event::Chat(script.clone(), told)).is_ok()
             }
         };
-        let complain = scribe();
+        let mut complain = scribe();
         thread::spawn(move || {
             // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча. Сверх
             // 64 КБ вывод дочитывается в никуда: закрытый канал уронил бы claude на записи.
@@ -131,7 +136,7 @@ impl Chat {
                 complain(Told::Wrote(format!("[claude] {}\n", said.trim())));
             }
         });
-        let tell = scribe();
+        let mut tell = scribe();
         thread::spawn(move || {
             let mut open = false;
             let events = BufReader::new(output).split(b'\n').map_while(Result::ok);
