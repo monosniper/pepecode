@@ -483,9 +483,16 @@ impl App {
             if latest.load(Ordering::Relaxed) != id {
                 return;
             }
-            let (mut lines, more) = search(&root, &text);
+            // Набрано новое искомое: этот поиск бросает работу на любом шаге.
+            let stale = || latest.load(Ordering::Relaxed) != id;
+            let (mut lines, more) = search(&root, &text, &stale);
             // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
-            let guess = lines.is_empty().then(|| guess(&root, &text)).flatten();
+            let guess = (lines.is_empty() && !stale())
+                .then(|| guess(&root, &text, &stale))
+                .flatten();
+            if stale() {
+                return;
+            }
             tint(&mut lines, &enabled);
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Grepped(id, lines, more, guess));
@@ -613,27 +620,30 @@ fn tint(lines: &mut [Line], enabled: &[bool]) {
     }
 }
 
-fn search(root: &Path, text: &str) -> (Vec<Line>, bool) {
+/// Строки проекта с искомым: отслеживаемые файлы - `git grep`, неотслеживаемые - чтением.
+/// `stale` - поиск устарел: работа бросается.
+fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Line>, bool) {
     let query = Query::new(text);
     // `git grep` идёт, пока перечисляются неотслеживаемые файлы.
-    let grepping = {
-        let (root, text) = (root.to_owned(), text.to_owned());
-        thread::spawn(move || tracked(&root, &text))
-    };
-    let untracked = Process::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "-o", "--exclude-standard", "-z"])
-        .output()
-        .ok()
-        .filter(|listed| listed.status.success());
+    let (lines, untracked) = thread::scope(|scope| {
+        let grepping = scope.spawn(|| tracked(root, text, stale));
+        let untracked = Process::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["ls-files", "-o", "--exclude-standard", "-z"])
+            .output()
+            .ok()
+            .filter(|listed| listed.status.success());
+
+        (grepping.join().unwrap_or_default(), untracked)
+    });
     let Some(untracked) = untracked else {
         let mut files = Vec::new();
         super::prompt::walk(root, Path::new(""), &mut files);
 
-        return limit(look_all(root, &files, &query));
+        return limit(look_all(root, &files, &query, stale));
     };
-    let mut lines = grepping.join().unwrap_or_default();
+    let mut lines = lines;
     let files = untracked
         .stdout
         .split(|&byte| byte == 0)
@@ -641,14 +651,19 @@ fn search(root: &Path, text: &str) -> (Vec<Line>, bool) {
     let files: Vec<PathBuf> = files
         .map(|file| PathBuf::from(String::from_utf8_lossy(file).into_owned()))
         .collect();
-    lines.extend(look_all(root, &files, &query));
+    lines.extend(look_all(root, &files, &query, stale));
 
     limit(lines)
 }
 
 /// Строки файлов `files` проекта `root`, где есть искомое: файлы делятся между потоками по
 /// числу ядер, порядок файлов сохраняется.
-fn look_all(root: &Path, files: &[PathBuf], query: &Query) -> Vec<Line> {
+fn look_all(
+    root: &Path,
+    files: &[PathBuf],
+    query: &Query,
+    stale: &(dyn Fn() -> bool + Sync),
+) -> Vec<Line> {
     let threads = thread::available_parallelism().map_or(1, |count| count.get());
     let chunk = files.len().div_ceil(threads).max(1);
 
@@ -658,6 +673,7 @@ fn look_all(root: &Path, files: &[PathBuf], query: &Query) -> Vec<Line> {
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
+                        .take_while(|_| !stale())
                         .flat_map(|file| look(root, file, query))
                         .collect::<Vec<_>>()
                 })
@@ -673,8 +689,9 @@ fn look_all(root: &Path, files: &[PathBuf], query: &Query) -> Vec<Line> {
 
 /// Имя из проекта, ближайшее к искомому `text` с опечаткой: из слов отслеживаемых файлов,
 /// начинающихся с тех же двух букв, - отличающееся не больше чем на одну правку на четыре
-/// знака. Искомое не одним словом подсказки не получает.
-fn guess(root: &Path, text: &str) -> Option<String> {
+/// знака. Искомое не одним словом подсказки не получает. Слова читаются потоком, не больше
+/// `WORDS` разных; `stale` - поиск устарел: `git grep` убивается.
+fn guess(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Option<String> {
     let word = |sign: char| sign.is_alphanumeric() || sign == '_';
     let length = text.chars().count();
     if length < 4 || !text.chars().all(word) {
@@ -682,32 +699,49 @@ fn guess(root: &Path, text: &str) -> Option<String> {
     }
     let head: String = text.chars().take(2).collect();
     let pattern = format!("\\b{head}[[:alnum:]_]*");
-    let found = Process::new("git")
+    let mut command = Process::new("git");
+    command
         .arg("-C")
         .arg(root)
         .args(["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern])
-        .stderr(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = std::os::unix::process::CommandExt::process_group(&mut command, 0)
+        .spawn()
         .ok()?;
-    let lower = |text: &str| {
-        text.chars()
-            .flat_map(char::to_lowercase)
-            .collect::<Vec<char>>()
-    };
-    let wanted = lower(text);
     let limit = (length / 4).max(1);
-    let words: std::collections::HashSet<&str> = (found.stdout.split(|&byte| byte == b'\n'))
-        .filter_map(|word| std::str::from_utf8(word).ok())
-        .collect();
+    let mut words = std::collections::HashSet::new();
+    if let Some(output) = child.stdout.take() {
+        for word in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+            if stale() || words.len() >= WORDS {
+                break;
+            }
+            let Ok(word) = String::from_utf8(word) else {
+                continue;
+            };
+            if word != text && word.chars().count().abs_diff(length) <= limit {
+                words.insert(word);
+            }
+        }
+    }
+    crate::process::end(child);
+    let wanted = crate::fuzzy::lower(text);
 
     words
         .into_iter()
-        .filter(|word| *word != text && word.chars().count().abs_diff(length) <= limit)
-        .map(|word| (crate::fuzzy::distance(&wanted, &lower(word)), word))
+        .map(|word| {
+            (
+                crate::fuzzy::distance(&wanted, &crate::fuzzy::lower(&word)),
+                word,
+            )
+        })
         .filter(|&(distance, _)| distance <= limit)
-        .min_by_key(|&(distance, word)| (distance, word.len()))
-        .map(|(_, word)| word.to_owned())
+        .min_by(|a, b| (a.0, a.1.len()).cmp(&(b.0, b.1.len())))
+        .map(|(_, word)| word)
 }
+
+/// Сколько разных слов читается для подсказки об опечатке.
+const WORDS: usize = 100_000;
 
 fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
     let more = lines.len() > LINES;
@@ -718,7 +752,7 @@ fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
 
 /// Строки отслеживаемых файлов от `git grep`: без учёта регистра, если в искомом нет
 /// заглавных. Чтение останавливается на `LINES + 1` строке.
-fn tracked(root: &Path, text: &str) -> Vec<Line> {
+fn tracked(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Vec<Line> {
     let mut command = Process::new("git");
     command
         .arg("-C")
@@ -740,6 +774,9 @@ fn tracked(root: &Path, text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     if let Some(output) = child.stdout.take() {
         for row in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+            if stale() {
+                break;
+            }
             lines.extend(parse(root, &row, text.chars().count()));
             if lines.len() > LINES {
                 break;
@@ -827,6 +864,32 @@ fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_search_drops_its_work() {
+        let root = std::env::temp_dir().join(format!("pepe-grep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |arguments: &[&str]| {
+            let done = Process::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{arguments:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("tracked.txt"), "a needle here\n").unwrap();
+        git(&["add", "tracked.txt"]);
+        std::fs::write(root.join("new.txt"), "another needle\n").unwrap();
+        let (fresh, _) = search(&root, "needle", &|| false);
+        assert_eq!(fresh.len(), 2);
+        let (stale, _) = search(&root, "needle", &|| true);
+        assert!(stale.is_empty());
+        assert_eq!(guess(&root, "neddle", &|| false), Some("needle".into()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn git_grep_row_gives_the_place_in_characters() {

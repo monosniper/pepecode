@@ -132,7 +132,9 @@ impl App {
                 .collect();
             for id in stale {
                 service.asked.remove(&id);
-                service.server.notify("$/cancelRequest", json!({"id": id}), None);
+                service
+                    .server
+                    .notify("$/cancelRequest", json!({"id": id}), None);
             }
             service.wanted = None;
         }
