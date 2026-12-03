@@ -134,25 +134,7 @@ impl Painter {
             }
         };
         write(self, canvas, "Настройки", SECTIONS_LEFT, TITLE, theme.dim);
-        for (index, name) in sections.iter().enumerate() {
-            let row = TOP + index;
-            if index == section && fits(row) {
-                canvas.fill(0.0, aside, (row * line) as i32, line, theme.shown);
-                canvas.fill(0.0, 2.0 * scale, (row * line) as i32, line, theme.cursor);
-            }
-            write(
-                self,
-                canvas,
-                name,
-                SECTIONS_LEFT,
-                row,
-                if index == section {
-                    theme.text
-                } else {
-                    theme.dim
-                },
-            );
-        }
+        self.sections(canvas, scale, sections, section);
         write(
             self,
             canvas,
@@ -177,28 +159,7 @@ impl Painter {
                 Control::Toggle(on, state) => {
                     write(self, canvas, &row.label, ROWS_LEFT, top, theme.text);
                     if fits(top) {
-                        // Переключатель: дорожка-пилюля и круглый ползунок, сдвинутый вправо
-                        // у включённого.
-                        let (wide, tall, gap) =
-                            (34.0 * scale, (18.0 * scale) as usize, 3.0 * scale);
-                        let left = VALUE_LEFT * cell;
-                        let above = y + (line.saturating_sub(tall) / 2) as i32;
-                        let track = if *on { theme.cursor } else { theme.shown };
-                        canvas.round((left, left + wide), above, tall, tall as f32 / 2.0, track);
-                        let knob = tall as f32 - 2.0 * gap;
-                        let from = if *on {
-                            left + wide - gap - knob
-                        } else {
-                            left + gap
-                        };
-                        let dot = if *on { theme.background } else { theme.dim };
-                        canvas.round(
-                            (from, from + knob),
-                            above + gap as i32,
-                            knob as usize,
-                            knob / 2.0,
-                            dot,
-                        );
+                        self.toggle(canvas, scale, y, *on);
                     }
                     write(self, canvas, state, VALUE_LEFT + 5.0, top, theme.dim);
                 }
@@ -206,39 +167,7 @@ impl Painter {
                     if !fits(top + TALL - 2) {
                         continue;
                     }
-                    for (card, (name, background, text, sample)) in themes.iter().enumerate() {
-                        let left = (ROWS_LEFT + card as f32 * (SWATCH + 1.0)) * cell;
-                        let (right, tall) = (left + SWATCH * cell, (TALL - 1) * line);
-                        // Рамка: яркая у выбранной темы, а у строки под клавишами - у той же карточки.
-                        let frame = if card == *selected {
-                            theme.cursor
-                        } else {
-                            theme.shown
-                        };
-                        let edge = 2.0 * scale;
-                        let corner = 6.0 * scale;
-                        canvas.round(
-                            (left - edge, right + edge),
-                            y - edge as i32,
-                            tall + 2 * edge as usize,
-                            corner + edge,
-                            frame,
-                        );
-                        canvas.round((left, right), y, tall, corner, *background);
-                        let mut at = left + cell;
-                        for (word, color) in sample {
-                            let width = self.measure(*word, scale);
-                            self.write(canvas, scale, *word, (at, y), *color);
-                            at += width;
-                        }
-                        self.write(
-                            canvas,
-                            scale,
-                            name.as_str(),
-                            (left + cell, y + line as i32),
-                            *text,
-                        );
-                    }
+                    self.swatches(canvas, scale, y, themes, *selected);
                     if chosen {
                         let below = (top + TALL - 1) * line;
                         canvas.fill(
@@ -251,6 +180,85 @@ impl Painter {
                     }
                 }
             }
+        }
+    }
+
+    /// Список разделов слева: выбранный `section` - на подложке с чертой у края.
+    fn sections(&mut self, canvas: &mut Canvas, scale: f32, sections: &[&str], section: usize) {
+        let theme = self.theme;
+        let (line, cell) = (line_height(scale), self.cell_width(scale));
+        let bottom = text_height(canvas.area.height, scale);
+        let aside = (SECTIONS_LEFT + SECTIONS_WIDTH) * cell;
+        for (index, name) in sections.iter().enumerate() {
+            let row = TOP + index;
+            if (row + 1) * line > bottom {
+                break;
+            }
+            let y = (row * line) as i32;
+            let color = match index == section {
+                true => {
+                    canvas.fill(0.0, aside, y, line, theme.shown);
+                    canvas.fill(0.0, 2.0 * scale, y, line, theme.cursor);
+                    theme.text
+                }
+                false => theme.dim,
+            };
+            self.write(canvas, scale, name, (SECTIONS_LEFT * cell, y), color);
+        }
+    }
+
+    /// Переключатель в строке с верхом `y`: дорожка-пилюля и круглый ползунок, сдвинутый
+    /// вправо у включённого.
+    fn toggle(&mut self, canvas: &mut Canvas, scale: f32, y: i32, on: bool) {
+        let theme = self.theme;
+        let (line, cell) = (line_height(scale), self.cell_width(scale));
+        let (wide, tall, gap) = (34.0 * scale, (18.0 * scale) as usize, 3.0 * scale);
+        let left = VALUE_LEFT * cell;
+        let above = y + (line.saturating_sub(tall) / 2) as i32;
+        let track = if on { theme.cursor } else { theme.shown };
+        canvas.round((left, left + wide), above, tall, tall as f32 / 2.0, track);
+        let knob = tall as f32 - 2.0 * gap;
+        let from = if on {
+            left + wide - gap - knob
+        } else {
+            left + gap
+        };
+        let dot = if on { theme.background } else { theme.dim };
+        let top = above + gap as i32;
+        canvas.round((from, from + knob), top, knob as usize, knob / 2.0, dot);
+    }
+
+    /// Карточки тем с верхом `y`: фон, образец текста её цветами и имя; рамка яркая у
+    /// выбранной `selected`.
+    fn swatches(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        y: i32,
+        themes: &[Card],
+        selected: usize,
+    ) {
+        let theme = self.theme;
+        let (line, cell) = (line_height(scale), self.cell_width(scale));
+        for (card, (name, background, text, sample)) in themes.iter().enumerate() {
+            let left = (ROWS_LEFT + card as f32 * (SWATCH + 1.0)) * cell;
+            let (right, tall) = (left + SWATCH * cell, (TALL - 1) * line);
+            let frame = if card == selected {
+                theme.cursor
+            } else {
+                theme.shown
+            };
+            let (edge, corner) = (2.0 * scale, 6.0 * scale);
+            let outer = (left - edge, right + edge);
+            let (top, size) = (y - edge as i32, tall + 2 * edge as usize);
+            canvas.round(outer, top, size, corner + edge, frame);
+            canvas.round((left, right), y, tall, corner, *background);
+            let mut at = left + cell;
+            for (word, color) in sample {
+                at += self.write(canvas, scale, word, (at, y), *color);
+            }
+            let below = (left + cell, y + line as i32);
+            self.write(canvas, scale, name.as_str(), below, *text);
         }
     }
 }
