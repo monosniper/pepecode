@@ -75,6 +75,8 @@ pub(super) struct Menu {
     pub(super) all: Vec<(String, String)>,
     pub(super) origin: Vec<usize>,
     pub(super) marks: Vec<Vec<usize>>,
+    /// Ширина списка в знаках по строкам `rows`.
+    pub(super) widest: usize,
 }
 
 impl Menu {
@@ -85,6 +87,7 @@ impl Menu {
             picked: 0,
             origin: (0..rows.len()).collect(),
             marks: vec![Vec::new(); rows.len()],
+            widest: paint::widest(&rows),
             all: rows.clone(),
             rows,
             kind,
@@ -113,6 +116,7 @@ impl Menu {
                 self.marks.push(marks);
             }
         }
+        self.widest = paint::widest(&self.rows);
         self.picked = 0;
         self.scroll.reset();
     }
@@ -122,11 +126,9 @@ impl Menu {
         self.origin.get(row).copied().unwrap_or(row)
     }
 
-    /// Строки списка: подпись и пояснение.
-    pub(super) fn shown(&self) -> Vec<(&str, &str)> {
-        (self.rows.iter())
-            .map(|(label, hint)| (label.as_str(), hint.as_str()))
-            .collect()
+    /// Число строк и ширина списка: по ним считается его место.
+    pub(super) fn size(&self) -> (usize, usize) {
+        (self.rows.len(), self.widest)
     }
 }
 
@@ -196,13 +198,12 @@ impl App {
         };
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
-        let rows = menu.shown();
         let point = (self.mouse.at.x, self.mouse.at.y);
         let row = (self.painter).popup_row(
             point,
             (menu.at, menu.scroll.top()),
             scale,
-            &rows,
+            menu.size(),
             area,
             menu.files(),
         );
@@ -304,13 +305,12 @@ impl App {
         };
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
-        let rows = menu.shown();
         let point = (self.mouse.at.x, self.mouse.at.y);
         let row = (self.painter).popup_row(
             point,
             (menu.at, menu.scroll.top()),
             scale,
-            &rows,
+            menu.size(),
             area,
             menu.files(),
         );

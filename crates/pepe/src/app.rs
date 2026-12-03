@@ -703,14 +703,13 @@ impl App {
         }
         if let Some(menu) = &self.menu {
             // Длинный список виден окном с `top`.
-            let rows = menu.shown();
             let files = menu.files();
             let place = (menu.at, menu.scroll.top());
             (self.painter).popup(
                 &mut pane,
                 scale,
                 place,
-                &rows,
+                (menu.rows.as_slice(), menu.widest),
                 menu.picked,
                 files,
                 &menu.marks,
@@ -724,7 +723,7 @@ impl App {
                     &mut pane,
                     scale,
                     (above, 0.0),
-                    &[(found.as_str(), "")],
+                    (&[(found.as_str(), "")], found.chars().count()),
                     usize::MAX,
                     false,
                     &[],
@@ -824,8 +823,9 @@ impl App {
                 layout.pane.width as f64 * 0.25,
                 layout.pane.height as f64 * 0.3,
             );
+            let list = (rows.as_slice(), paint::widest(&rows));
             self.painter
-                .popup(&mut pane, scale, (at, 0.0), &rows, *step, false, &[]);
+                .popup(&mut pane, scale, (at, 0.0), list, *step, false, &[]);
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);

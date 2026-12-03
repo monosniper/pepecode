@@ -221,12 +221,11 @@ impl App {
                     );
                 }
                 if let Some(menu) = &self.menu {
-                    let rows = menu.shown();
                     let row = self.painter.popup_row(
                         point,
                         (menu.at, menu.scroll.top()),
                         scale,
-                        &rows,
+                        menu.size(),
                         pane,
                         menu.files(),
                     );

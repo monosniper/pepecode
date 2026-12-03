@@ -164,6 +164,14 @@ pub fn tree_page(height: usize, scale: f32) -> f64 {
     height as f64 / line_height(scale) as f64
 }
 
+/// Ширина всплывающего списка в знаках: самая длинная подпись вместе с пояснением.
+pub fn widest<L: AsRef<str>, H: AsRef<str>>(rows: &[(L, H)]) -> usize {
+    (rows.iter())
+        .map(|(label, hint)| label.as_ref().chars().count() + hint.as_ref().chars().count())
+        .max()
+        .unwrap_or(0)
+}
+
 impl Painter {
     /// Рисует стартовый экран поверх пустого редактора: пункт "Открыть папку" и недавние
     /// проекты `recent` с подписями; строка `picked` выделена.
@@ -531,17 +539,14 @@ impl Painter {
         &mut self,
         at: (f64, f64),
         scale: f32,
-        rows: &[(&str, &str)],
+        (count, widest): (usize, usize),
         area: Area,
         files: bool,
     ) -> Rect {
         let cell = self.cell_width(scale);
-        let longest = rows
-            .iter()
-            .map(|(label, hint)| label.chars().count() + hint.chars().count());
         let icon = if files { ICON_CELLS } else { 0 };
-        let width = (longest.max().unwrap_or(0) + 5 + icon) as f32 * cell;
-        let height = rows.len().min(POPUP_ROWS) * line_height(scale);
+        let width = (widest + 5 + icon) as f32 * cell;
+        let height = count.min(POPUP_ROWS) * line_height(scale);
         let left = (at.0 as f32).min(area.width as f32 - width).max(0.0);
         let top = (at.1 as i32)
             .min(text_height(area.height, scale) as i32 - height as i32)
@@ -561,26 +566,27 @@ impl Painter {
         point: (f64, f64),
         (at, scrolled): ((f64, f64), f64),
         scale: f32,
-        rows: &[(&str, &str)],
+        size: (usize, usize),
         area: Area,
         files: bool,
     ) -> Option<usize> {
-        let place = self.popup_place(at, scale, rows, area, files);
+        let place = self.popup_place(at, scale, size, area, files);
         let line = line_height(scale) as f64;
         let row = ((point.1 - f64::from(place.top)) / line + scrolled) as usize;
 
-        (place.contains(point) && row < rows.len()).then_some(row)
+        (place.contains(point) && row < size.0).then_some(row)
     }
 
-    /// Рисует всплывающий список у точки `at`, прокрученный до `scrolled` (дробно): строка
-    /// `picked` выделена. Видно не больше `POPUP_ROWS` строк.
+    /// Рисует всплывающий список `rows` с шириной `widest` знаков (`widest`) у точки `at`,
+    /// прокрученный до `scrolled` (дробно): строка `picked` выделена. Видно не больше
+    /// `POPUP_ROWS` строк.
     #[allow(clippy::too_many_arguments)]
-    pub fn popup(
+    pub fn popup<L: AsRef<str>, H: AsRef<str>>(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (at, scrolled): ((f64, f64), f64),
-        rows: &[(&str, &str)],
+        (rows, widest): (&[(L, H)], usize),
         picked: usize,
         files: bool,
         marks: &[Vec<usize>],
@@ -588,7 +594,7 @@ impl Painter {
         let theme = self.theme;
         let Rect {
             left, top, width, ..
-        } = self.popup_place(at, scale, rows, canvas.area, files);
+        } = self.popup_place(at, scale, (rows.len(), widest), canvas.area, files);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
         let height = rows.len().min(POPUP_ROWS) * line_height;
         // Рамка в один пиксель вокруг списка.
@@ -607,6 +613,7 @@ impl Painter {
         let canvas = &mut part;
         let shown = rows.iter().enumerate().skip(first).take(POPUP_ROWS + 1);
         for (row, (text, hint)) in shown {
+            let (text, hint) = (text.as_ref(), hint.as_ref());
             let y = ((row - first) * line_height) as i32 - hidden;
             if row == picked {
                 canvas.fill(left, left + width, y, line_height, theme.selection);
@@ -614,7 +621,7 @@ impl Painter {
             // Строка о месте в файле ("путь:строка") начинается со значка типа файла.
             let mut start = left + cell;
             if files {
-                let path = text.rsplit_once(':').map_or(*text, |(path, _)| path);
+                let path = text.rsplit_once(':').map_or(text, |(path, _)| path);
                 let (sign, tint) = icons::file(path.rsplit('/').next().unwrap_or(path));
                 self.sign(canvas, scale, sign, start, y, tint.unwrap_or(theme.dim));
                 start += ICON_CELLS as f32 * cell;
@@ -624,9 +631,9 @@ impl Painter {
                 let x = start + mark as f32 * cell;
                 canvas.fill(x, x + cell, y, line_height, theme.found);
             }
-            self.write(canvas, scale, *text, (start, y), theme.text);
+            self.write(canvas, scale, text, (start, y), theme.text);
             let aside = left + width - (hint.chars().count() + 1) as f32 * cell;
-            self.write(canvas, scale, *hint, (aside, y), theme.dim);
+            self.write(canvas, scale, hint, (aside, y), theme.dim);
         }
     }
 
@@ -779,12 +786,12 @@ mod tests {
             width: 800,
             height: 600,
         };
-        let names: Vec<String> = (0..40).map(|row| format!("строка {row}")).collect();
-        let rows: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "")).collect();
+        let rows: Vec<(String, &str)> = (0..40).map(|row| (format!("строка {row}"), "")).collect();
+        let size = (rows.len(), widest(&rows));
         let line = line_height(1.0) as f64;
         let at = (100.0, 50.0);
         let mut row = |y: f64, scrolled| {
-            painter.popup_row((120.0, y), (at, scrolled), 1.0, &rows, area, false)
+            painter.popup_row((120.0, y), (at, scrolled), 1.0, size, area, false)
         };
         assert_eq!(row(50.0 + 0.5 * line, 0.0), Some(0));
         assert_eq!(row(50.0 + 2.5 * line, 0.0), Some(2));
@@ -794,7 +801,7 @@ mod tests {
         // Над списком и левее - мимо.
         assert_eq!(row(40.0, 0.0), None);
         assert_eq!(
-            painter.popup_row((10.0, 60.0), (at, 0.0), 1.0, &rows, area, false),
+            painter.popup_row((10.0, 60.0), (at, 0.0), 1.0, size, area, false),
             None
         );
     }
