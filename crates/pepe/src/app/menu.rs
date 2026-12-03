@@ -129,7 +129,8 @@ impl App {
         let scale = scale(surface.window(), self.split);
         let (cursor, buffer) = (editor.cursor(), editor.buffer());
         let digits = buffer.line_count().ilog10() as f64 + 1.0;
-        let column = digits + 2.0 + cursor.column as f64 - editor.left();
+        // Колонка номеров строк: пробел, цифры и место знаков.
+        let column = digits + 6.0 + cursor.column as f64 - editor.left();
         let x = column * f64::from(self.painter.cell_width(scale));
         let y = (editor.row_of(cursor.line) as f64 - editor.top() + 1.0)
             * paint::line_height(scale) as f64;

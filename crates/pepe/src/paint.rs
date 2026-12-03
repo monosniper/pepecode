@@ -30,8 +30,14 @@ const LINE_HEIGHT: f32 = 22.0;
 const TAB_WIDTH: u16 = 4;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
+/// Пробелы после номера строки: место знака реализаций и знака свёртки.
+const GUTTER: &str = "     ";
 /// На сколько ширин символа левее правого края колонки номеров стоит знак свёртки.
 const FOLD: f32 = 1.5;
+/// Знак реализаций: на сколько ширин символа левее правого края колонки он начинается
+/// и какой он ширины.
+const MARK_LEFT: f32 = 4.0;
+const MARK: f32 = 2.0;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
@@ -376,7 +382,7 @@ impl Painter {
                 rows.insert(
                     index,
                     Row {
-                        number: shape(fonts, &format!(" {:>digits$}  ", index + 1), scale),
+                        number: shape(fonts, &format!(" {:>digits$}{GUTTER}", index + 1), scale),
                         text: shape(fonts, &source, scale),
                         state: editor.state(),
                         source,
@@ -472,10 +478,30 @@ impl Painter {
                     theme.dim,
                 );
             }
-            // Знак перехода к реализациям у интерфейса и его методов: в левом краю колонки.
             if contracts.iter().any(|mark| mark.0 == index) {
+                // Кружок со стрелкой между номером строки и знаком свёртки.
+                let size = (line_height as f32 - 4.0 * scale).min(MARK * cell);
+                let (left, above) = (
+                    gutter - MARK_LEFT * cell,
+                    top + ((line_height as f32 - size) / 2.0) as i32,
+                );
+                canvas.round(
+                    (left, left + size),
+                    above,
+                    size as usize,
+                    size / 2.0,
+                    theme.changed,
+                );
                 let sign = chrome::label(labels, fonts, "↓", scale);
-                draw(canvas, fonts, glyphs, sign, 0.0, top, theme.changed);
+                draw(
+                    canvas,
+                    fonts,
+                    glyphs,
+                    sign,
+                    left + (size - cell) / 2.0,
+                    top,
+                    theme.background,
+                );
             }
             if folded || foldable {
                 let sign = chrome::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
@@ -564,8 +590,9 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<(usize, usize)> {
-        let (line, ..) = self.row(x, y, height, scale, editor)?;
-        let sign = x >= 0.0 && x < f64::from(self.cell.1 * 1.2);
+        let (line, _, row) = self.row(x, y, height, scale, editor)?;
+        let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
+        let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
 
         self.contracts
             .iter()
@@ -703,7 +730,8 @@ impl Painter {
     /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше одного.
     pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
         let digits = editor.buffer().line_count().ilog10() + 1;
-        let columns = (width as f32 / self.cell_width(scale)) as f64 - f64::from(digits + 3);
+        let columns = (width as f32 / self.cell_width(scale)) as f64
+            - f64::from(digits + 1 + GUTTER.len() as u32);
 
         columns.max(1.0)
     }
@@ -1615,7 +1643,7 @@ mod tests {
         assert_eq!(cursor_column(&editor), 5.0);
         assert_eq!(
             painter.text_columns(WIDTH, 1.0, &editor).floor(),
-            (WIDTH as f32 / painter.cell_width(1.0)).floor() as f64 - 4.0
+            (WIDTH as f32 / painter.cell_width(1.0)).floor() as f64 - 7.0
         );
     }
 
