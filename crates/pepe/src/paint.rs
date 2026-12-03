@@ -16,6 +16,7 @@ mod chrome;
 mod finder;
 mod form;
 mod icons;
+mod info;
 mod modal;
 mod title;
 
@@ -24,6 +25,7 @@ pub use chrome::{
 };
 pub use finder::{Preview as FoundPreview, Row as FoundRow};
 pub use form::{Control, Field, Spot};
+pub use info::InfoRow;
 pub use title::{Button, title_button, title_height};
 
 /// Нажимаемое место под указателем: оно подсвечено.

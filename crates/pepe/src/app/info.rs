@@ -1,11 +1,7 @@
 //! Подсказка о том, что под указателем: докблок, сигнатура и выведенный тип от языкового
 //! сервера (`textDocument/hover`). Всплывает, когда указатель полсекунды стоит на имени.
 
-use std::{
-    path::PathBuf,
-    thread,
-    time::Duration,
-};
+use std::{path::PathBuf, thread, time::Duration};
 
 use pepe_core::Cursor;
 use serde_json::Value;
@@ -45,8 +41,15 @@ impl App {
             return None;
         }
         let part = |sign: &char| sign.is_alphanumeric() || *sign == '_';
-        let start = signs[..cursor.column].iter().rev().take_while(|sign| part(sign)).count();
-        let end = signs[cursor.column..].iter().take_while(|sign| part(sign)).count();
+        let start = signs[..cursor.column]
+            .iter()
+            .rev()
+            .take_while(|sign| part(sign))
+            .count();
+        let end = signs[cursor.column..]
+            .iter()
+            .take_while(|sign| part(sign))
+            .count();
 
         (end > 0).then_some((cursor.line, cursor.column - start, cursor.column + end))
     }
@@ -62,7 +65,8 @@ impl App {
             && !self.grepping()
             && self.question().is_none()
             && !self.hovered;
-        let text = (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+        let text =
+            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
         if word == self.lingering {
             return;
@@ -89,7 +93,10 @@ impl App {
             return;
         }
         if let Some((line, start, _)) = self.lingering {
-            self.ask_info(Cursor { line, column: start });
+            self.ask_info(Cursor {
+                line,
+                column: start,
+            });
         }
     }
 
@@ -98,7 +105,10 @@ impl App {
         let Some(word) = self.lingering else {
             return;
         };
-        let shown = self.tabs.get(self.active).map(|editor| editor.buffer().path());
+        let shown = self
+            .tabs
+            .get(self.active)
+            .map(|editor| editor.buffer().path());
         if shown != Some(file.as_path()) {
             return;
         }
@@ -173,7 +183,11 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
         let plain = plain.trim_end();
         if plain.is_empty() {
             if lines.last().is_some_and(|line| !line.text.is_empty()) {
-                lines.push(InfoLine { text: String::new(), colors: Vec::new(), code: false });
+                lines.push(InfoLine {
+                    text: String::new(),
+                    colors: Vec::new(),
+                    code: false,
+                });
             }
             continue;
         }
@@ -216,7 +230,10 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
 /// Переносит строку по словам на куски не длиннее `width` символов; отступ продолжения - как
 /// у первой строки.
 fn wrap(text: &str, width: usize) -> Vec<String> {
-    let indent: String = text.chars().take_while(|sign| sign.is_whitespace()).collect();
+    let indent: String = text
+        .chars()
+        .take_while(|sign| sign.is_whitespace())
+        .collect();
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
@@ -249,7 +266,10 @@ mod tests {
         let answer = json!({"contents": {"kind": "markdown", "value":
             "Находит **сущность**.\n\n\n**$id** `int`\n\n```php\n<?php\nfunction find(int $id): ?Model;\n```"}});
         let lines = lines(&markdown(&answer), None);
-        let texts: Vec<_> = lines.iter().map(|line| (line.text.as_str(), line.code)).collect();
+        let texts: Vec<_> = lines
+            .iter()
+            .map(|line| (line.text.as_str(), line.code))
+            .collect();
         assert_eq!(
             texts,
             [

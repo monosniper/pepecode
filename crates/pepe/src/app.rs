@@ -40,6 +40,7 @@ mod disk;
 mod files;
 mod grep;
 mod guard;
+mod info;
 mod keys;
 mod menu;
 mod pointer;
@@ -152,6 +153,10 @@ pub enum Event {
     /// Строки, найденные поиском по проекту: номер запроса и список.
     /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
     Grepped(u64, Vec<grep::Line>, bool),
+    /// Указатель простоял на слове: номер ожидания.
+    Lingered(u64),
+    /// Строки подсказки о слове готовы: номер ожидания и подсказка.
+    Informed(u64, info::Info),
     /// Файл выбранной строки поиска по проекту прочитан для предпросмотра.
     Previewed(grep::Preview),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
@@ -332,6 +337,10 @@ struct App {
     problems: HashMap<PathBuf, Vec<problems::Problem>>,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
     tip: Option<((f64, f64), String)>,
+    /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
+    lingering: Option<info::Word>,
+    linger_id: u64,
+    info: Option<info::Info>,
     /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
     /// номеров строк.
     menu_at: Option<(f64, f64)>,
@@ -526,6 +535,9 @@ impl App {
             }
         }
         let heading = self.title();
+        // Место подсказки о слове: под его началом.
+        let word = self.info.as_ref().map(|info| info.word);
+        let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let question = self.question();
         let grepping = self.grepping();
         let Some(surface) = &mut self.surface else {
@@ -628,7 +640,20 @@ impl App {
                 !menu.places.is_empty(),
             );
         }
-        if let Some((at, text)) = self
+        let shown = editor.map(|editor| editor.buffer().path());
+        let info = (self.info.as_ref())
+            .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
+        if let (Some(info), Some(at)) = (info, info_at) {
+            let rows: Vec<_> = (info.lines.iter())
+                .map(|line| paint::InfoRow {
+                    text: &line.text,
+                    colors: &line.colors,
+                    code: line.code,
+                })
+                .collect();
+            let error = self.tip.as_ref().map(|(_, text)| text.as_str());
+            self.painter.info(&mut pane, scale, at, &rows, error);
+        } else if let Some((at, text)) = self
             .tip
             .as_ref()
             .filter(|_| self.menu.is_none() && editor.is_some())
@@ -1278,6 +1303,8 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Grepped(id, lines, more) => return self.grepped(id, lines, more),
             Event::Previewed(preview) => return self.previewed(preview),
+            Event::Lingered(id) => return self.lingered(id),
+            Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
@@ -1558,6 +1585,8 @@ impl ApplicationHandler<Event> for App {
                 self.roll_tabs(delta);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
+                // Текст сдвинется под указателем: подсказка о слове уже не о том.
+                self.hide_info();
                 let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active))
                 else {
                     return;
@@ -1640,6 +1669,7 @@ impl ApplicationHandler<Event> for App {
                     self.point_link();
                     self.menu_hover();
                     self.point_problem();
+                    self.linger();
                 }
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
@@ -1893,6 +1923,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         pointing: false,
         problems: HashMap::new(),
         tip: None,
+        lingering: None,
+        linger_id: 0,
+        info: None,
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),

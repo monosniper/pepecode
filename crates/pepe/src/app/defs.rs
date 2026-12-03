@@ -29,6 +29,8 @@ enum Asked {
     Hover(PathBuf, u64, (usize, usize, usize)),
     /// Вариантов дополнения для файла в этом состоянии текста.
     Complete(PathBuf, u64),
+    /// Подсказки о слове под указателем в файле.
+    Info(PathBuf),
 }
 
 /// Вопрос серверу: всё о файле и курсоре на момент нажатия.
@@ -136,6 +138,44 @@ impl App {
     /// событием `Served`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
     /// отвечает и во время полной индексации проекта, а она идёт минутами.
+    /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
+    /// (`textDocument/hover`); ответ приходит событием `Served`. Сервер, который не готов или
+    /// ещё сканирует проект, не спрашивается.
+    pub(super) fn ask_info(&mut self, cursor: Cursor) {
+        let Some(editor) = self.tabs.get(self.active) else {
+            return;
+        };
+        let Some(language) = self
+            .language(self.active)
+            .filter(|_| editor.buffer().is_supported())
+        else {
+            return;
+        };
+        let command = self.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+            return;
+        };
+        if !service.ready || service.scanning() {
+            return;
+        }
+        service
+            .asked
+            .retain(|_, asked| !matches!(asked, Asked::Info(..)));
+        let buffer = editor.buffer();
+        let before = buffer.line(cursor.line, 0..cursor.column);
+        let question = Question {
+            method: "textDocument/hover",
+            language,
+            file: buffer.path().to_owned(),
+            state: buffer.revision(),
+            text: buffer.snapshot(),
+            position: (cursor.line, before.encode_utf16().count()),
+            hover: None,
+            parent: None,
+        };
+        send(service, question);
+    }
+
     pub(super) fn ask_completion(&mut self) -> bool {
         let Some(editor) = self.tabs.get(self.active) else {
             return false;
@@ -519,6 +559,11 @@ impl App {
                 self.completed(file, state, result);
             }
             (Asked::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
+            (Asked::Info(file), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.answered_info(file, result);
+            }
+            (Asked::Info(_), Some(_)) => {}
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let Some((target, ..)) = places.into_iter().next() else {
@@ -760,6 +805,7 @@ fn send(service: &mut Service, question: Question) {
         (None, None) if question.method == "textDocument/completion" => {
             Asked::Complete(question.file, state)
         }
+        (None, None) if question.method == "textDocument/hover" => Asked::Info(question.file),
         (None, None) => Asked::Places(question.file, state, question.method),
     };
     service.asked.insert(id, asked);
