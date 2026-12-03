@@ -396,6 +396,7 @@ impl App {
             self.painter
                 .tree(&mut panel, scale, &self.tree, shown, self.browsing);
         }
+        self.painter.footer(&mut panel, scale);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {

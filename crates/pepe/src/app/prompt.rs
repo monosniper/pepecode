@@ -98,6 +98,12 @@ impl App {
                 return self.submit(modifiers.shift_key());
             }
             (Key::Named(NamedKey::Enter), _) => return,
+            // По вхождениям поиска в файле ходят и стрелки, и F3.
+            (Key::Named(NamedKey::ArrowDown), _) if prompt.ask == Ask::Find => return self.jump(1),
+            (Key::Named(NamedKey::ArrowUp), _) if prompt.ask == Ask::Find => return self.jump(-1),
+            (Key::Named(NamedKey::F3), _) if prompt.ask == Ask::Find => {
+                return self.jump(if modifiers.shift_key() { -1 } else { 1 });
+            }
             // Список под строкой ввода есть у быстрого открытия и выбора ветки.
             (Key::Named(NamedKey::ArrowDown), _) if listed => return self.step(1),
             (Key::Named(NamedKey::ArrowUp), _) if listed => return self.step(-1),

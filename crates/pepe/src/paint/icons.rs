@@ -7,6 +7,7 @@ pub const FAMILY: &str = "Symbols Nerd Font Mono";
 pub const CHEVRON_RIGHT: char = '\u{eab6}';
 pub const CHEVRON_DOWN: char = '\u{eab4}';
 pub const CLOSE: char = '\u{ea76}';
+pub const SETTINGS: char = '\u{e615}';
 /// Точка на вкладке файла с несохранёнными правками.
 pub const DIRTY: char = '\u{ea71}';
 pub const FOLDER: char = '\u{ea83}';

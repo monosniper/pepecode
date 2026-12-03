@@ -202,6 +202,11 @@ impl App {
         let window = surface.window();
         let scale = scale(window, self.split);
         self.doomed = None;
+        // Нижняя строка панели - кнопка настроек.
+        let panel = layout(window, self.split).panel.height;
+        if self.mouse.y >= panel.saturating_sub(paint::line_height(scale)) as f64 {
+            return self.open_settings();
+        }
         if self.listing {
             return self.pick_hit((self.mouse.y / paint::line_height(scale) as f64) as usize);
         }
@@ -309,7 +314,10 @@ impl App {
             let window = surface.window();
             let height = layout(window, self.split).panel.height;
 
-            paint::tree_page(height, scale(window, self.split))
+            let scale = scale(window, self.split);
+
+            // Нижнюю строку панели занимает кнопка настроек.
+            paint::tree_page(height.saturating_sub(paint::line_height(scale)), scale)
         })
     }
 

@@ -374,6 +374,32 @@ impl Painter {
     }
 }
 
+impl Painter {
+    /// Рисует в нижней строке панели файлов кнопку настроек: она лежит поверх дерева и списка.
+    pub fn footer(&mut self, canvas: &mut Canvas, scale: f32) {
+        let theme = self.theme;
+        let Area { width, height, .. } = canvas.area;
+        let line_height = line_height(scale);
+        let (top, cell) = (
+            height.saturating_sub(line_height) as i32,
+            self.cell_width(scale),
+        );
+        canvas.fill(0.0, width as f32, top, line_height, theme.chrome);
+        self.sign(canvas, scale, icons::SETTINGS, cell, top, theme.dim);
+        let laid = label(&mut self.labels, &mut self.fonts, "Настройки", scale);
+        let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
+        draw(
+            canvas,
+            fonts,
+            glyphs,
+            laid,
+            ROW_PADDING as f32 * cell,
+            top,
+            theme.dim,
+        );
+    }
+}
+
 fn name(editor: &Editor) -> std::borrow::Cow<'_, str> {
     editor
         .buffer()
