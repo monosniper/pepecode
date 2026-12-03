@@ -422,9 +422,16 @@ impl Painter {
 }
 
 impl Painter {
-    /// Рисует колонку авторов строк слева от редактора, верхняя строка которого - `top`:
+    /// Рисует колонку авторов строк слева от редактора `editor`:
     /// у первой строки каждой правки - давность и автор. `blames` - по записи на строку файла.
-    pub fn authors(&mut self, canvas: &mut Canvas, scale: f32, blames: &[Option<Blame>], top: f64) {
+    pub fn authors(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        blames: &[Option<Blame>],
+        editor: &Editor,
+    ) {
+        let top = editor.top();
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
@@ -438,14 +445,16 @@ impl Painter {
             (Some(one), Some(other)) => one.time == other.time && one.author == other.author,
             _ => false,
         };
-        for (row, blame) in blames.iter().enumerate().skip(first).take(rows) {
-            let Some(written) = blame else {
+        let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));
+        for (place, line) in shown.enumerate() {
+            let Some(Some(written)) = blames.get(line) else {
                 continue;
             };
             // Подпись стоит у первой строки правки и у верхней видимой строки.
-            if row > first && same(blame, &blames[row - 1]) {
+            if place > 0 && line > 0 && same(&blames[line], &blames[line - 1]) {
                 continue;
             }
+            let row = first + place;
             let text = format!("{} {}", ago(written.time, now), written.author);
             let text: String = text.chars().take(fit).collect();
             let y = ((row - first) * line_height) as i32 - hidden as i32;

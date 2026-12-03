@@ -242,6 +242,7 @@ impl App {
         self.shut(path);
         self.hang_up(path);
         self.colors.remove(path);
+        self.foldable.remove(path);
         self.pictures.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);

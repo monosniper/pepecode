@@ -146,6 +146,20 @@ impl App {
     /// в то же место выделяет слово. Возвращает, начинается ли протяжка.
     pub(super) fn click(&mut self) -> bool {
         self.doomed = None;
+        // Щелчок по знаку в колонке номеров строк сворачивает или разворачивает код.
+        if let Some(surface) = &self.surface
+            && let Some(editor) = self.tabs.get(self.active)
+        {
+            let window = surface.window();
+            let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
+            let at = (self.pointer.x, self.pointer.y);
+            if let Some((head, last)) = self.painter.fold_at(at.0, at.1, height, scale, editor) {
+                self.clicked = None;
+                self.act(Command::Fold(head, last), Follow::Stay);
+
+                return false;
+            }
+        }
         let Some(cursor) = self.pointed(self.pointer.y) else {
             self.clicked = None;
 

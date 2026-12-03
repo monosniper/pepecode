@@ -119,7 +119,8 @@ impl App {
         let digits = buffer.line_count().ilog10() as f64 + 1.0;
         let column = digits + 2.0 + cursor.column as f64 - editor.left();
         let x = column * f64::from(self.painter.cell_width(scale));
-        let y = (cursor.line as f64 - editor.top() + 1.0) * paint::line_height(scale) as f64;
+        let y = (editor.row_of(cursor.line) as f64 - editor.top() + 1.0)
+            * paint::line_height(scale) as f64;
         let (rows, places) = places
             .into_iter()
             .map(|(label, file, place)| ((label, String::new()), (file, place)))

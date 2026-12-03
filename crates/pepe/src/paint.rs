@@ -30,6 +30,8 @@ const LINE_HEIGHT: f32 = 22.0;
 const TAB_WIDTH: u16 = 4;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
+/// На сколько ширин символа левее правого края колонки номеров стоит знак свёртки.
+const FOLD: f32 = 1.5;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
@@ -59,6 +61,8 @@ pub struct Painter {
     theme: Theme,
     /// Вхождения поиска в показанном файле: строка и столбцы начала и конца, по порядку.
     marks: Arc<Vec<(usize, usize, usize)>>,
+    /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
+    foldable: Arc<Vec<(usize, usize)>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     link: Option<(usize, usize, usize)>,
     /// Цвета подсветки синтаксиса строк показанного файла.
@@ -223,6 +227,7 @@ impl Painter {
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
             marks: Arc::default(),
+            foldable: Arc::default(),
             link: None,
             tints: None,
             picture: None,
@@ -319,6 +324,7 @@ impl Painter {
             rows_for,
             marks,
             link,
+            foldable,
             tints,
             note,
             labels,
@@ -335,7 +341,11 @@ impl Painter {
         let (first, hidden) = origin(editor, scale);
         let count = (status_top + hidden)
             .div_ceil(line_height)
-            .min(buffer.line_count() - first);
+            .min(editor.rows() - first);
+        // Строки файла в рядах экрана: свёрнутые строки пропущены.
+        let shown: Vec<usize> = (first..first + count)
+            .map(|row| editor.line_at(row))
+            .collect();
         let (cursor, selection) = (editor.cursor(), editor.selection());
         // Сдвиг текста влево в целых пикселях и видимые ячейки строки: от `start` до `end`.
         let shift = (editor.left() as f32 * cell).round();
@@ -343,9 +353,9 @@ impl Painter {
             (shift / cell) as usize,
             ((shift + width as f32) / cell).ceil() as usize,
         );
-        rows.retain(|index, _| (first..first + count).contains(index));
-        for index in first..first + count {
-            let top = ((index - first) * line_height) as i32 - hidden as i32;
+        rows.retain(|index, _| shown.contains(index));
+        for (place, index) in shown.into_iter().enumerate() {
+            let top = (place * line_height) as i32 - hidden as i32;
             if !rows
                 .get(&index)
                 .is_some_and(|row| row.shows(editor, index, start, end))
@@ -444,6 +454,32 @@ impl Painter {
             // Номер строки закрывает текст, выделение и курсор, уехавшие под него.
             canvas.fill(0.0, gutter, top, line_height, theme.background);
             draw(canvas, fonts, glyphs, &row.number, 0.0, top, theme.dim);
+            // Знак у строки, с которой можно свернуть код: вниз - развёрнуто, вправо - свёрнуто.
+            // Под свёрнутой строкой черта: ниже неё скрыты строки.
+            let folded = editor.folds().iter().any(|fold| fold.0 == index);
+            let foldable = foldable.binary_search_by_key(&index, |fold| fold.0).is_ok();
+            if folded {
+                let under = top + line_height as i32 - scale.ceil() as i32;
+                canvas.fill(
+                    gutter,
+                    width as f32,
+                    under,
+                    scale.ceil() as usize,
+                    theme.dim,
+                );
+            }
+            if folded || foldable {
+                let sign = chrome::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
+                draw(
+                    canvas,
+                    fonts,
+                    glyphs,
+                    sign,
+                    gutter - FOLD * cell,
+                    top,
+                    theme.dim,
+                );
+            }
         }
     }
 
@@ -497,6 +533,32 @@ impl Painter {
     /// Задаёт цвета подсветки синтаксиса показанного файла; `None` - текст одного цвета.
     pub fn tint(&mut self, tints: Option<Arc<Colors>>) {
         self.tints = tints;
+    }
+
+    /// Задаёт места показанного файла, где код можно свернуть: строка со знаком и последняя
+    /// скрываемая строка, по порядку строк.
+    pub fn foldable(&mut self, foldable: Arc<Vec<(usize, usize)>>) {
+        self.foldable = foldable;
+    }
+
+    /// Свёртка, знак которой стоит под точкой: точка на знаке в колонке номеров строк.
+    pub fn fold_at(
+        &self,
+        x: f64,
+        y: f64,
+        height: usize,
+        scale: f32,
+        editor: &Editor,
+    ) -> Option<(usize, usize)> {
+        let (line, _, row) = self.row(x, y, height, scale, editor)?;
+        let gutter = f64::from(row.number.width);
+        let sign = gutter - f64::from(FOLD * self.cell.1)..gutter;
+        let folded = editor.folds().iter().find(|fold| fold.0 == line);
+        let foldable = || self.foldable.iter().find(|fold| fold.0 == line);
+
+        sign.contains(&x)
+            .then(|| folded.or_else(foldable).copied())
+            .flatten()
     }
 
     /// Задаёт строки показанного файла, изменённые в просматриваемой ветке.
@@ -585,8 +647,8 @@ impl Painter {
             return None;
         }
         let (first, hidden) = origin(editor, scale);
-        let line = (first + (y as usize + hidden) / line_height(scale))
-            .min(editor.buffer().line_count() - 1);
+        let row = (first + (y as usize + hidden) / line_height(scale)).min(editor.rows() - 1);
+        let line = editor.line_at(row);
         let row = self.rows.get(&line)?;
         let shift = (editor.left() as f32 * self.cell.1).round();
         // Точка на номерах строк считается стоящей на их правом краю: левее него окно из кэша
@@ -780,7 +842,7 @@ pub fn bar_left(width: usize, scale: f32) -> usize {
 pub fn thumb(height: usize, scale: f32, editor: &Editor) -> Option<(f64, f64)> {
     let height = text_height(height, scale) as f64;
     let rows = height / line_height(scale) as f64;
-    let last = (editor.buffer().line_count() - 1) as f64;
+    let last = (editor.rows() - 1) as f64;
     let length = (height * rows / (last + rows)).max(f64::from(THUMB_MIN * scale));
 
     (last > 0.0 && length < height).then(|| ((height - length) * editor.top() / last, length))
@@ -793,7 +855,7 @@ pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
         return 0.0;
     };
     let travel = text_height(height, scale) as f64 - length;
-    let last = (editor.buffer().line_count() - 1) as f64;
+    let last = (editor.rows() - 1) as f64;
 
     (y.clamp(0.0, travel) - top) / travel * last
 }

@@ -243,7 +243,11 @@ type Grammars = HashMap<Language, Result<Grammar, String>>;
 
 /// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
 /// JavaScript в `<script>` и CSS в `<style>`.
-fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Colors, String> {
+fn colors(
+    grammars: &mut Grammars,
+    language: Language,
+    text: &[u8],
+) -> Result<(Colors, Folds), String> {
     let mut classes = vec![None; text.len()];
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
         let grammar = grammars
@@ -256,12 +260,18 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Co
         Ok::<_, String>(grammar.mark(text, ranges, classes))
     };
     let tree = mark(language, &[], &mut classes)?;
+    let mut found = Vec::new();
+    folds(tree.as_ref(), &mut found);
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
-    let mut nested =
-        |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| match ranges.is_empty() {
+    let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
+        let tree = match ranges.is_empty() {
             true => None,
             false => mark(language, &ranges, classes).ok().flatten(),
         };
+        folds(tree.as_ref(), &mut found);
+
+        tree
+    };
     let html = match (language, &tree) {
         (Language::Html, _) => tree,
         (Language::Php, Some(tree)) => {
@@ -277,8 +287,43 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Co
             nested(inner, parts(html, "raw_text", Some(element)), &mut classes);
         }
     }
+    // У строки одна свёртка: самая внешняя из начинающихся на ней.
+    found.sort_by_key(|&(head, last)| (head, Reverse(last)));
+    found.dedup_by_key(|fold| fold.0);
 
-    Ok(lines(text).map(|line| spans(&classes[line])).collect())
+    Ok((
+        lines(text).map(|line| spans(&classes[line])).collect(),
+        found,
+    ))
+}
+
+/// Места, где код можно свернуть: строка, которая останется видна, и последняя скрываемая.
+pub type Folds = Vec<(usize, usize)>;
+
+/// Добавляет в `found` свёртки дерева разбора: узлы длиной от трёх строк, кроме корня. Последняя
+/// строка узла остаётся видна: на ней закрывающая скобка или тег.
+fn folds(tree: Option<&Tree>, found: &mut Folds) {
+    let Some(tree) = tree else {
+        return;
+    };
+    let mut cursor = tree.walk();
+    loop {
+        let node = cursor.node();
+        let (start, end) = (node.start_position(), node.end_position());
+        // Узел, кончающийся переводом строки, не занимает следующую строку.
+        let last = end.row.saturating_sub(usize::from(end.column == 0));
+        if node.is_named() && node.parent().is_some() && last >= start.row + 2 {
+            found.push((start.row, last - 1));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return;
+            }
+        }
+    }
 }
 
 /// Участки узлов вида `kind` в дереве разбора; с `parent` - только лежащих в узле такого вида.
@@ -376,7 +421,7 @@ mod tests {
 
     /// Текст участков строки `line` с их классами.
     fn colored(language: Language, text: &str, line: usize) -> Vec<(String, Class)> {
-        let colors = colors(&mut HashMap::new(), language, text.as_bytes()).unwrap();
+        let (colors, _) = colors(&mut HashMap::new(), language, text.as_bytes()).unwrap();
         let source = text.split('\n').nth(line).unwrap();
         let spans = colors[line].iter();
 
@@ -410,6 +455,14 @@ mod tests {
     }
 
     #[test]
+    fn blocks_of_three_lines_and_more_can_be_folded() {
+        let text = "fn a() {\n    let b = [\n        1,\n        2,\n    ];\n}\nfn c() {}\n";
+        let (_, folds) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
+
+        assert_eq!(folds, [(0, 4), (1, 3)]);
+    }
+
+    #[test]
     fn every_grammar_loads_its_query() {
         use Language::*;
         for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html, Json, Css] {
@@ -440,7 +493,7 @@ mod tests {
         );
         assert!(has(&call, "len", Class::Function) && has(&call, "Vec", Class::Type));
         // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
-        let colors = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
+        let (colors, _) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
         assert_eq!(colors.len(), 6);
     }
 

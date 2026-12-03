@@ -100,12 +100,12 @@ impl App {
             return;
         };
         let editor = &mut self.tabs[index];
-        let (last, top) = ((editor.buffer().line_count() - 1) as f64, editor.top());
+        let (last, top) = ((editor.rows() - 1) as f64, editor.top());
         editor.apply(Command::Append(text));
         if let (Some(surface), true) = (&self.surface, index == self.active) {
             let page = rows(surface.window(), self.split) as f64;
             if last < top + page {
-                let grown = (editor.buffer().line_count() - 1) as f64;
+                let grown = (editor.rows() - 1) as f64;
                 editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
             }
             self.redraw();

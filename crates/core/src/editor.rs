@@ -34,6 +34,9 @@ pub enum Command {
     /// Текст дописывается в конец файла, как прочитанный с диска: история правок, признак
     /// несохранённых правок, курсор, выделение и область просмотра остаются.
     Append(String),
+    /// Сворачивает строки после `head` по `last` включительно, а уже свёрнутое в строке `head`
+    /// разворачивает.
+    Fold(usize, usize),
     /// Файл переименован или перенесён: текст и история правок остаются.
     Retarget(PathBuf),
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
@@ -96,6 +99,9 @@ pub struct Editor {
     saved: u64,
     /// Последней командой был набор текста: следующий набранный символ продолжает ту же правку.
     typing: bool,
+    /// Свёрнутое: строка, которая осталась видна, и последняя скрытая под ней. По порядку,
+    /// без пересечений.
+    folds: Vec<(usize, usize)>,
 }
 
 impl Editor {
@@ -113,6 +119,7 @@ impl Editor {
             redo: Vec::new(),
             saved: 0,
             typing: false,
+            folds: Vec::new(),
         }
     }
 
@@ -125,10 +132,46 @@ impl Editor {
         (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
         let cursor = self.clamp(self.cursor);
         (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
+        self.folds.clear();
         self.top = self.top.min((self.buffer.line_count() - 1) as f64);
     }
 
-    /// Позиция области просмотра в строках, возможно дробная.
+    /// Свёрнутое: строка, которая осталась видна, и последняя скрытая под ней.
+    pub fn folds(&self) -> &[(usize, usize)] {
+        &self.folds
+    }
+
+    /// Число строк на экране: строки файла без скрытых.
+    pub fn rows(&self) -> usize {
+        let hidden: usize = self.folds.iter().map(|(head, last)| last - head).sum();
+
+        self.buffer.line_count() - hidden
+    }
+
+    /// Номер строки файла `line` среди видимых; у скрытой строки - номер строки, под которой
+    /// она свёрнута.
+    pub fn row_of(&self, line: usize) -> usize {
+        let above = self.folds.iter().take_while(|(head, _)| *head < line);
+
+        line - above
+            .map(|(head, last)| last.min(&line) - head)
+            .sum::<usize>()
+    }
+
+    /// Строка файла, которая стоит на экране в ряду `row`.
+    pub fn line_at(&self, row: usize) -> usize {
+        let mut line = row;
+        for (head, last) in &self.folds {
+            if *head >= line {
+                break;
+            }
+            line += last - head;
+        }
+
+        line.min(self.buffer.line_count() - 1)
+    }
+
+    /// Позиция области просмотра в видимых строках, возможно дробная.
     pub fn top(&self) -> f64 {
         self.top
     }
@@ -176,13 +219,16 @@ impl Editor {
     /// область просмотра, признак несохранённых правок.
     pub fn apply(&mut self, command: Command) -> bool {
         let typed = matches!(command, Command::Type(_));
+        let stepped = matches!(command, Command::Undo | Command::Redo);
+        let (lines, state) = (self.buffer.line_count(), self.state());
+        let touched = [self.cursor.line, self.anchor.line];
         let changed = match command {
             // Прокрутка и отметка о записи не прерывают набор текста: шаг отмены остаётся тем же.
             Command::Scroll(lines) => {
                 if !lines.is_finite() {
                     return false;
                 }
-                let last = self.buffer.line_count() - 1;
+                let last = self.rows() - 1;
                 let top = (self.top + lines).max(0.0).min(last as f64);
 
                 return std::mem::replace(&mut self.top, top) != top;
@@ -199,6 +245,29 @@ impl Editor {
             // не помечает этот ни сохранённым, ни изменённым.
             Command::Reload(buffer) => {
                 self.reload(buffer);
+
+                return true;
+            }
+            Command::Fold(head, last) => {
+                let last = last.min(self.buffer.line_count() - 1);
+                let before = self.folds.len();
+                self.folds.retain(|fold| fold.0 != head);
+                if self.folds.len() == before && head < last {
+                    // Свёрнутое внутри нового и вокруг его границ уступает ему место.
+                    self.folds.retain(|fold| fold.1 < head || fold.0 > last);
+                    let at = self.folds.partition_point(|fold| fold.0 < head);
+                    self.folds.insert(at, (head, last));
+                    // Курсор со скрытой строки встаёт в конец строки, которая осталась видна.
+                    let hidden = |cursor: Cursor| head < cursor.line && cursor.line <= last;
+                    if hidden(self.cursor) || hidden(self.anchor) {
+                        let end = Cursor {
+                            line: head,
+                            column: self.len(head),
+                        };
+                        (self.cursor, self.anchor, self.goal) = (end, end, end.column);
+                    }
+                }
+                self.top = self.top.min((self.rows() - 1) as f64);
 
                 return true;
             }
@@ -301,8 +370,32 @@ impl Editor {
             },
         };
         self.typing = typed && changed;
+        if self.state() != state {
+            // Правка двигает свёрнутое ниже себя и разворачивает то, что задела; шаг отмены может
+            // править где угодно, поэтому разворачивает всё.
+            let low = touched[0].min(touched[1]).min(self.cursor.line);
+            let high = touched[0].max(touched[1]);
+            let moved = self.buffer.line_count() as isize - lines as isize;
+            self.folds
+                .retain_mut(|fold| match (fold.1 < low, fold.0 > high) {
+                    (true, _) => !stepped,
+                    (_, true) => {
+                        *fold = (
+                            fold.0.saturating_add_signed(moved),
+                            fold.1.saturating_add_signed(moved),
+                        );
+
+                        !stepped
+                    }
+                    _ => false,
+                });
+        }
+        // Курсор и выделение не остаются под свёрнутым: оно разворачивается.
+        let ends = [self.cursor.line, self.anchor.line];
+        self.folds
+            .retain(|&(head, last)| !ends.iter().any(|&line| head < line && line <= last));
         // После удаления строк область просмотра не остаётся за концом файла.
-        self.top = self.top.min((self.buffer.line_count() - 1) as f64);
+        self.top = self.top.min((self.rows() - 1) as f64);
 
         changed
     }
@@ -440,7 +533,12 @@ impl Editor {
                 (line, column + word(after))
             }
             (Motion::Lines(lines), _) => {
-                let line = line.saturating_add_signed(lines).min(last);
+                // Шаг идёт по видимым строкам: свёрнутое курсор перешагивает.
+                let row = self
+                    .row_of(line)
+                    .saturating_add_signed(lines)
+                    .min(self.rows() - 1);
+                let line = self.line_at(row);
 
                 (line, self.goal.min(self.len(line)))
             }
@@ -991,6 +1089,31 @@ mod tests {
         assert!(!editor.is_dirty());
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "раз\nдва\nтри");
+    }
+
+    #[test]
+    fn folded_lines_are_skipped_and_unfold_under_the_cursor() {
+        let mut editor = Editor::new(buffer("fold", "0\n1\n2\n3\n4\n5\n6"));
+        editor.apply(Command::Fold(1, 3));
+        editor.apply(Command::Fold(4, 5));
+
+        assert_eq!((editor.rows(), editor.folds()), (4, &[(1, 3), (4, 5)][..]));
+        assert_eq!([0, 1, 2, 3].map(|row| editor.line_at(row)), [0, 1, 4, 6]);
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6].map(|line| editor.row_of(line)),
+            [0, 1, 1, 1, 2, 2, 3]
+        );
+        place(&mut editor, 1, 0, false);
+        assert_eq!(moved(&mut editor, Motion::Lines(1)), (4, 0));
+        assert_eq!(moved(&mut editor, Motion::Lines(1)), (6, 0));
+        // Правка выше двигает свёрнутое, курсор на скрытой строке его разворачивает.
+        place(&mut editor, 0, 0, false);
+        editor.apply(Command::NewLine);
+        assert_eq!(editor.folds(), [(2, 4), (5, 6)]);
+        place(&mut editor, 3, 0, false);
+        assert_eq!(editor.folds(), [(5, 6)]);
+        editor.apply(Command::Fold(5, 6));
+        assert_eq!((editor.folds().len(), editor.rows()), (0, 8));
     }
 
     #[test]

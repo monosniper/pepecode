@@ -141,7 +141,7 @@ pub enum Event {
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
-    Colored(PathBuf, Result<Colors, String>),
+    Colored(PathBuf, Result<(Colors, syntax::Folds), String>),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
     /// Текущая ветка проекта и его локальные ветки.
@@ -257,6 +257,8 @@ struct App {
     unfold: HashSet<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
     resumed: Option<PathBuf>,
+    /// Места файлов, где код можно свернуть: из разбора подсветки.
+    foldable: HashMap<PathBuf, Arc<Vec<(usize, usize)>>>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
@@ -482,6 +484,8 @@ impl App {
         let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
         self.painter.annotate(note);
         self.painter.changed(changed);
+        let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
+        self.painter.foldable(foldable.cloned().unwrap_or_default());
         let link = self
             .link
             .as_ref()
@@ -533,8 +537,7 @@ impl App {
         );
         if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
             let mut column = Canvas::new(&mut frame, stride, layout.blame);
-            self.painter
-                .authors(&mut column, scale, blames, editor.top());
+            self.painter.authors(&mut column, scale, blames, editor);
         }
         // Дерево и список занимают панель между шапкой просмотра и кнопкой настроек.
         let line = paint::line_height(scale);
@@ -605,9 +608,9 @@ impl App {
         let edited = editor.state() != before;
         let shift = |glide| {
             follow_cursor(
-                editor.cursor().line as f64,
+                editor.row_of(editor.cursor().line) as f64,
                 editor.top(),
-                (editor.buffer().line_count() - 1) as f64,
+                (editor.rows() - 1) as f64,
                 rows(surface.window(), self.split) as f64,
                 glide,
             )
@@ -954,7 +957,7 @@ impl App {
 
     /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
     /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
-    fn colored(&mut self, path: PathBuf, colored: Result<Colors, String>) {
+    fn colored(&mut self, path: PathBuf, colored: Result<(Colors, syntax::Folds), String>) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
             .tab_of(&path)
@@ -963,7 +966,8 @@ impl App {
             return;
         };
         match colored {
-            Ok(colors) => {
+            Ok((colors, folds)) => {
+                self.foldable.insert(path.clone(), Arc::new(folds));
                 let colors = Arc::new(colors);
                 if index == self.active {
                     self.painter.tint(Some(colors.clone()));
@@ -1517,6 +1521,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         indexed: None,
         wish: None,
         link: None,
+        foldable: HashMap::new(),
         session_read: false,
         written: Vec::new(),
         kept_at: Instant::now(),
