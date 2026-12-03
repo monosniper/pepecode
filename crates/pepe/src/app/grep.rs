@@ -49,16 +49,19 @@ pub(super) struct Grep {
     pub(super) more: bool,
     /// Поиск идёт.
     pub(super) busy: bool,
+    /// Искомое, к которому относится список, и искомое поиска в работе.
+    pub(super) query: String,
+    pending: String,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
     latest: Arc<AtomicU64>,
 }
 
 impl Grep {
-    /// Окошко закрыто: найденное забывается, поиск в работе отменяется.
+    /// Окошко закрыто: поиск в работе отменяется, а найденное и выбранная строка остаются -
+    /// окошко, открытое снова без выделения, показывает их же.
     pub(super) fn reset(&mut self) {
         self.latest.fetch_add(1, Ordering::Relaxed);
-        (self.lines, self.picked, self.top, self.more, self.busy) =
-            (Vec::new(), 0, 0, false, false);
+        self.busy = false;
     }
 }
 
@@ -120,12 +123,18 @@ impl App {
         else {
             return;
         };
+        // Окошко открыто снова с прежним искомым: список уже есть, выбранная строка на месте.
+        if text == self.grep.query && !self.grep.busy {
+            return self.redraw();
+        }
         let id = self.grep.latest.fetch_add(1, Ordering::Relaxed) + 1;
         if text.is_empty() {
             (self.grep.lines, self.grep.more, self.grep.busy) = (Vec::new(), false, false);
+            self.grep.query.clear();
             return self.redraw();
         }
         self.grep.busy = true;
+        self.grep.pending = text.clone();
         let (root, proxy, latest) = (
             self.tree.root().to_owned(),
             self.proxy.clone(),
@@ -150,6 +159,7 @@ impl App {
         }
         (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
         (self.grep.picked, self.grep.top) = (0, 0);
+        self.grep.query = std::mem::take(&mut self.grep.pending);
         self.redraw();
     }
 

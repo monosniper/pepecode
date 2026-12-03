@@ -71,8 +71,13 @@ impl App {
         // Поиск начинается с выделенного текста, если он в одну строку.
         let selected = (self.tabs.get(self.active))
             .and_then(|editor| editor.selected_text())
-            .filter(|text| matches!(ask, Ask::Find | Ask::Grep) && !text.contains(['\n', '\r']))
-            .unwrap_or_default();
+            .filter(|text| matches!(ask, Ask::Find | Ask::Grep) && !text.contains(['\n', '\r']));
+        // Поиск по проекту без выделения открывается с прежним искомым и его списком.
+        let selected = match (selected, ask) {
+            (Some(text), _) => text,
+            (None, Ask::Grep) => self.grep.query.clone(),
+            (None, _) => String::new(),
+        };
         self.prompt = Some(Prompt {
             ask,
             text: selected,
