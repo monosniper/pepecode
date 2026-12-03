@@ -1,7 +1,12 @@
 //! Масштаб и сдвиг картинки во вкладке: колесо - зум вокруг указателя, перетаскивание -
 //! сдвиг, кнопки и клавиши `+`, `-`, `0`.
 
-use super::App;
+use std::path::Path;
+
+use super::{
+    App,
+    view::{PictureView, View},
+};
 use crate::paint::{self, Zoom, fit_zoom};
 
 /// Пределы масштаба и шаг кнопки.
@@ -13,11 +18,19 @@ const PER_LINE: f32 = 1.08;
 
 impl App {
     /// Картинка показанной вкладки и её размер.
-    fn shown_picture(&self) -> Option<(std::path::PathBuf, (usize, usize))> {
+    pub(super) fn shown_picture(&self) -> Option<(&Path, (usize, usize))> {
         let path = self.tabs.get(self.active)?.buffer().path();
         let picture = &self.picture_view(path)?.picture;
 
-        Some((path.to_owned(), (picture.width, picture.height)))
+        Some((path, (picture.width, picture.height)))
+    }
+
+    /// Вид картинки показанной вкладки для правки.
+    fn shown_picture_mut(&mut self) -> Option<&mut PictureView> {
+        match self.shown_view_mut()? {
+            View::Picture(view) => Some(view),
+            _ => None,
+        }
     }
 
     /// Область картинки: ширина и высота текста области редактора, и масштаб интерфейса.
@@ -37,10 +50,10 @@ impl App {
         let (room, _) = self.picture_room()?;
 
         Some(
-            self.picture_view(&path)
+            self.picture_view(path)
                 .and_then(|view| view.zoom)
                 .unwrap_or(Zoom {
-                    scale: fit_zoom(size, room),
+                    scale: fit_zoom(size, room).clamp(LEAST, MOST),
                     center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
                 }),
         )
@@ -48,29 +61,15 @@ impl App {
 
     /// Меняет масштаб в `factor` раз так, что точка `anchor` области остаётся на месте.
     pub(super) fn zoom_by(&mut self, factor: f32, anchor: (f64, f64)) {
-        let (Some((path, size)), Some(zoom), Some((room, _))) = (
+        let (Some((_, size)), Some(zoom), Some((room, _))) = (
             self.shown_picture(),
             self.picture_zoom(),
             self.picture_room(),
         ) else {
             return;
         };
-        let scale = (zoom.scale * factor).clamp(LEAST, MOST);
-        let middle = (room.0 as f64 / 2.0, room.1 as f64 / 2.0);
-        let (old, new) = (f64::from(zoom.scale), f64::from(scale));
-        let point = (
-            zoom.center.0 + (anchor.0 - middle.0) / old,
-            zoom.center.1 + (anchor.1 - middle.1) / old,
-        );
-        let center = (
-            point.0 - (anchor.0 - middle.0) / new,
-            point.1 - (anchor.1 - middle.1) / new,
-        );
-        if let Some(view) = self.picture_view_mut(&path) {
-            view.zoom = Some(Zoom {
-                scale,
-                center: clamp(center, size),
-            });
+        if let Some(view) = self.shown_picture_mut() {
+            view.zoom = Some(zoomed(zoom, factor, anchor, room, size));
         }
         self.redraw();
     }
@@ -84,10 +83,10 @@ impl App {
 
     /// Кнопка процентов и `0`: вписанная картинка - в 100%, иначе - вписать.
     pub(super) fn zoom_toggle(&mut self) {
-        let Some((path, size)) = self.shown_picture() else {
+        let Some((_, size)) = self.shown_picture() else {
             return;
         };
-        if let Some(view) = self.picture_view_mut(&path)
+        if let Some(view) = self.shown_picture_mut()
             && view.zoom.take().is_none()
         {
             let center = (size.0 as f64 / 2.0, size.1 as f64 / 2.0);
@@ -160,7 +159,7 @@ impl App {
         };
         let point = (self.mouse.at.x, self.mouse.at.y);
 
-        self.picture_view(&path)
+        self.picture_view(path)
             .is_some_and(|view| view.video.is_some())
             && self.pane_free()
             && self.painter.play_at(point, scale, room)
@@ -172,7 +171,7 @@ impl App {
         // Кнопка проигрывания видео открывает его системным плеером.
         if self.play_under() {
             if let Some((path, _)) = self.shown_picture()
-                && let Err(error) = crate::video::play(&path)
+                && let Err(error) = crate::video::play(path)
             {
                 self.say(error);
             }
@@ -198,7 +197,7 @@ impl App {
         let Some(last) = self.mouse.panning else {
             return;
         };
-        let (Some((path, size)), Some(zoom)) = (self.shown_picture(), self.picture_zoom()) else {
+        let (Some((_, size)), Some(zoom)) = (self.shown_picture(), self.picture_zoom()) else {
             return;
         };
         let now = (self.mouse.at.x, self.mouse.at.y);
@@ -208,7 +207,7 @@ impl App {
             zoom.center.0 - (now.0 - last.0) / shift,
             zoom.center.1 - (now.1 - last.1) / shift,
         );
-        if let Some(view) = self.picture_view_mut(&path) {
+        if let Some(view) = self.shown_picture_mut() {
             view.zoom = Some(Zoom {
                 center: clamp(center, size),
                 ..zoom
@@ -218,10 +217,73 @@ impl App {
     }
 }
 
+/// Масштаб `zoom` картинки размером `size`, изменённый в `factor` раз так, что точка `anchor`
+/// области размером `room` остаётся на месте.
+fn zoomed(
+    zoom: Zoom,
+    factor: f32,
+    anchor: (f64, f64),
+    room: (usize, usize),
+    size: (usize, usize),
+) -> Zoom {
+    let old = zoom.scale.clamp(LEAST, MOST);
+    let scale = (old * factor).clamp(LEAST, MOST);
+    let middle = (room.0 as f64 / 2.0, room.1 as f64 / 2.0);
+    let (old, new) = (f64::from(old), f64::from(scale));
+    let point = (
+        zoom.center.0 + (anchor.0 - middle.0) / old,
+        zoom.center.1 + (anchor.1 - middle.1) / old,
+    );
+    let center = (
+        point.0 - (anchor.0 - middle.0) / new,
+        point.1 - (anchor.1 - middle.1) / new,
+    );
+
+    Zoom {
+        scale,
+        center: clamp(center, size),
+    }
+}
+
 /// Середина области не уходит за края картинки размером `size`.
 fn clamp(center: (f64, f64), size: (usize, usize)) -> (f64, f64) {
     (
         center.0.clamp(0.0, size.0 as f64),
         center.1.clamp(0.0, size.1 as f64),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_keeps_the_point_under_the_pointer_in_place() {
+        let start = Zoom {
+            scale: 1.0,
+            center: (50.0, 50.0),
+        };
+        let (anchor, room, size) = ((80.0, 30.0), (100, 100), (100, 100));
+        let zoom = zoomed(start, 2.0, anchor, room, size);
+        // Точка картинки под указателем: до и после.
+        let under = |zoom: Zoom| {
+            let shift = f64::from(zoom.scale);
+            (
+                zoom.center.0 + (anchor.0 - 50.0) / shift,
+                zoom.center.1 + (anchor.1 - 50.0) / shift,
+            )
+        };
+        assert_eq!(zoom.scale, 2.0);
+        assert_eq!(under(zoom), under(start));
+    }
+
+    #[test]
+    fn zoom_of_an_empty_room_stays_finite() {
+        let start = Zoom {
+            scale: 0.0,
+            center: (5.0, 5.0),
+        };
+        let zoom = zoomed(start, 2.0, (0.0, 0.0), (0, 0), (10, 10));
+        assert!(zoom.scale >= LEAST && zoom.center.0.is_finite() && zoom.center.1.is_finite());
+    }
 }

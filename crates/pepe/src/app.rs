@@ -28,7 +28,7 @@ use crate::{
     picture::Picture,
     preview::Preview,
     save,
-    scroll::{self, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
+    scroll::{self, Scroller, Wheel},
     settings,
     syntax::{self, Language, Request},
 };
@@ -193,8 +193,8 @@ pub enum Event {
     Chosen(Result<Option<PathBuf>, String>),
     /// Вхождения поиска в показанном файле: номер запроса, строка и столбцы начала и конца.
     Found(u64, Vec<(usize, usize, usize)>),
-    /// Строки, найденные поиском по проекту: номер запроса и список.
-    /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
+    /// Строки, найденные поиском по проекту: номер запроса, строки, есть ли их больше и
+    /// близкое имя из проекта, если не нашлось ничего.
     Grepped(u64, Vec<grep::Line>, bool, Option<String>),
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(checks::Checked),
@@ -542,7 +542,6 @@ impl App {
             Some((path.to_owned(), self.frame_now(path)?.0))
         });
         let heading = self.title();
-        // Место подсказки о слове: под его началом.
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = (self.hint.info.as_ref())
             .map(|info| info.word)
@@ -741,18 +740,23 @@ impl App {
                     code: line.code,
                 })
                 .collect();
-            let error = (self.checks.tip.as_ref()).map(|(_, text, error)| (text.as_str(), *error));
+            let error = (self.checks.tip.as_ref()).map(|tip| (tip.text.as_str(), tip.error));
             self.painter.info(&mut pane, scale, at, &rows, error);
-        } else if let Some((at, text, error)) = self
+        } else if let Some(tip) = self
             .checks
             .tip
             .as_ref()
             .filter(|_| self.menu.is_none() && editor.is_some())
         {
             // Ошибка сразу в том же окошке и на том же месте, где к ней добавится подсказка.
-            let at = info_at.unwrap_or(*at);
-            self.painter
-                .info(&mut pane, scale, at, &[], Some((text.as_str(), *error)));
+            let at = info_at.unwrap_or(tip.at);
+            self.painter.info(
+                &mut pane,
+                scale,
+                at,
+                &[],
+                Some((tip.text.as_str(), tip.error)),
+            );
         }
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         self.painter.compact(modal);
@@ -1187,20 +1191,16 @@ impl App {
             spent: self.busy.since.map_or(0, |since| since.elapsed().as_secs()),
             frame: self.spin().map_or(0, |(frame, _)| frame),
             indexed: self.lsp.indexed,
-            permit: (self.talk.permits.front()).map(|(_, _, about, _)| about.as_str()),
+            permit: (self.talk.permits.front()).map(|permit| permit.about.as_str()),
         });
         let tail = format!("{failure}{work}");
-        // У поиска по проекту строка ввода - в его окошке.
+        // Строки ввода поиска в файле, по проекту, файлов и символов - в своих окошках.
         if let Some(prompt) =
             self.find.prompt.as_ref().filter(|prompt| {
                 !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol)
             })
         {
             let label = prompt.ask.label();
-            let counter = match prompt.ask {
-                Ask::Find => self.counter(),
-                _ => String::new(),
-            };
 
             // Курсор строки ввода - черта между знаками.
             let (before, after): (String, String) = (
@@ -1208,7 +1208,7 @@ impl App {
                 prompt.text.chars().skip(prompt.caret).collect(),
             );
 
-            return format!(" {label}: {before}▏{after}{counter}{work}");
+            return format!(" {label}: {before}▏{after}{work}");
         }
         let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
@@ -1466,7 +1466,11 @@ impl App {
             return;
         };
         let lines = self.tabs[index].buffer().line_count();
-        self.parsed.entry(file.clone()).or_default().tokens = Some((revision, lines, tokens));
+        self.parsed.entry(file.clone()).or_default().tokens = Some(view::Tokens {
+            revision,
+            lines,
+            tokens,
+        });
         self.retint(&file, index);
     }
 
@@ -1481,11 +1485,11 @@ impl App {
             return;
         };
         let buffer = self.tabs[index].buffer();
-        let fresh = (parsed.tokens.as_ref()).filter(|(revision, lines, _)| {
-            *revision == buffer.revision() || *lines == buffer.line_count()
+        let fresh = (parsed.tokens.as_ref()).filter(|known| {
+            known.revision == buffer.revision() || known.lines == buffer.line_count()
         });
         let colors = match fresh {
-            Some((_, _, tokens)) => Arc::new(crate::semantic::overlay(plain, tokens, |line| {
+            Some(known) => Arc::new(crate::semantic::overlay(plain, &known.tokens, |line| {
                 buffer.line(line, 0..buffer.line_len(line))
             })),
             None => Arc::clone(plain),
@@ -1619,7 +1623,6 @@ impl ApplicationHandler<Event> for App {
                 return self.say(error);
             }
             Event::Connected(report) => self.report = report.lines().map(str::to_owned).collect(),
-            // Без изменений список не заменяет дерево файлов.
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => {
@@ -1823,122 +1826,7 @@ impl ApplicationHandler<Event> for App {
                     surface.window().request_redraw();
                 }
             }
-            // Над списком окошка поиска по проекту колесо листает список; над предпросмотром
-            // оно листает редактор, как обычно: показанная вкладка - это и есть предпросмотр.
-            WindowEvent::MouseWheel { delta, phase, .. }
-                if self.grepping() && self.mouse.zone == Zone::Pane && !self.over_peek() =>
-            {
-                let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.grep.lines.len(), self.finder_page());
-                if self.find.grep.scroll.wheel(wheel, count, page) {
-                    self.redraw();
-                }
-            }
-            // Над длинным всплывающим списком колесо листает его.
-            WindowEvent::MouseWheel { delta, phase, .. }
-                if self
-                    .menu
-                    .as_ref()
-                    .is_some_and(|menu| menu.rows.len() > menu::FEW) =>
-            {
-                let wheel = self.wheel(delta, phase);
-                if let Some(menu) = &mut self.menu
-                    && menu.scroll.wheel(wheel, menu.rows.len(), menu::FEW)
-                {
-                    self.redraw();
-                }
-            }
-            // Над окошком поиска файла или символа колесо листает его список.
-            WindowEvent::MouseWheel { delta, phase, .. }
-                if self.listing_modal() && self.mouse.zone == Zone::Pane =>
-            {
-                let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.hits.len(), self.finder_page());
-                if self.find.hits_scroll.wheel(wheel, count, page) {
-                    self.redraw();
-                }
-            }
-            WindowEvent::MouseWheel { delta, phase, .. } if self.mouse.zone == Zone::Panel => {
-                self.roll(delta, phase);
-            }
-            WindowEvent::MouseWheel { delta, phase, .. } if self.mouse.zone == Zone::Tabs => {
-                self.roll_tabs(delta, phase);
-            }
-            // Над картинкой колесо и тачпад меняют масштаб вокруг указателя.
-            WindowEvent::MouseWheel { delta, phase, .. }
-                if self.mouse.zone == Zone::Pane
-                    && self.tabs.get(self.active).is_some_and(|editor| {
-                        self.picture_view(editor.buffer().path()).is_some()
-                    }) =>
-            {
-                if let Wheel::Push(lines) | Wheel::Drag(lines) = self.wheel(delta, phase) {
-                    self.zoom_wheel(lines);
-                }
-            }
-            // Над архивом колесо листает список его файлов.
-            WindowEvent::MouseWheel { delta, phase, .. }
-                if self.mouse.zone == Zone::Pane && self.shown_archive().is_some() =>
-            {
-                let wheel = self.wheel(delta, phase);
-                if self.archive_wheel(wheel) {
-                    self.redraw();
-                }
-            }
-            // Над PDF колесо листает страницы.
-            WindowEvent::MouseWheel { delta, phase, .. }
-                if self.mouse.zone == Zone::Pane && self.shown_pdf().is_some() =>
-            {
-                let wheel = self.wheel(delta, phase);
-                if self.pdf_wheel(wheel) {
-                    self.redraw();
-                }
-            }
-            WindowEvent::MouseWheel { delta, phase, .. } => {
-                // Текст сдвинется под указателем: подсказка о слове уже не о том.
-                self.hide_info();
-                let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active))
-                else {
-                    return;
-                };
-                let (window, now) = (surface.window(), Instant::now());
-                let scale = scale(window, self.split);
-                let sideways = self.mouse.modifiers.shift_key();
-                match delta {
-                    // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
-                    MouseScrollDelta::LineDelta(across, along) => {
-                        let (across, along) = if sideways {
-                            (across + along, 0.0)
-                        } else {
-                            (across, along)
-                        };
-                        if along != 0.0 {
-                            self.scroller.push(-f64::from(along) * WHEEL_LINES, now);
-                            window.request_redraw();
-                        }
-                        if across != 0.0 {
-                            self.sideways.push(-f64::from(across) * WHEEL_LINES, now);
-                            window.request_redraw();
-                        }
-                    }
-                    // Жест идёт по той оси, по которой пальцы сдвинулись дальше.
-                    MouseScrollDelta::PixelDelta(pixels)
-                        if phase != TouchPhase::Ended && pixels.x.abs() > pixels.y.abs() =>
-                    {
-                        let cell = f64::from(self.painter.cell_width(scale));
-                        self.sideways.stop();
-                        if self.slide(-pixels.x * TOUCHPAD_SPEED / cell) {
-                            self.redraw();
-                        }
-                    }
-                    MouseScrollDelta::PixelDelta(_) => {
-                        let wheel = scroll::wheel(delta, phase, paint::line_height(scale) as f64);
-                        let scroll = |lines| editor.apply(Command::Scroll(lines));
-                        if self.scroller.feed(wheel, now, scroll) {
-                            window.request_redraw();
-                        }
-                    }
-                }
-            }
+            WindowEvent::MouseWheel { delta, phase, .. } => self.wheel_event(delta, phase),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.key(event, event_loop);
             }
@@ -2000,8 +1888,7 @@ impl ApplicationHandler<Event> for App {
             }
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
-                (self.mouse.dragging, self.mouse.grabbed, self.mouse.resizing) =
-                    (false, None, false);
+                self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
                 if matches!(self.mouse.zone, Zone::Title(Some(_)))
@@ -2023,90 +1910,15 @@ impl ApplicationHandler<Event> for App {
                 ..
             } if self.mouse.zone == Zone::Pane && self.setup.is_none() => self.open_menu(),
             WindowEvent::MouseInput {
-                state,
+                state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => {
-                let pressed = state == ElementState::Pressed;
-                // Окошко поиска по проекту забирает нажатия на себе; нажатие мимо закрывает
-                // его и срабатывает как обычное.
-                // Нажатие в поле ввода окошка ставит в нём курсор.
-                if pressed && self.input_click() {
-                    return;
-                }
-                if pressed && self.grepping() && self.grep_click() {
-                    return;
-                }
-                if pressed && self.findbar_click() {
-                    return;
-                }
-                if pressed && self.list_click() {
-                    return;
-                }
-                if pressed && self.archive_click() {
-                    return;
-                }
-                if pressed && self.thumb_click() {
-                    return;
-                }
-                if pressed && self.picture_press() {
-                    return;
-                }
-                // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.
-                if pressed && self.menu.is_some() && self.menu_click() {
-                    return;
-                }
-                if !pressed && self.mouse.panning.take().is_some() {
-                    self.aim();
-                }
-                if !pressed {
-                    self.mouse.input_drag = false;
-                    self.peek_release();
-                    self.mouse.sizing = false;
-                }
-                if !pressed && std::mem::take(&mut self.mouse.resizing) {
-                    return;
-                }
-                let question = self.question().is_some();
-                match self.mouse.zone {
-                    Zone::Edge(direction) if pressed => return self.resize_window(direction),
-                    // Предпросмотр нажатий не принимает: его правят в тексте слева. Отпускание над
-                    // ним проходит дальше и заканчивает протяжку выделения и ползунка.
-                    Zone::Aside if pressed => return,
-                    Zone::AsideGrip if pressed => return self.mouse.sizing = true,
-                    Zone::Title(button) if pressed => return self.title_press(button, event_loop),
-                    Zone::Grip if pressed => return self.mouse.resizing = true,
-                    Zone::Panel if pressed => return self.pick(),
-                    Zone::Tabs if pressed => return self.tab(),
-                    Zone::Pane if pressed && self.setup.is_some() => return self.setup_click(),
-                    Zone::Pane if pressed && self.is_welcome() => return self.greet_click(),
-                    // Пока на экране вопрос о файле, текст под ним не нажимается.
-                    Zone::Pane if pressed && question => {
-                        if let paint::Hover::Question(button) = self.mouse.hot {
-                            self.answer(button, event_loop);
-                        }
-                        return;
-                    }
-                    Zone::Pane if pressed => self.focus(false),
-                    _ => {}
-                }
-                if pressed && self.mouse.zone == Zone::Pane && self.mark_click() {
-                    return;
-                }
-                if pressed {
-                    // Полоса могла появиться или пропасть под неподвижным указателем.
-                    self.hover(self.over_bar());
-                }
-                if pressed && self.mouse.hovered {
-                    self.mouse.clicked = None;
-                    self.grab();
-                } else if self.mouse.grabbed.take().is_some() {
-                    self.hover(self.over_bar());
-                    self.aim();
-                } else {
-                    self.mouse.dragging = pressed && self.click();
-                }
-            }
+            } => self.left_press(event_loop),
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => self.left_release(),
             _ => {}
         }
     }

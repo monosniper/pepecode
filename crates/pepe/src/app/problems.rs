@@ -192,10 +192,10 @@ impl App {
                 (!found.is_empty()).then(|| (text.join(" · "), error))
             });
         if tip.as_ref().map(|(text, _)| text.as_str())
-            != self.checks.tip.as_ref().map(|(_, text, _)| text.as_str())
+            != self.checks.tip.as_ref().map(|tip| tip.text.as_str())
         {
             let at = (self.mouse.at.x, self.mouse.at.y + 4.0);
-            self.checks.tip = tip.map(|(text, error)| (at, text, error));
+            self.checks.tip = tip.map(|(text, error)| super::checks::Tip { at, text, error });
             self.redraw();
         }
     }

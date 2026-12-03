@@ -3,13 +3,17 @@ use std::time::{Duration, Instant};
 use pepe_core::{Command, Cursor};
 use winit::{
     dpi::PhysicalPosition,
+    event::{MouseScrollDelta, TouchPhase},
     event_loop::ActiveEventLoop,
     keyboard::ModifiersState,
     window::{CursorIcon, ResizeDirection},
 };
 
 use super::{App, Follow, Zone, layout, pane, scale, setup, text_height};
-use crate::paint;
+use crate::{
+    paint,
+    scroll::{self, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
+};
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
 const DRAG_STEP: f64 = 0.05;
@@ -18,7 +22,208 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
 
+/// Кому достаётся колесо.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WheelTarget {
+    /// Список окошка поиска по проекту.
+    Grep,
+    /// Длинный всплывающий список.
+    Menu,
+    /// Список окошка поиска файла или символа.
+    Finder,
+    Panel,
+    Tabs,
+    /// Масштаб картинки вокруг указателя.
+    Picture,
+    /// Список файлов архива.
+    Archive,
+    /// Страницы PDF.
+    Pdf,
+    Text,
+    Nothing,
+}
+
 impl App {
+    /// Кому достаётся колесо. Над предпросмотром окошка поиска по проекту оно листает
+    /// редактор, как обычно: показанная вкладка - это и есть предпросмотр.
+    fn wheel_target(&mut self) -> WheelTarget {
+        let pane = self.mouse.zone == Zone::Pane;
+        let long_menu = (self.menu.as_ref()).is_some_and(|menu| menu.rows.len() > super::menu::FEW);
+        let zone = self.mouse.zone;
+        match zone {
+            _ if self.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
+            _ if long_menu && self.over_menu() => WheelTarget::Menu,
+            _ if self.listing_modal() && pane => WheelTarget::Finder,
+            Zone::Panel => WheelTarget::Panel,
+            Zone::Tabs => WheelTarget::Tabs,
+            _ if self.setup.is_some() || self.is_welcome() => WheelTarget::Nothing,
+            Zone::Pane if self.shown_picture().is_some() => WheelTarget::Picture,
+            Zone::Pane if self.shown_archive().is_some() => WheelTarget::Archive,
+            Zone::Pane if self.shown_pdf().is_some() => WheelTarget::Pdf,
+            _ => WheelTarget::Text,
+        }
+    }
+
+    /// Колесо мыши или жест тачпада.
+    pub(super) fn wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        match self.wheel_target() {
+            WheelTarget::Grep => {
+                let wheel = self.wheel(delta, phase);
+                let (count, page) = (self.find.grep.lines.len(), self.finder_page());
+                if self.find.grep.scroll.wheel(wheel, count, page) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Menu => {
+                let wheel = self.wheel(delta, phase);
+                if let Some(menu) = &mut self.menu
+                    && menu.scroll.wheel(wheel, menu.rows.len(), super::menu::FEW)
+                {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Finder => {
+                let wheel = self.wheel(delta, phase);
+                let (count, page) = (self.find.hits.len(), self.finder_page());
+                if self.find.hits_scroll.wheel(wheel, count, page) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Panel => self.roll(delta, phase),
+            WheelTarget::Tabs => self.roll_tabs(delta, phase),
+            WheelTarget::Picture => {
+                if let Wheel::Push(lines) | Wheel::Drag(lines) = self.wheel(delta, phase) {
+                    self.zoom_wheel(lines);
+                }
+            }
+            WheelTarget::Archive => {
+                let wheel = self.wheel(delta, phase);
+                if self.archive_wheel(wheel) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Pdf => {
+                let wheel = self.wheel(delta, phase);
+                if self.pdf_wheel(wheel) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Text => self.wheel_text(delta, phase),
+            WheelTarget::Nothing => {}
+        }
+    }
+
+    /// Колесо над текстом: прокрутка по вертикали и по горизонтали.
+    fn wheel_text(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        // Текст сдвинется под указателем: подсказка о слове уже не о том.
+        self.hide_info();
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
+            return;
+        };
+        let (window, now) = (surface.window(), Instant::now());
+        let scale = scale(window, self.split);
+        let sideways = self.mouse.modifiers.shift_key();
+        match delta {
+            // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
+            MouseScrollDelta::LineDelta(across, along) => {
+                let (across, along) = if sideways {
+                    (across + along, 0.0)
+                } else {
+                    (across, along)
+                };
+                if along != 0.0 {
+                    self.scroller.push(-f64::from(along) * WHEEL_LINES, now);
+                    window.request_redraw();
+                }
+                if across != 0.0 {
+                    self.sideways.push(-f64::from(across) * WHEEL_LINES, now);
+                    window.request_redraw();
+                }
+            }
+            // Жест идёт по той оси, по которой пальцы сдвинулись дальше.
+            MouseScrollDelta::PixelDelta(pixels)
+                if phase != TouchPhase::Ended && pixels.x.abs() > pixels.y.abs() =>
+            {
+                let cell = f64::from(self.painter.cell_width(scale));
+                self.sideways.stop();
+                if self.slide(-pixels.x * TOUCHPAD_SPEED / cell) {
+                    self.redraw();
+                }
+            }
+            MouseScrollDelta::PixelDelta(_) => {
+                let wheel = scroll::wheel(delta, phase, paint::line_height(scale) as f64);
+                let scroll = |lines| editor.apply(Command::Scroll(lines));
+                if self.scroller.feed(wheel, now, scroll) {
+                    window.request_redraw();
+                }
+            }
+        }
+    }
+
+    /// Нажатие левой кнопки.
+    pub(super) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
+        // Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
+        // список закрываются нажатием мимо, и оно срабатывает как обычное.
+        if self.input_click()
+            || (self.grepping() && self.grep_click())
+            || self.findbar_click()
+            || self.list_click()
+            || self.archive_click()
+            || self.thumb_click()
+            || self.picture_press()
+            || (self.menu.is_some() && self.menu_click())
+        {
+            return;
+        }
+        let question = self.question().is_some();
+        match self.mouse.zone {
+            Zone::Edge(direction) => return self.resize_window(direction),
+            // Предпросмотр нажатий не принимает: его правят в тексте слева.
+            Zone::Aside => return,
+            Zone::AsideGrip => return self.mouse.sizing = true,
+            Zone::Title(button) => return self.title_press(button, event_loop),
+            Zone::Grip => return self.mouse.resizing = true,
+            Zone::Panel => return self.pick(),
+            Zone::Tabs => return self.tab(),
+            Zone::Pane if self.setup.is_some() => return self.setup_click(),
+            Zone::Pane if self.is_welcome() => return self.greet_click(),
+            // Пока на экране вопрос о файле, текст под ним не нажимается.
+            Zone::Pane if question => {
+                if let paint::Hover::Question(button) = self.mouse.hot {
+                    self.answer(button, event_loop);
+                }
+                return;
+            }
+            Zone::Pane => self.focus(false),
+        }
+        if self.mark_click() {
+            return;
+        }
+        // Полоса могла появиться или пропасть под неподвижным указателем.
+        self.hover(self.over_bar());
+        if self.mouse.hovered {
+            self.mouse.clicked = None;
+            self.grab();
+        } else {
+            self.mouse.dragging = self.click();
+        }
+    }
+
+    /// Отпускание левой кнопки: кончаются все жесты. Отпускание над предпросмотром тоже
+    /// заканчивает протяжку выделения и ползунка.
+    pub(super) fn left_release(&mut self) {
+        if self.mouse.panning.take().is_some() {
+            self.aim();
+        }
+        self.mouse.input_drag = false;
+        self.peek_release();
+        (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
+        if self.mouse.grabbed.take().is_some() {
+            self.hover(self.over_bar());
+            self.aim();
+        }
+    }
+
     /// Нажатие у края окна: композитор меняет размер окна, пока кнопка зажата.
     pub(super) fn resize_window(&mut self, direction: ResizeDirection) {
         if let Some(surface) = &self.surface
@@ -389,10 +594,10 @@ impl App {
             if let Some(line) = self.painter.up_at(at, height, scale, editor, &decor) {
                 let parsed = self.parsed.get(editor.buffer().path());
                 let target =
-                    parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.0 == line).cloned());
+                    parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.line == line).cloned());
                 self.mouse.clicked = None;
-                if let Some((_, file, place)) = target {
-                    self.go(file, Some(place));
+                if let Some(up) = target {
+                    self.go(up.file, Some(up.at));
                 }
 
                 return false;

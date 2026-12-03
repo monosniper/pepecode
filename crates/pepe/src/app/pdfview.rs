@@ -133,15 +133,8 @@ impl App {
         let Some(frame) = self.pdf_frame() else {
             return false;
         };
-        let Some(path) = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path().to_owned())
-        else {
-            return false;
-        };
         let over_strip = self.mouse.at.x >= frame.strip as f64;
-        let Some(view) = self.pdf_mut(&path) else {
+        let Some(view) = self.shown_pdf_mut() else {
             return false;
         };
         // Над полосой миниатюр колесо листает её.
@@ -178,12 +171,7 @@ impl App {
         let (Some(page), Some(frame)) = (self.thumb_under(), self.pdf_frame()) else {
             return false;
         };
-        let Some(path) =
-            (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned())
-        else {
-            return false;
-        };
-        let Some(view) = self.pdf_mut(&path) else {
+        let Some(view) = self.shown_pdf_mut() else {
             return false;
         };
         let placed = pdf::layout(&view.document.pages, frame.width, frame.gap);
@@ -201,14 +189,7 @@ impl App {
         let Some(frame) = self.pdf_frame() else {
             return false;
         };
-        let Some(path) = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path().to_owned())
-        else {
-            return false;
-        };
-        let Some(view) = self.pdf_mut(&path) else {
+        let Some(view) = self.shown_pdf_mut() else {
             return false;
         };
         let (count, page) = Self::pdf_size(view, frame);

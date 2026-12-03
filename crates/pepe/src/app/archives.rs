@@ -82,14 +82,7 @@ impl App {
     /// Колесо или тачпад над архивом; `true` - нужен кадр.
     pub(super) fn archive_wheel(&mut self, wheel: Wheel) -> bool {
         let page = self.archive_page();
-        let Some(path) = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path().to_owned())
-        else {
-            return false;
-        };
-        let Some(view) = self.archive_mut(&path) else {
+        let Some(view) = self.shown_archive_mut() else {
             return false;
         };
         let count = view.entries().len();
@@ -100,14 +93,7 @@ impl App {
     /// Шаг доезда списка архива в кадре; `true` - ещё едет.
     pub(super) fn archive_step(&mut self, now: std::time::Instant) -> bool {
         let page = self.archive_page();
-        let Some(path) = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path().to_owned())
-        else {
-            return false;
-        };
-        let Some(view) = self.archive_mut(&path) else {
+        let Some(view) = self.shown_archive_mut() else {
             return false;
         };
         let count = view.entries().len();

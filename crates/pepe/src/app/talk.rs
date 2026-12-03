@@ -79,9 +79,13 @@ impl App {
             Told::Asks(..) if !self.talk.chats.contains_key(script) => {}
             Told::Asks(id, about, input) => {
                 log!("Claude просит разрешения: {about}");
-                self.talk
-                    .permits
-                    .push_back((script.to_owned(), id, about, input));
+                let script = script.to_owned();
+                (self.talk.permits).push_back(Permit {
+                    script,
+                    id,
+                    about,
+                    input,
+                });
                 self.redraw();
             }
             Told::Done => {
@@ -121,13 +125,14 @@ impl App {
 
     /// Ответ на первый в очереди запрос разрешения.
     pub(super) fn permit(&mut self, allowed: bool) {
-        if let Some((script, id, about, input)) = self.talk.permits.pop_front() {
+        if let Some(permit) = self.talk.permits.pop_front() {
             log!(
-                "разрешение Claude ({about}): {}",
+                "разрешение Claude ({}): {}",
+                permit.about,
                 if allowed { "да" } else { "нет" }
             );
-            if let Some((chat, _)) = self.talk.chats.get(&script) {
-                chat.answer(&id, allowed.then_some(input));
+            if let Some((chat, _)) = self.talk.chats.get(&permit.script) {
+                chat.answer(&permit.id, allowed.then_some(permit.input));
             }
         }
         self.redraw();
@@ -136,7 +141,7 @@ impl App {
     /// Останавливает чат со стенограммой `script`; `false` - такого чата не было.
     pub(super) fn hang_up(&mut self, script: &Path) -> bool {
         let chat = self.talk.chats.remove(script);
-        self.talk.permits.retain(|(asking, ..)| asking != script);
+        self.talk.permits.retain(|permit| permit.script != script);
         self.toil();
 
         chat.is_some()
@@ -205,6 +210,17 @@ impl App {
 pub(super) struct Talk {
     /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
     pub(super) chats: HashMap<PathBuf, (Chat, usize)>,
-    /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
-    pub(super) permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
+    pub(super) permits: VecDeque<Permit>,
+}
+
+/// Запрос разрешения от чата.
+pub(super) struct Permit {
+    /// Стенограмма чата.
+    pub(super) script: PathBuf,
+    /// Номер запроса.
+    pub(super) id: String,
+    /// Вопрос.
+    pub(super) about: String,
+    /// Входные данные вызова.
+    pub(super) input: serde_json::Value,
 }

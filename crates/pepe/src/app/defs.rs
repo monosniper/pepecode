@@ -15,7 +15,10 @@ use super::{
     App, Event, Parent, Zone,
     servers::{Asked, Kind, Question, ask, send},
 };
-use crate::lsp::{self};
+use crate::{
+    lsp::{self},
+    syntax::Language,
+};
 
 impl App {
     /// Спрашивает у языкового сервера место определения (`textDocument/definition`),
@@ -283,18 +286,18 @@ impl App {
                 .as_ref()?;
             let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
 
-            Some((
-                *line,
-                target.clone(),
-                Cursor {
+            Some(super::view::Up {
+                line: *line,
+                file: target.clone(),
+                at: Cursor {
                     line: *row,
                     column: *column,
                 },
-            ))
+            })
         });
-        let ups: Vec<(usize, PathBuf, Cursor)> = ups.collect();
+        let ups: Vec<_> = ups.collect();
         let parsed = self.parsed.entry(path.to_owned()).or_default();
-        parsed.up_lines = std::sync::Arc::new(ups.iter().map(|up| up.0).collect());
+        parsed.up_lines = std::sync::Arc::new(ups.iter().map(|up| up.line).collect());
         parsed.ups = ups;
         self.redraw();
     }
@@ -351,8 +354,9 @@ impl App {
         };
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let methods =
-                std::fs::read_to_string(&target).map(|text| crate::syntax::declared(&text));
+            let methods = Language::of(&target)
+                .zip(std::fs::read(&target).ok())
+                .map(|(language, text)| crate::syntax::declared(language, &text));
             let parent = (target, methods.unwrap_or_default());
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Parented(file, interface, parent));

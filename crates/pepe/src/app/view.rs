@@ -16,16 +16,31 @@ use crate::{
 /// токенами), подсветка грамматики без них, токены и состояние текста, к которому они
 /// относятся, места свёртки, имена интерфейсов, методы классов с интерфейсами и знаки
 /// перехода к методу интерфейса.
+/// Семантические токены сервера и текст, к которому они относятся: его состояние и число строк.
+pub(super) struct Tokens {
+    pub(super) revision: u64,
+    pub(super) lines: usize,
+    pub(super) tokens: Vec<Token>,
+}
+
+/// Знак у метода, реализующего метод интерфейса: строка метода, файл и место метода
+/// интерфейса.
+#[derive(Clone)]
+pub(super) struct Up {
+    pub(super) line: usize,
+    pub(super) file: std::path::PathBuf,
+    pub(super) at: pepe_core::Cursor,
+}
+
 #[derive(Default)]
 pub(super) struct Parsed {
     pub(super) colors: Option<Arc<Colors>>,
     pub(super) plain: Option<Arc<Colors>>,
-    pub(super) tokens: Option<(u64, usize, Vec<Token>)>,
+    pub(super) tokens: Option<Tokens>,
     pub(super) foldable: Arc<Vec<(usize, usize)>>,
     pub(super) contracts: Arc<Contracts>,
     pub(super) heirs: Heirs,
-    /// Строка метода, файл и место метода интерфейса.
-    pub(super) ups: Vec<(usize, std::path::PathBuf, pepe_core::Cursor)>,
+    pub(super) ups: Vec<Up>,
     /// Строки этих знаков для отрисовки: считаются вместе с ними, а не на каждом кадре.
     pub(super) up_lines: Arc<Vec<usize>>,
     /// Готовое для предпросмотра справа (Markdown, таблица), разобранное в фоне.
@@ -114,6 +129,27 @@ impl App {
 
     pub(super) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
         archive_of(&self.views, path)
+    }
+
+    /// Вид показанной вкладки для правки.
+    pub(super) fn shown_view_mut(&mut self) -> Option<&mut View> {
+        let path = self.tabs.get(self.active)?.buffer().path();
+
+        self.views.get_mut(path)
+    }
+
+    pub(super) fn shown_pdf_mut(&mut self) -> Option<&mut PdfView> {
+        match self.shown_view_mut()? {
+            View::Pdf(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub(super) fn shown_archive_mut(&mut self) -> Option<&mut ArchiveView> {
+        match self.shown_view_mut()? {
+            View::Archive(view) => Some(view),
+            _ => None,
+        }
     }
 
     pub(super) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {

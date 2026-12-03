@@ -191,6 +191,26 @@ impl App {
         self.redraw();
     }
 
+    /// Указатель над строкой открытого списка.
+    pub(super) fn over_menu(&mut self) -> bool {
+        let (Some(menu), Some(surface)) = (&self.menu, &self.surface) else {
+            return false;
+        };
+        let window = surface.window();
+        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+        let point = (self.mouse.at.x, self.mouse.at.y);
+        let row = (self.painter).popup_row(
+            point,
+            (menu.at, menu.scroll.top()),
+            scale,
+            menu.size(),
+            area,
+            menu.files(),
+        );
+
+        row.is_some()
+    }
+
     /// Указатель двинулся над открытым списком: строка под ним становится выбранной.
     pub(super) fn menu_hover(&mut self) {
         let (Some(menu), Some(surface)) = (&mut self.menu, &self.surface) else {

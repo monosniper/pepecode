@@ -516,8 +516,16 @@ pub(super) struct Checks {
     /// Номер ожидания проверки показанного файла после правки.
     /// Срок проверки показанного файла после затихшего набора.
     pub(super) check_at: Option<(Instant, PathBuf)>,
-    /// Текст ошибки под указателем и точка, у которой он всплывает.
-    pub(super) tip: Option<((f64, f64), String, bool)>,
+    pub(super) tip: Option<Tip>,
+}
+
+/// Текст замечаний под указателем.
+pub(super) struct Tip {
+    /// Точка окна, у которой он всплывает.
+    pub(super) at: (f64, f64),
+    pub(super) text: String,
+    /// Среди замечаний есть ошибка: текст красный.
+    pub(super) error: bool,
 }
 
 #[cfg(test)]
