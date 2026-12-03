@@ -1,3 +1,6 @@
+/// Имена встроенных тем, какими их пишут в настройках.
+pub const NAMES: [&str; 5] = ["dark", "light", "midnight", "sand", "forest"];
+
 /// Цвета интерфейса в формате 0x00RRGGBB: всё, что отличает одну тему от другой.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
@@ -100,7 +103,7 @@ impl Theme {
         ],
     };
 
-    /// Встроенная тема по имени, каким её пишут в настройках.
+    /// Встроенная тема по имени из `NAMES`.
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
             "dark" => Self::DARK,

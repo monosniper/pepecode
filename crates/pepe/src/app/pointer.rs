@@ -71,6 +71,7 @@ impl App {
             // Над картинкой и файлом без текста выделять нечего.
             Zone::Pane
                 if !self.hovered
+                    && self.setup.is_none()
                     && self
                         .tabs
                         .get(self.active)

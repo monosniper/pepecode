@@ -41,6 +41,7 @@ mod keys;
 mod pointer;
 mod project;
 mod prompt;
+mod setup;
 mod talk;
 mod vcs;
 mod welcome;
@@ -66,6 +67,7 @@ const LISTING: &str = "читаю каталог";
 const SAVING: &str = "сохраняю";
 const CHOOSING: &str = "жду выбора папки";
 const SEARCHING: &str = "ищу";
+const TUNING: &str = "записываю настройки";
 const CHATTING: &str = "Claude работает";
 const BRANCHING: &str = "обновляю ветки";
 const VIEWING: &str = "загружаю с сервера";
@@ -151,6 +153,8 @@ pub enum Event {
     Reloaded(Buffer, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
+    /// Файл настроек записан с экрана настроек: его новый текст.
+    Tuned(Result<String, String>),
     /// Сохранённые чаты Claude для списка в панели файлов.
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
@@ -204,6 +208,10 @@ struct App {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
+    /// Настройки, которые сейчас действуют.
+    settings: settings::Settings,
+    /// Выбранная строка экрана настроек, пока он показан.
+    setup: Option<usize>,
     /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
     chats: HashMap<PathBuf, (crate::chat::Chat, usize)>,
     /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
@@ -317,6 +325,7 @@ impl App {
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         let changed = self.changed();
+        let setup = self.setup.map(|picked| (picked, self.setup_rows()));
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -368,7 +377,8 @@ impl App {
             panel, tab_rows, ..
         } = self.split;
         let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows);
-        let editor = self.tabs.get(self.active);
+        // Экран настроек стоит на месте редактора.
+        let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
         self.painter.annotate(note);
         self.painter.changed(changed);
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
@@ -379,7 +389,10 @@ impl App {
         {
             self.painter.bar(&mut pane, scale, editor, bar);
         }
-        if welcome {
+        if let Some((picked, rows)) = setup {
+            self.painter
+                .menu(&mut pane, scale, "Настройки", &rows, picked);
+        } else if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.recent, self.picked);
         }
@@ -631,6 +644,13 @@ impl App {
         // Запись в память не отказывает.
         let _ = self.tabs[index].snapshot().write_to(&mut text);
         let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
+        self.adopt(settings, problems);
+    }
+
+    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
+    /// показывается в строке статуса.
+    fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
+        self.settings = settings.clone();
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
         self.gitlab = settings.gitlab;
@@ -731,6 +751,7 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         let done = match &event {
             Event::Loaded(_) => Some(OPENING),
+            Event::Tuned(_) => Some(TUNING),
             Event::Listed(..) => Some(LISTING),
             Event::Saved(_) => Some(SAVING),
             Event::Chosen(_) => Some(CHOOSING),
@@ -779,6 +800,7 @@ impl ApplicationHandler<Event> for App {
             Event::Hits(id, hits) => return self.hits(id, hits),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
+            Event::Tuned(written) => return self.tuned(written),
             Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),
             Event::Served(id, message) => return self.served(id, message),
@@ -1036,6 +1058,7 @@ impl ApplicationHandler<Event> for App {
                     Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
                     Zone::Tabs if pressed => return self.tab(),
+                    Zone::Pane if pressed && self.setup.is_some() => return self.setup_click(),
                     Zone::Pane if pressed && self.is_welcome() => return self.greet_click(),
                     Zone::Pane if pressed => self.focus(false),
                     _ => {}
@@ -1181,6 +1204,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         changes: HashMap::new(),
         services: HashMap::new(),
         commands: settings.servers.clone(),
+        settings: settings.clone(),
+        setup: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),
         claude: settings.claude.clone(),

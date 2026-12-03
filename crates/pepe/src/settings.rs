@@ -2,7 +2,7 @@ use std::{env, fs, io, path::PathBuf};
 
 use crate::{paint::FONT_SIZE, syntax::Language, theme::Theme};
 
-const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
+pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
 /// Команды языковых серверов, пока настройки не задали других: по номерам модулей языков.
 const SERVERS: [&str; Language::MODULES.len()] = [
@@ -62,6 +62,8 @@ blame = on
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub theme: Theme,
+    /// Имя встроенной темы, поверх которой лежат отдельные цвета.
+    pub theme_name: String,
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
     pub zoom: f32,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
@@ -81,6 +83,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::DARK,
+            theme_name: "dark".into(),
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
             servers: SERVERS.map(str::to_owned),
@@ -130,6 +133,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             Some(("theme", name)) => match Theme::named(uncommented(name)) {
                 Some(theme) => {
                     settings.theme = theme;
+                    settings.theme_name = uncommented(name).to_owned();
                     None
                 }
                 None => Some(format!("нет темы \"{}\"", uncommented(name))),
@@ -226,6 +230,23 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     )
 }
 
+/// Текст файла настроек, в котором ключу `key` задано значение `value`: меняется первая строка
+/// с этим ключом, а без неё строка дописывается в конец. Остальные строки и комментарии остаются.
+pub fn set(text: &str, key: &str, value: &str) -> String {
+    let named = |line: &str| {
+        line.split_once('=')
+            .is_some_and(|(name, _)| name.trim() == key)
+    };
+    let line = format!("{key} = {value}");
+    let mut lines: Vec<&str> = text.lines().collect();
+    match lines.iter().position(|line| named(line)) {
+        Some(at) => lines[at] = &line,
+        None => lines.push(&line),
+    }
+
+    lines.join("\n") + "\n"
+}
+
 /// Значение без комментария: комментарий начинается с решётки после пробела или таба;
 /// решётка в начале значения - запись цвета.
 fn uncommented(value: &str) -> &str {
@@ -287,6 +308,25 @@ mod tests {
         assert_eq!(
             problems,
             ["настройки, строка 3: нет модуля языка \"cobol\""]
+        );
+    }
+
+    #[test]
+    fn set_replaces_the_line_of_the_key_or_adds_one() {
+        let text = "# тема\ntheme = dark # так\n# font_size = 9\n";
+
+        assert_eq!(
+            set(text, "theme", "sand"),
+            "# тема\ntheme = sand\n# font_size = 9\n"
+        );
+        assert_eq!(
+            set(text, "font_size", "16"),
+            format!("{text}font_size = 16\n")
+        );
+        assert!(!parse(&set(TEMPLATE, "language.php", "off")).0.languages[0]);
+        assert_eq!(
+            parse(&set(TEMPLATE, "theme", "forest")).0.theme_name,
+            "forest"
         );
     }
 

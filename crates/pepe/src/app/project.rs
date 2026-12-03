@@ -116,6 +116,8 @@ impl App {
 
     pub(super) fn activate(&mut self, index: usize) {
         self.active = index;
+        // Показанный файл сменяет экран настроек.
+        self.setup = None;
         self.settle();
     }
 
@@ -205,7 +207,7 @@ impl App {
         // Нижняя строка панели - кнопка настроек.
         let panel = layout(window, self.split).panel.height;
         if self.mouse.y >= panel.saturating_sub(paint::line_height(scale)) as f64 {
-            return self.open_settings();
+            return self.open_setup();
         }
         if self.listing {
             return self.pick_hit((self.mouse.y / paint::line_height(scale) as f64) as usize);

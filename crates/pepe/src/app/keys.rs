@@ -66,7 +66,7 @@ impl App {
             return if shift {
                 self.connectors()
             } else {
-                self.open_settings()
+                self.open_setup()
             };
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
@@ -109,6 +109,9 @@ impl App {
         }
         if ctrl && event.logical_key == Key::Named(NamedKey::Tab) {
             return self.cycle(if shift { -1 } else { 1 });
+        }
+        if self.setup.is_some() {
+            return self.setup_key(&event.logical_key);
         }
         if self.is_welcome() {
             return self.greet(&event.logical_key);

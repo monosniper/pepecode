@@ -16,7 +16,7 @@ mod chrome;
 mod icons;
 
 pub use chrome::{
-    Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
+    Layout, TAB_ROWS, layout, menu_row, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
 };
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
