@@ -82,7 +82,12 @@ impl App {
 
             return;
         }
-        if self.prompt.is_some() {
+        // Клавиши у редактора предпросмотра поиска по проекту: Esc закрывает окошко, остальное
+        // правит показанную вкладку, как обычный редактор.
+        if self.peeking() && event.logical_key == Key::Named(NamedKey::Escape) {
+            return self.dismiss();
+        }
+        if self.prompt.is_some() && !self.peeking() {
             return self.typed(&event);
         }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
@@ -248,7 +253,9 @@ impl App {
         match pasted {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.
-            Ok(Some(text)) if asked == now && !self.browsing && self.prompt.is_none() => {
+            Ok(Some(text))
+                if asked == now && !self.browsing && (self.prompt.is_none() || self.peeking()) =>
+            {
                 self.act(Command::Insert(text), Follow::Reveal);
             }
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),

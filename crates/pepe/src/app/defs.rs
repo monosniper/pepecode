@@ -332,7 +332,10 @@ impl App {
     /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
     /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
     pub(super) fn point_link(&mut self) {
-        let held = self.modifiers.control_key() && self.zone == Zone::Pane && !self.dragging;
+        let held = self.modifiers.control_key()
+            && self.zone == Zone::Pane
+            && !self.dragging
+            && !self.grepping();
         let editor = self
             .tabs
             .get(self.active)

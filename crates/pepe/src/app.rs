@@ -157,8 +157,6 @@ pub enum Event {
     Lingered(u64),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
     Informed(u64, info::Info),
-    /// Файл выбранной строки поиска по проекту прочитан для предпросмотра.
-    Previewed(grep::Preview),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
@@ -403,9 +401,9 @@ struct App {
     /// Верхний видимый ряд вкладок.
     tab_top: usize,
     scroller: Scroller,
-    /// Доезд предпросмотра поиска по проекту вниз-вверх и вбок.
-    preview_glide: Scroller,
-    preview_slide: Scroller,
+    /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
+    /// и конец найденного.
+    peek_at: Option<(PathBuf, Cursor, Cursor)>,
     /// Доезд горизонтальной прокрутки колесом, в символах.
     sideways: Scroller,
     /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
@@ -530,19 +528,6 @@ impl App {
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
         self.aim();
-        // Доезд предпросмотра поиска по проекту; упёрся в край - останавливается.
-        if self.preview_glide.is_gliding() {
-            let lines = self.preview_glide.step(now);
-            if lines != 0.0 && !self.move_preview(lines, 0.0) {
-                self.preview_glide.stop();
-            }
-        }
-        if self.preview_slide.is_gliding() {
-            let columns = self.preview_slide.step(now);
-            if columns != 0.0 && !self.move_preview(0.0, columns) {
-                self.preview_slide.stop();
-            }
-        }
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
             // Доезд упёрся в край строк.
@@ -602,6 +587,9 @@ impl App {
         let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows, blame);
         // Экран настроек стоит на месте редактора.
         let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
+        // Под окошком поиска по проекту редактор не рисуется: показанная вкладка - в его
+        // предпросмотре.
+        let behind = editor.filter(|_| !grepping);
         self.painter.annotate(note);
         self.painter.changed(changed);
         let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
@@ -625,7 +613,7 @@ impl App {
         self.painter.broken(problems::broken(&self.problems));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         self.painter
-            .pane(&mut pane, scale, editor, self.caret, (&status, &aside));
+            .pane(&mut pane, scale, behind, self.caret, (&status, &aside));
         if let Some(editor) = editor
             && bar != 0
         {
@@ -697,14 +685,6 @@ impl App {
                     }
                 })
                 .collect();
-            let preview = grep::shown(&self.grep).map(|(line, preview)| paint::FoundPreview {
-                lines: &preview.lines,
-                colors: preview.colors.as_ref(),
-                line: line.line,
-                found: (line.column, line.column + line.found.1 - line.found.0),
-                top: self.grep.shift,
-                left: self.grep.left,
-            });
             let status = match (self.grep.busy, self.grep.lines.len(), self.grep.more) {
                 (true, ..) => "ищу…".to_owned(),
                 (_, 0, _)
@@ -731,8 +711,17 @@ impl App {
                 text,
                 &rows,
                 (top, picked),
-                preview,
             );
+            // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.
+            let picked = self
+                .grep
+                .lines
+                .get(self.grep.picked)
+                .map(|line| line.path.as_path());
+            if let Some(editor) = editor.filter(|editor| Some(editor.buffer().path()) == picked) {
+                let caret = self.caret && self.grep.peek.as_ref().is_some_and(|peek| peek.focused);
+                self.painter.peek(&mut pane, scale, editor, caret);
+            }
         }
         if let Some(question) = &question {
             let focused = self.answer_at.min(question.buttons.len() - 1);
@@ -803,12 +792,7 @@ impl App {
         self.painter.footer(&mut panel, scale);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        let preview = self.preview_glide.is_gliding() || self.preview_slide.is_gliding();
-        if self.scroller.is_gliding()
-            || self.sideways.is_gliding()
-            || preview
-            || (1..255).contains(&bar)
-        {
+        if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
             surface.window().request_redraw();
         }
 
@@ -818,6 +802,8 @@ impl App {
     /// Применяет команду и ведёт область просмотра за курсором. Начатое движение прерывается,
     /// предупреждение в строке статуса гаснет.
     fn act(&mut self, command: Command, follow: Follow) {
+        // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
+        let view = self.peek_view();
         let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
             return;
         };
@@ -848,7 +834,7 @@ impl App {
                 editor.row_of(editor.cursor().line) as f64,
                 editor.top(),
                 (editor.rows() - 1) as f64,
-                rows(surface.window(), self.split) as f64,
+                view.map_or(rows(surface.window(), self.split), |view| view.0) as f64,
                 glide,
             )
         };
@@ -870,9 +856,8 @@ impl App {
         let slid = !matches!(follow, Follow::Stay) && {
             let window = surface.window();
             let scale = scale(window, self.split);
-            let columns = self
-                .painter
-                .text_columns(pane(window, self.split).width, scale, editor);
+            let width = view.map_or(pane(window, self.split).width, |view| view.1);
+            let columns = self.painter.text_columns(width, scale, editor);
             let column = paint::cursor_column(editor);
             let shift = reveal(column, column + 1.0, editor.left(), columns);
 
@@ -1323,7 +1308,6 @@ impl ApplicationHandler<Event> for App {
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Grepped(id, lines, more) => return self.grepped(id, lines, more),
-            Event::Previewed(preview) => return self.previewed(preview),
             Event::Lingered(id) => return self.lingered(id),
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(files) => return self.files(files),
@@ -1528,57 +1512,17 @@ impl ApplicationHandler<Event> for App {
                     surface.window().request_redraw();
                 }
             }
-            // Над окошком поиска по проекту колесо листает его список, а над предпросмотром -
-            // файл, так же, как в редакторе: доездом, инерцией и попиксельно на тачпаде.
-            WindowEvent::MouseWheel { delta, phase, .. }
-                if self.grepping() && self.zone == Zone::Pane =>
+            // Над списком окошка поиска по проекту колесо листает список; над предпросмотром
+            // оно листает редактор, как обычно: показанная вкладка - это и есть предпросмотр.
+            WindowEvent::MouseWheel { delta, .. }
+                if self.grepping() && self.zone == Zone::Pane && !self.over_peek() =>
             {
-                let Some(surface) = &self.surface else {
-                    return;
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
+                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
                 };
-                let (window, now) = (surface.window(), Instant::now());
-                let (area, scale) = (pane(window, self.split), scale(window, self.split));
-                let point = (self.pointer.x, self.pointer.y);
-                if !self.painter.over_preview(point, scale, area) {
-                    let rows = match delta {
-                        MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
-                        MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
-                    };
-                    let page = self.finder_page();
-                    return self.roll_lines(rows.round() as isize, page);
-                }
-                let sideways = self.modifiers.shift_key();
-                match delta {
-                    MouseScrollDelta::LineDelta(across, along) => {
-                        let (across, along) = if sideways {
-                            (across + along, 0.0)
-                        } else {
-                            (across, along)
-                        };
-                        if along != 0.0 {
-                            self.preview_glide
-                                .push(-f64::from(along) * WHEEL_LINES, now);
-                        }
-                        if across != 0.0 {
-                            self.preview_slide
-                                .push(-f64::from(across) * WHEEL_LINES, now);
-                        }
-                    }
-                    MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
-                        self.preview_glide.release(now);
-                    }
-                    MouseScrollDelta::PixelDelta(pixels) if pixels.x.abs() > pixels.y.abs() => {
-                        let cell = f64::from(self.painter.cell_width(scale));
-                        self.preview_slide.stop();
-                        self.move_preview(0.0, -pixels.x * TOUCHPAD_SPEED / cell);
-                    }
-                    MouseScrollDelta::PixelDelta(pixels) => {
-                        let lines = -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64;
-                        self.preview_glide.drag(lines, now);
-                        self.move_preview(lines, 0.0);
-                    }
-                }
-                self.redraw();
+                let page = self.finder_page();
+                self.roll_lines(rows.round() as isize, page);
             }
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {
@@ -1671,6 +1615,7 @@ impl ApplicationHandler<Event> for App {
                     self.point_problem();
                     self.linger();
                 }
+                self.peek_drag();
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
                 if self.drag_speed() != (0.0, 0.0)
@@ -1714,6 +1659,9 @@ impl ApplicationHandler<Event> for App {
                 // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.
                 if pressed && self.menu.is_some() && self.menu_click() {
                     return;
+                }
+                if !pressed {
+                    self.peek_release();
                 }
                 if !pressed && std::mem::take(&mut self.resizing) {
                     return;
@@ -1971,8 +1919,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         browsing: false,
         tab_top: 0,
         scroller: Scroller::new(Instant::now()),
-        preview_glide: Scroller::new(Instant::now()),
-        preview_slide: Scroller::new(Instant::now()),
+        peek_at: None,
         sideways: Scroller::new(Instant::now()),
         shown: 0.0,
         scrolled: None,

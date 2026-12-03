@@ -5,7 +5,6 @@ use super::{
     Area, Canvas, Hover, Painter, blend, chrome::label, draw, draw_tinted, icons, line_height,
     shape, text_height,
 };
-use crate::syntax::Colors;
 
 /// Наибольшая ширина окошка в ячейках и поля окошка от краёв редактора в строках.
 const WIDTH: usize = 120;
@@ -23,27 +22,6 @@ pub struct Row<'a> {
     pub found: (usize, usize),
     pub name: &'a str,
     pub place: String,
-}
-
-/// Предпросмотр: строки файла, их цвета, строка с найденным и где в ней найденное.
-pub struct Preview<'a> {
-    pub lines: &'a [String],
-    pub colors: Option<&'a Colors>,
-    pub line: usize,
-    pub found: (usize, usize),
-    /// Первая видимая строка (дробная: прокрутка плавная), заданная колесом; `None` - строка
-    /// с найденным в трети сверху.
-    pub top: Option<f64>,
-    /// Первый видимый символ строк (дробный), заданный колесом вбок; `None` - сдвиг к найденному.
-    pub left: Option<f64>,
-}
-
-/// Пределы прокрутки предпросмотра: где он стоит сам и докуда можно листать вниз и вбок.
-pub struct Bounds {
-    pub top: f64,
-    pub bottom: f64,
-    pub left: f64,
-    pub right: f64,
 }
 
 /// Где стоит окошко: левый край, верх, ширина, сколько строк у списка и у предпросмотра.
@@ -138,7 +116,6 @@ impl Painter {
         text: &str,
         rows: &[Row],
         (top, picked): (usize, usize),
-        preview: Option<Preview>,
     ) {
         let theme = self.theme;
         let frame = self.finder_frame(scale, canvas.area);
@@ -244,126 +221,54 @@ impl Painter {
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw_tinted(canvas, fonts, glyphs, &laid, (x, top), theme.text, tint);
         }
-        let Some(preview) = preview.filter(|_| frame.preview > 0) else {
+        // Черта между списком и предпросмотром.
+        if frame.preview > 0 {
+            let rule = y(HEAD + frame.rows) + line as i32 / 2;
+            canvas.fill(left, right, rule, scale.max(1.0) as usize, theme.shown);
+        }
+    }
+
+    /// Область предпросмотра в редакторе `area`: левый край, верх, ширина и высота вместе со
+    /// строкой под ней (её занимает отступ окошка). `None` - места под предпросмотр нет.
+    pub fn peek_area(&mut self, scale: f32, area: Area) -> Option<(usize, usize, usize, usize)> {
+        let frame = self.finder_frame(scale, area);
+        let line = line_height(scale);
+        let top = frame.top as usize + first_row(&frame) * line;
+
+        (frame.preview > 0).then(|| {
+            (
+                frame.left as usize,
+                top,
+                frame.width as usize,
+                (frame.preview + 1) * line,
+            )
+        })
+    }
+
+    /// Рисует в области предпросмотра редактор `editor`: тот же текст, номера строк и курсор
+    /// (`caret`), что в основном редакторе.
+    pub fn peek(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        editor: &pepe_core::Editor,
+        caret: bool,
+    ) {
+        let Some((left, top, width, height)) = self.peek_area(scale, canvas.area) else {
             return;
         };
-        // Черта между списком и предпросмотром.
-        let rule = y(HEAD + frame.rows) + line as i32 / 2;
-        canvas.fill(left, right, rule, scale.max(1.0) as usize, theme.shown);
-        let (digits, _) = preview_room(&frame, cell, preview.lines.len());
-        let code = x + (digits + 2) as f32 * cell;
-        let bounds = self.preview_bounds(scale, canvas.area, &preview);
-        let top = preview.top.unwrap_or(bounds.top).clamp(0.0, bounds.bottom);
-        // Все строки сдвинуты вбок одинаково: столбцы остаются друг под другом.
-        let across = preview.left.unwrap_or(bounds.left).clamp(0.0, bounds.right);
-        let (first, hidden) = (top.floor() as usize, ((top.fract()) * line as f64) as i32);
-        let (skip, slid) = (across.floor() as usize, (across.fract() as f32) * cell);
-        let area_top = y(first_row(&frame)).max(0) as usize;
-        let area_height = frame.preview * line;
-        let numbers_width = (code - left) as usize;
-        let code_width = (right - cell - code).max(0.0) as usize;
-        let room = (code_width as f32 / cell) as usize + 2;
-        let mut numbers = canvas.part(left as usize, area_top, numbers_width, area_height);
-        for row in 0..=frame.preview {
-            let (index, row_top) = (first + row, (row * line) as i32 - hidden);
-            if index >= preview.lines.len() {
-                break;
-            }
-            if index == preview.line {
-                numbers.fill(0.0, numbers_width as f32, row_top, line, theme.shown);
-            }
-            let number = format!("{:>digits$}", index + 1);
-            let laid = label(&mut self.labels, &mut self.fonts, number, scale);
-            draw(
-                &mut numbers,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                cell,
-                row_top,
-                theme.dim,
-            );
-        }
-        let mut text = canvas.part(
-            code as usize,
-            area_top,
-            code_width + cell as usize,
-            area_height,
-        );
-        for row in 0..=frame.preview {
-            let (index, row_top) = (first + row, (row * line) as i32 - hidden);
-            let Some(source) = preview.lines.get(index) else {
-                break;
-            };
-            if index == preview.line {
-                text.fill(0.0, text.area.width as f32, row_top, line, theme.shown);
-                let at = |column: usize| (column as f32 - skip as f32) * cell - slid;
-                let (from, to) = (at(preview.found.0), at(preview.found.1));
-                text.fill(from, to, row_top, line, theme.found);
-            }
-            // Участки цветов считаются в байтах от начала строки файла.
-            let shown: String = source.chars().skip(skip).take(room).collect();
-            let laid = shape(&mut self.fonts, &shown, scale);
-            let spans = preview.colors.and_then(|colors| colors.get(index));
-            let tint = spans.map(|spans| (&spans[..], byte(source, skip), &theme.syntax));
-            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw_tinted(
-                &mut text,
-                fonts,
-                glyphs,
-                &laid,
-                (-slid, row_top),
-                theme.text,
-                tint,
-            );
-        }
+        let background = self.theme.background;
+        let line = line_height(scale);
+        let mut part = canvas.part(left, top, width, height - line);
+        part.fill(0.0, width as f32, 0, height - line, background);
+        let mut part = canvas.part(left, top, width, height);
+        self.text(&mut part, scale, editor, caret);
     }
 }
 
 /// Строка окошка, с которой начинается предпросмотр.
 fn first_row(frame: &Frame) -> usize {
     HEAD + frame.rows + 1
-}
-
-/// Ширина колонки номеров и сколько символов строки помещается в предпросмотре файла из
-/// `lines` строк.
-fn preview_room(frame: &Frame, cell: f32, lines: usize) -> (usize, usize) {
-    let digits = lines.max(1).to_string().len();
-    let code = (digits + 3) as f32 * cell;
-
-    (
-        digits,
-        ((frame.width - cell - code) / cell).max(0.0) as usize,
-    )
-}
-
-impl Painter {
-    /// Пределы прокрутки предпросмотра: строка с найденным в трети сверху и сдвиг вбок к нему -
-    /// где он стоит сам; листать вниз - до последней строки внизу, вбок - пока самая длинная
-    /// из видимых строк не ушла за край.
-    pub fn preview_bounds(&mut self, scale: f32, area: Area, preview: &Preview) -> Bounds {
-        let frame = self.finder_frame(scale, area);
-        let (_, room) = preview_room(&frame, self.cell_width(scale), preview.lines.len());
-        let bottom = preview.lines.len().saturating_sub(frame.preview) as f64;
-        let auto = (preview.line as f64 - (frame.preview / 3) as f64).clamp(0.0, bottom);
-        let top = preview.top.unwrap_or(auto).clamp(0.0, bottom);
-        let widest = (preview
-            .lines
-            .iter()
-            .skip(top as usize)
-            .take(frame.preview + 1))
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0);
-        let left = skip(preview.found, room) as f64;
-
-        Bounds {
-            top: auto,
-            bottom,
-            left,
-            right: (widest.saturating_sub(room) as f64).max(left),
-        }
-    }
 }
 
 /// Сколько символов строки пропустить слева, чтобы найденное `found` поместилось в `room`

@@ -116,6 +116,8 @@ impl App {
         }
         self.activate(index);
         self.land();
+        // Файл открыт ради предпросмотра поиска: встаёт на найденное.
+        self.place_peek();
         // Вкладки прошлого сеанса открываются в произвольном порядке: показанной остаётся та,
         // что была показана.
         if let Some(shown) = self.resumed.as_ref().and_then(|shown| self.tab_of(shown)) {
@@ -146,7 +148,9 @@ impl App {
 
     /// Запоминает показанное место, чтобы к нему можно было вернуться.
     pub(super) fn trace(&mut self) {
-        let Some(editor) = self.tabs.get(self.active).filter(|_| !self.traveling) else {
+        // Переходы предпросмотра поиска по проекту в историю не попадают.
+        let quiet = self.traveling || self.grepping();
+        let Some(editor) = self.tabs.get(self.active).filter(|_| !quiet) else {
             return;
         };
         let place = (editor.buffer().path().to_owned(), editor.cursor());

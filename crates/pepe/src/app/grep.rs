@@ -1,4 +1,8 @@
-//! Поиск по проекту в окошке посреди экрана: ищет по мере набора, найденные строки - списком.
+//! Поиск по проекту в окошке посреди экрана: ищет по мере набора, найденные строки - списком,
+//! под ним - предпросмотр. Предпросмотр - настоящий редактор файла выбранной строки: файл,
+//! не открытый во вкладке, открывается временной вкладкой предпросмотра, как в IDEA. Она
+//! закрывается вместе с окошком, если в ней ничего не правили, и остаётся обычной вкладкой,
+//! если правили или файл открыт двойным нажатием.
 
 use std::{
     fs,
@@ -10,31 +14,24 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use pepe_core::{Cursor, Query};
+use pepe_core::{Command, Cursor, Query};
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Event, prompt::Ask};
+use super::{App, Event, Follow, project::after_close, prompt::Ask};
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
 /// Пауза после набранной буквы: поиск начинается, когда набор затих.
 const SETTLE: Duration = Duration::from_millis(120);
-/// Выбранная строка окошка `grep` и предпросмотр её файла, если он прочитан.
-pub(super) fn shown(grep: &Grep) -> Option<(&Line, &Preview)> {
-    let line = grep.lines.get(grep.picked)?;
-
-    Some((line, grep.previews.get(&line.path)?))
-}
-
-/// Сколько байтов файлов держит кэш предпросмотра и сколько прошлых поисков помнит кэш
-/// найденного: оба сбрасываются любым изменением на диске.
-const PREVIEW_BYTES: usize = 16 << 20;
+/// Сколько прошлых поисков помнит кэш найденного: он сбрасывается любым изменением на диске.
 const SEARCHES: usize = 16;
 /// Файл крупнее этого не просматривается.
 const BIG: u64 = 2 << 20;
+/// Время, за которое второе нажатие считается двойным.
+const DOUBLE: Duration = Duration::from_millis(400);
 
 /// Найденная строка.
 #[derive(Clone)]
@@ -52,6 +49,21 @@ pub struct Line {
     pub(super) colors: Vec<crate::syntax::Span>,
 }
 
+/// Вкладка, показанная в предпросмотре, и что было до окошка.
+pub(super) struct Peek {
+    /// Вкладка, показанная до открытия окошка: к ней редактор вернётся при закрытии.
+    pub(super) from: Option<PathBuf>,
+    /// Временная вкладка предпросмотра: файл, который открыл предпросмотр.
+    pub(super) temporary: Option<PathBuf>,
+    /// Клавиши у редактора предпросмотра, а не у строки ввода.
+    pub(super) focused: bool,
+    /// Идёт протяжка выделения в предпросмотре.
+    pub(super) dragging: bool,
+    /// Прошлое нажатие в предпросмотре и сколько их подряд в одно место.
+    clicked: Option<(Instant, Cursor)>,
+    clicks: usize,
+}
+
 /// Состояние окошка поиска по проекту.
 #[derive(Default)]
 pub(super) struct Grep {
@@ -66,49 +78,28 @@ pub(super) struct Grep {
     /// Искомое, к которому относится список, и искомое поиска в работе.
     pub(super) query: String,
     pending: String,
-    /// Прочитанные для предпросмотра файлы и те, что читаются сейчас.
-    pub(super) previews: std::collections::HashMap<PathBuf, Preview>,
-    loading: std::collections::HashSet<PathBuf>,
     /// Список мог устареть: диск менялся после поиска.
     stale: bool,
-    /// Сколько байтов текста в кэше предпросмотра.
-    preview_bytes: usize,
     /// Найденное прошлыми поисками: искомое, строки и было ли их больше; последний - в конце.
     searches: Vec<(String, Vec<Line>, bool)>,
-    /// Первый видимый символ строк предпросмотра, заданный колесом вбок; `None` - строки
-    /// сдвинуты сами так, чтобы найденное было видно.
-    pub(super) left: Option<f64>,
-    /// Первая видимая строка предпросмотра, заданная колесом; сбрасывается с выбором другой
-    /// строки списка.
-    pub(super) shift: Option<f64>,
     /// Прошлое нажатие на строку списка: второе на ту же строку подряд открывает её.
-    clicked: Option<(std::time::Instant, usize)>,
+    clicked: Option<(Instant, usize)>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
     latest: Arc<AtomicU64>,
+    /// Предпросмотр, пока окошко открыто.
+    pub(super) peek: Option<Peek>,
 }
-
-/// Текст файла для предпросмотра.
-pub struct Preview {
-    pub(super) path: PathBuf,
-    pub(super) lines: Vec<String>,
-    pub(super) colors: Option<crate::syntax::Colors>,
-}
-
-/// Время, за которое второе нажатие на строку списка считается двойным.
-const DOUBLE: Duration = Duration::from_millis(400);
 
 impl Grep {
-    /// Файлы на диске изменились: найденное и прочитанное для предпросмотра могло устареть.
+    /// Файлы на диске изменились: найденное могло устареть.
     pub(super) fn forget(&mut self) {
         self.searches.clear();
-        self.previews.clear();
-        self.preview_bytes = 0;
         // Показанный список остаётся, но то же искомое при следующем открытии ищется заново.
         self.stale = true;
     }
 
-    /// Окошко закрыто: поиск в работе отменяется, а найденное и выбранная строка остаются -
-    /// окошко, открытое снова без выделения, показывает их же.
+    /// Поиск в работе отменяется, а найденное и выбранная строка остаются - окошко, открытое
+    /// снова без выделения, показывает их же.
     pub(super) fn reset(&mut self) {
         self.latest.fetch_add(1, Ordering::Relaxed);
         self.busy = false;
@@ -121,6 +112,177 @@ impl App {
         self.prompt
             .as_ref()
             .is_some_and(|prompt| prompt.ask == Ask::Grep)
+    }
+
+    /// Клавиши у редактора предпросмотра.
+    pub(super) fn peeking(&self) -> bool {
+        self.grepping() && self.grep.peek.as_ref().is_some_and(|peek| peek.focused)
+    }
+
+    /// Окошко открылось: запоминается показанная вкладка.
+    pub(super) fn start_peek(&mut self) {
+        if self.grep.peek.is_none() {
+            let from = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
+            self.grep.peek = Some(Peek {
+                from,
+                temporary: None,
+                focused: false,
+                dragging: false,
+                clicked: None,
+                clicks: 0,
+            });
+        }
+    }
+
+    /// Окошко закрывается, показывается вкладка, бывшая до него: переход к выбранному месту,
+    /// если он есть, пойдёт уже от неё и попадёт в историю. `keep` - выбранный файл открыт
+    /// насовсем: временная вкладка остаётся обычной. Иначе временная вкладка без правок
+    /// закрывается.
+    pub(super) fn end_peek(&mut self, keep: bool) {
+        let Some(peek) = self.grep.peek.take() else {
+            return;
+        };
+        if let Some(index) = (peek.temporary.as_ref())
+            .filter(|_| !keep)
+            .and_then(|path| self.tab_of(path))
+            .filter(|&index| !self.tabs[index].is_dirty())
+        {
+            self.forget(index);
+            self.active = after_close(self.active, index, self.tabs.len());
+        }
+        if let Some(index) = peek.from.as_ref().and_then(|path| self.tab_of(path)) {
+            self.active = index;
+        }
+        self.settle();
+    }
+
+    /// Показывает в предпросмотре файл выбранной строки: открытый - его вкладкой, иначе
+    /// временной вкладкой предпросмотра, прежняя временная без правок закрывается.
+    fn peek_line(&mut self) {
+        let Some(line) = self.grep.lines.get(self.grep.picked) else {
+            return;
+        };
+        let (path, start, end) = (
+            line.path.clone(),
+            Cursor {
+                line: line.line,
+                column: line.column,
+            },
+            Cursor {
+                line: line.line,
+                column: line.column + line.found.1 - line.found.0,
+            },
+        );
+        let Some(peek) = &mut self.grep.peek else {
+            return;
+        };
+        peek.focused = false;
+        let stale = peek.temporary.take_if(|temporary| *temporary != path);
+        if let Some(index) = stale
+            .as_ref()
+            .and_then(|stale| self.tab_of(stale))
+            .filter(|&index| !self.tabs[index].is_dirty())
+        {
+            self.forget(index);
+            self.active = after_close(self.active, index, self.tabs.len());
+        }
+        self.peek_at = Some((path.clone(), start, end));
+        match self.tab_of(&path) {
+            Some(index) => {
+                self.active = index;
+                self.settle();
+                self.place_peek();
+            }
+            None => {
+                if let Some(peek) = &mut self.grep.peek {
+                    peek.temporary = Some(path.clone());
+                }
+                self.open_file(path);
+            }
+        }
+        self.redraw();
+    }
+
+    /// Ставит предпросмотр на найденное: оно выделено, строка - в трети области сверху.
+    pub(super) fn place_peek(&mut self) {
+        let shown = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
+        let Some((_, start, end)) = self
+            .peek_at
+            .take_if(|(path, ..)| Some(&*path) == shown.as_ref())
+        else {
+            return;
+        };
+        self.act(
+            Command::Place {
+                cursor: start,
+                select: false,
+            },
+            Follow::Stay,
+        );
+        self.act(
+            Command::Place {
+                cursor: end,
+                select: true,
+            },
+            Follow::Stay,
+        );
+        let rows = self.peek_rows() as f64;
+        if let Some(editor) = self.tabs.get_mut(self.active) {
+            let row = editor.row_of(start.line) as f64;
+            editor.apply(Command::Scroll(row - (rows / 3.0).floor() - editor.top()));
+            editor.apply(Command::Shift(-editor.left()));
+        }
+        self.redraw();
+    }
+
+    /// Стоит ли указатель над предпросмотром.
+    pub(super) fn over_peek(&mut self) -> bool {
+        let Some(surface) = &self.surface else {
+            return false;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let point = (self.pointer.x, self.pointer.y);
+
+        self.grepping() && self.painter.over_preview(point, scale, area)
+    }
+
+    /// Сколько строк видно в предпросмотре и ширина его области, пока окошко открыто.
+    pub(super) fn peek_view(&mut self) -> Option<(usize, usize)> {
+        if !self.grepping() {
+            return None;
+        }
+        let surface = self.surface.as_ref()?;
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let (_, _, width, height) = self.painter.peek_area(scale, area)?;
+
+        Some((
+            (height / crate::paint::line_height(scale))
+                .saturating_sub(1)
+                .max(1),
+            width,
+        ))
+    }
+
+    /// Сколько строк текста видно в предпросмотре.
+    pub(super) fn peek_rows(&mut self) -> usize {
+        let Some(surface) = &self.surface else {
+            return 1;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+
+        self.painter.finder_frame(scale, area).preview.max(1)
     }
 
     /// Сколько строк списка видно в окошке.
@@ -137,8 +299,23 @@ impl App {
         self.painter.finder_frame(scale, area).rows
     }
 
-    /// Нажатие мыши при открытом окошке: строка списка открывается, нажатие мимо окошка
-    /// закрывает его. `true` - нажатие досталось окошку.
+    /// Место в тексте предпросмотра под указателем.
+    pub(super) fn peek_pointed(&mut self) -> Option<Cursor> {
+        let surface = self.surface.as_ref()?;
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let (left, top, _, height) = self.painter.peek_area(scale, area)?;
+        let editor = self.tabs.get(self.active)?;
+        let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
+
+        self.painter.locate(x, y, height, scale, editor)
+    }
+
+    /// Нажатие мыши при открытом окошке: строка списка выбирается (второе подряд открывает
+    /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие досталось окошку.
     pub(super) fn grep_click(&mut self) -> bool {
         let Some(surface) = &self.surface else {
             return false;
@@ -152,10 +329,11 @@ impl App {
         let at = (self.zone == super::Zone::Pane)
             .then(|| self.painter.finder_at(point, scale, area))
             .flatten();
+        let over_peek = self.painter.over_preview(point, scale, area);
         match at {
-            // Нажатие выбирает строку и показывает её в предпросмотре, второе подряд открывает.
+            _ if over_peek && self.zone == super::Zone::Pane => return self.peek_click(),
             Some(Some(row)) => {
-                let (index, now) = (self.grep.top + row, std::time::Instant::now());
+                let (index, now) = (self.grep.top + row, Instant::now());
                 let double = (self.grep.clicked.replace((now, index)))
                     .is_some_and(|(at, was)| was == index && now - at <= DOUBLE);
                 if double {
@@ -166,7 +344,13 @@ impl App {
                     self.pick_line(index, page);
                 }
             }
-            Some(None) => {}
+            // Нажатие в строку ввода возвращает ей клавиши.
+            Some(None) => {
+                if let Some(peek) = &mut self.grep.peek {
+                    peek.focused = false;
+                }
+                self.redraw();
+            }
             None => {
                 self.dismiss();
 
@@ -177,6 +361,72 @@ impl App {
         true
     }
 
+    /// Нажатие в предпросмотре - как в редакторе: курсор встаёт под указатель (с Shift -
+    /// выделение до него) и начинается протяжка; второе нажатие подряд в то же место выделяет
+    /// слово, третье - строку. Клавиши переходят к предпросмотру.
+    fn peek_click(&mut self) -> bool {
+        let (Some(cursor), letter) = (self.peek_pointed(), self.peek_letter()) else {
+            return true;
+        };
+        let now = Instant::now();
+        let Some(peek) = &mut self.grep.peek else {
+            return true;
+        };
+        let again = (peek.clicked.replace((now, cursor)))
+            .is_some_and(|(at, was)| was == cursor && now - at <= DOUBLE);
+        peek.clicks = if again { peek.clicks + 1 } else { 1 };
+        (peek.focused, peek.dragging) = (true, !again);
+        match (peek.clicks, letter) {
+            (3.., _) => self.select_line(cursor.line),
+            (2, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Stay),
+            _ => {
+                let select = self.modifiers.shift_key();
+                self.act(Command::Place { cursor, select }, Follow::Stay);
+            }
+        }
+        self.redraw();
+
+        true
+    }
+
+    /// Символ предпросмотра под указателем: для выделения слова.
+    fn peek_letter(&mut self) -> Option<Cursor> {
+        let surface = self.surface.as_ref()?;
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let (left, top, _, height) = self.painter.peek_area(scale, area)?;
+        let editor = self.tabs.get(self.active)?;
+        let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
+
+        self.painter.cell(x, y, height, scale, editor)
+    }
+
+    /// Указатель двинулся при зажатой кнопке в предпросмотре: выделение тянется за ним.
+    pub(super) fn peek_drag(&mut self) {
+        if !self.grep.peek.as_ref().is_some_and(|peek| peek.dragging) {
+            return;
+        }
+        if let Some(cursor) = self.peek_pointed() {
+            self.act(
+                Command::Place {
+                    cursor,
+                    select: true,
+                },
+                Follow::Stay,
+            );
+        }
+    }
+
+    /// Кнопка мыши отпущена: протяжка в предпросмотре закончена.
+    pub(super) fn peek_release(&mut self) {
+        if let Some(peek) = &mut self.grep.peek {
+            peek.dragging = false;
+        }
+    }
+
     /// Текст окошка изменился: после паузы набора ищется заново.
     pub(super) fn grep(&mut self) {
         let Some(text) = (self.prompt.as_ref())
@@ -185,8 +435,10 @@ impl App {
         else {
             return;
         };
+        self.start_peek();
         // Окошко открыто снова с прежним искомым: список уже есть, выбранная строка на месте.
         if text == self.grep.query && !self.grep.busy && !self.grep.stale {
+            self.peek_line();
             return self.redraw();
         }
         // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
@@ -194,14 +446,9 @@ impl App {
             self.grep.latest.fetch_add(1, Ordering::Relaxed);
             let (query, lines, more) = self.grep.searches[at].clone();
             (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-            (
-                self.grep.picked,
-                self.grep.top,
-                self.grep.shift,
-                self.grep.left,
-            ) = (0, 0, None, None);
+            (self.grep.picked, self.grep.top) = (0, 0);
             (self.grep.query, self.grep.stale) = (query, false);
-            self.preview();
+            self.peek_line();
             return self.redraw();
         }
         let id = self.grep.latest.fetch_add(1, Ordering::Relaxed) + 1;
@@ -244,12 +491,7 @@ impl App {
             return;
         }
         (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-        (
-            self.grep.picked,
-            self.grep.top,
-            self.grep.shift,
-            self.grep.left,
-        ) = (0, 0, None, None);
+        (self.grep.picked, self.grep.top) = (0, 0);
         self.grep.query = std::mem::take(&mut self.grep.pending);
         self.grep.stale = false;
         let searches = &mut self.grep.searches;
@@ -257,7 +499,7 @@ impl App {
             searches.remove(0);
         }
         searches.push((self.grep.query.clone(), self.grep.lines.clone(), more));
-        self.preview();
+        self.peek_line();
         self.redraw();
     }
 
@@ -289,120 +531,10 @@ impl App {
     /// `page` видимых.
     pub(super) fn pick_line(&mut self, index: usize, page: usize) {
         self.grep.picked = index;
-        (self.grep.shift, self.grep.left) = (None, None);
-        self.preview_glide.stop();
-        self.preview_slide.stop();
         let page = page.max(1);
         self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
-        self.preview();
+        self.peek_line();
         self.redraw();
-    }
-
-    /// Читает в фоновом потоке файл выбранной строки для предпросмотра, если он ещё не прочитан;
-    /// текст и цвета приходят событием `Previewed`.
-    /// Файлы соседних строк читаются заранее: переход к ним показывает предпросмотр сразу.
-    fn preview(&mut self) {
-        let picked = self.grep.picked;
-        let near = picked.saturating_sub(2)..(picked + 3).min(self.grep.lines.len());
-        // Сначала файл выбранной строки.
-        let order = std::iter::once(picked).chain(near.filter(|&index| index != picked));
-        let paths: Vec<PathBuf> = order
-            .filter_map(|index| self.grep.lines.get(index))
-            .map(|line| line.path.clone())
-            .collect();
-        paths.into_iter().for_each(|path| self.load_preview(path));
-    }
-
-    /// Читает файл для предпросмотра в фоновом потоке, если он не прочитан и не читается.
-    fn load_preview(&mut self, path: PathBuf) {
-        if self.grep.previews.contains_key(&path) || !self.grep.loading.insert(path.clone()) {
-            return;
-        }
-        let language =
-            crate::syntax::Language::of(&path).filter(|language| self.languages[language.module()]);
-        let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            let small = fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= BIG);
-            let Some(bytes) = small.then(|| fs::read(&path).ok()).flatten() else {
-                return;
-            };
-            let colors =
-                language.and_then(|language| crate::syntax::preview_colors(language, &bytes));
-            let text = String::from_utf8_lossy(&bytes);
-            let lines = text
-                .split('\n')
-                .map(|line| line.trim_end_matches('\r').to_owned());
-            let preview = Preview {
-                path,
-                lines: lines.collect(),
-                colors,
-            };
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Previewed(preview));
-        });
-    }
-
-    /// Файл для предпросмотра прочитан: он показывается, если выбранная строка всё ещё из него.
-    pub(super) fn previewed(&mut self, preview: Preview) {
-        self.grep.loading.remove(&preview.path);
-        // ponytail: кэш просто сбрасывается, когда разросся; LRU, если начнёт мешать.
-        let bytes: usize = preview.lines.iter().map(|line| line.len() + 24).sum();
-        if self.grep.preview_bytes + bytes > PREVIEW_BYTES {
-            self.grep.previews.clear();
-            self.grep.preview_bytes = 0;
-        }
-        self.grep.preview_bytes += bytes;
-        let picked = self.grep.lines.get(self.grep.picked);
-        let shown = picked.is_some_and(|line| line.path == preview.path);
-        self.grep.previews.insert(preview.path.clone(), preview);
-        if shown {
-            self.redraw();
-        }
-    }
-
-    /// Сдвигает предпросмотр на `lines` строк вниз и `columns` символов вправо, не дальше его
-    /// пределов. Возвращает, сдвинулся ли он.
-    pub(super) fn move_preview(&mut self, lines: f64, columns: f64) -> bool {
-        let Some(surface) = &self.surface else {
-            return false;
-        };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
-        let Some((line, preview)) = shown(&self.grep) else {
-            return false;
-        };
-        let view = crate::paint::FoundPreview {
-            lines: &preview.lines,
-            colors: None,
-            line: line.line,
-            found: (line.column, line.column + line.found.1 - line.found.0),
-            top: self.grep.shift,
-            left: self.grep.left,
-        };
-        let bounds = self.painter.preview_bounds(scale, area, &view);
-        let (top, left) = (
-            self.grep.shift.unwrap_or(bounds.top),
-            self.grep.left.unwrap_or(bounds.left),
-        );
-        let (next_top, next_left) = (
-            (top + lines).clamp(0.0, bounds.bottom),
-            (left + columns).clamp(0.0, bounds.right),
-        );
-        let moved = next_top != top || next_left != left;
-        if lines != 0.0 {
-            self.grep.shift = Some(next_top);
-        }
-        if columns != 0.0 {
-            self.grep.left = Some(next_left);
-        }
-        if moved {
-            self.redraw();
-        }
-
-        moved
     }
 
     /// Прокручивает список на `rows` строк, не дальше его краёв.
@@ -412,7 +544,7 @@ impl App {
         self.redraw();
     }
 
-    /// Открывает найденную строку `index` и закрывает окошко.
+    /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым.
     pub(super) fn open_line(&mut self, index: usize) {
         let Some(line) = self.grep.lines.get(index) else {
             return;
@@ -424,6 +556,7 @@ impl App {
                 column: line.column,
             },
         );
+        self.end_peek(true);
         self.dismiss();
         self.go(path, Some(place));
     }

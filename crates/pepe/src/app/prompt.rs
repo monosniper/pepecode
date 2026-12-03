@@ -63,6 +63,10 @@ pub struct Hit {
 impl App {
     /// Открывает строку ввода. Поиск в файле требует показанного текста, остальное - проекта.
     pub(super) fn ask(&mut self, ask: Ask) {
+        // Другая строка ввода из предпросмотра поиска по проекту закрывает его окошко.
+        if self.grepping() && ask != Ask::Grep {
+            self.dismiss();
+        }
         let text =
             (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
         if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.has_project()) {
@@ -211,6 +215,9 @@ impl App {
     pub(super) fn dismiss(&mut self) {
         if let Some(prompt) = self.prompt.take() {
             self.grep.reset();
+            if prompt.ask == Ask::Grep {
+                self.end_peek(false);
+            }
             self.found = Arc::default();
             self.painter.mark(Arc::default());
             self.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);

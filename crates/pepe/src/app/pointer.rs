@@ -244,10 +244,15 @@ impl App {
                         .up_at(at.0, at.1, height, scale, editor)
                         .is_some()
             });
+        // Под окошком поиска по проекту основной редактор не нарисован: над предпросмотром
+        // указатель текстовый, над остальным - стрелка.
+        let (grepping, peek) = (self.grepping(), self.over_peek());
+        let folding = folding && !grepping;
         let icon = match self.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
             Zone::Grip => CursorIcon::EwResize,
             _ if self.pointing => CursorIcon::Pointer,
+            Zone::Pane if peek => CursorIcon::Text,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
             Zone::Pane if self.link.is_some() && !self.hovered => CursorIcon::Pointer,
@@ -405,7 +410,7 @@ impl App {
     }
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
-    fn select_line(&mut self, line: usize) {
+    pub(super) fn select_line(&mut self, line: usize) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };

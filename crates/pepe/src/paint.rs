@@ -23,7 +23,7 @@ mod title;
 pub use chrome::{
     Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
 };
-pub use finder::{Preview as FoundPreview, Row as FoundRow};
+pub use finder::Row as FoundRow;
 pub use form::{Control, Field, Spot};
 pub use info::InfoRow;
 pub use title::{Button, title_button, title_height};
