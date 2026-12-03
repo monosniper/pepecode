@@ -401,13 +401,13 @@ impl App {
 
     /// Открывает строку ввода значения настройки с нынешним значением.
     fn edit(&mut self, ask: Ask, text: String) {
-        self.prompt = Some(Prompt::new(ask, text));
+        self.find.prompt = Some(Prompt::new(ask, text));
         self.redraw();
     }
 
     /// Enter в строке ввода значения настройки.
     pub(super) fn typed_setting(&mut self) {
-        let Some(prompt) = self.prompt.take() else {
+        let Some(prompt) = self.find.prompt.take() else {
             return;
         };
         let key = if prompt.ask == Ask::Gitlab {

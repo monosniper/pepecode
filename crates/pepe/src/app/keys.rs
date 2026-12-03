@@ -46,7 +46,7 @@ impl App {
         }
         // Вопрос о файле показанной вкладки забирает клавиши редактора; сочетания с Ctrl
         // работают, а правку текста под вопросом не пускает `act`.
-        let asking = self.question().is_some() && !self.browsing && self.prompt.is_none();
+        let asking = self.question().is_some() && !self.browsing && self.find.prompt.is_none();
         if asking && !self.mouse.modifiers.control_key() {
             return self.question_key(&event.logical_key, event_loop);
         }
@@ -85,7 +85,7 @@ impl App {
         if self.peeking() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.dismiss();
         }
-        if self.prompt.is_some() && !self.peeking() {
+        if self.find.prompt.is_some() && !self.peeking() {
             return self.typed(&event);
         }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
@@ -160,8 +160,8 @@ impl App {
             return self.browse(&event.logical_key, event.repeat);
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
-        if self.listing && event.logical_key == Key::Named(NamedKey::Escape) {
-            self.listing = false;
+        if self.find.listing && event.logical_key == Key::Named(NamedKey::Escape) {
+            self.find.listing = false;
 
             return self.redraw();
         }
@@ -292,8 +292,8 @@ impl App {
     /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
     pub(super) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
         // Вставку просила строка ввода: в неё идёт первая строка текста.
-        if std::mem::take(&mut self.pasting_prompt) {
-            if let (Some(prompt), Ok(Some(text))) = (&mut self.prompt, &pasted) {
+        if std::mem::take(&mut self.find.pasting_prompt) {
+            if let (Some(prompt), Ok(Some(text))) = (&mut self.find.prompt, &pasted) {
                 prompt.insert(text.lines().next().unwrap_or_default().trim());
                 self.refresh();
             }
@@ -305,7 +305,9 @@ impl App {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.
             Ok(Some(text))
-                if asked == now && !self.browsing && (self.prompt.is_none() || self.peeking()) =>
+                if asked == now
+                    && !self.browsing
+                    && (self.find.prompt.is_none() || self.peeking()) =>
             {
                 self.act(Command::Insert(text), Follow::Reveal);
             }

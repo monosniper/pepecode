@@ -13,6 +13,7 @@ impl App {
     /// в каталоге проекта; его стенограмма открывается вкладкой.
     pub(super) fn tell(&mut self) {
         let text = self
+            .find
             .prompt
             .take()
             .map(|prompt| prompt.text)
@@ -181,7 +182,7 @@ impl App {
 
     /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
     pub(super) fn listed(&mut self, chats: Vec<Hit>) {
-        if self.prompt.is_some() {
+        if self.find.prompt.is_some() {
             return;
         }
         if chats.is_empty() {

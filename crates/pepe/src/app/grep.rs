@@ -111,21 +111,28 @@ impl Grep {
 impl App {
     /// Открыто окошко поиска по проекту.
     pub(super) fn grepping(&self) -> bool {
-        self.prompt
+        self.find
+            .prompt
             .as_ref()
             .is_some_and(|prompt| prompt.ask == Ask::Grep)
     }
 
     /// Клавиши у редактора предпросмотра.
     pub(super) fn peeking(&self) -> bool {
-        self.grepping() && self.grep.peek.as_ref().is_some_and(|peek| peek.focused)
+        self.grepping()
+            && self
+                .find
+                .grep
+                .peek
+                .as_ref()
+                .is_some_and(|peek| peek.focused)
     }
 
     /// Окошко открылось: запоминается показанная вкладка.
     pub(super) fn start_peek(&mut self) {
-        if self.grep.peek.is_none() {
+        if self.find.grep.peek.is_none() {
             let from = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
-            self.grep.peek = Some(Peek {
+            self.find.grep.peek = Some(Peek {
                 from,
                 temporary: None,
                 focused: false,
@@ -141,7 +148,7 @@ impl App {
     /// насовсем: временная вкладка остаётся обычной. Иначе временная вкладка без правок
     /// закрывается.
     pub(super) fn end_peek(&mut self, keep: bool) {
-        let Some(peek) = self.grep.peek.take() else {
+        let Some(peek) = self.find.grep.peek.take() else {
             return;
         };
         if let Some(index) = (peek.temporary.as_ref())
@@ -161,7 +168,7 @@ impl App {
     /// Показывает в предпросмотре файл выбранной строки: открытый - его вкладкой, иначе
     /// временной вкладкой предпросмотра, прежняя временная без правок закрывается.
     fn peek_line(&mut self) {
-        let Some(line) = self.grep.lines.get(self.grep.picked) else {
+        let Some(line) = self.find.grep.lines.get(self.find.grep.picked) else {
             return;
         };
         let (path, start, end) = (
@@ -175,7 +182,7 @@ impl App {
                 column: line.column + line.found.1 - line.found.0,
             },
         );
-        let Some(peek) = &mut self.grep.peek else {
+        let Some(peek) = &mut self.find.grep.peek else {
             return;
         };
         peek.focused = false;
@@ -188,7 +195,7 @@ impl App {
             self.forget(index);
             self.active = after_close(self.active, index, self.tabs.len());
         }
-        self.peek_at = Some((path.clone(), start, end));
+        self.find.peek_at = Some((path.clone(), start, end));
         match self.tab_of(&path) {
             Some(index) => {
                 self.active = index;
@@ -196,7 +203,7 @@ impl App {
                 self.place_peek();
             }
             None => {
-                if let Some(peek) = &mut self.grep.peek {
+                if let Some(peek) = &mut self.find.grep.peek {
                     peek.temporary = Some(path.clone());
                 }
                 self.open_file(path);
@@ -209,6 +216,7 @@ impl App {
     pub(super) fn place_peek(&mut self) {
         let shown = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
         let Some((_, start, end)) = self
+            .find
             .peek_at
             .take_if(|(path, ..)| Some(&*path) == shown.as_ref())
         else {
@@ -303,23 +311,23 @@ impl App {
         };
         let point = (self.mouse.at.x, self.mouse.at.y);
         let at = (self.mouse.zone == super::Zone::Pane)
-            .then(|| (self.painter).finder_at(point, scale, area, self.grep.scroll.top()))
+            .then(|| (self.painter).finder_at(point, scale, area, self.find.grep.scroll.top()))
             .flatten();
         let over_peek = self.painter.over_preview(point, scale, area);
         match at {
             _ if over_peek && self.mouse.zone == super::Zone::Pane => return self.peek_click(),
             // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
-            Some(Some(_)) if self.grep.lines.is_empty() && self.grep.guess.is_some() => {
+            Some(Some(_)) if self.find.grep.lines.is_empty() && self.find.grep.guess.is_some() => {
                 self.take_guess();
             }
             // Щелчок под коротким списком строку не выбирает.
-            Some(Some(index)) if index >= self.grep.lines.len() => {}
+            Some(Some(index)) if index >= self.find.grep.lines.len() => {}
             Some(Some(index)) => {
                 let now = Instant::now();
-                let double = (self.grep.clicked.replace((now, index)))
+                let double = (self.find.grep.clicked.replace((now, index)))
                     .is_some_and(|(at, was)| was == index && now - at <= DOUBLE);
                 if double {
-                    self.grep.clicked = None;
+                    self.find.grep.clicked = None;
                     self.open_line(index);
                 } else {
                     let page = self.finder_page();
@@ -328,7 +336,7 @@ impl App {
             }
             // Нажатие в строку ввода возвращает ей клавиши.
             Some(None) => {
-                if let Some(peek) = &mut self.grep.peek {
+                if let Some(peek) = &mut self.find.grep.peek {
                     peek.focused = false;
                 }
                 self.redraw();
@@ -351,7 +359,7 @@ impl App {
             return true;
         };
         let now = Instant::now();
-        let Some(peek) = &mut self.grep.peek else {
+        let Some(peek) = &mut self.find.grep.peek else {
             return true;
         };
         let again = (peek.clicked.replace((now, cursor)))
@@ -373,7 +381,13 @@ impl App {
 
     /// Указатель двинулся при зажатой кнопке в предпросмотре: выделение тянется за ним.
     pub(super) fn peek_drag(&mut self) {
-        if !self.grep.peek.as_ref().is_some_and(|peek| peek.dragging) {
+        if !self
+            .find
+            .grep
+            .peek
+            .as_ref()
+            .is_some_and(|peek| peek.dragging)
+        {
             return;
         }
         if let (Some(cursor), _) = self.peek_spot() {
@@ -389,14 +403,14 @@ impl App {
 
     /// Кнопка мыши отпущена: протяжка в предпросмотре закончена.
     pub(super) fn peek_release(&mut self) {
-        if let Some(peek) = &mut self.grep.peek {
+        if let Some(peek) = &mut self.find.grep.peek {
             peek.dragging = false;
         }
     }
 
     /// Текст окошка изменился: после паузы набора ищется заново.
     pub(super) fn grep(&mut self) {
-        let Some(text) = (self.prompt.as_ref())
+        let Some(text) = (self.find.prompt.as_ref())
             .filter(|prompt| prompt.ask == Ask::Grep)
             .map(|prompt| prompt.text.clone())
         else {
@@ -404,37 +418,49 @@ impl App {
         };
         self.start_peek();
         // Окошко открыто снова с прежним искомым: список уже есть, выбранная строка на месте.
-        if text == self.grep.query && !self.grep.busy && !self.grep.stale {
+        if text == self.find.grep.query && !self.find.grep.busy && !self.find.grep.stale {
             self.peek_line();
             return self.redraw();
         }
         // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
-        if let Some(at) = (self.grep.searches.iter()).position(|(query, ..)| *query == text) {
-            self.grep.latest.fetch_add(1, Ordering::Relaxed);
-            let (query, lines, more) = self.grep.searches[at].clone();
-            (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-            self.grep.picked = 0;
-            self.grep.scroll.reset();
-            (self.grep.query, self.grep.stale) = (query, false);
+        if let Some(at) = (self.find.grep.searches.iter()).position(|(query, ..)| *query == text) {
+            self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
+            let (query, lines, more) = self.find.grep.searches[at].clone();
+            (
+                self.find.grep.lines,
+                self.find.grep.more,
+                self.find.grep.busy,
+            ) = (lines, more, false);
+            self.find.grep.picked = 0;
+            self.find.grep.scroll.reset();
+            (self.find.grep.query, self.find.grep.stale) = (query, false);
             self.peek_line();
             return self.redraw();
         }
-        let id = self.grep.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.find.grep.latest.fetch_add(1, Ordering::Relaxed) + 1;
         if text.is_empty() {
-            (self.grep.lines, self.grep.more, self.grep.busy) = (Vec::new(), false, false);
-            self.grep.query.clear();
+            (
+                self.find.grep.lines,
+                self.find.grep.more,
+                self.find.grep.busy,
+            ) = (Vec::new(), false, false);
+            self.find.grep.query.clear();
             return self.redraw();
         }
-        self.grep.guess = None;
+        self.find.grep.guess = None;
         // Список прежнего искомого к новому не относится: он убирается сразу.
-        (self.grep.lines, self.grep.more, self.grep.picked) = (Vec::new(), false, 0);
-        self.grep.scroll.reset();
-        self.grep.busy = true;
-        self.grep.pending = text.clone();
+        (
+            self.find.grep.lines,
+            self.find.grep.more,
+            self.find.grep.picked,
+        ) = (Vec::new(), false, 0);
+        self.find.grep.scroll.reset();
+        self.find.grep.busy = true;
+        self.find.grep.pending = text.clone();
         let (root, proxy, latest) = (
             self.tree.root().to_owned(),
             self.proxy.clone(),
-            self.grep.latest.clone(),
+            self.find.grep.latest.clone(),
         );
         let enabled = self.settings.languages;
         thread::spawn(move || {
@@ -461,20 +487,28 @@ impl App {
 
     /// Ответ поиска номер `id`; устаревший отбрасывается.
     pub(super) fn grepped(&mut self, id: u64, lines: Vec<Line>, more: bool, guess: Option<String>) {
-        if id != self.grep.latest.load(Ordering::Relaxed) {
+        if id != self.find.grep.latest.load(Ordering::Relaxed) {
             return;
         }
-        self.grep.guess = guess;
-        (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-        self.grep.picked = 0;
-        self.grep.scroll.reset();
-        self.grep.query = std::mem::take(&mut self.grep.pending);
-        self.grep.stale = false;
-        let searches = &mut self.grep.searches;
+        self.find.grep.guess = guess;
+        (
+            self.find.grep.lines,
+            self.find.grep.more,
+            self.find.grep.busy,
+        ) = (lines, more, false);
+        self.find.grep.picked = 0;
+        self.find.grep.scroll.reset();
+        self.find.grep.query = std::mem::take(&mut self.find.grep.pending);
+        self.find.grep.stale = false;
+        let searches = &mut self.find.grep.searches;
         if searches.len() >= SEARCHES {
             searches.remove(0);
         }
-        searches.push((self.grep.query.clone(), self.grep.lines.clone(), more));
+        searches.push((
+            self.find.grep.query.clone(),
+            self.find.grep.lines.clone(),
+            more,
+        ));
         self.peek_line();
         self.redraw();
     }
@@ -482,28 +516,28 @@ impl App {
     /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
     /// `false` - клавиша не для списка, она правит текст поиска.
     pub(super) fn grep_key(&mut self, key: &Key, page: usize) -> bool {
-        let count = self.grep.lines.len();
+        let count = self.find.grep.lines.len();
         let step = match key {
             Key::Named(NamedKey::ArrowDown) => 1,
             Key::Named(NamedKey::ArrowUp) => -1,
             Key::Named(NamedKey::PageDown) => page as isize,
             Key::Named(NamedKey::PageUp) => -(page as isize),
             Key::Named(NamedKey::Enter)
-                if self.grep.lines.is_empty() && self.grep.guess.is_some() =>
+                if self.find.grep.lines.is_empty() && self.find.grep.guess.is_some() =>
             {
                 self.take_guess();
 
                 return true;
             }
             Key::Named(NamedKey::Enter) => {
-                self.open_line(self.grep.picked);
+                self.open_line(self.find.grep.picked);
 
                 return true;
             }
             _ => return false,
         };
         if count > 0 {
-            let picked = (self.grep.picked as isize + step).clamp(0, count as isize - 1);
+            let picked = (self.find.grep.picked as isize + step).clamp(0, count as isize - 1);
             self.pick_line(picked as usize, page);
         }
 
@@ -513,18 +547,18 @@ impl App {
     /// Выбирает строку `index` списка; список прокручивается, чтобы она была видна среди
     /// `page` видимых.
     pub(super) fn pick_line(&mut self, index: usize, page: usize) {
-        self.grep.picked = index;
-        self.grep.scroll.show(index, page);
+        self.find.grep.picked = index;
+        self.find.grep.scroll.show(index, page);
         self.peek_line();
         self.redraw();
     }
 
     /// Ищет подсказанное близкое имя вместо набранного.
     fn take_guess(&mut self) {
-        let Some(guess) = self.grep.guess.take() else {
+        let Some(guess) = self.find.grep.guess.take() else {
             return;
         };
-        if let Some(prompt) = &mut self.prompt {
+        if let Some(prompt) = &mut self.find.prompt {
             prompt.set(guess);
         }
         self.grep();
@@ -532,7 +566,7 @@ impl App {
 
     /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым.
     pub(super) fn open_line(&mut self, index: usize) {
-        let Some(line) = self.grep.lines.get(index) else {
+        let Some(line) = self.find.grep.lines.get(index) else {
             return;
         };
         let (path, place) = (

@@ -153,8 +153,8 @@ impl App {
                 if y < head {
                     return (Hover::Header((y / line) as usize), true);
                 }
-                let row = match self.listing {
-                    true => self.hits_scroll.row_at(y - head, line),
+                let row = match self.find.listing {
+                    true => self.find.hits_scroll.row_at(y - head, line),
                     false => paint::tree_row(y - head, scale, &self.tree),
                 };
 
@@ -173,6 +173,7 @@ impl App {
             Zone::Pane => {
                 let (pane, point) = (layout.pane, (self.mouse.at.x, self.mouse.at.y));
                 if self
+                    .find
                     .prompt
                     .as_ref()
                     .is_some_and(|prompt| prompt.ask == super::prompt::Ask::Find)
@@ -197,14 +198,14 @@ impl App {
                     return (hover, true);
                 }
                 if self.listing_modal() {
-                    let top = self.hits_scroll.top();
+                    let top = self.find.hits_scroll.top();
                     let row = self.painter.finder_at(point, scale, pane, top).flatten();
                     let hover = row.map_or(Hover::Nothing, Hover::Line);
 
                     return (hover, row.is_some());
                 }
                 if self.grepping() {
-                    let top = self.grep.scroll.top();
+                    let top = self.find.grep.scroll.top();
                     let row = self.painter.finder_at(point, scale, pane, top).flatten();
                     let hover = row.map_or(Hover::Nothing, Hover::Line);
 

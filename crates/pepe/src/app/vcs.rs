@@ -148,6 +148,7 @@ impl App {
     /// нет; набранный текст отбирает подходящие. Строка-заголовок группы веткой не является.
     pub(super) fn offer_branches(&mut self) {
         let typed = self
+            .find
             .prompt
             .as_ref()
             .map(|prompt| prompt.text.clone())
@@ -192,7 +193,7 @@ impl App {
         // Выбор встаёт на первую ветку, а не на заголовок группы.
         let first = (hits.iter()).position(|hit| !matches!(hit.aim, super::prompt::Aim::Title));
         self.offer(hits);
-        self.hit = first.unwrap_or(0);
+        self.find.hit = first.unwrap_or(0);
     }
 
     /// Переключает проект на ветку `name`; ветка из origin (`remote`) сначала забирается
@@ -272,14 +273,18 @@ impl App {
             self.busy.work.retain(|&work| work != Work::Branching);
             return self.redraw();
         };
-        let asking = (self.prompt.as_ref())
+        let asking = (self.find.prompt.as_ref())
             .is_some_and(|prompt| matches!(prompt.ask, Ask::Branch | Ask::Checkout));
         if std::mem::replace(&mut self.review.branch_names, names.clone()) != names && asking {
-            let picked = self.hits.get(self.hit).map(|hit| hit.label.clone());
+            let picked = self
+                .find
+                .hits
+                .get(self.find.hit)
+                .map(|hit| hit.label.clone());
             self.refresh();
             let kept =
-                picked.and_then(|picked| self.hits.iter().position(|hit| hit.label == picked));
-            self.hit = kept.unwrap_or(0);
+                picked.and_then(|picked| self.find.hits.iter().position(|hit| hit.label == picked));
+            self.find.hit = kept.unwrap_or(0);
             self.step(0);
         }
         self.redraw();

@@ -28,7 +28,7 @@ use crate::{
     picture::Picture,
     preview::Preview,
     save,
-    scroll::{self, List, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
+    scroll::{self, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
     syntax::{self, Language, Request},
 };
@@ -250,9 +250,6 @@ pub enum Event {
     Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
     Stamped(PathBuf, Option<Stamp>),
-    /// Файл, изменившийся на диске, прочитан заново: состояние текста вкладки при сверке
-    /// и отметка диска, снятая перед чтением.
-
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
     /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки и показанная вкладка.
@@ -278,6 +275,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
+    find: prompt::Finder,
     /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
     mouse: pointer::Mouse,
     /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
@@ -301,24 +300,6 @@ struct App {
     pasting: Option<Place>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
-    /// Строка ввода, открытая на месте строки статуса.
-    prompt: Option<Prompt>,
-    /// Список в панели файлов: найденное в проекте или файлы для быстрого открытия.
-    hits: Vec<Hit>,
-    /// Выбранная строка списка и позиция его области просмотра в строках.
-    hit: usize,
-    hits_scroll: List,
-    /// Панель файлов показывает список, а не дерево.
-    listing: bool,
-    /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
-    found: Arc<Vec<(usize, usize, usize)>>,
-    /// Номера последних запросов поиска в файле и по проекту: ответы на прежние отбрасываются.
-    searched: u64,
-    grepped: u64,
-    /// Окошко поиска по проекту: найденное и выбранное.
-    grep: grep::Grep,
-    /// Файлы проекта для быстрого открытия, пути от его корня.
-    files: Vec<String>,
     /// Файл и место в нём, на которое курсор встанет после открытия.
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
@@ -358,11 +339,6 @@ struct App {
     chats: HashMap<PathBuf, (crate::chat::Chat, usize)>,
     /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
     permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
-    /// Что стоит за строками списка переключения ветки: имя и из origin ли она; у заголовка
-    /// группы ничего.
-
-    /// Вставку из буфера обмена просила строка ввода.
-    pasting_prompt: bool,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
     views: view::Views,
     shown_frame: Option<usize>,
@@ -382,9 +358,6 @@ struct App {
     /// Путь пальцев над вкладками, ещё не набравший на ряд.
     tabs_drag: f64,
     scroller: Scroller,
-    /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
-    /// и конец найденного.
-    peek_at: Option<(PathBuf, Cursor, Cursor)>,
     /// Доезд горизонтальной прокрутки колесом, в символах.
     sideways: Scroller,
     /// Доезд и инерция прокрутки дерева файлов.
@@ -521,12 +494,12 @@ impl App {
         let question = self.question();
         let grepping = self.grepping();
         let modal = self.listing_modal();
-        let from = (self.grep.peek.as_ref())
+        let from = (self.find.grep.peek.as_ref())
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
             .and_then(|path| self.tab_of(path));
         // Окошко поиска по файлу: набранное и счётчик найденного ("0" - ничего).
-        let finding = (self.prompt.as_ref())
+        let finding = (self.find.prompt.as_ref())
             .filter(|prompt| prompt.ask == Ask::Find)
             .map(|prompt| {
                 let counter = match (self.counter(), prompt.text.is_empty()) {
@@ -784,12 +757,13 @@ impl App {
         self.painter.compact(modal);
         if modal {
             let typed = self
+                .find
                 .prompt
                 .as_ref()
                 .map_or("", |prompt| prompt.text.as_str());
             let root_name = (self.tree.root().file_name())
                 .map_or(String::new(), |name| name.to_string_lossy().into_owned());
-            let rows: Vec<_> = (self.hits.iter())
+            let rows: Vec<_> = (self.find.hits.iter())
                 .map(|hit| {
                     // Строка - имя и где лежит: у файла путь из подписи, у символа - то, что
                     // сервер сказал о нём, и путь.
@@ -825,16 +799,16 @@ impl App {
                     }
                 })
                 .collect();
-            let title = match self.prompt.as_ref().map(|prompt| prompt.ask) {
+            let title = match self.find.prompt.as_ref().map(|prompt| prompt.ask) {
                 Some(Ask::Symbol) => "Класс, метод, константа",
                 _ => "Файл",
             };
-            let status = match self.hits.len() {
+            let status = match self.find.hits.len() {
                 0 => String::new(),
                 count => format!("найдено: {count}"),
             };
-            let input = self.prompt.as_ref().map_or(EMPTY, Prompt::input);
-            let (top, picked) = (self.hits_scroll.top(), self.hit);
+            let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
+            let (top, picked) = (self.find.hits_scroll.top(), self.find.hit);
             self.painter.finder(
                 &mut pane,
                 scale,
@@ -845,7 +819,7 @@ impl App {
             );
         }
         if grepping {
-            let rows: Vec<_> = (self.grep.lines.iter())
+            let rows: Vec<_> = (self.find.grep.lines.iter())
                 .map(|line| {
                     let name = line.name.rsplit('/').next().unwrap_or(&line.name);
 
@@ -859,25 +833,30 @@ impl App {
                     }
                 })
                 .collect();
-            let status = match (self.grep.busy, self.grep.lines.len(), self.grep.more) {
+            let status = match (
+                self.find.grep.busy,
+                self.find.grep.lines.len(),
+                self.find.grep.more,
+            ) {
                 (true, ..) => "ищу…".to_owned(),
                 (_, 0, _)
                     if self
+                        .find
                         .prompt
                         .as_ref()
                         .is_some_and(|prompt| prompt.text.is_empty()) =>
                 {
                     String::new()
                 }
-                (_, 0, _) => match &self.grep.guess {
+                (_, 0, _) => match &self.find.grep.guess {
                     Some(guess) => format!("ничего не найдено. Искать «{guess}»? Enter"),
                     None => "ничего не найдено".to_owned(),
                 },
                 (_, count, true) => format!("больше {count}, показаны первые"),
                 (_, count, false) => format!("найдено строк: {count}"),
             };
-            let input = self.prompt.as_ref().map_or(EMPTY, Prompt::input);
-            let (top, picked) = (self.grep.scroll.top(), self.grep.picked);
+            let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
+            let (top, picked) = (self.find.grep.scroll.top(), self.find.grep.picked);
             self.painter.finder(
                 &mut pane,
                 scale,
@@ -888,12 +867,19 @@ impl App {
             );
             // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.
             let picked = self
+                .find
                 .grep
                 .lines
-                .get(self.grep.picked)
+                .get(self.find.grep.picked)
                 .map(|line| line.path.as_path());
             if let Some(editor) = editor.filter(|editor| Some(editor.buffer().path()) == picked) {
-                let caret = self.caret && self.grep.peek.as_ref().is_some_and(|peek| peek.focused);
+                let caret = self.caret
+                    && self
+                        .find
+                        .grep
+                        .peek
+                        .as_ref()
+                        .is_some_and(|peek| peek.focused);
                 self.painter.peek(&mut pane, scale, editor, caret);
             }
         }
@@ -960,13 +946,19 @@ impl App {
         };
         let mut panel = Canvas::new(&mut frame, stride, inner);
         let shown = editor.map(|editor| editor.buffer().path());
-        if self.listing {
+        if self.find.listing {
             let rows = self
+                .find
                 .hits
                 .iter()
                 .map(|hit| (hit.label.as_str(), hit.path().unwrap_or(Path::new(""))));
-            self.painter
-                .list(&mut panel, scale, rows, self.hit, self.hits_scroll.top());
+            self.painter.list(
+                &mut panel,
+                scale,
+                rows,
+                self.find.hit,
+                self.find.hits_scroll.top(),
+            );
         } else {
             self.painter.tree(
                 &mut panel,
@@ -1054,8 +1046,15 @@ impl App {
             true => page,
             false => tree_page.floor().max(1.0) as usize,
         };
-        let mut gliding = self.hits_scroll.step(self.hits.len(), hits_page, now);
-        gliding |= self.grep.scroll.step(self.grep.lines.len(), page, now);
+        let mut gliding = self
+            .find
+            .hits_scroll
+            .step(self.find.hits.len(), hits_page, now);
+        gliding |= self
+            .find
+            .grep
+            .scroll
+            .step(self.find.grep.lines.len(), page, now);
         if let Some(menu) = &mut self.menu {
             gliding |= menu.scroll.step(menu.rows.len(), menu::FEW, now);
         }
@@ -1176,9 +1175,9 @@ impl App {
             .filter(|_| self.review.base.is_some())
         else {
             // Над списком на месте дерева - что это за список и как вернуть дерево.
-            return match self.listing {
+            return match self.find.listing {
                 true => vec![
-                    format!("Список: {}", self.hits.len()),
+                    format!("Список: {}", self.find.hits.len()),
                     "‹ к дереву проекта · Esc".into(),
                 ],
                 // Над деревом - имя проекта: щелчок по нему открывает список проектов.
@@ -1195,7 +1194,7 @@ impl App {
                 },
             };
         };
-        let view = if self.listing {
+        let view = if self.find.listing {
             "только изменённые"
         } else {
             "весь проект"
@@ -1233,7 +1232,11 @@ impl App {
 
     /// Правая часть строки статуса: сколько выделено символов и строк.
     fn aside(&self) -> String {
-        let Some(editor) = self.tabs.get(self.active).filter(|_| self.prompt.is_none()) else {
+        let Some(editor) = self
+            .tabs
+            .get(self.active)
+            .filter(|_| self.find.prompt.is_none())
+        else {
             return String::new();
         };
         let Some((start, end)) = editor.selection() else {
@@ -1290,10 +1293,10 @@ impl App {
         };
         let tail = format!("{failure}{work}");
         // У поиска по проекту строка ввода - в его окошке.
-        if let Some(prompt) = self
-            .prompt
-            .as_ref()
-            .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol))
+        if let Some(prompt) =
+            self.find.prompt.as_ref().filter(|prompt| {
+                !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol)
+            })
         {
             let label = prompt.ask.label();
             let counter = match prompt.ask {
@@ -1690,6 +1693,7 @@ impl ApplicationHandler<Event> for App {
             Event::Heads(head, locals) => {
                 (self.review.head, self.review.local_names) = (head, locals);
                 let asking = self
+                    .find
                     .prompt
                     .as_ref()
                     .is_some_and(|prompt| prompt.ask == Ask::Checkout);
@@ -1941,8 +1945,8 @@ impl ApplicationHandler<Event> for App {
                 if self.grepping() && self.mouse.zone == Zone::Pane && !self.over_peek() =>
             {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.grep.lines.len(), self.finder_page());
-                if self.grep.scroll.wheel(wheel, count, page) {
+                let (count, page) = (self.find.grep.lines.len(), self.finder_page());
+                if self.find.grep.scroll.wheel(wheel, count, page) {
                     self.redraw();
                 }
             }
@@ -1965,8 +1969,8 @@ impl ApplicationHandler<Event> for App {
                 if self.listing_modal() && self.mouse.zone == Zone::Pane =>
             {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.hits.len(), self.finder_page());
-                if self.hits_scroll.wheel(wheel, count, page) {
+                let (count, page) = (self.find.hits.len(), self.finder_page());
+                if self.find.hits_scroll.wheel(wheel, count, page) {
                     self.redraw();
                 }
             }
@@ -2336,6 +2340,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        find: Default::default(),
         mouse: Default::default(),
         lsp: Default::default(),
         file_ops: Default::default(),
@@ -2373,17 +2378,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         chats: HashMap::new(),
         permits: VecDeque::new(),
 
-        pasting_prompt: false,
-        prompt: None,
-        hits: Vec::new(),
-        hit: 0,
-        hits_scroll: List::default(),
-        listing: false,
-        found: Arc::default(),
-        searched: 0,
-        grepped: 0,
-        grep: grep::Grep::default(),
-        files: Vec::new(),
         landing: None,
         surface: None,
         tabs: Vec::new(),
@@ -2402,7 +2396,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         tab_top: 0,
         tabs_drag: 0.0,
         scroller: Scroller::new(Instant::now()),
-        peek_at: None,
         sideways: Scroller::new(Instant::now()),
         tree_glide: Scroller::new(Instant::now()),
         shown: 0.0,

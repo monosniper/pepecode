@@ -13,7 +13,7 @@ use winit::{
 };
 
 use super::{App, Event, Follow, Work, input::Step, keys::shortcut, vcs::Target};
-use crate::{fuzzy, git};
+use crate::{fuzzy, git, scroll::List};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 const FILES: usize = 200;
@@ -133,10 +133,10 @@ impl App {
         // Поиск по проекту без выделения открывается с прежним искомым и его списком.
         let selected = match (selected, ask) {
             (Some(text), _) => text,
-            (None, Ask::Grep) => self.grep.query.clone(),
+            (None, Ask::Grep) => self.find.grep.query.clone(),
             (None, _) => String::new(),
         };
-        self.prompt = Some(Prompt::new(ask, selected));
+        self.find.prompt = Some(Prompt::new(ask, selected));
         match ask {
             Ask::File => self.index(),
             Ask::Branch => self.branches(),
@@ -160,7 +160,7 @@ impl App {
         }
         let modifiers = self.mouse.modifiers;
         let held = modifiers.control_key() || modifiers.alt_key() || modifiers.super_key();
-        let Some(prompt) = &mut self.prompt else {
+        let Some(prompt) = &mut self.find.prompt else {
             return;
         };
         let listed = matches!(
@@ -230,7 +230,7 @@ impl App {
                     // Ctrl+V: текст из буфера обмена встаёт на место выделения, когда придёт.
                     Some('v') => {
                         if let Some(clipboard) = &self.clipboard {
-                            self.pasting_prompt = true;
+                            self.find.pasting_prompt = true;
                             clipboard.paste();
                         }
                         return;
@@ -246,7 +246,7 @@ impl App {
 
     /// Текст в строке ввода изменился: поиск в файле и список файлов идут за ним.
     pub(super) fn refresh(&mut self) {
-        match self.prompt.as_ref().map(|prompt| prompt.ask) {
+        match self.find.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.seek(),
             Some(Ask::File | Ask::Branch | Ask::Checkout) => self.filter(),
             Some(Ask::Symbol) => self.ask_symbols(),
@@ -258,20 +258,24 @@ impl App {
 
     /// Enter в строке ввода; `back` - с Shift.
     fn submit(&mut self, back: bool) {
-        match self.prompt.as_ref().map(|prompt| prompt.ask) {
+        match self.find.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.jump(if back { -1 } else { 1 }),
-            Some(Ask::Grep) => self.open_line(self.grep.picked),
+            Some(Ask::Grep) => self.open_line(self.find.grep.picked),
             Some(Ask::File | Ask::Symbol) => {
                 self.open_hit();
                 self.dismiss();
             }
             Some(Ask::Branch) => {
                 // Ветка из списка, а без подходящих в списке - набранная как есть.
-                let typed = self.prompt.as_ref().map(|prompt| prompt.text.clone());
-                let picked = self.hits.get(self.hit).and_then(|hit| match &hit.aim {
-                    Aim::Branch { name, .. } => Some(name.clone()),
-                    _ => None,
-                });
+                let typed = self.find.prompt.as_ref().map(|prompt| prompt.text.clone());
+                let picked = self
+                    .find
+                    .hits
+                    .get(self.find.hit)
+                    .and_then(|hit| match &hit.aim {
+                        Aim::Branch { name, .. } => Some(name.clone()),
+                        _ => None,
+                    });
                 let name = picked.or(typed);
                 self.dismiss();
                 name.into_iter()
@@ -279,6 +283,7 @@ impl App {
             }
             Some(Ask::Review) => {
                 let link = self
+                    .find
                     .prompt
                     .take()
                     .map(|prompt| prompt.text)
@@ -289,10 +294,14 @@ impl App {
                 }
             }
             Some(Ask::Checkout) => {
-                let picked = self.hits.get(self.hit).and_then(|hit| match &hit.aim {
-                    Aim::Branch { name, remote } => Some((name.clone(), *remote)),
-                    _ => None,
-                });
+                let picked = self
+                    .find
+                    .hits
+                    .get(self.find.hit)
+                    .and_then(|hit| match &hit.aim {
+                        Aim::Branch { name, remote } => Some((name.clone(), *remote)),
+                        _ => None,
+                    });
                 self.dismiss();
                 if let Some((name, remote)) = picked {
                     self.checkout(name, remote);
@@ -309,20 +318,20 @@ impl App {
     /// Закрывает строку ввода: подсветка найденного гаснет, список файлов уступает дереву,
     /// идущий поиск по проекту остаётся без получателя.
     pub(super) fn dismiss(&mut self) {
-        if let Some(prompt) = self.prompt.take() {
-            self.grep.reset();
+        if let Some(prompt) = self.find.prompt.take() {
+            self.find.grep.reset();
             if prompt.ask == Ask::Grep {
                 self.end_peek(false);
             }
-            self.found = Arc::default();
+            self.find.found = Arc::default();
             self.painter.mark(Arc::default());
-            self.listing &= !matches!(
+            self.find.listing &= !matches!(
                 prompt.ask,
                 Ask::File | Ask::Branch | Ask::Checkout | Ask::Symbol
             );
-            self.grepped += 1;
+            self.find.grepped += 1;
             // Ответ буфера обмена, запрошенный этой строкой, в следующую не попадёт.
-            self.pasting_prompt = false;
+            self.find.pasting_prompt = false;
             self.redraw();
         }
     }
@@ -330,16 +339,16 @@ impl App {
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
     /// событием `Found`. Пустую строку искать незачем.
     fn seek(&mut self) {
-        let (Some(prompt), Some(editor)) = (&self.prompt, self.tabs.get(self.active)) else {
+        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.tabs.get(self.active)) else {
             return;
         };
-        self.searched += 1;
+        self.find.searched += 1;
         if prompt.text.is_empty() {
-            self.found = Arc::default();
+            self.find.found = Arc::default();
             return self.painter.mark(Arc::default());
         }
         let snapshot = editor.buffer().snapshot();
-        let (id, query) = (self.searched, Query::new(&prompt.text));
+        let (id, query) = (self.find.searched, Query::new(&prompt.text));
         let proxy = self.proxy.clone();
         self.begin(Work::Searching);
         // ponytail: поток на каждую букву, без отмены прежних; общий поток с очередью,
@@ -354,12 +363,13 @@ impl App {
     /// после закрытия строки поиска, отбрасываются.
     pub(super) fn found(&mut self, id: u64, found: Vec<(usize, usize, usize)>) {
         let finding = self
+            .find
             .prompt
             .as_ref()
             .is_some_and(|prompt| prompt.ask == Ask::Find);
-        if id == self.searched && finding {
-            self.found = Arc::new(found);
-            self.painter.mark(self.found.clone());
+        if id == self.find.searched && finding {
+            self.find.found = Arc::new(found);
+            self.painter.mark(self.find.found.clone());
             self.jump(0);
             self.redraw();
         }
@@ -368,12 +378,12 @@ impl App {
     /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
     /// по кругу.
     fn jump(&mut self, step: isize) {
-        let (Some(editor), false) = (self.tabs.get(self.active), self.found.is_empty()) else {
+        let (Some(editor), false) = (self.tabs.get(self.active), self.find.found.is_empty()) else {
             return;
         };
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
-        let index = next(&self.found, (at.line, at.column), step);
-        let (line, start, end) = self.found[index];
+        let index = next(&self.find.found, (at.line, at.column), step);
+        let (line, start, end) = self.find.found[index];
         let place = |column, select| Command::Place {
             cursor: Cursor { line, column },
             select,
@@ -387,6 +397,7 @@ impl App {
     /// и закрывают окошко. `true` - нажатие досталось окошку.
     pub(super) fn findbar_click(&mut self) -> bool {
         let finding = self
+            .find
             .prompt
             .as_ref()
             .is_some_and(|prompt| prompt.ask == Ask::Find);
@@ -420,11 +431,12 @@ impl App {
             let at = (start.line, start.column);
 
             (self
+                .find
                 .found
                 .binary_search_by_key(&at, |&(line, column, _)| (line, column)))
             .ok()
         });
-        match (at, self.found.len()) {
+        match (at, self.find.found.len()) {
             (_, 0) => String::new(),
             (Some(at), count) => format!("  {}/{count}", at + 1),
             (None, count) => format!("  {count}"),
@@ -435,8 +447,8 @@ impl App {
     /// Список поиска файла или символа идёт в окошко посреди редактора, а не в панель.
     pub(super) fn offer(&mut self, hits: Vec<Hit>) {
         let modal = self.listing_modal();
-        (self.hits, self.hit, self.listing) = (hits, 0, !modal);
-        self.hits_scroll.reset();
+        (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal);
+        self.find.hits_scroll.reset();
         if self.split.panel == 0.0 && !modal {
             self.split.panel = self.kept;
         }
@@ -444,7 +456,8 @@ impl App {
 
     /// Открыт поиск файла по имени или символа: его список - в окошке посреди редактора.
     pub(super) fn listing_modal(&self) -> bool {
-        self.prompt
+        self.find
+            .prompt
             .as_ref()
             .is_some_and(|prompt| matches!(prompt.ask, Ask::File | Ask::Symbol))
     }
@@ -462,12 +475,12 @@ impl App {
         );
         let point = (self.mouse.at.x, self.mouse.at.y);
         let at = (self.mouse.zone == super::Zone::Pane)
-            .then(|| (self.painter).finder_at(point, scale, area, self.hits_scroll.top()))
+            .then(|| (self.painter).finder_at(point, scale, area, self.find.hits_scroll.top()))
             .flatten();
         match at {
             Some(Some(index)) => {
-                if index < self.hits.len() {
-                    self.hit = index;
+                if index < self.find.hits.len() {
+                    self.find.hit = index;
                     self.open_hit();
                     self.dismiss();
                 }
@@ -500,9 +513,9 @@ impl App {
     /// Список файлов проекта прочитан.
     pub(super) fn files(&mut self, files: Vec<String>) {
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
-        let changed = self.files != files;
-        self.files = files;
-        if changed && (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
+        let changed = self.find.files != files;
+        self.find.files = files;
+        if changed && (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
             self.filter();
             self.redraw();
         }
@@ -512,7 +525,7 @@ impl App {
     // ponytail: оценка всех путей на каждую букву в UI-потоке; в фоновый поток с номером
     // запроса, когда проект в сотни тысяч файлов выйдет за бюджет кадра.
     fn filter(&mut self) {
-        let Some(prompt) = &self.prompt else {
+        let Some(prompt) = &self.find.prompt else {
             return;
         };
         if prompt.ask == Ask::Checkout {
@@ -520,7 +533,7 @@ impl App {
         }
         let (branch, names) = match prompt.ask {
             Ask::Branch => (true, &self.review.branch_names),
-            _ => (false, &self.files),
+            _ => (false, &self.find.files),
         };
         let query = fuzzy::Query::new(&prompt.text);
         let scored = names
@@ -566,17 +579,20 @@ impl App {
 
     /// Двигает выбор в списке на `rows` строк и прокручивает список за ним.
     pub(super) fn step(&mut self, rows: isize) {
-        let last = self.hits.len().saturating_sub(1);
-        let mut hit = self.hit.saturating_add_signed(rows).min(last);
+        let last = self.find.hits.len().saturating_sub(1);
+        let mut hit = self.find.hit.saturating_add_signed(rows).min(last);
         // Заголовок группы не выбирается: выбор переступает его в ту же сторону.
-        while matches!(self.hits.get(hit).map(|hit| &hit.aim), Some(Aim::Title)) {
+        while matches!(
+            self.find.hits.get(hit).map(|hit| &hit.aim),
+            Some(Aim::Title)
+        ) {
             match (rows > 0 && hit < last, rows < 0 && hit > 0) {
                 (true, _) => hit += 1,
                 (_, true) => hit -= 1,
                 _ => break,
             }
         }
-        if std::mem::replace(&mut self.hit, hit) != hit {
+        if std::mem::replace(&mut self.find.hit, hit) != hit {
             self.reveal_hit();
             self.redraw();
         }
@@ -588,21 +604,21 @@ impl App {
             true => self.finder_page(),
             false => self.tree_page().floor().max(1.0) as usize,
         };
-        self.hits_scroll.show(self.hit, page);
+        self.find.hits_scroll.show(self.find.hit, page);
     }
 
     /// Выбирает строку списка `row` и открывает её; список файлов быстрого открытия на этом
     /// закрывается, как по Enter.
     pub(super) fn pick_hit(&mut self, row: usize) {
-        if row < self.hits.len() {
-            self.hit = row;
+        if row < self.find.hits.len() {
+            self.find.hit = row;
             // У списка веток строка - не файл: щелчок выбирает ветку, как Enter.
             let branch = |prompt: &Prompt| matches!(prompt.ask, Ask::Branch | Ask::Checkout);
-            if self.prompt.as_ref().is_some_and(branch) {
+            if self.find.prompt.as_ref().is_some_and(branch) {
                 return self.submit(false);
             }
             self.open_hit();
-            if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
+            if (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
                 self.dismiss();
             }
         }
@@ -610,7 +626,8 @@ impl App {
 
     /// Открывает выбранную строку списка: файл, а в нём найденное место.
     pub(super) fn open_hit(&mut self) {
-        let Some(Aim::File { path, place }) = self.hits.get(self.hit).map(|hit| &hit.aim) else {
+        let Some(Aim::File { path, place }) = self.find.hits.get(self.find.hit).map(|hit| &hit.aim)
+        else {
             return;
         };
         self.go(path.clone(), *place);
@@ -713,6 +730,34 @@ pub(super) fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
             _ => {}
         }
     }
+}
+
+/// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
+#[derive(Default)]
+pub(super) struct Finder {
+    /// Строка ввода, открытая на месте строки статуса.
+    pub(super) prompt: Option<Prompt>,
+    /// Список в панели файлов: найденное в проекте или файлы для быстрого открытия.
+    pub(super) hits: Vec<Hit>,
+    /// Выбранная строка списка и позиция его области просмотра в строках.
+    pub(super) hit: usize,
+    pub(super) hits_scroll: List,
+    /// Панель файлов показывает список, а не дерево.
+    pub(super) listing: bool,
+    /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
+    pub(super) found: Arc<Vec<(usize, usize, usize)>>,
+    /// Номера последних запросов поиска в файле и по проекту: ответы на прежние отбрасываются.
+    pub(super) searched: u64,
+    pub(super) grepped: u64,
+    /// Окошко поиска по проекту: найденное и выбранное.
+    pub(super) grep: super::grep::Grep,
+    /// Файлы проекта для быстрого открытия, пути от его корня.
+    pub(super) files: Vec<String>,
+    /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
+    /// и конец найденного.
+    pub(super) peek_at: Option<(PathBuf, Cursor, Cursor)>,
+    /// Вставку из буфера обмена просила строка ввода.
+    pub(super) pasting_prompt: bool,
 }
 
 #[cfg(test)]

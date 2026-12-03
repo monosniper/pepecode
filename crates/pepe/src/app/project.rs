@@ -258,7 +258,7 @@ impl App {
             self.forget(0);
         }
         self.active = 0;
-        (self.listing, self.setup) = (false, None);
+        (self.find.listing, self.setup) = (false, None);
         self.back.clear();
         self.forward.clear();
         self.painter.forget();
@@ -310,6 +310,7 @@ impl App {
         self.file_ops.doomed = None;
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self
+            .find
             .prompt
             .as_ref()
             .is_some_and(|prompt| prompt.ask == Ask::Find)
@@ -366,7 +367,7 @@ impl App {
         let above = (self.head().len() * paint::line_height(scale)) as f64;
         if at < above {
             return match (
-                std::mem::take(&mut self.listing),
+                std::mem::take(&mut self.find.listing),
                 self.review.base.is_some(),
             ) {
                 (true, _) => self.redraw(),
@@ -376,8 +377,8 @@ impl App {
             };
         }
         let y = at - above;
-        if self.listing {
-            let row = (self.hits_scroll).row_at(y, paint::line_height(scale) as f64);
+        if self.find.listing {
+            let row = (self.find.hits_scroll).row_at(y, paint::line_height(scale) as f64);
 
             return self.pick_hit(row);
         }
@@ -415,14 +416,14 @@ impl App {
         let Key::Named(key) = key else {
             return;
         };
-        if self.listing {
+        if self.find.listing {
             return match key {
                 NamedKey::ArrowDown => self.step(1),
                 NamedKey::ArrowUp => self.step(-1),
                 NamedKey::Enter => self.open_hit(),
                 // Список найденного уступает место дереву файлов.
                 NamedKey::Escape => {
-                    self.listing = false;
+                    self.find.listing = false;
                     self.focus(false);
                     self.redraw();
                 }
@@ -550,10 +551,12 @@ impl App {
     pub(super) fn roll(&mut self, delta: MouseScrollDelta, phase: winit::event::TouchPhase) {
         let wheel = self.wheel(delta, phase);
         let page = self.tree_page();
-        let moved = match self.listing {
-            true => {
-                (self.hits_scroll).wheel(wheel, self.hits.len(), page.floor().max(1.0) as usize)
-            }
+        let moved = match self.find.listing {
+            true => (self.find.hits_scroll).wheel(
+                wheel,
+                self.find.hits.len(),
+                page.floor().max(1.0) as usize,
+            ),
             false => {
                 let tree = &mut self.tree;
                 (self.tree_glide).feed(wheel, std::time::Instant::now(), |lines| {

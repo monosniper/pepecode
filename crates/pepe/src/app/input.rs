@@ -17,7 +17,7 @@ pub(super) enum Step {
 impl super::App {
     /// Символ поля ввода окошка (поиска по файлу, по проекту, файла, символа) под указателем.
     fn input_point(&mut self) -> Option<usize> {
-        let prompt = self.prompt.as_ref()?;
+        let prompt = self.find.prompt.as_ref()?;
         let (area, scale) = self.pane_frame()?;
         let point = (self.mouse.at.x, self.mouse.at.y);
         let input = prompt.input();
@@ -61,14 +61,14 @@ impl super::App {
             was == at && now - then <= std::time::Duration::from_millis(400)
         });
         let select = self.mouse.modifiers.shift_key();
-        if let Some(prompt) = &mut self.prompt {
+        if let Some(prompt) = &mut self.find.prompt {
             match double {
                 true => prompt.select_word(at),
                 false => prompt.place(at, select),
             }
         }
         // Клавиши - у поля, а не у редактора предпросмотра.
-        if let Some(peek) = &mut self.grep.peek {
+        if let Some(peek) = &mut self.find.grep.peek {
             peek.focused = false;
         }
         self.mouse.input_drag = !double;
@@ -83,7 +83,7 @@ impl super::App {
             return;
         }
         if let Some(at) = self.input_point()
-            && let Some(prompt) = &mut self.prompt
+            && let Some(prompt) = &mut self.find.prompt
         {
             prompt.place(at, true);
             self.redraw();

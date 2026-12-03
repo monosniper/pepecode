@@ -76,6 +76,7 @@ impl App {
         if index == self.active {
             // Вхождения поиска относились к прежнему тексту.
             if self
+                .find
                 .prompt
                 .as_ref()
                 .is_some_and(|prompt| prompt.ask == Ask::Find)
@@ -105,7 +106,7 @@ impl App {
     pub(super) fn ask_create(&mut self) {
         self.file_ops.doomed = None;
         self.file_ops.target = self.base();
-        self.prompt = Some(Prompt::new(Ask::Create, String::new()));
+        self.find.prompt = Some(Prompt::new(Ask::Create, String::new()));
         self.redraw();
     }
 
@@ -118,14 +119,14 @@ impl App {
         self.file_ops.doomed = None;
         if let Some(node) = node {
             self.file_ops.target = node.path.clone();
-            self.prompt = Some(Prompt::new(Ask::Rename, node.name().into_owned()));
+            self.find.prompt = Some(Prompt::new(Ask::Rename, node.name().into_owned()));
             self.redraw();
         }
     }
 
     /// Создаёт файл или каталог с именем из строки ввода: имя с косой чертой в конце - каталог.
     pub(super) fn create(&mut self) {
-        let Some(prompt) = self.prompt.take() else {
+        let Some(prompt) = self.find.prompt.take() else {
             return;
         };
         let Some(name) = name(&prompt.text, true) else {
@@ -149,7 +150,7 @@ impl App {
     /// Переименовывает выбранное в имя из строки ввода. Занятое имя проверяется перед
     /// переименованием и не затирается.
     pub(super) fn rename(&mut self) {
-        let Some(prompt) = self.prompt.take() else {
+        let Some(prompt) = self.find.prompt.take() else {
             return;
         };
         let Some(name) = name(&prompt.text, false) else {

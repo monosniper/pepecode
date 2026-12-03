@@ -82,7 +82,7 @@ impl App {
     /// в строке ввода; ответ встаёт списком в панель. Сервер - языка показанного файла, а без
     /// него - любой запущенный.
     pub(super) fn ask_symbols(&mut self) {
-        let Some(query) = (self.prompt.as_ref()).map(|prompt| prompt.text.clone()) else {
+        let Some(query) = (self.find.prompt.as_ref()).map(|prompt| prompt.text.clone()) else {
             return;
         };
         if query.chars().count() < 2 {
@@ -319,7 +319,7 @@ impl App {
 
     /// Символы проекта по части имени `query`: список в окошке, если его ещё ждут.
     pub(super) fn answered_symbols(&mut self, query: &str, result: &Value) {
-        let asked = (self.prompt.as_ref())
+        let asked = (self.find.prompt.as_ref())
             .is_some_and(|prompt| prompt.ask == super::prompt::Ask::Symbol && prompt.text == query);
         if !asked {
             return;
