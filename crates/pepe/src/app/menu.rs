@@ -226,7 +226,7 @@ impl App {
             .map(|(label, file, place)| ((label, String::new()), (file, place)))
             .unzip();
         // Список, открытый щелчком по знаку в колонке номеров, встаёт у знака.
-        let (x, y) = self.menu_at.take().unwrap_or((x, y));
+        let (x, y) = self.defs.menu_at.take().unwrap_or((x, y));
         self.menu = Some(Menu::new(
             (x.max(0.0), y.max(0.0)),
             rows,

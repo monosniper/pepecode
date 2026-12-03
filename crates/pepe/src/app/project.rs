@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Editor, Entry};
+use pepe_core::{Buffer, Cursor, Editor, Entry};
 use winit::{
     event::MouseScrollDelta,
     keyboard::{Key, NamedKey},
@@ -167,9 +167,9 @@ impl App {
             .as_ref()
             .and_then(|shown| self.tab_of(shown))
         {
-            self.traveling = true;
+            self.history.traveling = true;
             self.activate(shown);
-            self.traveling = false;
+            self.history.traveling = false;
         }
         if !self.opening() {
             self.session.resumed = None;
@@ -195,17 +195,17 @@ impl App {
     /// Запоминает показанное место, чтобы к нему можно было вернуться.
     pub(super) fn trace(&mut self) {
         // Переходы предпросмотра поиска по проекту в историю не попадают.
-        let quiet = self.traveling || self.grepping();
+        let quiet = self.history.traveling || self.grepping();
         let Some(editor) = self.tabs.get(self.active).filter(|_| !quiet) else {
             return;
         };
         let place = (editor.buffer().path().to_owned(), editor.cursor());
-        if self.back.last() != Some(&place) {
-            self.back.push(place);
-            self.forward.clear();
+        if self.history.back.last() != Some(&place) {
+            self.history.back.push(place);
+            self.history.forward.clear();
             // История не растёт без конца: самое давнее место забывается.
-            if self.back.len() > HISTORY {
-                self.back.remove(0);
+            if self.history.back.len() > HISTORY {
+                self.history.back.remove(0);
             }
         }
     }
@@ -218,8 +218,8 @@ impl App {
             .get(self.active)
             .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
         let (from, to) = match backward {
-            true => (&mut self.back, &mut self.forward),
-            false => (&mut self.forward, &mut self.back),
+            true => (&mut self.history.back, &mut self.history.forward),
+            false => (&mut self.history.forward, &mut self.history.back),
         };
         // Место, на котором и так стоит курсор, пропускается.
         while from
@@ -232,9 +232,9 @@ impl App {
             return;
         };
         to.extend(here);
-        self.landing = Some((path.clone(), cursor));
+        self.history.landing = Some((path.clone(), cursor));
         self.focus(false);
-        self.traveling = true;
+        self.history.traveling = true;
         match self.tab_of(&path) {
             Some(index) => {
                 self.activate(index);
@@ -242,7 +242,7 @@ impl App {
             }
             None => self.open_file(path),
         }
-        self.traveling = false;
+        self.history.traveling = false;
     }
 
     /// Открывает в этом окне другой проект. Несохранённые правки сначала сохраняют: вкладки
@@ -259,8 +259,8 @@ impl App {
         }
         self.active = 0;
         (self.find.listing, self.setup) = (false, None);
-        self.back.clear();
-        self.forward.clear();
+        self.history.back.clear();
+        self.history.forward.clear();
         self.painter.forget();
         self.open_project(root);
     }
@@ -297,7 +297,7 @@ impl App {
         self.shut(path);
         self.hang_up(path);
         self.parsed.remove(path);
-        self.parents.retain(|(file, _), _| file != path);
+        self.defs.parents.retain(|(file, _), _| file != path);
         self.views.remove(path);
         self.file_ops.stamps.remove(path);
     }
@@ -638,6 +638,18 @@ pub(super) fn read(dir: &Path) -> io::Result<Vec<Entry>> {
             })
         })
         .collect()
+}
+
+/// История переходов и место, на которое встанет курсор открываемого файла.
+#[derive(Default)]
+pub(super) struct History {
+    /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
+    pub(super) back: Vec<(PathBuf, Cursor)>,
+    pub(super) forward: Vec<(PathBuf, Cursor)>,
+    /// Идёт переход по истории: он сам в неё не записывается.
+    pub(super) traveling: bool,
+    /// Файл и место в нём, на которое курсор встанет после открытия.
+    pub(super) landing: Option<(PathBuf, Cursor)>,
 }
 
 #[cfg(test)]

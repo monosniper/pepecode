@@ -637,7 +637,7 @@ impl App {
     pub(super) fn go(&mut self, path: PathBuf, place: Option<Cursor>) {
         self.trace();
         // Место прошлого открытия, которое не состоялось, забывается.
-        self.landing = place.map(|place| (path.clone(), place));
+        self.history.landing = place.map(|place| (path.clone(), place));
         self.focus(false);
         match self.tab_of(&path) {
             Some(index) => {
@@ -654,7 +654,11 @@ impl App {
             .tabs
             .get(self.active)
             .map(|editor| editor.buffer().path());
-        if let Some((_, cursor)) = self.landing.take_if(|(path, _)| shown == Some(path)) {
+        if let Some((_, cursor)) = self
+            .history
+            .landing
+            .take_if(|(path, _)| shown == Some(path))
+        {
             let select = false;
             self.act(Command::Place { cursor, select }, Follow::Reveal);
             // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:

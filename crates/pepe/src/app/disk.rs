@@ -164,7 +164,8 @@ impl App {
             .map(|&index| &self.tabs[index])
             // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
             .filter(|editor| {
-                editor.buffer().is_supported() && !self.chats.contains_key(editor.buffer().path())
+                editor.buffer().is_supported()
+                    && !self.talk.chats.contains_key(editor.buffer().path())
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();

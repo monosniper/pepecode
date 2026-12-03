@@ -302,7 +302,7 @@ impl App {
             Zone::Pane if peek => CursorIcon::Text,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
-            Zone::Pane if self.link.is_some() && !self.mouse.hovered => CursorIcon::Pointer,
+            Zone::Pane if self.defs.link.is_some() && !self.mouse.hovered => CursorIcon::Pointer,
             // Над картинкой и файлом без текста выделять нечего.
             Zone::Pane
                 if !self.mouse.hovered
@@ -415,7 +415,7 @@ impl App {
                     Follow::Stay,
                 );
                 self.define("textDocument/implementation");
-                self.menu_at = Some((
+                self.defs.menu_at = Some((
                     at.0,
                     at.1 + f64::from(paint::line_height(scale) as u32) / 2.0,
                 ));

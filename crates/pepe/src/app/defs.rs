@@ -3,6 +3,7 @@
 //! на них. Сами серверы ведёт `servers`.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     thread,
 };
@@ -11,7 +12,7 @@ use pepe_core::Cursor;
 use serde_json::{Value, json};
 
 use super::{
-    App, Event, Zone,
+    App, Event, Parent, Zone,
     servers::{Asked, Kind, Question, ask, send},
 };
 use crate::lsp::{self};
@@ -190,11 +191,11 @@ impl App {
 
                 (end > 0).then_some((cursor.line, cursor.column - start, cursor.column + end))
             });
-        if word.map(|word| (word.0, word.1)) == self.hovering {
+        if word.map(|word| (word.0, word.1)) == self.defs.hovering {
             return;
         }
-        self.hovering = word.map(|word| (word.0, word.1));
-        if self.link.take().is_some() {
+        self.defs.hovering = word.map(|word| (word.0, word.1));
+        if self.defs.link.take().is_some() {
             self.aim();
             self.redraw();
         }
@@ -250,7 +251,7 @@ impl App {
                 &heir.interface_name,
             );
             let key = (path.to_owned(), interface.clone());
-            if self.parents.contains_key(&key) || asked.contains(interface) {
+            if self.defs.parents.contains_key(&key) || asked.contains(interface) {
                 continue;
             }
             asked.push(interface.clone());
@@ -262,7 +263,7 @@ impl App {
             send(service, question);
         }
         for interface in asked {
-            self.parents.insert((path.to_owned(), interface), None);
+            self.defs.parents.insert((path.to_owned(), interface), None);
         }
     }
 
@@ -276,6 +277,7 @@ impl App {
             let (line, method, interface) =
                 (&heir.method.line, &heir.method_name, &heir.interface_name);
             let (target, methods) = self
+                .defs
                 .parents
                 .get(&(path.to_owned(), interface.clone()))?
                 .as_ref()?;
@@ -311,8 +313,9 @@ impl App {
             editor.buffer().path() == file && editor.buffer().revision() == state
         });
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
-        let pointed = self.hovering == Some((word.0, word.1)) && self.mouse.modifiers.control_key();
-        self.link = (found && same && pointed).then_some((file, word));
+        let pointed =
+            self.defs.hovering == Some((word.0, word.1)) && self.mouse.modifiers.control_key();
+        self.defs.link = (found && same && pointed).then_some((file, word));
         self.aim();
         self.redraw();
     }
@@ -392,8 +395,8 @@ impl App {
     fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
         // Точка у знака нужна только всплывающему списку этого ответа.
-        let at = self.menu_at.take().filter(|_| places.len() > 1);
-        self.menu_at = at;
+        let at = self.defs.menu_at.take().filter(|_| places.len() > 1);
+        self.defs.menu_at = at;
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
         if self.tabs.get(self.active).is_some_and(constructs) {
@@ -474,6 +477,21 @@ fn constructs(editor: &pepe_core::Editor) -> bool {
     let name = |sign: char| sign.is_alphanumeric() || sign == '_' || sign == '\\';
 
     before.trim_end_matches(name).trim_end().ends_with("new")
+}
+
+/// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
+#[derive(Default)]
+pub(super) struct Defs {
+    /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
+    /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
+    pub(super) parents: HashMap<(PathBuf, String), Option<Parent>>,
+    /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
+    pub(super) link: Option<(PathBuf, (usize, usize, usize))>,
+    /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
+    pub(super) hovering: Option<(usize, usize)>,
+    /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
+    /// номеров строк.
+    pub(super) menu_at: Option<(f64, f64)>,
 }
 
 #[cfg(test)]

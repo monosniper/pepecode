@@ -1,6 +1,11 @@
 //! Чаты с Claude Code: сообщения из строки ввода, стенограмма во вкладке, запросы разрешений.
 
-use std::{fs, path::Path, thread};
+use std::{
+    collections::{HashMap, VecDeque},
+    fs,
+    path::{Path, PathBuf},
+    thread,
+};
 
 use pepe_core::Command;
 
@@ -38,7 +43,7 @@ impl App {
                 Err(error) => return self.say(error),
             },
         };
-        if !self.chats.contains_key(&script) {
+        if !self.talk.chats.contains_key(&script) {
             let session = script.file_stem().unwrap_or_default().to_string_lossy();
             match Chat::start(
                 &self.settings.claude,
@@ -47,7 +52,7 @@ impl App {
                 &session,
                 self.proxy.clone(),
             ) {
-                Ok(chat) => self.chats.insert(script.clone(), (chat, 0)),
+                Ok(chat) => self.talk.chats.insert(script.clone(), (chat, 0)),
                 Err(error) => return self.say(error),
             };
             log!("чат Claude в {}: {}", root.display(), script.display());
@@ -56,7 +61,7 @@ impl App {
                 Some(format!("{}{}\n", chat::TITLE, root.display())),
             );
         }
-        if let Some((chat, turns)) = self.chats.get_mut(&script) {
+        if let Some((chat, turns)) = self.talk.chats.get_mut(&script) {
             chat.say(text.trim());
             *turns += 1;
         }
@@ -71,15 +76,16 @@ impl App {
             // сделанная вне редактора.
             Told::Touched => self.sync(),
             // Запрос чата, вкладку которого уже закрыли, остался бы без ответа навсегда.
-            Told::Asks(..) if !self.chats.contains_key(script) => {}
+            Told::Asks(..) if !self.talk.chats.contains_key(script) => {}
             Told::Asks(id, about, input) => {
                 log!("Claude просит разрешения: {about}");
-                self.permits
+                self.talk
+                    .permits
                     .push_back((script.to_owned(), id, about, input));
                 self.redraw();
             }
             Told::Done => {
-                if let Some((_, turns)) = self.chats.get_mut(script) {
+                if let Some((_, turns)) = self.talk.chats.get_mut(script) {
                     *turns = turns.saturating_sub(1);
                 }
                 self.toil();
@@ -115,12 +121,12 @@ impl App {
 
     /// Ответ на первый в очереди запрос разрешения.
     pub(super) fn permit(&mut self, allowed: bool) {
-        if let Some((script, id, about, input)) = self.permits.pop_front() {
+        if let Some((script, id, about, input)) = self.talk.permits.pop_front() {
             log!(
                 "разрешение Claude ({about}): {}",
                 if allowed { "да" } else { "нет" }
             );
-            if let Some((chat, _)) = self.chats.get(&script) {
+            if let Some((chat, _)) = self.talk.chats.get(&script) {
                 chat.answer(&id, allowed.then_some(input));
             }
         }
@@ -129,8 +135,8 @@ impl App {
 
     /// Останавливает чат со стенограммой `script`; `false` - такого чата не было.
     pub(super) fn hang_up(&mut self, script: &Path) -> bool {
-        let chat = self.chats.remove(script);
-        self.permits.retain(|(asking, ..)| asking != script);
+        let chat = self.talk.chats.remove(script);
+        self.talk.permits.retain(|(asking, ..)| asking != script);
         self.toil();
 
         chat.is_some()
@@ -144,7 +150,7 @@ impl App {
     /// Подпись в строке статуса, пока хоть один чат занят ходом.
     fn toil(&mut self) {
         self.busy.work.retain(|&work| work != Work::Chatting);
-        if self.chats.values().any(|(_, turns)| *turns > 0) {
+        if self.talk.chats.values().any(|(_, turns)| *turns > 0) {
             self.busy.work.push(Work::Chatting);
         }
         self.redraw();
@@ -192,4 +198,13 @@ impl App {
         self.focus(true);
         self.redraw();
     }
+}
+
+/// Чаты Claude: работающие процессы и запросы разрешений.
+#[derive(Default)]
+pub(super) struct Talk {
+    /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
+    pub(super) chats: HashMap<PathBuf, (Chat, usize)>,
+    /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
+    pub(super) permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
 }

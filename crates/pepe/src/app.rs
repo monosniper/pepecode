@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     error::Error,
     fs,
     num::NonZeroU32,
@@ -275,6 +275,12 @@ pub enum Event {
 }
 
 struct App {
+    /// История переходов и место, на которое встанет курсор открываемого файла.
+    history: project::History,
+    /// Чаты Claude: работающие процессы и запросы разрешений.
+    talk: talk::Talk,
+    /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
+    defs: defs::Defs,
     /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
     find: prompt::Finder,
     /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
@@ -300,26 +306,12 @@ struct App {
     pasting: Option<Place>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
-    /// Файл и место в нём, на которое курсор встанет после открытия.
-    landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
-    /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
-    back: Vec<(PathBuf, Cursor)>,
-    forward: Vec<(PathBuf, Cursor)>,
-    /// Идёт переход по истории: он сам в неё не записывается.
-    traveling: bool,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     parsed: HashMap<PathBuf, view::Parsed>,
     /// Очередь потока разбора для предпросмотра справа.
     blocks_queue: Option<std::sync::mpsc::Sender<(PathBuf, pepe_core::Snapshot)>>,
-    /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
-    /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
-    parents: HashMap<(PathBuf, String), Option<Parent>>,
-    /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
-    link: Option<(PathBuf, (usize, usize, usize))>,
-    /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
-    hovering: Option<(usize, usize)>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
@@ -328,17 +320,10 @@ struct App {
     markdown: bool,
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
-    /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
-    /// номеров строк.
-    menu_at: Option<(f64, f64)>,
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     setup: Option<(usize, usize)>,
     /// Строки последнего отчёта о подключениях.
     report: Vec<String>,
-    /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
-    chats: HashMap<PathBuf, (crate::chat::Chat, usize)>,
-    /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
-    permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
     views: view::Views,
     shown_frame: Option<usize>,
@@ -587,6 +572,7 @@ impl App {
         self.painter
             .ups(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.up_lines)));
         let link = self
+            .defs
             .link
             .as_ref()
             .filter(|(file, _)| editor.is_some_and(|editor| editor.buffer().path() == file));
@@ -1283,7 +1269,7 @@ impl App {
         let work = (self.busy.work.first()).map_or(String::new(), |work| {
             format!(" · {sign} {}…{done}{spent}", work.label())
         });
-        let work = match self.permits.front() {
+        let work = match self.talk.permits.front() {
             Some((_, _, about, _)) => {
                 format!(
                     " · Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}{work}"
@@ -1653,9 +1639,10 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Loaded(Err(message)) => {
                 // Файл, ради места в котором его открывали, не открылся.
-                self.landing = None;
+                self.history.landing = None;
                 // Чат, стенограмма которого не открылась, без вкладки не работает.
                 let lost = self
+                    .talk
                     .chats
                     .keys()
                     .filter(|script| self.tab_of(script).is_none());
@@ -1681,7 +1668,9 @@ impl ApplicationHandler<Event> for App {
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => return self.tuned(written),
             Event::Parented(file, interface, parent) => {
-                self.parents.insert((file.clone(), interface), Some(parent));
+                self.defs
+                    .parents
+                    .insert((file.clone(), interface), Some(parent));
                 self.raise(&file);
             }
             Event::Chats(chats) => return self.listed(chats),
@@ -2340,6 +2329,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        history: Default::default(),
+        talk: Default::default(),
+        defs: Default::default(),
         find: Default::default(),
         mouse: Default::default(),
         lsp: Default::default(),
@@ -2360,25 +2352,15 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         syntax: Some(syntax::start(proxy.clone())),
         views: HashMap::new(),
         shown_frame: None,
-        link: None,
         parsed: HashMap::new(),
         blocks_queue: None,
-        parents: HashMap::new(),
-        back: Vec::new(),
-        forward: Vec::new(),
-        traveling: false,
-        hovering: None,
         settings: settings.clone(),
         setup: None,
         report: Vec::new(),
         menu: None,
         watcher: None,
         markdown: true,
-        menu_at: None,
-        chats: HashMap::new(),
-        permits: VecDeque::new(),
 
-        landing: None,
         surface: None,
         tabs: Vec::new(),
         active: 0,

@@ -71,7 +71,7 @@ impl App {
             Key::Named(NamedKey::Delete) => Some(false),
             _ => None,
         };
-        if let (Some(allowed), true, false) = (answer, ctrl, self.permits.is_empty()) {
+        if let (Some(allowed), true, false) = (answer, ctrl, self.talk.permits.is_empty()) {
             self.file_ops.doomed = None;
             // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
             if !event.repeat {
