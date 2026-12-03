@@ -37,19 +37,57 @@ enum Asked {
     Symbols(String),
 }
 
-/// Вопрос серверу: всё о файле и курсоре на момент нажатия.
+/// Что спрашивают о месте в тексте.
+enum Kind {
+    /// Мест определения, реализации или использования: метод запроса.
+    Places(&'static str),
+    /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
+    Hover((usize, usize, usize)),
+    /// Определения интерфейса, названного в файле: ради знаков у методов класса.
+    Parent(String),
+    /// Вариантов дополнения.
+    Complete,
+    /// Подсказки о слове под указателем.
+    Info,
+}
+
+impl Kind {
+    fn method(&self) -> &'static str {
+        match self {
+            Kind::Places(method) => method,
+            Kind::Hover(_) | Kind::Parent(_) => "textDocument/definition",
+            Kind::Complete => "textDocument/completion",
+            Kind::Info => "textDocument/hover",
+        }
+    }
+}
+
+/// Вопрос серверу: всё о файле и месте на момент вопроса.
 struct Question {
-    method: &'static str,
+    kind: Kind,
     language: Language,
     file: PathBuf,
     state: u64,
     text: Snapshot,
     /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
     position: (usize, usize),
-    /// Слово под указателем, о котором спрашивают при зажатом Ctrl: строка и границы.
-    hover: Option<(usize, usize, usize)>,
-    /// Имя интерфейса, файл которого ищут ради знаков у методов класса.
-    parent: Option<String>,
+}
+
+impl Question {
+    /// Вопрос вида `kind` о месте `at` текста редактора `editor`.
+    fn at(editor: &pepe_core::Editor, language: Language, kind: Kind, at: Cursor) -> Self {
+        let buffer = editor.buffer();
+        let before = buffer.line(at.line, 0..at.column);
+
+        Self {
+            kind,
+            language,
+            file: buffer.path().to_owned(),
+            state: buffer.revision(),
+            text: buffer.snapshot(),
+            position: (at.line, before.encode_utf16().count()),
+        }
+    }
 }
 
 /// Запущенный языковой сервер и то, что редактор ему уже сообщил.
@@ -109,18 +147,7 @@ impl App {
                 return self.warm(language);
             }
         };
-        let (buffer, cursor) = (editor.buffer(), editor.cursor());
-        let before = buffer.line(cursor.line, 0..cursor.column);
-        let question = Question {
-            method,
-            language,
-            file: buffer.path().to_owned(),
-            state: editor.buffer().revision(),
-            text: buffer.snapshot(),
-            position: (cursor.line, before.encode_utf16().count()),
-            hover: None,
-            parent: None,
-        };
+        let question = Question::at(editor, language, Kind::Places(method), editor.cursor());
         // Сервер, который остановился, запускается заново.
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
@@ -208,18 +235,7 @@ impl App {
         service
             .asked
             .retain(|_, asked| !matches!(asked, Asked::Info(..)));
-        let buffer = editor.buffer();
-        let before = buffer.line(cursor.line, 0..cursor.column);
-        let question = Question {
-            method: "textDocument/hover",
-            language,
-            file: buffer.path().to_owned(),
-            state: buffer.revision(),
-            text: buffer.snapshot(),
-            position: (cursor.line, before.encode_utf16().count()),
-            hover: None,
-            parent: None,
-        };
+        let question = Question::at(editor, language, Kind::Info, cursor);
         send(service, question);
     }
 
@@ -240,18 +256,7 @@ impl App {
         service
             .asked
             .retain(|_, asked| !matches!(asked, Asked::Complete(..)));
-        let (buffer, cursor) = (editor.buffer(), editor.cursor());
-        let before = buffer.line(cursor.line, 0..cursor.column);
-        let question = Question {
-            method: "textDocument/completion",
-            language,
-            file: buffer.path().to_owned(),
-            state: editor.buffer().revision(),
-            text: buffer.snapshot(),
-            position: (cursor.line, before.encode_utf16().count()),
-            hover: None,
-            parent: None,
-        };
+        let question = Question::at(editor, language, Kind::Complete, editor.cursor());
         send(service, question);
 
         true
@@ -444,18 +449,11 @@ impl App {
         else {
             return;
         };
-        let buffer = editor.buffer();
-        let before = buffer.line(word.0, 0..word.1);
-        let question = Question {
-            method: "textDocument/definition",
-            language,
-            file: buffer.path().to_owned(),
-            state: editor.buffer().revision(),
-            text: buffer.snapshot(),
-            position: (word.0, before.encode_utf16().count()),
-            hover: Some(word),
-            parent: None,
+        let at = Cursor {
+            line: word.0,
+            column: word.1,
         };
+        let question = Question::at(editor, language, Kind::Hover(word), at);
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         let command = self.provided.get(&language.module());
         if let Some(service) = command.and_then(|command| self.services.get_mut(command))
@@ -497,17 +495,11 @@ impl App {
                 continue;
             }
             asked.push(interface.clone());
-            let before = editor.buffer().line(*line, 0..*column);
-            let question = Question {
-                method: "textDocument/definition",
-                language,
-                file: path.to_owned(),
-                state: editor.buffer().revision(),
-                text: editor.buffer().snapshot(),
-                position: (*line, before.encode_utf16().count()),
-                hover: None,
-                parent: Some(interface.clone()),
+            let at = Cursor {
+                line: *line,
+                column: *column,
             };
+            let question = Question::at(editor, language, Kind::Parent(interface.clone()), at);
             send(service, question);
         }
         for interface in asked {
@@ -967,23 +959,24 @@ fn send(service: &mut Service, question: Question) {
     }
     let (line, character) = question.position;
     let position = json!({"line": line, "character": character});
-    // У запроса использований свой `context`: само определение в их список не входит.
-    // Дополнение с чужим `context` сервер отвергает, ему нужен вид вызова (1 - набор).
-    let context = match question.method {
-        "textDocument/completion" => json!({"triggerKind": 1}),
-        _ => json!({"includeDeclaration": false}),
-    };
-    let params =
-        json!({"textDocument": {"uri": address}, "position": position, "context": context});
-    let id = service.server.request(question.method, params);
-    let asked = match (question.hover, question.parent) {
-        (Some(word), _) => Asked::Hover(question.file, state, word),
-        (None, Some(interface)) => Asked::Parent(question.file, interface),
-        (None, None) if question.method == "textDocument/completion" => {
-            Asked::Complete(question.file, state)
+    let mut params = json!({"textDocument": {"uri": address}, "position": position});
+    // `context` - только у использований (само определение в их список не входит) и у
+    // дополнения (вид вызова: 1 - набор).
+    match question.kind {
+        Kind::Places("textDocument/references") => {
+            params["context"] = json!({"includeDeclaration": false});
         }
-        (None, None) if question.method == "textDocument/hover" => Asked::Info(question.file),
-        (None, None) => Asked::Places(question.file, state, question.method),
+        Kind::Complete => params["context"] = json!({"triggerKind": 1}),
+        _ => {}
+    }
+    let id = service.server.request(question.kind.method(), params);
+    let file = question.file;
+    let asked = match question.kind {
+        Kind::Places(method) => Asked::Places(file, state, method),
+        Kind::Hover(word) => Asked::Hover(file, state, word),
+        Kind::Parent(interface) => Asked::Parent(file, interface),
+        Kind::Complete => Asked::Complete(file, state),
+        Kind::Info => Asked::Info(file),
     };
     service.asked.insert(id, asked);
 }
