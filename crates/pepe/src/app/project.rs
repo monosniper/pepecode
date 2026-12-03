@@ -16,7 +16,7 @@ use winit::{
 };
 
 use super::files::stamp;
-use super::{App, Ask, Event, Work, layout, reveal, scale};
+use super::{App, Ask, Event, Work, layout, reveal, scale, view::ViewKind};
 use crate::{paint, picture, settings};
 
 const TAB_UNSAVED: &str =
@@ -94,12 +94,13 @@ impl App {
                 .map_err(|error| format!("{}: {error}", path.display()));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
             let _ = proxy.send_event(Event::Stamped(path.clone(), known));
+            let kind = loaded.is_ok().then(|| ViewKind::of(&path));
             // Картинка приходит раньше вкладки: вкладка встаёт уже с ней.
-            if loaded.is_ok() && picture::is_picture(&path) {
+            if kind == Some(ViewKind::Picture) {
                 let pictured = Event::Pictured(path.clone(), picture::open(&path));
                 let _ = proxy.send_event(pictured);
             }
-            if let (true, Some(format)) = (loaded.is_ok(), crate::archive::format(&path)) {
+            if let Some(ViewKind::Archive(format)) = kind {
                 let _ = proxy.send_event(Event::ArchiveOpened(path.clone(), format));
                 let (path, proxy) = (path.clone(), proxy.clone());
                 thread::spawn(move || {
@@ -108,7 +109,7 @@ impl App {
                     let _ = proxy.send_event(Event::ArchiveListed(path, listing, target));
                 });
             }
-            if loaded.is_ok() && crate::video::is_video(&path) {
+            if kind == Some(ViewKind::Video) {
                 let (path, proxy) = (path.clone(), proxy.clone());
                 thread::spawn(move || {
                     let (picture, info) = match crate::video::open(&path) {
@@ -120,7 +121,7 @@ impl App {
                     let _ = proxy.send_event(Event::Video(path, info));
                 });
             }
-            if loaded.is_ok() && crate::pdf::is_pdf(&path) {
+            if kind == Some(ViewKind::Pdf) {
                 let opened = crate::pdf::open(&path, proxy.clone());
                 let _ = proxy.send_event(Event::PdfOpened(path.clone(), opened));
             }

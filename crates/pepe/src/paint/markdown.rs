@@ -26,11 +26,12 @@ struct Line {
     top: f32,
 }
 
-/// Разложенный документ и то, для чего он разложен: блоки (по адресу их общего списка),
-/// ширина и масштаб.
+/// Разложенный документ.
 #[derive(Default)]
 pub struct Document {
-    key: Option<(usize, usize, u32)>,
+    /// Блоки, ширина и масштаб, по которым разложен документ: блоки держатся, чтобы их адрес
+    /// не занял новый разбор.
+    key: Option<(Arc<Vec<Block>>, usize, u32)>,
     lines: Vec<Line>,
     /// Куски каждой строки, разложенные шейпером один раз вместе с документом.
     shaped: Vec<Vec<super::Laid>>,
@@ -55,8 +56,11 @@ impl Painter {
         // Черта между текстом и предпросмотром.
         canvas.fill(0.0, scale.max(1.0), 0, height, theme.shown);
         let (cell, line) = (self.cell_width(scale), line_height(scale) as f32);
-        let key = (Arc::as_ptr(found) as usize, width, scale.to_bits());
-        if self.document.key != Some(key) {
+        let same = (self.document.key.as_ref()).is_some_and(|(blocks, known, size)| {
+            Arc::ptr_eq(blocks, found) && *known == width && *size == scale.to_bits()
+        });
+        if !same {
+            let key = (Arc::clone(found), width, scale.to_bits());
             let columns = ((width as f32 - 2.0 * MARGIN * cell) / cell).max(10.0);
             let (lines, height) = lay(found, columns, line);
             self.document = Document {
@@ -253,9 +257,17 @@ mod tests {
         let found = Arc::new(crate::markdown::blocks(text));
         painter.markdown(&mut canvas, 1.0, &editor, &found);
         // Та же ширина и те же блоки - без новой раскладки; новые блоки - новая.
-        let key = painter.document.key;
+        let laid = painter.document.shaped.as_ptr();
         painter.markdown(&mut canvas, 1.0, &editor, &found);
-        assert_eq!(painter.document.key, key);
+        assert_eq!(painter.document.shaped.as_ptr(), laid);
+        let again = Arc::new(crate::markdown::blocks(text));
+        painter.markdown(&mut canvas, 1.0, &editor, &again);
+        let key = painter
+            .document
+            .key
+            .as_ref()
+            .map(|(blocks, ..)| Arc::clone(blocks));
+        assert!(key.is_some_and(|blocks| Arc::ptr_eq(&blocks, &again)));
         assert!(painter.document.height > 1000.0);
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
     }

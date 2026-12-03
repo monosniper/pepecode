@@ -906,9 +906,16 @@ impl App {
         {
             self.check_due(path);
         }
+        if self.find.grep.due.is_some_and(|at| at <= now) {
+            self.find.grep.due = None;
+            self.grep_due();
+        }
         let check = self.checks.due.as_ref().map(|(at, _)| *at);
 
-        self.hint.linger_at.into_iter().chain(check).min()
+        (self.hint.linger_at.into_iter())
+            .chain(check)
+            .chain(self.find.grep.due)
+            .min()
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
@@ -996,10 +1003,8 @@ impl App {
         if edits && asking {
             return;
         }
-        // PDF показывается страницами: его текст, даже если он читается, не правится.
         let path = editor.buffer().path();
-        let shown = crate::pdf::is_pdf(path) || crate::archive::format(path).is_some();
-        if edits && (Self::is_script(path) || shown) {
+        if edits && (Self::is_script(path) || !view::ViewKind::of(path).edits_text()) {
             return;
         }
         let noticed = self.guard.acted() | self.notice.take().is_some();

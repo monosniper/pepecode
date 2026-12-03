@@ -545,10 +545,8 @@ impl App {
                     && self.setup.is_none()
                     && !self.grepping()
                     && self.tabs.get(self.active).is_some_and(|editor| {
-                        let path = editor.buffer().path();
-                        let paged =
-                            self.views.contains_key(path) && self.picture_view(path).is_none();
-                        editor.buffer().is_supported() && !paged
+                        editor.buffer().is_supported()
+                            && super::view::ViewKind::of(editor.buffer().path()).edits_text()
                     }) =>
             {
                 CursorIcon::Text

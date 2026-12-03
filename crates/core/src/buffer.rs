@@ -50,6 +50,12 @@ impl Buffer {
         })
     }
 
+    /// Тот же ли текст у `other`: знаки и перевод строки.
+    pub fn same_text(&self, other: &Buffer) -> bool {
+        (self.supported, self.line_break) == (other.supported, other.line_break)
+            && self.text == other.text
+    }
+
     /// Прочитан ли файл как текст. Текст неподдерживаемого файла пуст и не правится,
     /// поэтому на диск такой файл не записывается.
     pub fn is_supported(&self) -> bool {
@@ -225,6 +231,14 @@ pub(crate) mod tests {
         std::fs::remove_file(&path).unwrap();
 
         buffer
+    }
+
+    #[test]
+    fn same_text_compares_signs_and_line_break() {
+        let one = buffer("same-a", "a\nb\n");
+        assert!(one.same_text(&buffer("same-b", "a\nb\n")));
+        assert!(!one.same_text(&buffer("same-c", "a\nc\n")));
+        assert!(!one.same_text(&buffer("same-d", "a\r\nb\r\n")));
     }
 
     #[test]

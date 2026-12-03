@@ -99,6 +99,8 @@ pub(super) struct Grep {
     clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
     latest: Arc<AtomicU64>,
+    /// Срок, когда затих набор и поиск искомого `pending` начинается.
+    pub(super) due: Option<Instant>,
     /// Предпросмотр, пока окошко открыто.
     pub(super) peek: Option<Peek>,
     /// Ничего не нашлось, а в проекте есть близкое имя: возможно, искали его.
@@ -460,6 +462,7 @@ impl App {
             return;
         };
         self.start_peek();
+        self.find.grep.due = None;
         // Окошко открыто снова с прежним искомым: список уже есть, выбранная строка на месте.
         if text == self.find.grep.query && !self.find.grep.busy && !self.find.grep.stale {
             self.peek_line();
@@ -487,7 +490,7 @@ impl App {
             self.peek_line();
             return self.redraw();
         }
-        let id = self.find.grep.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
         if text.is_empty() {
             (
                 self.find.grep.lines,
@@ -505,7 +508,20 @@ impl App {
         ) = (Arc::default(), false, 0);
         self.find.grep.scroll.reset();
         self.find.grep.busy = true;
-        self.find.grep.pending = text.clone();
+        self.find.grep.pending = text;
+        self.find.grep.due = Some(Instant::now() + SETTLE);
+        self.redraw();
+    }
+
+    /// Набор затих: поиск искомого `pending` уходит в фоновый поток.
+    pub(super) fn grep_due(&mut self) {
+        if !self.grepping() {
+            return;
+        }
+        let (text, id) = (
+            self.find.grep.pending.clone(),
+            self.find.grep.latest.load(Ordering::Relaxed),
+        );
         let (root, proxy, latest) = (
             self.tree.root().to_owned(),
             self.proxy.clone(),
@@ -513,10 +529,6 @@ impl App {
         );
         let enabled = self.settings.languages;
         thread::spawn(move || {
-            thread::sleep(SETTLE);
-            if latest.load(Ordering::Relaxed) != id {
-                return;
-            }
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || latest.load(Ordering::Relaxed) != id;
             let (mut lines, more) = search(&root, &text, &stale);
@@ -531,7 +543,6 @@ impl App {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Grepped(id, lines, more, guess));
         });
-        self.redraw();
     }
 
     /// Ответ поиска номер `id`; устаревший отбрасывается.

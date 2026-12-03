@@ -148,6 +148,36 @@ impl View {
     }
 }
 
+/// Чем файл показывается во вкладке: по расширению.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ViewKind {
+    Text,
+    Picture,
+    Video,
+    Pdf,
+    Archive(crate::archive::Format),
+}
+
+impl ViewKind {
+    pub(super) fn of(path: &Path) -> Self {
+        if let Some(format) = crate::archive::format(path) {
+            return Self::Archive(format);
+        }
+        match () {
+            _ if crate::pdf::is_pdf(path) => Self::Pdf,
+            _ if crate::video::is_video(path) => Self::Video,
+            _ if crate::picture::is_picture(path) => Self::Picture,
+            _ => Self::Text,
+        }
+    }
+
+    /// Текст вкладки показан и правится: у PDF и архива на его месте страницы и список,
+    /// у картинки и видео текста нет.
+    pub(super) fn edits_text(self) -> bool {
+        self == Self::Text
+    }
+}
+
 /// Виды вкладок по пути файла.
 pub(super) type Views = std::collections::HashMap<std::path::PathBuf, View>;
 
@@ -189,5 +219,24 @@ impl App {
 
     pub(super) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
         self.views.get_mut(path)?.as_archive_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_of_file_by_name() {
+        let kind = |name: &str| ViewKind::of(Path::new(name));
+        assert_eq!(kind("a.PDF"), ViewKind::Pdf);
+        assert_eq!(
+            kind("a.tar.gz"),
+            ViewKind::Archive(crate::archive::Format::TarGz)
+        );
+        assert_eq!(kind("a.mp4"), ViewKind::Video);
+        assert_eq!(kind("a.png"), ViewKind::Picture);
+        assert_eq!(kind("a.php"), ViewKind::Text);
+        assert!(kind("a.php").edits_text() && !kind("a.zip").edits_text());
     }
 }

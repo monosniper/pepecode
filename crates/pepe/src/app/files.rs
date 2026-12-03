@@ -69,6 +69,10 @@ impl App {
             Some(stamp) => self.file_ops.stamps.insert(buffer.path().to_owned(), stamp),
             None => self.file_ops.stamps.remove(buffer.path()),
         };
+        // Тот же текст (`touch`, форматтер без перемен) история отмены и свёртки переживают.
+        if self.tabs[index].buffer().same_text(&buffer) {
+            return;
+        }
         // Вкладка остаётся с прежним текстом, а отметка новая: файл не перечитывается на каждое
         // событие диска.
         if !buffer.is_supported() {
