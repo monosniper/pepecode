@@ -50,8 +50,35 @@ impl Painter {
         )
     }
 
-    /// Рисует окошко: набранное `text` с курсором и `counter` ("3/17").
-    pub fn findbar(&mut self, canvas: &mut Canvas, scale: f32, text: &str, counter: &str) {
+    /// Символ строки ввода окошка под точкой `point`; `None` - мимо неё.
+    pub fn findbar_input(
+        &mut self,
+        point: (f64, f64),
+        scale: f32,
+        area: Area,
+        input: super::Input,
+    ) -> Option<usize> {
+        let (cell, line) = (self.cell_width(scale), line_height(scale));
+        let (left, top, _, height) = place(area, cell, line);
+        let field = (left + MARGIN * cell / 2.0, left + (MARGIN + FIELD) * cell);
+        let inside = point.0 >= f64::from(field.0)
+            && point.0 < f64::from(field.1)
+            && point.1 >= f64::from(top)
+            && point.1 < f64::from(top) + height as f64;
+
+        inside.then(|| {
+            super::input_at(
+                input,
+                point.0,
+                left + MARGIN * cell,
+                (FIELD - 1.0) as usize,
+                cell,
+            )
+        })
+    }
+
+    /// Рисует окошко: набранное в поле `input` и `counter` ("3/17").
+    pub fn findbar(&mut self, canvas: &mut Canvas, scale: f32, input: super::Input, counter: &str) {
         let theme = self.theme;
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let (left, top, width, height) = place(canvas.area, cell, line);
@@ -69,20 +96,7 @@ impl Painter {
         let field = (left + MARGIN * cell / 2.0, left + (MARGIN + FIELD) * cell);
         canvas.round(field, y, line, 3.0 * scale, theme.background);
         let room = (FIELD - 1.0) as usize;
-        let count = text.chars().count();
-        let shown: String = text.chars().skip(count.saturating_sub(room - 1)).collect();
-        let laid = label(&mut self.labels, &mut self.fonts, shown, scale);
-        let caret = left + MARGIN * cell + laid.width;
-        draw(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            left + MARGIN * cell,
-            y,
-            theme.text,
-        );
-        canvas.fill(caret, caret + scale.max(1.0), y, line, theme.cursor);
+        self.input(canvas, scale, (left + MARGIN * cell, y), room, input);
         // Счётчик: красным, если ничего не найдено.
         let color = if counter == "0" {
             super::ERROR_COLOR

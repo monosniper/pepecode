@@ -250,9 +250,7 @@ impl App {
         // Вставку просила строка ввода: в неё идёт первая строка текста.
         if std::mem::take(&mut self.pasting_prompt) {
             if let (Some(prompt), Ok(Some(text))) = (&mut self.prompt, &pasted) {
-                prompt
-                    .text
-                    .push_str(text.lines().next().unwrap_or_default().trim());
+                prompt.insert(text.lines().next().unwrap_or_default().trim());
                 self.refresh();
             }
             return;

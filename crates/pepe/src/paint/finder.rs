@@ -90,6 +90,27 @@ impl Painter {
             && point.1 < top + frame.preview as f64 * line
     }
 
+    /// Символ строки ввода окошка под точкой `point`; `None` - мимо строки ввода.
+    pub fn finder_input(
+        &mut self,
+        point: (f64, f64),
+        scale: f32,
+        area: Area,
+        input: super::Input,
+    ) -> Option<usize> {
+        let frame = self.finder_frame(scale, area);
+        let (cell, line) = (self.cell_width(scale), line_height(scale) as f64);
+        let top = f64::from(frame.top) + line;
+        let (x, right) = (frame.left + cell, frame.left + frame.width);
+        let inside = point.1 >= top
+            && point.1 < top + line
+            && point.0 >= f64::from(frame.left)
+            && point.0 < f64::from(right);
+        let room = ((right - cell - x) / cell) as usize;
+
+        inside.then(|| super::input_at(input, point.0, x, room, cell))
+    }
+
     /// Строка списка (её номер среди видимых) под точкой `point` редактора; `None` - мимо
     /// окошка, `Some(None)` - в окошке, но не на строке списка.
     pub fn finder_at(
@@ -122,7 +143,7 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         (title, status): (&str, &str),
-        text: &str,
+        input: super::Input,
         rows: &[Row],
         (top, picked): (usize, usize),
     ) {
@@ -163,21 +184,11 @@ impl Painter {
             y(0),
             theme.dim,
         );
-        // Строка ввода с курсором в конце.
+        // Строка ввода.
         let field = (x - cell / 2.0, right - cell / 2.0);
         canvas.round(field, y(1), line, 4.0 * scale, theme.background);
-        let laid = label(&mut self.labels, &mut self.fonts, text, scale);
-        let caret = x + laid.width;
-        draw(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            x,
-            y(1),
-            theme.text,
-        );
-        canvas.fill(caret, caret + scale.max(1.0), y(1), line, theme.cursor);
+        let room = ((right - cell - x) / cell) as usize;
+        self.input(canvas, scale, (x, y(1)), room, input);
         // Пустой список: на его месте состояние поиска ("ищу…", "ничего не найдено").
         if rows.is_empty() && !status.is_empty() {
             let laid = label(&mut self.labels, &mut self.fonts, status, scale);

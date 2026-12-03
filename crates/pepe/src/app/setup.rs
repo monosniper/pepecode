@@ -347,7 +347,7 @@ impl App {
 
     /// Открывает строку ввода значения настройки с нынешним значением.
     fn edit(&mut self, ask: Ask, text: String) {
-        self.prompt = Some(Prompt { ask, text });
+        self.prompt = Some(Prompt::new(ask, text));
         self.redraw();
     }
 

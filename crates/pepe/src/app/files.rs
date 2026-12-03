@@ -102,10 +102,7 @@ impl App {
     pub(super) fn ask_create(&mut self) {
         self.doomed = None;
         self.target = self.base();
-        self.prompt = Some(Prompt {
-            ask: Ask::Create,
-            text: String::new(),
-        });
+        self.prompt = Some(Prompt::new(Ask::Create, String::new()));
         self.redraw();
     }
 
@@ -118,10 +115,7 @@ impl App {
         self.doomed = None;
         if let Some(node) = node {
             self.target = node.path.clone();
-            self.prompt = Some(Prompt {
-                ask: Ask::Rename,
-                text: node.name().into_owned(),
-            });
+            self.prompt = Some(Prompt::new(Ask::Rename, node.name().into_owned()));
             self.redraw();
         }
     }

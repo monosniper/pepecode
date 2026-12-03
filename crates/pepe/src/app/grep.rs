@@ -560,7 +560,7 @@ impl App {
             return;
         };
         if let Some(prompt) = &mut self.prompt {
-            prompt.text = guess;
+            prompt.set(guess);
         }
         self.grep();
     }

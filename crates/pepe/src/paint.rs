@@ -30,6 +30,29 @@ pub use form::{Control, Field, Spot};
 pub use info::InfoRow;
 pub use title::{Button, title_button, title_height};
 
+/// Поле ввода для отрисовки: текст, курсор и выделение, номера символов.
+#[derive(Clone, Copy)]
+pub struct Input<'a> {
+    pub text: &'a str,
+    pub caret: usize,
+    pub selection: Option<(usize, usize)>,
+}
+
+impl Input<'_> {
+    /// Первый видимый символ поля шириной `room` символов: курсор всегда в поле.
+    pub fn start(&self, room: usize) -> usize {
+        (self.caret + 1).saturating_sub(room.max(1))
+    }
+}
+
+/// Символ поля под точкой `x`, когда поле начинается в `left` и вмещает `room` символов
+/// шириной `cell`: ближайшая граница символов.
+pub fn input_at(input: Input, x: f64, left: f32, room: usize, cell: f32) -> usize {
+    let column = ((x - f64::from(left)) / f64::from(cell)).round().max(0.0) as usize;
+
+    (input.start(room) + column).min(input.text.chars().count())
+}
+
 /// Нажимаемое место под указателем: оно подсвечено.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Hover {
@@ -709,6 +732,45 @@ impl Painter {
     /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
     pub fn mark(&mut self, marks: Arc<Vec<(usize, usize, usize)>>) {
         self.marks = marks;
+    }
+
+    /// Рисует текст поля `input` с левого края `x` на строке `y`, не шире `room` символов:
+    /// выделение на подложке, курсор - чертой.
+    pub fn input(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (x, y): (f32, i32),
+        room: usize,
+        input: Input,
+    ) {
+        let theme = self.theme;
+        let (cell, line) = (self.cell_width(scale), line_height(scale));
+        let start = input.start(room);
+        if let Some((from, to)) = input.selection {
+            let (from, to) = (from.max(start) - start, to.max(start) - start);
+            let (from, to) = (from.min(room), to.min(room));
+            canvas.fill(
+                x + from as f32 * cell,
+                x + to as f32 * cell,
+                y,
+                line,
+                theme.selection,
+            );
+        }
+        let shown: String = input.text.chars().skip(start).take(room).collect();
+        let laid = chrome::label(&mut self.labels, &mut self.fonts, shown, scale);
+        draw(
+            canvas,
+            &mut self.fonts,
+            &mut self.glyphs,
+            laid,
+            x,
+            y,
+            theme.text,
+        );
+        let caret = x + (input.caret - start) as f32 * cell;
+        canvas.fill(caret, caret + scale.max(1.0), y, line, theme.cursor);
     }
 
     /// Окошко поиска рисуется без предпросмотра.

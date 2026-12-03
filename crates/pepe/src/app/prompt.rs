@@ -12,7 +12,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, Follow, SEARCHING, keys::shortcut, vcs::Target};
+use super::{App, Event, Follow, SEARCHING, input::Step, keys::shortcut, vcs::Target};
 use crate::git;
 
 /// Наибольшее число файлов в списке быстрого открытия.
@@ -48,10 +48,33 @@ pub(super) enum Ask {
     Claude,
 }
 
+impl Ask {
+    /// Подпись строки ввода.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Ask::Find => "Найти",
+            Ask::Grep => "Найти в проекте",
+            Ask::File => "Открыть файл",
+            Ask::Symbol => "Класс, метод, константа",
+            Ask::Branch => "Показать ветку",
+            Ask::Checkout => "Переключить ветку",
+            Ask::Review => "Ссылка на merge request или pull request (Ctrl+V)",
+            Ask::Chat => "Claude",
+            Ask::Gitlab => "Узел GitLab, например git.example.ru",
+            Ask::Claude => "Команда запуска Claude Code",
+            Ask::Create => "Новый файл (с / в конце - папка)",
+            Ask::Rename => "Новое имя",
+        }
+    }
+}
+
 /// Строка ввода на месте строки статуса.
 pub(super) struct Prompt {
     pub(super) ask: Ask,
     pub(super) text: String,
+    /// Курсор и другой конец выделения, номера символов.
+    pub(super) caret: usize,
+    pub(super) anchor: Option<usize>,
 }
 
 /// Строка списка в панели: найденное место или файл.
@@ -84,10 +107,7 @@ impl App {
             (None, Ask::Grep) => self.grep.query.clone(),
             (None, _) => String::new(),
         };
-        self.prompt = Some(Prompt {
-            ask,
-            text: selected,
-        });
+        self.prompt = Some(Prompt::new(ask, selected));
         match ask {
             Ask::File => self.index(),
             Ask::Branch => self.branches(),
@@ -136,22 +156,60 @@ impl App {
             // Список под строкой ввода есть у быстрого открытия и выбора ветки.
             (Key::Named(NamedKey::ArrowDown), _) if listed => return self.step(1),
             (Key::Named(NamedKey::ArrowUp), _) if listed => return self.step(-1),
-            (Key::Named(NamedKey::Backspace), _) => {
-                prompt.text.pop();
+            // Строка ввода - как обычное поле: курсор, выделение, правка.
+            (
+                Key::Named(
+                    key @ (NamedKey::ArrowLeft
+                    | NamedKey::ArrowRight
+                    | NamedKey::Home
+                    | NamedKey::End),
+                ),
+                _,
+            ) => {
+                let ctrl = modifiers.control_key();
+                let step = match key {
+                    NamedKey::ArrowLeft if ctrl => Step::WordLeft,
+                    NamedKey::ArrowLeft => Step::Left,
+                    NamedKey::ArrowRight if ctrl => Step::WordRight,
+                    NamedKey::ArrowRight => Step::Right,
+                    NamedKey::Home => Step::Home,
+                    _ => Step::End,
+                };
+                prompt.go(step, modifiers.shift_key());
+                return self.redraw();
             }
-            // Ctrl+V: текст из буфера обмена дописывается в строку, когда придёт.
-            _ if modifiers.control_key()
-                && shortcut(&event.logical_key, event.physical_key) == Some('v') =>
-            {
-                if let Some(clipboard) = &self.clipboard {
-                    self.pasting_prompt = true;
-                    clipboard.paste();
+            (Key::Named(NamedKey::Backspace), _) => prompt.erase(true, modifiers.control_key()),
+            (Key::Named(NamedKey::Delete), _) => prompt.erase(false, modifiers.control_key()),
+            _ if modifiers.control_key() => {
+                match shortcut(&event.logical_key, event.physical_key) {
+                    Some('a') => {
+                        prompt.select_all();
+                        return self.redraw();
+                    }
+                    Some(letter @ ('c' | 'x')) => {
+                        if let (Some(text), Some(clipboard)) =
+                            (prompt.selected_text(), &self.clipboard)
+                        {
+                            clipboard.copy(text);
+                            if letter == 'x' {
+                                prompt.erase(true, false);
+                                self.refresh();
+                            }
+                        }
+                        return self.redraw();
+                    }
+                    // Ctrl+V: текст из буфера обмена встаёт на место выделения, когда придёт.
+                    Some('v') => {
+                        if let Some(clipboard) = &self.clipboard {
+                            self.pasting_prompt = true;
+                            clipboard.paste();
+                        }
+                        return;
+                    }
+                    _ => return,
                 }
-                return;
             }
-            (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
-                prompt.text.push_str(text);
-            }
+            (_, Some(text)) if !held && !text.chars().any(char::is_control) => prompt.insert(text),
             _ => return,
         }
         self.refresh();
@@ -636,9 +694,14 @@ fn score(typed: &str, path: &str) -> Option<i32> {
             .flat_map(char::to_lowercase)
             .collect::<String>()
     };
+    // Набрано с заглавными: где регистр совпал точно, те выше в своей ступени.
+    let exact = match typed.chars().any(char::is_uppercase) && path.contains(typed) {
+        true => 500,
+        false => 0,
+    };
     let (typed, path) = (lower(typed), lower(path));
     let name = path.rsplit('/').next().unwrap_or(&path);
-    let short = -(name.chars().count() as i32);
+    let short = exact - (name.chars().count() as i32);
     if name.starts_with(&typed) {
         return Some(5000 + short);
     }
@@ -763,6 +826,12 @@ mod tests {
         let deep = "app/src/Security/src/Service/MFA/TOTPSecretEncryptor.php";
         assert!(score("TOTP", deep) > score("TOTP", "app/src/tests/output/ping.php"));
         assert!(score("TOTP", deep) > score("TOTP", "app/totp/Service.php"));
+        // Набрано заглавными - точный регистр выше.
+        assert!(score("TOTP", "a/TOTPService.php") > score("TOTP", "a/TotpService.php"));
+        assert_eq!(
+            score("totp", "a/TOTPService.php"),
+            score("totp", "a/TotpService.php")
+        );
         assert!(score("APP", "src/app.rs").is_some());
         // Начало имени файла и знаки подряд ценятся выше разбросанных по пути.
         assert!(score("app", "src/app.rs") > score("app", "assets/pepe.desktop"));

@@ -42,6 +42,7 @@ mod files;
 mod grep;
 mod guard;
 mod info;
+mod input;
 mod keys;
 mod menu;
 mod pointer;
@@ -58,6 +59,12 @@ use guard::{Guard, Next};
 use prompt::{Ask, Hit, Prompt};
 
 const WHEEL_LINES: f64 = 3.0;
+/// Пустое поле ввода.
+const EMPTY: paint::Input = paint::Input {
+    text: "",
+    caret: 0,
+    selection: None,
+};
 /// Во сколько раз текст едет быстрее пальцев на тачпаде.
 const TOUCHPAD_SPEED: f64 = 1.5;
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
@@ -343,6 +350,10 @@ struct App {
     answer_at: usize,
     /// Запись касается только этого файла: выбрано записать свой текст поверх диска.
     save_only: Option<PathBuf>,
+    /// Протяжка выделения в поле ввода окошка и прошлое нажатие в нём: второе подряд в то же
+    /// место выделяет слово.
+    input_drag: bool,
+    input_clicked: Option<(Instant, usize)>,
     /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
     title_clicked: Option<Instant>,
     /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
@@ -591,7 +602,10 @@ impl App {
                     (_, false) => "0".to_owned(),
                 };
 
-                (prompt.text.clone(), counter)
+                (
+                    (prompt.text.clone(), prompt.caret, prompt.selection()),
+                    counter,
+                )
             });
         let Some(surface) = &mut self.surface else {
             return Ok(());
@@ -724,7 +738,12 @@ impl App {
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
         if let Some((text, counter)) = &finding {
-            self.painter.findbar(&mut pane, scale, text, counter);
+            let input = paint::Input {
+                text: &text.0,
+                caret: text.1,
+                selection: text.2,
+            };
+            self.painter.findbar(&mut pane, scale, input, counter);
         }
         if let Some(menu) = &self.menu {
             // Длинный список виден окном с `top`.
@@ -813,16 +832,13 @@ impl App {
                 0 => String::new(),
                 count => format!("найдено: {count}"),
             };
-            let text = self
-                .prompt
-                .as_ref()
-                .map_or("", |prompt| prompt.text.as_str());
+            let input = self.prompt.as_ref().map_or(EMPTY, Prompt::input);
             let (top, picked) = (self.hits_top as usize, self.hit);
             self.painter.finder(
                 &mut pane,
                 scale,
                 (title, &status),
-                text,
+                input,
                 &rows,
                 (top, picked),
             );
@@ -858,16 +874,13 @@ impl App {
                 (_, count, true) => format!("больше {count}, показаны первые"),
                 (_, count, false) => format!("найдено строк: {count}"),
             };
-            let text = self
-                .prompt
-                .as_ref()
-                .map_or("", |prompt| prompt.text.as_str());
+            let input = self.prompt.as_ref().map_or(EMPTY, Prompt::input);
             let (top, picked) = (self.grep.top, self.grep.picked);
             self.painter.finder(
                 &mut pane,
                 scale,
                 ("Найти в проекте", &status),
-                text,
+                input,
                 &rows,
                 (top, picked),
             );
@@ -1170,25 +1183,19 @@ impl App {
             .as_ref()
             .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol))
         {
-            let (label, counter) = match prompt.ask {
-                Ask::Find => ("Найти", self.counter()),
-                Ask::Grep => ("Найти в проекте", String::new()),
-                Ask::File => ("Открыть файл", String::new()),
-                Ask::Symbol => ("Класс, метод, константа", String::new()),
-                Ask::Branch => ("Показать ветку", String::new()),
-                Ask::Checkout => ("Переключить ветку", String::new()),
-                Ask::Review => (
-                    "Ссылка на merge request или pull request (Ctrl+V)",
-                    String::new(),
-                ),
-                Ask::Chat => ("Claude", String::new()),
-                Ask::Gitlab => ("Узел GitLab, например git.example.ru", String::new()),
-                Ask::Claude => ("Команда запуска Claude Code", String::new()),
-                Ask::Create => ("Новый файл (с / в конце - папка)", String::new()),
-                Ask::Rename => ("Новое имя", String::new()),
+            let label = prompt.ask.label();
+            let counter = match prompt.ask {
+                Ask::Find => self.counter(),
+                _ => String::new(),
             };
 
-            return format!(" {label}: {}▏{counter}{work}", prompt.text);
+            // Курсор строки ввода - черта между знаками.
+            let (before, after): (String, String) = (
+                prompt.text.chars().take(prompt.caret).collect(),
+                prompt.text.chars().skip(prompt.caret).collect(),
+            );
+
+            return format!(" {label}: {before}▏{after}{counter}{work}");
         }
         let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
@@ -1866,6 +1873,7 @@ impl ApplicationHandler<Event> for App {
                     self.linger();
                 }
                 self.peek_drag();
+                self.input_pull();
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
                 if self.drag_speed() != (0.0, 0.0)
@@ -1903,6 +1911,10 @@ impl ApplicationHandler<Event> for App {
                 let pressed = state == ElementState::Pressed;
                 // Окошко поиска по проекту забирает нажатия на себе; нажатие мимо закрывает
                 // его и срабатывает как обычное.
+                // Нажатие в поле ввода окошка ставит в нём курсор.
+                if pressed && self.input_click() {
+                    return;
+                }
                 if pressed && self.grepping() && self.grep_click() {
                     return;
                 }
@@ -1917,6 +1929,7 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 if !pressed {
+                    self.input_drag = false;
                     self.peek_release();
                     self.sizing = false;
                 }
@@ -2126,6 +2139,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         report: Vec::new(),
         menu: None,
         title_clicked: None,
+        input_drag: false,
+        input_clicked: None,
         watcher: None,
         markdown: true,
         sizing: false,
