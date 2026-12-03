@@ -6,15 +6,15 @@ use std::{
     collections::hash_map::DefaultHasher,
     env, fs,
     hash::{Hash, Hasher},
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command as Process, Stdio},
     sync::Arc,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use pepe_core::{Command, Cursor};
+
+use crate::process::call;
 
 use super::{App, Ask, BRANCHING, Event, Follow, Hit, SWITCHING, VIEWING};
 use crate::git::{self, Blame, Review};
@@ -681,9 +681,16 @@ fn slug(name: &str) -> String {
     format!("{}-{:08x}", plain.trim_matches('_'), hasher.finish() as u32)
 }
 
-/// Запускает `git` в каталоге `directory`.
+/// Запускает `git` в каталоге `directory`, без хуков репозитория: служебные вызовы редактора
+/// (просмотр ветки, клон, сверка) не запускают его скрипты. Хуки работают только при
+/// переключении ветки пользователем (`App::checkout`).
 fn git(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
-    let said = call("git", arguments, Some(directory), None, limit);
+    let arguments: Vec<&str> = ["-c", "core.hooksPath=/dev/null"]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .collect();
+    let said = call("git", &arguments, Some(directory), None, limit);
+    let arguments = &arguments[2..];
 
     said.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
 }
@@ -696,86 +703,38 @@ fn about(path: &Path, arguments: &[&str]) -> Option<String> {
     git(directory, &arguments, NETWORK).ok()
 }
 
-/// Запускает программу и ждёт её не дольше `limit`: дольше - программа убивается. Ввода с экрана
-/// она не ждёт: пароль не спрашивается ни в терминале, ни окном. `input` уходит в её stdin.
-/// Возвращает её вывод; при отказе - её сообщение об ошибке.
-fn call(
-    program: &str,
-    arguments: &[&str],
-    directory: Option<&Path>,
-    input: Option<&str>,
-    limit: Duration,
-) -> Result<String, String> {
-    let mut command = Process::new(program);
-    command
-        .args(arguments)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never");
-    if let Some(directory) = directory {
-        command.current_dir(directory);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("не удалось запустить {program}: {error}"))?;
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-        // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    // Вывод читают отдельные потоки: заполненный канал остановил бы программу.
-    let read = |mut pipe: Box<dyn Read + Send>| {
-        thread::spawn(move || {
-            let mut said = Vec::new();
-            let _ = pipe.read_to_end(&mut said);
-
-            String::from_utf8_lossy(&said).into_owned()
-        })
-    };
-    let said = child.stdout.take().map(|pipe| read(Box::new(pipe)));
-    let failed = child.stderr.take().map(|pipe| read(Box::new(pipe)));
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(20)),
-            _ => {
-                // Срок вышел: программа убивается, её потомки закрывают каналы следом.
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let join = |reader: Option<thread::JoinHandle<String>>| {
-        reader
-            .and_then(|reader| reader.join().ok())
-            .unwrap_or_default()
-    };
-    let (said, failed) = (join(said), join(failed));
-    match status {
-        Some(status) if status.success() => Ok(said),
-        Some(_) => Err(if failed.trim().is_empty() {
-            said
-        } else {
-            failed
-        }
-        .trim()
-        .to_owned()),
-        None => Err(format!("нет ответа за {} с", limit.as_secs())),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_git_calls_skip_repository_hooks() {
+        let root = std::env::temp_dir().join(format!("pepe-hooks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let run = |arguments: &[&str]| git(&root, arguments, LOCAL).unwrap();
+        run(&["init", "-q"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ]);
+        let hook = root.join(".git/hooks/post-checkout");
+        let marker = root.join("hooked");
+        fs::write(&hook, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+        let mut permissions = fs::metadata(&hook).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        fs::set_permissions(&hook, permissions).unwrap();
+        run(&["checkout", "-q", "--detach", "HEAD"]);
+        assert!(!marker.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn slug_is_a_single_name_and_differs_for_different_sources() {
@@ -785,26 +744,5 @@ mod tests {
         assert_ne!(slug("feature/x"), slug("feature_x"));
         assert_eq!(slug("feature/x"), slug("feature/x"));
         assert!(!slug("ветка").contains('в'));
-    }
-
-    #[test]
-    fn call_returns_the_output_the_error_or_gives_up_in_time() {
-        assert_eq!(
-            call("printf", &["привет"], None, None, PROBE),
-            Ok("привет".into())
-        );
-        assert_eq!(
-            call("cat", &[], None, Some("ввод"), PROBE),
-            Ok("ввод".into())
-        );
-        assert_eq!(
-            call("sh", &["-c", "echo плохо >&2; exit 3"], None, None, PROBE),
-            Err("плохо".into())
-        );
-        assert!(call("нет-такой-программы", &[], None, None, PROBE).is_err());
-        let started = Instant::now();
-        let slow = call("sleep", &["30"], None, None, Duration::from_millis(200));
-        assert_eq!(slow, Err("нет ответа за 0 с".into()));
-        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

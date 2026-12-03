@@ -92,7 +92,7 @@ impl Chat {
             process.stdout.take(),
             process.stderr.take(),
         );
-        let (Some(mut pipe), Some(output), Some(errors)) = pipes else {
+        let (Some(mut pipe), Some(output), Some(mut errors)) = pipes else {
             crate::process::end(process);
 
             return Err("у claude нет каналов ввода и вывода".into());
@@ -120,9 +120,11 @@ impl Chat {
         };
         let complain = scribe();
         thread::spawn(move || {
-            // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча.
+            // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча. Сверх
+            // 64 КБ вывод дочитывается в никуда: закрытый канал уронил бы claude на записи.
             let mut said = Vec::new();
-            let _ = errors.take(64 << 10).read_to_end(&mut said);
+            let _ = (&mut errors).take(64 << 10).read_to_end(&mut said);
+            let _ = std::io::copy(&mut errors, &mut std::io::sink());
             let said = String::from_utf8_lossy(&said);
             if !said.trim().is_empty() {
                 complain(Told::Wrote(format!("[claude] {}\n", said.trim())));

@@ -1244,7 +1244,11 @@ mod tests {
     const ROW: usize = LINE_HEIGHT as usize;
 
     pub(super) fn editor(name: &str, content: &str) -> Editor {
-        let path = std::env::temp_dir().join(format!("pepe-paint-{}-{name}", std::process::id()));
+        // Номер вызова в имени: тесты идут параллельно и могут взять одно имя.
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("pepe-paint-{}-{call}-{name}", std::process::id()));
         std::fs::write(&path, content).unwrap();
         let buffer = Buffer::open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
