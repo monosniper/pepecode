@@ -178,6 +178,10 @@ impl App {
                 {
                     return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
                 }
+                // Кнопка проигрывания видео: подсветка и рука.
+                if self.play_under() {
+                    return (Hover::Play, true);
+                }
                 // Кнопка масштаба картинки: подсветка и рука.
                 if let Some(button) = self.zoom_button_under() {
                     return (Hover::Zoom(button), true);

@@ -88,6 +88,17 @@ impl App {
                     let _ = proxy.send_event(Event::ArchiveListed(path, listing));
                 });
             }
+            if loaded.is_ok() && crate::video::is_video(&path) {
+                let (path, proxy) = (path.clone(), proxy.clone());
+                thread::spawn(move || {
+                    let (picture, info) = match crate::video::open(&path) {
+                        Ok((picture, info)) => (Ok(picture), info),
+                        Err(error) => (Err(error), String::new()),
+                    };
+                    let _ = proxy.send_event(Event::Video(path.clone(), info));
+                    let _ = proxy.send_event(Event::Pictured(path, picture));
+                });
+            }
             if loaded.is_ok() && crate::pdf::is_pdf(&path) {
                 let opened = crate::pdf::open(&path, proxy.clone());
                 let _ = proxy.send_event(Event::PdfOpened(path.clone(), opened));
@@ -273,6 +284,7 @@ impl App {
         self.archives.remove(path);
         self.zooms.remove(path);
         self.animated.remove(path);
+        self.videos.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);
         self.changes.remove(path);

@@ -21,6 +21,7 @@ mod semantic;
 mod settings;
 mod syntax;
 mod theme;
+mod video;
 mod watch;
 
 use std::{env, process::ExitCode};

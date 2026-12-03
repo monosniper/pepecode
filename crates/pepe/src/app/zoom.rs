@@ -149,11 +149,39 @@ impl App {
             && self.zone == Zone::Pane
             && inside
             && self.zoom_button_under().is_none()
+            && !self.play_under()
+    }
+
+    /// Указатель на кнопке проигрывания показанного видео.
+    pub(super) fn play_under(&mut self) -> bool {
+        let Some((path, _)) = self.shown_picture() else {
+            return false;
+        };
+        let Some((room, scale)) = self.picture_room() else {
+            return false;
+        };
+        let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
+        let point = (self.pointer.x, self.pointer.y);
+
+        self.videos.contains_key(&path)
+            && !covered
+            && self.question().is_none()
+            && self.zone == Zone::Pane
+            && self.painter.play_at(point, scale, room)
     }
 
     /// Нажатие над картинкой: кнопка масштаба срабатывает, мимо кнопок - начинается сдвиг.
     /// `true` - нажатие досталось картинке.
     pub(super) fn picture_press(&mut self) -> bool {
+        // Кнопка проигрывания видео открывает его системным плеером.
+        if self.play_under() {
+            if let Some((path, _)) = self.shown_picture()
+                && let Err(error) = crate::video::play(&path)
+            {
+                self.say(error);
+            }
+            return true;
+        }
         let middle = self.middle();
         match self.zoom_button_under() {
             Some(0) => self.zoom_by(1.0 / STEP, middle),

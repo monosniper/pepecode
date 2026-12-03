@@ -213,6 +213,8 @@ pub enum Event {
     ArchiveOpened(PathBuf, crate::archive::Format),
     /// Содержимое архива прочитано, либо текст, почему предпросмотра нет.
     ArchiveListed(PathBuf, Result<crate::archive::Listing, String>),
+    /// Видео: строка сведений о нём; кадр-превью приходит как `Pictured`.
+    Video(PathBuf, String),
     /// Архив распакован: в эту папку или файл, либо текст ошибки.
     Unpacked(PathBuf, Result<PathBuf, String>),
     /// Значок приложения для заголовка окна прочитан.
@@ -427,6 +429,8 @@ struct App {
     panning: Option<(f64, f64)>,
     /// Начало анимации картинок и кадр, показанный в прошлом кадре окна.
     animated: HashMap<PathBuf, Instant>,
+    /// Открытые видео: строка сведений ("2:35 · h264"); картинка - их кадр-превью.
+    videos: HashMap<PathBuf, String>,
     shown_frame: Option<usize>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
@@ -745,6 +749,8 @@ impl App {
             .map(|(_, index)| index);
         self.shown_frame = animation;
         self.painter.frame(animation.unwrap_or(0));
+        let video = behind.is_some_and(|editor| self.videos.contains_key(editor.buffer().path()));
+        self.painter.video(video);
         self.painter.pane(
             &mut pane,
             scale,
@@ -1364,7 +1370,9 @@ impl App {
             let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
             let size = size.map_or(String::new(), |picture| {
                 let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
-                format!(" · {}x{}{percent}", picture.width, picture.height)
+                let video = self.videos.get(editor.buffer().path());
+                let video = video.map_or(String::new(), |info| format!(" · {info}"));
+                format!(" · {}x{}{video}{percent}", picture.width, picture.height)
             });
 
             return format!(" {path}{size}{tail}");
@@ -1767,6 +1775,10 @@ impl ApplicationHandler<Event> for App {
                 return self.redraw();
             }
             Event::Unpacked(path, done) => return self.unpacked(path, done),
+            Event::Video(path, info) => {
+                self.videos.insert(path, info);
+                return self.redraw();
+            }
             Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
             Event::Rechecked(path, state, outcome) => return self.rechecked(path, state, outcome),
             Event::Restored(Ok(buffer), state, stamp) => {
@@ -2333,6 +2345,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         zooms: HashMap::new(),
         panning: None,
         animated: HashMap::new(),
+        videos: HashMap::new(),
         shown_frame: None,
         stamps: HashMap::new(),
         blames: HashMap::new(),

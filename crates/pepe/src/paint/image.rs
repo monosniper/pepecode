@@ -28,6 +28,24 @@ impl Painter {
         self.zoom = zoom;
     }
 
+    /// Задаёт, кадр ли видео показанная картинка: тогда поверх неё кнопка проигрывания.
+    pub fn video(&mut self, video: bool) {
+        self.video = video;
+    }
+
+    /// Середина и радиус кнопки проигрывания в области `room`.
+    fn play_place(scale: f32, room: (usize, usize)) -> ((f32, f32), f32) {
+        ((room.0 as f32 / 2.0, room.1 as f32 / 2.0), 32.0 * scale)
+    }
+
+    /// Указатель на кнопке проигрывания видео в области `room`.
+    pub fn play_at(&self, point: (f64, f64), scale: f32, room: (usize, usize)) -> bool {
+        let ((x, y), radius) = Self::play_place(scale, room);
+        let (dx, dy) = (point.0 as f32 - x, point.1 as f32 - y);
+
+        self.video && dx.hypot(dy) <= radius
+    }
+
     /// Задаёт кадр анимации показанной картинки.
     pub fn frame(&mut self, frame: usize) {
         self.frame = frame;
@@ -121,6 +139,34 @@ impl Painter {
                 if let Some(target) = canvas.row(y).get_mut(..room.0) {
                     target.copy_from_slice(row);
                 }
+            }
+        }
+        // Кнопка проигрывания видео: круг с треугольником посередине.
+        if self.video {
+            let ((x, y), radius) = Self::play_place(scale, room);
+            let lit = self.hover == Hover::Play;
+            let fill = if lit { 0x000000 } else { 0x202020 };
+            let edge = (x - radius - 1.0, x + radius + 1.0);
+            let top = (y - radius) as i32;
+            canvas.round(
+                edge,
+                top - 1,
+                (2.0 * radius) as usize + 2,
+                radius + 1.0,
+                0xffffff,
+            );
+            canvas.round(
+                (x - radius, x + radius),
+                top,
+                (2.0 * radius) as usize,
+                radius,
+                fill,
+            );
+            let (half, left) = (radius * 0.45, x - radius * 0.3);
+            for row in 0..(2.0 * half) as i32 {
+                let off = (row as f32 - half).abs();
+                let length = radius * 0.85 * (1.0 - off / half);
+                canvas.fill(left, left + length, (y - half) as i32 + row, 1, 0xffffff);
             }
         }
         // Кнопки масштаба: мельче, проценты, крупнее.

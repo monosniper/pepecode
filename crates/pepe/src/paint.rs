@@ -84,6 +84,8 @@ pub enum Hover {
     Unpack,
     /// Кнопка масштаба картинки: 0 - мельче, 1 - вписать или 100%, 2 - крупнее.
     Zoom(usize),
+    /// Кнопка проигрывания видео.
+    Play,
     /// Миниатюра страницы PDF.
     Thumb(usize),
 }
@@ -173,6 +175,8 @@ pub struct Painter {
     zoom: Option<image::Zoom>,
     /// Кадр анимации показанной картинки.
     frame: usize,
+    /// Показанная картинка - кадр видео: поверх неё кнопка проигрывания.
+    video: bool,
     /// Нарисованная область картинки: размер области, масштаб и середина - и её пиксели.
     scaled: Option<(image::Key, Vec<u32>)>,
     /// Подпись после конца строки с этим номером.
@@ -367,6 +371,7 @@ impl Painter {
             picture: None,
             zoom: None,
             frame: 0,
+            video: false,
             scaled: None,
             note: None,
             changed: Arc::default(),

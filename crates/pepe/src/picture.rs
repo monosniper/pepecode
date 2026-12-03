@@ -83,6 +83,11 @@ fn check(width: usize, height: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// PNG из памяти: кадр видео от `ffmpeg`.
+pub fn decode_png(bytes: &[u8]) -> Result<Picture, String> {
+    png(bytes)
+}
+
 fn png(bytes: &[u8]) -> Result<Picture, String> {
     let limits = png::Limits {
         bytes: MAX_PIXELS * 4 + (1 << 20),
