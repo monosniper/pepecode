@@ -285,10 +285,12 @@ impl App {
                 if !self.hovered
                     && self.setup.is_none()
                     && !self.grepping()
-                    && self
-                        .tabs
-                        .get(self.active)
-                        .is_some_and(|editor| editor.buffer().is_supported()) =>
+                    && self.tabs.get(self.active).is_some_and(|editor| {
+                        let path = editor.buffer().path();
+                        let paged =
+                            self.pdfs.contains_key(path) || self.archives.contains_key(path);
+                        editor.buffer().is_supported() && !paged
+                    }) =>
             {
                 CursorIcon::Text
             }

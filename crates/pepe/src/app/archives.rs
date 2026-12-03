@@ -131,11 +131,7 @@ impl App {
         let Some(surface) = self.surface.as_ref() else {
             return false;
         };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
+        let scale = super::scale(surface.window(), self.split);
         let point = (self.pointer.x, self.pointer.y);
         let Some((path, view)) = self.shown_archive() else {
             return false;
@@ -146,9 +142,7 @@ impl App {
         let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
         let covered = covered || self.question().is_some();
 
-        self.zone == Zone::Pane
-            && !covered
-            && self.painter.archive_button(point, area, scale, &label)
+        self.zone == Zone::Pane && !covered && self.painter.archive_button(point, scale, &label)
     }
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.

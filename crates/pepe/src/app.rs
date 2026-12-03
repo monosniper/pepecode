@@ -1467,7 +1467,7 @@ impl App {
         let language =
             Language::of(buffer.path()).filter(|language| self.languages[language.module()]);
 
-        language.filter(|_| buffer.len_bytes() <= syntax::LIMIT)
+        language.filter(|language| buffer.len_bytes() <= language.limit())
     }
 
     /// Просит поток подсветки разобрать текст вкладки `index`; цвета приходят событием

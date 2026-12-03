@@ -27,15 +27,10 @@ impl Painter {
     }
 
     /// Указатель на кнопке распаковки.
-    pub fn archive_button(
-        &mut self,
-        point: (f64, f64),
-        area: Area,
-        scale: f32,
-        label: &str,
-    ) -> bool {
+    pub fn archive_button(&mut self, point: (f64, f64), scale: f32, label: &str) -> bool {
         let (left, top, width, height) = self.unpack_place(scale, label);
-        let (x, y) = (point.0 - area.left as f64, point.1 - area.top as f64);
+        // Точка - от левого верхнего угла области редактора, как и место кнопки.
+        let (x, y) = point;
 
         x >= f64::from(left)
             && x < f64::from(left + width)
@@ -156,15 +151,9 @@ mod tests {
             bytes.to_string()
         });
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
-        let area = Area {
-            left: 0,
-            top: 0,
-            width: 600,
-            height: 400,
-        };
         let (left, top, ..) = painter.unpack_place(1.0, texts.2);
         let inside = (f64::from(left) + 5.0, f64::from(top) + 5.0);
-        assert!(painter.archive_button(inside, area, 1.0, texts.2));
-        assert!(!painter.archive_button((1.0, 1.0), area, 1.0, texts.2));
+        assert!(painter.archive_button(inside, 1.0, texts.2));
+        assert!(!painter.archive_button((1.0, 1.0), 1.0, texts.2));
     }
 }

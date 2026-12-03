@@ -19,6 +19,9 @@ use crate::app::Event;
 /// а разбор идёт заново после каждой правки.
 // ponytail: разбор целиком, не инкрементальный; поднять порог можно, передавая правки в `Tree::edit`.
 pub const LIMIT: usize = 1 << 20;
+/// Порог для языков со своим разбором без дерева (Markdown, переводы gettext): байт классов
+/// на байт текста.
+const OWN_LIMIT: usize = 32 << 20;
 
 /// Участок строки одного цвета: байты начала и конца от начала строки и класс цвета.
 pub type Span = (u32, u32, Class);
@@ -300,6 +303,14 @@ impl Language {
             Self::Shell => "shellscript",
             Self::Make => "makefile",
             other => Self::MODULES[other.module()],
+        }
+    }
+
+    /// Наибольший файл, который подсвечивается.
+    pub fn limit(self) -> usize {
+        match self {
+            Self::Markdown | Self::Po => OWN_LIMIT,
+            _ => LIMIT,
         }
     }
 
