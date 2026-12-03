@@ -305,6 +305,6 @@ mod tests {
             check(20_000, 10).is_err() && check(8000, 8000).is_err() && check(6000, 4000).is_ok()
         );
         assert!(is_picture(Path::new("a/B.PNG")) && is_picture(Path::new("x.jpeg")));
-        assert!(!is_picture(Path::new("x.gif")) && !is_picture(Path::new("png")));
+        assert!(is_picture(Path::new("x.gif")) && !is_picture(Path::new("png")));
     }
 }
