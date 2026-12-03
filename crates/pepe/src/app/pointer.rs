@@ -384,8 +384,11 @@ impl App {
             .clicked
             .replace((now, cursor))
             .is_some_and(|(at, place)| is_double_click(now - at, place, cursor));
+        // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
+        self.clicks = if double { self.clicks + 1 } else { 1 };
         let select = self.modifiers.shift_key();
         match (double, self.under_pointer()) {
+            (true, _) if self.clicks >= 3 => self.select_line(cursor.line),
             (true, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Reveal),
             // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
             // тут же выделила бы соседний символ.
@@ -399,6 +402,39 @@ impl App {
         }
 
         !double
+    }
+
+    /// Выделяет строку `line` целиком, с переводом строки в конце, если он есть.
+    fn select_line(&mut self, line: usize) {
+        let Some(editor) = self.tabs.get(self.active) else {
+            return;
+        };
+        let lines = editor.buffer().line_count();
+        let end = match line + 1 < lines {
+            true => Cursor {
+                line: line + 1,
+                column: 0,
+            },
+            false => Cursor {
+                line,
+                column: editor.buffer().line_len(line),
+            },
+        };
+        let start = Cursor { line, column: 0 };
+        self.act(
+            Command::Place {
+                cursor: start,
+                select: false,
+            },
+            Follow::Stay,
+        );
+        self.act(
+            Command::Place {
+                cursor: end,
+                select: true,
+            },
+            Follow::Stay,
+        );
     }
 
     /// Символ под указателем мыши.

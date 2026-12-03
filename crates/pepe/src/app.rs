@@ -423,6 +423,8 @@ struct App {
     caret: bool,
     /// Время и место прошлого нажатия кнопки мыши: по ним распознаётся двойной клик.
     clicked: Option<(Instant, Cursor)>,
+    /// Сколько нажатий подряд пришлось в одно место.
+    clicks: usize,
     guard: Guard,
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
@@ -1922,6 +1924,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         blinked: Instant::now(),
         caret: true,
         clicked: None,
+        clicks: 0,
         guard: Guard::default(),
         saver: None,
         proxy,
