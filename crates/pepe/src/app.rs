@@ -256,6 +256,8 @@ struct App {
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
     hovering: Option<(usize, usize)>,
+    /// Вопрос об определении, заданный, пока сервер языка готовился: метод и файл.
+    wish: Option<(&'static str, PathBuf)>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     indexed: Option<u64>,
     /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
@@ -1467,6 +1469,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         services: HashMap::new(),
         commands: settings.servers.clone(),
         indexed: None,
+        wish: None,
         link: None,
         session_read: false,
         written: Vec::new(),

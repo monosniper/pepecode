@@ -73,9 +73,11 @@ impl App {
             }
             Some(command) => command.clone(),
             None => {
-                self.warm(language);
+                // Сервер ещё находится или ставится: вопрос запоминается и задаётся сам, когда
+                // сервер будет готов. Подпись о подготовке уже в строке статуса.
+                self.wish = Some((method, editor.buffer().path().to_owned()));
 
-                return self.say("языковой сервер ещё готовится: повторите чуть позже".into());
+                return self.warm(language);
             }
         };
         let (buffer, cursor) = (editor.buffer(), editor.cursor());
@@ -139,9 +141,22 @@ impl App {
                 let command = command.unwrap_or_default();
                 self.provided.insert(module, command.clone());
                 self.serve(&command, module);
+                // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан.
+                let shown = self
+                    .tabs
+                    .get(self.active)
+                    .map(|editor| editor.buffer().path());
+                if let Some((method, _)) =
+                    self.wish.take_if(|(_, file)| shown == Some(file.as_path()))
+                {
+                    self.define(method);
+                }
                 self.redraw();
             }
-            Err(error) => self.say(error),
+            Err(error) => {
+                self.wish = None;
+                self.say(error);
+            }
         }
     }
 
