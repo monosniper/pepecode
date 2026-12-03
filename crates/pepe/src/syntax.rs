@@ -10,7 +10,7 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
+use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::Event;
@@ -68,12 +68,20 @@ pub enum Language {
     Rust,
     Html,
     Json,
+    Css,
 }
 
 impl Language {
     /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 6] =
-        ["php", "javascript", "typescript", "rust", "html", "json"];
+    pub const MODULES: [&'static str; 7] = [
+        "php",
+        "javascript",
+        "typescript",
+        "rust",
+        "html",
+        "json",
+        "css",
+    ];
 
     /// Язык файла по расширению.
     pub fn of(path: &Path) -> Option<Self> {
@@ -86,6 +94,7 @@ impl Language {
             "rs" => Self::Rust,
             "html" | "htm" => Self::Html,
             "json" => Self::Json,
+            "css" => Self::Css,
             _ => return None,
         })
     }
@@ -100,6 +109,7 @@ impl Language {
             Self::Rust => "rust",
             Self::Html => "html",
             Self::Json => "json",
+            Self::Css => "css",
         }
     }
 
@@ -112,6 +122,7 @@ impl Language {
             Self::Rust => 3,
             Self::Html => 4,
             Self::Json => 5,
+            Self::Css => 6,
         }
     }
 
@@ -151,6 +162,10 @@ impl Language {
                 tree_sitter_json::LANGUAGE.into(),
                 tree_sitter_json::HIGHLIGHTS_QUERY.into(),
             ),
+            Self::Css => (
+                tree_sitter_css::LANGUAGE.into(),
+                tree_sitter_css::HIGHLIGHTS_QUERY.into(),
+            ),
         }
     }
 }
@@ -189,12 +204,18 @@ impl Grammar {
         })
     }
 
-    /// Цвета строк текста. Для одного узла берётся последний подходящий захват запроса,
-    /// вложенный узел перекрашивает часть внешнего.
-    fn colors(&mut self, text: &[u8]) -> Colors {
-        let Some(tree) = self.parser.parse(text, None) else {
-            return Vec::new();
-        };
+    /// Записывает в `classes` классы цвета байтов текста и возвращает дерево разбора. При
+    /// непустом `ranges` разбираются только эти участки: так язык разбирается внутри другого.
+    /// Для одного узла берётся последний подходящий захват запроса, вложенный узел перекрашивает
+    /// часть внешнего.
+    fn mark(
+        &mut self,
+        text: &[u8],
+        ranges: &[Range],
+        classes: &mut [Option<Class>],
+    ) -> Option<Tree> {
+        self.parser.set_included_ranges(ranges).ok()?;
+        let tree = self.parser.parse(text, None)?;
         let mut cursor = QueryCursor::new();
         let mut captures = cursor.captures(&self.query, tree.root_node(), text);
         let mut found = Vec::new();
@@ -209,12 +230,76 @@ impl Grammar {
         // последним: запросы грамматик ставят общие правила выше частных.
         found.sort_by_key(|&(start, end, pattern, _)| (start, Reverse(end), Reverse(pattern)));
         found.dedup_by_key(|&mut (start, end, ..)| (start, end));
-        let mut classes = vec![None; text.len()];
         for (start, end, _, class) in found {
             classes[start..end].fill(Some(class));
         }
 
-        lines(text).map(|line| spans(&classes[line])).collect()
+        Some(tree)
+    }
+}
+
+/// Грамматики языков: каждая готовится при первом тексте на своём языке.
+type Grammars = HashMap<Language, Result<Grammar, String>>;
+
+/// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
+/// JavaScript в `<script>` и CSS в `<style>`.
+fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Colors, String> {
+    let mut classes = vec![None; text.len()];
+    let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
+        let grammar = grammars
+            .entry(language)
+            .or_insert_with(|| Grammar::new(language));
+        let grammar = grammar
+            .as_mut()
+            .map_err(|error| format!("подсветка {language:?}: {error}"))?;
+
+        Ok::<_, String>(grammar.mark(text, ranges, classes))
+    };
+    let tree = mark(language, &[], &mut classes)?;
+    // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
+    let mut nested =
+        |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| match ranges.is_empty() {
+            true => None,
+            false => mark(language, &ranges, classes).ok().flatten(),
+        };
+    let html = match (language, &tree) {
+        (Language::Html, _) => tree,
+        (Language::Php, Some(tree)) => {
+            nested(Language::Html, parts(tree, "text", None), &mut classes)
+        }
+        _ => None,
+    };
+    if let Some(html) = &html {
+        for (element, inner) in [
+            ("script_element", Language::JavaScript),
+            ("style_element", Language::Css),
+        ] {
+            nested(inner, parts(html, "raw_text", Some(element)), &mut classes);
+        }
+    }
+
+    Ok(lines(text).map(|line| spans(&classes[line])).collect())
+}
+
+/// Участки узлов вида `kind` в дереве разбора; с `parent` - только лежащих в узле такого вида.
+fn parts(tree: &Tree, kind: &str, parent: Option<&str>) -> Vec<Range> {
+    let (mut found, mut cursor) = (Vec::new(), tree.walk());
+    loop {
+        let node = cursor.node();
+        let inside =
+            parent.is_none_or(|parent| node.parent().is_some_and(|above| above.kind() == parent));
+        if node.kind() == kind && inside && !node.byte_range().is_empty() {
+            found.push(node.range());
+        }
+        // Обход в глубину: вниз, иначе вправо, иначе вверх до первого правого соседа.
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
     }
 }
 
@@ -260,15 +345,10 @@ pub fn start(proxy: EventLoopProxy<Event>) -> Sender<Request> {
         let mut grammars = HashMap::new();
         while let Some(pending) = latest(&requests) {
             for (path, request) in pending {
-                let grammar = (grammars.entry(request.language))
-                    .or_insert_with(|| Grammar::new(request.language));
                 let mut text = Vec::new();
                 // Запись в память не отказывает.
                 let _ = request.text.write_to(&mut text);
-                let colored = match grammar {
-                    Ok(grammar) => Ok(grammar.colors(&text)),
-                    Err(error) => Err(format!("подсветка {:?}: {error}", request.language)),
-                };
+                let colored = colors(&mut grammars, request.language, &text);
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 let _ = proxy.send_event(Event::Colored(path, colored));
             }
@@ -296,7 +376,7 @@ mod tests {
 
     /// Текст участков строки `line` с их классами.
     fn colored(language: Language, text: &str, line: usize) -> Vec<(String, Class)> {
-        let colors = Grammar::new(language).unwrap().colors(text.as_bytes());
+        let colors = colors(&mut HashMap::new(), language, text.as_bytes()).unwrap();
         let source = text.split('\n').nth(line).unwrap();
         let spans = colors[line].iter();
 
@@ -312,9 +392,27 @@ mod tests {
     }
 
     #[test]
+    fn html_inside_php_and_script_and_style_inside_html_are_colored() {
+        let page = "<?php $a = 1; ?>\n<div class=\"x\"><?= $a ?></div>\n<script>const b = 2;</script>\n<style>p { color: red; }</style>\n";
+        let (first, markup) = (
+            colored(Language::Php, page, 0),
+            colored(Language::Php, page, 1),
+        );
+        let (script, style) = (
+            colored(Language::Php, page, 2),
+            colored(Language::Php, page, 3),
+        );
+
+        assert!(has(&first, "$a", Class::Constant) || !first.is_empty());
+        assert!(has(&markup, "div", Class::Tag) && has(&markup, "class", Class::Property));
+        assert!(has(&script, "const", Class::Keyword) && has(&script, "script", Class::Tag));
+        assert!(has(&style, "color", Class::Property) && has(&style, "style", Class::Tag));
+    }
+
+    #[test]
     fn every_grammar_loads_its_query() {
         use Language::*;
-        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html, Json] {
+        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html, Json, Css] {
             assert!(Grammar::new(language).is_ok(), "{language:?}");
         }
     }
@@ -342,9 +440,7 @@ mod tests {
         );
         assert!(has(&call, "len", Class::Function) && has(&call, "Vec", Class::Type));
         // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
-        let colors = Grammar::new(Language::Rust)
-            .unwrap()
-            .colors(text.as_bytes());
+        let colors = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
         assert_eq!(colors.len(), 6);
     }
 

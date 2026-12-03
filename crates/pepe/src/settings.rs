@@ -28,6 +28,7 @@ language.typescript = on
 language.rust = on
 language.html = on
 language.json = on
+language.css = on
 
 # Включённый язык - это подсветка и языковой сервер (переход к определению Ctrl+B, реализации
 # Ctrl+Alt+B, использования Alt+F7). Сервер редактор находит или ставит сам и запускает, когда
@@ -261,7 +262,10 @@ mod tests {
             "language.php = off\nlanguage.rust = on # да\nlanguage.cobol = on\nlanguage.html = maybe\n",
         );
 
-        assert_eq!(settings.languages, [false, true, true, true, true, true]);
+        assert_eq!(
+            settings.languages,
+            [false, true, true, true, true, true, true]
+        );
         assert_eq!(
             problems,
             [

@@ -653,7 +653,7 @@ mod tests {
     const SELECTION: u32 = Theme::DARK.selection;
     const SHOWN: u32 = Theme::DARK.shown;
 
-    const WIDTH: usize = 600;
+    const WIDTH: usize = 1000;
     const HEIGHT: usize = 200;
 
     #[test]
@@ -773,7 +773,8 @@ mod tests {
         let area = Area {
             left: 100,
             top: 50,
-            width: 500,
+            // Обе вкладки помещаются в один ряд при любой длине номера процесса в имени файла.
+            width: 800,
             height: 30,
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
@@ -794,7 +795,7 @@ mod tests {
         assert_eq!(pixels[80 * WIDTH + 100], 0);
         assert_eq!(pixels[50 * WIDTH + 100], STATUS_BACKGROUND);
         assert_eq!(pixels[50 * WIDTH + 100 + width + 12], BACKGROUND);
-        assert_eq!(pixels[50 * WIDTH + 599], STATUS_BACKGROUND);
+        assert_eq!(pixels[50 * WIDTH + 899], STATUS_BACKGROUND);
 
         let mut tree = Tree::new("/p".into());
         let entry = |name: &str, dir| Entry {
