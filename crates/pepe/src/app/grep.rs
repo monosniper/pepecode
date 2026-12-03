@@ -436,7 +436,7 @@ impl App {
             self.proxy.clone(),
             self.grep.latest.clone(),
         );
-        let enabled = self.languages;
+        let enabled = self.settings.languages;
         thread::spawn(move || {
             thread::sleep(SETTLE);
             if latest.load(Ordering::Relaxed) != id {

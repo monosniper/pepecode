@@ -477,7 +477,7 @@ impl App {
             return;
         }
         let root = self.has_project().then(|| self.tree.root().to_owned());
-        let (gitlab, proxy) = (self.gitlab.clone(), self.proxy.clone());
+        let (gitlab, proxy) = (self.settings.gitlab.clone(), self.proxy.clone());
         self.begin(Work::Connecting);
         thread::spawn(move || {
             let report = vcs::connectors(root.as_deref(), &gitlab);

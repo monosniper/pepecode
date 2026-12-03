@@ -179,14 +179,17 @@ impl App {
     /// выключенному и уже готовому ничего не нужно.
     pub(super) fn warm(&mut self, language: Language) {
         let module = language.module();
-        if !self.has_project() || !self.languages[module] || self.providing.contains(&module) {
+        if !self.has_project()
+            || !self.settings.languages[module]
+            || self.providing.contains(&module)
+        {
             return;
         }
         if let Some(command) = self.provided.get(&module).cloned() {
             return self.serve(&command, module);
         }
         self.providing.insert(module);
-        let (custom, proxy) = (self.commands[module].clone(), self.proxy.clone());
+        let (custom, proxy) = (self.settings.servers[module].clone(), self.proxy.clone());
         self.begin(Work::Providing);
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
@@ -227,7 +230,10 @@ impl App {
     /// Запускает языковой сервер командой `command`, если он не запущен; пустая команда -
     /// сервера у языка нет.
     pub(super) fn serve(&mut self, command: &str, module: usize) {
-        if command.is_empty() || self.services.contains_key(command) || !self.languages[module] {
+        if command.is_empty()
+            || self.services.contains_key(command)
+            || !self.settings.languages[module]
+        {
             return;
         }
         let root = self.tree.root();

@@ -328,7 +328,6 @@ struct App {
     listing_review: bool,
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, servers::Service>,
-    commands: [String; Language::MODULES.len()],
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
     back: Vec<(PathBuf, Cursor)>,
     forward: Vec<(PathBuf, Cursor)>,
@@ -429,10 +428,6 @@ struct App {
     chats: HashMap<PathBuf, (crate::chat::Chat, usize)>,
     /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
     permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
-    /// Команда запуска Claude Code из настроек.
-    claude: String,
-    /// Узел GitLab из настроек: только ему показывается токен.
-    gitlab: String,
     /// Ветки origin для строки выбора ветки.
     branch_names: Vec<String>,
     /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
@@ -452,8 +447,6 @@ struct App {
     /// Картинку тянут мышью: прошлое место указателя.
     panning: Option<(f64, f64)>,
     shown_frame: Option<usize>,
-    /// Включённые модули языков, по номерам из `Language::MODULES`.
-    languages: [bool; Language::MODULES.len()],
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного.
     tabs: Vec<Editor>,
@@ -1549,7 +1542,8 @@ impl App {
     /// показывается в строке статуса.
     fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
         let checks = (self.settings.checks.clone(), self.settings.whole_project);
-        self.settings = settings.clone();
+        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
+        let languages = self.settings.languages;
         // Проверки или их область сменились: замечания собираются заново.
         if checks != (settings.checks.clone(), settings.whole_project) {
             self.checked.clear();
@@ -1558,14 +1552,12 @@ impl App {
         }
         self.painter.set_theme(settings.theme);
         self.split.zoom = settings.zoom;
-        self.gitlab = settings.gitlab;
-        self.claude = settings.claude;
-        if std::mem::replace(&mut self.commands, settings.servers.clone()) != settings.servers {
+        if servers != settings.servers {
             // Команды из настроек сменились: серверы готовятся заново.
             self.provided.clear();
         }
         self.retire(&settings.languages);
-        if std::mem::replace(&mut self.languages, settings.languages) != settings.languages {
+        if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
             (0..self.tabs.len()).for_each(|index| self.highlight(index));
             let open: Vec<_> = (0..self.tabs.len())
@@ -1586,8 +1578,8 @@ impl App {
     /// порога.
     fn language(&self, index: usize) -> Option<Language> {
         let buffer = self.tabs[index].buffer();
-        let language =
-            Language::of(buffer.path()).filter(|language| self.languages[language.module()]);
+        let language = Language::of(buffer.path())
+            .filter(|language| self.settings.languages[language.module()]);
 
         language.filter(|language| buffer.len_bytes() <= language.limit())
     }
@@ -2452,7 +2444,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         reviewed: HashSet::new(),
         listing_review: false,
         services: HashMap::new(),
-        commands: settings.servers.clone(),
         indexed: None,
         wish: None,
         link: None,
@@ -2505,15 +2496,12 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),
-        claude: settings.claude.clone(),
-        gitlab: settings.gitlab.clone(),
         branch_names: Vec::new(),
         head: String::new(),
         local_names: Vec::new(),
 
         pasting_prompt: false,
         blaming: false,
-        languages: settings.languages,
         prompt: None,
         hits: Vec::new(),
         hit: 0,

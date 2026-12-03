@@ -40,7 +40,7 @@ impl App {
         if !self.chats.contains_key(&script) {
             let session = script.file_stem().unwrap_or_default().to_string_lossy();
             match Chat::start(
-                &self.claude,
+                &self.settings.claude,
                 &root,
                 script.clone(),
                 &session,
