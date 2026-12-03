@@ -452,6 +452,17 @@ pub fn initialize(root: &Path, options: Value) -> Value {
             "window": {"workDoneProgress": true},
             "textDocument": {
                 "completion": {"completionItem": {"snippetSupport": true}},
+                "semanticTokens": {
+                    "requests": {"full": true},
+                    "tokenTypes": [
+                        "namespace", "class", "interface", "enum", "type", "typeParameter",
+                        "parameter", "variable", "property", "function", "method", "decorator",
+                        "enumMember", "keyword", "comment", "string", "number", "macro",
+                        "struct", "event", "operator", "modifier", "regexp"
+                    ],
+                    "tokenModifiers": [],
+                    "formats": ["relative"],
+                },
                 "definition": {"linkSupport": true},
                 "implementation": {"linkSupport": true},
             },

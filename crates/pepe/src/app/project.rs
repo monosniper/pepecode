@@ -251,6 +251,8 @@ impl App {
         self.shut(path);
         self.hang_up(path);
         self.colors.remove(path);
+        self.plain.remove(path);
+        self.tokens.remove(path);
         self.foldable.remove(path);
         self.contracts.remove(path);
         self.implementing.remove(path);

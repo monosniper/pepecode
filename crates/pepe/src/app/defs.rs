@@ -31,6 +31,8 @@ enum Asked {
     Complete(PathBuf, u64),
     /// Подсказки о слове под указателем в файле.
     Info(PathBuf),
+    /// Семантических токенов файла в этом состоянии текста.
+    Tokens(PathBuf, u64),
 }
 
 /// Вопрос серверу: всё о файле и курсоре на момент нажатия.
@@ -60,6 +62,8 @@ pub(super) struct Service {
     wanted: Option<Question>,
     /// Сколько работ (индексация проекта) сервер начал и не закончил.
     working: usize,
+    /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
+    legend: Vec<Option<crate::syntax::Class>>,
     /// Первая работа сервера закончена. Вопросы ждут только её: это быстрый скан классов,
     /// без которого ответ был бы по неполному индексу. Следующая работа PHPantom - полная
     /// индексация ради поиска использований - идёт минутами, и вопросы её не ждут.
@@ -234,13 +238,34 @@ impl App {
         {
             return;
         }
+        let revision = editor.buffer().revision();
         tell(
             service,
             file.to_owned(),
             language,
-            editor.buffer().revision(),
+            revision,
             editor.buffer().snapshot(),
         );
+        // Семантические токены нового текста: прежний вопрос о файле забывается.
+        if !service.legend.is_empty() {
+            let file = file.to_owned();
+            // Прежний вопрос о токенах файла отменяется и у сервера: ответ устарел бы.
+            let stale: Vec<u64> = (service.asked.iter())
+                .filter(|(_, asked)| matches!(asked, Asked::Tokens(known, _) if *known == file))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in stale {
+                service.asked.remove(&id);
+                service
+                    .server
+                    .notify("$/cancelRequest", json!({"id": id}), None);
+            }
+            let document = json!({"textDocument": {"uri": lsp::uri(&file)}});
+            let id = service
+                .server
+                .request("textDocument/semanticTokens/full", document);
+            service.asked.insert(id, Asked::Tokens(file, revision));
+        }
     }
 
     /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
@@ -321,6 +346,7 @@ impl App {
                     opened: HashMap::new(),
                     wanted: None,
                     working: 0,
+                    legend: Vec::new(),
                     scanned: false,
                 };
                 self.services.insert(command.to_owned(), service);
@@ -530,6 +556,7 @@ impl App {
         match (asked, failure) {
             (Asked::Start, None) => {
                 service.ready = true;
+                service.legend = legend(&message);
                 service.server.notify("initialized", json!({}), None);
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.
@@ -567,6 +594,15 @@ impl App {
                 self.answered_info(file, result);
             }
             (Asked::Info(_), Some(_)) => {}
+            (Asked::Tokens(file, revision), None) => {
+                let data = message.pointer("/result/data").and_then(Value::as_array);
+                let numbers: Vec<u64> = data
+                    .map(|data| data.iter().filter_map(Value::as_u64).collect())
+                    .unwrap_or_default();
+                let tokens = crate::semantic::decode(&numbers, &service.legend);
+                self.tokens_arrived(file, revision, tokens);
+            }
+            (Asked::Tokens(..), Some(failure)) => log!("семантическая подсветка: {failure}"),
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let Some((target, ..)) = places.into_iter().next() else {
@@ -729,6 +765,27 @@ impl App {
         }
         self.redraw();
     }
+}
+
+/// Классы цвета видов семантических токенов из ответа на `initialize`; пусто - сервер их
+/// не даёт или не умеет отдавать весь файл сразу.
+fn legend(message: &Value) -> Vec<Option<crate::syntax::Class>> {
+    let provider = message.pointer("/result/capabilities/semanticTokensProvider");
+    let full = provider
+        .and_then(|provider| provider.get("full"))
+        .is_some_and(|full| full.as_bool() == Some(true) || full.is_object());
+    let types = provider
+        .and_then(|provider| provider.pointer("/legend/tokenTypes"))
+        .and_then(Value::as_array)
+        .filter(|_| full);
+
+    types
+        .map(|types| {
+            (types.iter())
+                .map(|kind| crate::semantic::class(kind.as_str().unwrap_or_default()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.

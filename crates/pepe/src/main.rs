@@ -14,6 +14,7 @@ mod picture;
 mod process;
 mod save;
 mod scroll;
+mod semantic;
 mod settings;
 mod syntax;
 mod theme;

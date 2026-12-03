@@ -3,7 +3,7 @@ use std::{
     error::Error,
     fs,
     num::NonZeroU32,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc::Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
@@ -380,6 +380,10 @@ struct App {
     pictures: HashMap<PathBuf, Arc<Picture>>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
+    /// Подсветка грамматики без семантических токенов и токены от сервера с состоянием текста,
+    /// к которому они относятся.
+    plain: HashMap<PathBuf, Arc<Colors>>,
+    tokens: HashMap<PathBuf, (u64, usize, Vec<crate::semantic::Token>)>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     languages: [bool; Language::MODULES.len()],
     /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
@@ -1251,15 +1255,50 @@ impl App {
                 self.resolve(&path);
                 self.foldable.insert(path.clone(), Arc::new(folds));
                 self.contracts.insert(path.clone(), Arc::new(contracts));
-                let colors = Arc::new(colors);
-                if index == self.active {
-                    self.painter.tint(Some(colors.clone()));
-                    self.redraw();
-                }
-                self.colors.insert(path, colors);
+                self.plain.insert(path.clone(), Arc::new(colors));
+                self.retint(&path, index);
             }
             Err(error) => self.say(error),
         }
+    }
+
+    /// Семантические токены файла `file` в состоянии текста `revision` пришли от сервера.
+    pub(super) fn tokens_arrived(
+        &mut self,
+        file: PathBuf,
+        revision: u64,
+        tokens: Vec<crate::semantic::Token>,
+    ) {
+        let Some(index) = self.tab_of(&file) else {
+            return;
+        };
+        let lines = self.tabs[index].buffer().line_count();
+        self.tokens.insert(file.clone(), (revision, lines, tokens));
+        self.retint(&file, index);
+    }
+
+    /// Цвета вкладки `index`: подсветка грамматики, а поверх неё семантические токены. Пока
+    /// ответ о новом тексте не пришёл, остаются прежние токены, если строк столько же: иначе
+    /// цвета сервера мигали бы на каждую букву.
+    fn retint(&mut self, path: &Path, index: usize) {
+        let Some(plain) = self.plain.get(path) else {
+            return;
+        };
+        let buffer = self.tabs[index].buffer();
+        let fresh = (self.tokens.get(path)).filter(|(revision, lines, _)| {
+            *revision == buffer.revision() || *lines == buffer.line_count()
+        });
+        let colors = match fresh {
+            Some((_, _, tokens)) => Arc::new(crate::semantic::overlay(plain, tokens, |line| {
+                buffer.line(line, 0..buffer.line_len(line))
+            })),
+            None => plain.clone(),
+        };
+        if index == self.active {
+            self.painter.tint(Some(colors.clone()));
+            self.redraw();
+        }
+        self.colors.insert(path.to_owned(), colors);
     }
 
     fn is_dirty(&self) -> bool {
@@ -1851,6 +1890,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         notice: problems.into_iter().next(),
         syntax: Some(syntax::start(proxy.clone())),
         colors: HashMap::new(),
+        plain: HashMap::new(),
+        tokens: HashMap::new(),
         pictures: HashMap::new(),
         stamps: HashMap::new(),
         blames: HashMap::new(),
