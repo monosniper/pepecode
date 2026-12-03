@@ -43,10 +43,19 @@ impl Painter {
         let width = columns as f32 * cell;
         let lines = text_height(area.height, scale) / line;
         let body = lines.saturating_sub(2 * MARGIN + HEAD + 1);
-        let rows = ((body as f32 * LIST_SHARE) as usize)
-            .max(3)
-            .min(body.max(1));
-        let preview = body.saturating_sub(rows + 1);
+        // Окошко без предпросмотра (поиск файла и символа) - весь его рост под список, но не
+        // выше 20 строк.
+        let rows = match self.compact {
+            true => body.clamp(1, 20),
+            false => ((body as f32 * LIST_SHARE) as usize)
+                .max(3)
+                .min(body.max(1)),
+        };
+        let preview = if self.compact {
+            0
+        } else {
+            body.saturating_sub(rows + 1)
+        };
 
         Frame {
             left: ((area.width as f32 - width) / 2.0).max(0.0),

@@ -124,6 +124,8 @@ pub struct Painter {
     favicon_scaled: Option<(usize, Vec<u32>)>,
     /// Нажимаемое место под указателем.
     hover: Hover,
+    /// Окошко поиска - без предпросмотра: поиск файла или символа.
+    compact: bool,
     /// Разложенный документ предпросмотра Markdown.
     document: markdown::Document,
     /// Цвета подсветки синтаксиса строк показанного файла.
@@ -316,6 +318,7 @@ impl Painter {
             favicon: None,
             favicon_scaled: None,
             hover: Hover::Nothing,
+            compact: false,
             document: markdown::Document::default(),
             tints: None,
             picture: None,
@@ -706,6 +709,11 @@ impl Painter {
     /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
     pub fn mark(&mut self, marks: Arc<Vec<(usize, usize, usize)>>) {
         self.marks = marks;
+    }
+
+    /// Окошко поиска рисуется без предпросмотра.
+    pub fn compact(&mut self, compact: bool) {
+        self.compact = compact;
     }
 
     /// Цвета подсветки, заданные сейчас.

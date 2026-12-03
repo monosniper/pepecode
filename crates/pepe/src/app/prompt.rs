@@ -342,11 +342,55 @@ impl App {
     }
 
     /// Показывает список в панели файлов вместо дерева.
+    /// Список поиска файла или символа идёт в окошко посреди редактора, а не в панель.
     pub(super) fn offer(&mut self, hits: Vec<Hit>) {
-        (self.hits, self.hit, self.hits_top, self.listing) = (hits, 0, 0.0, true);
-        if self.split.panel == 0.0 {
+        let modal = self.listing_modal();
+        (self.hits, self.hit, self.hits_top, self.listing) = (hits, 0, 0.0, !modal);
+        if self.split.panel == 0.0 && !modal {
             self.split.panel = self.kept;
         }
+    }
+
+    /// Открыт поиск файла по имени или символа: его список - в окошке посреди редактора.
+    pub(super) fn listing_modal(&self) -> bool {
+        self.prompt
+            .as_ref()
+            .is_some_and(|prompt| matches!(prompt.ask, Ask::File | Ask::Symbol))
+    }
+
+    /// Нажатие при открытом окошке поиска файла или символа: строка открывается, нажатие мимо
+    /// закрывает окошко. `true` - нажатие досталось окошку.
+    pub(super) fn list_click(&mut self) -> bool {
+        let Some(surface) = self.surface.as_ref().filter(|_| self.listing_modal()) else {
+            return false;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let point = (self.pointer.x, self.pointer.y);
+        let at = (self.zone == super::Zone::Pane)
+            .then(|| self.painter.finder_at(point, scale, area))
+            .flatten();
+        match at {
+            Some(Some(row)) => {
+                let index = self.hits_top as usize + row;
+                if index < self.hits.len() {
+                    self.hit = index;
+                    self.open_hit();
+                    self.dismiss();
+                }
+            }
+            Some(None) => {}
+            None => {
+                self.dismiss();
+
+                return false;
+            }
+        }
+
+        true
     }
 
     /// Читает список файлов проекта в фоновом потоке; он приходит событием `Files`.
@@ -441,7 +485,11 @@ impl App {
     /// Прокручивает список так, чтобы выбранная строка была видна.
     pub(super) fn reveal_hit(&mut self) {
         // Список рисуется целыми строками: страница считается в целых.
-        let (hit, page) = (self.hit as f64, self.tree_page().floor().max(1.0));
+        let page = match self.listing_modal() {
+            true => self.finder_page() as f64,
+            false => self.tree_page().floor().max(1.0),
+        };
+        let hit = self.hit as f64;
         self.hits_top = self.hits_top.clamp((hit + 1.0 - page).max(0.0), hit);
     }
 

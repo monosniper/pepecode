@@ -566,6 +566,7 @@ impl App {
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let question = self.question();
         let grepping = self.grepping();
+        let modal = self.listing_modal();
         let from = (self.grep.peek.as_ref())
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
@@ -761,6 +762,60 @@ impl App {
             let at = info_at.unwrap_or(*at);
             self.painter
                 .info(&mut pane, scale, at, &[], Some(text.as_str()));
+        }
+        // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
+        self.painter.compact(modal);
+        if modal {
+            let rows: Vec<_> = (self.hits.iter())
+                .map(|hit| {
+                    // Строка - имя и где лежит: у файла путь из подписи, у символа - то, что
+                    // сервер сказал о нём, и путь.
+                    let (text, place) = match hit.label.split_once("   ") {
+                        Some((symbol, path)) => (symbol, path.to_owned()),
+                        None => {
+                            let (dir, name) = hit
+                                .label
+                                .rsplit_once('/')
+                                .unwrap_or(("", hit.label.as_str()));
+                            (name, dir.to_owned())
+                        }
+                    };
+                    let name = hit
+                        .path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("");
+
+                    paint::FoundRow {
+                        text,
+                        colors: &[],
+                        found: (0, 0),
+                        name,
+                        place,
+                    }
+                })
+                .collect();
+            let title = match self.prompt.as_ref().map(|prompt| prompt.ask) {
+                Some(Ask::Symbol) => "Класс, метод, константа",
+                _ => "Файл",
+            };
+            let status = match self.hits.len() {
+                0 => String::new(),
+                count => format!("найдено: {count}"),
+            };
+            let text = self
+                .prompt
+                .as_ref()
+                .map_or("", |prompt| prompt.text.as_str());
+            let (top, picked) = (self.hits_top as usize, self.hit);
+            self.painter.finder(
+                &mut pane,
+                scale,
+                (title, &status),
+                text,
+                &rows,
+                (top, picked),
+            );
         }
         if grepping {
             let rows: Vec<_> = (self.grep.lines.iter())
@@ -1103,7 +1158,7 @@ impl App {
         if let Some(prompt) = self
             .prompt
             .as_ref()
-            .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find))
+            .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol))
         {
             let (label, counter) = match prompt.ask {
                 Ask::Find => ("Найти", self.counter()),
@@ -1674,6 +1729,19 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.redraw();
             }
+            // Над окошком поиска файла или символа колесо листает его список.
+            WindowEvent::MouseWheel { delta, .. }
+                if self.listing_modal() && self.zone == Zone::Pane =>
+            {
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
+                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
+                };
+                let page = self.finder_page();
+                let last = self.hits.len().saturating_sub(page) as f64;
+                self.hits_top = (self.hits_top + f64::from(rows.round())).clamp(0.0, last);
+                self.redraw();
+            }
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {
                 self.roll_tabs(delta);
@@ -1818,6 +1886,9 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 if pressed && self.findbar_click() {
+                    return;
+                }
+                if pressed && self.list_click() {
                     return;
                 }
                 // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.

@@ -178,6 +178,13 @@ impl App {
                 {
                     return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
                 }
+                if self.listing_modal() {
+                    let row = self.painter.finder_at(point, scale, pane).flatten();
+                    let top = self.hits_top as usize;
+                    let hover = row.map_or(Hover::Nothing, |row| Hover::Line(top + row));
+
+                    return (hover, row.is_some());
+                }
                 if self.grepping() {
                     let row = self.painter.finder_at(point, scale, pane).flatten();
                     let hover = row.map_or(Hover::Nothing, |row| Hover::Line(self.grep.top + row));
