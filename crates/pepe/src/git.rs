@@ -1,10 +1,7 @@
 //! Чтение git: чья строка (blame), ссылки на merge request и pull request, изменённые строки.
 //! Только разбор текста; команды `git` запускают фоновые потоки окна.
 
-use std::{
-    collections::HashMap,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::collections::HashMap;
 
 /// Кто и когда последним менял строку.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,31 +45,11 @@ pub fn blame(porcelain: &str) -> Vec<Option<Blame>> {
     lines
 }
 
-/// Сколько времени прошло с `time` до `now` словами: "5 минут назад", "3 дня назад".
-pub fn ago(time: u64, now: SystemTime) -> String {
-    let now = now
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_secs();
-    let passed = now.saturating_sub(time);
-    let (count, forms) = match passed {
-        0..60 => return "только что".into(),
-        60..3600 => (passed / 60, ["минуту", "минуты", "минут"]),
-        3600..86_400 => (passed / 3600, ["час", "часа", "часов"]),
-        86_400..2_592_000 => (passed / 86_400, ["день", "дня", "дней"]),
-        // Месяц считается за 30 дней: последние дни года остаются одиннадцатым месяцем.
-        2_592_000..31_536_000 => ((passed / 2_592_000).min(11), ["месяц", "месяца", "месяцев"]),
-        _ => (passed / 31_536_000, ["год", "года", "лет"]),
-    };
-    // Форма слова по числу: 1 час, 2 часа, 5 часов, 11 часов, 21 час.
-    let form = match (count % 10, count % 100) {
-        (_, 11..=14) => forms[2],
-        (1, _) => forms[0],
-        (2..=4, _) => forms[1],
-        _ => forms[2],
-    };
+/// Дата правки в виде `ДД.ММ.ГГГГ` (UTC) по числу секунд с начала 1970 года.
+pub fn date(time: u64) -> String {
+    let (year, month, day) = crate::log::date(time);
 
-    format!("{count} {form} назад")
+    format!("{day:02}.{month:02}.{year}")
 }
 
 /// Запрос на слияние по ссылке: где лежит репозиторий и какую ссылку git в нём забирать.
@@ -223,22 +200,9 @@ mod tests {
     }
 
     #[test]
-    fn elapsed_time_is_worded_in_russian() {
-        let now = UNIX_EPOCH + Duration::from_secs(100_000_000);
-        let ago = |passed: u64| ago(100_000_000 - passed, now);
-
-        assert_eq!(ago(5), "только что");
-        assert_eq!(ago(60), "1 минуту назад");
-        assert_eq!(ago(3 * 60), "3 минуты назад");
-        assert_eq!(ago(11 * 3600), "11 часов назад");
-        assert_eq!(ago(21 * 3600), "21 час назад");
-        assert_eq!(ago(2 * 86_400), "2 дня назад");
-        assert_eq!(ago(40 * 86_400), "1 месяц назад");
-        assert_eq!(ago(364 * 86_400), "11 месяцев назад");
-        assert_eq!(ago(366 * 86_400), "1 год назад");
-        assert_eq!(ago(5 * 31_536_000 / 10), "6 месяцев назад");
-        // Время из будущего (часы сбились) не даёт отрицательного срока.
-        assert_eq!(super::ago(200_000_000, now), "только что");
+    fn date_is_day_month_year() {
+        assert_eq!(date(0), "01.01.1970");
+        assert_eq!(date(1_709_210_000), "29.02.2024");
     }
 
     #[test]

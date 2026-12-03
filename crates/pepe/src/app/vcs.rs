@@ -11,7 +11,7 @@ use std::{
     process::{Command as Process, Stdio},
     sync::Arc,
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use pepe_core::{Command, Cursor};
@@ -98,9 +98,12 @@ impl App {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
         let line = editor.cursor().line;
         let blame = (self.blames.get(editor.buffer().path())?.get(line)?).as_ref()?;
-        let ago = git::ago(blame.time, SystemTime::now());
+        let date = git::date(blame.time);
 
-        Some((line, format!("{}, {ago} · {}", blame.author, blame.summary)))
+        Some((
+            line,
+            format!("{}, {date} · {}", blame.author, blame.summary),
+        ))
     }
 
     /// Строки показанного файла, изменённые от ревизии просмотра. У файла с несохранёнными

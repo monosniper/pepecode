@@ -103,9 +103,21 @@ fn open() -> Option<File> {
 
 /// Время `seconds` от начала 1970 года по UTC в виде "2026-12-03 00:41:07.123".
 fn stamp(seconds: u64, millis: u32) -> String {
-    let (days, time) = (seconds / 86400, seconds % 86400);
+    let (year, month, day) = date(seconds);
+    let time = seconds % 86400;
+
+    format!(
+        "{year}-{month:02}-{day:02} {:02}:{:02}:{:02}.{millis:03}",
+        time / 3600,
+        time / 60 % 60,
+        time % 60
+    )
+}
+
+/// Год, месяц и день (UTC) по числу секунд с начала 1970 года.
+pub fn date(seconds: u64) -> (u64, u64, u64) {
     // Дата по числу дней: счёт от 1 марта 0000 года, в эрах по 400 лет.
-    let shifted = days + 719_468;
+    let shifted = seconds / 86400 + 719_468;
     let (era, day_of_era) = (shifted / 146_097, shifted % 146_097);
     let year_of_era =
         (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
@@ -117,14 +129,8 @@ fn stamp(seconds: u64, millis: u32) -> String {
     } else {
         (month - 9, 1)
     };
-    let year = year_of_era + era * 400 + carry;
 
-    format!(
-        "{year}-{month:02}-{day:02} {:02}:{:02}:{:02}.{millis:03}",
-        time / 3600,
-        time / 60 % 60,
-        time % 60
-    )
+    (year_of_era + era * 400 + carry, month, day)
 }
 
 #[cfg(test)]

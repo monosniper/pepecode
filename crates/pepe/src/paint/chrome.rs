@@ -1,13 +1,12 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 use cosmic_text::FontSystem;
 use pepe_core::{Editor, Tree};
 
-use crate::git::{Blame, ago};
+use crate::git::{Blame, date};
 
 use super::{
     Area, Canvas, Laid, Painter, blend, draw, icons, line_height, shape, shape_with, text_height,
@@ -423,7 +422,7 @@ impl Painter {
 
 impl Painter {
     /// Рисует колонку авторов строк слева от редактора `editor`:
-    /// у первой строки каждой правки - давность и автор. `blames` - по записи на строку файла.
+    /// у каждой строки - дата последней правки и автор. `blames` - по записи на строку файла.
     pub fn authors(
         &mut self,
         canvas: &mut Canvas,
@@ -440,22 +439,13 @@ impl Painter {
         let (first, hidden) = (offset / line_height, offset % line_height);
         let rows = (text_height(height, scale) + hidden).div_ceil(line_height);
         let fit = ((width as f32 / cell) as usize).saturating_sub(2);
-        let now = SystemTime::now();
-        let same = |one: &Option<Blame>, other: &Option<Blame>| match (one, other) {
-            (Some(one), Some(other)) => one.time == other.time && one.author == other.author,
-            _ => false,
-        };
         let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));
         for (place, line) in shown.enumerate() {
             let Some(Some(written)) = blames.get(line) else {
                 continue;
             };
-            // Подпись стоит у первой строки правки и у верхней видимой строки.
-            if place > 0 && line > 0 && same(&blames[line], &blames[line - 1]) {
-                continue;
-            }
             let row = first + place;
-            let text = format!("{} {}", ago(written.time, now), written.author);
+            let text = format!("{} {}", date(written.time), written.author);
             let text: String = text.chars().take(fit).collect();
             let y = ((row - first) * line_height) as i32 - hidden as i32;
             let laid = label(&mut self.labels, &mut self.fonts, &text, scale);
