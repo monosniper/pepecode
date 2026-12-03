@@ -383,6 +383,17 @@ impl App {
             .iter()
             .filter_map(|file| Some((score(&prompt.text, file)?, file)));
         let mut scored: Vec<_> = scored.collect();
+        // Буквы по порядку не нашлись нигде - набранное, возможно, с опечаткой: подходят имена
+        // файлов, близкие к нему (чем меньше правок, тем выше).
+        if scored.is_empty() && prompt.text.chars().count() >= 3 && !branch {
+            let close = names.iter().filter_map(|file| {
+                let name = file.rsplit('/').next().unwrap_or(file);
+                let distance = typo(&prompt.text, name)?;
+
+                Some((-(distance as i32), file))
+            });
+            scored = close.collect();
+        }
         // Лучшие первыми; при равных - путь короче и раньше по алфавиту.
         let order = |a: &(i32, &String), b: &(i32, &String)| {
             (b.0.cmp(&a.0))
@@ -514,6 +525,51 @@ fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usi
     }
 }
 
+/// Сколько правок (вставка, удаление, замена, перестановка соседних знаков) отделяет набранное
+/// `typed` от начала имени файла `name` той же длины, без учёта регистра; `None` - больше, чем
+/// допустимо для такой длины: одна правка на каждые четыре знака, не меньше одной.
+fn typo(typed: &str, name: &str) -> Option<usize> {
+    let lower = |text: &str| {
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<Vec<char>>()
+    };
+    let (typed, name) = (lower(typed), lower(name));
+    let limit = (typed.len() / 4).max(1);
+    // Начало имени длиной с набранное плюс-минус допуск: набранное - начало имени.
+    let lengths = typed.len().saturating_sub(limit)..=(typed.len() + limit).min(name.len());
+
+    lengths
+        .map(|length| distance(&typed, &name[..length]))
+        .min()
+        .filter(|&distance| distance <= limit)
+}
+
+/// Расстояние Дамерау - Левенштейна между `a` и `b`.
+fn distance(a: &[char], b: &[char]) -> usize {
+    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        rows[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (rows[i - 1][j] + 1)
+                .min(rows[i][j - 1] + 1)
+                .min(rows[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
+        }
+    }
+
+    rows[a.len()][b.len()]
+}
+
 /// Насколько путь подходит под набранное: все знаки набранного идут в пути по порядку, без учёта
 /// регистра. Знаки подряд и совпадение с начала имени файла ценятся выше; `None` - не подходит.
 fn score(typed: &str, path: &str) -> Option<i32> {
@@ -604,6 +660,14 @@ mod tests {
         // Курсор между вхождениями.
         assert_eq!(next(&found, (3, 0), 1), 2);
         assert_eq!(next(&found, (3, 0), -1), 1);
+    }
+
+    #[test]
+    fn file_name_with_a_typo_is_still_found() {
+        assert_eq!(typo("Brodcast", "BroadcastingService.php"), Some(1));
+        assert_eq!(typo("servcie", "ServiceProvider.php"), Some(1));
+        assert_eq!(typo("bcast", "BroadcastingService.php"), None);
+        assert_eq!(typo("xyzzy", "BroadcastingService.php"), None);
     }
 
     #[test]
