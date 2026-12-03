@@ -176,10 +176,7 @@ pub enum Event {
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
-    Colored(
-        PathBuf,
-        Result<(Colors, syntax::Folds, syntax::Contracts, syntax::Heirs), String>,
-    ),
+    Colored(PathBuf, Result<syntax::Parsed, String>),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
     /// Текущая ветка проекта и его локальные ветки.
@@ -1580,11 +1577,7 @@ impl App {
 
     /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
     /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
-    fn colored(
-        &mut self,
-        path: PathBuf,
-        colored: Result<(Colors, syntax::Folds, syntax::Contracts, syntax::Heirs), String>,
-    ) {
+    fn colored(&mut self, path: PathBuf, colored: Result<syntax::Parsed, String>) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
             .tab_of(&path)
@@ -1593,7 +1586,12 @@ impl App {
             return;
         };
         match colored {
-            Ok((colors, folds, contracts, heirs)) => {
+            Ok(syntax::Parsed {
+                colors,
+                folds,
+                contracts,
+                heirs,
+            }) => {
                 self.implementing.insert(path.clone(), heirs);
                 self.resolve(&path);
                 self.foldable.insert(path.clone(), Arc::new(folds));

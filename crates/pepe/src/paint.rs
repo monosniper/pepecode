@@ -615,7 +615,7 @@ impl Painter {
             }
             // Знак между номером строки и знаком свёртки: стрелка вниз - к реализациям, вверх -
             // к методу интерфейса.
-            let down = contracts.iter().any(|mark| mark.0 == index);
+            let down = contracts.iter().any(|mark| mark.line == index);
             if down || ups.contains(&index) {
                 let size = (line_height as f32 - 4.0 * scale).min(MARK * cell);
                 let (left, above) = (
@@ -839,9 +839,12 @@ impl Painter {
         let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
         let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
 
-        let mark = self.contracts.iter().find(|mark| sign && mark.0 == line)?;
+        let mark = self
+            .contracts
+            .iter()
+            .find(|mark| sign && mark.line == line)?;
 
-        Some((mark.0, mark.1))
+        Some((mark.line, mark.column))
     }
 
     /// Свёртка, знак которой стоит под точкой: точка на знаке в колонке номеров строк.

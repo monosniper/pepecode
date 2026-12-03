@@ -486,7 +486,12 @@ impl App {
             return;
         }
         let mut asked = Vec::new();
-        for (.., line, column, interface) in heirs {
+        for heir in heirs {
+            let (line, column, interface) = (
+                &heir.interface.line,
+                &heir.interface.column,
+                &heir.interface_name,
+            );
             let key = (path.to_owned(), interface.clone());
             if self.parents.contains_key(&key) || asked.contains(interface) {
                 continue;
@@ -518,7 +523,9 @@ impl App {
             .get(path)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let ups = heirs.iter().filter_map(|(line, _, method, .., interface)| {
+        let ups = heirs.iter().filter_map(|heir| {
+            let (line, method, interface) =
+                (&heir.method.line, &heir.method_name, &heir.interface_name);
             let (target, methods) = self
                 .parents
                 .get(&(path.to_owned(), interface.clone()))?

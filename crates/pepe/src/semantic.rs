@@ -5,7 +5,13 @@
 use crate::syntax::{Class, Colors, Span};
 
 /// Токен: строка, начало и длина в символах, класс цвета.
-pub type Token = (usize, usize, usize, Class);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Token {
+    pub line: usize,
+    pub start: usize,
+    pub length: usize,
+    pub class: Class,
+}
 
 /// Вид подсветки токена из протокола LSP; переменные и параметры остаются за грамматикой:
 /// она различает `$this`, параметры и свойства не хуже.
@@ -49,7 +55,12 @@ pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
             start += step;
         }
         if let Some(Some(class)) = legend.get(kind) {
-            tokens.push((line, start, length, *class));
+            tokens.push(Token {
+                line,
+                start,
+                length,
+                class: *class,
+            });
         }
     }
 
@@ -66,8 +77,8 @@ pub fn overlay<'a>(
     line: impl Fn(usize) -> std::borrow::Cow<'a, str>,
 ) -> Colors {
     let mut colors = colors.clone();
-    for run in tokens.chunk_by(|a, b| a.0 == b.0) {
-        let index = run[0].0;
+    for run in tokens.chunk_by(|a, b| a.line == b.line) {
+        let index = run[0].line;
         let Some(spans) = colors.get_mut(index) else {
             continue;
         };
@@ -78,7 +89,13 @@ pub fn overlay<'a>(
         let byte = |column: usize| stops.get(column).copied().unwrap_or(text.len() as u32);
         let painted: Vec<(u32, u32, Class)> = run
             .iter()
-            .map(|&(_, start, length, class)| (byte(start), byte(start + length), class))
+            .map(|token| {
+                (
+                    byte(token.start),
+                    byte(token.start + token.length),
+                    token.class,
+                )
+            })
             .filter(|(from, to, _)| from < to)
             .collect();
         merge(spans, &painted);
@@ -134,9 +151,18 @@ mod tests {
         let legend = [Some(Class::Type), None, Some(Class::Function)];
         // Строка 2, столбец 4; там же столбец 10; строка 5, столбец 1 - вид без цвета.
         let data = [2, 4, 3, 0, 0, 0, 6, 5, 2, 0, 3, 1, 2, 1, 0];
+        let token = |line, start, length, class| Token {
+            line,
+            start,
+            length,
+            class,
+        };
         assert_eq!(
             decode(&data, &legend),
-            [(2, 4, 3, Class::Type), (2, 10, 5, Class::Function)]
+            [
+                token(2, 4, 3, Class::Type),
+                token(2, 10, 5, Class::Function)
+            ]
         );
     }
 
@@ -171,9 +197,13 @@ mod tests {
         let colors = vec![vec![(0, 10, Class::Keyword)]];
         let lines = ["абвгд"];
         // Токен на символах 1..3 - байты 2..6 кириллицы.
-        let painted = overlay(&colors, &[(0, 1, 2, Class::Type)], |index| {
-            lines[index].into()
-        });
+        let token = Token {
+            line: 0,
+            start: 1,
+            length: 2,
+            class: Class::Type,
+        };
+        let painted = overlay(&colors, &[token], |index| lines[index].into());
         assert_eq!(
             painted[0],
             [
