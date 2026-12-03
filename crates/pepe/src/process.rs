@@ -1,6 +1,7 @@
 //! Дочерние процессы: запуск со сроком и завершение вместе с группой.
 
 use std::{
+    ffi::OsStr,
     io::{Read, Write},
     os::unix::process::CommandExt,
     path::Path,
@@ -38,12 +39,13 @@ pub struct Ran {
 /// Ввода с экрана она не ждёт: пароль не спрашивается ни в терминале, ни окном. `input` уходит
 /// в её stdin. `Err` - не запустилась или не уложилась в срок.
 pub fn run(
-    program: &str,
-    arguments: &[&str],
+    program: impl AsRef<OsStr>,
+    arguments: &[impl AsRef<OsStr>],
     directory: Option<&Path>,
     input: Option<&str>,
     limit: Duration,
 ) -> Result<Ran, String> {
+    let program = program.as_ref();
     let mut command = Command::new(program);
     command
         .process_group(0)
@@ -64,7 +66,7 @@ pub fn run(
     }
     let mut child = command
         .spawn()
-        .map_err(|error| format!("не удалось запустить {program}: {error}"))?;
+        .map_err(|error| format!("не удалось запустить {}: {error}", program.display()))?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
         let _ = stdin.write_all(input.as_bytes());
@@ -108,8 +110,8 @@ pub fn run(
 
 /// Как `run`, но успех - это вывод программы, а отказ - её сообщение об ошибке.
 pub fn call(
-    program: &str,
-    arguments: &[&str],
+    program: impl AsRef<OsStr>,
+    arguments: &[impl AsRef<OsStr>],
     directory: Option<&Path>,
     input: Option<&str>,
     limit: Duration,
@@ -140,14 +142,14 @@ mod tests {
             Ok("привет".into())
         );
         assert_eq!(
-            call("cat", &[], None, Some("ввод"), PROBE),
+            call("cat", &[] as &[&str], None, Some("ввод"), PROBE),
             Ok("ввод".into())
         );
         assert_eq!(
             call("sh", &["-c", "echo плохо >&2; exit 3"], None, None, PROBE),
             Err("плохо".into())
         );
-        assert!(call("нет-такой-программы", &[], None, None, PROBE).is_err());
+        assert!(call("нет-такой-программы", &[] as &[&str], None, None, PROBE).is_err());
         let started = Instant::now();
         let slow = call("sleep", &["30"], None, None, Duration::from_millis(200));
         assert_eq!(slow, Err("нет ответа за 0 с".into()));

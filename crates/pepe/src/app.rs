@@ -272,7 +272,7 @@ pub enum Event {
     /// Событие чата Claude со стенограммой по этому пути.
     Chat(PathBuf, crate::chat::Told),
     /// Команда языкового сервера модуля языка с этим номером готова; `None` - сервера нет.
-    Provided(usize, Result<Option<String>, String>),
+    Provided(usize, Result<Option<crate::lsp::Program>, String>),
     /// Ответ языкового сервера с этим номером запуска.
     Served(u64, serde_json::Value),
     /// Языковой сервер с этим номером запуска завершился.

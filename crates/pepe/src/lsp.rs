@@ -3,7 +3,8 @@
 
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
+    fs,
     io::{BufRead, BufReader, Write},
     os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -13,17 +14,21 @@ use std::{
         mpsc::{self, Sender},
     },
     thread,
+    time::Duration,
 };
 
 use pepe_core::Snapshot;
 use serde_json::{Value, json};
 use winit::event_loop::EventLoopProxy;
 
-use crate::{app::Event, syntax::Language};
+use crate::{app::Event, process::call, syntax::Language};
 
 /// Готовая сборка языкового сервера PHP (PHPantom): версия закреплена, чтобы установка
-/// давала один и тот же сервер.
+/// давала один и тот же сервер, а архив сверяется с его SHA-256.
 const PHPANTOM: &str = "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz";
+const PHPANTOM_SHA256: &str = "f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7";
+/// Сколько ждать скачивания и установки языкового сервера.
+const INSTALL: Duration = Duration::from_secs(600);
 /// Уведомления сервера о ходе работы: общее для протокола и свои у отдельных серверов.
 pub const PROGRESS: [&str; 3] = ["$/progress", "indexingStarted", "indexingEnded"];
 /// Уведомление сервера об ошибках в файле.
@@ -35,6 +40,9 @@ static SERVERS: AtomicU64 = AtomicU64::new(1);
 /// Текст файла и указатель JSON на место в сообщении, куда его подставляет поток записи:
 /// текст собирается в строку вне UI-потока.
 pub type Text = Option<(Snapshot, &'static str)>;
+
+/// Команда запуска языкового сервера: программа и аргументы. Пустая - у языка сервера нет.
+pub type Program = Vec<OsString>;
 
 /// Запущенный языковой сервер.
 pub struct Server {
@@ -49,16 +57,21 @@ pub struct Server {
 }
 
 impl Server {
-    /// Запускает сервер командой `command` (программа и аргументы через пробел) в каталоге
-    /// проекта `root`. Его ответы приходят событием `Served`, конец работы - событием `Stopped`.
-    pub fn start(command: &str, root: &Path, proxy: EventLoopProxy<Event>) -> Result<Self, String> {
-        let mut words = command.split_whitespace();
-        let program = words.next().ok_or("команда сервера пуста")?;
+    /// Запускает сервер командой `command` в каталоге проекта `root`. Его ответы приходят
+    /// событием `Served`, конец работы - событием `Stopped`.
+    pub fn start(
+        command: &[OsString],
+        root: &Path,
+        proxy: EventLoopProxy<Event>,
+    ) -> Result<Self, String> {
+        if command.is_empty() {
+            return Err("команда сервера пуста".into());
+        }
         // Пониженный приоритет: полная индексация большого проекта идёт минутами на нескольких
         // ядрах и не должна отнимать процессор у окна и остальной системы.
         let mut process = Command::new("nice")
-            .args(["-n", "10", program])
-            .args(words)
+            .args(["-n", "10"])
+            .args(command)
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -67,7 +80,7 @@ impl Server {
             // Своя группа процессов: с сервером завершается и то, что он запустил.
             .process_group(0)
             .spawn()
-            .map_err(|error| format!("не удалось запустить \"{command}\": {error}"))?;
+            .map_err(|error| format!("не удалось запустить \"{}\": {error}", shown(command)))?;
         let (pipe, output) = (process.stdin.take(), process.stdout.take());
         let (Some(mut pipe), Some(output)) = (pipe, output) else {
             return Err("у сервера нет каналов ввода и вывода".into());
@@ -81,7 +94,11 @@ impl Server {
                     // Запись в память не отказывает.
                     let _ = snapshot.write_to(&mut bytes);
                     if let Some(slot) = message.pointer_mut(place) {
-                        *slot = String::from_utf8_lossy(&bytes).into();
+                        // Снимок текста - всегда UTF-8: строка забирает байты без копии.
+                        let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+                            String::from_utf8_lossy(error.as_bytes()).into_owned()
+                        });
+                        *slot = text.into();
                     }
                 }
                 if write(&mut pipe, &message).is_err() {
@@ -163,149 +180,153 @@ impl Drop for Server {
     }
 }
 
+/// Команда для показа: программа и аргументы через пробел.
+pub fn shown(command: &[OsString]) -> String {
+    let words: Vec<_> = command.iter().map(|word| word.to_string_lossy()).collect();
+
+    words.join(" ")
+}
+
+/// Подготовка сервера: находит или ставит его в каталог серверов редактора и даёт команду
+/// запуска. Получает домашний каталог и каталог серверов.
+type Provider = fn(&Path, &Path) -> Result<Program, String>;
+
+/// Модули языков с языковым сервером и подготовка их серверов.
+const PROVIDERS: [(&str, Provider); 4] = [
+    ("php", phpantom),
+    ("javascript", typescript),
+    ("typescript", typescript),
+    ("rust", rust_analyzer),
+];
+
 /// Есть ли у модуля языка `module` языковой сервер; у остальных - только подсветка.
 pub fn has_server(module: usize) -> bool {
-    matches!(
-        Language::MODULES[module],
-        "php" | "javascript" | "typescript" | "rust"
-    )
+    PROVIDERS
+        .iter()
+        .any(|(name, _)| *name == Language::MODULES[module])
 }
 
 /// Команда запуска языкового сервера модуля языка `module`; `None` - у языка сервера нет.
 /// Сервер, которого на машине нет, ставится в каталог данных редактора: вызывать из фонового
-/// потока. `custom` - команда из настроек: она берётся как есть.
-pub fn provide(module: usize, custom: &str) -> Result<Option<String>, String> {
+/// потока. `custom` - команда из настроек, слова через пробел: она берётся как есть.
+pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
     if !custom.is_empty() {
-        return Ok(Some(custom.to_owned()));
+        return Ok(Some(
+            custom.split_whitespace().map(OsString::from).collect(),
+        ));
     }
-    let node = |folder: &str, packages: &[&str], entry: &str| {
-        let home = env::var_os("HOME")
-            .map(PathBuf::from)
-            .ok_or("не задан HOME")?;
-        let data = env::var_os("XDG_DATA_HOME").map_or(home.join(".local/share"), PathBuf::from);
-        let prefix = data.join("pepe/servers").join(folder);
-        let script = prefix.join("node_modules").join(entry);
-        let node = tool("node", &home).ok_or("для языкового сервера нужен node: он не найден")?;
-        if !script.exists() {
-            let npm = tool("npm", &home).ok_or("для установки языкового сервера нужен npm")?;
-            // npm запускает node по имени: каталог найденного node встаёт в начало PATH.
-            let bin = node.parent().unwrap_or(Path::new("/"));
-            let path = env::join_paths(
-                [bin.to_owned()]
-                    .into_iter()
-                    .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
-            );
-            let installed = Command::new(npm)
-                .args(["install", "--no-audit", "--no-fund", "--prefix"])
-                .arg(&prefix)
-                .args(packages)
-                .env("PATH", path.map_err(|error| error.to_string())?)
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|error| format!("npm не запустился: {error}"))?;
-            if !installed.status.success() || !script.exists() {
-                let said = String::from_utf8_lossy(&installed.stderr);
-                let last = said.trim().lines().last().unwrap_or("без объяснения");
-
-                return Err(format!("языковой сервер не установлен: {last}"));
-            }
-        }
-
-        Ok(Some(format!(
-            "{} {} --stdio",
-            node.display(),
-            script.display()
-        )))
+    let Some((_, provider)) =
+        (PROVIDERS.iter()).find(|(name, _)| *name == Language::MODULES[module])
+    else {
+        return Ok(None);
     };
-    match Language::MODULES[module] {
-        "php" => {
-            let home = env::var_os("HOME")
-                .map(PathBuf::from)
-                .ok_or("не задан HOME")?;
-            if let Some(found) = tool("phpantom_lsp", &home) {
-                return Ok(Some(found.display().to_string()));
-            }
-            let data =
-                env::var_os("XDG_DATA_HOME").map_or(home.join(".local/share"), PathBuf::from);
-            let place = data.join("pepe/servers/phpantom");
-            let binary = place.join("phpantom_lsp");
-            if !binary.is_file() {
-                // Готовая сборка сервера с его страницы выпусков: архив с одним файлом.
-                std::fs::create_dir_all(&place).map_err(|error| error.to_string())?;
-                let archive = place.join("phpantom.tar.gz");
-                let run = |program: &str, arguments: &[&std::ffi::OsStr]| {
-                    let done = Command::new(program)
-                        .args(arguments)
-                        .stdin(Stdio::null())
-                        .output();
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or("не задан HOME")?;
+    let data = env::var_os("XDG_DATA_HOME").map_or(home.join(".local/share"), PathBuf::from);
 
-                    done.is_ok_and(|done| done.status.success())
-                };
-                let fetched = run(
-                    "curl",
-                    &[
-                        "-sfL".as_ref(),
-                        "-m".as_ref(),
-                        "300".as_ref(),
-                        "-o".as_ref(),
-                        archive.as_os_str(),
-                        PHPANTOM.as_ref(),
-                    ],
-                ) && run(
-                    "tar",
-                    &[
-                        "xzf".as_ref(),
-                        archive.as_os_str(),
-                        "-C".as_ref(),
-                        place.as_os_str(),
-                    ],
-                );
-                let _ = std::fs::remove_file(&archive);
-                if !fetched || !binary.is_file() {
-                    return Err(
-                        "языковой сервер PHP не установлен: не удалось скачать PHPantom".into(),
-                    );
-                }
-            }
+    provider(&home, &data.join("pepe/servers")).map(Some)
+}
 
-            Ok(Some(binary.display().to_string()))
-        }
-        "javascript" | "typescript" => {
-            let packages = ["typescript-language-server", "typescript"];
-
-            node(
-                "typescript",
-                &packages,
-                "typescript-language-server/lib/cli.mjs",
-            )
-        }
-        "rust" => {
-            let home = env::var_os("HOME")
-                .map(PathBuf::from)
-                .ok_or("не задан HOME")?;
-            let rustup = tool("rustup", &home).ok_or("для rust-analyzer нужен rustup")?;
-            let run = |arguments: &[&str]| {
-                Command::new(&rustup)
-                    .args(arguments)
-                    .stdin(Stdio::null())
-                    .output()
-            };
-            let listed =
-                run(&["component", "list", "--installed"]).map_err(|error| error.to_string())?;
-            if !String::from_utf8_lossy(&listed.stdout).contains("rust-analyzer") {
-                let added = run(&["component", "add", "rust-analyzer"])
-                    .map_err(|error| error.to_string())?;
-                if !added.status.success() {
-                    return Err("rust-analyzer не установлен: rustup component add отказал".into());
-                }
-            }
-
-            Ok(Some(
-                rustup.with_file_name("rust-analyzer").display().to_string(),
-            ))
-        }
-        _ => Ok(None),
+/// PHPantom: из PATH либо готовая сборка с его страницы выпусков (архив с одним файлом).
+fn phpantom(home: &Path, servers: &Path) -> Result<Program, String> {
+    if let Some(found) = tool("phpantom_lsp", home) {
+        return Ok(vec![found.into()]);
     }
+    let place = servers.join("phpantom");
+    let binary = place.join("phpantom_lsp");
+    if !binary.is_file() {
+        let failed = |why: String| format!("языковой сервер PHP не установлен: {why}");
+        fs::create_dir_all(&place).map_err(|error| failed(error.to_string()))?;
+        let archive = place.join("phpantom.tar.gz");
+        let fetched = fetch(&archive).and_then(|()| {
+            let unpack: [&OsStr; 4] = [
+                "xzf".as_ref(),
+                archive.as_ref(),
+                "-C".as_ref(),
+                place.as_ref(),
+            ];
+            call("tar", &unpack, None, None, INSTALL).map(drop)
+        });
+        let _ = fs::remove_file(&archive);
+        fetched.map_err(failed)?;
+        if !binary.is_file() {
+            return Err(failed("в архиве нет phpantom_lsp".into()));
+        }
+    }
+
+    Ok(vec![binary.into()])
+}
+
+/// Скачивает архив PHPantom в `archive` и сверяет его SHA-256.
+fn fetch(archive: &Path) -> Result<(), String> {
+    let download: [&OsStr; 5] = [
+        "-sfL".as_ref(),
+        "-m".as_ref(),
+        "300".as_ref(),
+        "-o".as_ref(),
+        archive.as_ref(),
+    ];
+    let download = download.into_iter().chain([PHPANTOM.as_ref()]);
+    call("curl", &download.collect::<Vec<_>>(), None, None, INSTALL)?;
+    let sum = call("sha256sum", &[archive], None, None, INSTALL)?;
+    match sum.split_whitespace().next() {
+        Some(PHPANTOM_SHA256) => Ok(()),
+        _ => Err("контрольная сумма архива не сошлась".into()),
+    }
+}
+
+/// typescript-language-server: ставится через npm в каталог серверов, запускается node.
+fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
+    let prefix = servers.join("typescript");
+    let script = prefix.join("node_modules/typescript-language-server/lib/cli.mjs");
+    let node = tool("node", home).ok_or("для языкового сервера нужен node: он не найден")?;
+    if !script.exists() {
+        let npm = tool("npm", home).ok_or("для установки языкового сервера нужен npm")?;
+        // npm запускает node по имени: каталог найденного node встаёт в начало PATH.
+        let bin = node.parent().unwrap_or(Path::new("/"));
+        let path = env::join_paths(
+            [bin.to_owned()]
+                .into_iter()
+                .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+        );
+        let mut variable = OsString::from("PATH=");
+        variable.push(path.map_err(|error| error.to_string())?);
+        let install: [&OsStr; 7] = [
+            variable.as_ref(),
+            npm.as_ref(),
+            "install".as_ref(),
+            "--no-audit".as_ref(),
+            "--no-fund".as_ref(),
+            "--prefix".as_ref(),
+            prefix.as_ref(),
+        ];
+        let packages = ["typescript-language-server", "typescript"].map(OsStr::new);
+        let install: Vec<&OsStr> = install.into_iter().chain(packages).collect();
+        call("env", &install, None, None, INSTALL).map_err(|said| {
+            let last = said.trim().lines().last().unwrap_or("без объяснения");
+
+            format!("языковой сервер не установлен: {last}")
+        })?;
+        if !script.exists() {
+            return Err("языковой сервер не установлен: npm не положил его скрипт".into());
+        }
+    }
+
+    Ok(vec![node.into(), script.into(), "--stdio".into()])
+}
+
+/// rust-analyzer: компонент rustup, ставится им же.
+fn rust_analyzer(home: &Path, _: &Path) -> Result<Program, String> {
+    let rustup = tool("rustup", home).ok_or("для rust-analyzer нужен rustup")?;
+    let run = |arguments: &[&str]| call(&rustup, arguments, None, None, INSTALL);
+    let listed = run(&["component", "list", "--installed"])?;
+    if !listed.contains("rust-analyzer") {
+        run(&["component", "add", "rust-analyzer"])
+            .map_err(|why| format!("rust-analyzer не установлен: {why}"))?;
+    }
+
+    Ok(vec![rustup.with_file_name("rust-analyzer").into()])
 }
 
 /// Программа `name`: из PATH, из `~/.cargo/bin` либо из самой новой версии node под nvm.
@@ -327,7 +348,7 @@ fn tool(name: &str, home: &Path) -> Option<PathBuf> {
                 .collect::<Vec<u32>>(),
         )
     };
-    let mut nvm: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node"))
+    let mut nvm: Vec<PathBuf> = fs::read_dir(home.join(".nvm/versions/node"))
         .into_iter()
         .flatten()
         .flatten()
@@ -473,6 +494,19 @@ pub fn initialize(root: &Path, options: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_command_is_split_and_servers_come_from_one_table() {
+        let php = Language::Php.module();
+        let custom = provide(php, "node  /a b/x.js --stdio").unwrap().unwrap();
+        assert_eq!(
+            custom,
+            ["node", "/a", "b/x.js", "--stdio"].map(OsString::from)
+        );
+        assert!(has_server(php) && has_server(Language::Tsx.module()));
+        assert!(!has_server(Language::Json.module()));
+        assert_eq!(provide(Language::Json.module(), ""), Ok(None));
+    }
 
     #[test]
     fn message_is_framed_by_its_length() {

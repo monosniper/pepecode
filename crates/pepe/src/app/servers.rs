@@ -219,7 +219,11 @@ impl App {
     }
 
     /// Команда языкового сервера модуля `module` готова либо сервер не удалось поставить.
-    pub(super) fn provided(&mut self, module: usize, command: Result<Option<String>, String>) {
+    pub(super) fn provided(
+        &mut self,
+        module: usize,
+        command: Result<Option<lsp::Program>, String>,
+    ) {
         self.lsp.providing.remove(&module);
         if self.lsp.providing.is_empty() {
             self.busy.work.retain(|&work| work != Work::Providing);
@@ -252,7 +256,7 @@ impl App {
 
     /// Запускает языковой сервер командой `command`, если он не запущен; пустая команда -
     /// сервера у языка нет.
-    pub(super) fn serve(&mut self, command: &str, module: usize) {
+    pub(super) fn serve(&mut self, command: &[std::ffi::OsString], module: usize) {
         if command.is_empty()
             || self.lsp.services.contains_key(command)
             || !self.settings.languages[module]
@@ -270,7 +274,7 @@ impl App {
             }),
             _ => Value::Null,
         };
-        log!("запуск языкового сервера: {command}");
+        log!("запуск языкового сервера: {}", lsp::shown(command));
         match Server::start(command, root, self.proxy.clone()) {
             Ok(mut server) => {
                 let id = server.request("initialize", lsp::initialize(root, options));
@@ -284,7 +288,7 @@ impl App {
                     legend: Vec::new(),
                     scanned: false,
                 };
-                self.lsp.services.insert(command.to_owned(), service);
+                self.lsp.services.insert(command.to_vec(), service);
             }
             Err(error) => self.say(error),
         }
@@ -608,10 +612,10 @@ pub(super) fn send(service: &mut Service, question: Question) {
 #[derive(Default)]
 pub(super) struct Servers {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
-    pub(super) services: HashMap<String, Service>,
+    pub(super) services: HashMap<lsp::Program, Service>,
     /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
     /// нет) и модули, серверы которых сейчас готовятся.
-    pub(super) provided: HashMap<usize, String>,
+    pub(super) provided: HashMap<usize, lsp::Program>,
     pub(super) providing: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     pub(super) indexed: Option<u64>,
