@@ -167,6 +167,24 @@ impl App {
 
             return self.redraw();
         }
+        // Архив: Enter распаковывает, стрелки и страницы листают список файлов.
+        if self.shown_archive().is_some() {
+            let page = 20.0;
+            let lines = match event.logical_key {
+                Key::Named(NamedKey::Enter) if !event.repeat => return self.unpack(),
+                Key::Named(NamedKey::ArrowUp) => -1.0,
+                Key::Named(NamedKey::ArrowDown) => 1.0,
+                Key::Named(NamedKey::PageUp) => -page,
+                Key::Named(NamedKey::PageDown) => page,
+                Key::Named(NamedKey::Home) => -1e9,
+                Key::Named(NamedKey::End) => 1e9,
+                _ => 0.0,
+            };
+            if lines != 0.0 && self.archive_wheel(crate::scroll::Wheel::Push(lines)) {
+                self.redraw();
+            }
+            return;
+        }
         // PDF листается клавишами: стрелки, страница, начало и конец.
         if self.shown_pdf().is_some() {
             let lines = match event.logical_key {

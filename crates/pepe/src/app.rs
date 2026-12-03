@@ -34,6 +34,7 @@ use crate::{
     syntax::{self, Colors, Language, Request},
 };
 
+mod archives;
 mod checks;
 mod complete;
 mod defs;
@@ -207,6 +208,12 @@ pub enum Event {
     PdfOpened(PathBuf, Result<crate::pdf::Document, String>),
     /// Страница PDF нарисована: файл, номер, ширина в пикселях.
     PdfPage(PathBuf, usize, usize, Arc<Picture>),
+    /// Открывается архив: вкладка показывает его, пока читается содержимое.
+    ArchiveOpened(PathBuf, crate::archive::Format),
+    /// Содержимое архива прочитано, либо текст, почему предпросмотра нет.
+    ArchiveListed(PathBuf, Result<crate::archive::Listing, String>),
+    /// Архив распакован: в эту папку или файл, либо текст ошибки.
+    Unpacked(PathBuf, Result<PathBuf, String>),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
@@ -411,6 +418,8 @@ struct App {
     pictures: HashMap<PathBuf, Arc<Picture>>,
     /// Открытые PDF по пути файла.
     pdfs: HashMap<PathBuf, pdfview::PdfView>,
+    /// Открытые архивы по пути файла.
+    archives: HashMap<PathBuf, archives::ArchiveView>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
     /// Подсветка грамматики без семантических токенов и токены от сервера с состоянием текста,
@@ -581,7 +590,7 @@ impl App {
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
         self.aim();
-        let gliding = self.glide_lists(now) | self.pdf_step(now);
+        let gliding = self.glide_lists(now) | self.pdf_step(now) | self.archive_step(now);
         let pdf_frame = self.pdf_frame();
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
@@ -730,6 +739,22 @@ impl App {
             let top = view.scroll.top() * frame.line as f64;
             let place = (frame.left, frame.width);
             (self.painter).pdf(&mut pane, scale, &placed, &view.drawn, place, top);
+        }
+        // Архив - карточка с кнопкой распаковки и список файлов.
+        let archive = behind.and_then(|editor| {
+            let path = editor.buffer().path();
+            Some((path, self.archives.get(path)?))
+        });
+        if let Some((path, view)) = archive {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            let title = format!("Архив {} · {name}", view.format.name());
+            let texts = (title.as_str(), view.summary(), view.button(path));
+            let texts = (texts.0, texts.1.as_str(), texts.2.as_str());
+            let top = view.scroll.top();
+            (self.painter).archive(&mut pane, scale, texts, view.entries(), top, archives::size);
         }
         if apart {
             self.painter.tint(shown_tint);
@@ -1070,7 +1095,8 @@ impl App {
         );
         // PDF показывается страницами: его текст, даже если он читается, не правится.
         let path = editor.buffer().path();
-        if edits && (Self::is_script(path) || crate::pdf::is_pdf(path)) {
+        let shown = crate::pdf::is_pdf(path) || crate::archive::format(path).is_some();
+        if edits && (Self::is_script(path) || shown) {
             return;
         }
         let noticed = self.guard.acted() | self.notice.take().is_some();
@@ -1681,6 +1707,23 @@ impl ApplicationHandler<Event> for App {
             Event::PdfPage(path, page, width, picture) => {
                 return self.pdf_page(&path, page, width, picture);
             }
+            Event::ArchiveOpened(path, format) => {
+                let view = archives::ArchiveView {
+                    format,
+                    listing: None,
+                    scroll: scroll::List::default(),
+                    unpacking: false,
+                };
+                self.archives.insert(path, view);
+                return self.redraw();
+            }
+            Event::ArchiveListed(path, listing) => {
+                if let Some(view) = self.archives.get_mut(&path) {
+                    view.listing = Some(listing);
+                }
+                return self.redraw();
+            }
+            Event::Unpacked(path, done) => return self.unpacked(path, done),
             Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
             Event::Rechecked(path, state, outcome) => return self.rechecked(path, state, outcome),
             Event::Restored(Ok(buffer), state, stamp) => {
@@ -1864,6 +1907,15 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::MouseWheel { delta, phase, .. } if self.zone == Zone::Tabs => {
                 self.roll_tabs(delta, phase);
             }
+            // Над архивом колесо листает список его файлов.
+            WindowEvent::MouseWheel { delta, phase, .. }
+                if self.zone == Zone::Pane && self.shown_archive().is_some() =>
+            {
+                let wheel = self.wheel(delta, phase);
+                if self.archive_wheel(wheel) {
+                    self.redraw();
+                }
+            }
             // Над PDF колесо листает страницы.
             WindowEvent::MouseWheel { delta, phase, .. }
                 if self.zone == Zone::Pane && self.shown_pdf().is_some() =>
@@ -2017,6 +2069,9 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 if pressed && self.list_click() {
+                    return;
+                }
+                if pressed && self.archive_click() {
                     return;
                 }
                 // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.
@@ -2197,6 +2252,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         tokens: HashMap::new(),
         pictures: HashMap::new(),
         pdfs: HashMap::new(),
+        archives: HashMap::new(),
         stamps: HashMap::new(),
         blames: HashMap::new(),
         base,

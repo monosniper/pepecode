@@ -178,6 +178,10 @@ impl App {
                 {
                     return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
                 }
+                // Кнопка распаковки во вкладке архива: подсветка и рука.
+                if let Some(hover) = self.archive_hover() {
+                    return (hover, true);
+                }
                 if self.listing_modal() {
                     let top = self.hits_scroll.top();
                     let row = self.painter.finder_at(point, scale, pane, top).flatten();

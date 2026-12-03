@@ -12,6 +12,7 @@ use crate::{
     theme::Theme,
 };
 
+mod archive;
 mod chrome;
 mod findbar;
 mod finder;
@@ -77,6 +78,8 @@ pub enum Hover {
     Line(usize),
     /// Кнопка окошка поиска по файлу: 0 - к предыдущему, 1 - к следующему, 2 - закрыть.
     Find(usize),
+    /// Кнопка распаковки во вкладке архива.
+    Unpack,
 }
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");

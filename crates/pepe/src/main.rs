@@ -3,6 +3,7 @@
 mod log;
 
 mod app;
+mod archive;
 mod chat;
 mod clipboard;
 mod dialog;

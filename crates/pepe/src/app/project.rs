@@ -80,6 +80,14 @@ impl App {
                 let pictured = Event::Pictured(path.clone(), picture::open(&path));
                 let _ = proxy.send_event(pictured);
             }
+            if let (true, Some(format)) = (loaded.is_ok(), crate::archive::format(&path)) {
+                let _ = proxy.send_event(Event::ArchiveOpened(path.clone(), format));
+                let (path, proxy) = (path.clone(), proxy.clone());
+                thread::spawn(move || {
+                    let listing = crate::archive::list(&path, format);
+                    let _ = proxy.send_event(Event::ArchiveListed(path, listing));
+                });
+            }
             if loaded.is_ok() && crate::pdf::is_pdf(&path) {
                 let opened = crate::pdf::open(&path, proxy.clone());
                 let _ = proxy.send_event(Event::PdfOpened(path.clone(), opened));
@@ -262,6 +270,7 @@ impl App {
         self.parents.retain(|(file, _), _| file != path);
         self.pictures.remove(path);
         self.pdfs.remove(path);
+        self.archives.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);
         self.changes.remove(path);
