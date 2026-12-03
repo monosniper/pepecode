@@ -799,6 +799,8 @@ impl App {
                 .prompt
                 .as_ref()
                 .map_or("", |prompt| prompt.text.as_str());
+            let root_name = (self.tree.root().file_name())
+                .map_or(String::new(), |name| name.to_string_lossy().into_owned());
             let rows: Vec<_> = (self.hits.iter())
                 .map(|hit| {
                     // Строка - имя и где лежит: у файла путь из подписи, у символа - то, что
@@ -810,7 +812,13 @@ impl App {
                                 .label
                                 .rsplit_once('/')
                                 .unwrap_or(("", hit.label.as_str()));
-                            (name, dir.to_owned())
+                            // Файл в корне - имя папки проекта, а не пустое место.
+                            let dir = match dir.is_empty() {
+                                true => root_name.clone(),
+                                false => dir.to_owned(),
+                            };
+
+                            (name, dir)
                         }
                     };
                     let name = hit
