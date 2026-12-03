@@ -42,31 +42,20 @@ impl ArchiveView {
     pub(super) fn summary(&self) -> String {
         match &self.listing {
             None => "читаю содержимое…".into(),
-            Some(Ok(listing)) => format!("файлов: {} · {}", listing.count, size(listing.size)),
+            Some(Ok(listing)) => format!(
+                "файлов: {} · {}",
+                listing.count,
+                archive::size(listing.size)
+            ),
             Some(Err(error)) => format!("Предпросмотр недоступен: {error}"),
         }
     }
 
-    pub(super) fn entries(&self) -> &[(String, u64)] {
+    pub(super) fn entries(&self) -> &[(String, String)] {
         match &self.listing {
             Some(Ok(listing)) => &listing.entries,
             _ => &[],
         }
-    }
-}
-
-/// Размер для людей: байты, КБ, МБ, ГБ.
-pub(super) fn size(bytes: u64) -> String {
-    let units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
-    let (mut value, mut unit) = (bytes as f64, 0);
-    while value >= 1024.0 && unit + 1 < units.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-
-    match unit {
-        0 => format!("{bytes} Б"),
-        _ => format!("{value:.1} {}", units[unit]),
     }
 }
 
@@ -84,7 +73,7 @@ impl App {
             return 1;
         };
 
-        self.painter.archive_rows(area, scale).max(1)
+        paint::archive_rows(area, scale).max(1)
     }
 
     /// Клавиша во вкладке архива: Enter распаковывает, стрелки и страницы листают список.
@@ -202,17 +191,5 @@ impl App {
     /// Нужен ли кадр для `paint::Hover`: подсветка кнопки распаковки.
     pub(super) fn archive_hover(&mut self) -> Option<paint::Hover> {
         self.over_unpack().then_some(paint::Hover::Unpack)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_read_like_a_file_manager() {
-        assert_eq!(size(512), "512 Б");
-        assert_eq!(size(1536), "1.5 КБ");
-        assert_eq!(size(56 << 20), "56.0 МБ");
     }
 }

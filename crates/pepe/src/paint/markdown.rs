@@ -15,16 +15,13 @@ const MARGIN: f32 = 2.0;
 const GAP: f32 = 0.5;
 
 /// Строка предпросмотра, готовая к отрисовке: куски текста с видом, отступ, во сколько раз
-/// крупнее обычной и что под ней.
-struct Laid {
+/// крупнее обычной, вид её блока и глубина цитаты.
+struct Line {
     runs: Vec<(String, Style)>,
     indent: f32,
     size: f32,
-    heading: bool,
-    code: bool,
+    kind: Kind,
     quoted: usize,
-    rule: bool,
-    header: bool,
     /// Верх строки от начала документа, в пикселях.
     top: f32,
 }
@@ -34,7 +31,7 @@ struct Laid {
 #[derive(Default)]
 pub struct Document {
     key: Option<(usize, usize, u32)>,
-    lines: Vec<Laid>,
+    lines: Vec<Line>,
     /// Куски каждой строки, разложенные шейпером один раз вместе с документом.
     shaped: Vec<Vec<super::Laid>>,
     height: f32,
@@ -97,15 +94,19 @@ impl Painter {
                 break;
             }
             let x = left + laid.indent * cell;
-            if laid.code || laid.header {
-                let fill = if laid.code { theme.chrome } else { theme.shown };
+            let fill = match laid.kind {
+                Kind::Code => Some(theme.chrome),
+                Kind::Row(true) => Some(theme.shown),
+                _ => None,
+            };
+            if let Some(fill) = fill {
                 canvas.fill(x - cell / 2.0, width as f32 - left, top, tall, fill);
             }
             for depth in 0..laid.quoted {
                 let bar = left + depth as f32 * 2.0 * cell;
                 canvas.fill(bar, bar + 2.0 * scale.max(1.0), top, tall, theme.dim);
             }
-            if laid.rule {
+            if laid.kind == Kind::Rule {
                 let middle = top + tall as i32 / 2;
                 canvas.fill(
                     left,
@@ -117,7 +118,8 @@ impl Painter {
                 continue;
             }
             let mut at = x;
-            let (heading, header) = (laid.heading, laid.header);
+            let heading = matches!(laid.kind, Kind::Heading(_));
+            let header = laid.kind == Kind::Row(true);
             for ((_, style), laid_run) in laid.runs.iter().zip(shaped) {
                 let paint = match () {
                     _ if heading => color(Class::Function),
@@ -149,7 +151,7 @@ impl Painter {
 
 /// Раскладывает блоки по строкам шириной `columns` обычных символов; возвращает строки и высоту
 /// документа в пикселях при высоте строки `line`.
-fn lay(blocks: &[Block], columns: f32, line: f32) -> (Vec<Laid>, f32) {
+fn lay(blocks: &[Block], columns: f32, line: f32) -> (Vec<Line>, f32) {
     let mut lines = Vec::new();
     let mut top = 0.0;
     for block in blocks {
@@ -176,15 +178,12 @@ fn lay(blocks: &[Block], columns: f32, line: f32) -> (Vec<Laid>, f32) {
                 runs.insert(0, (format!("{mark} "), Style::default()));
                 shift = mark.chars().count() as f32 + 1.0;
             }
-            lines.push(Laid {
+            lines.push(Line {
                 runs,
                 indent: indent - shift.min(indent),
                 size,
-                heading: matches!(block.kind, Kind::Heading(_)),
-                code,
+                kind: block.kind.clone(),
                 quoted: block.quoted,
-                rule: block.kind == Kind::Rule,
-                header: block.kind == Kind::Row(true),
                 top,
             });
             top += line * size;
@@ -201,10 +200,7 @@ fn lay(blocks: &[Block], columns: f32, line: f32) -> (Vec<Laid>, f32) {
 /// Строки блока кода: как в тексте, без переноса.
 fn code_lines(runs: &[crate::markdown::Run]) -> Vec<Vec<(String, Style)>> {
     let text: String = runs.iter().map(|run| run.text.as_str()).collect();
-    let style = Style {
-        code: false,
-        ..Style::default()
-    };
+    let style = Style::default();
 
     text.trim_end_matches('\n')
         .split('\n')

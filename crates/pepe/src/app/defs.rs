@@ -300,7 +300,9 @@ impl App {
         });
         let ups: Vec<_> = ups.collect();
         let parsed = self.parsed.entry(path.to_owned()).or_default();
-        parsed.up_lines = std::sync::Arc::new(ups.iter().map(|up| up.line).collect());
+        let mut lines: Vec<usize> = ups.iter().map(|up| up.line).collect();
+        lines.sort_unstable();
+        parsed.up_lines = std::sync::Arc::new(lines);
         parsed.ups = ups;
         self.redraw();
     }

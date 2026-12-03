@@ -79,12 +79,12 @@ impl App {
                 let cards = theme::NAMES.iter().filter_map(|name| {
                     let theme = Theme::named(name)?;
 
-                    Some((
-                        (*name).to_owned(),
-                        theme.background,
-                        theme.text,
-                        vec![("fn", theme.syntax[0])],
-                    ))
+                    Some(paint::Card {
+                        name: (*name).to_owned(),
+                        background: theme.background,
+                        text: theme.text,
+                        sample: vec![("fn", theme.syntax[0])],
+                    })
                 });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
@@ -104,12 +104,12 @@ impl App {
                         (")", color("punctuation")),
                     ];
 
-                    (
-                        theme::label(style).to_owned(),
-                        base.background,
-                        base.text,
+                    paint::Card {
+                        name: theme::label(style).to_owned(),
+                        background: base.background,
+                        text: base.text,
                         sample,
-                    )
+                    }
                 });
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
                 vec![

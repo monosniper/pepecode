@@ -288,7 +288,7 @@ impl App {
             return None;
         }
         let (area, scale) = self.pane_frame()?;
-        let (_, _, width, height) = self.painter.peek_area(scale, area)?;
+        let crate::paint::Area { width, height, .. } = self.painter.peek_area(scale, area)?;
 
         Some((
             (height / crate::paint::line_height(scale))
@@ -320,7 +320,9 @@ impl App {
     pub(super) fn peek_spot(&mut self) -> (Option<Cursor>, Option<Cursor>) {
         let mut found = || {
             let (area, scale) = self.pane_frame()?;
-            let (left, top, _, height) = self.painter.peek_area(scale, area)?;
+            let crate::paint::Area {
+                left, top, height, ..
+            } = self.painter.peek_area(scale, area)?;
             let editor = self.tabs.get(self.active)?;
             let (x, y) = (self.mouse.at.x - left as f64, self.mouse.at.y - top as f64);
 

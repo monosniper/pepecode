@@ -5,14 +5,14 @@ use super::{Area, Canvas, Hover, Painter, Rect, blend, line_height, text_height}
 /// Строка, с которой начинается список файлов: под заголовком, строкой о содержимом и кнопкой.
 const LIST: usize = 5;
 
+/// Сколько строк списка архива помещается в области `area`.
+pub fn archive_rows(area: Area, scale: f32) -> usize {
+    let line = line_height(scale);
+
+    (text_height(area.height, scale) / line).saturating_sub(LIST + 1)
+}
+
 impl Painter {
-    /// Сколько строк списка помещается в области `area`.
-    pub fn archive_rows(&mut self, area: Area, scale: f32) -> usize {
-        let line = line_height(scale);
-
-        (text_height(area.height, scale) / line).saturating_sub(LIST + 1)
-    }
-
     /// Кнопка распаковки с подписью `label`.
     fn unpack_place(&mut self, scale: f32, label: &str) -> Rect {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
@@ -32,16 +32,14 @@ impl Painter {
     }
 
     /// Рисует вкладку архива `title`: строка `summary`, кнопка `button`, файлы `entries` (путь
-    /// и размер), прокрученные до `top` строк.
-    #[allow(clippy::too_many_arguments)]
+    /// и подпись размера), прокрученные до `top` строк.
     pub fn archive(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (title, summary, button): (&str, &str, &str),
-        entries: &[(String, u64)],
+        entries: &[(String, String)],
         top: f64,
-        size: impl Fn(u64) -> String,
     ) {
         let theme = self.theme;
         let (cell, line) = (self.cell_width(scale), line_height(scale));
@@ -87,12 +85,11 @@ impl Painter {
         let mut part = canvas.part(0, from, width, rows);
         let offset = (top * line as f64).round() as usize;
         let (first, hidden) = (offset / line, offset % line);
-        for (row, (path, bytes)) in entries.iter().enumerate().skip(first).take(rows / line + 2) {
+        for (row, (path, shown)) in entries.iter().enumerate().skip(first).take(rows / line + 2) {
             let y = ((row - first) * line) as i32 - hidden as i32;
-            let shown = size(*bytes);
-            let text_width = self.measure(&shown, scale);
+            let text_width = self.measure(shown, scale);
             let aside = width as f32 - text_width - 2.0 * cell;
-            self.write(&mut part, scale, &shown, (aside, y), theme.dim);
+            self.write(&mut part, scale, shown, (aside, y), theme.dim);
             self.write(&mut part, scale, path.as_str(), (x, y), theme.text);
         }
     }
@@ -107,11 +104,12 @@ mod tests {
         let mut painter = Painter::new();
         let mut pixels = vec![0; 600 * 400];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 600);
-        let entries = [("src/a.txt".to_owned(), 5), ("b.txt".to_owned(), 2048)];
+        let entries = [
+            ("src/a.txt".to_owned(), "5 Б".to_owned()),
+            ("b.txt".to_owned(), "2.0 КБ".to_owned()),
+        ];
         let texts = ("Архив ZIP · a.zip", "файлов: 2", "Распаковать в папку a/");
-        painter.archive(&mut canvas, 1.0, texts, &entries, 0.0, |bytes| {
-            bytes.to_string()
-        });
+        painter.archive(&mut canvas, 1.0, texts, &entries, 0.0);
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
         let Rect { left, top, .. } = painter.unpack_place(1.0, texts.2);
         let inside = (f64::from(left) + 5.0, f64::from(top) + 5.0);

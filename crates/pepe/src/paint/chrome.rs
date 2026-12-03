@@ -200,17 +200,17 @@ impl Painter {
             Some(index) => WELCOME_RECENT + index,
             None => WELCOME_OPEN,
         };
+        let pointed = match self.hover {
+            Hover::Welcome(0) => Some(WELCOME_OPEN),
+            Hover::Welcome(index) => Some(WELCOME_RECENT + index - 1),
+            _ => None,
+        };
         for (row, text, color) in fixed.into_iter().chain(heading).chain(projects) {
             // Строка, не поместившаяся над строкой статуса, не рисуется.
             if (row + 1) * line_height > text_height(height, scale) {
                 continue;
             }
             let top = (row * line_height) as i32;
-            let pointed = match self.hover {
-                Hover::Welcome(0) => Some(WELCOME_OPEN),
-                Hover::Welcome(index) => Some(WELCOME_RECENT + index - 1),
-                _ => None,
-            };
             if row == chosen {
                 canvas.fill(0.0, width, top, line_height, theme.selection);
             } else if pointed == Some(row) {
@@ -330,7 +330,11 @@ impl Painter {
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, named);
             // Имя файла с ошибками подчёркнуто волной.
-            if self.broken.iter().any(|file| file == path) {
+            if self
+                .broken
+                .binary_search_by(|file| file.as_path().cmp(path))
+                .is_ok()
+            {
                 let (start, bottom) = (left + 4.0 * cell, top + line_height(scale) as i32);
                 let end = start + name.chars().count() as f32 * cell;
                 super::wave(canvas, start, end, bottom, scale, super::ERROR_COLOR);
@@ -480,9 +484,13 @@ impl Painter {
                 },
             );
             // Файл с ошибками и каталоги над ним подчёркнуты волной.
-            let broken =
-                |file: &PathBuf| *file == node.path || node.dir && file.starts_with(&node.path);
-            if self.broken.iter().any(broken) {
+            // Пути по порядку: файлы каталога идут подряд сразу за ним.
+            let first = self.broken.partition_point(|file| *file < node.path);
+            let broken = self
+                .broken
+                .get(first)
+                .is_some_and(|file| *file == node.path || node.dir && file.starts_with(&node.path));
+            if broken {
                 let start = left + ROW_PADDING as f32 * cell;
                 let end = start + name.chars().count() as f32 * cell;
                 let bottom = top + line_height as i32;
@@ -516,10 +524,9 @@ impl Painter {
             let Some(Some(written)) = blames.get(line) else {
                 continue;
             };
-            let row = first + place;
             let text = format!("{} {}", date(written.time), written.author);
             let text: String = text.chars().take(fit).collect();
-            let y = ((row - first) * line_height) as i32 - hidden as i32;
+            let y = (place * line_height) as i32 - hidden as i32;
             self.write(canvas, scale, &text, (cell, y), theme.dim);
         }
         // Под колонкой продолжается строка статуса.

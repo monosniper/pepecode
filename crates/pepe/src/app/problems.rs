@@ -226,13 +226,15 @@ pub(super) fn underlines(problems: &HashMap<PathBuf, Vec<Problem>>, file: &Path)
     Arc::new(lines)
 }
 
-/// Файлы, в которых есть ошибки (не только предупреждения).
+/// Файлы, в которых есть ошибки (не только предупреждения), по порядку путей.
 pub(super) fn broken(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<PathBuf> {
     let broken = problems
         .iter()
         .filter(|(_, list)| list.iter().any(|problem| problem.error));
+    let mut broken: Vec<PathBuf> = broken.map(|(file, _)| file.clone()).collect();
+    broken.sort_unstable();
 
-    broken.map(|(file, _)| file.clone()).collect()
+    broken
 }
 
 /// Предел строки и столбца из уведомления сервера: дальше - "до конца".

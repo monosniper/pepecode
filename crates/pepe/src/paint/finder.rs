@@ -238,20 +238,18 @@ impl Painter {
         }
     }
 
-    /// Область предпросмотра в редакторе `area`: левый край, верх, ширина и высота вместе со
-    /// строкой под ней (её занимает отступ окошка). `None` - места под предпросмотр нет.
-    pub fn peek_area(&mut self, scale: f32, area: Area) -> Option<(usize, usize, usize, usize)> {
+    /// Область предпросмотра в редакторе `area` (от его левого верхнего угла) вместе со
+    /// строкой под ней: её занимает отступ окошка. `None` - места под предпросмотр нет.
+    pub fn peek_area(&mut self, scale: f32, area: Area) -> Option<Area> {
         let frame = self.finder_frame(scale, area);
         let line = line_height(scale);
         let top = frame.top as usize + first_row(&frame) * line;
 
-        (frame.preview > 0).then(|| {
-            (
-                frame.left as usize,
-                top,
-                frame.width as usize,
-                (frame.preview + 1) * line,
-            )
+        (frame.preview > 0).then(|| Area {
+            left: frame.left as usize,
+            top,
+            width: frame.width as usize,
+            height: (frame.preview + 1) * line,
         })
     }
 
@@ -264,7 +262,13 @@ impl Painter {
         (editor, decor): (&pepe_core::Editor, &super::Decor),
         caret: bool,
     ) {
-        let Some((left, top, width, height)) = self.peek_area(scale, canvas.area) else {
+        let Some(Area {
+            left,
+            top,
+            width,
+            height,
+        }) = self.peek_area(scale, canvas.area)
+        else {
             return;
         };
         let background = self.theme.background;

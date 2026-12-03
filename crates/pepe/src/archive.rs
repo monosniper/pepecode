@@ -40,7 +40,8 @@ impl Format {
 
 /// Содержимое архива: файлы (путь внутри, размер) и сколько их всего.
 pub struct Listing {
-    pub entries: Vec<(String, u64)>,
+    /// Путь файла в архиве и подпись его размера.
+    pub entries: Vec<(String, String)>,
     pub count: usize,
     pub size: u64,
 }
@@ -144,12 +145,30 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
     let (count, size) = (entries.len(), entries.iter().map(|(_, size)| size).sum());
     entries.sort();
     entries.truncate(SHOWN);
+    let entries = (entries.into_iter())
+        .map(|(name, bytes)| (name, self::size(bytes)))
+        .collect();
 
     Ok(Listing {
         entries,
         count,
         size,
     })
+}
+
+/// Размер в байтах, как его пишет файловый менеджер.
+pub fn size(bytes: u64) -> String {
+    let units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    let (mut value, mut unit) = (bytes as f64, 0);
+    while value >= 1024.0 && unit + 1 < units.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+
+    match unit {
+        0 => format!("{bytes} Б"),
+        _ => format!("{value:.1} {}", units[unit]),
+    }
 }
 
 /// Папка для распаковки: рядом с архивом, по его имени без расширения; занятое имя - с `-2`...
@@ -271,6 +290,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sizes_read_like_a_file_manager() {
+        assert_eq!(size(512), "512 Б");
+        assert_eq!(size(1536), "1.5 КБ");
+        assert_eq!(size(56 << 20), "56.0 МБ");
+    }
+
+    #[test]
     fn zip_and_tar_gz_are_listed_and_extracted_next_to_the_archive() {
         let place = std::env::temp_dir().join(format!("pepe-archive-{}", std::process::id()));
         let _ = fs::remove_dir_all(&place);
@@ -285,7 +311,10 @@ mod tests {
         writer.finish().unwrap();
         assert_eq!(format(&zipped), Some(Format::Zip));
         let listing = list(&zipped, Format::Zip).unwrap();
-        assert_eq!(listing.entries, [("src/a.txt".to_owned(), 5)]);
+        assert_eq!(
+            listing.entries,
+            [("src/a.txt".to_owned(), "5 Б".to_owned())]
+        );
         let target = target(&zipped);
         assert_eq!(target, place.join("код"));
         extract(&zipped, Format::Zip, &target).unwrap();

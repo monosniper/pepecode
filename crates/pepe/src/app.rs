@@ -685,7 +685,7 @@ impl App {
             let texts = (title.as_str(), view.summary(), view.button());
             let texts = (texts.0, texts.1.as_str(), texts.2.as_str());
             let top = view.scroll.top();
-            (self.painter).archive(&mut pane, scale, texts, view.entries(), top, archives::size);
+            (self.painter).archive(&mut pane, scale, texts, view.entries(), top);
         }
         if let Some(editor) = behind
             && bar != 0

@@ -26,12 +26,13 @@ mod pdf;
 mod table;
 mod title;
 
+pub use archive::archive_rows;
 pub use chrome::{
     Layout, POPUP_ROWS, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
     widest,
 };
 pub use finder::Row as FoundRow;
-pub use form::{Control, Field, Spot};
+pub use form::{Card, Control, Field, Spot};
 pub use image::{Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use table::{Shape, is_table, measure};
@@ -131,12 +132,12 @@ const FOLD: f32 = 1.5;
 /// Знак реализаций: на сколько ширин символа левее правого края колонки он начинается
 /// и какой он ширины.
 const MARK_LEFT: f32 = 4.0;
+const MARK: f32 = 2.0;
 /// Цвет знака реализаций: зелёный в любой теме.
 const MARK_COLOR: u32 = 0x59a869;
 /// Волна под ошибкой и под предупреждением языкового сервера.
 pub(crate) const ERROR_COLOR: u32 = 0xe5484d;
 const WARNING_COLOR: u32 = 0xd9a420;
-const MARK: f32 = 2.0;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
@@ -178,11 +179,11 @@ pub struct Painter {
     glyphs: SwashCache,
     /// Видимые строки файла по индексу строки.
     rows: HashMap<usize, Row>,
-    /// Ширина кадра, масштаб и число цифр в номерах строк, для которых разложены `rows`.
-    rows_for: (usize, f32, usize),
+    /// Для чего разложены `rows`.
+    rows_for: LaidFor,
     /// Свои разложенные строки и их ключ у редактора предпросмотра поиска по проекту: он
     /// рисуется в том же кадре, что редактор под окошком.
-    peek_rows: (HashMap<usize, Row>, (usize, f32, usize)),
+    peek_rows: (HashMap<usize, Row>, LaidFor),
     /// Масштаб и ширина символа при нём.
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
@@ -190,7 +191,7 @@ pub struct Painter {
     /// Масштаб и разложенные при нём иконки.
     signs: (f32, HashMap<char, Laid>),
     theme: Theme,
-    /// Файлы с ошибками: их имена во вкладках подчёркнуты волной.
+    /// Файлы с ошибками по порядку путей: их имена во вкладках и в дереве подчёркнуты волной.
     broken: Arc<Vec<std::path::PathBuf>>,
     /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
     favicon: Option<Picture>,
@@ -212,6 +213,10 @@ pub struct Painter {
     /// Нарисованная область картинки: размер области, масштаб и середина - и её пиксели.
     scaled: Option<(image::Key, Vec<u32>)>,
 }
+
+/// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
+/// строки. По ширине символа из ключа поиск места под точкой сходится с разложенным.
+type LaidFor = (usize, f32, usize, f32);
 
 /// Разложенное окно строки файла.
 struct Row {
@@ -376,8 +381,8 @@ impl Painter {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
-            rows_for: (0, 0.0, 0),
-            peek_rows: (HashMap::new(), (0, 0.0, 0)),
+            rows_for: (0, 0.0, 0, 0.0),
+            peek_rows: (HashMap::new(), (0, 0.0, 0, 0.0)),
             cell: (0.0, 0.0),
             labels: chrome::Labels::default(),
             signs: (0.0, HashMap::new()),
@@ -465,7 +470,7 @@ impl Painter {
             labels,
             ..
         } = self;
-        let laid_for = (width, scale, digits);
+        let laid_for = (width, scale, digits, cell);
         if *rows_for != laid_for {
             rows.clear();
             *rows_for = laid_for;
@@ -487,7 +492,7 @@ impl Painter {
             (shift / cell) as usize,
             ((shift + width as f32) / cell).ceil() as usize,
         );
-        rows.retain(|index, _| lines.contains(index));
+        rows.retain(|index, _| lines.binary_search(index).is_ok());
         for (place, index) in lines.into_iter().enumerate() {
             lay_row(rows, fonts, editor, index, cells, (digits, scale));
             let row = &rows[&index];
@@ -658,10 +663,9 @@ impl Painter {
         decor: &Decor,
     ) -> Option<usize> {
         let (line, _, row) = self.row(x, y, height, scale, editor)?;
-        let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
-        let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
+        let sign = self.sign_zone(row).contains(&x);
 
-        (sign && decor.ups.contains(&line)).then_some(line)
+        (sign && decor.ups.binary_search(&line).is_ok()).then_some(line)
     }
 
     /// Имя интерфейса или его метода, знак реализаций которого стоит под точкой.
@@ -674,10 +678,11 @@ impl Painter {
         decor: &Decor,
     ) -> Option<(usize, usize)> {
         let (line, _, row) = self.row(x, y, height, scale, editor)?;
-        let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
-        let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
-
-        let mark = (decor.contracts.iter()).find(|mark| sign && mark.line == line)?;
+        if !self.sign_zone(row).contains(&x) {
+            return None;
+        }
+        let at = decor.contracts.partition_point(|mark| mark.line < line);
+        let mark = decor.contracts.get(at).filter(|mark| mark.line == line)?;
 
         Some((mark.line, mark.column))
     }
@@ -693,13 +698,25 @@ impl Painter {
     ) -> Option<(usize, usize)> {
         let (line, _, row) = self.row(x, y, height, scale, editor)?;
         let gutter = f64::from(row.number.width);
-        let sign = gutter - f64::from(FOLD * self.cell.1)..gutter;
-        let folded = editor.folds().iter().find(|fold| fold.0 == line);
-        let foldable = || decor.foldable.iter().find(|fold| fold.0 == line);
+        let sign = gutter - f64::from(FOLD * self.rows_for.3)..gutter;
+        let find = |folds: &'_ [(usize, usize)]| {
+            let at = folds.binary_search_by_key(&line, |fold| fold.0).ok()?;
+
+            folds.get(at).copied()
+        };
+        let (folded, foldable) = (find(editor.folds()), || find(&decor.foldable));
 
         sign.contains(&x)
-            .then(|| folded.or_else(foldable).copied())
+            .then(|| folded.or_else(foldable))
             .flatten()
+    }
+
+    /// Место знаков интерфейса в колонке номеров строки `row`, в пикселях по горизонтали.
+    fn sign_zone(&self, row: &Row) -> std::ops::Range<f64> {
+        let cell = self.rows_for.3;
+        let left = f64::from(row.number.width - MARK_LEFT * cell);
+
+        left..left + f64::from(MARK * cell)
     }
 
     /// Задаёт картинку, которая рисуется на месте текста показанного файла.
@@ -781,11 +798,12 @@ impl Painter {
         let row = (first + (y as usize + hidden) / line_height(scale)).min(editor.rows() - 1);
         let line = editor.line_at(row);
         let row = self.rows.get(&line)?;
-        let shift = (editor.left() as f32 * self.cell.1).round();
+        let cell = self.rows_for.3;
+        let shift = (editor.left() as f32 * cell).round();
         // Точка на номерах строк считается стоящей на их правом краю: левее него окно из кэша
         // и свежее окно могут начинаться с разных символов.
         let gutter = row.number.width;
-        let x = (x as f32).max(gutter) - gutter + shift - row.from_cell as f32 * self.cell.1;
+        let x = (x as f32).max(gutter) - gutter + shift - row.from_cell as f32 * cell;
 
         Some((line, x, row))
     }
@@ -1044,7 +1062,9 @@ fn gutter(
     let (index, top, height, cell) = (at.index, at.top, at.height, at.cell);
     canvas.fill(0.0, at.gutter, top, height, theme.background);
     draw(canvas, fonts, glyphs, &at.row.number, 0.0, top, theme.dim);
-    let folded = editor.folds().iter().any(|fold| fold.0 == index);
+    let folded = (editor.folds())
+        .binary_search_by_key(&index, |fold| fold.0)
+        .is_ok();
     let foldable = (decor.foldable)
         .binary_search_by_key(&index, |fold| fold.0)
         .is_ok();
@@ -1054,8 +1074,11 @@ fn gutter(
         canvas.fill(at.gutter, canvas.area.width as f32, under, thick, theme.dim);
     }
     // Стрелка вниз - к реализациям, вверх - к методу интерфейса.
-    let down = decor.contracts.iter().any(|mark| mark.line == index);
-    if down || decor.ups.contains(&index) {
+    let down = (decor
+        .contracts
+        .get(decor.contracts.partition_point(|mark| mark.line < index)))
+    .is_some_and(|mark| mark.line == index);
+    if down || decor.ups.binary_search(&index).is_ok() {
         let size = (height as f32 - 4.0 * scale).min(MARK * cell);
         let left = at.gutter - MARK_LEFT * cell;
         let above = top + ((height as f32 - size) / 2.0) as i32;

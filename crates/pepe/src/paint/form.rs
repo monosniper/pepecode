@@ -14,8 +14,15 @@ pub enum Control {
     Swatches(Vec<Card>, usize),
 }
 
-/// Карточка темы или стиля подсветки: имя, фон, цвет имени и образец - слова со своими цветами.
-pub type Card = (String, u32, u32, Vec<(&'static str, u32)>);
+/// Карточка темы или стиля подсветки.
+pub struct Card {
+    pub name: String,
+    pub background: u32,
+    /// Цвет имени.
+    pub text: u32,
+    /// Образец: слова со своими цветами.
+    pub sample: Vec<(&'static str, u32)>,
+}
 
 /// Строка экрана настроек.
 pub struct Field<A = ()> {
@@ -240,7 +247,16 @@ impl Painter {
     ) {
         let theme = self.theme;
         let (line, cell) = (line_height(scale), self.cell_width(scale));
-        for (card, (name, background, text, sample)) in themes.iter().enumerate() {
+        for (
+            card,
+            Card {
+                name,
+                background,
+                text,
+                sample,
+            },
+        ) in themes.iter().enumerate()
+        {
             let left = (ROWS_LEFT + card as f32 * (SWATCH + 1.0)) * cell;
             let (right, tall) = (left + SWATCH * cell, (TALL - 1) * line);
             let frame = if card == selected {

@@ -66,7 +66,7 @@ fn separator(line: &str) -> char {
 
 /// Ячейки строки: кавычки вокруг ячейки снимаются, `""` внутри - одна кавычка.
 // ponytail: строка файла - строка таблицы; ячейка в кавычках с переводом строки разорвётся.
-pub fn cells(line: &str, separator: char) -> Vec<String> {
+fn cells(line: &str, separator: char) -> Vec<String> {
     let mut cells = vec![String::new()];
     let (mut quoted, mut signs) = (false, line.chars().peekable());
     while let Some(sign) = signs.next() {
@@ -131,7 +131,7 @@ impl Painter {
         let start = (top.floor() as usize).max(1);
         for index in start..(start + rows).min(buffer.line_count()) {
             let y = (index as i64 * line as i64 - offset) as i32;
-            if y + line as i32 <= line as i32 {
+            if y <= 0 {
                 continue;
             }
             let text = line_text(index);
