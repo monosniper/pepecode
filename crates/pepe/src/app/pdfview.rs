@@ -5,7 +5,9 @@ use std::{
     sync::Arc,
 };
 
-use super::App;
+use winit::keyboard::Key;
+
+use super::{App, keys::scroll_lines};
 use crate::{
     paint,
     pdf::{self, Document},
@@ -21,6 +23,8 @@ const AROUND: usize = 2;
 const THUMB: f32 = 112.0;
 /// Сколько миниатюр вокруг видимых в полосе остаются нарисованными.
 const THUMBS_AROUND: usize = 10;
+/// Строк прокрутки на нажатие стрелки.
+const ARROW: f64 = 3.0;
 
 /// Открытый PDF: документ, прокрутка в строках и нарисованные страницы (ширина и картинка).
 pub(super) struct PdfView {
@@ -126,6 +130,22 @@ impl App {
     pub(super) fn pdf_page_lines(&mut self) -> f64 {
         self.pdf_frame()
             .map_or(1.0, |frame| (frame.view / frame.line).max(1) as f64)
+    }
+
+    /// Клавиша во вкладке PDF: стрелки, страница, начало и конец листают документ. `false` -
+    /// клавиша не его.
+    pub(super) fn pdf_key(&mut self, key: &Key) -> bool {
+        if self.shown_pdf().is_none() {
+            return false;
+        }
+        let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
+            return false;
+        };
+        if self.pdf_wheel(Wheel::Push(lines)) {
+            self.redraw();
+        }
+
+        true
     }
 
     /// Колесо или тачпад над PDF; `true` - нужен кадр.

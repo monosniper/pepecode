@@ -19,6 +19,38 @@ use crate::{
 const DRAG_STEP: f64 = 0.05;
 /// Наибольшее время между нажатиями двойного клика.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// Нажатия подряд в одно место `T`: второе - двойное, третье - тройное.
+pub(super) struct Clicks<T> {
+    last: Option<(Instant, T)>,
+    count: usize,
+}
+
+impl<T> Default for Clicks<T> {
+    fn default() -> Self {
+        Self {
+            last: None,
+            count: 0,
+        }
+    }
+}
+
+impl<T: PartialEq> Clicks<T> {
+    /// Нажатие в место `place` в момент `now`: которое оно подряд в это место.
+    pub(super) fn press(&mut self, now: Instant, place: T) -> usize {
+        let again =
+            (self.last.as_ref()).is_some_and(|(at, was)| *was == place && now - *at < DOUBLE_CLICK);
+        self.count = if again { self.count + 1 } else { 1 };
+        self.last = Some((now, place));
+
+        self.count
+    }
+
+    /// Следующее нажатие считается первым.
+    pub(super) fn reset(&mut self) {
+        self.last = None;
+    }
+}
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
 
@@ -202,7 +234,7 @@ impl App {
         // Полоса могла появиться или пропасть под неподвижным указателем.
         self.hover(self.over_bar());
         if self.mouse.hovered {
-            self.mouse.clicked = None;
+            self.mouse.clicks.reset();
             self.grab();
         } else {
             self.mouse.dragging = self.click();
@@ -245,11 +277,7 @@ impl App {
         };
         let window = surface.window();
         let now = Instant::now();
-        let double = self
-            .mouse
-            .title_clicked
-            .replace(now)
-            .is_some_and(|at| now - at <= DOUBLE_CLICK);
+        let double = self.mouse.title_clicks.press(now, ()) > 1;
         match button {
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
@@ -258,7 +286,7 @@ impl App {
                 self.follow(next, event_loop);
             }
             None if double => {
-                self.mouse.title_clicked = None;
+                self.mouse.title_clicks.reset();
                 window.set_maximized(!window.is_maximized());
             }
             None => {
@@ -595,7 +623,7 @@ impl App {
                 let parsed = self.parsed.get(editor.buffer().path());
                 let target =
                     parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.line == line).cloned());
-                self.mouse.clicked = None;
+                self.mouse.clicks.reset();
                 if let Some(up) = target {
                     self.go(up.file, Some(up.at));
                 }
@@ -606,7 +634,7 @@ impl App {
             if let Some((line, column)) =
                 self.painter.contract_at(at, height, scale, editor, &decor)
             {
-                self.mouse.clicked = None;
+                self.mouse.clicks.reset();
                 let cursor = Cursor { line, column };
                 self.act(
                     Command::Place {
@@ -624,28 +652,23 @@ impl App {
                 return false;
             }
             if let Some((head, last)) = self.painter.fold_at(at, height, scale, editor, &decor) {
-                self.mouse.clicked = None;
+                self.mouse.clicks.reset();
                 self.act(Command::Fold(head, last), Follow::Stay);
 
                 return false;
             }
         }
         let Some(cursor) = self.pointed(self.mouse.at.y) else {
-            self.mouse.clicked = None;
+            self.mouse.clicks.reset();
 
             return false;
         };
-        let now = Instant::now();
-        let double = self
-            .mouse
-            .clicked
-            .replace((now, cursor))
-            .is_some_and(|(at, place)| is_double_click(now - at, place, cursor));
         // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
-        self.mouse.clicks = if double { self.mouse.clicks + 1 } else { 1 };
+        let clicks = self.mouse.clicks.press(Instant::now(), cursor);
+        let double = clicks > 1;
         let select = self.mouse.modifiers.shift_key();
         match (double, self.under_pointer()) {
-            (true, _) if self.mouse.clicks >= 3 => self.select_line(cursor.line),
+            (true, _) if clicks >= 3 => self.select_line(cursor.line),
             (true, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Reveal),
             // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
             // тут же выделила бы соседний символ.
@@ -765,11 +788,6 @@ impl App {
     }
 }
 
-/// Второе нажатие спустя `elapsed` после первого: в том же месте и достаточно скоро.
-fn is_double_click(elapsed: Duration, first: Cursor, second: Cursor) -> bool {
-    first == second && elapsed < DOUBLE_CLICK
-}
-
 /// Скорость автопрокрутки в строках или символах в секунду для указателя в точке `at` оси, вдоль
 /// которой текст занимает отрезок от `from` до `to`, при строке или символе размером `unit`:
 /// ноль внутри текста, за краем растёт с расстоянием до него.
@@ -831,17 +849,15 @@ pub(super) struct Mouse {
     pub(super) sizing: bool,
     /// Картинку тянут мышью: прошлое место указателя.
     pub(super) panning: Option<(f64, f64)>,
-    /// Время и место прошлого нажатия кнопки мыши: по ним распознаётся двойной клик.
-    pub(super) clicked: Option<(Instant, Cursor)>,
-    /// Сколько нажатий подряд пришлось в одно место.
-    pub(super) clicks: usize,
-    /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
-    pub(super) title_clicked: Option<Instant>,
+    /// Нажатия подряд в одно место текста.
+    pub(super) clicks: Clicks<Cursor>,
+    /// Нажатия в заголовке окна: второе подряд разворачивает окно.
+    pub(super) title_clicks: Clicks<()>,
     pub(super) modifiers: ModifiersState,
-    /// Протяжка выделения в поле ввода окошка и прошлое нажатие в нём: второе подряд в то же
-    /// место выделяет слово.
+    /// Протяжка выделения в поле ввода окошка и нажатия в нём: второе подряд в то же место
+    /// выделяет слово.
     pub(super) input_drag: bool,
-    pub(super) input_clicked: Option<(Instant, usize)>,
+    pub(super) input_clicks: Clicks<usize>,
 }
 
 impl Default for Mouse {
@@ -860,12 +876,11 @@ impl Default for Mouse {
             resizing: false,
             sizing: false,
             panning: None,
-            clicked: None,
-            clicks: 0,
-            title_clicked: None,
+            clicks: Clicks::default(),
+            title_clicks: Clicks::default(),
             modifiers: ModifiersState::empty(),
             input_drag: false,
-            input_clicked: None,
+            input_clicks: Clicks::default(),
         }
     }
 }
@@ -892,20 +907,17 @@ mod tests {
     }
 
     #[test]
-    fn double_click_needs_the_same_place_and_a_short_pause() {
-        let place = |column| Cursor { line: 3, column };
-
-        assert!(is_double_click(
-            Duration::from_millis(100),
-            place(5),
-            place(5)
-        ));
-        assert!(!is_double_click(
-            Duration::from_millis(100),
-            place(5),
-            place(6)
-        ));
-        assert!(!is_double_click(DOUBLE_CLICK, place(5), place(5)));
+    fn clicks_count_presses_in_one_place_within_the_pause() {
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let mut clicks = Clicks::default();
+        assert_eq!(clicks.press(at(0), 5), 1);
+        assert_eq!(clicks.press(at(100), 5), 2);
+        assert_eq!(clicks.press(at(200), 5), 3);
+        assert_eq!(clicks.press(at(300), 6), 1);
+        assert_eq!(clicks.press(at(300) + DOUBLE_CLICK, 6), 1);
+        clicks.reset();
+        assert_eq!(clicks.press(at(5000), 6), 1);
     }
 
     #[test]

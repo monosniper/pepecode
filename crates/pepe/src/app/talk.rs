@@ -21,7 +21,7 @@ impl App {
             .find
             .prompt
             .take()
-            .map(|prompt| prompt.text)
+            .map(|prompt| prompt.field.text)
             .unwrap_or_default();
         self.redraw();
         let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {

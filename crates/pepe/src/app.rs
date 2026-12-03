@@ -129,6 +129,15 @@ type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
 type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
 
+/// Кто просил вставку из буфера обмена.
+#[derive(Debug, PartialEq)]
+enum Pasting {
+    /// Редактор: место, куда легла бы вставка.
+    Editor(Place),
+    /// Строка ввода с этим номером.
+    Prompt(u64),
+}
+
 /// То, от чего зависит раскладка окна.
 #[derive(Clone, Copy)]
 struct Split {
@@ -302,8 +311,8 @@ struct App {
     painter: Painter,
     /// Стоит раньше окна: поток буфера обмена останавливается до закрытия дисплея и при панике.
     clipboard: Option<Clipboard>,
-    /// Место, куда запрошена вставка, пока на запрос нет ответа.
-    pasting: Option<Place>,
+    /// Кто ждёт ответа на запрос вставки: запросы идут по одному.
+    pasting: Option<Pasting>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
@@ -558,14 +567,18 @@ impl App {
         let finding = (self.find.prompt.as_ref())
             .filter(|prompt| prompt.ask == Ask::Find)
             .map(|prompt| {
-                let counter = match (self.counter(), prompt.text.is_empty()) {
+                let counter = match (self.counter(), prompt.field.text.is_empty()) {
                     (counter, _) if !counter.is_empty() => counter.trim().to_owned(),
                     (_, true) => String::new(),
                     (_, false) => "0".to_owned(),
                 };
 
                 (
-                    (prompt.text.clone(), prompt.caret, prompt.selection()),
+                    (
+                        prompt.field.text.clone(),
+                        prompt.field.caret,
+                        prompt.field.selection(),
+                    ),
                     counter,
                 )
             });
@@ -761,13 +774,17 @@ impl App {
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         self.painter.compact(modal);
         if modal {
-            let typed = (self.find.prompt.as_ref()).map_or("", |prompt| prompt.text.as_str());
+            let typed = (self.find.prompt.as_ref()).map_or("", |prompt| prompt.field.text.as_str());
             let root_name = (self.tree.root().file_name())
                 .map_or(String::new(), |name| name.to_string_lossy().into_owned());
             let query = crate::fuzzy::Query::new(typed);
             let row = |index| self.find.hit_row(index, &query, &root_name);
             let (title, status) = self.find.hit_heading();
-            let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
+            let input = self
+                .find
+                .prompt
+                .as_ref()
+                .map_or(EMPTY, |prompt| prompt.field.input());
             let (top, picked) = (self.find.hits_scroll.top(), self.find.hit);
             let count = self.find.hits.len();
             self.painter.finder(
@@ -781,9 +798,14 @@ impl App {
         }
         if grepping {
             let row = |index| self.find.grep.row(index);
-            let typed = (self.find.prompt.as_ref()).is_some_and(|prompt| !prompt.text.is_empty());
+            let typed =
+                (self.find.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
             let status = self.find.grep.status(typed);
-            let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
+            let input = self
+                .find
+                .prompt
+                .as_ref()
+                .map_or(EMPTY, |prompt| prompt.field.input());
             let (top, picked) = (self.find.grep.scroll.top(), self.find.grep.picked);
             let count = self.find.grep.lines.len();
             self.painter.finder(
@@ -1204,8 +1226,8 @@ impl App {
 
             // Курсор строки ввода - черта между знаками.
             let (before, after): (String, String) = (
-                prompt.text.chars().take(prompt.caret).collect(),
-                prompt.text.chars().skip(prompt.caret).collect(),
+                prompt.field.text.chars().take(prompt.field.caret).collect(),
+                prompt.field.text.chars().skip(prompt.field.caret).collect(),
             );
 
             return format!(" {label}: {before}▏{after}{work}");
@@ -1255,13 +1277,12 @@ impl App {
         )
     }
 
-    /// Выполняет решение `Guard`: пишет все файлы с несохранёнными правками в фоновом потоке
+    /// Выполняет решение `Guard`: пишет файлы с несохранёнными правками в фоновом потоке
     /// или закрывает окно.
     fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
         match next {
-            Next::Save => {
+            Next::Save(only) => {
                 self.begin(Work::Saving);
-                let only = self.file_ops.save_only.clone();
                 let chosen = |editor: &Editor| {
                     only.as_ref()
                         .is_none_or(|path| editor.buffer().path() == path)

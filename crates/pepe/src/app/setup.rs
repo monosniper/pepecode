@@ -415,7 +415,7 @@ impl App {
         } else {
             "claude"
         };
-        self.store(key.into(), prompt.text.trim().to_owned());
+        self.store(key.into(), prompt.field.text.trim().to_owned());
         // Отчёт о подключениях относился к прежнему узлу.
         self.report.clear();
         self.redraw();

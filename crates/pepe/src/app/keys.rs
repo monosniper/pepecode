@@ -5,12 +5,28 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, Place, rows, setup};
+use super::{App, Ask, Follow, Pasting, Place, rows, setup};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
-const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
+pub(super) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
 const PASTE_DROPPED: &str = "вставка отменена: текст или курсор изменились, пока она шла";
+/// Сдвиг в строках, который заведомо доводит список до края.
+const TO_EDGE: f64 = 1e9;
+
+/// Строки прокрутки списка клавишей: `step` - на стрелку, `page` - на страницу, Home и End -
+/// к краям. `None` - клавиша не листает.
+pub(super) fn scroll_lines(key: &Key, step: f64, page: f64) -> Option<f64> {
+    match key {
+        Key::Named(NamedKey::ArrowUp) => Some(-step),
+        Key::Named(NamedKey::ArrowDown) => Some(step),
+        Key::Named(NamedKey::PageUp) => Some(-page),
+        Key::Named(NamedKey::PageDown) => Some(page),
+        Key::Named(NamedKey::Home) => Some(-TO_EDGE),
+        Key::Named(NamedKey::End) => Some(TO_EDGE),
+        _ => None,
+    }
+}
 
 impl App {
     /// Движение курсора с клавиатуры; с Shift тянет выделение.
@@ -33,7 +49,7 @@ impl App {
     }
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
-        self.mouse.clicked = None;
+        self.mouse.clicks.reset();
         self.checks.tip = None;
         self.hide_info();
         // Список дополнения забирает только свои клавиши; с остальными он закрывается.
@@ -97,7 +113,7 @@ impl App {
                     // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
                     // начинается с него заново, а ошибка записи видна в строке статуса.
                     self.notice = None;
-                    let next = self.guard.save();
+                    let next = self.guard.save(None);
                     self.follow(next, event_loop);
                 }
                 'd' if !self.browsing && !self.opening() => {
@@ -162,38 +178,7 @@ impl App {
         {
             return;
         }
-        // Архив: Enter распаковывает, стрелки и страницы листают список файлов.
-        if self.shown_archive().is_some() {
-            let page = 20.0;
-            let lines = match event.logical_key {
-                Key::Named(NamedKey::Enter) if !event.repeat => return self.unpack(),
-                Key::Named(NamedKey::ArrowUp) => -1.0,
-                Key::Named(NamedKey::ArrowDown) => 1.0,
-                Key::Named(NamedKey::PageUp) => -page,
-                Key::Named(NamedKey::PageDown) => page,
-                Key::Named(NamedKey::Home) => -1e9,
-                Key::Named(NamedKey::End) => 1e9,
-                _ => 0.0,
-            };
-            if lines != 0.0 && self.archive_wheel(crate::scroll::Wheel::Push(lines)) {
-                self.redraw();
-            }
-            return;
-        }
-        // PDF листается клавишами: стрелки, страница, начало и конец.
-        if self.shown_pdf().is_some() {
-            let lines = match event.logical_key {
-                Key::Named(NamedKey::ArrowUp) => -3.0,
-                Key::Named(NamedKey::ArrowDown) => 3.0,
-                Key::Named(NamedKey::PageUp) => -self.pdf_page_lines(),
-                Key::Named(NamedKey::PageDown) => self.pdf_page_lines(),
-                Key::Named(NamedKey::Home) => -1e9,
-                Key::Named(NamedKey::End) => 1e9,
-                _ => 0.0,
-            };
-            if lines != 0.0 && self.pdf_wheel(crate::scroll::Wheel::Push(lines)) {
-                self.redraw();
-            }
+        if self.archive_key(&event.logical_key, event.repeat) || self.pdf_key(&event.logical_key) {
             return;
         }
         match event.logical_key {
@@ -263,7 +248,7 @@ impl App {
         };
         match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
             Exchange::Paste => {
-                self.pasting = Some(place(editor));
+                self.pasting = Some(Pasting::Editor(place(editor)));
                 clipboard.paste();
             }
             Exchange::Copy { cut } => {
@@ -282,21 +267,30 @@ impl App {
     /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
     /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
     pub(super) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
-        // Вставку просила строка ввода: в неё идёт первая строка текста.
-        if std::mem::take(&mut self.find.pasting_prompt) {
-            if let (Some(prompt), Ok(Some(text))) = (&mut self.find.prompt, &pasted) {
-                prompt.insert(text.lines().next().unwrap_or_default().trim());
-                self.refresh();
+        let asked = match self.pasting.take() {
+            // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
+            // открыта.
+            Some(Pasting::Prompt(id)) => {
+                if let (Some(prompt), Ok(Some(text))) = (&mut self.find.prompt, &pasted)
+                    && prompt.id == id
+                {
+                    prompt
+                        .field
+                        .insert(text.lines().next().unwrap_or_default().trim());
+                    self.refresh();
+                }
+                return;
             }
-            return;
-        }
-        let asked = self.pasting.take();
+            Some(Pasting::Editor(place)) => place,
+            // Ответ, которого никто не ждёт.
+            None => return,
+        };
         let now = self.tabs.get(self.active).map(place);
         match pasted {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.
             Ok(Some(text))
-                if asked == now
+                if Some(&asked) == now.as_ref()
                     && !self.browsing
                     && (self.find.prompt.is_none() || self.peeking()) =>
             {
@@ -319,8 +313,6 @@ fn place(editor: &Editor) -> Place {
     )
 }
 
-/// Буква сочетания с Ctrl: латинская буква раскладки, а если клавиша даёт букву другого
-/// алфавита - буква, стоящая на этой клавише в QWERTY.
 /// Буквы QWERTY по месту клавиши: сочетание с Ctrl работает в любой раскладке.
 const LETTERS: [(KeyCode, char); 26] = [
     (KeyCode::KeyA, 'a'),
@@ -351,6 +343,8 @@ const LETTERS: [(KeyCode, char); 26] = [
     (KeyCode::KeyZ, 'z'),
 ];
 
+/// Буква сочетания с Ctrl: латинская буква раскладки, а если клавиша даёт букву другого
+/// алфавита - буква, стоящая на этой клавише в QWERTY.
 pub(super) fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
     let Key::Character(text) = logical else {
         return None;

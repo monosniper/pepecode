@@ -13,7 +13,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, Stamp, files::stamp, project::after_close};
+use super::{App, Event, Stamp, files::stamp};
 
 /// Что случилось на диске с файлом вкладки, пока редактор о нём не спросил.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -277,16 +277,13 @@ impl App {
                 self.file_ops.disk.remove(&path);
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
                 self.file_ops.stamps.remove(&path);
-                self.file_ops.save_only = Some(path);
-                let next = self.guard.save();
+                let next = self.guard.save(Some(path));
                 self.follow(next, event_loop);
-                self.file_ops.save_only = None;
             }
             Reply::Close => {
                 self.file_ops.disk.remove(&path);
                 let index = self.active;
                 self.forget(index);
-                self.active = after_close(self.active, index, self.tabs.len());
                 self.settle();
             }
         }

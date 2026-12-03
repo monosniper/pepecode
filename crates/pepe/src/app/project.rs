@@ -285,13 +285,14 @@ impl App {
             return self.say(TAB_UNSAVED.into());
         }
         self.forget(index);
-        self.active = after_close(self.active, index, self.tabs.len());
         self.settle();
     }
 
-    /// Убирает вкладку `index` и всё, что помнилось о её файле.
+    /// Убирает вкладку `index` и всё, что помнилось о её файле; номер показанной вкладки
+    /// пересчитывается.
     pub(super) fn forget(&mut self, index: usize) {
         let closed = self.tabs.remove(index);
+        self.active = after_close(self.active, index, self.tabs.len());
         let path = closed.buffer().path();
         self.file_ops.disk.remove(path);
         self.shut(path);
@@ -306,7 +307,8 @@ impl App {
     pub(super) fn settle(&mut self) {
         self.scroller.stop();
         self.sideways.stop();
-        (self.mouse.dragging, self.mouse.grabbed, self.mouse.clicked) = (false, None, None);
+        (self.mouse.dragging, self.mouse.grabbed) = (false, None);
+        self.mouse.clicks.reset();
         self.file_ops.doomed = None;
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self
@@ -593,7 +595,7 @@ impl App {
 
 /// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
 /// та же, что была, а после закрытия показанной - её правая соседка или последняя.
-pub(super) fn after_close(active: usize, closed: usize, left: usize) -> usize {
+fn after_close(active: usize, closed: usize, left: usize) -> usize {
     if closed < active || active == left {
         active.saturating_sub(1)
     } else {

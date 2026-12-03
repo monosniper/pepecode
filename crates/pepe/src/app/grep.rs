@@ -20,7 +20,7 @@ use std::{
 use pepe_core::{Command, Cursor, Query};
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Event, Follow, project::after_close, prompt::Ask};
+use super::{App, Event, Follow, pointer::Clicks, prompt::Ask};
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
@@ -30,8 +30,6 @@ const SETTLE: Duration = Duration::from_millis(120);
 const SEARCHES: usize = 16;
 /// Файл крупнее этого не просматривается.
 const BIG: u64 = 2 << 20;
-/// Время, за которое второе нажатие считается двойным.
-const DOUBLE: Duration = Duration::from_millis(400);
 
 /// Найденная строка.
 #[derive(Clone)]
@@ -59,9 +57,8 @@ pub(super) struct Peek {
     pub(super) focused: bool,
     /// Идёт протяжка выделения в предпросмотре.
     pub(super) dragging: bool,
-    /// Прошлое нажатие в предпросмотре и сколько их подряд в одно место.
-    clicked: Option<(Instant, Cursor)>,
-    clicks: usize,
+    /// Нажатия подряд в одно место предпросмотра.
+    clicks: Clicks<Cursor>,
 }
 
 /// Состояние окошка поиска по проекту.
@@ -82,8 +79,8 @@ pub(super) struct Grep {
     stale: bool,
     /// Найденное прошлыми поисками: искомое, строки и было ли их больше; последний - в конце.
     searches: Vec<(String, Vec<Line>, bool)>,
-    /// Прошлое нажатие на строку списка: второе на ту же строку подряд открывает её.
-    clicked: Option<(Instant, usize)>,
+    /// Нажатия на строку списка: второе на ту же строку подряд открывает её.
+    clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
     latest: Arc<AtomicU64>,
     /// Предпросмотр, пока окошко открыто.
@@ -168,8 +165,7 @@ impl App {
                 temporary: None,
                 focused: false,
                 dragging: false,
-                clicked: None,
-                clicks: 0,
+                clicks: Clicks::default(),
             });
         }
     }
@@ -188,7 +184,6 @@ impl App {
             .filter(|&index| !self.tabs[index].is_dirty())
         {
             self.forget(index);
-            self.active = after_close(self.active, index, self.tabs.len());
         }
         if let Some(index) = peek.from.as_ref().and_then(|path| self.tab_of(path)) {
             self.active = index;
@@ -224,7 +219,6 @@ impl App {
             .filter(|&index| !self.tabs[index].is_dirty())
         {
             self.forget(index);
-            self.active = after_close(self.active, index, self.tabs.len());
         }
         self.find.peek_at = Some((path.clone(), start, end));
         match self.tab_of(&path) {
@@ -354,11 +348,8 @@ impl App {
             // Щелчок под коротким списком строку не выбирает.
             Some(Some(index)) if index >= self.find.grep.lines.len() => {}
             Some(Some(index)) => {
-                let now = Instant::now();
-                let double = (self.find.grep.clicked.replace((now, index)))
-                    .is_some_and(|(at, was)| was == index && now - at <= DOUBLE);
-                if double {
-                    self.find.grep.clicked = None;
+                if self.find.grep.clicks.press(Instant::now(), index) > 1 {
+                    self.find.grep.clicks.reset();
                     self.open_line(index);
                 } else {
                     let page = self.finder_page();
@@ -393,11 +384,9 @@ impl App {
         let Some(peek) = &mut self.find.grep.peek else {
             return true;
         };
-        let again = (peek.clicked.replace((now, cursor)))
-            .is_some_and(|(at, was)| was == cursor && now - at <= DOUBLE);
-        peek.clicks = if again { peek.clicks + 1 } else { 1 };
-        (peek.focused, peek.dragging) = (true, !again);
-        match (peek.clicks, letter) {
+        let clicks = peek.clicks.press(now, cursor);
+        (peek.focused, peek.dragging) = (true, clicks == 1);
+        match (clicks, letter) {
             (3.., _) => self.select_line(cursor.line),
             (2, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Stay),
             _ => {
@@ -443,7 +432,7 @@ impl App {
     pub(super) fn grep(&mut self) {
         let Some(text) = (self.find.prompt.as_ref())
             .filter(|prompt| prompt.ask == Ask::Grep)
-            .map(|prompt| prompt.text.clone())
+            .map(|prompt| prompt.field.text.clone())
         else {
             return;
         };
@@ -590,7 +579,7 @@ impl App {
             return;
         };
         if let Some(prompt) = &mut self.find.prompt {
-            prompt.set(guess);
+            prompt.field.set(guess);
         }
         self.grep();
     }

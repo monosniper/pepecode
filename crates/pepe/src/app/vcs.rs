@@ -151,7 +151,7 @@ impl App {
             .find
             .prompt
             .as_ref()
-            .map(|prompt| prompt.text.clone())
+            .map(|prompt| prompt.field.text.clone())
             .unwrap_or_default();
         let fits = |name: &&String| crate::fuzzy::find(&typed, name).is_some();
         let locals: Vec<&String> = self.review.local_names.iter().filter(fits).collect();

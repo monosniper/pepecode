@@ -26,6 +26,8 @@ impl App {
     /// (`textDocument/references`) того, что стоит под курсором; ответ приходит событием
     /// `Served`. Новый вопрос отменяет прежний, на который ответа ещё нет.
     pub(super) fn define(&mut self, method: &'static str) {
+        // Точка списка относится к одному вопросу: её ставят после `define`.
+        self.defs.menu_at = None;
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
@@ -86,7 +88,8 @@ impl App {
     /// в строке ввода; ответ встаёт списком в панель. Сервер - языка показанного файла, а без
     /// него - любой запущенный.
     pub(super) fn ask_symbols(&mut self) {
-        let Some(query) = (self.find.prompt.as_ref()).map(|prompt| prompt.text.clone()) else {
+        let Some(query) = (self.find.prompt.as_ref()).map(|prompt| prompt.field.text.clone())
+        else {
             return;
         };
         if query.chars().count() < 2 {
@@ -325,8 +328,9 @@ impl App {
 
     /// Символы проекта по части имени `query`: список в окошке, если его ещё ждут.
     pub(super) fn answered_symbols(&mut self, query: &str, result: &Value) {
-        let asked = (self.find.prompt.as_ref())
-            .is_some_and(|prompt| prompt.ask == super::prompt::Ask::Symbol && prompt.text == query);
+        let asked = (self.find.prompt.as_ref()).is_some_and(|prompt| {
+            prompt.ask == super::prompt::Ask::Symbol && prompt.field.text == query
+        });
         if !asked {
             return;
         }
@@ -399,8 +403,9 @@ impl App {
     fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
         // Точка у знака нужна только всплывающему списку этого ответа.
-        let at = self.defs.menu_at.take().filter(|_| places.len() > 1);
-        self.defs.menu_at = at;
+        if places.len() <= 1 {
+            self.defs.menu_at = None;
+        }
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
         if self.tabs.get(self.active).is_some_and(constructs) {

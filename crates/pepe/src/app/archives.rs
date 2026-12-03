@@ -2,12 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{App, Event};
+use winit::keyboard::{Key, NamedKey};
+
+use super::{App, Event, keys::scroll_lines};
 use crate::{
     archive::{self, Format, Listing},
     paint,
     scroll::{List, Wheel},
 };
+
+/// Строк списка архива на нажатие PageUp и PageDown.
+const PAGE: f64 = 20.0;
 
 /// Открытый архив: формат, содержимое (`None` - ещё читается), прокрутка списка и идёт ли
 /// распаковка.
@@ -77,6 +82,28 @@ impl App {
         };
 
         self.painter.archive_rows(area, scale).max(1)
+    }
+
+    /// Клавиша во вкладке архива: Enter распаковывает, стрелки и страницы листают список.
+    /// `false` - клавиша не его.
+    pub(super) fn archive_key(&mut self, key: &Key, repeat: bool) -> bool {
+        if self.shown_archive().is_none() {
+            return false;
+        }
+        if *key == Key::Named(NamedKey::Enter) {
+            if !repeat {
+                self.unpack();
+            }
+            return true;
+        }
+        let Some(lines) = scroll_lines(key, 1.0, PAGE) else {
+            return false;
+        };
+        if self.archive_wheel(Wheel::Push(lines)) {
+            self.redraw();
+        }
+
+        true
     }
 
     /// Колесо или тачпад над архивом; `true` - нужен кадр.

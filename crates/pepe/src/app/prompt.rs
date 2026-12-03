@@ -2,7 +2,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command as Process,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
 };
 
@@ -12,7 +15,12 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, Follow, Work, input::Step, keys::shortcut, vcs::Target};
+use super::{
+    App, Event, Follow, Work,
+    input::{Field, Step},
+    keys::shortcut,
+    vcs::Target,
+};
 use crate::{fuzzy, git, paint, scroll::List};
 
 /// Наибольшее число файлов в списке быстрого открытия.
@@ -71,10 +79,23 @@ impl Ask {
 /// Строка ввода на месте строки статуса.
 pub(super) struct Prompt {
     pub(super) ask: Ask,
-    pub(super) text: String,
-    /// Курсор и другой конец выделения, номера символов.
-    pub(super) caret: usize,
-    pub(super) anchor: Option<usize>,
+    pub(super) field: Field,
+    /// Номер строки ввода, свой у каждой открытой: по нему ответ буфера обмена находит ту,
+    /// что его просила.
+    pub(super) id: u64,
+}
+
+impl Prompt {
+    /// Строка ввода вопроса `ask` с текстом `text`; курсор - в конце.
+    pub(super) fn new(ask: Ask, text: String) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        Self {
+            ask,
+            field: Field::new(text),
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
 }
 
 /// Строка списка: подпись и то, к чему она ведёт.
@@ -204,24 +225,26 @@ impl App {
                     NamedKey::Home => Step::Home,
                     _ => Step::End,
                 };
-                prompt.go(step, modifiers.shift_key());
+                prompt.field.go(step, modifiers.shift_key());
                 return self.redraw();
             }
-            (Key::Named(NamedKey::Backspace), _) => prompt.erase(true, modifiers.control_key()),
-            (Key::Named(NamedKey::Delete), _) => prompt.erase(false, modifiers.control_key()),
+            (Key::Named(NamedKey::Backspace), _) => {
+                prompt.field.erase(true, modifiers.control_key())
+            }
+            (Key::Named(NamedKey::Delete), _) => prompt.field.erase(false, modifiers.control_key()),
             _ if modifiers.control_key() => {
                 match shortcut(&event.logical_key, event.physical_key) {
                     Some('a') => {
-                        prompt.select_all();
+                        prompt.field.select_all();
                         return self.redraw();
                     }
                     Some(letter @ ('c' | 'x')) => {
                         if let (Some(text), Some(clipboard)) =
-                            (prompt.selected_text(), &self.clipboard)
+                            (prompt.field.selected_text(), &self.clipboard)
                         {
                             clipboard.copy(text);
                             if letter == 'x' {
-                                prompt.erase(true, false);
+                                prompt.field.erase(true, false);
                                 self.refresh();
                             }
                         }
@@ -229,8 +252,11 @@ impl App {
                     }
                     // Ctrl+V: текст из буфера обмена встаёт на место выделения, когда придёт.
                     Some('v') => {
+                        if self.pasting.is_some() {
+                            return self.say(super::keys::CLIPBOARD_BUSY.into());
+                        }
                         if let Some(clipboard) = &self.clipboard {
-                            self.find.pasting_prompt = true;
+                            self.pasting = Some(super::Pasting::Prompt(prompt.id));
                             clipboard.paste();
                         }
                         return;
@@ -238,7 +264,9 @@ impl App {
                     _ => return,
                 }
             }
-            (_, Some(text)) if !held && !text.chars().any(char::is_control) => prompt.insert(text),
+            (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
+                prompt.field.insert(text)
+            }
             _ => return,
         }
         self.refresh();
@@ -267,7 +295,11 @@ impl App {
             }
             Some(Ask::Branch) => {
                 // Ветка из списка, а без подходящих в списке - набранная как есть.
-                let typed = self.find.prompt.as_ref().map(|prompt| prompt.text.clone());
+                let typed = self
+                    .find
+                    .prompt
+                    .as_ref()
+                    .map(|prompt| prompt.field.text.clone());
                 let picked = self
                     .find
                     .hits
@@ -282,12 +314,10 @@ impl App {
                     .for_each(|name| self.view(Target::Branch(name)));
             }
             Some(Ask::Review) => {
-                let link = self
-                    .find
-                    .prompt
-                    .take()
-                    .map(|prompt| prompt.text)
+                let link = (self.find.prompt.as_ref())
+                    .map(|prompt| prompt.field.text.clone())
                     .unwrap_or_default();
+                self.dismiss();
                 match git::review(&link) {
                     Some(review) => self.view(Target::Review(review)),
                     None => self.say("не похоже на ссылку merge request или pull request".into()),
@@ -328,9 +358,6 @@ impl App {
                 prompt.ask,
                 Ask::File | Ask::Branch | Ask::Checkout | Ask::Symbol
             );
-            self.find.grepped += 1;
-            // Ответ буфера обмена, запрошенный этой строкой, в следующую не попадёт.
-            self.find.pasting_prompt = false;
             self.redraw();
         }
     }
@@ -342,12 +369,12 @@ impl App {
             return;
         };
         self.find.searched += 1;
-        if prompt.text.is_empty() {
+        if prompt.field.text.is_empty() {
             self.find.found = Arc::default();
             return;
         }
         let snapshot = editor.buffer().snapshot();
-        let (id, query) = (self.find.searched, Query::new(&prompt.text));
+        let (id, query) = (self.find.searched, Query::new(&prompt.field.text));
         let proxy = self.proxy.clone();
         self.begin(Work::Searching);
         // ponytail: поток на каждую букву, без отмены прежних; общий поток с очередью,
@@ -533,17 +560,17 @@ impl App {
             Ask::Branch => (true, &self.review.branch_names),
             _ => (false, &self.find.files),
         };
-        let query = fuzzy::Query::new(&prompt.text);
+        let query = fuzzy::Query::new(&prompt.field.text);
         let scored = names
             .iter()
             .filter_map(|file| Some((query.path(file)?, file)));
         let mut scored: Vec<_> = scored.collect();
         // Буквы по порядку не нашлись нигде - набранное, возможно, с опечаткой: подходят имена
         // файлов, близкие к нему (чем меньше правок, тем выше).
-        if scored.is_empty() && prompt.text.chars().count() >= 3 && !branch {
+        if scored.is_empty() && prompt.field.text.chars().count() >= 3 && !branch {
             let close = names.iter().filter_map(|file| {
                 let name = file.rsplit('/').next().unwrap_or(file);
-                let distance = fuzzy::typo(&prompt.text, name)?;
+                let distance = fuzzy::typo(&prompt.field.text, name)?;
 
                 Some((-(distance as i32), file))
             });
@@ -748,9 +775,8 @@ pub(super) struct Finder {
     pub(super) listing: bool,
     /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
     pub(super) found: Arc<Vec<(usize, usize, usize)>>,
-    /// Номера последних запросов поиска в файле и по проекту: ответы на прежние отбрасываются.
+    /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
     pub(super) searched: u64,
-    pub(super) grepped: u64,
     /// Окошко поиска по проекту: найденное и выбранное.
     pub(super) grep: super::grep::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
@@ -758,8 +784,6 @@ pub(super) struct Finder {
     /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
     /// и конец найденного.
     pub(super) peek_at: Option<(PathBuf, Cursor, Cursor)>,
-    /// Вставку из буфера обмена просила строка ввода.
-    pub(super) pasting_prompt: bool,
 }
 
 impl Finder {

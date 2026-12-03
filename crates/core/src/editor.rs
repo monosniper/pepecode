@@ -762,11 +762,16 @@ enum Kind {
     Other,
 }
 
+/// Символ слова: буква, цифра или `_`.
+pub fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 impl Kind {
     fn of(ch: char) -> Self {
         if ch.is_whitespace() {
             Self::Space
-        } else if ch.is_alphanumeric() || ch == '_' {
+        } else if is_word(ch) {
             Self::Word
         } else {
             Self::Other

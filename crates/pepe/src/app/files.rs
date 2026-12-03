@@ -12,7 +12,7 @@ use std::{
 
 use pepe_core::{Buffer, Command, Editor};
 
-use super::{App, Ask, Event, Prompt, Stamp, project::after_close};
+use super::{App, Ask, Event, Prompt, Stamp};
 use crate::settings;
 
 /// Что сделано с файлом или каталогом на диске.
@@ -129,10 +129,13 @@ impl App {
         let Some(prompt) = self.find.prompt.take() else {
             return;
         };
-        let Some(name) = name(&prompt.text, true) else {
-            return self.say(format!("имя \"{}\" не годится", prompt.text));
+        let Some(name) = name(&prompt.field.text, true) else {
+            return self.say(format!("имя \"{}\" не годится", prompt.field.text));
         };
-        let (path, dir) = (self.file_ops.target.join(name), prompt.text.ends_with('/'));
+        let (path, dir) = (
+            self.file_ops.target.join(name),
+            prompt.field.text.ends_with('/'),
+        );
         self.file(move || {
             let made = if dir {
                 fs::create_dir_all(&path)
@@ -153,8 +156,8 @@ impl App {
         let Some(prompt) = self.find.prompt.take() else {
             return;
         };
-        let Some(name) = name(&prompt.text, false) else {
-            return self.say(format!("имя \"{}\" не годится", prompt.text));
+        let Some(name) = name(&prompt.field.text, false) else {
+            return self.say(format!("имя \"{}\" не годится", prompt.field.text));
         };
         let old = self.file_ops.target.clone();
         let new = old.with_file_name(name);
@@ -299,7 +302,6 @@ impl App {
                     .collect();
                 for &index in &doomed {
                     self.forget(index);
-                    self.active = after_close(self.active, index, self.tabs.len());
                 }
                 if !doomed.is_empty() {
                     self.settle();
@@ -346,8 +348,6 @@ pub(super) struct FileOps {
     pub(super) disk: HashMap<PathBuf, super::disk::Disk>,
     /// Выбранная кнопка вопроса о файле.
     pub(super) answer_at: usize,
-    /// Запись касается только этого файла: выбрано записать свой текст поверх диска.
-    pub(super) save_only: Option<PathBuf>,
 }
 
 #[cfg(test)]

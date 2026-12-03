@@ -1,7 +1,9 @@
 //! Строка ввода как обычное поле: курсор, выделение, правка и буфер обмена. Позиции - номера
 //! символов.
 
-use super::prompt::{Ask, Prompt};
+use pepe_core::is_word;
+
+use super::prompt::Ask;
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,7 +22,7 @@ impl super::App {
         let prompt = self.find.prompt.as_ref()?;
         let (area, scale) = self.pane_frame()?;
         let point = (self.mouse.at.x, self.mouse.at.y);
-        let input = prompt.input();
+        let input = prompt.field.input();
         if self.mouse.zone != super::Zone::Pane {
             return None;
         }
@@ -56,15 +58,12 @@ impl super::App {
         let Some(at) = self.input_point() else {
             return false;
         };
-        let now = std::time::Instant::now();
-        let double = (self.mouse.input_clicked.replace((now, at))).is_some_and(|(then, was)| {
-            was == at && now - then <= std::time::Duration::from_millis(400)
-        });
+        let double = self.mouse.input_clicks.press(std::time::Instant::now(), at) > 1;
         let select = self.mouse.modifiers.shift_key();
         if let Some(prompt) = &mut self.find.prompt {
             match double {
-                true => prompt.select_word(at),
-                false => prompt.place(at, select),
+                true => prompt.field.select_word(at),
+                false => prompt.field.place(at, select),
             }
         }
         // Клавиши - у поля, а не у редактора предпросмотра.
@@ -85,19 +84,25 @@ impl super::App {
         if let Some(at) = self.input_point()
             && let Some(prompt) = &mut self.find.prompt
         {
-            prompt.place(at, true);
+            prompt.field.place(at, true);
             self.redraw();
         }
     }
 }
 
-impl Prompt {
-    /// Строка ввода вопроса `ask` с текстом `text`; курсор - в конце.
-    pub(super) fn new(ask: Ask, text: String) -> Self {
+/// Поле ввода: текст, курсор и другой конец выделения. Позиции - номера символов.
+pub(super) struct Field {
+    pub(super) text: String,
+    pub(super) caret: usize,
+    pub(super) anchor: Option<usize>,
+}
+
+impl Field {
+    /// Поле с текстом `text`; курсор - в конце.
+    pub(super) fn new(text: String) -> Self {
         let caret = text.chars().count();
 
         Self {
-            ask,
             text,
             caret,
             anchor: None,
@@ -197,11 +202,11 @@ impl Prompt {
         (self.anchor, self.caret) = (Some(0), self.len());
     }
 
-    /// Выделяет слово у символа `at`.
+    /// Выделяет слово у символа `at`; не у слова - только ставит курсор.
     pub(super) fn select_word(&mut self, at: usize) {
         let at = at.min(self.len());
         let signs: Vec<char> = self.text.chars().collect();
-        let part = |sign: &char| sign.is_alphanumeric() || *sign == '_';
+        let part = |sign: &&char| is_word(**sign);
         let from = at
             - signs[..at]
                 .iter()
@@ -209,7 +214,7 @@ impl Prompt {
                 .take_while(|sign| part(sign))
                 .count();
         let to = at + signs[at..].iter().take_while(|sign| part(sign)).count();
-        (self.anchor, self.caret) = (Some(from), to);
+        (self.anchor, self.caret) = ((from < to).then_some(from), to);
     }
 
     fn len(&self) -> usize {
@@ -220,7 +225,7 @@ impl Prompt {
     /// у начала предыдущего.
     fn word(&self, at: usize, forward: bool) -> usize {
         let signs: Vec<char> = self.text.chars().collect();
-        let part = |sign: char| sign.is_alphanumeric() || sign == '_';
+        let part = is_word;
         let mut at = at;
         if forward {
             while at < signs.len() && !part(signs[at]) {
@@ -267,22 +272,81 @@ mod tests {
     use super::*;
 
     #[test]
-    fn field_moves_selects_and_edits_like_an_input() {
-        let mut prompt = Prompt::new(Ask::Find, "раз два три".into());
-        prompt.go(Step::WordLeft, false);
-        assert_eq!(prompt.caret, 8);
-        prompt.go(Step::WordLeft, true);
-        assert_eq!(prompt.selected_text().as_deref(), Some("два "));
-        prompt.insert("2 ");
-        assert_eq!(prompt.text, "раз 2 три");
-        prompt.go(Step::Home, false);
-        prompt.erase(false, true);
-        assert_eq!(prompt.text, " 2 три");
-        prompt.select_all();
-        prompt.erase(true, false);
-        assert_eq!((prompt.text.as_str(), prompt.caret), ("", 0));
-        prompt.set("ab_cd ef".into());
-        prompt.select_word(2);
-        assert_eq!(prompt.selected_text().as_deref(), Some("ab_cd"));
+    fn step_aside_from_a_selection_lands_on_its_edge() {
+        let mut field = Field::new("абвгд".into());
+        field.place(1, false);
+        field.place(3, true);
+        field.go(Step::Left, false);
+        assert_eq!((field.caret, field.selection()), (1, None));
+        field.place(3, true);
+        field.go(Step::Right, false);
+        assert_eq!((field.caret, field.selection()), (3, None));
+    }
+
+    #[test]
+    fn steps_stop_at_the_edges() {
+        let mut field = Field::new("аб".into());
+        field.go(Step::Right, false);
+        assert_eq!(field.caret, 2);
+        field.go(Step::Home, false);
+        field.go(Step::Left, false);
+        assert_eq!(field.caret, 0);
+        field.go(Step::WordLeft, false);
+        assert_eq!(field.caret, 0);
+        field.go(Step::End, true);
+        field.go(Step::WordRight, true);
+        assert_eq!(field.selection(), Some((0, 2)));
+    }
+
+    #[test]
+    fn erase_takes_the_selection_or_a_word_or_a_sign() {
+        let mut field = Field::new("раз два три".into());
+        field.erase(true, true);
+        assert_eq!(field.text, "раз два ");
+        field.erase(true, false);
+        assert_eq!(field.text, "раз два");
+        field.go(Step::Home, false);
+        field.erase(false, true);
+        assert_eq!(field.text, " два");
+        field.select_all();
+        field.erase(true, false);
+        assert_eq!((field.text.as_str(), field.caret), ("", 0));
+    }
+
+    #[test]
+    fn place_with_select_keeps_the_first_end() {
+        let mut field = Field::new("раз два три".into());
+        field.place(4, false);
+        field.place(7, true);
+        field.place(1, true);
+        assert_eq!(field.selected_text().as_deref(), Some("аз "));
+        field.place(5, false);
+        assert_eq!(field.selection(), None);
+    }
+
+    #[test]
+    fn select_word_takes_the_word_or_nothing() {
+        let mut field = Field::new("ab_cd ef".into());
+        field.select_word(2);
+        assert_eq!(field.selected_text().as_deref(), Some("ab_cd"));
+        field.select_word(5);
+        assert_eq!(field.selected_text().as_deref(), Some("ab_cd"));
+        field.select_word(8);
+        assert_eq!(field.selected_text().as_deref(), Some("ef"));
+        let mut field = Field::new("a - b".into());
+        field.select_word(2);
+        assert_eq!((field.caret, field.anchor), (2, None));
+    }
+
+    #[test]
+    fn insert_goes_between_multibyte_signs_over_the_selection() {
+        let mut field = Field::new("ёж".into());
+        field.place(1, false);
+        field.insert("—");
+        assert_eq!((field.text.as_str(), field.caret), ("ё—ж", 2));
+        field.place(0, false);
+        field.place(2, true);
+        field.insert("ü");
+        assert_eq!((field.text.as_str(), field.caret), ("üж", 1));
     }
 }
