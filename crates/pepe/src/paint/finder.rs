@@ -29,6 +29,8 @@ pub struct Preview<'a> {
     pub colors: Option<&'a Colors>,
     pub line: usize,
     pub found: (usize, usize),
+    /// Сдвиг колесом от места, где строка с найденным стоит в трети сверху, в строках.
+    pub shift: isize,
 }
 
 /// Где стоит окошко: левый край, верх, ширина, сколько строк у списка и у предпросмотра.
@@ -72,6 +74,20 @@ impl Painter {
         };
 
         HEAD + frame.rows + preview + 1
+    }
+
+    /// Стоит ли точка `point` редактора над предпросмотром.
+    pub fn over_preview(&mut self, point: (f64, f64), scale: f32, area: Area) -> bool {
+        let frame = self.finder_frame(scale, area);
+        let line = line_height(scale) as f64;
+        let top = f64::from(frame.top) + (HEAD + frame.rows + 1) as f64 * line;
+        let left = f64::from(frame.left);
+
+        frame.preview > 0
+            && point.0 >= left
+            && point.0 < left + f64::from(frame.width)
+            && point.1 >= top
+            && point.1 < top + frame.preview as f64 * line
     }
 
     /// Строка списка (её номер среди видимых) под точкой `point` редактора; `None` - мимо
@@ -212,7 +228,9 @@ impl Painter {
         canvas.fill(left, right, rule, scale.max(1.0) as usize, theme.shown);
         let first = HEAD + frame.rows + 1;
         // Строка с найденным - в трети предпросмотра сверху.
-        let start = preview.line.saturating_sub(frame.preview / 3);
+        let last = preview.lines.len().saturating_sub(frame.preview) as isize;
+        let start = preview.line as isize - (frame.preview / 3) as isize + preview.shift;
+        let start = start.clamp(0, last.max(0)) as usize;
         let digits = (start + frame.preview).to_string().len();
         let code = x + (digits + 2) as f32 * cell;
         let room = ((right - cell - code) / cell) as usize;

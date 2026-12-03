@@ -662,6 +662,7 @@ impl App {
                 colors: preview.colors.as_ref(),
                 line: line.line,
                 found: (line.column, line.column + line.found.1 - line.found.0),
+                shift: self.grep.shift,
             });
             let status = match (self.grep.busy, self.grep.lines.len(), self.grep.more) {
                 (true, ..) => "ищу…".to_owned(),
@@ -1485,8 +1486,39 @@ impl ApplicationHandler<Event> for App {
                     MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
                     MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
                 };
-                let page = self.finder_page();
-                self.roll_lines(rows.round() as isize, page);
+                let rows = rows.round() as isize;
+                let over = self.surface.as_ref().is_some_and(|surface| {
+                    let window = surface.window();
+                    let (area, scale) = (pane(window, self.split), scale(window, self.split));
+                    let point = (self.pointer.x, self.pointer.y);
+
+                    self.painter.over_preview(point, scale, area)
+                });
+                // Над предпросмотром колесо листает файл, над списком - список.
+                if over {
+                    let height = self.surface.as_ref().map_or(0, |surface| {
+                        let window = surface.window();
+                        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+
+                        self.painter.finder_frame(scale, area).preview
+                    }) as isize;
+                    let picked = self.grep.lines.get(self.grep.picked);
+                    let lines = self
+                        .grep
+                        .preview
+                        .as_ref()
+                        .map_or(0, |preview| preview.lines.len());
+                    if let Some(line) = picked {
+                        // Сдвиг не уводит предпросмотр за начало и конец файла.
+                        let base = line.line as isize - height / 3;
+                        let last = (lines as isize - height).max(0);
+                        self.grep.shift = (self.grep.shift + rows).clamp(-base, last - base);
+                    }
+                    self.redraw();
+                } else {
+                    let page = self.finder_page();
+                    self.roll_lines(rows, page);
+                }
             }
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {

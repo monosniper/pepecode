@@ -54,6 +54,8 @@ pub(super) struct Grep {
     pending: String,
     /// Файл выбранной строки для предпросмотра: путь, строки и цвета подсветки.
     pub(super) preview: Option<Preview>,
+    /// Сдвиг предпросмотра колесом; сбрасывается с выбором другой строки.
+    pub(super) shift: isize,
     /// Прошлое нажатие на строку списка: второе на ту же строку подряд открывает её.
     clicked: Option<(std::time::Instant, usize)>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
@@ -184,7 +186,7 @@ impl App {
             return;
         }
         (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-        (self.grep.picked, self.grep.top) = (0, 0);
+        (self.grep.picked, self.grep.top, self.grep.shift) = (0, 0, 0);
         self.grep.query = std::mem::take(&mut self.grep.pending);
         self.preview();
         self.redraw();
@@ -218,6 +220,7 @@ impl App {
     /// `page` видимых.
     pub(super) fn pick_line(&mut self, index: usize, page: usize) {
         self.grep.picked = index;
+        self.grep.shift = 0;
         let page = page.max(1);
         self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
         self.preview();
