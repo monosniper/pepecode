@@ -45,8 +45,14 @@ pub struct Server {
 
 impl Server {
     /// Запускает сервер командой `command` (программа и аргументы через пробел) в каталоге
-    /// проекта `root`. Его ответы приходят событием `Served`, конец работы - событием `Stopped`.
-    pub fn start(command: &str, root: &Path, proxy: EventLoopProxy<Event>) -> Result<Self, String> {
+    /// проекта `root`; `settings` - настройки, которые сервер спросит у редактора. Его ответы
+    /// приходят событием `Served`, конец работы - событием `Stopped`.
+    pub fn start(
+        command: &str,
+        root: &Path,
+        settings: Value,
+        proxy: EventLoopProxy<Event>,
+    ) -> Result<Self, String> {
         let mut words = command.split_whitespace();
         let program = words.next().ok_or("команда сервера пуста")?;
         let mut process = Command::new(program)
@@ -88,8 +94,16 @@ impl Server {
                 let sent = match (message.get("id"), message.get("method")) {
                     // Запрос сервера к редактору (настройки, регистрация возможностей) ждёт
                     // ответа: редактор отвечает пустым, иначе сервер может остановиться.
-                    (Some(request), Some(_)) => {
-                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": null});
+                    (Some(request), Some(method)) => {
+                        // На вопрос о настройках сервер получает их разделы из `settings`.
+                        let items = message.pointer("/params/items").and_then(Value::as_array);
+                        let result = match (method.as_str(), items) {
+                            (Some("workspace/configuration"), Some(items)) => {
+                                items.iter().map(|item| section(&settings, item)).collect()
+                            }
+                            _ => Value::Null,
+                        };
+                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": result});
 
                         replies.send((reply, None)).is_ok()
                     }
@@ -272,6 +286,35 @@ fn tool(name: &str, home: &Path) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
+/// Раздел настроек, о котором спрашивает сервер: `section` в `item` - путь через точку.
+fn section(settings: &Value, item: &Value) -> Value {
+    let path = item
+        .get("section")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let found = path
+        .split('.')
+        .try_fold(settings, |inside, key| inside.get(key));
+
+    found.cloned().unwrap_or(Value::Null)
+}
+
+/// Настройки, которые сервер модуля языка `module` спрашивает у редактора.
+pub fn settings(module: usize) -> Value {
+    match Language::MODULES[module] {
+        // Скрытые каталоги (копии проекта у агентов, кэши) не индексируются: на большом
+        // проекте с ними индексация не кончается.
+        "php" => json!({"intelephense": {"files": {"exclude": [
+            "**/.*/**",
+            "**/node_modules/**",
+            "**/bower_components/**",
+            "**/vendor/**/{Tests,tests}/**",
+            "**/vendor/**/vendor/**",
+        ]}}}),
+        _ => Value::Null,
+    }
+}
+
 /// Пишет сообщение с заголовком длины.
 fn write(output: &mut impl Write, message: &Value) -> std::io::Result<()> {
     let body = message.to_string();
@@ -381,6 +424,7 @@ pub fn initialize(root: &Path, options: Value) -> Value {
         "workspaceFolders": [{"uri": uri(root), "name": "project"}],
         "capabilities": {
             "window": {"workDoneProgress": true},
+            "workspace": {"configuration": true},
             "textDocument": {
                 "definition": {"linkSupport": true},
                 "implementation": {"linkSupport": true},
@@ -447,6 +491,12 @@ mod tests {
             [place("/p/a.rs"), place("/p/b.rs")]
         );
         assert_eq!(locations(&Value::Null), []);
+        let asked = json!({"section": "intelephense.files"});
+        assert!(section(&settings(0), &asked)["exclude"].is_array());
+        assert_eq!(
+            section(&settings(0), &json!({"section": "editor"})),
+            Value::Null
+        );
         assert_eq!(
             locations(&json!([{"uri": "http://x", "range": start}, 5])),
             []

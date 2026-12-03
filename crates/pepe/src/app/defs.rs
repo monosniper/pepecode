@@ -165,7 +165,7 @@ impl App {
             _ => Value::Null,
         };
         log!("запуск языкового сервера: {command}");
-        match Server::start(command, root, self.proxy.clone()) {
+        match Server::start(command, root, lsp::settings(module), self.proxy.clone()) {
             Ok(mut server) => {
                 let id = server.request("initialize", lsp::initialize(root, options));
                 let service = Service {
@@ -195,13 +195,20 @@ impl App {
             let kind = message
                 .pointer("/params/value/kind")
                 .and_then(Value::as_str);
+            let done = message
+                .pointer("/params/value/percentage")
+                .and_then(Value::as_u64);
             match (method, kind) {
                 ("indexingStarted", _) | (_, Some("begin")) => service.working += 1,
                 ("indexingEnded", _) | (_, Some("end")) => {
-                    service.working = service.working.saturating_sub(1)
+                    service.working = service.working.saturating_sub(1);
                 }
+                (_, Some("report")) => {}
                 _ => return,
             }
+            // Доля сделанного, если сервер её сообщает, идёт в подпись индексации.
+            let busy = service.working > 0;
+            self.indexed = done.or(self.indexed).filter(|_| busy);
             ask(service);
 
             return self.rest();

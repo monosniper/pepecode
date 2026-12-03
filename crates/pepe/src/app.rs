@@ -234,6 +234,8 @@ struct App {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
+    /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
+    indexed: Option<u64>,
     /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
     /// нет) и модули, серверы которых сейчас готовятся.
     provided: HashMap<usize, String>,
@@ -649,8 +651,19 @@ impl App {
             String::new()
         };
         let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        let work =
-            (self.busy.first()).map_or(String::new(), |work| format!(" · {sign} {work}…{spent}"));
+        // Индексация показывает ещё и полосу сделанного, когда сервер сообщает долю.
+        let done = self
+            .indexed
+            .filter(|_| self.busy.first() == Some(&INDEXING))
+            .map(|done| {
+                let filled = (done as usize).min(100) / 10;
+
+                format!(" {}{} {done}%", "█".repeat(filled), "░".repeat(10 - filled))
+            });
+        let done = done.unwrap_or_default();
+        let work = (self.busy.first()).map_or(String::new(), |work| {
+            format!(" · {sign} {work}…{done}{spent}")
+        });
         let work = match self.permits.front() {
             Some((_, _, about, _)) => {
                 format!(
@@ -1371,6 +1384,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         changes: HashMap::new(),
         services: HashMap::new(),
         commands: settings.servers.clone(),
+        indexed: None,
         provided: HashMap::new(),
         providing: HashSet::new(),
         settings: settings.clone(),
