@@ -263,18 +263,29 @@ fn inspect(
 }
 
 /// Строки (от нуля) текста `text` файла `file`, изменённые или добавленные от его версии в
-/// `HEAD`; `None` - файла нет в `HEAD` или git нет: тогда весь файл новый.
+/// `HEAD`; `None` - файла нет в `HEAD` или git нет: тогда весь файл новый. Файл из
+/// `.gitignore` не свой: изменённых строк у него нет.
 fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<std::collections::HashSet<usize>> {
     let relative = file.strip_prefix(root).ok()?;
-    let head = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .arg("show")
-        .arg(format!("HEAD:{}", relative.display()))
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())?;
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+    };
+    let relative = relative.to_string_lossy();
+    // `./` - путь от каталога проекта, а не от корня репозитория.
+    let head =
+        git(&["show", &format!("HEAD:./{relative}")]).filter(|output| output.status.success());
+    let Some(head) = head else {
+        let ignored = git(&["check-ignore", "-q", "--", &relative])
+            .is_some_and(|output| output.status.success());
+
+        return ignored.then(std::collections::HashSet::new);
+    };
     let place = std::env::temp_dir().join(format!(
         "pepe-diff-{}-{}",
         std::process::id(),
@@ -369,6 +380,31 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignored_file_has_no_changed_lines_and_new_file_is_whole() {
+        let root = std::env::temp_dir().join(format!("pepe-ignored-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| {
+            let done = Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        fs::write(root.join(".gitignore"), "ignored.php\n").unwrap();
+        fs::write(root.join("ignored.php"), "a\n").unwrap();
+        fs::write(root.join("new.php"), "a\n").unwrap();
+        assert_eq!(
+            changed_lines(&root, &root.join("ignored.php"), "a\n"),
+            Some(Default::default())
+        );
+        assert_eq!(changed_lines(&root, &root.join("new.php"), "a\n"), None);
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn added_lines_come_from_hunk_headers() {
