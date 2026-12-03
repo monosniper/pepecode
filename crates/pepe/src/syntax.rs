@@ -493,6 +493,13 @@ pub fn declared(text: &str) -> Vec<(String, usize, usize)> {
     found.collect()
 }
 
+/// Виды узлов подключений: `use` в PHP и Rust, `import` в JavaScript и TypeScript.
+const IMPORTS: [&str; 3] = [
+    "namespace_use_declaration",
+    "use_declaration",
+    "import_statement",
+];
+
 /// Добавляет в `found` свёртки дерева разбора: узлы длиной от трёх строк, кроме корня. Последняя
 /// строка узла остаётся видна: на ней закрывающая скобка или тег.
 fn folds(tree: Option<&Tree>, found: &mut Folds) {
@@ -507,6 +514,16 @@ fn folds(tree: Option<&Tree>, found: &mut Folds) {
         let last = end.row.saturating_sub(usize::from(end.column == 0));
         if node.is_named() && node.parent().is_some() && last >= start.row + 2 {
             found.push((start.row, last - 1));
+        }
+        // Подряд идущие строки подключений сворачиваются вместе под первой из них.
+        let import = |node: &tree_sitter::Node| IMPORTS.contains(&node.kind());
+        if import(&node) && !node.prev_sibling().is_some_and(|before| import(&before)) {
+            let run = std::iter::successors(Some(node), |node| node.next_sibling().filter(import));
+            let end = run.last().map_or(end, |last| last.end_position());
+            let last = end.row.saturating_sub(usize::from(end.column == 0));
+            if last > start.row {
+                found.push((start.row, last));
+            }
         }
         if cursor.goto_first_child() {
             continue;
@@ -653,6 +670,10 @@ mod tests {
         let (_, folds, ..) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
 
         assert_eq!(folds, [(0, 4), (1, 3)]);
+
+        let php = "<?php\nnamespace A;\n\nuse B\\C;\nuse D\\E;\nuse F;\n\nclass G {}\n";
+        let (_, folds, ..) = colors(&mut HashMap::new(), Language::Php, php.as_bytes()).unwrap();
+        assert_eq!(folds, [(3, 5)]);
     }
 
     #[test]
