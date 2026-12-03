@@ -347,6 +347,7 @@ impl App {
                     .map(|editor| editor.buffer().path().to_owned())
                     .collect();
                 open.iter().for_each(|path| self.resolve(path));
+                self.reask_symbols();
             }
 
             return;
@@ -371,6 +372,7 @@ impl App {
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.
                 (0..self.tabs.len()).for_each(|index| self.tell_server(index));
+                self.reask_symbols();
             }
             (Asked::Start, Some(failure)) => {
                 // Сервер, который не начал работу, останавливается: следующий вопрос

@@ -1,5 +1,6 @@
 //! Архивы во вкладке: список содержимого и распаковка в папку рядом. zip и tar (с gzip)
-//! читаются сами; tar.xz, tar.bz2, tar.zst - через системный `tar`; 7z и rar - только
+//! читаются сами; tar.xz, tar.bz2, tar.zst - разжатые системными `xz`, `bzip2`, `zstd`,
+//! распаковываются системным `tar`; 7z и rar - только
 //! распаковка программами `7z` и `unrar`, если они стоят.
 
 use std::{
@@ -46,6 +47,16 @@ pub struct Listing {
     pub size: u64,
 }
 
+/// Программа, распаковывающая сжатый tar `path` по его расширению.
+fn unpacker(path: &Path) -> &'static str {
+    let name = path.to_string_lossy().to_ascii_lowercase();
+    match () {
+        _ if name.ends_with(".xz") || name.ends_with(".txz") => "xz",
+        _ if name.ends_with(".zst") || name.ends_with(".tzst") => "zstd",
+        _ => "bzip2",
+    }
+}
+
 /// Формат архива по имени файла; `None` - не архив.
 pub fn format(path: &Path) -> Option<Format> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
@@ -90,53 +101,51 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
                 add(name, entry.size(), entry.is_dir());
             }
         }
-        Format::Tar | Format::TarGz => {
-            let file = BufReader::new(File::open(path).map_err(|error| error.to_string())?);
-            let reader: Box<dyn Read> = match format {
-                Format::TarGz => Box::new(flate2::read::GzDecoder::new(file)),
-                _ => Box::new(file),
+        Format::Tar | Format::TarGz | Format::TarOther => {
+            let file = File::open(path).map_err(|error| error.to_string())?;
+            // Сжатый xz, bzip2 или zstd tar распаковывает в поток системная программа.
+            let mut unpacker = match format {
+                Format::TarOther => Some(
+                    Command::new(unpacker(path))
+                        .arg("-dc")
+                        .stdin(file.try_clone().map_err(|error| error.to_string())?)
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .map_err(|error| format!("{}: {error}", unpacker(path)))?,
+                ),
+                _ => None,
+            };
+            let reader: Box<dyn Read> = match (format, &mut unpacker) {
+                (Format::TarGz, _) => Box::new(flate2::read::GzDecoder::new(BufReader::new(file))),
+                (_, Some(unpacker)) => {
+                    Box::new(unpacker.stdout.take().ok_or("нет вывода распаковки")?)
+                }
+                _ => Box::new(BufReader::new(file)),
             };
             let mut tar = tar::Archive::new(reader);
-            for entry in tar.entries().map_err(|error| error.to_string())? {
-                let entry = entry.map_err(|error| error.to_string())?;
-                let name = entry.path().map_err(|error| error.to_string())?;
-                let dir = entry.header().entry_type().is_dir();
-                add(
-                    name.to_string_lossy().into_owned(),
-                    entry.header().size().unwrap_or(0),
-                    dir,
-                );
+            let listed = tar
+                .entries()
+                .map_err(|error| error.to_string())
+                .and_then(|entries| {
+                    for entry in entries {
+                        let entry = entry.map_err(|error| error.to_string())?;
+                        let name = entry.path().map_err(|error| error.to_string())?;
+                        let dir = entry.header().entry_type().is_dir();
+                        add(
+                            name.to_string_lossy().into_owned(),
+                            entry.header().size().unwrap_or(0),
+                            dir,
+                        );
+                    }
+                    Ok(())
+                });
+            drop(tar);
+            if let Some(mut unpacker) = unpacker {
+                let _ = unpacker.kill();
+                let _ = unpacker.wait();
             }
-        }
-        Format::TarOther => {
-            let listed = Command::new("tar")
-                .arg("-tvf")
-                .arg(path)
-                .stderr(Stdio::piped())
-                .output()
-                .map_err(|error| format!("tar: {error}"))?;
-            if !listed.status.success() {
-                let error = String::from_utf8_lossy(&listed.stderr);
-                return Err(error
-                    .lines()
-                    .next()
-                    .unwrap_or("tar не прочитал архив")
-                    .to_owned());
-            }
-            // `-rw-r--r-- user/group 1234 2024-01-01 12:00 путь`
-            for line in String::from_utf8_lossy(&listed.stdout).lines() {
-                let parts: Vec<&str> = line
-                    .splitn(6, char::is_whitespace)
-                    .filter(|part| !part.is_empty())
-                    .collect();
-                let size = parts.get(2).and_then(|size| size.parse().ok()).unwrap_or(0);
-                let name = line
-                    .split_whitespace()
-                    .skip(5)
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                add(name, size, line.starts_with('d'));
-            }
+            listed?;
         }
         Format::Gz => return Err("сжатый файл, не архив: распаковка даст один файл".into()),
         Format::SevenZ => return Err("архивы 7z читаются только распаковкой".into()),
@@ -294,6 +303,41 @@ mod tests {
         assert_eq!(size(512), "512 Б");
         assert_eq!(size(1536), "1.5 КБ");
         assert_eq!(size(56 << 20), "56.0 МБ");
+    }
+
+    #[test]
+    fn tar_xz_is_listed_through_xz_with_names_and_sizes_intact() {
+        let place = std::env::temp_dir().join(format!("pepe-tarxz-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&place);
+        fs::create_dir_all(&place).unwrap();
+        let mut plain = Vec::new();
+        let mut tar = tar::Builder::new(&mut plain);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1536);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "a  b.txt", &[0u8; 1536][..])
+            .unwrap();
+        tar.into_inner().unwrap();
+        let packed = place.join("data.tar.xz");
+        let mut xz = Command::new("xz")
+            .args(["-c"])
+            .stdin(Stdio::piped())
+            .stdout(File::create(&packed).unwrap())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut xz.stdin.take().unwrap(), &plain).unwrap();
+        assert!(xz.wait().unwrap().success());
+        let listed = list(&packed, Format::TarOther);
+        fs::remove_dir_all(&place).unwrap();
+
+        assert_eq!(format(&packed), Some(Format::TarOther));
+        let listed = listed.unwrap();
+        assert_eq!(
+            listed.entries,
+            [("a  b.txt".to_owned(), "1.5 КБ".to_owned())]
+        );
+        assert_eq!(listed.size, 1536);
     }
 
     #[test]
