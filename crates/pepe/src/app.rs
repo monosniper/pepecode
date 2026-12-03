@@ -85,6 +85,8 @@ const DEFINING: &str = "спрашиваю языковой сервер";
 const BLAME: f32 = 190.0;
 const PROVIDING: &str = "готовлю языковой сервер";
 const INDEXING: &str = "языковой сервер индексирует проект";
+/// Полная индексация после первого скана: редактор уже отвечает, кроме поиска использований.
+const REFERENCING: &str = "строится индекс использований";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -857,7 +859,7 @@ impl App {
         // Индексация показывает ещё и полосу сделанного, когда сервер сообщает долю.
         let done = self
             .indexed
-            .filter(|_| self.busy.first() == Some(&INDEXING))
+            .filter(|_| matches!(self.busy.first(), Some(&INDEXING | &REFERENCING)))
             .map(|done| {
                 let filled = (done as usize).min(100) / 10;
 

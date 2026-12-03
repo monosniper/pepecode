@@ -9,7 +9,7 @@ use std::{
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, Zone, menu::FEW};
+use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, REFERENCING, Zone, menu::FEW};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -56,9 +56,19 @@ pub(super) struct Service {
     opened: HashMap<PathBuf, (u64, i64)>,
     /// Вопрос, заданный до готовности сервера.
     wanted: Option<Question>,
-    /// Сколько работ (индексация проекта) сервер начал и не закончил: вопрос ждёт их конца,
-    /// иначе сервер ответил бы по неполному индексу.
+    /// Сколько работ (индексация проекта) сервер начал и не закончил.
     working: usize,
+    /// Первая работа сервера закончена. Вопросы ждут только её: это быстрый скан классов,
+    /// без которого ответ был бы по неполному индексу. Следующая работа PHPantom - полная
+    /// индексация ради поиска использований - идёт минутами, и вопросы её не ждут.
+    scanned: bool,
+}
+
+impl Service {
+    /// Вопросы к серверу пока придержаны: он ещё не закончил первый скан проекта.
+    fn scanning(&self) -> bool {
+        self.working > 0 && !self.scanned
+    }
 }
 
 impl App {
@@ -271,6 +281,7 @@ impl App {
                     opened: HashMap::new(),
                     wanted: None,
                     working: 0,
+                    scanned: false,
                 };
                 self.services.insert(command.to_owned(), service);
             }
@@ -337,7 +348,7 @@ impl App {
         let command = self.provided.get(&language.module());
         if let Some(service) = command.and_then(|command| self.services.get_mut(command))
             && service.ready
-            && service.working == 0
+            && !service.scanning()
         {
             send(service, question);
         }
@@ -359,7 +370,7 @@ impl App {
         let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
             return;
         };
-        if !service.ready || service.working > 0 || !editor.buffer().is_supported() {
+        if !service.ready || service.scanning() || !editor.buffer().is_supported() {
             return;
         }
         let mut asked = Vec::new();
@@ -439,6 +450,7 @@ impl App {
                 ("indexingStarted", _) | (_, Some("begin")) => service.working += 1,
                 ("indexingEnded", _) | (_, Some("end")) => {
                     service.working = service.working.saturating_sub(1);
+                    service.scanned = true;
                 }
                 (_, Some("report")) => {}
                 _ => return,
@@ -447,7 +459,7 @@ impl App {
             let busy = service.working > 0;
             self.indexed = done.or(self.indexed).filter(|_| busy);
             ask(service);
-            let idle = service.working == 0;
+            let idle = !service.scanning();
             self.rest();
             if idle {
                 let open: Vec<PathBuf> = self
@@ -659,11 +671,13 @@ impl App {
             service.wanted.is_some() || service.asked.values().any(places)
         };
         self.busy
-            .retain(|&work| work != DEFINING && work != INDEXING);
-        if self.services.values().any(|service| service.working > 0) {
+            .retain(|&work| ![DEFINING, INDEXING, REFERENCING].contains(&work));
+        if self.services.values().any(Service::scanning) {
             self.busy.push(INDEXING);
         } else if self.services.values().any(waiting) {
             self.busy.push(DEFINING);
+        } else if self.services.values().any(|service| service.working > 0) {
+            self.busy.push(REFERENCING);
         }
         self.redraw();
     }
@@ -678,9 +692,9 @@ fn constructs(editor: &pepe_core::Editor) -> bool {
     before.trim_end_matches(name).trim_end().ends_with("new")
 }
 
-/// Отправляет готовому серверу отложенный вопрос, когда он закончил индексацию.
+/// Отправляет готовому серверу отложенный вопрос, когда он закончил первый скан проекта.
 fn ask(service: &mut Service) {
-    if service.working > 0 {
+    if service.scanning() {
         return;
     }
     if let Some(question) = service.wanted.take() {
