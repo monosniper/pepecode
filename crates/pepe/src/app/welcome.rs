@@ -56,6 +56,7 @@ impl App {
             watcher.watch(&root);
         }
         self.checked.clear();
+        self.check_seen.clear();
         self.tree = Tree::new(root.clone());
         self.tree_glide.stop();
         self.split.panel = self.kept;

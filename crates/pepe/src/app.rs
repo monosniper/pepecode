@@ -170,7 +170,7 @@ pub enum Event {
     /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
     Grepped(u64, Vec<grep::Line>, bool, Option<String>),
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
-    Checked(Vec<(PathBuf, Vec<problems::Problem>)>, bool),
+    Checked(checks::Checked),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
     Informed(u64, info::Info),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
@@ -372,6 +372,11 @@ struct App {
     problems: HashMap<PathBuf, Vec<problems::Problem>>,
     served: HashMap<PathBuf, Vec<problems::Problem>>,
     checked: HashMap<PathBuf, Vec<problems::Problem>>,
+    /// Очередь рабочего потока своих проверок, номер последнего задания и номер задания,
+    /// чей итог показан для файла: старый итог не затирает свежий.
+    check_queue: Option<std::sync::mpsc::Sender<checks::Job>>,
+    check_generation: u64,
+    check_seen: HashMap<PathBuf, u64>,
     /// Номер ожидания проверки показанного файла после правки.
     /// Срок проверки показанного файла после затихшего набора.
     check_at: Option<(Instant, PathBuf)>,
@@ -1705,7 +1710,7 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
 
-            Event::Checked(results, whole) => return self.checked(results, whole),
+            Event::Checked(checked) => return self.checked(checked),
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
@@ -2422,6 +2427,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         problems: HashMap::new(),
         served: HashMap::new(),
         checked: HashMap::new(),
+        check_queue: None,
+        check_generation: 0,
+        check_seen: HashMap::new(),
         check_at: None,
         tip: None,
         lingering: None,

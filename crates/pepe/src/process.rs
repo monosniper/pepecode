@@ -26,17 +26,24 @@ pub fn end(mut process: Child) {
     });
 }
 
+/// Что сказала завершившаяся программа: успешно ли, её stdout и stderr.
+pub struct Ran {
+    pub success: bool,
+    pub said: String,
+    pub failed: String,
+}
+
 /// Запускает программу в своей группе процессов и ждёт её не дольше `limit`: дольше - группа
-/// убивается целиком, с потомками (`ssh`, `git-remote-https`), державшими каналы вывода. Ввода с экрана
-/// она не ждёт: пароль не спрашивается ни в терминале, ни окном. `input` уходит в её stdin.
-/// Возвращает её вывод; при отказе - её сообщение об ошибке.
-pub fn call(
+/// убивается целиком, с потомками (`ssh`, `git-remote-https`), державшими каналы вывода.
+/// Ввода с экрана она не ждёт: пароль не спрашивается ни в терминале, ни окном. `input` уходит
+/// в её stdin. `Err` - не запустилась или не уложилась в срок.
+pub fn run(
     program: &str,
     arguments: &[&str],
     directory: Option<&Path>,
     input: Option<&str>,
     limit: Duration,
-) -> Result<String, String> {
+) -> Result<Ran, String> {
     let mut command = Command::new(program);
     command
         .process_group(0)
@@ -90,17 +97,34 @@ pub fn call(
             .unwrap_or_default()
     };
     let (said, failed) = (join(said), join(failed));
-    match status {
-        Some(status) if status.success() => Ok(said),
-        Some(_) => Err(if failed.trim().is_empty() {
-            said
-        } else {
-            failed
-        }
-        .trim()
-        .to_owned()),
-        None => Err(format!("нет ответа за {} с", limit.as_secs())),
+    let status = status.ok_or_else(|| format!("нет ответа за {} с", limit.as_secs()))?;
+
+    Ok(Ran {
+        success: status.success(),
+        said,
+        failed,
+    })
+}
+
+/// Как `run`, но успех - это вывод программы, а отказ - её сообщение об ошибке.
+pub fn call(
+    program: &str,
+    arguments: &[&str],
+    directory: Option<&Path>,
+    input: Option<&str>,
+    limit: Duration,
+) -> Result<String, String> {
+    let ran = run(program, arguments, directory, input, limit)?;
+    if ran.success {
+        return Ok(ran.said);
     }
+    let failed = if ran.failed.trim().is_empty() {
+        ran.said
+    } else {
+        ran.failed
+    };
+
+    Err(failed.trim().to_owned())
 }
 
 #[cfg(test)]

@@ -3,11 +3,14 @@
 //! текста), остальные - изменённые в git или весь проект - в фоне.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Sender},
+    },
     thread,
     time::Duration,
 };
@@ -21,6 +24,8 @@ use crate::settings::Check;
 pub const COPY: &str = ".pepe-check-";
 /// Пауза после правки, после которой показанный файл проверяется.
 const SETTLE: Duration = Duration::from_millis(800);
+/// Срок одной команды проверки.
+const LIMIT: Duration = Duration::from_secs(120);
 /// Сколько файлов уходит одной команде проверки.
 const BATCH: usize = 100;
 static RUNS: AtomicU64 = AtomicU64::new(0);
@@ -29,6 +34,26 @@ static RUNS: AtomicU64 = AtomicU64::new(0);
 pub struct Target {
     pub path: PathBuf,
     pub text: Option<Snapshot>,
+}
+
+/// Задание рабочему потоку проверок.
+pub(super) struct Job {
+    root: PathBuf,
+    checks: Vec<Check>,
+    targets: Vec<Target>,
+    /// Проверка всей области: её итог снимает замечания с выпавших файлов.
+    whole: bool,
+    lines_only: bool,
+    generation: u64,
+}
+
+/// Итог проверки: замечания файлов, у которых они есть, множество всех проверенных файлов,
+/// проверка ли это всей области и номер поколения.
+pub struct Checked {
+    pub found: Vec<(PathBuf, Vec<Problem>)>,
+    pub checked: HashSet<PathBuf>,
+    pub whole: bool,
+    pub generation: u64,
 }
 
 impl App {
@@ -56,66 +81,163 @@ impl App {
     }
 
     /// Проверяет файлы области из настроек: изменённые в git (без git - правленые вкладки) или
-    /// весь проект. Файлы, которые выпали из области, теряют замечания.
+    /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
+    /// области, теряют замечания.
     pub(super) fn check_scope(&mut self) {
         if self.settings.checks.is_empty() || !self.has_project() {
             return;
         }
-        let (root, whole) = (self.tree.root().to_owned(), self.settings.whole_project);
-        let dirty: Vec<PathBuf> = (self.tabs.iter())
+        let dirty: Vec<Target> = (self.tabs.iter())
             .filter(|editor| editor.is_dirty())
-            .map(|editor| editor.buffer().path().to_owned())
+            .map(|editor| Target {
+                path: editor.buffer().path().to_owned(),
+                text: Some(editor.buffer().snapshot()),
+            })
             .collect();
-        let (checks, proxy) = (self.settings.checks.clone(), self.proxy.clone());
-        thread::spawn(move || {
-            let mut files = scope(&root, whole);
-            files.extend(dirty);
-            files.sort();
-            files.dedup();
-            let targets = files.into_iter().map(|path| Target { path, text: None });
-            let results = inspect(&root, &checks, targets.collect(), !whole);
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Checked(results, true));
-        });
+        self.run_checks(dirty, true);
     }
 
-    /// Проверяет файлы `targets` в фоне; итог приходит событием `Checked`.
+    /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) в очередь рабочего
+    /// потока; итог приходит событием `Checked`.
     pub(super) fn run_checks(&mut self, targets: Vec<Target>, whole: bool) {
-        let (root, checks, proxy) = (
-            self.tree.root().to_owned(),
-            self.settings.checks.clone(),
-            self.proxy.clone(),
-        );
-        let lines_only = !self.settings.whole_project;
-        thread::spawn(move || {
-            let results = inspect(&root, &checks, targets, lines_only);
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Checked(results, whole));
-        });
+        self.check_generation += 1;
+        let job = Job {
+            root: self.tree.root().to_owned(),
+            checks: self.settings.checks.clone(),
+            targets,
+            whole,
+            lines_only: !self.settings.whole_project,
+            generation: self.check_generation,
+        };
+        let proxy = self.proxy.clone();
+        let queue = self.check_queue.get_or_insert_with(|| worker(proxy));
+        let _ = queue.send(job);
     }
 
-    /// Замечания проверок пришли: у каждого проверенного файла они заменяют прежние. Итог
-    /// проверки всей области (`whole`) снимает замечания с файлов, которые из неё выпали,
-    /// кроме открытых во вкладках.
-    pub(super) fn checked(&mut self, results: Vec<(PathBuf, Vec<Problem>)>, whole: bool) {
+    /// Замечания проверок пришли: у каждого проверенного файла они заменяют прежние, если
+    /// этот итог не старше уже показанного для файла. Итог проверки всей области снимает
+    /// замечания с файлов, которые из неё выпали, кроме открытых во вкладках.
+    pub(super) fn checked(&mut self, checked: Checked) {
+        let Checked {
+            found,
+            checked,
+            whole,
+            generation,
+        } = checked;
+        let mut found: HashMap<PathBuf, Vec<Problem>> = found.into_iter().collect();
+        let fresh = |known: &HashMap<PathBuf, u64>, path: &PathBuf| {
+            known.get(path).is_none_or(|&seen| seen <= generation)
+        };
+        let mut touched = Vec::new();
         if whole {
-            let kept: Vec<&PathBuf> = results.iter().map(|(path, _)| path).collect();
             let gone: Vec<PathBuf> = (self.checked.keys())
-                .filter(|path| !kept.contains(path) && self.tab_of(path).is_none())
+                .filter(|path| !checked.contains(*path) && self.tab_of(path).is_none())
+                .filter(|path| fresh(&self.check_seen, path))
                 .cloned()
                 .collect();
             for path in gone {
                 self.checked.remove(&path);
-                self.remerge(&path);
+                touched.push(path);
             }
         }
-        for (path, problems) in results {
+        for path in checked {
+            if !fresh(&self.check_seen, &path) {
+                continue;
+            }
+            self.check_seen.insert(path.clone(), generation);
+            let problems = found.remove(&path).unwrap_or_default();
+            if self.checked.get(&path).map_or(&[][..], Vec::as_slice) == problems.as_slice() {
+                continue;
+            }
             match problems.is_empty() {
                 true => self.checked.remove(&path),
                 false => self.checked.insert(path.clone(), problems),
             };
+            touched.push(path);
+        }
+        for path in touched {
             self.remerge(&path);
         }
+    }
+}
+
+/// Рабочий поток проверок: задания, накопившиеся за прогон прошлого, сливаются - последняя
+/// проверка области заменяет прежние, проверки файлов объединяются по пути (свежий текст).
+fn worker(proxy: winit::event_loop::EventLoopProxy<Event>) -> Sender<Job> {
+    let (jobs, queue) = mpsc::channel::<Job>();
+    thread::spawn(move || {
+        while let Ok(first) = queue.recv() {
+            let mut scope: Option<Job> = None;
+            let mut files: Option<Job> = None;
+            for job in std::iter::once(first).chain(queue.try_iter()) {
+                let slot = if job.whole { &mut scope } else { &mut files };
+                match slot {
+                    Some(known) => {
+                        let mut merged: HashMap<PathBuf, Target> = (known.targets.drain(..))
+                            .map(|target| (target.path.clone(), target))
+                            .collect();
+                        let Job {
+                            root,
+                            checks,
+                            targets,
+                            whole,
+                            lines_only,
+                            generation,
+                        } = job;
+                        merged.extend(
+                            targets
+                                .into_iter()
+                                .map(|target| (target.path.clone(), target)),
+                        );
+                        *known = Job {
+                            root,
+                            checks,
+                            targets: merged.into_values().collect(),
+                            whole,
+                            lines_only,
+                            generation,
+                        };
+                    }
+                    None => *slot = Some(job),
+                }
+            }
+            for job in scope.into_iter().chain(files) {
+                let checked = inspect_job(job);
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                if proxy.send_event(Event::Checked(checked)).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+
+    jobs
+}
+
+/// Прогоняет задание: файлы области (у проверки всей области) и файлы задания.
+fn inspect_job(job: Job) -> Checked {
+    let Job {
+        root,
+        checks,
+        mut targets,
+        whole,
+        lines_only,
+        generation,
+    } = job;
+    if whole {
+        let given: HashSet<PathBuf> = targets.iter().map(|target| target.path.clone()).collect();
+        let listed = scope(&root, !lines_only)
+            .into_iter()
+            .filter(|path| !given.contains(path));
+        targets.extend(listed.map(|path| Target { path, text: None }));
+    }
+    let (found, checked) = inspect(&root, &checks, targets, lines_only);
+
+    Checked {
+        found,
+        checked,
+        whole,
+        generation,
     }
 }
 
@@ -165,34 +287,33 @@ fn scope(root: &Path, whole: bool) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Прогоняет проверки по файлам `targets`: правленые - по копии текста во временном каталоге.
-/// Каждому проверенному файлу - его замечания (пустой список - замечаний нет).
-/// `lines_only` - замечания остаются только к строкам, изменённым от `HEAD` (новый файл - весь).
+/// Прогоняет проверки по файлам `targets`, подходящим хотя бы одной: правленые - по копии
+/// текста рядом с файлом. Возвращает замечания файлов, у которых они есть, и все проверенные
+/// файлы. Текст файла читается, только когда к нему есть замечание. `lines_only` - замечания
+/// остаются только к строкам, изменённым от `HEAD` (новый файл - весь).
 fn inspect(
     root: &Path,
     checks: &[Check],
     targets: Vec<Target>,
     lines_only: bool,
-) -> Vec<(PathBuf, Vec<Problem>)> {
+) -> (Vec<(PathBuf, Vec<Problem>)>, HashSet<PathBuf>) {
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
-    // Копия правленого текста лежит под тем же именем, что файл: проверки смотрят на имя.
+    let wanted = |path: &Path| checks.iter().any(|check| fits(check, path));
     let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
     let mut files = Vec::new();
     for (index, target) in targets.into_iter().enumerate() {
-        let text = match &target.text {
+        if !wanted(&target.path) {
+            continue;
+        }
+        let checked = match &target.text {
+            // Копия - рядом с файлом и кончается его именем: проверки ищут окружение файла
+            // (`vendor`, git) вверх по каталогам и смотрят на имя.
             Some(snapshot) => {
                 let mut bytes = Vec::new();
                 // Запись в память не отказывает.
                 let _ = snapshot.write_to(&mut bytes);
-                String::from_utf8_lossy(&bytes).into_owned()
-            }
-            None => fs::read_to_string(&target.path).unwrap_or_default(),
-        };
-        let checked = match target.text.is_some() {
-            // Копия - рядом с файлом: проверки ищут окружение файла (`vendor`, git) вверх
-            // по каталогам от него.
-            true => {
+                let text = String::from_utf8_lossy(&bytes).into_owned();
                 let name = target
                     .path
                     .file_name()
@@ -205,18 +326,16 @@ fn inspect(
                     continue;
                 }
                 copies.insert(copy.clone(), target.path.clone());
+                texts.insert(target.path.clone(), text);
                 copy
             }
-            false => target.path.clone(),
+            None => target.path.clone(),
         };
-        texts.insert(target.path.clone(), text);
         files.push((checked, target.path));
     }
-    let mut found: HashMap<PathBuf, Vec<Problem>> = files
-        .iter()
-        .map(|(_, real)| (real.clone(), Vec::new()))
-        .collect();
-    let mut changed: HashMap<PathBuf, Option<std::collections::HashSet<usize>>> = HashMap::new();
+    let checked: HashSet<PathBuf> = files.iter().map(|(_, real)| real.clone()).collect();
+    let mut found: HashMap<PathBuf, Vec<Problem>> = HashMap::new();
+    let mut changed: HashMap<PathBuf, Option<HashSet<usize>>> = HashMap::new();
     for check in checks.iter().filter(|check| check.enabled) {
         let mine: Vec<&(PathBuf, PathBuf)> =
             files.iter().filter(|(_, real)| fits(check, real)).collect();
@@ -224,10 +343,12 @@ fn inspect(
             let paths: Vec<&Path> = batch.iter().map(|(checked, _)| checked.as_path()).collect();
             for (file, line, message) in run_check(root, check, &paths) {
                 let file = copies.get(&file).cloned().unwrap_or(file);
-                let Some(list) = found.get_mut(&file) else {
+                if !checked.contains(&file) {
                     continue;
-                };
-                let text = texts.get(&file).map(String::as_str).unwrap_or_default();
+                }
+                let text = texts
+                    .entry(file.clone())
+                    .or_insert_with(|| fs::read_to_string(&file).unwrap_or_default());
                 if lines_only {
                     let lines = changed
                         .entry(file.clone())
@@ -242,7 +363,8 @@ fn inspect(
                         .take_while(|sign| sign.is_whitespace())
                         .count()
                 });
-                list.push(Problem::noted(&check.name, line, from, &message));
+                let problem = Problem::noted(&check.name, line, from, &message);
+                found.entry(file).or_default().push(problem);
             }
         }
     }
@@ -251,13 +373,13 @@ fn inspect(
         let _ = fs::remove_file(copy);
     }
 
-    found.into_iter().collect()
+    (found.into_iter().collect(), checked)
 }
 
 /// Строки (от нуля) текста `text` файла `file`, изменённые или добавленные от его версии в
 /// `HEAD`; `None` - файла нет в `HEAD` или git нет: тогда весь файл новый. Файл из
 /// `.gitignore` не свой: изменённых строк у него нет.
-fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<std::collections::HashSet<usize>> {
+fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<HashSet<usize>> {
     let relative = file.strip_prefix(root).ok()?;
     let git = |args: &[&str]| {
         Command::new("git")
@@ -276,7 +398,7 @@ fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<std::collection
         let ignored = git(&["check-ignore", "-q", "--", &relative])
             .is_some_and(|output| output.status.success());
 
-        return ignored.then(std::collections::HashSet::new);
+        return ignored.then(HashSet::new);
     };
     let place = std::env::temp_dir().join(format!(
         "pepe-diff-{}-{}",
@@ -301,8 +423,8 @@ fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<std::collection
 }
 
 /// Строки (от нуля), добавленные или изменённые по заголовкам кусков `@@ -a,b +c,d @@`.
-fn added(diff: &str) -> std::collections::HashSet<usize> {
-    let mut lines = std::collections::HashSet::new();
+fn added(diff: &str) -> HashSet<usize> {
+    let mut lines = HashSet::new();
     for header in diff.lines().filter(|line| line.starts_with("@@")) {
         let Some(new) = header.split_whitespace().find(|part| part.starts_with('+')) else {
             continue;
@@ -331,18 +453,13 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
         true => command.replace("{files}", &files),
         false => format!("{command} {files}"),
     };
-    let output = Command::new("nice")
-        .args(["-n", "10", "sh", "-c", &command])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output();
-    let Ok(output) = output else {
+    // Зависшая проверка убивается по сроку вместе с тем, что запустила.
+    let arguments = ["-n", "10", "sh", "-c", &command];
+    let Ok(ran) = crate::process::run("nice", &arguments, Some(root), None, LIMIT) else {
         return Vec::new();
     };
-    let text = [output.stdout, output.stderr].concat();
 
-    String::from_utf8_lossy(&text)
-        .lines()
+    (ran.said.lines().chain(ran.failed.lines()))
         .filter_map(|line| parse(root, line))
         .collect()
 }
@@ -435,18 +552,23 @@ mod tests {
         // Правленый текст проверяется по копии, а замечание приходит к настоящему файлу.
         let mut editor = pepe_core::Editor::new(pepe_core::Buffer::open(&file).unwrap());
         let text = Some(editor.snapshot());
-        let found = inspect(
-            &root,
-            &[check],
-            vec![Target {
+        // Файл не своего расширения не проверяется и не читается.
+        let other = root.join("notes.txt");
+        let targets = vec![
+            Target {
                 path: file.clone(),
                 text,
-            }],
-            false,
-        );
+            },
+            Target {
+                path: other.clone(),
+                text: None,
+            },
+        ];
+        let (found, checked) = inspect(&root, &[check], targets, false);
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, file);
         assert_eq!(found[0].1, vec![Problem::noted("тест", 1, 4, "плохо")]);
+        assert_eq!(checked, HashSet::from([file]));
     }
 }
