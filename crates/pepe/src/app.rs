@@ -107,6 +107,8 @@ struct Split {
     blame: f32,
     /// Справа от редактора - предпросмотр Markdown.
     preview: bool,
+    /// Доля места редактора под предпросмотром Markdown; её меняют, таская границу.
+    share: f32,
 }
 
 /// Файл интерфейса и объявленные в нём методы: имя, строка и символ имени.
@@ -120,6 +122,8 @@ type Stamp = (Option<SystemTime>, u64);
 enum Zone {
     /// Предпросмотр Markdown справа от редактора.
     Aside,
+    /// Граница между текстом и предпросмотром Markdown, за которую её тянут.
+    AsideGrip,
     /// Край окна, за который меняют его размер.
     Edge(ResizeDirection),
     /// Заголовок окна; кнопка окна под указателем, если она есть.
@@ -324,6 +328,8 @@ struct App {
     menu: Option<menu::Menu>,
     /// Предпросмотр Markdown включён: Ctrl+Shift+V.
     markdown: bool,
+    /// Тянут границу предпросмотра Markdown.
+    sizing: bool,
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
     /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
@@ -597,8 +603,10 @@ impl App {
             tab_rows,
             blame,
             preview,
+            share,
             ..
         } = self.split;
+        let preview = if preview { share } else { 0.0 };
         let layout = paint::layout(
             stride,
             size.height as usize,
@@ -1666,6 +1674,17 @@ impl ApplicationHandler<Event> for App {
                     self.split.panel = ((position.x / scale) as f32).min(half).max(PANEL_MIN);
                     window.request_redraw();
                 }
+                // Граница предпросмотра Markdown идёт за указателем: от 15 до 85% места.
+                if self.sizing {
+                    let layout = layout(window, self.split);
+                    let (left, right) = (
+                        layout.pane.left as f64,
+                        (layout.preview.left + layout.preview.width) as f64,
+                    );
+                    let share = ((right - position.x) / (right - left).max(1.0)) as f32;
+                    self.split.share = share.clamp(0.15, 0.85);
+                    window.request_redraw();
+                }
                 self.mouse = position;
                 self.point();
                 if let Some(grip) = self.grabbed {
@@ -1725,6 +1744,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 if !pressed {
                     self.peek_release();
+                    self.sizing = false;
                 }
                 if !pressed && std::mem::take(&mut self.resizing) {
                     return;
@@ -1734,6 +1754,7 @@ impl ApplicationHandler<Event> for App {
                     Zone::Edge(direction) if pressed => return self.resize_window(direction),
                     // Предпросмотр нажатий не принимает: его правят в тексте слева.
                     Zone::Aside => return,
+                    Zone::AsideGrip if pressed => return self.sizing = true,
                     Zone::Title(button) if pressed => return self.title_press(button, event_loop),
                     Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
@@ -1831,7 +1852,7 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         split.panel,
         split.tab_rows,
         split.blame,
-        split.preview,
+        if split.preview { split.share } else { 0.0 },
     )
 }
 
@@ -1933,6 +1954,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         title_clicked: None,
         watcher: None,
         markdown: true,
+        sizing: false,
         disk: HashMap::new(),
         answer_at: 0,
         save_only: None,
@@ -1983,6 +2005,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             zoom: settings.zoom,
             blame: 0.0,
             preview: false,
+            share: 0.5,
         },
         kept: PANEL_WIDTH,
         resizing: false,

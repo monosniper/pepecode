@@ -108,6 +108,10 @@ impl App {
             Zone::Panel
         } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
             Zone::Tabs
+        } else if paint::on_grip(at.x - layout.pane.left as f64, layout.pane.width, scale)
+            && layout.preview.width > 0
+        {
+            Zone::AsideGrip
         } else if layout.preview.width > 0 && at.x >= layout.preview.left as f64 {
             Zone::Aside
         } else {
@@ -220,7 +224,7 @@ impl App {
     /// двойная стрелка на границе панели.
     pub(super) fn aim(&mut self) {
         // Посреди жеста вид указателя не меняется.
-        if self.dragging || self.grabbed.is_some() || self.resizing {
+        if self.dragging || self.grabbed.is_some() || self.resizing || self.sizing {
             return;
         }
         // Над знаками свёртки и реализаций в колонке номеров строк указатель - рука.
@@ -252,7 +256,7 @@ impl App {
         let folding = folding && !grepping;
         let icon = match self.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
-            Zone::Grip => CursorIcon::EwResize,
+            Zone::Grip | Zone::AsideGrip => CursorIcon::EwResize,
             _ if self.pointing => CursorIcon::Pointer,
             Zone::Pane if peek => CursorIcon::Text,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,

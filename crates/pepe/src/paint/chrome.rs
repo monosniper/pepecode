@@ -71,16 +71,16 @@ pub fn layout(
     panel: f32,
     tab_rows: usize,
     blame: f32,
-    preview: bool,
+    preview: f32,
 ) -> Layout {
     let title = super::title_height(scale).min(height);
     let height = height - title;
     let panel = ((panel * scale) as usize).min(width / 2);
     let blame = ((blame * scale) as usize).min((width - panel) / 2);
     let tabs = (tab_height(scale) * tab_rows).min(height);
-    // Предпросмотр Markdown делит место редактора пополам.
+    // Предпросмотр Markdown занимает долю `preview` места редактора справа.
     let rest = width - panel - blame;
-    let aside = if preview { rest / 2 } else { 0 };
+    let aside = (rest as f32 * preview.clamp(0.0, 1.0)) as usize;
     let editor = rest - aside;
     let area = |left, top, width, height| Area {
         left,
@@ -756,7 +756,7 @@ mod tests {
     fn layout_splits_the_window_without_gaps() {
         let Layout {
             panel, tabs, pane, ..
-        } = layout(1000, 530, 1.0, 260.0, 1, 0.0, false);
+        } = layout(1000, 530, 1.0, 260.0, 1, 0.0, 0.0);
 
         // Заголовок окна - 30 пикселей сверху.
         assert_eq!((panel.top, panel.width, panel.height), (30, 260, 500));
@@ -775,19 +775,19 @@ mod tests {
             tabs,
             pane,
             ..
-        } = layout(300, 80, 2.0, 260.0, 1, 0.0, false);
+        } = layout(300, 80, 2.0, 260.0, 1, 0.0, 0.0);
         assert_eq!(
             (title.height, panel.width, tabs.height, pane.height),
             (60, 150, 20, 0)
         );
-        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0, false);
+        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0, 0.0);
         assert_eq!((pane.width, pane.height), (0, 0));
         // Спрятанная панель: редактор от левого края, границы для протяжки нет.
-        let Layout { panel, pane, .. } = layout(1000, 530, 1.0, 0.0, 3, 0.0, false);
+        let Layout { panel, pane, .. } = layout(1000, 530, 1.0, 0.0, 3, 0.0, 0.0);
         assert_eq!((panel.width, pane.left, pane.width), (0, 0, 1000));
         assert_eq!((pane.top, pane.height), (120, 410));
         // Предпросмотр Markdown делит место редактора пополам.
-        let Layout { pane, preview, .. } = layout(1000, 530, 1.0, 0.0, 1, 0.0, true);
+        let Layout { pane, preview, .. } = layout(1000, 530, 1.0, 0.0, 1, 0.0, 0.5);
         assert_eq!((pane.width, preview.left, preview.width), (500, 500, 500));
         assert!(!on_grip(1.0, 0, 1.0));
         assert!(on_grip(262.0, 260, 1.0) && on_grip(257.0, 260, 1.0));
