@@ -47,15 +47,11 @@ impl App {
         if self.menu.is_some() {
             return self.menu_key(&event.logical_key, event.text.as_deref());
         }
-        // Вопрос о файле показанной вкладки забирает клавиши редактора: текст под ним не
-        // правится, пока не выбран ответ. Сочетания с Ctrl, кроме правки, работают.
-        let editing = self.question().is_some() && !self.browsing && self.prompt.is_none();
-        let letter = shortcut(&event.logical_key, event.physical_key);
-        if editing && !self.modifiers.control_key() {
+        // Вопрос о файле показанной вкладки забирает клавиши редактора; сочетания с Ctrl
+        // работают, а правку текста под вопросом не пускает `act`.
+        let asking = self.question().is_some() && !self.browsing && self.prompt.is_none();
+        if asking && !self.modifiers.control_key() {
             return self.question_key(&event.logical_key, event_loop);
-        }
-        if editing && matches!(letter, Some('z' | 'y' | 'x' | 'v' | 'a')) {
-            return;
         }
         // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
         if event.logical_key != Key::Named(NamedKey::Delete) {
@@ -327,6 +323,36 @@ fn place(editor: &Editor) -> Place {
 
 /// Буква сочетания с Ctrl: латинская буква раскладки, а если клавиша даёт букву другого
 /// алфавита - буква, стоящая на этой клавише в QWERTY.
+/// Буквы QWERTY по месту клавиши: сочетание с Ctrl работает в любой раскладке.
+const LETTERS: [(KeyCode, char); 26] = [
+    (KeyCode::KeyA, 'a'),
+    (KeyCode::KeyB, 'b'),
+    (KeyCode::KeyC, 'c'),
+    (KeyCode::KeyD, 'd'),
+    (KeyCode::KeyE, 'e'),
+    (KeyCode::KeyF, 'f'),
+    (KeyCode::KeyG, 'g'),
+    (KeyCode::KeyH, 'h'),
+    (KeyCode::KeyI, 'i'),
+    (KeyCode::KeyJ, 'j'),
+    (KeyCode::KeyK, 'k'),
+    (KeyCode::KeyL, 'l'),
+    (KeyCode::KeyM, 'm'),
+    (KeyCode::KeyN, 'n'),
+    (KeyCode::KeyO, 'o'),
+    (KeyCode::KeyP, 'p'),
+    (KeyCode::KeyQ, 'q'),
+    (KeyCode::KeyR, 'r'),
+    (KeyCode::KeyS, 's'),
+    (KeyCode::KeyT, 't'),
+    (KeyCode::KeyU, 'u'),
+    (KeyCode::KeyV, 'v'),
+    (KeyCode::KeyW, 'w'),
+    (KeyCode::KeyX, 'x'),
+    (KeyCode::KeyY, 'y'),
+    (KeyCode::KeyZ, 'z'),
+];
+
 pub(super) fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
     let Key::Character(text) = logical else {
         return None;
@@ -334,23 +360,10 @@ pub(super) fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
     let mut letters = text.chars();
     match (letters.next()?, letters.next(), physical) {
         (letter, None, _) if letter.is_ascii_alphabetic() => Some(letter.to_ascii_lowercase()),
-        (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => match code {
-            KeyCode::KeyA => Some('a'),
-            KeyCode::KeyB => Some('b'),
-            KeyCode::KeyC => Some('c'),
-            KeyCode::KeyM => Some('m'),
-            KeyCode::KeyN => Some('n'),
-            KeyCode::KeyF => Some('f'),
-            KeyCode::KeyP => Some('p'),
-            KeyCode::KeyO => Some('o'),
-            KeyCode::KeyS => Some('s'),
-            KeyCode::KeyV => Some('v'),
-            KeyCode::KeyW => Some('w'),
-            KeyCode::KeyX => Some('x'),
-            KeyCode::KeyY => Some('y'),
-            KeyCode::KeyZ => Some('z'),
-            _ => None,
-        },
+        (letter, None, PhysicalKey::Code(code)) if letter.is_alphabetic() => LETTERS
+            .iter()
+            .find(|(place, _)| *place == code)
+            .map(|(_, letter)| *letter),
         _ => None,
     }
 }
@@ -395,6 +408,14 @@ mod tests {
         // Русская раскладка: Ы на месте S.
         assert_eq!(shortcut(&key("ы"), code(KeyCode::KeyS)), Some('s'));
         assert_eq!(shortcut(&key("щ"), code(KeyCode::KeyO)), Some('o'));
+        // Вся русская раскладка: каждая буква - по месту своей клавиши.
+        let russian = "фисвуапршолдьтщзйкыегмцчня";
+        for ((place, letter), sign) in LETTERS.iter().zip(russian.chars()) {
+            assert_eq!(
+                shortcut(&key(&sign.to_string()), code(*place)),
+                Some(*letter)
+            );
+        }
         assert_eq!(shortcut(&key("м"), code(KeyCode::KeyV)), Some('v'));
         // Dvorak: на месте Z стоит точка с запятой.
         assert_eq!(shortcut(&key(";"), code(KeyCode::KeyZ)), None);

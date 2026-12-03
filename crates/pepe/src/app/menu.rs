@@ -117,6 +117,10 @@ impl App {
     /// Правая кнопка в редакторе: меню у указателя. Без выделения курсор встаёт под указатель,
     /// чтобы действия меню относились к этому месту.
     pub(super) fn open_menu(&mut self) {
+        // Под вопросом о файле меню с правкой текста не открывается.
+        if self.question().is_some() {
+            return;
+        }
         let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
         let Some(editor) = self.tabs.get(self.active).filter(text) else {
             return;

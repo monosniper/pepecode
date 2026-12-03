@@ -1126,6 +1126,7 @@ impl App {
     fn act(&mut self, command: Command, follow: Follow) {
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
         let view = self.peek_view();
+        let asking = self.question().is_some();
         let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
             return;
         };
@@ -1139,6 +1140,10 @@ impl App {
                 | Command::Undo
                 | Command::Redo
         );
+        // Под вопросом о файле текст не правится, пока не выбран ответ: ответ - о нынешнем тексте.
+        if edits && asking {
+            return;
+        }
         // PDF показывается страницами: его текст, даже если он читается, не правится.
         let path = editor.buffer().path();
         let shown = crate::pdf::is_pdf(path) || crate::archive::format(path).is_some();
@@ -2178,8 +2183,9 @@ impl ApplicationHandler<Event> for App {
                 let question = self.question().is_some();
                 match self.zone {
                     Zone::Edge(direction) if pressed => return self.resize_window(direction),
-                    // Предпросмотр нажатий не принимает: его правят в тексте слева.
-                    Zone::Aside => return,
+                    // Предпросмотр нажатий не принимает: его правят в тексте слева. Отпускание над
+                    // ним проходит дальше и заканчивает протяжку выделения и ползунка.
+                    Zone::Aside if pressed => return,
                     Zone::AsideGrip if pressed => return self.sizing = true,
                     Zone::Title(button) if pressed => return self.title_press(button, event_loop),
                     Zone::Grip if pressed => return self.resizing = true,
