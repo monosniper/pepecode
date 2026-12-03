@@ -123,6 +123,12 @@ impl App {
         if self.browsing {
             return self.browse(&event.logical_key, event.repeat);
         }
+        // Escape из редактора тоже возвращает дерево на место списка в панели.
+        if self.listing && event.logical_key == Key::Named(NamedKey::Escape) {
+            self.listing = false;
+
+            return self.redraw();
+        }
         match event.logical_key {
             // Использования того, что под курсором: Alt+F7 и Shift+F12.
             Key::Named(NamedKey::F7) if self.modifiers.alt_key() && !event.repeat => {
