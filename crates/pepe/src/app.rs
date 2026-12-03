@@ -427,6 +427,41 @@ impl App {
         Ok(())
     }
 
+    /// Оформление текста редактора `editor` по состоянию его файла. Вхождения поиска, подпись
+    /// строки и изменённые строки есть только у показанной вкладки.
+    fn decor(&self, editor: &Editor) -> paint::Decor {
+        let path = editor.buffer().path();
+        let parsed = self.parsed.get(path);
+        let arc = |pick: fn(&view::Parsed) -> paint::Decor| parsed.map(pick).unwrap_or_default();
+        let mut decor = arc(|parsed| paint::Decor {
+            tints: parsed.colors.clone(),
+            foldable: Arc::clone(&parsed.foldable),
+            contracts: Arc::clone(&parsed.contracts),
+            ups: Arc::clone(&parsed.up_lines),
+            ..paint::Decor::default()
+        });
+        decor.problems = self
+            .checks
+            .underlined
+            .get(path)
+            .cloned()
+            .unwrap_or_default();
+        decor.link = (self.defs.link.as_ref())
+            .filter(|(file, _)| file == path)
+            .map(|(_, word)| *word);
+        let shown = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|tab| tab.buffer().path() == path);
+        if shown {
+            decor.marks = Arc::clone(&self.find.found);
+            decor.note = self.note();
+            decor.changed = self.changed();
+        }
+
+        decor
+    }
+
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     fn tick(&mut self, now: Instant) -> bool {
@@ -489,9 +524,8 @@ impl App {
         let now = Instant::now();
         let gliding = self.tick(now);
         let bar = self.bar(now);
-        let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
+        let (status, welcome) = (self.status(), self.is_welcome());
         let aside = self.aside();
-        let changed = self.changed();
         let setup = self
             .setup
             .map(|(section, row)| (section, row, self.setup_rows(section)));
@@ -536,6 +570,13 @@ impl App {
                     counter,
                 )
             });
+        // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
+        let shown_decor =
+            (self.tabs.get(self.active)).map_or_else(Default::default, |editor| self.decor(editor));
+        let behind_decor = match from {
+            Some(index) if index != self.active => self.decor(&self.tabs[index]),
+            _ => shown_decor.clone(),
+        };
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
@@ -578,40 +619,8 @@ impl App {
             Some(index) => self.tabs.get(index),
             None => editor.filter(|_| !grepping),
         };
-        let apart = grepping && from.is_some_and(|index| index != self.active);
-        self.painter.annotate(note);
-        self.painter.changed(changed);
-        let parsed = editor.and_then(|editor| self.parsed.get(editor.buffer().path()));
-        self.painter
-            .foldable(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.foldable)));
-        self.painter
-            .contracts(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.contracts)));
-        self.painter
-            .ups(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.up_lines)));
-        let link = self
-            .defs
-            .link
-            .as_ref()
-            .filter(|(file, _)| editor.is_some_and(|editor| editor.buffer().path() == file));
-        self.painter.link(link.map(|(_, word)| *word));
-        let underlines =
-            editor.and_then(|editor| self.checks.underlined.get(editor.buffer().path()));
-        self.painter
-            .problems(underlines.cloned().unwrap_or_default());
         self.painter.broken(Arc::clone(&self.checks.broken));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
-        // Вкладка под окошком рисуется своими цветами, без знаков и ошибок показанной.
-        let shown_tint = self.painter.tinted();
-        if apart {
-            let parsed = behind.and_then(|editor| self.parsed.get(editor.buffer().path()));
-            self.painter
-                .tint(parsed.and_then(|parsed| parsed.colors.clone()));
-            self.painter.foldable(Arc::default());
-            self.painter.contracts(Arc::default());
-            self.painter.ups(Arc::default());
-            self.painter.problems(Arc::default());
-            self.painter.link(None);
-        }
         let shown_picture =
             behind.and_then(|editor| view::picture_of(&self.views, editor.buffer().path()));
         let zoom = shown_picture.and_then(|view| view.zoom);
@@ -626,7 +635,7 @@ impl App {
         self.painter.pane(
             &mut pane,
             scale,
-            behind,
+            (behind, &behind_decor),
             self.caret && !grepping,
             (&status, &aside),
         );
@@ -666,16 +675,6 @@ impl App {
             let top = view.scroll.top();
             (self.painter).archive(&mut pane, scale, texts, view.entries(), top, archives::size);
         }
-        if apart {
-            self.painter.tint(shown_tint);
-            let parsed = editor.and_then(|editor| self.parsed.get(editor.buffer().path()));
-            self.painter
-                .foldable(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.foldable)));
-            let underlines =
-                editor.and_then(|editor| self.checks.underlined.get(editor.buffer().path()));
-            self.painter
-                .problems(underlines.cloned().unwrap_or_default());
-        }
         if let Some(editor) = behind
             && bar != 0
             && !grepping
@@ -684,7 +683,7 @@ impl App {
         }
 
         if let Some(editor) = editor.filter(|editor| editor.buffer().is_supported() && !grepping) {
-            self.painter.marks(&mut pane, scale, editor);
+            self.painter.marks(&mut pane, scale, editor, &shown_decor);
         }
         if let Some((section, row, rows)) = &setup {
             self.painter
@@ -804,7 +803,8 @@ impl App {
                         .peek
                         .as_ref()
                         .is_some_and(|peek| peek.focused);
-                self.painter.peek(&mut pane, scale, editor, caret);
+                self.painter
+                    .peek(&mut pane, scale, (editor, &shown_decor), caret);
             }
         }
         if let Some(question) = &question {
@@ -1433,7 +1433,6 @@ impl App {
             let colors =
                 (self.parsed.get_mut(buffer.path())).and_then(|parsed| parsed.colors.take());
             if colors.is_some() && index == self.active {
-                self.painter.tint(None);
                 self.redraw();
             }
             return;
@@ -1447,7 +1446,6 @@ impl App {
             self.parsed
                 .values_mut()
                 .for_each(|parsed| parsed.colors = None);
-            self.painter.tint(None);
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
         self.tell_server(index);
@@ -1520,7 +1518,6 @@ impl App {
         };
         parsed.colors = Some(Arc::clone(&colors));
         if index == self.active {
-            self.painter.tint(Some(colors));
             self.redraw();
         }
     }

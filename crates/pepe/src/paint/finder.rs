@@ -260,7 +260,7 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        editor: &pepe_core::Editor,
+        (editor, decor): (&pepe_core::Editor, &super::Decor),
         caret: bool,
     ) {
         let Some((left, top, width, height)) = self.peek_area(scale, canvas.area) else {
@@ -272,7 +272,7 @@ impl Painter {
         part.fill(0.0, width as f32, 0, height - line, background);
         let mut part = canvas.part(left, top, width, height);
         self.swap_peek();
-        self.text(&mut part, scale, editor, caret);
+        self.text(&mut part, scale, editor, decor, caret);
         self.swap_peek();
     }
 

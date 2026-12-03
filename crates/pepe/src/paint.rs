@@ -149,6 +149,29 @@ const THUMB_ALPHA: u32 = 110;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
 
+/// Оформление текста файла по его состоянию: цвета подсветки, вхождения поиска, знаки свёртки
+/// и интерфейсов, ссылка, замечания, подпись строки и изменённые строки.
+#[derive(Clone, Default)]
+pub struct Decor {
+    pub tints: Option<Arc<Colors>>,
+    /// Вхождения поиска: строка и столбцы начала и конца, по порядку.
+    pub marks: Arc<Vec<(usize, usize, usize)>>,
+    /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
+    pub foldable: Arc<Vec<(usize, usize)>>,
+    /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
+    pub contracts: Arc<crate::syntax::Contracts>,
+    /// Строки методов, реализующих метод интерфейса: у них знак перехода к нему.
+    pub ups: Arc<Vec<usize>>,
+    /// Слово, с которого можно перейти к определению: строка и границы в символах.
+    pub link: Option<(usize, usize, usize)>,
+    /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
+    pub problems: Arc<Vec<(usize, usize, usize, bool)>>,
+    /// Подпись после конца строки с этим номером.
+    pub note: Option<(usize, String)>,
+    /// Изменённые строки, по порядку: их фон подкрашен.
+    pub changed: Arc<Vec<usize>>,
+}
+
 pub struct Painter {
     fonts: FontSystem,
     glyphs: SwashCache,
@@ -166,18 +189,6 @@ pub struct Painter {
     /// Масштаб и разложенные при нём иконки.
     signs: (f32, HashMap<char, Laid>),
     theme: Theme,
-    /// Вхождения поиска в показанном файле: строка и столбцы начала и конца, по порядку.
-    marks: Arc<Vec<(usize, usize, usize)>>,
-    /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
-    foldable: Arc<Vec<(usize, usize)>>,
-    /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
-    contracts: Arc<crate::syntax::Contracts>,
-    /// Строки методов, реализующих метод интерфейса: у них знак перехода к нему.
-    ups: Arc<Vec<usize>>,
-    /// Слово, с которого можно перейти к определению: строка и границы в символах.
-    link: Option<(usize, usize, usize)>,
-    /// Места ошибок показанного файла: строка, начало и конец в символах, ошибка ли это.
-    problems: Arc<Vec<(usize, usize, usize, bool)>>,
     /// Файлы с ошибками: их имена во вкладках подчёркнуты волной.
     broken: Arc<Vec<std::path::PathBuf>>,
     /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
@@ -189,8 +200,6 @@ pub struct Painter {
     compact: bool,
     /// Разложенный документ предпросмотра Markdown.
     document: markdown::Document,
-    /// Цвета подсветки синтаксиса строк показанного файла.
-    tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
     picture: Option<Arc<Picture>>,
     /// Масштаб и точка картинки в середине области; `None` - картинка вписана целиком.
@@ -201,10 +210,6 @@ pub struct Painter {
     video: bool,
     /// Нарисованная область картинки: размер области, масштаб и середина - и её пиксели.
     scaled: Option<(image::Key, Vec<u32>)>,
-    /// Подпись после конца строки с этим номером.
-    note: Option<(usize, String)>,
-    /// Номера изменённых строк показанного файла, по порядку: их фон подкрашен.
-    changed: Arc<Vec<usize>>,
 }
 
 /// Разложенное окно строки файла.
@@ -376,26 +381,17 @@ impl Painter {
             labels: chrome::Labels::default(),
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
-            marks: Arc::default(),
-            foldable: Arc::default(),
-            contracts: Arc::default(),
-            ups: Arc::default(),
-            link: None,
-            problems: Arc::default(),
             broken: Arc::default(),
             favicon: None,
             favicon_scaled: None,
             hover: Hover::Nothing,
             compact: false,
             document: markdown::Document::default(),
-            tints: None,
             picture: None,
             zoom: None,
             frame: 0,
             video: false,
             scaled: None,
-            note: None,
-            changed: Arc::default(),
         }
     }
 
@@ -404,7 +400,7 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        editor: Option<&Editor>,
+        (editor, decor): (Option<&Editor>, &Decor),
         caret: bool,
         (status, aside): (&str, &str),
     ) {
@@ -415,7 +411,7 @@ impl Painter {
         let status_top = text_height(height, scale) as i32;
         match editor {
             Some(editor) if editor.buffer().is_supported() => {
-                self.text(canvas, scale, editor, caret);
+                self.text(canvas, scale, editor, decor, caret);
             }
             Some(_) if self.picture.is_some() => self.image(canvas, scale, status_top as usize),
             Some(_) => {
@@ -447,7 +443,14 @@ impl Painter {
         self.write(canvas, scale, aside, (right, status_top), theme.dim);
     }
 
-    fn text(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, caret: bool) {
+    fn text(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        editor: &Editor,
+        decor: &Decor,
+        caret: bool,
+    ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let cell = self.cell_width(scale);
@@ -458,18 +461,20 @@ impl Painter {
             glyphs,
             rows,
             rows_for,
+            labels,
+            ..
+        } = self;
+        let Decor {
+            tints,
             marks,
-            link,
-            problems,
             foldable,
             contracts,
             ups,
-            tints,
+            link,
+            problems,
             note,
-            labels,
             changed,
-            ..
-        } = self;
+        } = decor;
         let laid_for = (width, scale, digits);
         if *rows_for != laid_for {
             rows.clear();
@@ -697,14 +702,14 @@ impl Painter {
 
     /// Рисует у правого края отметки строк с ошибками и предупреждениями: место отметки по
     /// высоте отвечает месту строки в файле. Видны всегда, и когда полоса прокрутки скрыта.
-    pub fn marks(&self, canvas: &mut Canvas, scale: f32, editor: &Editor) {
+    pub fn marks(&self, canvas: &mut Canvas, scale: f32, editor: &Editor, decor: &Decor) {
         let Area { width, height, .. } = canvas.area;
         let inset = BAR_INSET * scale;
         let (left, right) = (bar_left(width, scale) as f32 + inset, width as f32 - inset);
         let thick = (2.0 * scale).round().max(2.0) as usize;
         // Ошибки поверх предупреждений.
         for error in [false, true] {
-            let lines = self.problems.iter().filter(|place| place.3 == error);
+            let lines = decor.problems.iter().filter(|place| place.3 == error);
             for &(line, ..) in lines {
                 let color = if error { ERROR_COLOR } else { WARNING_COLOR };
                 let top = mark_top(line, height, scale, editor);
@@ -721,11 +726,6 @@ impl Painter {
         laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
     }
 
-    /// Задаёт слово показанного файла, которое рисуется ссылкой: строка и границы в символах.
-    pub fn link(&mut self, link: Option<(usize, usize, usize)>) {
-        self.link = link;
-    }
-
     /// Задаёт нажимаемое место под указателем: оно рисуется подсвеченным.
     pub fn hover(&mut self, hover: Hover) {
         self.hover = hover;
@@ -739,16 +739,6 @@ impl Painter {
     /// Задаёт файлы с ошибками: их имена во вкладках подчёркиваются волной.
     pub fn broken(&mut self, broken: Arc<Vec<std::path::PathBuf>>) {
         self.broken = broken;
-    }
-
-    /// Задаёт места ошибок показанного файла: они подчёркиваются волной.
-    pub fn problems(&mut self, problems: Arc<Vec<(usize, usize, usize, bool)>>) {
-        self.problems = problems;
-    }
-
-    /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
-    pub fn mark(&mut self, marks: Arc<Vec<(usize, usize, usize)>>) {
-        self.marks = marks;
     }
 
     /// Рисует текст поля `input` с левого края `x` на строке `y`, не шире `room` символов:
@@ -795,65 +785,36 @@ impl Painter {
         self.compact = compact;
     }
 
-    /// Цвета подсветки, заданные сейчас.
-    pub fn tinted(&self) -> Option<Arc<Colors>> {
-        self.tints.clone()
-    }
-
-    /// Задаёт цвета подсветки синтаксиса показанного файла; `None` - текст одного цвета.
-    pub fn tint(&mut self, tints: Option<Arc<Colors>>) {
-        self.tints = tints;
-    }
-
-    /// Задаёт места показанного файла, где код можно свернуть: строка со знаком и последняя
-    /// скрываемая строка, по порядку строк.
-    pub fn foldable(&mut self, foldable: Arc<Vec<(usize, usize)>>) {
-        self.foldable = foldable;
-    }
-
-    /// Задаёт имена интерфейсов и их методов показанного файла: строка и символ в строке.
-    pub fn contracts(&mut self, contracts: Arc<crate::syntax::Contracts>) {
-        self.contracts = contracts;
-    }
-
-    /// Задаёт строки методов показанного файла, реализующих метод интерфейса.
-    pub fn ups(&mut self, ups: Arc<Vec<usize>>) {
-        self.ups = ups;
-    }
-
     /// Строка метода, знак перехода к методу интерфейса которого стоит под точкой.
     pub fn up_at(
         &self,
-        x: f64,
-        y: f64,
+        (x, y): (f64, f64),
         height: usize,
         scale: f32,
         editor: &Editor,
+        decor: &Decor,
     ) -> Option<usize> {
         let (line, _, row) = self.row(x, y, height, scale, editor)?;
         let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
         let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
 
-        (sign && self.ups.contains(&line)).then_some(line)
+        (sign && decor.ups.contains(&line)).then_some(line)
     }
 
     /// Имя интерфейса или его метода, знак реализаций которого стоит под точкой.
     pub fn contract_at(
         &self,
-        x: f64,
-        y: f64,
+        (x, y): (f64, f64),
         height: usize,
         scale: f32,
         editor: &Editor,
+        decor: &Decor,
     ) -> Option<(usize, usize)> {
         let (line, _, row) = self.row(x, y, height, scale, editor)?;
         let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
         let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
 
-        let mark = self
-            .contracts
-            .iter()
-            .find(|mark| sign && mark.line == line)?;
+        let mark = (decor.contracts.iter()).find(|mark| sign && mark.line == line)?;
 
         Some((mark.line, mark.column))
     }
@@ -861,31 +822,21 @@ impl Painter {
     /// Свёртка, знак которой стоит под точкой: точка на знаке в колонке номеров строк.
     pub fn fold_at(
         &self,
-        x: f64,
-        y: f64,
+        (x, y): (f64, f64),
         height: usize,
         scale: f32,
         editor: &Editor,
+        decor: &Decor,
     ) -> Option<(usize, usize)> {
         let (line, _, row) = self.row(x, y, height, scale, editor)?;
         let gutter = f64::from(row.number.width);
         let sign = gutter - f64::from(FOLD * self.cell.1)..gutter;
         let folded = editor.folds().iter().find(|fold| fold.0 == line);
-        let foldable = || self.foldable.iter().find(|fold| fold.0 == line);
+        let foldable = || decor.foldable.iter().find(|fold| fold.0 == line);
 
         sign.contains(&x)
             .then(|| folded.or_else(foldable).copied())
             .flatten()
-    }
-
-    /// Задаёт строки показанного файла, изменённые в просматриваемой ветке.
-    pub fn changed(&mut self, changed: Arc<Vec<usize>>) {
-        self.changed = changed;
-    }
-
-    /// Задаёт подпись, которая рисуется приглушённым цветом после конца строки `line`.
-    pub fn annotate(&mut self, note: Option<(usize, String)>) {
-        self.note = note;
     }
 
     /// Задаёт картинку, которая рисуется на месте текста показанного файла.
@@ -1315,7 +1266,7 @@ mod tests {
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(editor),
+            (Some(editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1438,7 +1389,7 @@ mod tests {
                 painter.pane(
                     &mut whole(&mut pixels, width),
                     scale,
-                    Some(&editor),
+                    (Some(&editor), &Decor::default()),
                     true,
                     (" статус", ""),
                 );
@@ -1471,7 +1422,7 @@ mod tests {
                 painter.pane(
                     &mut whole(&mut pixels, WIDTH),
                     1.0,
-                    Some(editor),
+                    (Some(editor), &Decor::default()),
                     true,
                     (" статус", ""),
                 );
@@ -1511,7 +1462,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1544,7 +1495,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut vec![0; WIDTH * ROW * 6], WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1584,7 +1535,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1627,7 +1578,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut pixels, WIDTH),
                 1.0,
-                Some(&editor),
+                (Some(&editor), &Decor::default()),
                 caret,
                 (" статус", ""),
             );
@@ -1659,7 +1610,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1670,7 +1621,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1686,7 +1637,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut pixels, WIDTH),
                 1.0,
-                Some(editor),
+                (Some(editor), &Decor::default()),
                 false,
                 (" статус", ""),
             );
@@ -1718,7 +1669,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut pixels, WIDTH),
                 1.0,
-                Some(editor),
+                (Some(editor), &Decor::default()),
                 false,
                 (" статус", ""),
             );
@@ -1791,7 +1742,7 @@ mod tests {
                 painter.pane(
                     &mut whole(&mut pixels, WIDTH),
                     1.0,
-                    Some(&editor),
+                    (Some(&editor), &Decor::default()),
                     true,
                     (" статус", ""),
                 );
@@ -1817,7 +1768,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut pixels, WIDTH),
                 1.0,
-                Some(editor),
+                (Some(editor), &Decor::default()),
                 true,
                 (" статус", ""),
             );
@@ -1845,7 +1796,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
                 1.0,
-                Some(editor),
+                (Some(editor), &Decor::default()),
                 true,
                 (" статус", ""),
             );
@@ -1872,7 +1823,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
                 1.0,
-                Some(editor),
+                (Some(editor), &Decor::default()),
                 true,
                 (" статус", ""),
             );
@@ -1919,7 +1870,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1931,7 +1882,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -1983,7 +1934,7 @@ mod tests {
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -2017,7 +1968,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -2060,7 +2011,7 @@ mod tests {
             Painter::new().pane(
                 &mut whole(&mut pixels, WIDTH),
                 scale,
-                Some(&editor),
+                (Some(&editor), &Decor::default()),
                 true,
                 (" статус", ""),
             );
@@ -2079,7 +2030,7 @@ mod tests {
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            Some(&editor),
+            (Some(&editor), &Decor::default()),
             true,
             (" статус", ""),
         );
@@ -2197,21 +2148,24 @@ mod tests {
     fn search_matches_are_highlighted_under_the_text() {
         let editor = editor("marks", "раз два\nтри\n");
         let mut painter = Painter::new();
-        let frame = |painter: &mut Painter| {
+        let frame = |painter: &mut Painter, decor: &Decor| {
             let mut pixels = vec![0; WIDTH * ROW * 4];
             painter.pane(
                 &mut whole(&mut pixels, WIDTH),
                 1.0,
-                Some(&editor),
+                (Some(&editor), decor),
                 false,
                 ("", ""),
             );
 
             pixels
         };
-        let plain = frame(&mut painter);
-        painter.mark(Arc::new(vec![(0, 4, 7), (1, 0, 3)]));
-        let marked = frame(&mut painter);
+        let plain = frame(&mut painter, &Decor::default());
+        let decor = Decor {
+            marks: Arc::new(vec![(0, 4, 7), (1, 0, 3)]),
+            ..Decor::default()
+        };
+        let marked = frame(&mut painter, &decor);
         let found = Theme::DARK.found;
 
         assert_ne!(plain, marked);
@@ -2225,12 +2179,12 @@ mod tests {
     fn syntax_spans_color_their_bytes_also_in_a_shifted_view() {
         let mut editor = editor("tint", &format!("{}fn я\n", "ж".repeat(60)));
         let mut painter = Painter::new();
-        let frame = |painter: &mut Painter, editor: &Editor| {
+        let frame = |painter: &mut Painter, editor: &Editor, decor: &Decor| {
             let mut pixels = vec![0; WIDTH * ROW * 3];
             painter.pane(
                 &mut whole(&mut pixels, WIDTH),
                 1.0,
-                Some(editor),
+                (Some(editor), decor),
                 false,
                 ("", ""),
             );
@@ -2238,16 +2192,16 @@ mod tests {
             pixels
         };
         let keyword = Theme::DARK.syntax[0];
-        assert!(!frame(&mut painter, &editor).contains(&keyword));
+        assert!(!frame(&mut painter, &editor, &Decor::default()).contains(&keyword));
 
         // Слово `fn` стоит после 60 двухбайтовых букв: байты 120..122.
-        painter.tint(Some(Arc::new(vec![
-            vec![(120, 122, Class::Keyword)],
-            vec![],
-        ])));
-        assert!(!frame(&mut painter, &editor).contains(&keyword));
+        let decor = Decor {
+            tints: Some(Arc::new(vec![vec![(120, 122, Class::Keyword)], vec![]])),
+            ..Decor::default()
+        };
+        assert!(!frame(&mut painter, &editor, &decor).contains(&keyword));
         editor.apply(Command::Shift(55.0));
-        let shifted = frame(&mut painter, &editor);
+        let shifted = frame(&mut painter, &editor, &decor);
         assert!(shifted.contains(&keyword) && shifted.contains(&TEXT));
     }
 
@@ -2255,21 +2209,24 @@ mod tests {
     fn note_is_drawn_after_the_end_of_its_line() {
         let editor = editor("note", "раз\nдва\n");
         let mut painter = Painter::new();
-        let frame = |painter: &mut Painter| {
+        let frame = |painter: &mut Painter, decor: &Decor| {
             let mut pixels = vec![0; WIDTH * ROW * 4];
             painter.pane(
                 &mut whole(&mut pixels, WIDTH),
                 1.0,
-                Some(&editor),
+                (Some(&editor), decor),
                 false,
                 ("", ""),
             );
 
             pixels
         };
-        let plain = frame(&mut painter);
-        painter.annotate(Some((1, "подпись".into())));
-        let noted = frame(&mut painter);
+        let plain = frame(&mut painter, &Decor::default());
+        let decor = Decor {
+            note: Some((1, "подпись".into())),
+            ..Decor::default()
+        };
+        let noted = frame(&mut painter, &decor);
 
         // Первая строка и начало второй не изменились, правее текста второй появилась подпись.
         assert_eq!(area(&plain, 0, 0..WIDTH), area(&noted, 0, 0..WIDTH));
@@ -2319,7 +2276,7 @@ mod tests {
                         painter.pane(
                             &mut whole(&mut pixels, width),
                             1.0,
-                            Some(&editor),
+                            (Some(&editor), &Decor::default()),
                             true,
                             (" статус", ""),
                         );
@@ -2348,7 +2305,7 @@ mod tests {
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,
-                        Some(&editor),
+                        (Some(&editor), &Decor::default()),
                         true,
                         (" статус", ""),
                     );
@@ -2377,7 +2334,7 @@ mod tests {
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,
-                        Some(&editor),
+                        (Some(&editor), &Decor::default()),
                         true,
                         (" статус", ""),
                     );
@@ -2412,7 +2369,7 @@ mod tests {
                         painter.pane(
                             &mut whole(&mut pixels, width),
                             1.0,
-                            Some(&editor),
+                            (Some(&editor), &Decor::default()),
                             true,
                             (" статус", ""),
                         );

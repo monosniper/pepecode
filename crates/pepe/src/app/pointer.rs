@@ -274,18 +274,14 @@ impl App {
                 let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
 
                 let at = (self.mouse.at.x, self.mouse.at.y);
+                let decor = self.decor(editor);
+                let painter = &self.painter;
 
-                self.painter
-                    .fold_at(at.0, at.1, height, scale, editor)
-                    .is_some()
-                    || self
-                        .painter
-                        .contract_at(at.0, at.1, height, scale, editor)
+                painter.fold_at(at, height, scale, editor, &decor).is_some()
+                    || painter
+                        .contract_at(at, height, scale, editor, &decor)
                         .is_some()
-                    || self
-                        .painter
-                        .up_at(at.0, at.1, height, scale, editor)
-                        .is_some()
+                    || painter.up_at(at, height, scale, editor, &decor).is_some()
             });
         // Под окошком поиска по проекту основной редактор не нарисован: над предпросмотром
         // указатель текстовый, над остальным - стрелка.
@@ -389,8 +385,9 @@ impl App {
             let window = surface.window();
             let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
             let at = (self.mouse.at.x, self.mouse.at.y);
+            let decor = self.decor(editor);
             // Щелчок по знаку у метода, реализующего метод интерфейса, ведёт к этому методу.
-            if let Some(line) = self.painter.up_at(at.0, at.1, height, scale, editor) {
+            if let Some(line) = self.painter.up_at(at, height, scale, editor, &decor) {
                 let parsed = self.parsed.get(editor.buffer().path());
                 let target =
                     parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.0 == line).cloned());
@@ -403,7 +400,7 @@ impl App {
             }
             // Щелчок по знаку у интерфейса или его метода показывает реализации.
             if let Some((line, column)) =
-                self.painter.contract_at(at.0, at.1, height, scale, editor)
+                self.painter.contract_at(at, height, scale, editor, &decor)
             {
                 self.mouse.clicked = None;
                 let cursor = Cursor { line, column };
@@ -422,7 +419,7 @@ impl App {
 
                 return false;
             }
-            if let Some((head, last)) = self.painter.fold_at(at.0, at.1, height, scale, editor) {
+            if let Some((head, last)) = self.painter.fold_at(at, height, scale, editor, &decor) {
                 self.mouse.clicked = None;
                 self.act(Command::Fold(head, last), Follow::Stay);
 

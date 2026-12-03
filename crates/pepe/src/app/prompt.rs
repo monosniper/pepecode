@@ -324,7 +324,6 @@ impl App {
                 self.end_peek(false);
             }
             self.find.found = Arc::default();
-            self.painter.mark(Arc::default());
             self.find.listing &= !matches!(
                 prompt.ask,
                 Ask::File | Ask::Branch | Ask::Checkout | Ask::Symbol
@@ -345,7 +344,7 @@ impl App {
         self.find.searched += 1;
         if prompt.text.is_empty() {
             self.find.found = Arc::default();
-            return self.painter.mark(Arc::default());
+            return;
         }
         let snapshot = editor.buffer().snapshot();
         let (id, query) = (self.find.searched, Query::new(&prompt.text));
@@ -369,7 +368,6 @@ impl App {
             .is_some_and(|prompt| prompt.ask == Ask::Find);
         if id == self.find.searched && finding {
             self.find.found = Arc::new(found);
-            self.painter.mark(self.find.found.clone());
             self.jump(0);
             self.redraw();
         }

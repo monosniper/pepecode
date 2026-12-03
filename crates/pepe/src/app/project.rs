@@ -332,8 +332,6 @@ impl App {
             .tabs
             .get(self.active)
             .map(|editor| editor.buffer().path());
-        let parsed = shown.and_then(|path| self.parsed.get(path));
-        (self.painter).tint(parsed.and_then(|parsed| parsed.colors.clone()));
         let picture = shown.and_then(|path| self.picture_view(path));
         (self.painter).picture(picture.map(|view| std::sync::Arc::clone(&view.picture)));
 
