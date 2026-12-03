@@ -198,7 +198,7 @@ impl App {
     pub(super) fn provided(&mut self, module: usize, command: Result<Option<String>, String>) {
         self.providing.remove(&module);
         if self.providing.is_empty() {
-            self.busy.retain(|&work| work != Work::Providing);
+            self.busy.work.retain(|&work| work != Work::Providing);
         }
         match command {
             Ok(command) => {
@@ -452,13 +452,14 @@ impl App {
             service.wanted.is_some() || service.asked.values().any(places)
         };
         self.busy
+            .work
             .retain(|&work| ![Work::Defining, Work::Indexing, Work::Referencing].contains(&work));
         if self.services.values().any(Service::scanning) {
-            self.busy.push(Work::Indexing);
+            self.busy.work.push(Work::Indexing);
         } else if self.services.values().any(waiting) {
-            self.busy.push(Work::Defining);
+            self.busy.work.push(Work::Defining);
         } else if self.services.values().any(|service| service.working > 0) {
-            self.busy.push(Work::Referencing);
+            self.busy.work.push(Work::Referencing);
         }
         self.redraw();
     }

@@ -268,7 +268,7 @@ impl App {
     /// на той же ветке.
     pub(super) fn branched(&mut self, names: Option<Vec<String>>) {
         let Some(names) = names else {
-            self.busy.retain(|&work| work != Work::Branching);
+            self.busy.work.retain(|&work| work != Work::Branching);
             return self.redraw();
         };
         let asking = (self.prompt.as_ref())

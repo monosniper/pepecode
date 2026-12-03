@@ -142,9 +142,9 @@ impl App {
 
     /// Подпись в строке статуса, пока хоть один чат занят ходом.
     fn toil(&mut self) {
-        self.busy.retain(|&work| work != Work::Chatting);
+        self.busy.work.retain(|&work| work != Work::Chatting);
         if self.chats.values().any(|(_, turns)| *turns > 0) {
-            self.busy.push(Work::Chatting);
+            self.busy.work.push(Work::Chatting);
         }
         self.redraw();
     }

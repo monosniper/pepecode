@@ -36,6 +36,7 @@ use crate::{
 };
 
 mod archives;
+mod busy;
 mod checks;
 mod complete;
 mod defs;
@@ -279,6 +280,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Фоновая работа и знак её хода.
+    busy: busy::Busy,
     painter: Painter,
     /// Стоит раньше окна: поток буфера обмена останавливается до закрытия дисплея и при панике.
     clipboard: Option<Clipboard>,
@@ -323,9 +326,6 @@ struct App {
     reviewed: HashSet<PathBuf>,
     /// Список изменённых файлов просили показать в панели.
     listing_review: bool,
-    /// С какого времени идёт фоновая работа и какой кадр её знака нарисован.
-    busy_since: Option<Instant>,
-    spun: Option<usize>,
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, servers::Service>,
     commands: [String; Language::MODULES.len()],
@@ -454,8 +454,6 @@ struct App {
     shown_frame: Option<usize>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     languages: [bool; Language::MODULES.len()],
-    /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
-    busy: Vec<Work>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного.
     tabs: Vec<Editor>,
@@ -591,7 +589,7 @@ impl App {
     fn draw(&mut self) -> Outcome {
         let now = Instant::now();
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
-        self.spun = self.spin().map(|(frame, _)| frame);
+        self.busy.spun = self.spin().map(|(frame, _)| frame);
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         let aside = self.aside();
         let changed = self.changed();
@@ -1316,7 +1314,7 @@ impl App {
 
     /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
     fn steps(&self, step: usize) -> Vec<(String, String)> {
-        let spent = self.busy_since.map_or(0, |since| since.elapsed().as_secs());
+        let spent = self.busy.since.map_or(0, |since| since.elapsed().as_secs());
         let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
         let rows = vcs::STEPS
             .iter()
@@ -1332,7 +1330,7 @@ impl App {
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
     fn spin(&self) -> Option<(usize, Instant)> {
-        let since = self.busy_since.filter(|_| !self.busy.is_empty())?;
+        let since = self.busy.since.filter(|_| !self.busy.work.is_empty())?;
         let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
 
         Some((frame as usize, since + SPIN * (frame + 1)))
@@ -1361,7 +1359,7 @@ impl App {
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
         // Подпись идущей фоновой работы видна при любом содержимом строки.
         // Знак вращается, а после первых секунд рядом идёт счёт времени: видно, что работа жива.
-        let spent = self.busy_since.map_or(0, |since| since.elapsed().as_secs());
+        let spent = self.busy.since.map_or(0, |since| since.elapsed().as_secs());
         let spent = if spent >= 2 {
             format!(" {spent} с")
         } else {
@@ -1373,7 +1371,7 @@ impl App {
             .indexed
             .filter(|_| {
                 matches!(
-                    self.busy.first(),
+                    self.busy.work.first(),
                     Some(&Work::Indexing | &Work::Referencing)
                 )
             })
@@ -1383,7 +1381,7 @@ impl App {
                 format!(" {}{} {done}%", "█".repeat(filled), "░".repeat(10 - filled))
             });
         let done = done.unwrap_or_default();
-        let work = (self.busy.first()).map_or(String::new(), |work| {
+        let work = (self.busy.work.first()).map_or(String::new(), |work| {
             format!(" · {sign} {}…{done}{spent}", work.label())
         });
         let work = match self.permits.front() {
@@ -1517,11 +1515,11 @@ impl App {
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
     /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
     pub(super) fn opening(&self) -> bool {
-        self.busy.contains(&Work::Opening)
+        self.busy.work.contains(&Work::Opening)
     }
 
     fn begin(&mut self, work: Work) {
-        self.busy.push(work);
+        self.busy.work.push(work);
         self.redraw();
     }
 
@@ -1736,8 +1734,9 @@ impl ApplicationHandler<Event> for App {
             Event::Found(..) | Event::Files(_) | Event::Chats(_) => Some(Work::Searching),
             _ => None,
         };
-        if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {
-            self.busy.remove(at);
+        if let Some(at) = done.and_then(|done| self.busy.work.iter().position(|&work| work == done))
+        {
+            self.busy.work.remove(at);
             self.redraw();
         }
         match event {
@@ -1961,13 +1960,13 @@ impl ApplicationHandler<Event> for App {
         let due = self.keep_due.then(|| self.kept_at + welcome::KEEP);
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
-        self.busy_since = match self.busy.is_empty() {
+        self.busy.since = match self.busy.work.is_empty() {
             true => None,
-            false => self.busy_since.or(Some(Instant::now())),
+            false => self.busy.since.or(Some(Instant::now())),
         };
         let spin = self.spin();
         if let (Some((frame, _)), Some(surface)) = (spin, &self.surface)
-            && self.spun != Some(frame)
+            && self.busy.spun != Some(frame)
         {
             surface.window().request_redraw();
         }
@@ -2436,6 +2435,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        busy: Default::default(),
         painter: Painter::new(),
         clipboard: None,
         pasting: None,
@@ -2451,8 +2451,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         reviewed_files: 0,
         reviewed: HashSet::new(),
         listing_review: false,
-        busy_since: None,
-        spun: None,
         services: HashMap::new(),
         commands: settings.servers.clone(),
         indexed: None,
@@ -2516,7 +2514,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         pasting_prompt: false,
         blaming: false,
         languages: settings.languages,
-        busy: Vec::new(),
         prompt: None,
         hits: Vec::new(),
         hit: 0,

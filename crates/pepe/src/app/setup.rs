@@ -428,7 +428,7 @@ impl App {
     /// Записывает несколько значений в файл настроек одной записью.
     fn store_all(&mut self, values: Vec<(String, String)>) {
         // Прошлая запись ещё идёт: новая прочла бы файл без неё.
-        if self.busy.contains(&Work::Tuning) {
+        if self.busy.work.contains(&Work::Tuning) {
             return;
         }
         let Some(path) = settings::path() else {
@@ -473,7 +473,7 @@ impl App {
     /// Собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для
     /// раздела подключений; он приходит событием `Connected`.
     pub(super) fn connectors(&mut self) {
-        if self.busy.contains(&Work::Connecting) {
+        if self.busy.work.contains(&Work::Connecting) {
             return;
         }
         let root = self.has_project().then(|| self.tree.root().to_owned());
