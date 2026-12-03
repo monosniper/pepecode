@@ -293,13 +293,13 @@ impl App {
     pub(super) fn forget(&mut self, index: usize) {
         let closed = self.tabs.remove(index);
         let path = closed.buffer().path();
-        self.disk.remove(path);
+        self.file_ops.disk.remove(path);
         self.shut(path);
         self.hang_up(path);
         self.parsed.remove(path);
         self.parents.retain(|(file, _), _| file != path);
         self.views.remove(path);
-        self.stamps.remove(path);
+        self.file_ops.stamps.remove(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
@@ -307,7 +307,7 @@ impl App {
         self.scroller.stop();
         self.sideways.stop();
         (self.dragging, self.grabbed, self.clicked) = (false, None, None);
-        self.doomed = None;
+        self.file_ops.doomed = None;
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self
             .prompt
@@ -349,7 +349,7 @@ impl App {
         };
         let window = surface.window();
         let scale = scale(window, self.split);
-        self.doomed = None;
+        self.file_ops.doomed = None;
         // Нижняя строка панели - кнопка настроек.
         let panel = layout(window, self.split).panel;
         // Высота от верха панели: над ней заголовок окна.

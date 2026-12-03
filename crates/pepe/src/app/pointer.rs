@@ -374,7 +374,7 @@ impl App {
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
     /// в то же место выделяет слово. Возвращает, начинается ли протяжка.
     pub(super) fn click(&mut self) -> bool {
-        self.doomed = None;
+        self.file_ops.doomed = None;
         // Щелчок по знаку в колонке номеров строк сворачивает или разворачивает код.
         if let Some(surface) = &self.surface
             && let Some(editor) = self.tabs.get(self.active)

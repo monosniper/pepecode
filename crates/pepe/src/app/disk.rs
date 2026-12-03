@@ -168,7 +168,7 @@ impl App {
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();
-                let known = self.stamps.get(&path).copied();
+                let known = self.file_ops.stamps.get(&path).copied();
 
                 (path, known, editor.state(), editor.is_dirty())
             })
@@ -201,7 +201,7 @@ impl App {
         let dirty = self.tabs[index].is_dirty();
         let (read, stamp) = match outcome {
             Outcome::Gone => {
-                self.disk.insert(path, Disk::Deleted);
+                self.file_ops.disk.insert(path, Disk::Deleted);
                 return self.redraw();
             }
             Outcome::Changed(read, stamp) => (read, stamp),
@@ -209,13 +209,13 @@ impl App {
         match (action(&read, dirty), read) {
             (Action::Reload, Read::Text(buffer)) => self.reloaded(buffer, state, stamp, false),
             (Action::Ask, _) => {
-                self.disk.insert(path, Disk::Changed);
+                self.file_ops.disk.insert(path, Disk::Changed);
             }
             (Action::Recheck, _) => self.recheck(index),
             (Action::Fail, Read::Failed(error)) => {
                 // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не изменится.
                 if let Some(stamp) = stamp {
-                    self.stamps.insert(path.clone(), stamp);
+                    self.file_ops.stamps.insert(path.clone(), stamp);
                 }
                 self.say(format!("{}: не прочитан: {error}", path.display()));
             }
@@ -227,7 +227,7 @@ impl App {
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(super) fn question(&self) -> Option<Question> {
         let editor = self.tabs.get(self.active)?;
-        let disk = self.disk.get(editor.buffer().path())?;
+        let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
         Some(match (disk, editor.is_dirty()) {
             (Disk::Changed, _) => Question {
@@ -256,12 +256,12 @@ impl App {
         let count = question.buttons.len();
         match key {
             Key::Named(NamedKey::ArrowLeft) => {
-                self.answer_at = (self.answer_at + count - 1) % count
+                self.file_ops.answer_at = (self.file_ops.answer_at + count - 1) % count
             }
             Key::Named(NamedKey::ArrowRight | NamedKey::Tab) => {
-                self.answer_at = (self.answer_at + 1) % count
+                self.file_ops.answer_at = (self.file_ops.answer_at + 1) % count
             }
-            Key::Named(NamedKey::Enter) => return self.answer(self.answer_at, event_loop),
+            Key::Named(NamedKey::Enter) => return self.answer(self.file_ops.answer_at, event_loop),
             _ => return,
         }
         self.redraw();
@@ -273,10 +273,11 @@ impl App {
             return;
         };
         let path = editor.buffer().path().to_owned();
-        let (Some(disk), dirty) = (self.disk.get(&path).copied(), editor.is_dirty()) else {
+        let (Some(disk), dirty) = (self.file_ops.disk.get(&path).copied(), editor.is_dirty())
+        else {
             return;
         };
-        self.answer_at = 0;
+        self.file_ops.answer_at = 0;
         match (disk, dirty, button) {
             // Загрузить с диска: правки стираются.
             (Disk::Changed, _, 0) => {
@@ -290,17 +291,17 @@ impl App {
             }
             // Записать свой текст поверх изменённого или удалённого файла.
             (Disk::Changed, _, _) | (Disk::Deleted, true, 1) => {
-                self.disk.remove(&path);
+                self.file_ops.disk.remove(&path);
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
-                self.stamps.remove(&path);
-                self.save_only = Some(path);
+                self.file_ops.stamps.remove(&path);
+                self.file_ops.save_only = Some(path);
                 let next = self.guard.save();
                 self.follow(next, event_loop);
-                self.save_only = None;
+                self.file_ops.save_only = None;
             }
             // Закрыть вкладку удалённого файла: правки стираются.
             (Disk::Deleted, ..) => {
-                self.disk.remove(&path);
+                self.file_ops.disk.remove(&path);
                 let index = self.active;
                 self.forget(index);
                 self.active = after_close(self.active, index, self.tabs.len());

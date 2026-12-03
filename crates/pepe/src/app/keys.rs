@@ -52,7 +52,7 @@ impl App {
         }
         // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
         if event.logical_key != Key::Named(NamedKey::Delete) {
-            self.doomed = None;
+            self.file_ops.doomed = None;
         }
         let (ctrl, shift) = (self.modifiers.control_key(), self.modifiers.shift_key());
         // Место клавиши, а не её символ: сочетание не зависит от раскладки.
@@ -67,7 +67,7 @@ impl App {
             _ => None,
         };
         if let (Some(allowed), true, false) = (answer, ctrl, self.permits.is_empty()) {
-            self.doomed = None;
+            self.file_ops.doomed = None;
             // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
             if !event.repeat {
                 self.permit(allowed);

@@ -279,6 +279,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
+    file_ops: files::FileOps,
     /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
     session: welcome::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
@@ -314,10 +316,6 @@ struct App {
     grep: grep::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
     files: Vec<String>,
-    /// Каталог, в котором строка ввода создаёт новое, либо путь, который она переименовывает.
-    target: PathBuf,
-    /// Путь, удаление которого ждёт второго нажатия Delete.
-    doomed: Option<PathBuf>,
     /// Файл и место в нём, на которое курсор встанет после открытия.
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
@@ -358,12 +356,6 @@ struct App {
     sizing: bool,
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
-    /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
-    disk: HashMap<PathBuf, disk::Disk>,
-    /// Выбранная кнопка вопроса о файле.
-    answer_at: usize,
-    /// Запись касается только этого файла: выбрано записать свой текст поверх диска.
-    save_only: Option<PathBuf>,
     /// Протяжка выделения в поле ввода окошка и прошлое нажатие в нём: второе подряд в то же
     /// место выделяет слово.
     input_drag: bool,
@@ -389,8 +381,6 @@ struct App {
 
     /// Вставку из буфера обмена просила строка ввода.
     pasting_prompt: bool,
-    /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
-    stamps: HashMap<PathBuf, Stamp>,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
     views: view::Views,
     /// Картинку тянут мышью: прошлое место указателя.
@@ -950,7 +940,7 @@ impl App {
             }
         }
         if let Some(question) = &question {
-            let focused = self.answer_at.min(question.buttons.len() - 1);
+            let focused = self.file_ops.answer_at.min(question.buttons.len() - 1);
             let parts = (question.title, question.text, question.buttons);
             self.painter.question(&mut pane, scale, parts, focused);
         }
@@ -1411,7 +1401,7 @@ impl App {
         match next {
             Next::Save => {
                 self.begin(Work::Saving);
-                let only = self.save_only.clone();
+                let only = self.file_ops.save_only.clone();
                 let chosen = |editor: &Editor| {
                     only.as_ref()
                         .is_none_or(|path| editor.buffer().path() == path)
@@ -1420,7 +1410,7 @@ impl App {
                     (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
                 let jobs: Vec<_> = dirty
                     .map(|editor| {
-                        let known = self.stamps.get(editor.buffer().path()).copied();
+                        let known = self.file_ops.stamps.get(editor.buffer().path()).copied();
 
                         (editor.snapshot(), editor.state(), known)
                     })
@@ -1773,8 +1763,8 @@ impl ApplicationHandler<Event> for App {
             Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => {
                 match stamp {
-                    Some(stamp) => self.stamps.insert(path, stamp),
-                    None => self.stamps.remove(&path),
+                    Some(stamp) => self.file_ops.stamps.insert(path, stamp),
+                    None => self.file_ops.stamps.remove(&path),
                 };
                 return;
             }
@@ -1849,7 +1839,7 @@ impl ApplicationHandler<Event> for App {
                             self.tabs[index].apply(Command::Saved(state));
                             log!("записан {}", path.display());
                             // Записанный текст и есть файл на диске: вопрос о нём снят.
-                            self.disk.remove(&path);
+                            self.file_ops.disk.remove(&path);
                             self.check_soon(index);
                             self.blame(index);
                             // Правка, набранная за время записи, на диск не попала:
@@ -2384,6 +2374,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        file_ops: Default::default(),
         session: Default::default(),
         review: vcs::Vcs {
             base,
@@ -2401,7 +2392,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         views: HashMap::new(),
         panning: None,
         shown_frame: None,
-        stamps: HashMap::new(),
         services: HashMap::new(),
         indexed: None,
         wish: None,
@@ -2425,9 +2415,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         watcher: None,
         markdown: true,
         sizing: false,
-        disk: HashMap::new(),
-        answer_at: 0,
-        save_only: None,
         hot: paint::Hover::Nothing,
         pointing: false,
         menu_at: None,
@@ -2446,8 +2433,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         grep: grep::Grep::default(),
         files: Vec::new(),
         landing: None,
-        target: PathBuf::new(),
-        doomed: None,
         surface: None,
         tabs: Vec::new(),
         active: 0,

@@ -2,6 +2,7 @@
 //! переименование и удаление из панели файлов.
 
 use std::{
+    collections::HashMap,
     fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -58,13 +59,13 @@ impl App {
         if kept && !force || !buffer.is_supported() {
             return;
         }
-        self.disk.remove(buffer.path());
+        self.file_ops.disk.remove(buffer.path());
         log!("перечитан с диска {}", buffer.path().display());
         // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
         // сохранении предупредит, что файл изменён.
         match stamp {
-            Some(stamp) => self.stamps.insert(buffer.path().to_owned(), stamp),
-            None => self.stamps.remove(buffer.path()),
+            Some(stamp) => self.file_ops.stamps.insert(buffer.path().to_owned(), stamp),
+            None => self.file_ops.stamps.remove(buffer.path()),
         };
         self.tabs[index].apply(Command::Reload(buffer));
         self.highlight(index);
@@ -102,8 +103,8 @@ impl App {
 
     /// Insert в панели файлов: строка ввода имени нового файла или каталога.
     pub(super) fn ask_create(&mut self) {
-        self.doomed = None;
-        self.target = self.base();
+        self.file_ops.doomed = None;
+        self.file_ops.target = self.base();
         self.prompt = Some(Prompt::new(Ask::Create, String::new()));
         self.redraw();
     }
@@ -114,9 +115,9 @@ impl App {
             .tree
             .selected()
             .and_then(|row| self.tree.nodes().get(row));
-        self.doomed = None;
+        self.file_ops.doomed = None;
         if let Some(node) = node {
-            self.target = node.path.clone();
+            self.file_ops.target = node.path.clone();
             self.prompt = Some(Prompt::new(Ask::Rename, node.name().into_owned()));
             self.redraw();
         }
@@ -130,7 +131,7 @@ impl App {
         let Some(name) = name(&prompt.text, true) else {
             return self.say(format!("имя \"{}\" не годится", prompt.text));
         };
-        let (path, dir) = (self.target.join(name), prompt.text.ends_with('/'));
+        let (path, dir) = (self.file_ops.target.join(name), prompt.text.ends_with('/'));
         self.file(move || {
             let made = if dir {
                 fs::create_dir_all(&path)
@@ -154,7 +155,7 @@ impl App {
         let Some(name) = name(&prompt.text, false) else {
             return self.say(format!("имя \"{}\" не годится", prompt.text));
         };
-        let old = self.target.clone();
+        let old = self.file_ops.target.clone();
         let new = old.with_file_name(name);
         if new == old {
             return self.redraw();
@@ -191,14 +192,14 @@ impl App {
                 "в \"{name}\" несохранённые правки: сначала сохраните или закройте вкладку"
             ));
         }
-        if self.doomed.as_ref() != Some(&path) {
+        if self.file_ops.doomed.as_ref() != Some(&path) {
             self.say(format!(
                 "убрать \"{name}\" в корзину? Delete ещё раз - убрать"
             ));
-            self.doomed = Some(path);
+            self.file_ops.doomed = Some(path);
             return;
         }
-        self.doomed = None;
+        self.file_ops.doomed = None;
         self.file(move || {
             let trashed = Process::new("gio")
                 .arg("trash")
@@ -273,8 +274,8 @@ impl App {
                         }
                         self.views.insert(moved.clone(), view);
                     }
-                    if let Some(stamp) = self.stamps.remove(&path) {
-                        self.stamps.insert(moved.clone(), stamp);
+                    if let Some(stamp) = self.file_ops.stamps.remove(&path) {
+                        self.file_ops.stamps.insert(moved.clone(), stamp);
                     }
                     self.tabs[index].apply(Command::Retarget(moved));
                     self.highlight(index);
@@ -329,6 +330,23 @@ fn name(typed: &str, nested: bool) -> Option<&str> {
 
 fn failure(path: &Path, error: io::Error) -> String {
     format!("{}: {error}", path.display())
+}
+
+/// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
+#[derive(Default)]
+pub(super) struct FileOps {
+    /// Каталог, в котором строка ввода создаёт новое, либо путь, который она переименовывает.
+    pub(super) target: PathBuf,
+    /// Путь, удаление которого ждёт второго нажатия Delete.
+    pub(super) doomed: Option<PathBuf>,
+    /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
+    pub(super) stamps: HashMap<PathBuf, Stamp>,
+    /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
+    pub(super) disk: HashMap<PathBuf, super::disk::Disk>,
+    /// Выбранная кнопка вопроса о файле.
+    pub(super) answer_at: usize,
+    /// Запись касается только этого файла: выбрано записать свой текст поверх диска.
+    pub(super) save_only: Option<PathBuf>,
 }
 
 #[cfg(test)]
