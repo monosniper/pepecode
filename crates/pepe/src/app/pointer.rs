@@ -170,6 +170,14 @@ impl App {
             }
             Zone::Pane => {
                 let (pane, point) = (layout.pane, (self.pointer.x, self.pointer.y));
+                if self
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.ask == super::prompt::Ask::Find)
+                    && let Some(button) = self.painter.findbar_at(point, scale, pane)
+                {
+                    return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
+                }
                 if self.grepping() {
                     let row = self.painter.finder_at(point, scale, pane).flatten();
                     let hover = row.map_or(Hover::Nothing, |row| Hover::Line(self.grep.top + row));

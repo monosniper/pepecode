@@ -13,6 +13,7 @@ use crate::{
 };
 
 mod chrome;
+mod findbar;
 mod finder;
 mod form;
 mod icons;
@@ -48,6 +49,8 @@ pub enum Hover {
     Question(usize),
     /// Строка списка поиска по проекту.
     Line(usize),
+    /// Кнопка окошка поиска по файлу: 0 - к предыдущему, 1 - к следующему, 2 - закрыть.
+    Find(usize),
 }
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");

@@ -561,6 +561,18 @@ impl App {
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let question = self.question();
         let grepping = self.grepping();
+        // Окошко поиска по файлу: набранное и счётчик найденного ("0" - ничего).
+        let finding = (self.prompt.as_ref())
+            .filter(|prompt| prompt.ask == Ask::Find)
+            .map(|prompt| {
+                let counter = match (self.counter(), prompt.text.is_empty()) {
+                    (counter, _) if !counter.is_empty() => counter.trim().to_owned(),
+                    (_, true) => String::new(),
+                    (_, false) => "0".to_owned(),
+                };
+
+                (prompt.text.clone(), counter)
+            });
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
@@ -660,6 +672,10 @@ impl App {
         } else if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.recent, self.picked);
+        }
+        // Поиск по файлу - окошком в правом верхнем углу редактора.
+        if let Some((text, counter)) = &finding {
+            self.painter.findbar(&mut pane, scale, text, counter);
         }
         if let Some(menu) = &self.menu {
             // Длинный список виден окном с `top`.
@@ -1051,7 +1067,7 @@ impl App {
         if let Some(prompt) = self
             .prompt
             .as_ref()
-            .filter(|prompt| prompt.ask != Ask::Grep)
+            .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find))
         {
             let (label, counter) = match prompt.ask {
                 Ask::Find => ("Найти", self.counter()),
@@ -1762,6 +1778,9 @@ impl ApplicationHandler<Event> for App {
                 // Окошко поиска по проекту забирает нажатия на себе; нажатие мимо закрывает
                 // его и срабатывает как обычное.
                 if pressed && self.grepping() && self.grep_click() {
+                    return;
+                }
+                if pressed && self.findbar_click() {
                     return;
                 }
                 // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.

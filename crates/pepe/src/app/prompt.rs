@@ -284,6 +284,37 @@ impl App {
     }
 
     /// Номер выделенного вхождения с единицы и их число, для строки ввода.
+    /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
+    /// и закрывают окошко. `true` - нажатие досталось окошку.
+    pub(super) fn findbar_click(&mut self) -> bool {
+        let finding = self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.ask == Ask::Find);
+        let Some(surface) = self
+            .surface
+            .as_ref()
+            .filter(|_| finding && self.zone == super::Zone::Pane)
+        else {
+            return false;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let point = (self.pointer.x, self.pointer.y);
+        match self.painter.findbar_at(point, scale, area) {
+            Some(Some(0)) => self.jump(-1),
+            Some(Some(1)) => self.jump(1),
+            Some(Some(_)) => self.dismiss(),
+            Some(None) => {}
+            None => return false,
+        }
+
+        true
+    }
+
     pub(super) fn counter(&self) -> String {
         let start = (self.tabs.get(self.active)).and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
