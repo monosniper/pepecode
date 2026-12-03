@@ -124,6 +124,23 @@ impl Kind {
 }
 
 impl App {
+    /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
+    /// не отвечать на них.
+    pub(super) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+        for service in self.lsp.services.values_mut() {
+            let ids: Vec<u64> = (service.asked.iter())
+                .filter(|(_, asked)| stale(asked))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ids {
+                service.asked.remove(&id);
+                service
+                    .server
+                    .notify("$/cancelRequest", json!({"id": id}), None);
+            }
+        }
+    }
+
     /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
     /// сервер присылает ошибки файла.
     // ponytail: на каждую правку уходит весь текст файла; частичные правки, если большие

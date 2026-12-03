@@ -57,17 +57,8 @@ impl App {
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
+        self.cancel(|asked| matches!(asked, Asked::Places(..)));
         for service in self.lsp.services.values_mut() {
-            let stale: Vec<u64> = (service.asked.iter())
-                .filter(|(_, asked)| matches!(asked, Asked::Places(..)))
-                .map(|(id, _)| *id)
-                .collect();
-            for id in stale {
-                service.asked.remove(&id);
-                service
-                    .server
-                    .notify("$/cancelRequest", json!({"id": id}), None);
-            }
             service.wanted = None;
         }
         let Some(service) = self.lsp.services.get_mut(&command) else {
@@ -179,24 +170,12 @@ impl App {
             .tabs
             .get(self.active)
             .filter(|_| held && self.setup.is_none());
-        let word = editor
-            .zip(self.pointed(self.mouse.at.y))
-            .and_then(|(editor, cursor)| {
-                let part = |sign: &char| sign.is_alphanumeric() || *sign == '_';
-                let signs: Vec<char> = editor.buffer().line_chars(cursor.line).collect();
-                let start = signs[..cursor.column.min(signs.len())]
-                    .iter()
-                    .rev()
-                    .take_while(|sign| part(sign))
-                    .count();
-                let end = signs
-                    .get(cursor.column..)?
-                    .iter()
-                    .take_while(|sign| part(sign))
-                    .count();
+        let word = editor.and_then(|editor| {
+            let cursor = self.pointed(self.mouse.at.y)?;
+            let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
-                (end > 0).then_some((cursor.line, cursor.column - start, cursor.column + end))
-            });
+            Some((cursor.line, start, end))
+        });
         if word.map(|word| (word.0, word.1)) == self.defs.hovering {
             return;
         }
@@ -219,6 +198,7 @@ impl App {
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Hover(word), at);
+        self.cancel(|asked| matches!(asked, Asked::Hover(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         let command = self.lsp.provided.get(&language.module());
         if let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command))
@@ -484,10 +464,16 @@ fn symbols(result: &Value) -> Vec<(String, PathBuf, Cursor)> {
 /// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
 fn constructs(editor: &pepe_core::Editor) -> bool {
     let cursor = editor.cursor();
-    let before = editor.buffer().line(cursor.line, 0..cursor.column);
-    let name = |sign: char| sign.is_alphanumeric() || sign == '_' || sign == '\\';
 
-    before.trim_end_matches(name).trim_end().ends_with("new")
+    after_new(&editor.buffer().line(cursor.line, 0..cursor.column))
+}
+
+/// Кончается ли `before` словом `new` и именем класса после него.
+fn after_new(before: &str) -> bool {
+    let name = |sign: char| sign.is_alphanumeric() || sign == '_' || sign == '\\';
+    let head = before.trim_end_matches(name).trim_end().strip_suffix("new");
+
+    head.is_some_and(|head| !head.ends_with(|sign: char| pepe_core::is_word(sign) || sign == '$'))
 }
 
 /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
@@ -508,6 +494,16 @@ pub(super) struct Defs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn class_after_new_is_told_apart_from_words_ending_in_new() {
+        assert!(after_new("$a = new Fo"));
+        assert!(after_new("new \\App\\Fo"));
+        assert!(after_new("(new Fo"));
+        assert!(!after_new("$renew Fo"));
+        assert!(!after_new("isnew Fo"));
+        assert!(!after_new("$a = Fo"));
+    }
 
     #[test]
     fn workspace_symbols_get_short_names_and_owners() {

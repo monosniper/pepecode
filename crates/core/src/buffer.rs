@@ -9,6 +9,8 @@ use std::{
 
 use ropey::{Rope, RopeSlice};
 
+use crate::editor::is_word;
+
 static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
 pub struct Buffer {
@@ -109,6 +111,25 @@ impl Buffer {
         self.part(index, range) == text
     }
 
+    /// Границы слова (`is_word`), в котором стоит символ `column` строки `index`: номера
+    /// первого символа и следующего за последним. `None` - символ не из слова.
+    pub fn word_at(&self, index: usize, column: usize) -> Option<(usize, usize)> {
+        let line = self.content(index);
+        if column >= line.len_chars() {
+            return None;
+        }
+        let after = line
+            .chars_at(column)
+            .take_while(|&sign| is_word(sign))
+            .count();
+        let mut back = line.chars_at(column);
+        let before = std::iter::from_fn(|| back.prev())
+            .take_while(|&sign| is_word(sign))
+            .count();
+
+        (after > 0).then_some((column - before, column + after))
+    }
+
     pub fn line_chars(&self, index: usize) -> impl Iterator<Item = char> + '_ {
         self.content(index).chars()
     }
@@ -204,6 +225,16 @@ pub(crate) mod tests {
         std::fs::remove_file(&path).unwrap();
 
         buffer
+    }
+
+    #[test]
+    fn word_at_finds_the_word_around_a_sign() {
+        let buffer = buffer("word", "let $имя_1 = a.b;\n");
+        assert_eq!(buffer.word_at(0, 6), Some((5, 10)));
+        assert_eq!(buffer.word_at(0, 5), Some((5, 10)));
+        assert_eq!(buffer.word_at(0, 4), None);
+        assert_eq!(buffer.word_at(0, 13), Some((13, 14)));
+        assert_eq!(buffer.word_at(0, 99), None);
     }
 
     fn lines(name: &str, content: &str) -> Vec<String> {

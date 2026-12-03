@@ -114,6 +114,10 @@ impl App {
         if editor.buffer().path() != file || editor.buffer().revision() != state {
             return;
         }
+        // Открытое за это время меню другого вида ответ не затирает.
+        if self.menu.as_ref().is_some_and(|menu| !menu.completing()) {
+            return;
+        }
         self.show_completion(file, items(result));
     }
 
@@ -177,6 +181,12 @@ impl App {
         }
     }
 
+    /// Список дополнения закрыт клавишей: ответ на прежний вопрос его уже не откроет.
+    fn drop_completion(&mut self) {
+        self.cancel(|asked| matches!(asked, super::servers::Asked::Complete(..)));
+        self.redraw();
+    }
+
     /// Клавиша при открытом списке дополнения. `false` - клавиша не для списка: он закрыт,
     /// и клавиша идёт в текст как обычно.
     pub(super) fn completion_key(&mut self, key: &Key) -> bool {
@@ -205,12 +215,12 @@ impl App {
                 return true;
             }
             Key::Named(NamedKey::Escape) => {
-                self.redraw();
+                self.drop_completion();
 
                 return true;
             }
             _ => {
-                self.redraw();
+                self.drop_completion();
 
                 return false;
             }
@@ -533,7 +543,8 @@ fn item(value: &Value) -> Option<Item> {
         .unwrap_or_default()
         .iter()
         .filter_map(|edit| {
-            let (start, end) = range(edit.get("range")?)?;
+            // Диапазон с концом раньше начала сервер прислать не вправе: такая правка отброшена.
+            let (start, end) = range(edit.get("range")?).filter(|(start, end)| start <= end)?;
 
             Some((start, end, edit.get("newText")?.as_str()?.to_owned()))
         })
@@ -680,6 +691,10 @@ mod tests {
         assert!(found[0].keyword);
         assert_eq!(found[1].hint, "Integration\\Hook");
         assert_eq!(found[1].edits[0].0, Cursor { line: 7, column: 0 });
+        let backwards = json!({"items": [{"label": "A", "additionalTextEdits": [
+            {"range": {"start": {"line": 7, "character": 0}, "end": {"line": 6, "character": 0}},
+             "newText": "use A;\n"}]}]});
+        assert!(items(&backwards)[0].edits.is_empty());
     }
 
     #[test]

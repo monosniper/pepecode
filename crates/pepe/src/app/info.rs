@@ -42,22 +42,9 @@ impl App {
     pub(super) fn word_under(&self) -> Option<Word> {
         let editor = self.tabs.get(self.active)?;
         let cursor = self.pointed(self.mouse.at.y)?;
-        let signs: Vec<char> = editor.buffer().line_chars(cursor.line).collect();
-        if cursor.column >= signs.len() {
-            return None;
-        }
-        let part = |sign: &char| sign.is_alphanumeric() || *sign == '_';
-        let start = signs[..cursor.column]
-            .iter()
-            .rev()
-            .take_while(|sign| part(sign))
-            .count();
-        let end = signs[cursor.column..]
-            .iter()
-            .take_while(|sign| part(sign))
-            .count();
+        let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
-        (end > 0).then_some((cursor.line, cursor.column - start, cursor.column + end))
+        Some((cursor.line, start, end))
     }
 
     /// Указатель двинулся: если он встал на другое слово, прежняя подсказка гаснет, а о новом
