@@ -1,0 +1,168 @@
+//! Ошибки и предупреждения языкового сервера: подчёркивание в тексте и подсказка под указателем.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use pepe_core::Cursor;
+use serde_json::Value;
+
+use super::App;
+use crate::lsp;
+
+/// Ошибка или предупреждение сервера в файле.
+#[derive(Debug, PartialEq)]
+pub(super) struct Problem {
+    start: Cursor,
+    end: Cursor,
+    error: bool,
+    message: String,
+}
+
+impl App {
+    /// Уведомление `textDocument/publishDiagnostics`: ошибки файла заменяют прежние.
+    pub(super) fn diagnosed(&mut self, params: &Value) {
+        let Some(file) = params
+            .get("uri")
+            .and_then(Value::as_str)
+            .and_then(lsp::path)
+        else {
+            return;
+        };
+        let problems = problems(params);
+        if problems.is_empty() {
+            self.problems.remove(&file);
+        } else {
+            self.problems.insert(file, problems);
+        }
+        self.redraw();
+    }
+
+    /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
+    pub(super) fn point_problem(&mut self) {
+        let over = self.zone == super::Zone::Pane && self.menu.is_none();
+        let tip = self
+            .pointed(self.pointer.y)
+            .filter(|_| over)
+            .and_then(|cursor| {
+                let editor = self.tabs.get(self.active)?;
+                // За концом строки указатель не над текстом.
+                if cursor.column >= editor.buffer().line_len(cursor.line) {
+                    return None;
+                }
+                let inside = |problem: &&Problem| {
+                    let at = (cursor.line, cursor.column);
+                    let end = (
+                        problem.end.line,
+                        problem.end.column.max(problem.start.column + 1),
+                    );
+
+                    (problem.start.line, problem.start.column) <= at && at < end
+                };
+                let file = self.problems.get(editor.buffer().path())?;
+                let found: Vec<&str> = file
+                    .iter()
+                    .filter(inside)
+                    .map(|problem| problem.message.as_str())
+                    .collect();
+
+                (!found.is_empty()).then(|| found.join(" · "))
+            });
+        if tip.as_deref() != self.tip.as_ref().map(|(_, text)| text.as_str()) {
+            let at = (self.pointer.x, self.pointer.y + 4.0);
+            self.tip = tip.map(|text| (at, text));
+            self.redraw();
+        }
+    }
+}
+
+/// Места ошибок показанного файла для отрисовки: строка, начало и конец в символах и
+/// ошибка ли это; по порядку строк.
+pub(super) fn underlines(
+    problems: &HashMap<PathBuf, Vec<Problem>>,
+    file: &Path,
+) -> Arc<Vec<(usize, usize, usize, bool)>> {
+    let mut lines = Vec::new();
+    for problem in problems.get(file).map(Vec::as_slice).unwrap_or_default() {
+        let (start, end) = (problem.start, problem.end);
+        for line in start.line..=end.line {
+            let from = if line == start.line { start.column } else { 0 };
+            let to = if line == end.line {
+                end.column
+            } else {
+                usize::MAX
+            };
+            // Пустое место ошибки (пропущен знак) подчёркивается на ширину символа.
+            lines.push((line, from, to.max(from + 1), problem.error));
+        }
+    }
+    lines.sort_by_key(|line| line.0);
+
+    Arc::new(lines)
+}
+
+/// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
+fn problems(params: &Value) -> Vec<Problem> {
+    let list = params
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let point = |range: &Value, name: &str| {
+        let point = range.get(name)?;
+        let number = |key: &str| Some(point.get(key)?.as_u64()? as usize);
+
+        Some(Cursor {
+            line: number("line")?,
+            column: number("character")?,
+        })
+    };
+    let problem = |value: &Value| {
+        // Важность: 1 - ошибка, 2 - предупреждение; без неё - ошибка.
+        let severity = value.get("severity").and_then(Value::as_u64).unwrap_or(1);
+        if severity > 2 {
+            return None;
+        }
+        let range = value.get("range")?;
+        let message = value.get("message")?.as_str()?;
+
+        Some(Problem {
+            start: point(range, "start")?,
+            end: point(range, "end")?,
+            error: severity == 1,
+            message: message.lines().next().unwrap_or_default().to_owned(),
+        })
+    };
+
+    list.iter().filter_map(problem).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn errors_and_warnings_are_kept_hints_dropped() {
+        let range = |line| json!({"start": {"line": line, "character": 8}, "end": {"line": line, "character": 13}});
+        let params = json!({"uri": "file:///a.php", "diagnostics": [
+            {"range": range(49), "severity": 4, "message": "Unused variable $x"},
+            {"range": range(50), "severity": 1, "message": "Unexpected token ';'"},
+            {"range": range(51), "severity": 2, "message": "Method nope() not found\nmore"},
+        ]});
+        let found = problems(&params);
+        assert_eq!(found.len(), 2);
+        assert!(found[0].error);
+        assert_eq!(found[1].message, "Method nope() not found");
+        assert_eq!(
+            found[1].start,
+            Cursor {
+                line: 51,
+                column: 8
+            }
+        );
+    }
+}

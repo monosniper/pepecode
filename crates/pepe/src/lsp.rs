@@ -26,6 +26,8 @@ use crate::{app::Event, syntax::Language};
 const PHPANTOM: &str = "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz";
 /// Уведомления сервера о ходе работы: общее для протокола и свои у отдельных серверов.
 pub const PROGRESS: [&str; 3] = ["$/progress", "indexingStarted", "indexingEnded"];
+/// Уведомление сервера об ошибках в файле.
+pub const DIAGNOSTICS: &str = "textDocument/publishDiagnostics";
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
 static SERVERS: AtomicU64 = AtomicU64::new(1);
@@ -98,10 +100,12 @@ impl Server {
                     }
                     (Some(_), None) => proxy.send_event(Event::Served(id, message)).is_ok(),
                     // О ходе своей работы (индексация проекта) сервер сообщает уведомлениями.
-                    (None, Some(method)) if PROGRESS.iter().any(|name| method == name) => {
+                    (None, Some(method))
+                        if PROGRESS.iter().any(|name| method == name) || method == DIAGNOSTICS =>
+                    {
                         proxy.send_event(Event::Served(id, message)).is_ok()
                     }
-                    // Остальные уведомления сервера (диагностика) редактору не нужны.
+                    // Остальные уведомления сервера редактору не нужны.
                     _ => true,
                 };
                 if !sent {

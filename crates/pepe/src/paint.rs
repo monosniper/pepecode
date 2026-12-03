@@ -39,6 +39,9 @@ const FOLD: f32 = 1.5;
 const MARK_LEFT: f32 = 4.0;
 /// Цвет знака реализаций: зелёный в любой теме.
 const MARK_COLOR: u32 = 0x59a869;
+/// Волна под ошибкой и под предупреждением языкового сервера.
+const ERROR_COLOR: u32 = 0xe5484d;
+const WARNING_COLOR: u32 = 0xd9a420;
 const MARK: f32 = 2.0;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ подписи строки от её конца, в символах.
@@ -77,6 +80,8 @@ pub struct Painter {
     ups: Arc<Vec<usize>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     link: Option<(usize, usize, usize)>,
+    /// Места ошибок показанного файла: строка, начало и конец в символах, ошибка ли это.
+    problems: Arc<Vec<(usize, usize, usize, bool)>>,
     /// Цвета подсветки синтаксиса строк показанного файла.
     tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
@@ -243,6 +248,7 @@ impl Painter {
             contracts: Arc::default(),
             ups: Arc::default(),
             link: None,
+            problems: Arc::default(),
             tints: None,
             picture: None,
             scaled: None,
@@ -338,6 +344,7 @@ impl Painter {
             rows_for,
             marks,
             link,
+            problems,
             foldable,
             contracts,
             ups,
@@ -453,6 +460,23 @@ impl Painter {
                 theme.text,
                 tint,
             );
+            let found = problems.partition_point(|&(line, ..)| line < index);
+            for &(_, start, end, error) in problems[found..]
+                .iter()
+                .take_while(|place| place.0 == index)
+            {
+                let color = if error { ERROR_COLOR } else { WARNING_COLOR };
+                // Конец за пределом строки - до её конца.
+                let right = stop(end).min(stop(usize::MAX)).max(stop(start) + cell);
+                wave(
+                    canvas,
+                    stop(start),
+                    right,
+                    top + line_height as i32,
+                    scale,
+                    color,
+                );
+            }
             // Подпись строки стоит после её конца, если конец строки попал в разложенное окно.
             if let Some((_, text)) = note.as_ref().filter(|(line, _)| *line == index)
                 && buffer.line_len(index) <= row.from + row.limit
@@ -566,6 +590,11 @@ impl Painter {
     /// Задаёт слово показанного файла, которое рисуется ссылкой: строка и границы в символах.
     pub fn link(&mut self, link: Option<(usize, usize, usize)>) {
         self.link = link;
+    }
+
+    /// Задаёт места ошибок показанного файла: они подчёркиваются волной.
+    pub fn problems(&mut self, problems: Arc<Vec<(usize, usize, usize, bool)>>) {
+        self.problems = problems;
     }
 
     /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
@@ -969,6 +998,20 @@ pub fn blend(under: u32, over: u32, alpha: u32) -> u32 {
     let mix = |mask: u32| (((under & mask) * (256 - alpha) + (over & mask) * alpha) >> 8) & mask;
 
     mix(0xff00ff) | mix(0x00ff00)
+}
+
+/// Волнистая черта от `left` до `right` над нижним краем строки `bottom`.
+fn wave(canvas: &mut Canvas, left: f32, right: f32, bottom: i32, scale: f32, color: u32) {
+    let (step, height) = ((2.0 * scale).max(1.0), (2.0 * scale).round() as i32);
+    let thick = scale.ceil() as usize;
+    let mut x = left;
+    let mut up = false;
+    while x < right {
+        let y = bottom - thick as i32 - if up { height } else { 0 };
+        canvas.fill(x, (x + step).min(right), y, thick, color);
+        up = !up;
+        x += step;
+    }
 }
 
 #[cfg(test)]

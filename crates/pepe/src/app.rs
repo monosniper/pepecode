@@ -41,6 +41,7 @@ mod guard;
 mod keys;
 mod menu;
 mod pointer;
+mod problems;
 mod project;
 mod prompt;
 mod setup;
@@ -293,6 +294,10 @@ struct App {
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
+    /// Ошибки и предупреждения языковых серверов по файлам.
+    problems: HashMap<PathBuf, Vec<problems::Problem>>,
+    /// Текст ошибки под указателем и точка, у которой он всплывает.
+    tip: Option<((f64, f64), String)>,
     /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
     /// номеров строк.
     menu_at: Option<(f64, f64)>,
@@ -520,6 +525,9 @@ impl App {
             .as_ref()
             .filter(|(file, _)| editor.is_some_and(|editor| editor.buffer().path() == file));
         self.painter.link(link.map(|(_, word)| *word));
+        let underlines =
+            editor.map(|editor| problems::underlines(&self.problems, editor.buffer().path()));
+        self.painter.problems(underlines.unwrap_or_default());
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         self.painter
             .pane(&mut pane, scale, editor, self.caret, &status);
@@ -543,6 +551,14 @@ impl App {
                 .collect();
             self.painter
                 .popup(&mut pane, scale, menu.at, &rows, menu.picked);
+        }
+        if let Some((at, text)) = self
+            .tip
+            .as_ref()
+            .filter(|_| self.menu.is_none() && editor.is_some())
+        {
+            self.painter
+                .popup(&mut pane, scale, *at, &[(text.as_str(), "")], usize::MAX);
         }
         if let Some((step, rows)) = &steps {
             let rows: Vec<_> = rows
@@ -982,6 +998,7 @@ impl App {
             self.painter.tint(None);
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
+        self.tell_server(index);
     }
 
     /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
@@ -1363,6 +1380,7 @@ impl ApplicationHandler<Event> for App {
                     self.aim();
                     self.point_link();
                     self.menu_hover();
+                    self.point_problem();
                 }
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
@@ -1583,6 +1601,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         setup: None,
         report: Vec::new(),
         menu: None,
+        problems: HashMap::new(),
+        tip: None,
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),

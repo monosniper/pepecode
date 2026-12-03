@@ -159,6 +159,39 @@ impl App {
         true
     }
 
+    /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
+    /// сервер присылает ошибки файла.
+    // ponytail: на каждую правку уходит весь текст файла; частичные правки, если большие
+    // файлы начнут тормозить.
+    pub(super) fn tell_server(&mut self, index: usize) {
+        let Some(language) = self.language(index) else {
+            return;
+        };
+        let editor = &self.tabs[index];
+        let command = self.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+            return;
+        };
+        if !service.ready || !editor.buffer().is_supported() {
+            return;
+        }
+        let file = editor.buffer().path();
+        if service
+            .opened
+            .get(file)
+            .is_some_and(|(known, _)| *known == editor.state())
+        {
+            return;
+        }
+        tell(
+            service,
+            file.to_owned(),
+            language,
+            editor.state(),
+            editor.buffer().snapshot(),
+        );
+    }
+
     /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
     /// или ставится) и запускается; команда приходит событием `Provided`. Языку без проекта,
     /// выключенному и уже готовому ничего не нужно.
@@ -391,6 +424,9 @@ impl App {
         let Some((command, service)) = found else {
             return;
         };
+        if message.get("method").and_then(Value::as_str) == Some(lsp::DIAGNOSTICS) {
+            return self.diagnosed(message.get("params").unwrap_or(&Value::Null));
+        }
         if let Some(method) = message.get("method").and_then(Value::as_str) {
             let kind = message
                 .pointer("/params/value/kind")
@@ -440,6 +476,8 @@ impl App {
                 service.ready = true;
                 service.server.notify("initialized", json!({}), None);
                 ask(service);
+                // Открытые файлы уходят серверу сразу: он присылает их ошибки.
+                (0..self.tabs.len()).for_each(|index| self.tell_server(index));
             }
             (Asked::Start, Some(failure)) => {
                 // Сервер, который не начал работу, останавливается: следующий вопрос
@@ -567,6 +605,8 @@ impl App {
         let before = self.services.len();
         self.services.retain(|_, service| service.server.id != id);
         if self.services.len() != before {
+            // Ошибки остановленного сервера уже никто не обновит.
+            self.problems.clear();
             self.rest();
             self.say("языковой сервер остановился".into());
         }
@@ -580,6 +620,9 @@ impl App {
                 .iter()
                 .any(|(&module, kept)| languages[module] && kept == command)
         });
+        if self.services.is_empty() {
+            self.problems.clear();
+        }
         self.rest();
     }
 
@@ -606,6 +649,8 @@ impl App {
             }
             service.wanted.take_if(|question| question.file == file);
         }
+        self.problems.remove(file);
+        self.tip = None;
         self.rest();
     }
 
@@ -646,39 +691,51 @@ fn ask(service: &mut Service) {
     }
 }
 
-/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
-fn send(service: &mut Service, question: Question) {
-    let (address, state) = (lsp::uri(&question.file), question.state);
-    match service.opened.get(&question.file).copied() {
-        // Состояние 0 у текста, который не правили с открытия: оно одно и то же до и после
-        // того, как файл перечитан с диска.
-        // Вопрос о слове под указателем идёт часто: ради него неправленый текст не шлётся.
-        Some((known, _))
-            if known == state
-                && (state != 0 || question.hover.is_some() || question.parent.is_some()) => {}
+/// Отправляет серверу текст файла `file` в состоянии `state`: открывает файл у сервера или
+/// заменяет его текст.
+fn tell(service: &mut Service, file: PathBuf, language: Language, state: u64, text: Snapshot) {
+    let address = lsp::uri(&file);
+    match service.opened.get(&file).copied() {
         Some((_, version)) => {
-            service
-                .opened
-                .insert(question.file.clone(), (state, version + 1));
+            service.opened.insert(file, (state, version + 1));
             let document = json!({"uri": address, "version": version + 1});
             let params = json!({"textDocument": document, "contentChanges": [{"text": ""}]});
-            let text = Some((question.text, "/params/contentChanges/0/text"));
+            let text = Some((text, "/params/contentChanges/0/text"));
             service
                 .server
                 .notify("textDocument/didChange", params, text);
         }
         None => {
-            service.opened.insert(question.file.clone(), (state, 1));
-            let language = question.language.id();
+            service.opened.insert(file, (state, 1));
             let document =
-                json!({"uri": address, "languageId": language, "version": 1, "text": ""});
-            let text = Some((question.text, "/params/textDocument/text"));
+                json!({"uri": address, "languageId": language.id(), "version": 1, "text": ""});
+            let text = Some((text, "/params/textDocument/text"));
             service.server.notify(
                 "textDocument/didOpen",
                 json!({"textDocument": document}),
                 text,
             );
         }
+    }
+}
+
+/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
+fn send(service: &mut Service, question: Question) {
+    let (address, state) = (lsp::uri(&question.file), question.state);
+    let known = service.opened.get(&question.file).map(|(known, _)| *known);
+    // Состояние 0 у текста, который не правили с открытия: оно одно и то же до и после
+    // того, как файл перечитан с диска.
+    // Вопрос о слове под указателем идёт часто: ради него неправленый текст не шлётся.
+    let fresh = known == Some(state)
+        && (state != 0 || question.hover.is_some() || question.parent.is_some());
+    if !fresh {
+        tell(
+            service,
+            question.file.clone(),
+            question.language,
+            state,
+            question.text,
+        );
     }
     let (line, character) = question.position;
     let position = json!({"line": line, "character": character});
