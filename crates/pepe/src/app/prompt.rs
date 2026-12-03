@@ -519,7 +519,7 @@ impl App {
             return self.offer_branches();
         }
         let (branch, names) = match prompt.ask {
-            Ask::Branch => (true, &self.branch_names),
+            Ask::Branch => (true, &self.review.branch_names),
             _ => (false, &self.files),
         };
         let query = fuzzy::Query::new(&prompt.text);

@@ -129,7 +129,7 @@ impl App {
                 'b' if self.modifiers.alt_key() => self.define("textDocument/implementation"),
                 'b' => self.define("textDocument/definition"),
                 // В окне просмотра сочетание возвращает список изменённых файлов.
-                'm' if shift && self.base.is_some() => self.review(true),
+                'm' if shift && self.review.base.is_some() => self.review(true),
                 'm' if shift => self.ask(Ask::Review),
                 // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает предупреждение.
                 'w' if !event.repeat => self.close(self.active),

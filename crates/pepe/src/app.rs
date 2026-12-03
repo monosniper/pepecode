@@ -280,6 +280,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
+    review: vcs::Vcs,
     /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
     checks: checks::Checks,
     /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
@@ -319,17 +321,6 @@ struct App {
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
-    /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
-    base: Option<String>,
-    /// Подпись просматриваемой ветки или запроса на слияние и число изменённых в нём файлов.
-    label: Option<String>,
-    reviewed_files: usize,
-    /// Шаг подготовки просмотра, пока она идёт.
-    viewing: Option<usize>,
-    /// Файлы, изменённые от ревизии просмотра, и каталоги, в которых они лежат.
-    reviewed: HashSet<PathBuf>,
-    /// Список изменённых файлов просили показать в панели.
-    listing_review: bool,
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, servers::Service>,
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
@@ -403,18 +394,11 @@ struct App {
     chats: HashMap<PathBuf, (crate::chat::Chat, usize)>,
     /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
     permits: VecDeque<(PathBuf, String, String, serde_json::Value)>,
-    /// Ветки origin для строки выбора ветки.
-    branch_names: Vec<String>,
-    /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
-    head: String,
-    local_names: Vec<String>,
     /// Что стоит за строками списка переключения ветки: имя и из origin ли она; у заголовка
     /// группы ничего.
 
     /// Вставку из буфера обмена просила строка ввода.
     pasting_prompt: bool,
-    /// Показывать ли подпись строки под курсором: из настроек.
-    blaming: bool,
     /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
     stamps: HashMap<PathBuf, Stamp>,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
@@ -564,12 +548,12 @@ impl App {
         let setup = self
             .setup
             .map(|(section, row)| (section, row, self.setup_rows(section)));
-        let steps = self.viewing.map(|step| (step, self.steps(step)));
+        let steps = self.review.viewing.map(|step| (step, self.steps(step)));
         let head = self.head();
         // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
         let authors = self
             .authors()
-            .filter(|_| self.blaming && self.setup.is_none());
+            .filter(|_| self.review.blaming && self.setup.is_none());
         let blamed = authors.is_some();
         self.split.blame = if blamed { BLAME } else { 0.0 };
         // Предпросмотр Markdown стоит справа, пока он включён и показан файл Markdown.
@@ -1059,7 +1043,7 @@ impl App {
                 &self.tree,
                 shown,
                 self.browsing,
-                &self.reviewed,
+                &self.review.reviewed,
             );
         }
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
@@ -1254,7 +1238,12 @@ impl App {
     /// Строки шапки панели файлов. В окне просмотра - что просматривается и сколько файлов
     /// изменено; над списком на месте дерева - как вернуть дерево. Иначе шапки нет.
     fn head(&self) -> Vec<String> {
-        let Some(label) = self.label.as_ref().filter(|_| self.base.is_some()) else {
+        let Some(label) = self
+            .review
+            .label
+            .as_ref()
+            .filter(|_| self.review.base.is_some())
+        else {
             // Над списком на месте дерева - что это за список и как вернуть дерево.
             return match self.listing {
                 true => vec![
@@ -1266,8 +1255,8 @@ impl App {
                     Some(name) => {
                         let project = format!("{} ▾", name.to_string_lossy());
                         // Вторая строка - текущая ветка: щелчок по ней открывает переключение.
-                        let branch =
-                            (!self.head.is_empty()).then(|| format!("ветка: {} ▾", self.head));
+                        let branch = (!self.review.head.is_empty())
+                            .then(|| format!("ветка: {} ▾", self.review.head));
 
                         std::iter::once(project).chain(branch).collect()
                     }
@@ -1283,7 +1272,7 @@ impl App {
 
         vec![
             label.clone(),
-            format!("изменено файлов: {} · {view}", self.reviewed_files),
+            format!("изменено файлов: {} · {view}", self.review.reviewed_files),
         ]
     }
 
@@ -1767,7 +1756,7 @@ impl ApplicationHandler<Event> for App {
             Event::Stopped(id) => return self.stopped(id),
             Event::Branches(names) => return self.branched(names),
             Event::Heads(head, locals) => {
-                (self.head, self.local_names) = (head, locals);
+                (self.review.head, self.review.local_names) = (head, locals);
                 let asking = self
                     .prompt
                     .as_ref()
@@ -1785,14 +1774,14 @@ impl ApplicationHandler<Event> for App {
                     Err(error) => self.say(error),
                 };
             }
-            Event::Step(step) => self.viewing = self.viewing.map(|_| step),
+            Event::Step(step) => self.review.viewing = self.review.viewing.map(|_| step),
             Event::Viewed(Ok((root, base, label))) => {
-                self.viewing = None;
+                self.review.viewing = None;
                 self.redraw();
                 return self.launch(root, base, Some(label));
             }
             Event::Viewed(Err(error)) => {
-                self.viewing = None;
+                self.review.viewing = None;
                 return self.say(error);
             }
             Event::Connected(report) => self.report = report.lines().map(str::to_owned).collect(),
@@ -2409,6 +2398,11 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        review: vcs::Vcs {
+            base,
+            label,
+            ..Default::default()
+        },
         checks: Default::default(),
         hint: Default::default(),
         busy: Default::default(),
@@ -2421,12 +2415,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         panning: None,
         shown_frame: None,
         stamps: HashMap::new(),
-        base,
-        label,
-        viewing: None,
-        reviewed_files: 0,
-        reviewed: HashSet::new(),
-        listing_review: false,
         services: HashMap::new(),
         indexed: None,
         wish: None,
@@ -2464,12 +2452,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),
-        branch_names: Vec::new(),
-        head: String::new(),
-        local_names: Vec::new(),
 
         pasting_prompt: false,
-        blaming: false,
         prompt: None,
         hits: Vec::new(),
         hit: 0,

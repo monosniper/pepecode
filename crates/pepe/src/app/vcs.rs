@@ -3,7 +3,7 @@
 //! отведённого срока.
 
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{HashSet, hash_map::DefaultHasher},
     env, fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -49,7 +49,7 @@ impl App {
     /// прежнюю версию файла.
     pub(super) fn blame(&self, index: usize) {
         let buffer = self.tabs[index].buffer();
-        if !self.blaming || !buffer.is_supported() || self.base.is_some() {
+        if !self.review.blaming || !buffer.is_supported() || self.review.base.is_some() {
             return;
         }
         let (path, proxy) = (buffer.path().to_owned(), self.proxy.clone());
@@ -70,15 +70,15 @@ impl App {
 
     /// Ctrl+Alt+A и строка меню: показывает или прячет колонку авторов строк.
     pub(super) fn toggle_blame(&mut self) {
-        self.blaming = !self.blaming;
-        match self.blaming {
+        self.review.blaming = !self.review.blaming;
+        match self.review.blaming {
             true => (0..self.tabs.len()).for_each(|index| self.blame(index)),
             false => self
                 .parsed
                 .values_mut()
                 .for_each(|parsed| parsed.blame = None),
         }
-        if self.blaming && self.base.is_some() {
+        if self.review.blaming && self.review.base.is_some() {
             self.say("в окне просмотра ветки авторы строк не показываются".into());
         }
         self.redraw();
@@ -123,7 +123,7 @@ impl App {
     /// событием `Heads`. У каталога без git ветки нет.
     pub(super) fn heads(&self) {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
-        if !self.has_project() || self.base.is_some() {
+        if !self.has_project() || self.review.base.is_some() {
             return;
         }
         thread::spawn(move || {
@@ -153,11 +153,12 @@ impl App {
             .map(|prompt| prompt.text.clone())
             .unwrap_or_default();
         let fits = |name: &&String| crate::fuzzy::find(&typed, name).is_some();
-        let locals: Vec<&String> = self.local_names.iter().filter(fits).collect();
+        let locals: Vec<&String> = self.review.local_names.iter().filter(fits).collect();
         let remote = self
+            .review
             .branch_names
             .iter()
-            .filter(|name| !self.local_names.contains(name));
+            .filter(|name| !self.review.local_names.contains(name));
         let remote: Vec<&String> = remote.filter(fits).collect();
         let mut hits: Vec<Hit> = Vec::new();
         for (title, names, far) in [
@@ -172,7 +173,7 @@ impl App {
                 aim: super::prompt::Aim::Title,
             });
             hits.extend(names.into_iter().map(|name| {
-                let mark = if !far && *name == self.head {
+                let mark = if !far && *name == self.review.head {
                     "●"
                 } else {
                     " "
@@ -273,7 +274,7 @@ impl App {
         };
         let asking = (self.prompt.as_ref())
             .is_some_and(|prompt| matches!(prompt.ask, Ask::Branch | Ask::Checkout));
-        if std::mem::replace(&mut self.branch_names, names.clone()) != names && asking {
+        if std::mem::replace(&mut self.review.branch_names, names.clone()) != names && asking {
             let picked = self.hits.get(self.hit).map(|hit| hit.label.clone());
             self.refresh();
             let kept =
@@ -295,7 +296,7 @@ impl App {
         let root = self.has_project().then(|| self.tree.root().to_owned());
         let proxy = self.proxy.clone();
         self.begin(Work::Viewing);
-        self.viewing = Some(0);
+        self.review.viewing = Some(0);
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let step = |step| drop(proxy.send_event(Event::Step(step)));
@@ -306,10 +307,10 @@ impl App {
 
     /// Окно показывает изменения от ревизии `base`: список изменённых файлов встаёт в панель.
     pub(super) fn review(&mut self, list: bool) {
-        let Some(base) = self.base.clone() else {
+        let Some(base) = self.review.base.clone() else {
             return;
         };
-        self.listing_review = list;
+        self.review.listing_review = list;
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         thread::spawn(move || {
             let range = ["diff", "--name-status", "--no-renames", "-z", &base, "HEAD"];
@@ -333,9 +334,12 @@ impl App {
 
             above.map(Path::to_owned).collect::<Vec<_>>()
         };
-        self.reviewed = hits.iter().flat_map(inside).collect();
-        self.reviewed_files = hits.len();
-        match (std::mem::take(&mut self.listing_review), hits.is_empty()) {
+        self.review.reviewed = hits.iter().flat_map(inside).collect();
+        self.review.reviewed_files = hits.len();
+        match (
+            std::mem::take(&mut self.review.listing_review),
+            hits.is_empty(),
+        ) {
             (true, true) => self.say("от ревизии просмотра изменений нет".into()),
             (true, false) => {
                 self.offer(hits);
@@ -354,7 +358,7 @@ impl App {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
         self.parsed.entry(path.clone()).or_default().changes = Arc::new(lines);
-        match first.filter(|_| fresh && self.base.is_some()) {
+        match first.filter(|_| fresh && self.review.base.is_some()) {
             Some(line) => self.act(
                 Command::Place {
                     cursor: Cursor { line, column: 0 },
@@ -388,7 +392,7 @@ impl App {
     /// Спрашивает у git строки файла вкладки `index`, изменённые от ревизии просмотра; ответ
     /// приходит событием `Changed`.
     pub(super) fn diff(&self, index: usize) {
-        let Some(base) = self.base.clone() else {
+        let Some(base) = self.review.base.clone() else {
             return;
         };
         let (path, proxy) = (
@@ -718,6 +722,29 @@ fn about(path: &Path, arguments: &[&str]) -> Option<String> {
     let arguments: Vec<&str> = arguments.iter().copied().chain([name]).collect();
 
     git(directory, &arguments, NETWORK).ok()
+}
+
+/// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
+#[derive(Default)]
+pub(super) struct Vcs {
+    /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
+    pub(super) base: Option<String>,
+    /// Подпись просматриваемой ветки или запроса на слияние и число изменённых в нём файлов.
+    pub(super) label: Option<String>,
+    pub(super) reviewed_files: usize,
+    /// Шаг подготовки просмотра, пока она идёт.
+    pub(super) viewing: Option<usize>,
+    /// Файлы, изменённые от ревизии просмотра, и каталоги, в которых они лежат.
+    pub(super) reviewed: HashSet<PathBuf>,
+    /// Список изменённых файлов просили показать в панели.
+    pub(super) listing_review: bool,
+    /// Показывать ли подпись строки под курсором: из настроек.
+    pub(super) blaming: bool,
+    /// Ветки origin для строки выбора ветки.
+    pub(super) branch_names: Vec<String>,
+    /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
+    pub(super) head: String,
+    pub(super) local_names: Vec<String>,
 }
 
 #[cfg(test)]

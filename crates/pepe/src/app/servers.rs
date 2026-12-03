@@ -239,7 +239,7 @@ impl App {
         let root = self.tree.root();
         // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
         // сборки и процедурные макросы.
-        let options = match (module == Language::Rust.module(), &self.base) {
+        let options = match (module == Language::Rust.module(), &self.review.base) {
             (true, Some(_)) => json!({
                 "cargo": {"buildScripts": {"enable": false}},
                 "procMacro": {"enable": false},

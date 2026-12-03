@@ -360,7 +360,10 @@ impl App {
         // а в окне просмотра - список изменённых файлов.
         let above = (self.head().len() * paint::line_height(scale)) as f64;
         if at < above {
-            return match (std::mem::take(&mut self.listing), self.base.is_some()) {
+            return match (
+                std::mem::take(&mut self.listing),
+                self.review.base.is_some(),
+            ) {
                 (true, _) => self.redraw(),
                 (false, true) => self.review(true),
                 (false, false) if at >= paint::line_height(scale) as f64 => self.ask(Ask::Checkout),

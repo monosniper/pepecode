@@ -86,7 +86,7 @@ impl App {
     /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки и показанная вкладка. Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     fn session_state(&self) -> Option<(PathBuf, String)> {
-        let ready = self.has_project() && self.base.is_none() && self.session_read;
+        let ready = self.has_project() && self.review.base.is_none() && self.session_read;
         let session = self.session().filter(|_| ready)?;
         let line = |kind: &str, path: &Path| format!("{kind} {}\n", path.display());
         let dirs = self
@@ -154,7 +154,7 @@ impl App {
 
     /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `Resumed`.
     fn recall_session(&self) {
-        let Some(session) = self.session().filter(|_| self.base.is_none()) else {
+        let Some(session) = self.session().filter(|_| self.review.base.is_none()) else {
             return;
         };
         let proxy = self.proxy.clone();
