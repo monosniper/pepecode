@@ -490,9 +490,10 @@ impl App {
             Ask::Branch => (true, &self.branch_names),
             _ => (false, &self.files),
         };
+        let query = fuzzy::Query::new(&prompt.text);
         let scored = names
             .iter()
-            .filter_map(|file| Some((fuzzy::path(&prompt.text, file)?, file)));
+            .filter_map(|file| Some((query.path(file)?, file)));
         let mut scored: Vec<_> = scored.collect();
         // Буквы по порядку не нашлись нигде - набранное, возможно, с опечаткой: подходят имена
         // файлов, близкие к нему (чем меньше правок, тем выше).

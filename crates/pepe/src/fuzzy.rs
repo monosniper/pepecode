@@ -9,14 +9,56 @@ pub struct Match {
     pub marks: Vec<(usize, usize)>,
 }
 
+/// Набранное, подготовленное один раз на запрос: строчными и с признаком заглавных.
+pub struct Query<'a> {
+    typed: &'a str,
+    wanted: Vec<char>,
+    upper: bool,
+}
+
+impl<'a> Query<'a> {
+    pub fn new(typed: &'a str) -> Self {
+        Self {
+            typed,
+            wanted: lower(typed),
+            upper: typed.chars().any(char::is_uppercase),
+        }
+    }
+
+    /// Находит набранное в `text`: см. `find`.
+    pub fn find(&self, text: &str) -> Option<Match> {
+        find_prepared(self, text)
+    }
+
+    /// Находит набранное в пути файла: совпадение в имени файла всегда выше совпадения
+    /// в каталогах.
+    pub fn path(&self, path: &str) -> Option<i32> {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if let Some(found) = self.find(name) {
+            return Some(found.score);
+        }
+
+        self.find(path).map(|found| found.score - 3000)
+    }
+}
+
 /// Находит `typed` в `text`. По убыванию: начало строки, подстрока, куски с начал слов
 /// (`TOTPServ` - `TOTPSomethingService`, меньше кусков - выше), буквы по порядку. Внутри
 /// ступени короче строка - выше. Пустое набранное подходит ко всему.
 pub fn find(typed: &str, text: &str) -> Option<Match> {
-    let wanted = lower(typed);
+    Query::new(typed).find(text)
+}
+
+fn find_prepared(query: &Query, text: &str) -> Option<Match> {
+    let wanted = &query.wanted;
     let letters = lower(text);
+    // Дешёвый отсев: буквы набранного должны идти в строке по порядку - иначе ни одна ступень
+    // не подойдёт.
+    if !subsequence(wanted, &letters) {
+        return None;
+    }
     let short = -(letters.len() as i32);
-    let exact = match typed.chars().any(char::is_uppercase) && text.contains(typed) {
+    let exact = match query.upper && text.contains(query.typed) {
         true => 500,
         false => 0,
     };
@@ -29,28 +71,34 @@ pub fn find(typed: &str, text: &str) -> Option<Match> {
     if wanted.is_empty() {
         return found(0, Vec::new());
     }
-    if letters.starts_with(&wanted) {
+    if letters.starts_with(wanted) {
         return found(5000, vec![(0, wanted.len())]);
     }
-    if let Some(at) = (letters.windows(wanted.len())).position(|window| window == wanted) {
+    if let Some(at) = (letters.windows(wanted.len())).position(|window| window == wanted.as_slice())
+    {
         return found(4000, vec![(at, at + wanted.len())]);
     }
-    if let Some(pieces) = humps(&wanted, text) {
+    if let Some(pieces) = humps(wanted, text) {
         return found(3500 - 10 * pieces.len() as i32, pieces);
     }
-    let (letters_score, marks) = in_order(&wanted, &letters)?;
+    let (letters_score, marks) = in_order(wanted, &letters)?;
 
     found(3000 + letters_score, marks)
 }
 
-/// Находит `typed` в пути файла: совпадение в имени файла всегда выше совпадения в каталогах.
-pub fn path(typed: &str, path: &str) -> Option<i32> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if let Some(found) = find(typed, name) {
-        return Some(found.score);
-    }
+/// Идут ли знаки `wanted` в `letters` по порядку: без выделения памяти.
+fn subsequence(wanted: &[char], letters: &[char]) -> bool {
+    let mut letters = letters.iter();
 
-    find(typed, path).map(|found| found.score - 3000)
+    wanted
+        .iter()
+        .all(|sign| letters.any(|letter| letter == sign))
+}
+
+/// Находит `typed` в пути файла: совпадение в имени файла всегда выше совпадения в каталогах.
+#[cfg(test)]
+pub fn path(typed: &str, path: &str) -> Option<i32> {
+    Query::new(typed).path(path)
 }
 
 /// Сколько правок (вставка, удаление, замена, перестановка соседних знаков) отделяет `typed`
