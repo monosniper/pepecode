@@ -117,7 +117,9 @@ impl App {
             .map(|(label, hint)| (label.as_str(), hint.as_str()))
             .collect();
         let point = (self.pointer.x, self.pointer.y);
-        if let Some(row) = self.painter.popup_row(point, menu.at, scale, &rows, area)
+        if let Some(row) =
+            self.painter
+                .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty())
             && std::mem::replace(&mut menu.picked, row) != row
         {
             self.redraw();
@@ -195,7 +197,9 @@ impl App {
             .map(|(label, hint)| (label.as_str(), hint.as_str()))
             .collect();
         let point = (self.pointer.x, self.pointer.y);
-        let row = self.painter.popup_row(point, menu.at, scale, &rows, area);
+        let row =
+            self.painter
+                .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty());
         self.redraw();
         if row.is_some() {
             self.choose_item(menu, row);

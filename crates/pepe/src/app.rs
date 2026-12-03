@@ -152,6 +152,8 @@ pub enum Event {
     /// Строки, найденные поиском по проекту: номер запроса и список.
     /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
     Grepped(u64, Vec<grep::Line>, bool),
+    /// Файл выбранной строки поиска по проекту прочитан для предпросмотра.
+    Previewed(grep::Preview),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
@@ -497,6 +499,7 @@ impl App {
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
         self.spun = self.spin().map(|(frame, _)| frame);
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
+        let aside = self.aside();
         let changed = self.changed();
         let setup = self
             .setup
@@ -592,7 +595,7 @@ impl App {
         self.painter.broken(problems::broken(&self.problems));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         self.painter
-            .pane(&mut pane, scale, editor, self.caret, &status);
+            .pane(&mut pane, scale, editor, self.caret, (&status, &aside));
         if let Some(editor) = editor
             && bar != 0
         {
@@ -614,29 +617,52 @@ impl App {
                 .iter()
                 .map(|(label, hint)| (label.as_str(), hint.as_str()))
                 .collect();
-            self.painter
-                .popup(&mut pane, scale, menu.at, &rows, menu.picked);
+            self.painter.popup(
+                &mut pane,
+                scale,
+                menu.at,
+                &rows,
+                menu.picked,
+                !menu.places.is_empty(),
+            );
         }
         if let Some((at, text)) = self
             .tip
             .as_ref()
             .filter(|_| self.menu.is_none() && editor.is_some())
         {
-            self.painter
-                .popup(&mut pane, scale, *at, &[(text.as_str(), "")], usize::MAX);
+            self.painter.popup(
+                &mut pane,
+                scale,
+                *at,
+                &[(text.as_str(), "")],
+                usize::MAX,
+                false,
+            );
         }
         if grepping {
             let rows: Vec<_> = (self.grep.lines.iter())
-                .map(|line| paint::FoundRow {
-                    text: &line.text,
-                    found: line.found,
-                    file: format!(
-                        "{}:{}",
-                        line.name.rsplit('/').next().unwrap_or(&line.name),
-                        line.line + 1
-                    ),
+                .map(|line| {
+                    let name = line.name.rsplit('/').next().unwrap_or(&line.name);
+
+                    paint::FoundRow {
+                        text: &line.text,
+                        found: line.found,
+                        name,
+                        place: format!("{name}:{}", line.line + 1),
+                    }
                 })
                 .collect();
+            let picked = self.grep.lines.get(self.grep.picked);
+            let preview = picked
+                .zip(self.grep.preview.as_ref())
+                .filter(|(line, preview)| line.path == preview.path);
+            let preview = preview.map(|(line, preview)| paint::FoundPreview {
+                lines: &preview.lines,
+                colors: preview.colors.as_ref(),
+                line: line.line,
+                found: (line.column, line.column + line.found.1 - line.found.0),
+            });
             let status = match (self.grep.busy, self.grep.lines.len(), self.grep.more) {
                 (true, ..) => "ищу…".to_owned(),
                 (_, 0, _)
@@ -662,8 +688,8 @@ impl App {
                 ("Найти в проекте", &status),
                 text,
                 &rows,
-                top,
-                picked,
+                (top, picked),
+                preview,
             );
         }
         if let Some(question) = &question {
@@ -680,7 +706,8 @@ impl App {
                 layout.pane.width as f64 * 0.25,
                 layout.pane.height as f64 * 0.3,
             );
-            self.painter.popup(&mut pane, scale, at, &rows, *step);
+            self.painter
+                .popup(&mut pane, scale, at, &rows, *step, false);
         }
         let mut title = Canvas::new(&mut frame, stride, layout.title);
         let hovered = match self.zone {
@@ -888,6 +915,24 @@ impl App {
         let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
 
         Some((frame as usize, since + SPIN * (frame + 1)))
+    }
+
+    /// Правая часть строки статуса: сколько выделено символов и строк.
+    fn aside(&self) -> String {
+        let Some(editor) = self.tabs.get(self.active).filter(|_| self.prompt.is_none()) else {
+            return String::new();
+        };
+        let Some((start, end)) = editor.selection() else {
+            return String::new();
+        };
+        let lines = end.line - start.line + 1;
+        let lines = if lines > 1 {
+            format!(", строк: {lines}")
+        } else {
+            String::new()
+        };
+
+        format!("выделено: {}{lines}", editor.selected_len())
     }
 
     fn status(&self) -> String {
@@ -1231,6 +1276,7 @@ impl ApplicationHandler<Event> for App {
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Grepped(id, lines, more) => return self.grepped(id, lines, more),
+            Event::Previewed(preview) => return self.previewed(preview),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),

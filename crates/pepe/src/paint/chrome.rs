@@ -24,6 +24,8 @@ fn footer_button(cell: f32) -> (f32, f32) {
     (cell / 2.0, 3.5 * cell)
 }
 
+/// Ячейки значка типа файла с промежутком после него.
+const ICON_CELLS: usize = 3;
 /// Доля цвета выделения в подсветке под указателем.
 const HOVER: u32 = 110;
 
@@ -374,7 +376,7 @@ impl Painter {
     }
 
     /// Рисует иконку `sign` цветом `color` от точки (`left`, `top`).
-    fn sign(
+    pub(super) fn sign(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -541,12 +543,14 @@ impl Painter {
         scale: f32,
         rows: &[(&str, &str)],
         area: Area,
+        files: bool,
     ) -> (f32, i32, f32) {
         let cell = self.cell_width(scale);
         let longest = rows
             .iter()
             .map(|(label, hint)| label.chars().count() + hint.chars().count());
-        let width = (longest.max().unwrap_or(0) + 5) as f32 * cell;
+        let icon = if files { ICON_CELLS } else { 0 };
+        let width = (longest.max().unwrap_or(0) + 5 + icon) as f32 * cell;
         let height = rows.len() * line_height(scale);
         let left = (at.0 as f32).min(area.width as f32 - width).max(0.0);
         let top = (at.1 as i32)
@@ -564,8 +568,9 @@ impl Painter {
         scale: f32,
         rows: &[(&str, &str)],
         area: Area,
+        files: bool,
     ) -> Option<usize> {
-        let (left, top, width) = self.popup_place(at, scale, rows, area);
+        let (left, top, width) = self.popup_place(at, scale, rows, area, files);
         let inside = point.0 >= f64::from(left)
             && point.0 < f64::from(left + width)
             && point.1 >= f64::from(top);
@@ -582,9 +587,10 @@ impl Painter {
         at: (f64, f64),
         rows: &[(&str, &str)],
         picked: usize,
+        files: bool,
     ) {
         let theme = self.theme;
-        let (left, top, width) = self.popup_place(at, scale, rows, canvas.area);
+        let (left, top, width) = self.popup_place(at, scale, rows, canvas.area, files);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
         let height = rows.len() * line_height;
         // Рамка в один пиксель вокруг списка.
@@ -601,13 +607,21 @@ impl Painter {
             if row == picked {
                 canvas.fill(left, left + width, y, line_height, theme.selection);
             }
+            // Строка о месте в файле ("путь:строка") начинается со значка типа файла.
+            let mut start = left + cell;
+            if files {
+                let path = text.rsplit_once(':').map_or(*text, |(path, _)| path);
+                let (sign, tint) = icons::file(path.rsplit('/').next().unwrap_or(path));
+                self.sign(canvas, scale, sign, start, y, tint.unwrap_or(theme.dim));
+                start += ICON_CELLS as f32 * cell;
+            }
             let laid = label(&mut self.labels, &mut self.fonts, *text, scale);
             draw(
                 canvas,
                 &mut self.fonts,
                 &mut self.glyphs,
                 laid,
-                left + cell,
+                start,
                 y,
                 theme.text,
             );

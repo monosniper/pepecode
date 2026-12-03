@@ -52,9 +52,23 @@ pub(super) struct Grep {
     /// Искомое, к которому относится список, и искомое поиска в работе.
     pub(super) query: String,
     pending: String,
+    /// Файл выбранной строки для предпросмотра: путь, строки и цвета подсветки.
+    pub(super) preview: Option<Preview>,
+    /// Прошлое нажатие на строку списка: второе на ту же строку подряд открывает её.
+    clicked: Option<(std::time::Instant, usize)>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
     latest: Arc<AtomicU64>,
 }
+
+/// Текст файла для предпросмотра.
+pub struct Preview {
+    pub(super) path: PathBuf,
+    pub(super) lines: Vec<String>,
+    pub(super) colors: Option<crate::syntax::Colors>,
+}
+
+/// Время, за которое второе нажатие на строку списка считается двойным.
+const DOUBLE: Duration = Duration::from_millis(400);
 
 impl Grep {
     /// Окошко закрыто: поиск в работе отменяется, а найденное и выбранная строка остаются -
@@ -103,7 +117,19 @@ impl App {
             .then(|| self.painter.finder_at(point, scale, area))
             .flatten();
         match at {
-            Some(Some(row)) => self.open_line(self.grep.top + row),
+            // Нажатие выбирает строку и показывает её в предпросмотре, второе подряд открывает.
+            Some(Some(row)) => {
+                let (index, now) = (self.grep.top + row, std::time::Instant::now());
+                let double = (self.grep.clicked.replace((now, index)))
+                    .is_some_and(|(at, was)| was == index && now - at <= DOUBLE);
+                if double {
+                    self.grep.clicked = None;
+                    self.open_line(index);
+                } else {
+                    let page = self.finder_page();
+                    self.pick_line(index, page);
+                }
+            }
             Some(None) => {}
             None => {
                 self.dismiss();
@@ -160,6 +186,7 @@ impl App {
         (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
         (self.grep.picked, self.grep.top) = (0, 0);
         self.grep.query = std::mem::take(&mut self.grep.pending);
+        self.preview();
         self.redraw();
     }
 
@@ -193,7 +220,56 @@ impl App {
         self.grep.picked = index;
         let page = page.max(1);
         self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
+        self.preview();
         self.redraw();
+    }
+
+    /// Читает в фоновом потоке файл выбранной строки для предпросмотра, если он ещё не прочитан;
+    /// текст и цвета приходят событием `Previewed`.
+    fn preview(&mut self) {
+        let Some(line) = self.grep.lines.get(self.grep.picked) else {
+            return;
+        };
+        if self
+            .grep
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.path == line.path)
+        {
+            return;
+        }
+        let path = line.path.clone();
+        let language =
+            crate::syntax::Language::of(&path).filter(|language| self.languages[language.module()]);
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let small = fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= BIG);
+            let Some(bytes) = small.then(|| fs::read(&path).ok()).flatten() else {
+                return;
+            };
+            let colors =
+                language.and_then(|language| crate::syntax::preview_colors(language, &bytes));
+            let text = String::from_utf8_lossy(&bytes);
+            let lines = text
+                .split('\n')
+                .map(|line| line.trim_end_matches('\r').to_owned());
+            let preview = Preview {
+                path,
+                lines: lines.collect(),
+                colors,
+            };
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Previewed(preview));
+        });
+    }
+
+    /// Файл для предпросмотра прочитан: он показывается, если выбранная строка всё ещё из него.
+    pub(super) fn previewed(&mut self, preview: Preview) {
+        let picked = self.grep.lines.get(self.grep.picked);
+        if picked.is_some_and(|line| line.path == preview.path) {
+            self.grep.preview = Some(preview);
+            self.redraw();
+        }
     }
 
     /// Прокручивает список на `rows` строк, не дальше его краёв.
@@ -240,21 +316,45 @@ fn search(root: &Path, text: &str) -> (Vec<Line>, bool) {
     let Some(untracked) = untracked else {
         let mut files = Vec::new();
         super::prompt::walk(root, Path::new(""), &mut files);
-        let lines = files.iter().flat_map(|file| look(root, file, &query));
 
-        return limit(lines.collect());
+        return limit(look_all(root, &files, &query));
     };
     let mut lines = grepping.join().unwrap_or_default();
     let files = untracked
         .stdout
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty());
-    for file in files {
-        let file = PathBuf::from(String::from_utf8_lossy(file).into_owned());
-        lines.extend(look(root, &file, &query));
-    }
+    let files: Vec<PathBuf> = files
+        .map(|file| PathBuf::from(String::from_utf8_lossy(file).into_owned()))
+        .collect();
+    lines.extend(look_all(root, &files, &query));
 
     limit(lines)
+}
+
+/// Строки файлов `files` проекта `root`, где есть искомое: файлы делятся между потоками по
+/// числу ядер, порядок файлов сохраняется.
+fn look_all(root: &Path, files: &[PathBuf], query: &Query) -> Vec<Line> {
+    let threads = thread::available_parallelism().map_or(1, |count| count.get());
+    let chunk = files.len().div_ceil(threads).max(1);
+
+    thread::scope(|scope| {
+        let workers: Vec<_> = files
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.iter()
+                        .flat_map(|file| look(root, file, query))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {

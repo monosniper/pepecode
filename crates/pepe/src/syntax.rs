@@ -622,6 +622,18 @@ pub fn start(proxy: EventLoopProxy<Event>) -> Sender<Request> {
     sender
 }
 
+/// Цвета текста `text` языка `language` для предпросмотра; вызывать не из UI-потока.
+/// Грамматики общие для всех вызовов: собираются один раз.
+pub fn preview_colors(language: Language, text: &[u8]) -> Option<Colors> {
+    static GRAMMARS: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
+    let mut grammars = GRAMMARS.lock().unwrap_or_else(|poison| poison.into_inner());
+    let grammars = grammars.get_or_insert_with(HashMap::new);
+
+    colors(grammars, language, text)
+        .ok()
+        .map(|(colors, ..)| colors)
+}
+
 /// Ждёт просьбу и забирает все накопившиеся: для каждого файла остаётся последняя.
 /// `None` - очередь закрыта.
 fn latest(requests: &Receiver<Request>) -> Option<HashMap<PathBuf, Request>> {

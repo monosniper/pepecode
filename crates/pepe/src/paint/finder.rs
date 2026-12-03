@@ -1,26 +1,43 @@
-//! Окошко поиска по проекту посреди редактора: строка ввода и список найденных строк.
+//! Окошко поиска по проекту посреди редактора: строка ввода, список найденных строк
+//! и предпросмотр файла выбранной строки.
 
-use super::{Area, Canvas, Hover, Painter, blend, chrome::label, draw, line_height, text_height};
+use super::{
+    Area, Canvas, Hover, Painter, blend, chrome::label, draw, draw_tinted, icons, line_height,
+    shape, text_height,
+};
+use crate::syntax::Colors;
 
 /// Наибольшая ширина окошка в ячейках и поля окошка от краёв редактора в строках.
 const WIDTH: usize = 120;
 const MARGIN: usize = 2;
 /// Строки над списком: заголовок, строка ввода, промежуток.
 const HEAD: usize = 3;
+/// Доля строк окошка под списком; остальное - предпросмотр и черта между ними.
+const LIST_SHARE: f32 = 0.4;
 
-/// Строка списка: найденный текст, где в нём найденное (в символах) и подпись файла.
+/// Строка списка: найденный текст, где в нём найденное (в символах), имя файла и подпись места.
 pub struct Row<'a> {
     pub text: &'a str,
     pub found: (usize, usize),
-    pub file: String,
+    pub name: &'a str,
+    pub place: String,
 }
 
-/// Где стоит окошко: левый край, верх, ширина и сколько строк списка помещается.
+/// Предпросмотр: строки файла, их цвета, строка с найденным и где в ней найденное.
+pub struct Preview<'a> {
+    pub lines: &'a [String],
+    pub colors: Option<&'a Colors>,
+    pub line: usize,
+    pub found: (usize, usize),
+}
+
+/// Где стоит окошко: левый край, верх, ширина, сколько строк у списка и у предпросмотра.
 pub struct Frame {
     pub left: f32,
     pub top: i32,
     pub width: f32,
     pub rows: usize,
+    pub preview: usize,
 }
 
 impl Painter {
@@ -32,18 +49,33 @@ impl Painter {
             .min(WIDTH);
         let width = columns as f32 * cell;
         let lines = text_height(area.height, scale) / line;
-        let rows = lines.saturating_sub(2 * MARGIN + HEAD + 1).max(1);
+        let body = lines.saturating_sub(2 * MARGIN + HEAD + 1);
+        let rows = ((body as f32 * LIST_SHARE) as usize)
+            .max(3)
+            .min(body.max(1));
+        let preview = body.saturating_sub(rows + 1);
 
         Frame {
             left: ((area.width as f32 - width) / 2.0).max(0.0),
             top: (MARGIN * line) as i32,
             width,
             rows,
+            preview,
         }
     }
 
+    fn finder_height(frame: &Frame) -> usize {
+        let preview = if frame.preview > 0 {
+            frame.preview + 1
+        } else {
+            0
+        };
+
+        HEAD + frame.rows + preview + 1
+    }
+
     /// Строка списка (её номер среди видимых) под точкой `point` редактора; `None` - мимо
-    /// списка, `Some(None)` - в окошке, но не на строке.
+    /// окошка, `Some(None)` - в окошке, но не на строке списка.
     pub fn finder_at(
         &mut self,
         point: (f64, f64),
@@ -53,7 +85,7 @@ impl Painter {
         let frame = self.finder_frame(scale, area);
         let line = line_height(scale) as f64;
         let (left, top) = (f64::from(frame.left), f64::from(frame.top));
-        let height = (HEAD + frame.rows + 1) as f64 * line;
+        let height = Self::finder_height(&frame) as f64 * line;
         let inside = point.0 >= left
             && point.0 < left + f64::from(frame.width)
             && point.1 >= top
@@ -67,7 +99,7 @@ impl Painter {
     }
 
     /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, строки `rows` начиная
-    /// с `top`, выбранная `picked`.
+    /// с `top`, выбранная `picked`, и предпросмотр её файла.
     #[allow(clippy::too_many_arguments)]
     pub fn finder(
         &mut self,
@@ -76,14 +108,14 @@ impl Painter {
         (title, status): (&str, &str),
         text: &str,
         rows: &[Row],
-        top: usize,
-        picked: usize,
+        (top, picked): (usize, usize),
+        preview: Option<Preview>,
     ) {
         let theme = self.theme;
         let frame = self.finder_frame(scale, canvas.area);
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let (left, right) = (frame.left, frame.left + frame.width);
-        let height = (HEAD + frame.rows + 1) * line;
+        let height = Self::finder_height(&frame) * line;
         canvas.fill(
             left - 1.0,
             right + 1.0,
@@ -117,13 +149,8 @@ impl Painter {
             theme.dim,
         );
         // Строка ввода с курсором в конце.
-        canvas.round(
-            (x - cell / 2.0, right - cell / 2.0),
-            y(1),
-            line,
-            4.0 * scale,
-            theme.background,
-        );
+        let field = (x - cell / 2.0, right - cell / 2.0);
+        canvas.round(field, y(1), line, 4.0 * scale, theme.background);
         let laid = label(&mut self.labels, &mut self.fonts, text, scale);
         let caret = x + laid.width;
         draw(
@@ -141,16 +168,11 @@ impl Painter {
             if index == picked {
                 canvas.fill(left, right, top, line, theme.selection);
             } else if self.hover == Hover::Line(index) {
-                canvas.fill(
-                    left,
-                    right,
-                    top,
-                    line,
-                    blend(theme.chrome, theme.selection, 110),
-                );
+                let lit = blend(theme.chrome, theme.selection, 110);
+                canvas.fill(left, right, top, line, lit);
             }
-            // Подпись файла справа, текст строки - сколько поместится левее неё.
-            let laid = label(&mut self.labels, &mut self.fonts, row.file.as_str(), scale);
+            // Справа значок типа файла и подпись места, текст строки - сколько влезет левее.
+            let laid = label(&mut self.labels, &mut self.fonts, row.place.as_str(), scale);
             let file = right - laid.width - cell;
             draw(
                 canvas,
@@ -161,17 +183,15 @@ impl Painter {
                 top,
                 theme.dim,
             );
-            let room = (((file - x) / cell) as usize).saturating_sub(2);
+            let (sign, tint) = icons::file(row.name);
+            let sign_at = file - 3.0 * cell;
+            self.sign(canvas, scale, sign, sign_at, top, tint.unwrap_or(theme.dim));
+            let room = (((sign_at - x) / cell) as usize).saturating_sub(1);
             let shown: String = row.text.chars().take(room).collect();
             let (from, to) = (row.found.0.min(room), row.found.1.min(room));
             if to > from {
-                canvas.fill(
-                    x + from as f32 * cell,
-                    x + to as f32 * cell,
-                    top,
-                    line,
-                    theme.found,
-                );
+                let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
+                canvas.fill(from, to, top, line, theme.found);
             }
             let laid = label(&mut self.labels, &mut self.fonts, shown, scale);
             draw(
@@ -183,6 +203,50 @@ impl Painter {
                 top,
                 theme.text,
             );
+        }
+        let Some(preview) = preview.filter(|_| frame.preview > 0) else {
+            return;
+        };
+        // Черта между списком и предпросмотром.
+        let rule = y(HEAD + frame.rows) + line as i32 / 2;
+        canvas.fill(left, right, rule, scale.max(1.0) as usize, theme.shown);
+        let first = HEAD + frame.rows + 1;
+        // Строка с найденным - в трети предпросмотра сверху.
+        let start = preview.line.saturating_sub(frame.preview / 3);
+        let digits = (start + frame.preview).to_string().len();
+        let code = x + (digits + 2) as f32 * cell;
+        let room = ((right - cell - code) / cell) as usize;
+        for row in 0..frame.preview {
+            let (index, top) = (start + row, y(first + row));
+            let Some(source) = preview.lines.get(index) else {
+                break;
+            };
+            if index == preview.line {
+                canvas.fill(left, right, top, line, theme.shown);
+                let (from, to) = (preview.found.0.min(room), preview.found.1.min(room));
+                if to > from {
+                    let (from, to) = (code + from as f32 * cell, code + to as f32 * cell);
+                    canvas.fill(from, to, top, line, theme.found);
+                }
+            }
+            let number = format!("{:>digits$}", index + 1);
+            let laid = label(&mut self.labels, &mut self.fonts, number, scale);
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                x,
+                top,
+                theme.dim,
+            );
+            // Строка обрезана по краю окошка; участки цветов считаются в байтах от её начала.
+            let shown: String = source.chars().take(room).collect();
+            let laid = shape(&mut self.fonts, &shown, scale);
+            let spans = preview.colors.and_then(|colors| colors.get(index));
+            let tint = spans.map(|spans| (&spans[..], 0, &theme.syntax));
+            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
+            draw_tinted(canvas, fonts, glyphs, &laid, (code, top), theme.text, tint);
         }
     }
 }

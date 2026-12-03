@@ -183,7 +183,14 @@ impl App {
                     let rows: Vec<_> = (menu.rows.iter())
                         .map(|(label, hint)| (label.as_str(), hint.as_str()))
                         .collect();
-                    let row = self.painter.popup_row(point, menu.at, scale, &rows, pane);
+                    let row = self.painter.popup_row(
+                        point,
+                        menu.at,
+                        scale,
+                        &rows,
+                        pane,
+                        !menu.places.is_empty(),
+                    );
 
                     return (Hover::Nothing, row.is_some());
                 }

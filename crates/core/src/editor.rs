@@ -191,6 +191,11 @@ impl Editor {
             .then(|| (self.anchor.min(self.cursor), self.anchor.max(self.cursor)))
     }
 
+    /// Сколько символов выделено, с переводами строк.
+    pub fn selected_len(&self) -> usize {
+        self.selected().len()
+    }
+
     pub fn selected_text(&self) -> Option<String> {
         let range = self.selected();
 
