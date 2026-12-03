@@ -138,11 +138,11 @@ impl App {
             cursor.line,
             prefix.clone(),
         );
-        let found = match &self.phrased {
+        let found = match &self.checks.phrased {
             Some(phrased) if phrased.key == key => phrased.found.clone(),
             _ => {
                 let found = phrases(&self.tabs, self.active, &before, &prefix);
-                self.phrased = Some(Phrased {
+                self.checks.phrased = Some(Phrased {
                     key,
                     found: found.clone(),
                 });

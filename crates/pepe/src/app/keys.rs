@@ -34,7 +34,7 @@ impl App {
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         self.clicked = None;
-        self.tip = None;
+        self.checks.tip = None;
         self.hide_info();
         // Список дополнения забирает только свои клавиши; с остальными он закрывается.
         let completing = self.menu.as_ref().is_some_and(|menu| menu.completing());

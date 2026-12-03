@@ -280,6 +280,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
+    checks: checks::Checks,
     /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
     hint: info::Hint,
     /// Фоновая работа и знак её хода.
@@ -390,27 +392,6 @@ struct App {
     /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
     hot: paint::Hover,
     pointing: bool,
-    /// Ошибки и предупреждения по файлам для показа: от языковых серверов (`served`) и своих
-    /// проверок (`checked`) вместе.
-    problems: HashMap<PathBuf, Vec<problems::Problem>>,
-    served: HashMap<PathBuf, Vec<problems::Problem>>,
-    checked: HashMap<PathBuf, Vec<problems::Problem>>,
-    /// Очередь рабочего потока своих проверок, номер последнего задания и номер задания,
-    /// чей итог показан для файла: старый итог не затирает свежий.
-    check_queue: Option<std::sync::mpsc::Sender<checks::Job>>,
-    /// Подчёркивания ошибок по файлам и файлы с ошибками: считаются, когда ошибки меняются,
-    /// а не на каждом кадре.
-    underlined: HashMap<PathBuf, problems::Underlines>,
-    /// Последние фразы дополнения: файл, ревизия, строка и набранное - и найденное.
-    phrased: Option<complete::Phrased>,
-    broken: Arc<Vec<PathBuf>>,
-    check_generation: u64,
-    check_seen: HashMap<PathBuf, u64>,
-    /// Номер ожидания проверки показанного файла после правки.
-    /// Срок проверки показанного файла после затихшего набора.
-    check_at: Option<(Instant, PathBuf)>,
-    /// Текст ошибки под указателем и точка, у которой он всплывает.
-    tip: Option<((f64, f64), String, bool)>,
     /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
     /// номеров строк.
     menu_at: Option<(f64, f64)>,
@@ -722,10 +703,11 @@ impl App {
             .as_ref()
             .filter(|(file, _)| editor.is_some_and(|editor| editor.buffer().path() == file));
         self.painter.link(link.map(|(_, word)| *word));
-        let underlines = editor.and_then(|editor| self.underlined.get(editor.buffer().path()));
+        let underlines =
+            editor.and_then(|editor| self.checks.underlined.get(editor.buffer().path()));
         self.painter
             .problems(underlines.cloned().unwrap_or_default());
-        self.painter.broken(Arc::clone(&self.broken));
+        self.painter.broken(Arc::clone(&self.checks.broken));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         // Вкладка под окошком рисуется своими цветами, без знаков и ошибок показанной.
         let shown_tint = self.painter.tinted();
@@ -798,7 +780,8 @@ impl App {
             let parsed = editor.and_then(|editor| self.parsed.get(editor.buffer().path()));
             self.painter
                 .foldable(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.foldable)));
-            let underlines = editor.and_then(|editor| self.underlined.get(editor.buffer().path()));
+            let underlines =
+                editor.and_then(|editor| self.checks.underlined.get(editor.buffer().path()));
             self.painter
                 .problems(underlines.cloned().unwrap_or_default());
         }
@@ -869,9 +852,10 @@ impl App {
                     code: line.code,
                 })
                 .collect();
-            let error = (self.tip.as_ref()).map(|(_, text, error)| (text.as_str(), *error));
+            let error = (self.checks.tip.as_ref()).map(|(_, text, error)| (text.as_str(), *error));
             self.painter.info(&mut pane, scale, at, &rows, error);
         } else if let Some((at, text, error)) = self
+            .checks
             .tip
             .as_ref()
             .filter(|_| self.menu.is_none() && editor.is_some())
@@ -1099,12 +1083,16 @@ impl App {
             self.hint.linger_at = None;
             self.lingered();
         }
-        if self.check_at.as_ref().is_some_and(|(at, _)| *at <= now)
-            && let Some((_, path)) = self.check_at.take()
+        if self
+            .checks
+            .check_at
+            .as_ref()
+            .is_some_and(|(at, _)| *at <= now)
+            && let Some((_, path)) = self.checks.check_at.take()
         {
             self.check_due(path);
         }
-        let check = self.check_at.as_ref().map(|(at, _)| *at);
+        let check = self.checks.check_at.as_ref().map(|(at, _)| *at);
 
         self.hint.linger_at.into_iter().chain(check).min()
     }
@@ -1540,7 +1528,7 @@ impl App {
         let languages = self.settings.languages;
         // Проверки или их область сменились: замечания собираются заново.
         if checks != (settings.checks.clone(), settings.whole_project) {
-            self.checked.clear();
+            self.checks.checked.clear();
             self.remerge_all();
             self.check_scope();
         }
@@ -2421,6 +2409,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        checks: Default::default(),
         hint: Default::default(),
         busy: Default::default(),
         painter: Painter::new(),
@@ -2472,17 +2461,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         save_only: None,
         hot: paint::Hover::Nothing,
         pointing: false,
-        problems: HashMap::new(),
-        served: HashMap::new(),
-        checked: HashMap::new(),
-        check_queue: None,
-        underlined: HashMap::new(),
-        phrased: None,
-        broken: Arc::default(),
-        check_generation: 0,
-        check_seen: HashMap::new(),
-        check_at: None,
-        tip: None,
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),

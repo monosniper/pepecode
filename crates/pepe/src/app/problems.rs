@@ -40,36 +40,38 @@ impl Problem {
 impl App {
     /// Ошибки файла `file` для показа: от языкового сервера и от своих проверок.
     pub(super) fn remerge(&mut self, file: &Path) {
-        let served = self.served.get(file).into_iter().flatten();
+        let served = self.checks.served.get(file).into_iter().flatten();
         let all: Vec<Problem> = served
-            .chain(self.checked.get(file).into_iter().flatten())
+            .chain(self.checks.checked.get(file).into_iter().flatten())
             .cloned()
             .collect();
         let was_broken = self
+            .checks
             .problems
             .get(file)
             .is_some_and(|list| list.iter().any(|problem| problem.error));
         let broken = all.iter().any(|problem| problem.error);
         if all.is_empty() {
-            self.problems.remove(file);
-            self.underlined.remove(file);
+            self.checks.problems.remove(file);
+            self.checks.underlined.remove(file);
         } else {
-            self.problems.insert(file.to_owned(), all);
-            self.underlined
-                .insert(file.to_owned(), underlines(&self.problems, file));
+            self.checks.problems.insert(file.to_owned(), all);
+            self.checks
+                .underlined
+                .insert(file.to_owned(), underlines(&self.checks.problems, file));
         }
         // Список файлов с ошибками меняется, только когда файл в него входит или выходит.
         if was_broken != broken {
-            self.broken = Arc::new(self::broken(&self.problems));
+            self.checks.broken = Arc::new(self::broken(&self.checks.problems));
         }
         self.redraw();
     }
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(super) fn remerge_all(&mut self) {
-        let files: Vec<PathBuf> = (self.problems.keys())
-            .chain(self.served.keys())
-            .chain(self.checked.keys())
+        let files: Vec<PathBuf> = (self.checks.problems.keys())
+            .chain(self.checks.served.keys())
+            .chain(self.checks.checked.keys())
             .cloned()
             .collect();
         files.iter().for_each(|file| self.remerge(file));
@@ -96,9 +98,9 @@ impl App {
             problem.end.line = problem.end.line.min(last).max(problem.start.line);
         }
         if problems.is_empty() {
-            self.served.remove(&file);
+            self.checks.served.remove(&file);
         } else {
-            self.served.insert(file.clone(), problems);
+            self.checks.served.insert(file.clone(), problems);
         }
         self.remerge(&file);
     }
@@ -127,7 +129,7 @@ impl App {
         }
         let file = editor.buffer().path().to_owned();
         let reach = f64::from(3.0 * scale);
-        let near = self.problems.get(&file).and_then(|list| {
+        let near = self.checks.problems.get(&file).and_then(|list| {
             let top = |problem: &&Problem| {
                 f64::from(crate::paint::mark_top(
                     problem.start.line,
@@ -178,7 +180,7 @@ impl App {
 
                     (problem.start.line, problem.start.column) <= at && at < end
                 };
-                let file = self.problems.get(editor.buffer().path())?;
+                let file = self.checks.problems.get(editor.buffer().path())?;
                 let found: Vec<&Problem> = file.iter().filter(inside).collect();
                 let text: Vec<&str> = found
                     .iter()
@@ -190,10 +192,10 @@ impl App {
                 (!found.is_empty()).then(|| (text.join(" · "), error))
             });
         if tip.as_ref().map(|(text, _)| text.as_str())
-            != self.tip.as_ref().map(|(_, text, _)| text.as_str())
+            != self.checks.tip.as_ref().map(|(_, text, _)| text.as_str())
         {
             let at = (self.pointer.x, self.pointer.y + 4.0);
-            self.tip = tip.map(|(text, error)| (at, text, error));
+            self.checks.tip = tip.map(|(text, error)| (at, text, error));
             self.redraw();
         }
     }
