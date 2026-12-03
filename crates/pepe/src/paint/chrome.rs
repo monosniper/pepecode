@@ -598,6 +598,33 @@ impl Painter {
         }
     }
 
+    /// Рисует в верхних строках панели файлов шапку: первая строка `lines` яркая, остальные
+    /// приглушены.
+    pub fn header(&mut self, canvas: &mut Canvas, scale: f32, lines: &[String]) {
+        let theme = self.theme;
+        let (line_height, cell) = (line_height(scale), self.cell_width(scale));
+        canvas.fill(
+            0.0,
+            canvas.area.width as f32,
+            0,
+            lines.len() * line_height,
+            theme.shown,
+        );
+        for (row, line) in lines.iter().enumerate() {
+            let color = if row == 0 { theme.text } else { theme.dim };
+            let laid = label(&mut self.labels, &mut self.fonts, line.as_str(), scale);
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                cell,
+                (row * line_height) as i32,
+                color,
+            );
+        }
+    }
+
     /// Рисует в нижней строке панели файлов кнопку настроек: она лежит поверх дерева и списка.
     pub fn footer(&mut self, canvas: &mut Canvas, scale: f32) {
         let theme = self.theme;

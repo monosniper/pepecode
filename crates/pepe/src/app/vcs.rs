@@ -19,6 +19,15 @@ use pepe_core::{Command, Cursor};
 use super::{App, Ask, BRANCHING, CONNECTING, Event, Follow, Hit, VIEWING};
 use crate::git::{self, Blame, Review};
 
+/// Шаги подготовки просмотра, по порядку: их номера приходят событием `Step`.
+pub(super) const STEPS: [&str; 5] = [
+    "нахожу репозиторий",
+    "спрашиваю сервер об основной ветке",
+    "получаю ветку с сервера",
+    "раскладываю файлы в отдельный каталог",
+    "считаю изменения",
+];
+
 /// Срок на команду git, читающую локальный репозиторий, и на команду, идущую в сеть.
 const LOCAL: Duration = Duration::from_secs(20);
 const NETWORK: Duration = Duration::from_secs(120);
@@ -167,9 +176,12 @@ impl App {
         let root = self.has_project().then(|| self.tree.root().to_owned());
         let proxy = self.proxy.clone();
         self.begin(VIEWING);
+        self.viewing = Some(0);
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Viewed(prepare(root.as_deref(), &target)));
+            let step = |step| drop(proxy.send_event(Event::Step(step)));
+            let prepared = prepare(root.as_deref(), &target, &step);
+            let _ = proxy.send_event(Event::Viewed(prepared));
         });
     }
 
@@ -205,6 +217,7 @@ impl App {
             above.map(Path::to_owned).collect::<Vec<_>>()
         };
         self.reviewed = hits.iter().flat_map(inside).collect();
+        self.reviewed_files = hits.len();
         match (std::mem::take(&mut self.listing_review), hits.is_empty()) {
             (true, true) => self.say("от ревизии просмотра изменений нет".into()),
             (true, false) => {
@@ -411,8 +424,13 @@ fn connectors(root: Option<&Path>, gitlab: &str) -> String {
 ///
 /// В репозитории меняется только служебное: ссылки `refs/pepe/*` с забранными головами и запись
 /// о рабочем каталоге. Ветки, метки, индекс и рабочий каталог проекта остаются как были.
-fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<String>), String> {
+fn prepare(
+    root: Option<&Path>,
+    target: &Target,
+    step: &dyn Fn(usize),
+) -> Result<(PathBuf, Option<String>, String), String> {
     let cache = cache().ok_or("не найден каталог кэша: не задан HOME")?;
+    step(0);
     let (repository, reference, name) = match target {
         Target::Branch(branch) => {
             let root = root.ok_or("ветку показывает открытый проект")?;
@@ -433,6 +451,11 @@ fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<Stri
             )
         }
     };
+    let label = match target {
+        Target::Branch(branch) => branch.clone(),
+        Target::Review(review) => format!("{} №{}", review.repository, review.number),
+    };
+    step(1);
     // Основная ветка сервера: от неё считаются изменения. Она забирается вместе с головой,
     // иначе общий предок считался бы от устаревшей локальной копии.
     let main = git(
@@ -456,10 +479,12 @@ fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<Stri
         format!("+{reference}:{head}"),
     ];
     fetch.extend(main.map(|main| format!("+{main}:{base}")));
+    step(2);
     let fetch: Vec<&str> = fetch.iter().map(String::as_str).collect();
     git(&repository, &fetch, NETWORK)?;
     let revision = |name: &str| git(&repository, &["rev-parse", "--verify", name], LOCAL);
     let head = revision(&head)?.trim().to_owned();
+    step(3);
     let place = cache
         .join("worktrees")
         .join(slug(&repository.to_string_lossy()))
@@ -481,12 +506,13 @@ fn prepare(root: Option<&Path>, target: &Target) -> Result<(PathBuf, Option<Stri
             NETWORK,
         )?;
     }
+    step(4);
     let fork = main.and_then(|_| git(&repository, &["merge-base", &head, &base], LOCAL).ok());
     let fork = fork
         .map(|fork| fork.trim().to_owned())
         .filter(|fork| *fork != head);
 
-    Ok((place, fork))
+    Ok((place, fork, label))
 }
 
 /// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же

@@ -144,7 +144,9 @@ pub enum Event {
     Branches(Option<Vec<String>>),
     /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
     /// считать изменения, либо текст ошибки.
-    Viewed(Result<(PathBuf, Option<String>), String>),
+    Viewed(Result<(PathBuf, Option<String>, String), String>),
+    /// Подготовка просмотра дошла до шага с этим номером.
+    Step(usize),
     /// Отчёт о подключениях записан в этот файл, либо текст ошибки.
     Connected(Result<PathBuf, String>),
     /// Файлы, изменённые от ревизии просмотра.
@@ -214,6 +216,11 @@ struct App {
     syntax: Option<Sender<Request>>,
     /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
     base: Option<String>,
+    /// Подпись просматриваемой ветки или запроса на слияние и число изменённых в нём файлов.
+    label: Option<String>,
+    reviewed_files: usize,
+    /// Шаг подготовки просмотра, пока она идёт.
+    viewing: Option<usize>,
     /// Файлы, изменённые от ревизии просмотра, и каталоги, в которых они лежат.
     reviewed: HashSet<PathBuf>,
     /// Список изменённых файлов просили показать в панели.
@@ -351,6 +358,8 @@ impl App {
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         let changed = self.changed();
         let setup = self.setup.map(|picked| (picked, self.setup_rows()));
+        let steps = self.viewing.map(|step| (step, self.steps(step)));
+        let head = self.head();
         // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
         let authors = self
             .authors()
@@ -434,6 +443,17 @@ impl App {
             self.painter
                 .popup(&mut pane, scale, (x, y), &menu::ITEMS, picked);
         }
+        if let Some((step, rows)) = &steps {
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|(text, hint)| (text.as_str(), hint.as_str()))
+                .collect();
+            let at = (
+                layout.pane.width as f64 * 0.25,
+                layout.pane.height as f64 * 0.3,
+            );
+            self.painter.popup(&mut pane, scale, at, &rows, *step);
+        }
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
         self.painter
             .tabs(&mut tabs, scale, &self.tabs, self.active, self.tab_top);
@@ -442,7 +462,15 @@ impl App {
             self.painter
                 .authors(&mut column, scale, blames, editor.top());
         }
-        let mut panel = Canvas::new(&mut frame, stride, layout.panel);
+        // Дерево и список занимают панель между шапкой просмотра и кнопкой настроек.
+        let line = paint::line_height(scale);
+        let (above, below) = (head.len() * line, line);
+        let inner = paint::Area {
+            top: layout.panel.top + above,
+            height: layout.panel.height.saturating_sub(above + below),
+            ..layout.panel
+        };
+        let mut panel = Canvas::new(&mut frame, stride, inner);
         let shown = editor.map(|editor| editor.buffer().path());
         if self.listing {
             let rows = self
@@ -461,6 +489,8 @@ impl App {
                 &self.reviewed,
             );
         }
+        let mut panel = Canvas::new(&mut frame, stride, layout.panel);
+        self.painter.header(&mut panel, scale, &head);
         self.painter.footer(&mut panel, scale);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
@@ -558,6 +588,40 @@ impl App {
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
         editor.apply(Command::Shift(shift))
+    }
+
+    /// Строки шапки панели файлов в окне просмотра: что просматривается и сколько файлов
+    /// изменено. В обычном окне шапки нет.
+    fn head(&self) -> Vec<String> {
+        let Some(label) = self.label.as_ref().filter(|_| self.base.is_some()) else {
+            return Vec::new();
+        };
+        let view = if self.listing {
+            "только изменённые"
+        } else {
+            "весь проект"
+        };
+
+        vec![
+            label.clone(),
+            format!("изменено файлов: {} · {view}", self.reviewed_files),
+        ]
+    }
+
+    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
+    fn steps(&self, step: usize) -> Vec<(String, String)> {
+        let spent = self.busy_since.map_or(0, |since| since.elapsed().as_secs());
+        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
+        let rows = vcs::STEPS
+            .iter()
+            .enumerate()
+            .map(|(index, text)| match index.cmp(&step) {
+                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
+                std::cmp::Ordering::Equal => (format!("{sign} {text}…"), format!("{spent} с")),
+                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
+            });
+
+        rows.collect()
     }
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
@@ -883,8 +947,17 @@ impl ApplicationHandler<Event> for App {
             Event::Served(id, message) => return self.served(id, message),
             Event::Stopped(id) => return self.stopped(id),
             Event::Branches(names) => return self.branched(names),
-            Event::Viewed(Ok((root, base))) => return self.launch(root, base),
-            Event::Viewed(Err(error)) | Event::Connected(Err(error)) => return self.say(error),
+            Event::Step(step) => self.viewing = self.viewing.map(|_| step),
+            Event::Viewed(Ok((root, base, label))) => {
+                self.viewing = None;
+                self.redraw();
+                return self.launch(root, base, Some(label));
+            }
+            Event::Viewed(Err(error)) => {
+                self.viewing = None;
+                return self.say(error);
+            }
+            Event::Connected(Err(error)) => return self.say(error),
             Event::Connected(Ok(report)) => {
                 // Отчёт собран заново: открытая вкладка с прежним получает новый текст.
                 match self.tab_of(&report) {
@@ -1266,7 +1339,7 @@ fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
 /// Открывает окно с проектом: `path` - его каталог либо файл, тогда проект - каталог файла.
 /// Без пути окно открывается со стартовым экраном. `base` - ревизия git, от которой окно
 /// показывает изменения.
-pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
+pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -> Outcome {
     let (root, file) = match path {
         Some(path) => {
             let path =
@@ -1296,6 +1369,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         stamps: HashMap::new(),
         blames: HashMap::new(),
         base,
+        label,
+        viewing: None,
+        reviewed_files: 0,
         reviewed: HashSet::new(),
         listing_review: false,
         busy_since: None,

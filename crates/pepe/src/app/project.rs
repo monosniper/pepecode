@@ -213,10 +213,19 @@ impl App {
         if self.mouse.y >= panel.saturating_sub(paint::line_height(scale)) as f64 {
             return self.open_setup();
         }
-        if self.listing {
-            return self.pick_hit((self.mouse.y / paint::line_height(scale) as f64) as usize);
+        // Шапка просмотра переключает панель между всем проектом и изменёнными файлами.
+        let above = (self.head().len() * paint::line_height(scale)) as f64;
+        if self.mouse.y < above {
+            return match std::mem::take(&mut self.listing) {
+                true => self.redraw(),
+                false => self.review(true),
+            };
         }
-        let row = paint::tree_row(self.mouse.y, scale, &self.tree);
+        let y = self.mouse.y - above;
+        if self.listing {
+            return self.pick_hit((y / paint::line_height(scale) as f64) as usize);
+        }
+        let row = paint::tree_row(y, scale, &self.tree);
         self.focus(true);
         if row < self.tree.nodes().len() {
             self.tree.select(row);
@@ -322,8 +331,10 @@ impl App {
 
             let scale = scale(window, self.split);
 
-            // Нижнюю строку панели занимает кнопка настроек.
-            paint::tree_page(height.saturating_sub(paint::line_height(scale)), scale)
+            // Сверху панели - шапка просмотра, внизу - кнопка настроек.
+            let taken = (self.head().len() + 1) * paint::line_height(scale);
+
+            paint::tree_page(height.saturating_sub(taken), scale)
         })
     }
 

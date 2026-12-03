@@ -86,7 +86,7 @@ impl App {
         self.choosing = false;
         match chosen {
             Ok(Some(root)) if !self.has_project() => self.open_project(root),
-            Ok(Some(root)) => self.launch(root, None),
+            Ok(Some(root)) => self.launch(root, None, None),
             Ok(None) => {}
             Err(error) => self.say(error),
         }
@@ -113,14 +113,20 @@ impl App {
     }
 
     /// Запускает ещё одно окно редактора с проектом `root`; `base` - ревизия, от которой
-    /// в нём показываются изменения. Ошибка приходит событием `Failed`.
-    pub(super) fn launch(&self, root: PathBuf, base: Option<String>) {
+    /// в нём показываются изменения, `label` - подпись просматриваемого. Ошибка приходит событием `Failed`.
+    pub(super) fn launch(&self, root: PathBuf, base: Option<String>, label: Option<String>) {
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             // Команда берётся из запуска этого окна: путь к своему файлу пропадает после
             // пересборки. Завершившееся окно дожидается этот же поток.
             let command = env::args_os().next().unwrap_or_default();
-            let run = Command::new(command).arg(root).args(base).spawn();
+            // Подпись идёт третьим аргументом: без ревизии она встала бы на её место.
+            let label = label.filter(|_| base.is_some());
+            let run = Command::new(command)
+                .arg(root)
+                .args(base)
+                .args(label)
+                .spawn();
             let failure = match run.and_then(|mut window| window.wait()) {
                 Ok(status) if status.success() => return,
                 Ok(status) => format!("второе окно завершилось с ошибкой: {status}"),

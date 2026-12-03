@@ -22,7 +22,7 @@ use std::{env, process::ExitCode};
 fn main() -> ExitCode {
     log::start();
     let mut arguments = env::args_os().skip(1);
-    let (path, base) = (arguments.next(), arguments.next());
+    let (path, base, label) = (arguments.next(), arguments.next(), arguments.next());
     log!("запуск {}: {path:?} {base:?}", env!("CARGO_PKG_VERSION"));
     // Второй аргумент - ревизия git, от которой окно показывает изменения: её полный хеш.
     let base = base.map(|base| base.to_string_lossy().into_owned());
@@ -31,7 +31,9 @@ fn main() -> ExitCode {
 
         return ExitCode::from(2);
     }
-    let run = app::run(path.map(Into::into), base);
+    // Третий аргумент - подпись того, что просматривается: ветка или запрос на слияние.
+    let label = label.map(|label| label.to_string_lossy().into_owned());
+    let run = app::run(path.map(Into::into), base, label);
     if let Err(error) = &run {
         eprintln!("pepe: {error}");
         log!("завершение с ошибкой: {error}");
