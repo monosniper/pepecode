@@ -4,15 +4,6 @@ use crate::{paint::FONT_SIZE, syntax::Language, theme::Theme};
 
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
-/// Команды языковых серверов, пока настройки не задали других: по номерам модулей языков.
-const SERVERS: [&str; Language::MODULES.len()] = [
-    "intelephense --stdio",
-    "typescript-language-server --stdio",
-    "typescript-language-server --stdio",
-    "rust-analyzer",
-    "",
-    "",
-];
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
 pub const TEMPLATE: &str = "\
@@ -38,14 +29,10 @@ language.rust = on
 language.html = on
 language.json = on
 
-# Языковые серверы: переход к определению (Ctrl+B, Ctrl+щелчок) и к реализации
-# (Ctrl+Alt+B). Сервер запускается при первом вопросе к нему, если модуль языка включён.
-# Команда - программа и аргументы через пробел; пустая строка - сервера нет.
-# server.php = intelephense --stdio
-# server.javascript = typescript-language-server --stdio
-# server.typescript = typescript-language-server --stdio
-# server.rust = rust-analyzer
-# Языки с одной командой делят один сервер.
+# Включённый язык - это подсветка и языковой сервер (переход к определению Ctrl+B, реализации
+# Ctrl+Alt+B, использования Alt+F7). Сервер редактор находит или ставит сам и запускает, когда
+# открыт первый файл языка. Своя команда сервера вместо встроенной:
+# server.php = программа аргументы
 
 # Подпись после строки с курсором: кто и когда менял её последним (git blame).
 blame = on
@@ -68,7 +55,7 @@ pub struct Settings {
     pub zoom: f32,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
-    /// Команды запуска языковых серверов по тем же номерам; пустая - сервера у языка нет.
+    /// Свои команды запуска языковых серверов по тем же номерам; пустая - встроенная.
     pub servers: [String; Language::MODULES.len()],
     /// Показывать ли после строки с курсором, кто менял её последним.
     pub blame: bool,
@@ -86,7 +73,7 @@ impl Default for Settings {
             theme_name: "dark".into(),
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
-            servers: SERVERS.map(str::to_owned),
+            servers: Default::default(),
             blame: true,
             gitlab: String::new(),
             claude: CLAUDE.to_owned(),
@@ -304,7 +291,7 @@ mod tests {
 
         assert_eq!(settings.servers[0], "node /x/i.js --stdio");
         assert_eq!(settings.servers[3], "");
-        assert_eq!(settings.servers[1], SERVERS[1]);
+        assert_eq!(settings.servers[1], "");
         assert_eq!(
             problems,
             ["настройки, строка 3: нет модуля языка \"cobol\""]

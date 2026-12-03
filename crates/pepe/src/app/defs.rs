@@ -1,11 +1,11 @@
 //! Переход к определению и реализации: вопросы языковому серверу и его ответы.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, thread};
 
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Hit};
+use super::{App, DEFINING, Event, Hit, PROVIDING};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -45,9 +45,8 @@ pub(super) struct Service {
 impl App {
     /// Спрашивает у языкового сервера место определения (`textDocument/definition`),
     /// реализации (`textDocument/implementation`) или использования
-    /// (`textDocument/references`) того, что стоит под курсором. Сервер
-    /// запускается при первом вопросе; ответ приходит событием `Served`. Новый вопрос
-    /// отменяет прежний, на который ответа ещё нет.
+    /// (`textDocument/references`) того, что стоит под курсором; ответ приходит событием
+    /// `Served`. Новый вопрос отменяет прежний, на который ответа ещё нет.
     pub(super) fn define(&mut self, method: &'static str) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
@@ -60,13 +59,17 @@ impl App {
 
             return self.say(format!("языковой сервер не спрошен: {why}"));
         };
-        let command = self.commands[language.module()].clone();
-        if command.is_empty() {
-            return self.say(format!(
-                "для языка {} не задан языковой сервер",
-                language.id()
-            ));
-        }
+        let command = match self.provided.get(&language.module()) {
+            Some(command) if command.is_empty() => {
+                return self.say(format!("у языка {} нет языкового сервера", language.id()));
+            }
+            Some(command) => command.clone(),
+            None => {
+                self.warm(language);
+
+                return self.say("языковой сервер ещё готовится: повторите чуть позже".into());
+            }
+        };
         let (buffer, cursor) = (editor.buffer(), editor.cursor());
         let before = buffer.line(cursor.line, 0..cursor.column);
         let question = Question {
@@ -77,34 +80,8 @@ impl App {
             text: buffer.snapshot(),
             position: (cursor.line, before.encode_utf16().count()),
         };
-        if !self.services.contains_key(&command) {
-            let root = self.tree.root();
-            // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
-            // сборки и процедурные макросы.
-            let options = match (language, &self.base) {
-                (Language::Rust, Some(_)) => json!({
-                    "cargo": {"buildScripts": {"enable": false}},
-                    "procMacro": {"enable": false},
-                    "checkOnSave": false,
-                }),
-                _ => Value::Null,
-            };
-            log!("запуск языкового сервера: {command}");
-            match Server::start(&command, root, self.proxy.clone()) {
-                Ok(mut server) => {
-                    let id = server.request("initialize", lsp::initialize(root, options));
-                    let service = Service {
-                        server,
-                        ready: false,
-                        asked: HashMap::from([(id, Asked::Start)]),
-                        opened: HashMap::new(),
-                        wanted: None,
-                    };
-                    self.services.insert(command.clone(), service);
-                }
-                Err(error) => return self.say(error),
-            }
-        }
+        // Сервер, который остановился, запускается заново.
+        self.serve(&command, language.module());
         // Прежний вопрос, какому бы серверу он ни был задан, отменяется.
         for service in self.services.values_mut() {
             service
@@ -121,6 +98,77 @@ impl App {
         }
         if !self.busy.contains(&DEFINING) {
             self.begin(DEFINING);
+        }
+    }
+
+    /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
+    /// или ставится) и запускается; команда приходит событием `Provided`. Языку без проекта,
+    /// выключенному и уже готовому ничего не нужно.
+    pub(super) fn warm(&mut self, language: Language) {
+        let module = language.module();
+        if !self.has_project() || !self.languages[module] || self.providing.contains(&module) {
+            return;
+        }
+        if let Some(command) = self.provided.get(&module).cloned() {
+            return self.serve(&command, module);
+        }
+        self.providing.insert(module);
+        let (custom, proxy) = (self.commands[module].clone(), self.proxy.clone());
+        self.begin(PROVIDING);
+        thread::spawn(move || {
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Provided(module, lsp::provide(module, &custom)));
+        });
+    }
+
+    /// Команда языкового сервера модуля `module` готова либо сервер не удалось поставить.
+    pub(super) fn provided(&mut self, module: usize, command: Result<Option<String>, String>) {
+        self.providing.remove(&module);
+        if self.providing.is_empty() {
+            self.busy.retain(|&work| work != PROVIDING);
+        }
+        match command {
+            Ok(command) => {
+                let command = command.unwrap_or_default();
+                self.provided.insert(module, command.clone());
+                self.serve(&command, module);
+                self.redraw();
+            }
+            Err(error) => self.say(error),
+        }
+    }
+
+    /// Запускает языковой сервер командой `command`, если он не запущен; пустая команда -
+    /// сервера у языка нет.
+    fn serve(&mut self, command: &str, module: usize) {
+        if command.is_empty() || self.services.contains_key(command) || !self.languages[module] {
+            return;
+        }
+        let root = self.tree.root();
+        // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
+        // сборки и процедурные макросы.
+        let options = match (module == Language::Rust.module(), &self.base) {
+            (true, Some(_)) => json!({
+                "cargo": {"buildScripts": {"enable": false}},
+                "procMacro": {"enable": false},
+                "checkOnSave": false,
+            }),
+            _ => Value::Null,
+        };
+        log!("запуск языкового сервера: {command}");
+        match Server::start(command, root, self.proxy.clone()) {
+            Ok(mut server) => {
+                let id = server.request("initialize", lsp::initialize(root, options));
+                let service = Service {
+                    server,
+                    ready: false,
+                    asked: HashMap::from([(id, Asked::Start)]),
+                    opened: HashMap::new(),
+                    wanted: None,
+                };
+                self.services.insert(command.to_owned(), service);
+            }
+            Err(error) => self.say(error),
         }
     }
 
@@ -217,11 +265,13 @@ impl App {
         }
     }
 
-    /// Останавливает серверы, команды которых нет среди команд включённых языков `languages`.
+    /// Останавливает серверы, которые не нужны ни одному из включённых языков `languages`.
     pub(super) fn retire(&mut self, languages: &[bool]) {
-        let commands = &self.commands;
+        let provided = &self.provided;
         self.services.retain(|command, _| {
-            (commands.iter().zip(languages)).any(|(kept, &enabled)| enabled && kept == command)
+            provided
+                .iter()
+                .any(|(&module, kept)| languages[module] && kept == command)
         });
         self.rest();
     }

@@ -104,6 +104,10 @@ impl App {
 
             self.tabs.len() - 1
         });
+        // Первый открытый файл языка запускает его языковой сервер.
+        if let Some(language) = self.language(index) {
+            self.warm(language);
+        }
         self.activate(index);
         self.land();
     }

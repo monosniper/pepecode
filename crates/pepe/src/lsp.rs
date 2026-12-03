@@ -2,6 +2,7 @@
 //! через его ввод и вывод. Сервер запускается, когда его впервые о чём-то спрашивают.
 
 use std::{
+    env,
     ffi::OsString,
     io::{BufRead, BufReader, Write},
     os::unix::{ffi::OsStringExt, process::CommandExt},
@@ -18,7 +19,7 @@ use pepe_core::Snapshot;
 use serde_json::{Value, json};
 use winit::event_loop::EventLoopProxy;
 
-use crate::app::Event;
+use crate::{app::Event, syntax::Language};
 
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
@@ -144,6 +145,125 @@ impl Drop for Server {
             .into_iter()
             .for_each(crate::process::end);
     }
+}
+
+/// Команда запуска языкового сервера модуля языка `module`; `None` - у языка сервера нет.
+/// Сервер, которого на машине нет, ставится в каталог данных редактора: вызывать из фонового
+/// потока. `custom` - команда из настроек: она берётся как есть.
+pub fn provide(module: usize, custom: &str) -> Result<Option<String>, String> {
+    if !custom.is_empty() {
+        return Ok(Some(custom.to_owned()));
+    }
+    let node = |folder: &str, packages: &[&str], entry: &str| {
+        let home = env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or("не задан HOME")?;
+        let data = env::var_os("XDG_DATA_HOME").map_or(home.join(".local/share"), PathBuf::from);
+        let prefix = data.join("pepe/servers").join(folder);
+        let script = prefix.join("node_modules").join(entry);
+        let node = tool("node", &home).ok_or("для языкового сервера нужен node: он не найден")?;
+        if !script.exists() {
+            let npm = tool("npm", &home).ok_or("для установки языкового сервера нужен npm")?;
+            // npm запускает node по имени: каталог найденного node встаёт в начало PATH.
+            let bin = node.parent().unwrap_or(Path::new("/"));
+            let path = env::join_paths(
+                [bin.to_owned()]
+                    .into_iter()
+                    .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+            );
+            let installed = Command::new(npm)
+                .args(["install", "--no-audit", "--no-fund", "--prefix"])
+                .arg(&prefix)
+                .args(packages)
+                .env("PATH", path.map_err(|error| error.to_string())?)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|error| format!("npm не запустился: {error}"))?;
+            if !installed.status.success() || !script.exists() {
+                let said = String::from_utf8_lossy(&installed.stderr);
+                let last = said.trim().lines().last().unwrap_or("без объяснения");
+
+                return Err(format!("языковой сервер не установлен: {last}"));
+            }
+        }
+
+        Ok(Some(format!(
+            "{} {} --stdio",
+            node.display(),
+            script.display()
+        )))
+    };
+    match Language::MODULES[module] {
+        "php" => node("php", &["intelephense"], "intelephense/lib/intelephense.js"),
+        "javascript" | "typescript" => {
+            let packages = ["typescript-language-server", "typescript"];
+
+            node(
+                "typescript",
+                &packages,
+                "typescript-language-server/lib/cli.mjs",
+            )
+        }
+        "rust" => {
+            let home = env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or("не задан HOME")?;
+            let rustup = tool("rustup", &home).ok_or("для rust-analyzer нужен rustup")?;
+            let run = |arguments: &[&str]| {
+                Command::new(&rustup)
+                    .args(arguments)
+                    .stdin(Stdio::null())
+                    .output()
+            };
+            let listed =
+                run(&["component", "list", "--installed"]).map_err(|error| error.to_string())?;
+            if !String::from_utf8_lossy(&listed.stdout).contains("rust-analyzer") {
+                let added = run(&["component", "add", "rust-analyzer"])
+                    .map_err(|error| error.to_string())?;
+                if !added.status.success() {
+                    return Err("rust-analyzer не установлен: rustup component add отказал".into());
+                }
+            }
+
+            Ok(Some(
+                rustup.with_file_name("rust-analyzer").display().to_string(),
+            ))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Программа `name`: из PATH, из `~/.cargo/bin` либо из самой новой версии node под nvm.
+/// Редактор, запущенный из меню приложений, каталогов nvm и cargo в PATH не получает.
+fn tool(name: &str, home: &Path) -> Option<PathBuf> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    let listed = env::split_paths(&path).chain([home.join(".cargo/bin")]);
+    let version = |bin: &PathBuf| {
+        let name = bin
+            .parent()?
+            .file_name()?
+            .to_str()?
+            .trim_start_matches('v')
+            .to_owned();
+
+        Some(
+            name.split('.')
+                .map(|part| part.parse().unwrap_or(0))
+                .collect::<Vec<u32>>(),
+        )
+    };
+    let mut nvm: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|version| version.path().join("bin"))
+        .collect();
+    nvm.sort_by_key(|bin| std::cmp::Reverse(version(bin)));
+
+    listed
+        .chain(nvm)
+        .map(|directory| directory.join(name))
+        .find(|file| file.is_file())
 }
 
 /// Пишет сообщение с заголовком длины.

@@ -76,6 +76,7 @@ const BRANCHING: &str = "обновляю ветки";
 const VIEWING: &str = "загружаю с сервера";
 const CONNECTING: &str = "проверяю подключения";
 const DEFINING: &str = "спрашиваю языковой сервер";
+const PROVIDING: &str = "готовлю языковой сервер";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -162,6 +163,8 @@ pub enum Event {
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
     Chat(PathBuf, crate::chat::Told),
+    /// Команда языкового сервера модуля языка с этим номером готова; `None` - сервера нет.
+    Provided(usize, Result<Option<String>, String>),
     /// Ответ языкового сервера с этим номером запуска.
     Served(u64, serde_json::Value),
     /// Языковой сервер с этим номером запуска завершился.
@@ -218,6 +221,10 @@ struct App {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
+    /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
+    /// нет) и модули, серверы которых сейчас готовятся.
+    provided: HashMap<usize, String>,
+    providing: HashSet<usize>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
     /// Выбранная строка экрана настроек, пока он показан.
@@ -692,15 +699,22 @@ impl App {
         self.split.zoom = settings.zoom;
         self.gitlab = settings.gitlab;
         self.claude = settings.claude;
-        self.commands = settings.servers.clone();
+        if std::mem::replace(&mut self.commands, settings.servers.clone()) != settings.servers {
+            // Команды из настроек сменились: серверы готовятся заново.
+            self.provided.clear();
+        }
         self.retire(&settings.languages);
         if std::mem::replace(&mut self.blaming, settings.blame) != settings.blame {
             self.blames.clear();
             (0..self.tabs.len()).for_each(|index| self.blame(index));
         }
         if std::mem::replace(&mut self.languages, settings.languages) != settings.languages {
-            // Выключенный язык теряет цвета, включённый разбирается.
+            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
             (0..self.tabs.len()).for_each(|index| self.highlight(index));
+            let open: Vec<_> = (0..self.tabs.len())
+                .filter_map(|index| self.language(index))
+                .collect();
+            open.into_iter().for_each(|language| self.warm(language));
         }
         for problem in problems.iter().skip(1) {
             log!("{problem}");
@@ -840,6 +854,7 @@ impl ApplicationHandler<Event> for App {
             Event::Tuned(written) => return self.tuned(written),
             Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),
+            Event::Provided(module, command) => return self.provided(module, command),
             Event::Served(id, message) => return self.served(id, message),
             Event::Stopped(id) => return self.stopped(id),
             Event::Branches(names) => return self.branched(names),
@@ -1254,6 +1269,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         changes: HashMap::new(),
         services: HashMap::new(),
         commands: settings.servers.clone(),
+        provided: HashMap::new(),
+        providing: HashSet::new(),
         settings: settings.clone(),
         setup: None,
         chats: HashMap::new(),
