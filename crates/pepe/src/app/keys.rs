@@ -95,6 +95,11 @@ impl App {
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {
+                // Предпросмотр Markdown справа от текста включается и выключается.
+                'v' if shift => {
+                    self.markdown = !self.markdown;
+                    self.redraw();
+                }
                 // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую, а пока
                 // открывается файл - в прежний.
                 'z' | 'y' | 'a' | 'x' | 'v' if self.browsing || self.busy.contains(&OPENING) => {}

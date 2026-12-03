@@ -17,6 +17,7 @@ mod finder;
 mod form;
 mod icons;
 mod info;
+mod markdown;
 mod modal;
 mod title;
 
@@ -117,6 +118,8 @@ pub struct Painter {
     favicon_scaled: Option<(usize, Vec<u32>)>,
     /// Нажимаемое место под указателем.
     hover: Hover,
+    /// Разложенный документ предпросмотра Markdown.
+    document: markdown::Document,
     /// Цвета подсветки синтаксиса строк показанного файла.
     tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
@@ -306,6 +309,7 @@ impl Painter {
             favicon: None,
             favicon_scaled: None,
             hover: Hover::Nothing,
+            document: markdown::Document::default(),
             tints: None,
             picture: None,
             scaled: None,
@@ -1157,7 +1161,7 @@ mod tests {
     }
 
     /// Область во весь кадр шириной `width`.
-    fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
+    pub(super) fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
         let height = pixels.len() / width;
         let area = Area {
             left: 0,

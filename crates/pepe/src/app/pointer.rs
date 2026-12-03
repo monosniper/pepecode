@@ -108,6 +108,8 @@ impl App {
             Zone::Panel
         } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
             Zone::Tabs
+        } else if layout.preview.width > 0 && at.x >= layout.preview.left as f64 {
+            Zone::Aside
         } else {
             Zone::Pane
         };

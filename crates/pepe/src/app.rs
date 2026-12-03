@@ -105,6 +105,8 @@ struct Split {
     zoom: f32,
     /// Ширина колонки авторов строк в пикселях до масштабирования; ноль - колонки нет.
     blame: f32,
+    /// Справа от редактора - предпросмотр Markdown.
+    preview: bool,
 }
 
 /// Файл интерфейса и объявленные в нём методы: имя, строка и символ имени.
@@ -116,6 +118,8 @@ type Stamp = (Option<SystemTime>, u64);
 /// Часть окна под указателем мыши.
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
+    /// Предпросмотр Markdown справа от редактора.
+    Aside,
     /// Край окна, за который меняют его размер.
     Edge(ResizeDirection),
     /// Заголовок окна; кнопка окна под указателем, если она есть.
@@ -318,6 +322,8 @@ struct App {
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
+    /// Предпросмотр Markdown включён: Ctrl+Shift+V.
+    markdown: bool,
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
     /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
@@ -524,6 +530,10 @@ impl App {
             .filter(|_| self.blaming && self.setup.is_none());
         let blamed = authors.is_some();
         self.split.blame = if blamed { BLAME } else { 0.0 };
+        // Предпросмотр Markdown стоит справа, пока он включён и показан файл Markdown.
+        let markdown = (self.tabs.get(self.active))
+            .is_some_and(|editor| Language::of(editor.buffer().path()) == Some(Language::Markdown));
+        self.split.preview = self.markdown && markdown && self.setup.is_none() && !self.grepping();
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -582,9 +592,18 @@ impl App {
             panel,
             tab_rows,
             blame,
+            preview,
             ..
         } = self.split;
-        let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows, blame);
+        let layout = paint::layout(
+            stride,
+            size.height as usize,
+            scale,
+            panel,
+            tab_rows,
+            blame,
+            preview,
+        );
         // Экран настроек стоит на месте редактора.
         let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
         // Под окошком поиска по проекту редактор не рисуется: показанная вкладка - в его
@@ -619,6 +638,7 @@ impl App {
         {
             self.painter.bar(&mut pane, scale, editor, bar);
         }
+
         if let Some(editor) = editor.filter(|editor| editor.buffer().is_supported()) {
             self.painter.marks(&mut pane, scale, editor);
         }
@@ -739,6 +759,10 @@ impl App {
             );
             self.painter
                 .popup(&mut pane, scale, at, &rows, *step, false);
+        }
+        if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
+            let mut aside = Canvas::new(&mut frame, stride, layout.preview);
+            self.painter.markdown(&mut aside, scale, editor);
         }
         let mut title = Canvas::new(&mut frame, stride, layout.title);
         let hovered = match self.zone {
@@ -1669,6 +1693,8 @@ impl ApplicationHandler<Event> for App {
                 let question = self.question().is_some();
                 match self.zone {
                     Zone::Edge(direction) if pressed => return self.resize_window(direction),
+                    // Предпросмотр нажатий не принимает: его правят в тексте слева.
+                    Zone::Aside => return,
                     Zone::Title(button) if pressed => return self.title_press(button, event_loop),
                     Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
@@ -1766,6 +1792,7 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         split.panel,
         split.tab_rows,
         split.blame,
+        split.preview,
     )
 }
 
@@ -1864,6 +1891,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         menu: None,
         title_clicked: None,
         watcher: None,
+        markdown: true,
         disk: HashMap::new(),
         answer_at: 0,
         save_only: None,
@@ -1913,6 +1941,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             tab_rows: 1,
             zoom: settings.zoom,
             blame: 0.0,
+            preview: false,
         },
         kept: PANEL_WIDTH,
         resizing: false,

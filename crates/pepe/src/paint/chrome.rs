@@ -58,6 +58,8 @@ pub struct Layout {
     pub blame: Area,
     /// Редактор: текст и строка статуса.
     pub pane: Area,
+    /// Предпросмотр Markdown справа от редактора; без него ширина нулевая.
+    pub preview: Area,
 }
 
 /// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана), вкладках
@@ -69,12 +71,17 @@ pub fn layout(
     panel: f32,
     tab_rows: usize,
     blame: f32,
+    preview: bool,
 ) -> Layout {
     let title = super::title_height(scale).min(height);
     let height = height - title;
     let panel = ((panel * scale) as usize).min(width / 2);
     let blame = ((blame * scale) as usize).min((width - panel) / 2);
     let tabs = (tab_height(scale) * tab_rows).min(height);
+    // Предпросмотр Markdown делит место редактора пополам.
+    let rest = width - panel - blame;
+    let aside = if preview { rest / 2 } else { 0 };
+    let editor = rest - aside;
     let area = |left, top, width, height| Area {
         left,
         top,
@@ -87,12 +94,8 @@ pub fn layout(
         panel: area(0, title, panel, height),
         tabs: area(panel, title, width - panel, tabs),
         blame: area(panel, title + tabs, blame, height - tabs),
-        pane: area(
-            panel + blame,
-            title + tabs,
-            width - panel - blame,
-            height - tabs,
-        ),
+        pane: area(panel + blame, title + tabs, editor, height - tabs),
+        preview: area(panel + blame + editor, title + tabs, aside, height - tabs),
     }
 }
 
@@ -753,7 +756,7 @@ mod tests {
     fn layout_splits_the_window_without_gaps() {
         let Layout {
             panel, tabs, pane, ..
-        } = layout(1000, 530, 1.0, 260.0, 1, 0.0);
+        } = layout(1000, 530, 1.0, 260.0, 1, 0.0, false);
 
         // Заголовок окна - 30 пикселей сверху.
         assert_eq!((panel.top, panel.width, panel.height), (30, 260, 500));
@@ -772,17 +775,20 @@ mod tests {
             tabs,
             pane,
             ..
-        } = layout(300, 80, 2.0, 260.0, 1, 0.0);
+        } = layout(300, 80, 2.0, 260.0, 1, 0.0, false);
         assert_eq!(
             (title.height, panel.width, tabs.height, pane.height),
             (60, 150, 20, 0)
         );
-        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0);
+        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0, false);
         assert_eq!((pane.width, pane.height), (0, 0));
         // Спрятанная панель: редактор от левого края, границы для протяжки нет.
-        let Layout { panel, pane, .. } = layout(1000, 530, 1.0, 0.0, 3, 0.0);
+        let Layout { panel, pane, .. } = layout(1000, 530, 1.0, 0.0, 3, 0.0, false);
         assert_eq!((panel.width, pane.left, pane.width), (0, 0, 1000));
         assert_eq!((pane.top, pane.height), (120, 410));
+        // Предпросмотр Markdown делит место редактора пополам.
+        let Layout { pane, preview, .. } = layout(1000, 530, 1.0, 0.0, 1, 0.0, true);
+        assert_eq!((pane.width, preview.left, preview.width), (500, 500, 500));
         assert!(!on_grip(1.0, 0, 1.0));
         assert!(on_grip(262.0, 260, 1.0) && on_grip(257.0, 260, 1.0));
         assert!(!on_grip(264.0, 260, 1.0));
