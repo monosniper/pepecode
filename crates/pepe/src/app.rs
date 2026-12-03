@@ -838,7 +838,7 @@ impl App {
         if let Some(menu) = &self.menu {
             // Длинный список виден окном с `top`.
             let rows = menu.shown();
-            let files = !menu.places.is_empty();
+            let files = menu.files();
             let place = (menu.at, menu.scroll.top());
             (self.painter).popup(
                 &mut pane,

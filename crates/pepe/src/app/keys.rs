@@ -37,10 +37,7 @@ impl App {
         self.tip = None;
         self.hide_info();
         // Список дополнения забирает только свои клавиши; с остальными он закрывается.
-        let completing = self
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.completing.is_some());
+        let completing = self.menu.as_ref().is_some_and(|menu| menu.completing());
         if completing && self.completion_key(&event.logical_key) {
             return;
         }

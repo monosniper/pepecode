@@ -10,7 +10,10 @@ use pepe_core::{Command, Cursor, Editor};
 use serde_json::Value;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Follow, menu::Menu};
+use super::{
+    App, Follow,
+    menu::{Kind, Menu},
+};
 
 /// Строк списка видно сразу; остальные показываются, когда выбор уходит ниже.
 const SHOWN: usize = 10;
@@ -67,10 +70,7 @@ impl App {
         if self.grepping() {
             return self.close_completion();
         }
-        let open = self
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.completing.is_some());
+        let open = self.menu.as_ref().is_some_and(|menu| menu.completing());
         let Some(editor) = self
             .tabs
             .get(self.active)
@@ -94,7 +94,7 @@ impl App {
         // слова файла.
         let mut items = match self.menu.take() {
             Some(Menu {
-                completing: Some(completing),
+                kind: Kind::Completion(completing),
                 ..
             }) if completing.file == file && completing.line == cursor.line => completing.items,
             _ => Vec::new(),
@@ -172,11 +172,7 @@ impl App {
     }
 
     pub(super) fn close_completion(&mut self) {
-        if self
-            .menu
-            .take_if(|menu| menu.completing.is_some())
-            .is_some()
-        {
+        if self.menu.take_if(|menu| menu.completing()).is_some() {
             self.redraw();
         }
     }
@@ -187,7 +183,7 @@ impl App {
         let Some(mut menu) = self.menu.take() else {
             return false;
         };
-        let Some(completing) = &mut menu.completing else {
+        let Kind::Completion(completing) = &mut menu.kind else {
             self.menu = Some(menu);
 
             return false;
@@ -232,7 +228,7 @@ impl App {
 
     /// Вставляет вариант из строки `row` видимой части списка, а без неё - выбранный.
     pub(super) fn insert_completion(&mut self, menu: Menu, row: Option<usize>) {
-        let Some(completing) = menu.completing else {
+        let Kind::Completion(completing) = menu.kind else {
             return;
         };
         let Some(item) = completing
@@ -311,20 +307,9 @@ impl App {
 
 impl Menu {
     fn completion(at: (f64, f64), completing: Completing) -> Self {
-        Self {
-            at,
-            picked: 0,
-            rows: rows(&completing),
-            places: Vec::new(),
-            projects: Vec::new(),
-            chooser: false,
-            completing: Some(completing),
-            scroll: crate::scroll::List::default(),
-            filter: String::new(),
-            all: Vec::new(),
-            origin: Vec::new(),
-            marks: Vec::new(),
-        }
+        let rows = rows(&completing);
+
+        Self::new(at, rows, Kind::Completion(completing))
     }
 }
 

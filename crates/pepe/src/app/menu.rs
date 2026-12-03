@@ -8,17 +8,40 @@ use winit::keyboard::{Key, NamedKey};
 use super::{App, Follow, complete::Completing, pane, scale};
 use crate::paint;
 
-/// Строки меню по правой кнопке: подпись и сочетание клавиш того же действия.
-const BLAME: &str = "Git Blame";
-const CUT: &str = "Вырезать";
-const COPY: &str = "Копировать";
-const PASTE: &str = "Вставить";
-const ITEMS: [(&str, &str); 4] = [
-    (BLAME, "Ctrl+Alt+A"),
-    (CUT, "Ctrl+X"),
-    (COPY, "Ctrl+C"),
-    (PASTE, "Ctrl+V"),
-];
+/// Действие меню по правой кнопке.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Action {
+    Blame,
+    Cut,
+    Copy,
+    Paste,
+}
+
+impl Action {
+    const ALL: [Action; 4] = [Action::Blame, Action::Cut, Action::Copy, Action::Paste];
+
+    /// Подпись строки и сочетание клавиш того же действия.
+    fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Action::Blame => ("Git Blame", "Ctrl+Alt+A"),
+            Action::Cut => ("Вырезать", "Ctrl+X"),
+            Action::Copy => ("Копировать", "Ctrl+C"),
+            Action::Paste => ("Вставить", "Ctrl+V"),
+        }
+    }
+}
+
+/// Что за список и к чему ведут его строки (по номеру среди всех строк).
+pub(super) enum Kind {
+    /// Меню по правой кнопке.
+    Actions(Vec<Action>),
+    /// Места в файлах.
+    Places(Vec<(PathBuf, Cursor)>),
+    /// Недавние проекты; строка за ними - выбор папки.
+    Projects(Vec<PathBuf>),
+    /// Варианты дополнения.
+    Completion(Completing),
+}
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub(super) const FEW: usize = crate::paint::POPUP_ROWS;
 
@@ -42,14 +65,8 @@ pub(super) struct Menu {
     pub(super) picked: usize,
     /// Подпись строки и пояснение справа.
     pub(super) rows: Vec<(String, String)>,
-    /// Места, к которым ведут строки; у меню по правой кнопке их нет.
-    pub(super) places: Vec<(PathBuf, Cursor)>,
-    /// Проекты, которые открывают строки; за ними идёт строка выбора папки.
-    pub(super) projects: Vec<PathBuf>,
-    /// Это список проектов.
-    pub(super) chooser: bool,
-    /// Это список дополнения.
-    pub(super) completing: Option<Completing>,
+    /// Что за список.
+    pub(super) kind: Kind,
     /// Прокрутка длинного списка.
     pub(super) scroll: crate::scroll::List,
     /// Набранное для быстрого поиска по строкам, все строки до него, номер каждой строки
@@ -61,14 +78,8 @@ pub(super) struct Menu {
 }
 
 impl Menu {
-    /// Список строк `rows` у точки `at`: места, проекты или пункты меню.
-    fn list(
-        at: (f64, f64),
-        rows: Vec<(String, String)>,
-        places: Vec<(PathBuf, Cursor)>,
-        projects: Vec<PathBuf>,
-        chooser: bool,
-    ) -> Self {
+    /// Список вида `kind` со строками `rows` у точки `at`.
+    pub(super) fn new(at: (f64, f64), rows: Vec<(String, String)>, kind: Kind) -> Self {
         Self {
             at,
             picked: 0,
@@ -76,13 +87,19 @@ impl Menu {
             marks: vec![Vec::new(); rows.len()],
             all: rows.clone(),
             rows,
-            places,
-            projects,
-            chooser,
-            completing: None,
+            kind,
             scroll: crate::scroll::List::default(),
             filter: String::new(),
         }
+    }
+
+    /// Строки списка - места в файлах: у них значки типа файла.
+    pub(super) fn files(&self) -> bool {
+        matches!(self.kind, Kind::Places(_))
+    }
+
+    pub(super) fn completing(&self) -> bool {
+        matches!(self.kind, Kind::Completion(_))
     }
 
     /// Набранное для быстрого поиска изменилось: остаются подходящие строки (общий нечёткий
@@ -140,19 +157,17 @@ impl App {
             .tabs
             .get(self.active)
             .is_some_and(|editor| editor.selection().is_some());
-        let rows = ITEMS
-            .iter()
-            .filter(|(label, _)| selected || ![CUT, COPY].contains(label));
-        let rows: Vec<_> = rows
-            .map(|(label, hint)| ((*label).to_owned(), (*hint).to_owned()))
+        let actions: Vec<Action> = (Action::ALL.into_iter())
+            .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
             .collect();
-        self.menu = Some(Menu::list(
-            (self.pointer.x, self.pointer.y),
-            rows,
-            Vec::new(),
-            Vec::new(),
-            false,
-        ));
+        let rows = (actions.iter())
+            .map(|action| {
+                let (label, hint) = action.label();
+                (label.to_owned(), hint.to_owned())
+            })
+            .collect();
+        let at = (self.pointer.x, self.pointer.y);
+        self.menu = Some(Menu::new(at, rows, Kind::Actions(actions)));
         self.redraw();
     }
 
@@ -169,7 +184,7 @@ impl App {
             .map(|(path, label)| ((label.clone(), "в этом окне".to_owned()), path.clone()))
             .unzip();
         rows.push(("Открыть папку…".into(), "в новом окне · Ctrl+O".into()));
-        self.menu = Some(Menu::list((0.0, 0.0), rows, Vec::new(), projects, true));
+        self.menu = Some(Menu::new((0.0, 0.0), rows, Kind::Projects(projects)));
         self.redraw();
     }
 
@@ -188,7 +203,7 @@ impl App {
             scale,
             &rows,
             area,
-            !menu.places.is_empty(),
+            menu.files(),
         );
         if let Some(row) = row
             && std::mem::replace(&mut menu.picked, row) != row
@@ -211,12 +226,10 @@ impl App {
             .unzip();
         // Список, открытый щелчком по знаку в колонке номеров, встаёт у знака.
         let (x, y) = self.menu_at.take().unwrap_or((x, y));
-        self.menu = Some(Menu::list(
+        self.menu = Some(Menu::new(
             (x.max(0.0), y.max(0.0)),
             rows,
-            places,
-            Vec::new(),
-            false,
+            Kind::Places(places),
         ));
         self.redraw();
     }
@@ -298,7 +311,7 @@ impl App {
             scale,
             &rows,
             area,
-            !menu.places.is_empty(),
+            menu.files(),
         );
         self.redraw();
         if row.is_some() {
@@ -309,29 +322,27 @@ impl App {
     }
 
     /// Выполняет строку `row` списка, а без неё - выбранную клавишами.
-    fn choose_item(&mut self, mut menu: Menu, row: Option<usize>) {
-        if menu.completing.is_some() {
-            return self.insert_completion(menu, row);
-        }
+    fn choose_item(&mut self, menu: Menu, row: Option<usize>) {
         let item = menu.original(row.unwrap_or(menu.picked));
         self.redraw();
-        if menu.chooser {
-            return match menu.projects.get(item) {
+        match menu.kind {
+            Kind::Completion(_) => self.insert_completion(menu, row),
+            Kind::Projects(projects) => match projects.get(item) {
                 Some(root) => self.switch_project(root.clone()),
                 None => self.choose(),
-            };
-        }
-        if item < menu.places.len() {
-            let (file, place) = menu.places.swap_remove(item);
-
-            return self.go(file, Some(place));
-        }
-        match menu.all.get(item).map(|(label, _)| label.as_str()) {
-            Some(BLAME) => self.toggle_blame(),
-            Some(CUT) => self.exchange('x'),
-            Some(COPY) => self.exchange('c'),
-            Some(PASTE) => self.exchange('v'),
-            _ => {}
+            },
+            Kind::Places(mut places) if item < places.len() => {
+                let (file, place) = places.swap_remove(item);
+                self.go(file, Some(place));
+            }
+            Kind::Places(_) => {}
+            Kind::Actions(actions) => match actions.get(item) {
+                Some(Action::Blame) => self.toggle_blame(),
+                Some(Action::Cut) => self.exchange('x'),
+                Some(Action::Copy) => self.exchange('c'),
+                Some(Action::Paste) => self.exchange('v'),
+                None => {}
+            },
         }
     }
 }
@@ -349,7 +360,7 @@ mod tests {
             ("a/Foo.php:1".to_owned(), String::new()),
             ("b/Bar.php:2".to_owned(), String::new()),
         ];
-        let mut menu = Menu::list((0.0, 0.0), rows, Vec::new(), Vec::new(), false);
+        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Places(Vec::new()));
         menu.filter = "bar".into();
         menu.refilter();
         assert_eq!(menu.rows.len(), 1);

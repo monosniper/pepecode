@@ -225,7 +225,7 @@ impl App {
                         scale,
                         &rows,
                         pane,
-                        !menu.places.is_empty(),
+                        menu.files(),
                     );
 
                     return (Hover::Nothing, row.is_some());
