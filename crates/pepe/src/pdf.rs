@@ -3,9 +3,10 @@
 //! видимых.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{self, Sender},
     },
     thread,
@@ -24,16 +25,33 @@ const MAX_FILE: u64 = 256 << 20;
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
 const MAX_SIDE: f32 = 16_384.0;
 
-/// Открытый документ: размеры страниц в пунктах и очередь заданий потока отрисовки.
+/// Открытый документ: размеры страниц в пунктах, очередь просьб потоку отрисовки и то, что
+/// нужно экрану сейчас: поток рисует только это.
 pub struct Document {
     pub pages: Vec<(f32, f32)>,
     jobs: Sender<(usize, usize)>,
+    wanted: Arc<Mutex<HashSet<(usize, usize)>>>,
 }
 
 impl Document {
-    /// Просит нарисовать страницу `page` шириной `width` пикселей: придёт `Event::PdfPage`.
+    /// Просит нарисовать страницу `page` шириной `width` пикселей: придёт `Event::PdfPage`,
+    /// если к тому времени она ещё нужна (`want`).
     pub fn ask(&self, page: usize, width: usize) {
         let _ = self.jobs.send((page, width));
+    }
+
+    /// Страницы и ширины, нужные экрану: просьбы о прочих поток пропускает.
+    pub fn want(&self, wanted: HashSet<(usize, usize)>) {
+        if let Ok(mut now) = self.wanted.lock() {
+            *now = wanted;
+        }
+    }
+}
+
+impl Drop for Document {
+    /// Вкладка закрыта: поток не дорисовывает очередь.
+    fn drop(&mut self) {
+        self.want(HashSet::new());
     }
 }
 
@@ -51,34 +69,46 @@ pub fn open(path: &Path, proxy: EventLoopProxy<Event>) -> Result<Document, Strin
         return Err(format!("PDF больше {} МБ", MAX_FILE >> 20));
     }
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let pdf = Pdf::new(bytes).map_err(|error| format!("PDF не разобран: {error:?}"))?;
-    let pages = (pdf.pages().iter())
-        .map(|page| page.render_dimensions())
-        .collect::<Vec<_>>();
+    // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
+    let parsed = crate::picture::guarded("PDF не разобран", || {
+        let pdf = Pdf::new(bytes).map_err(|error| format!("PDF не разобран: {error:?}"))?;
+        let pages = (pdf.pages().iter())
+            .map(|page| page.render_dimensions())
+            .collect::<Vec<_>>();
+
+        Ok((pdf, pages))
+    });
+    let (pdf, pages) = parsed?;
     if pages.is_empty() {
         return Err("в PDF нет страниц".into());
     }
     let (jobs, queue) = mpsc::channel::<(usize, usize)>();
-    let path = path.to_owned();
+    let wanted = Arc::new(Mutex::new(HashSet::new()));
+    let (path, still) = (path.to_owned(), Arc::clone(&wanted));
     thread::spawn(move || {
         let cache = RenderCache::new();
-        while let Ok(mut job) = queue.recv() {
-            // Пока рисовалась прошлая, прокрутка могла уйти дальше: рисуются последние просьбы.
-            let mut later: Vec<(usize, usize)> = queue.try_iter().collect();
-            later.dedup();
-            if let Some(last) = later.pop() {
-                job = last;
-                for other in later {
-                    let _ = render(&pdf, &cache, other, &path, &proxy);
+        while let Ok(job) = queue.recv() {
+            // Всё, что накопилось, пока рисовалась прошлая: свежие просьбы первыми, и только
+            // те, что экрану ещё нужны.
+            let mut jobs: Vec<(usize, usize)> =
+                std::iter::once(job).chain(queue.try_iter()).collect();
+            jobs.reverse();
+            let mut seen = HashSet::new();
+            jobs.retain(|job| seen.insert(*job));
+            for job in jobs {
+                let needed = still.lock().is_ok_and(|wanted| wanted.contains(&job));
+                if needed && render(&pdf, &cache, job, &path, &proxy).is_err() {
+                    return;
                 }
-            }
-            if render(&pdf, &cache, job, &path, &proxy).is_err() {
-                break;
             }
         }
     });
 
-    Ok(Document { pages, jobs })
+    Ok(Document {
+        pages,
+        jobs,
+        wanted,
+    })
 }
 
 /// Рисует страницу и отдаёт её циклу событий; `Err` - цикл событий завершён.

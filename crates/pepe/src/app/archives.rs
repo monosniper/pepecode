@@ -16,23 +16,17 @@ pub(super) struct ArchiveView {
     pub(super) listing: Option<Result<Listing, String>>,
     pub(super) scroll: List,
     pub(super) unpacking: bool,
+    /// Имя папки (или файла), куда ляжет распаковка: считается в фоне, без диска в кадре.
+    pub(super) target: Option<String>,
 }
 
 impl ArchiveView {
     /// Подпись кнопки распаковки.
-    pub(super) fn button(&self, path: &Path) -> String {
-        if self.unpacking {
-            return "Распаковка…".into();
-        }
-        let target = archive::target(path);
-        let name = target
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-
-        match self.format {
-            Format::Gz => format!("Распаковать в файл {name}"),
-            _ => format!("Распаковать в папку {name}/"),
+    pub(super) fn button(&self) -> String {
+        match (self.unpacking, &self.target, self.format) {
+            (true, ..) | (_, None, _) => "Распаковка…".into(),
+            (_, Some(name), Format::Gz) => format!("Распаковать в файл {name}"),
+            (_, Some(name), _) => format!("Распаковать в папку {name}/"),
         }
     }
 
@@ -133,10 +127,10 @@ impl App {
         };
         let scale = super::scale(surface.window(), self.split);
         let point = (self.pointer.x, self.pointer.y);
-        let Some((path, view)) = self.shown_archive() else {
+        let Some((_, view)) = self.shown_archive() else {
             return false;
         };
-        let label = view.button(path);
+        let label = view.button();
 
         // Окошки и списки поверх вкладки забирают указатель себе.
         let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
@@ -172,15 +166,16 @@ impl App {
         std::thread::spawn(move || {
             let target = archive::target(&path);
             let done = archive::extract(&path, format, &target).map(|()| target);
-            let _ = proxy.send_event(Event::Unpacked(path, done));
+            let next = archive::target_name(&path);
+            let _ = proxy.send_event(Event::Unpacked(path, done, next));
         });
         self.redraw();
     }
 
     /// Распаковка закончилась: итог в строке статуса.
-    pub(super) fn unpacked(&mut self, path: PathBuf, done: Result<PathBuf, String>) {
+    pub(super) fn unpacked(&mut self, path: PathBuf, done: Result<PathBuf, String>, next: String) {
         if let Some(view) = self.archives.get_mut(&path) {
-            view.unpacking = false;
+            (view.unpacking, view.target) = (false, Some(next));
         }
         let root = self.tree.root().to_owned();
         let shown = |target: &Path| {

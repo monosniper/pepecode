@@ -232,18 +232,8 @@ impl App {
         view.current = current;
         let keep = shown.start.saturating_sub(AROUND)..shown.end + AROUND;
         view.drawn.retain(|page, _| keep.contains(page));
-        // Просьбы миниатюр забываются ниже, по полосе.
-        view.asked
-            .retain(|&(page, width)| width == frame.thumb || keep.contains(&page));
-        for page in shown {
-            let ready = view
-                .drawn
-                .get(&page)
-                .is_some_and(|(width, _)| *width == frame.width);
-            if !ready && view.asked.insert((page, frame.width)) {
-                view.document.ask(page, frame.width);
-            }
-        }
+        let mut wanted: HashSet<(usize, usize)> =
+            (shown.clone()).map(|page| (page, frame.width)).collect();
         // Полоса миниатюр: подъезжает к текущей странице, когда та сменилась.
         let (count, rows) = strip_size(view, frame);
         let thumbs = pdf::layout(&view.document.pages, frame.thumb, frame.thumb_gap());
@@ -270,14 +260,23 @@ impl App {
         let seen = visible(&thumbs, view.strip.top() * frame.line as f64, frame.view);
         let keep = seen.start.saturating_sub(THUMBS_AROUND)..seen.end + THUMBS_AROUND;
         view.thumbs.retain(|page, _| keep.contains(page));
-        for page in seen {
-            if !view.thumbs.contains_key(&page) && view.asked.insert((page, frame.thumb)) {
-                view.document.ask(page, frame.thumb);
+        wanted.extend(seen.map(|page| (page, frame.thumb)));
+        // Поток рисует только нужное экрану сейчас; просьба о ненужном забывается и, когда
+        // страница снова понадобится, уходит заново.
+        view.document.want(wanted.clone());
+        view.asked.retain(|job| wanted.contains(job));
+        for (page, width) in wanted {
+            let ready = match width == frame.thumb {
+                true => view.thumbs.contains_key(&page),
+                false => view
+                    .drawn
+                    .get(&page)
+                    .is_some_and(|(drawn, _)| *drawn == width),
+            };
+            if !ready && view.asked.insert((page, width)) {
+                view.document.ask(page, width);
             }
         }
-        view.asked.retain(|&(page, width)| {
-            width != frame.thumb || keep.contains(&page) || view.thumbs.contains_key(&page)
-        });
 
         gliding
     }

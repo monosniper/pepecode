@@ -212,11 +212,11 @@ pub enum Event {
     /// Открывается архив: вкладка показывает его, пока читается содержимое.
     ArchiveOpened(PathBuf, crate::archive::Format),
     /// Содержимое архива прочитано, либо текст, почему предпросмотра нет.
-    ArchiveListed(PathBuf, Result<crate::archive::Listing, String>),
+    ArchiveListed(PathBuf, Result<crate::archive::Listing, String>, String),
     /// Видео: строка сведений о нём; кадр-превью приходит как `Pictured`.
     Video(PathBuf, String),
     /// Архив распакован: в эту папку или файл, либо текст ошибки.
-    Unpacked(PathBuf, Result<PathBuf, String>),
+    Unpacked(PathBuf, Result<PathBuf, String>, String),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
@@ -789,7 +789,7 @@ impl App {
                 .map(|name| name.to_string_lossy())
                 .unwrap_or_default();
             let title = format!("Архив {} · {name}", view.format.name());
-            let texts = (title.as_str(), view.summary(), view.button(path));
+            let texts = (title.as_str(), view.summary(), view.button());
             let texts = (texts.0, texts.1.as_str(), texts.2.as_str());
             let top = view.scroll.top();
             (self.painter).archive(&mut pane, scale, texts, view.entries(), top, archives::size);
@@ -1769,17 +1769,18 @@ impl ApplicationHandler<Event> for App {
                     listing: None,
                     scroll: scroll::List::default(),
                     unpacking: false,
+                    target: None,
                 };
                 self.archives.insert(path, view);
                 return self.redraw();
             }
-            Event::ArchiveListed(path, listing) => {
+            Event::ArchiveListed(path, listing, target) => {
                 if let Some(view) = self.archives.get_mut(&path) {
-                    view.listing = Some(listing);
+                    (view.listing, view.target) = (Some(listing), Some(target));
                 }
                 return self.redraw();
             }
-            Event::Unpacked(path, done) => return self.unpacked(path, done),
+            Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
             Event::Video(path, info) => {
                 self.videos.insert(path, info);
                 return self.redraw();

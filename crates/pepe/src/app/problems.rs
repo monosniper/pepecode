@@ -72,7 +72,17 @@ impl App {
         else {
             return;
         };
-        let problems = problems(params);
+        let mut problems = problems(params);
+        // Сервер может указать конец "до конца файла" огромным числом: диапазон обрезается
+        // по тексту открытой вкладки, иначе подчёркивания перечисляли бы миллиарды строк.
+        let last = self
+            .tab_of(&file)
+            .map(|index| self.tabs[index].buffer().line_count().saturating_sub(1));
+        for problem in &mut problems {
+            let last = last.unwrap_or(FAR);
+            problem.start.line = problem.start.line.min(last);
+            problem.end.line = problem.end.line.min(last).max(problem.start.line);
+        }
         if problems.is_empty() {
             self.served.remove(&file);
         } else {
@@ -148,7 +158,10 @@ impl App {
                     let at = (cursor.line, cursor.column);
                     let end = (
                         problem.end.line,
-                        problem.end.column.max(problem.start.column + 1),
+                        problem
+                            .end
+                            .column
+                            .max(problem.start.column.saturating_add(1)),
                     );
 
                     (problem.start.line, problem.start.column) <= at && at < end
@@ -191,7 +204,7 @@ pub(super) fn underlines(
                 usize::MAX
             };
             // Пустое место ошибки (пропущен знак) подчёркивается на ширину символа.
-            lines.push((line, from, to.max(from + 1), problem.error));
+            lines.push((line, from, to.max(from.saturating_add(1)), problem.error));
         }
     }
     lines.sort_by_key(|line| line.0);
@@ -208,6 +221,9 @@ pub(super) fn broken(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<PathBuf> 
     broken.map(|(file, _)| file.clone()).collect()
 }
 
+/// Предел строки и столбца из уведомления сервера: дальше - "до конца".
+const FAR: usize = 1 << 24;
+
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
 fn problems(params: &Value) -> Vec<Problem> {
     let list = params
@@ -217,7 +233,7 @@ fn problems(params: &Value) -> Vec<Problem> {
         .unwrap_or_default();
     let point = |range: &Value, name: &str| {
         let point = range.get(name)?;
-        let number = |key: &str| Some(point.get(key)?.as_u64()? as usize);
+        let number = |key: &str| Some(point.get(key)?.as_u64()?.min(FAR as u64) as usize);
 
         Some(Cursor {
             line: number("line")?,
@@ -269,5 +285,11 @@ mod tests {
                 column: 8
             }
         );
+        // Конец "до конца файла" огромным числом не раздувает подчёркивания.
+        let endless = json!({"diagnostics": [{"severity": 1, "message": "x", "range": {
+            "start": {"line": 0, "character": u64::MAX},
+            "end": {"line": u32::MAX, "character": 0}}}]});
+        let found = problems(&endless);
+        assert_eq!((found[0].start.column, found[0].end.line), (FAR, FAR));
     }
 }

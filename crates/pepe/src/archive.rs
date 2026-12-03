@@ -180,6 +180,15 @@ pub fn target(path: &Path) -> PathBuf {
     target
 }
 
+/// Имя из `target`: оно же на кнопке распаковки. Трогает диск: вызывать не из UI-потока.
+pub fn target_name(path: &Path) -> String {
+    let target = target(path);
+
+    target
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+}
+
 /// Распаковывает архив в `target`: вызывать не из UI-потока.
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String> {
     let text = |error: std::io::Error| error.to_string();

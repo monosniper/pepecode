@@ -52,9 +52,15 @@ pub fn is_picture(path: &Path) -> bool {
 /// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
-    let decoded = std::panic::catch_unwind(|| decode(path));
+    guarded("декодер картинки остановился с ошибкой", || decode(path))
+}
 
-    decoded.unwrap_or_else(|_| Err("декодер картинки остановился с ошибкой".into()))
+/// Выполняет разбор чужого файла: паника разборщика становится ошибкой `failure`, а поток,
+/// открывающий файл, доходит до конца.
+pub fn guarded<T>(failure: &str, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+
+    done.unwrap_or_else(|_| Err(failure.to_owned()))
 }
 
 fn decode(path: &Path) -> Result<Picture, String> {
@@ -84,11 +90,7 @@ fn check(width: usize, height: usize) -> Result<(), String> {
 }
 
 /// PNG из памяти: кадр видео от `ffmpeg`.
-pub fn decode_png(bytes: &[u8]) -> Result<Picture, String> {
-    png(bytes)
-}
-
-fn png(bytes: &[u8]) -> Result<Picture, String> {
+pub fn png(bytes: &[u8]) -> Result<Picture, String> {
     let limits = png::Limits {
         bytes: MAX_PIXELS * 4 + (1 << 20),
     };

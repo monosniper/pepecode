@@ -85,7 +85,8 @@ impl App {
                 let (path, proxy) = (path.clone(), proxy.clone());
                 thread::spawn(move || {
                     let listing = crate::archive::list(&path, format);
-                    let _ = proxy.send_event(Event::ArchiveListed(path, listing));
+                    let target = crate::archive::target_name(&path);
+                    let _ = proxy.send_event(Event::ArchiveListed(path, listing, target));
                 });
             }
             if loaded.is_ok() && crate::video::is_video(&path) {
