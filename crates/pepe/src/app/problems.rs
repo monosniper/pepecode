@@ -45,10 +45,22 @@ impl App {
             .chain(self.checked.get(file).into_iter().flatten())
             .cloned()
             .collect();
+        let was_broken = self
+            .problems
+            .get(file)
+            .is_some_and(|list| list.iter().any(|problem| problem.error));
+        let broken = all.iter().any(|problem| problem.error);
         if all.is_empty() {
             self.problems.remove(file);
+            self.underlined.remove(file);
         } else {
             self.problems.insert(file.to_owned(), all);
+            self.underlined
+                .insert(file.to_owned(), underlines(&self.problems, file));
+        }
+        // Список файлов с ошибками меняется, только когда файл в него входит или выходит.
+        if was_broken != broken {
+            self.broken = Arc::new(self::broken(&self.problems));
         }
         self.redraw();
     }
@@ -187,12 +199,12 @@ impl App {
     }
 }
 
+/// Места ошибок файла для отрисовки: строка, начало и конец в символах, ошибка ли это.
+pub(super) type Underlines = Arc<Vec<(usize, usize, usize, bool)>>;
+
 /// Места ошибок показанного файла для отрисовки: строка, начало и конец в символах и
 /// ошибка ли это; по порядку строк.
-pub(super) fn underlines(
-    problems: &HashMap<PathBuf, Vec<Problem>>,
-    file: &Path,
-) -> Arc<Vec<(usize, usize, usize, bool)>> {
+pub(super) fn underlines(problems: &HashMap<PathBuf, Vec<Problem>>, file: &Path) -> Underlines {
     let mut lines = Vec::new();
     for problem in problems.get(file).map(Vec::as_slice).unwrap_or_default() {
         let (start, end) = (problem.start, problem.end);

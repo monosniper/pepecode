@@ -375,6 +375,10 @@ struct App {
     /// Очередь рабочего потока своих проверок, номер последнего задания и номер задания,
     /// чей итог показан для файла: старый итог не затирает свежий.
     check_queue: Option<std::sync::mpsc::Sender<checks::Job>>,
+    /// Подчёркивания ошибок по файлам и файлы с ошибками: считаются, когда ошибки меняются,
+    /// а не на каждом кадре.
+    underlined: HashMap<PathBuf, problems::Underlines>,
+    broken: Arc<Vec<PathBuf>>,
     check_generation: u64,
     check_seen: HashMap<PathBuf, u64>,
     /// Номер ожидания проверки показанного файла после правки.
@@ -730,10 +734,10 @@ impl App {
             .as_ref()
             .filter(|(file, _)| editor.is_some_and(|editor| editor.buffer().path() == file));
         self.painter.link(link.map(|(_, word)| *word));
-        let underlines =
-            editor.map(|editor| problems::underlines(&self.problems, editor.buffer().path()));
-        self.painter.problems(underlines.unwrap_or_default());
-        self.painter.broken(problems::broken(&self.problems));
+        let underlines = editor.and_then(|editor| self.underlined.get(editor.buffer().path()));
+        self.painter
+            .problems(underlines.cloned().unwrap_or_default());
+        self.painter.broken(Arc::clone(&self.broken));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         // Вкладка под окошком рисуется своими цветами, без знаков и ошибок показанной.
         let shown_tint = self.painter.tinted();
@@ -802,9 +806,9 @@ impl App {
             self.painter.tint(shown_tint);
             let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
             self.painter.foldable(foldable.cloned().unwrap_or_default());
-            let underlines =
-                editor.map(|editor| problems::underlines(&self.problems, editor.buffer().path()));
-            self.painter.problems(underlines.unwrap_or_default());
+            let underlines = editor.and_then(|editor| self.underlined.get(editor.buffer().path()));
+            self.painter
+                .problems(underlines.cloned().unwrap_or_default());
         }
         if let Some(editor) = behind
             && bar != 0
@@ -2428,6 +2432,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         served: HashMap::new(),
         checked: HashMap::new(),
         check_queue: None,
+        underlined: HashMap::new(),
+        broken: Arc::default(),
         check_generation: 0,
         check_seen: HashMap::new(),
         check_at: None,

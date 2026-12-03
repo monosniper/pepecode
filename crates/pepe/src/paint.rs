@@ -155,7 +155,7 @@ pub struct Painter {
     /// Места ошибок показанного файла: строка, начало и конец в символах, ошибка ли это.
     problems: Arc<Vec<(usize, usize, usize, bool)>>,
     /// Файлы с ошибками: их имена во вкладках подчёркнуты волной.
-    broken: Vec<std::path::PathBuf>,
+    broken: Arc<Vec<std::path::PathBuf>>,
     /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
     favicon: Option<Picture>,
     favicon_scaled: Option<(usize, Vec<u32>)>,
@@ -360,7 +360,7 @@ impl Painter {
             ups: Arc::default(),
             link: None,
             problems: Arc::default(),
-            broken: Vec::new(),
+            broken: Arc::default(),
             favicon: None,
             favicon_scaled: None,
             hover: Hover::Nothing,
@@ -726,7 +726,7 @@ impl Painter {
     }
 
     /// Задаёт файлы с ошибками: их имена во вкладках подчёркиваются волной.
-    pub fn broken(&mut self, broken: Vec<std::path::PathBuf>) {
+    pub fn broken(&mut self, broken: Arc<Vec<std::path::PathBuf>>) {
         self.broken = broken;
     }
 
