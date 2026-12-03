@@ -5,7 +5,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, Pasting, Place, rows, setup};
+use super::{App, Ask, Follow, Pasting, Place, rows, servers::Places, setup};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
@@ -138,8 +138,8 @@ impl App {
                 'b' if shift => self.ask(Ask::Branch),
                 'g' if shift => self.ask(Ask::Checkout),
                 'b' if event.repeat || self.opening() => {}
-                'b' if self.mouse.modifiers.alt_key() => self.define("textDocument/implementation"),
-                'b' => self.define("textDocument/definition"),
+                'b' if self.mouse.modifiers.alt_key() => self.define(Places::Implementation),
+                'b' => self.define(Places::Definition),
                 // В окне просмотра сочетание возвращает список изменённых файлов.
                 'm' if shift && self.review.base.is_some() => self.review(true),
                 'm' if shift => self.ask(Ask::Review),
@@ -185,11 +185,9 @@ impl App {
         match event.logical_key {
             // Использования того, что под курсором: Alt+F7 и Shift+F12.
             Key::Named(NamedKey::F7) if self.mouse.modifiers.alt_key() && !event.repeat => {
-                self.define("textDocument/references")
+                self.define(Places::References)
             }
-            Key::Named(NamedKey::F12) if shift && !event.repeat => {
-                self.define("textDocument/references")
-            }
+            Key::Named(NamedKey::F12) if shift && !event.repeat => self.define(Places::References),
             // F7 без Alt - следующее изменённое место файла, с Shift - предыдущее.
             Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
             Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers.alt_key() => self.travel(true),

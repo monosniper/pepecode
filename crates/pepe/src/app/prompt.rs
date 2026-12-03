@@ -6,7 +6,6 @@ use std::{
     fs,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::Command as Process,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -26,7 +25,11 @@ use super::{
     keys::shortcut,
     vcs::Target,
 };
-use crate::{fuzzy, git, paint, scroll::List};
+use crate::{
+    fuzzy, git, paint,
+    process::{self, LOCAL},
+    scroll::List,
+};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 const FILES: usize = 200;
@@ -688,14 +691,10 @@ fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usi
 /// Файлы проекта, пути от его корня: по git, если это репозиторий (с учётом `.gitignore`),
 /// иначе обходом каталогов.
 fn files(root: &Path) -> Vec<PathBuf> {
-    let listed = Process::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "-co", "--exclude-standard", "-z"])
-        .output();
-    match listed {
-        Ok(listed) if listed.status.success() => {
-            let paths = listed.stdout.split(|&byte| byte == 0);
+    let listed = ["ls-files", "-co", "--exclude-standard", "-z"];
+    match process::output("git", &listed, Some(root), LOCAL) {
+        Ok(listed) => {
+            let paths = listed.split(|&byte| byte == 0);
             let paths = paths.filter(|path| !path.is_empty());
 
             paths

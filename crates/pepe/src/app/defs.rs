@@ -13,19 +13,15 @@ use serde_json::{Value, json};
 
 use super::{
     App, Event, Parent, Zone,
-    servers::{Asked, Kind, Question, ask, send},
+    servers::{Asked, Kind, Places, Question, ask, send},
 };
-use crate::{
-    lsp::{self},
-    syntax::Language,
-};
+use crate::{lsp, syntax::Language};
 
 impl App {
-    /// Спрашивает у языкового сервера место определения (`textDocument/definition`),
-    /// реализации (`textDocument/implementation`) или использования
-    /// (`textDocument/references`) того, что стоит под курсором; ответ приходит событием
-    /// `Served`. Новый вопрос отменяет прежний, на который ответа ещё нет.
-    pub(super) fn define(&mut self, method: &'static str) {
+    /// Спрашивает у языкового сервера место определения, реализации или использования того,
+    /// что стоит под курсором; ответ приходит событием `Served`. Новый вопрос отменяет прежний,
+    /// на который ответа ещё нет.
+    pub(super) fn define(&mut self, method: Places) {
         // Точка списка относится к одному вопросу: её ставят после `define`.
         self.defs.menu_at = None;
         let Some(editor) = self.tabs.get(self.active) else {
@@ -93,12 +89,13 @@ impl App {
         let own = (0..self.tabs.len())
             .contains(&self.active)
             .then(|| self.language(self.active))
-            .flatten()
-            .and_then(|language| self.lsp.provided.get(&language.module()).cloned());
-        let command = own
-            .filter(|command| self.lsp.services.contains_key(command))
-            .or_else(|| self.lsp.services.keys().next().cloned());
-        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(&command)) else {
+            .flatten();
+        let own = own.filter(|&language| self.lsp.of(language).is_some());
+        let service = match own {
+            Some(language) => self.lsp.of(language),
+            None => self.lsp.services.values_mut().next(),
+        };
+        let Some(service) = service else {
             return self.say("языковой сервер не запущен: откройте файл языка".into());
         };
         if !service.ready {
@@ -126,13 +123,9 @@ impl App {
         else {
             return;
         };
-        let command = self.lsp.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
+        let Some(service) = self.lsp.ready(language, true) else {
             return;
         };
-        if !service.ready || service.scanning() {
-            return;
-        }
         service
             .asked
             .retain(|_, asked| !matches!(asked, Asked::Info(..)));
@@ -155,13 +148,9 @@ impl App {
         let Some(language) = self.language(self.active) else {
             return false;
         };
-        let command = self.lsp.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
+        let Some(service) = self.lsp.ready(language, false) else {
             return false;
         };
-        if !service.ready {
-            return false;
-        }
         service
             .asked
             .retain(|_, asked| !matches!(asked, Asked::Complete(..)));
@@ -212,11 +201,7 @@ impl App {
         let question = Question::at(editor, language, Kind::Hover(word), at);
         self.cancel(|asked| matches!(asked, Asked::Hover(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
-        let command = self.lsp.provided.get(&language.module());
-        if let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command))
-            && service.ready
-            && !service.scanning()
-        {
+        if let Some(service) = self.lsp.ready(language, true) {
             send(service, question);
         }
     }
@@ -234,11 +219,10 @@ impl App {
             return;
         };
         let editor = &self.tabs[index];
-        let command = self.lsp.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
+        let Some(service) = self.lsp.ready(language, true) else {
             return;
         };
-        if !service.ready || service.scanning() || !editor.buffer().is_supported() {
+        if !editor.buffer().is_supported() {
             return;
         }
         let mut asked = Vec::new();
@@ -361,13 +345,13 @@ impl App {
         });
     }
 
-    /// Ответ о местах определения, реализации или использования (`method`) для файла `file`
+    /// Ответ о местах определения, реализации или использования для файла `file`
     /// в состоянии `state`. Ответ о файле, с которого ушли или который правили, отбрасывается.
     pub(super) fn answered_places(
         &mut self,
         file: PathBuf,
         state: u64,
-        method: &'static str,
+        method: Places,
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
         self.rest();
@@ -384,8 +368,8 @@ impl App {
         // Слово - само определение: переходить некуда, поэтому показываются его использования.
         let cursor = self.tabs[self.active].cursor().line;
         let own = (places.iter()).all(|(place, line, _)| *place == file && *line == cursor);
-        match own && method == "textDocument/definition" {
-            true => self.define("textDocument/references"),
+        match own && method == Places::Definition {
+            true => self.define(Places::References),
             false => self.arrive(places),
         }
     }

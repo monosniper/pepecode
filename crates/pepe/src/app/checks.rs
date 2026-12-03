@@ -4,9 +4,10 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsStr,
     fs,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -19,7 +20,10 @@ use std::{
 use pepe_core::Snapshot;
 
 use super::{App, Event, problems::Problem};
-use crate::settings::Check;
+use crate::{
+    process::{self, LOCAL},
+    settings::Check,
+};
 
 /// Начало имени копии правленого текста рядом с файлом: слежка за диском её пропускает.
 pub const COPY: &str = ".pepe-check-";
@@ -262,16 +266,7 @@ fn fits(check: &Check, path: &Path) -> bool {
 /// Без git - пусто: тогда проверяются только правленые вкладки.
 fn scope(root: &Path, whole: bool) -> Vec<PathBuf> {
     let output = |arguments: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(arguments)
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| output.stdout)
-            .unwrap_or_default()
+        process::output("git", arguments, Some(root), LOCAL).unwrap_or_default()
     };
     let listed = match whole {
         true => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
@@ -285,7 +280,7 @@ fn scope(root: &Path, whole: bool) -> Vec<PathBuf> {
     listed
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty())
-        .map(|path| root.join(String::from_utf8_lossy(path).as_ref()))
+        .map(|path| root.join(OsStr::from_bytes(path)))
         .filter(|path| path.is_file())
         // Копия правленого текста, попавшая в список во время проверки, - не файл проекта.
         .filter(|path| {
@@ -389,22 +384,13 @@ fn inspect(
 /// `.gitignore` не свой: изменённых строк у него нет.
 fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<HashSet<usize>> {
     let relative = file.strip_prefix(root).ok()?;
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-    };
     let relative = relative.to_string_lossy();
     // `./` - путь от каталога проекта, а не от корня репозитория.
-    let head =
-        git(&["show", &format!("HEAD:./{relative}")]).filter(|output| output.status.success());
-    let Some(head) = head else {
-        let ignored = git(&["check-ignore", "-q", "--", &relative])
-            .is_some_and(|output| output.status.success());
+    let show = ["show", &format!("HEAD:./{relative}")];
+    let Ok(head) = process::output("git", &show, Some(root), LOCAL) else {
+        let ignore = ["check-ignore", "-q", "--", &relative];
+        let ignored =
+            process::run("git", &ignore, Some(root), None, LOCAL).is_ok_and(|ran| ran.success);
 
         return ignored.then(HashSet::new);
     };
@@ -415,17 +401,18 @@ fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<HashSet<usize>>
     ));
     fs::create_dir_all(&place).ok()?;
     let (before, after) = (place.join("before"), place.join("after"));
-    fs::write(&before, &head.stdout).ok()?;
+    fs::write(&before, &head).ok()?;
     fs::write(&after, text).ok()?;
-    let diff = Command::new("git")
-        .args(["diff", "--no-index", "-U0", "--no-color"])
-        .arg(&before)
-        .arg(&after)
-        .stderr(Stdio::null())
-        .output()
-        .ok();
+    let diff = ["diff", "--no-index", "-U0", "--no-color", "--"];
+    let diff: Vec<&OsStr> = diff
+        .iter()
+        .map(OsStr::new)
+        .chain([before.as_os_str(), after.as_os_str()])
+        .collect();
+    // Различия - код выхода 1, вывод тот же.
+    let diff = process::run("git", &diff, None, None, LOCAL);
     let _ = fs::remove_dir_all(&place);
-    let diff = String::from_utf8_lossy(&diff?.stdout).into_owned();
+    let diff = diff.ok()?.said;
 
     Some(added(&diff))
 }
@@ -463,7 +450,7 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
     };
     // Зависшая проверка убивается по сроку вместе с тем, что запустила.
     let arguments = ["-n", "10", "sh", "-c", &command];
-    let Ok(ran) = crate::process::run("nice", &arguments, Some(root), None, LIMIT) else {
+    let Ok(ran) = process::run("nice", &arguments, Some(root), None, LIMIT) else {
         return Vec::new();
     };
 
@@ -500,7 +487,8 @@ pub(super) struct Checks {
     /// Ошибки и предупреждения по файлам для показа: от языковых серверов (`served`) и своих
     /// проверок (`checked`) вместе.
     pub(super) problems: HashMap<PathBuf, Vec<super::problems::Problem>>,
-    pub(super) served: HashMap<PathBuf, Vec<super::problems::Problem>>,
+    /// Ошибки от языковых серверов по номеру запуска сервера.
+    pub(super) served: HashMap<u64, HashMap<PathBuf, Vec<super::problems::Problem>>>,
     pub(super) checked: HashMap<PathBuf, Vec<super::problems::Problem>>,
     /// Очередь рабочего потока своих проверок, номер последнего задания и номер задания,
     /// чей итог показан для файла: старый итог не затирает свежий.
@@ -530,6 +518,8 @@ pub(super) struct Tip {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     #[test]

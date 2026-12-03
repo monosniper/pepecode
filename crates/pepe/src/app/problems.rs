@@ -40,8 +40,13 @@ impl Problem {
 impl App {
     /// Ошибки файла `file` для показа: от языкового сервера и от своих проверок.
     pub(super) fn remerge(&mut self, file: &Path) {
-        let served = self.checks.served.get(file).into_iter().flatten();
+        let served = self
+            .checks
+            .served
+            .values()
+            .filter_map(|files| files.get(file));
         let all: Vec<Problem> = served
+            .flatten()
             .chain(self.checks.checked.get(file).into_iter().flatten())
             .cloned()
             .collect();
@@ -53,13 +58,10 @@ impl App {
         let broken = all.iter().any(|problem| problem.error);
         if all.is_empty() {
             self.checks.problems.remove(file);
-            self.checks.underlined.remove(file);
         } else {
             self.checks.problems.insert(file.to_owned(), all);
-            self.checks
-                .underlined
-                .insert(file.to_owned(), underlines(&self.checks.problems, file));
         }
+        self.underline(file);
         // Список файлов с ошибками меняется, только когда файл в него входит или выходит.
         if was_broken != broken {
             self.checks.broken = Arc::new(self::broken(&self.checks.problems));
@@ -67,18 +69,34 @@ impl App {
         self.redraw();
     }
 
+    /// Подчёркивания ошибок файла `file`: строятся только у открытой вкладки, по её тексту.
+    pub(super) fn underline(&mut self, file: &Path) {
+        let index = self.tab_of(file);
+        let lines = (index.zip(self.checks.problems.get(file))).map(|(index, problems)| {
+            underlines(
+                problems,
+                self.tabs[index].buffer().line_count().saturating_sub(1),
+            )
+        });
+        match lines {
+            Some(lines) => self.checks.underlined.insert(file.to_owned(), lines),
+            None => self.checks.underlined.remove(file),
+        };
+    }
+
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(super) fn remerge_all(&mut self) {
         let files: Vec<PathBuf> = (self.checks.problems.keys())
-            .chain(self.checks.served.keys())
+            .chain(self.checks.served.values().flat_map(HashMap::keys))
             .chain(self.checks.checked.keys())
             .cloned()
             .collect();
         files.iter().for_each(|file| self.remerge(file));
     }
 
-    /// Уведомление `textDocument/publishDiagnostics`: ошибки файла заменяют прежние.
-    pub(super) fn diagnosed(&mut self, params: &Value) {
+    /// Уведомление `textDocument/publishDiagnostics` сервера с номером запуска `server`: ошибки
+    /// файла заменяют прежние ошибки этого сервера.
+    pub(super) fn diagnosed(&mut self, server: u64, params: &Value) {
         let Some(file) = params
             .get("uri")
             .and_then(Value::as_str)
@@ -86,21 +104,12 @@ impl App {
         else {
             return;
         };
-        let mut problems = problems(params);
-        // Сервер может указать конец "до конца файла" огромным числом: диапазон обрезается
-        // по тексту открытой вкладки, иначе подчёркивания перечисляли бы миллиарды строк.
-        let last = self
-            .tab_of(&file)
-            .map(|index| self.tabs[index].buffer().line_count().saturating_sub(1));
-        for problem in &mut problems {
-            let last = last.unwrap_or(FAR);
-            problem.start.line = problem.start.line.min(last);
-            problem.end.line = problem.end.line.min(last).max(problem.start.line);
-        }
+        let problems = problems(params);
+        let served = self.checks.served.entry(server).or_default();
         if problems.is_empty() {
-            self.checks.served.remove(&file);
+            served.remove(&file);
         } else {
-            self.checks.served.insert(file.clone(), problems);
+            served.insert(file.clone(), problems);
         }
         self.remerge(&file);
     }
@@ -200,13 +209,14 @@ impl App {
 /// Места ошибок файла для отрисовки: строка, начало и конец в символах, ошибка ли это.
 pub(super) type Underlines = Arc<Vec<(usize, usize, usize, bool)>>;
 
-/// Места ошибок показанного файла для отрисовки: строка, начало и конец в символах и
-/// ошибка ли это; по порядку строк.
-pub(super) fn underlines(problems: &HashMap<PathBuf, Vec<Problem>>, file: &Path) -> Underlines {
+/// Места ошибок `problems` файла для отрисовки: строка, начало и конец в символах и
+/// ошибка ли это; по порядку строк. Сервер может указать конец "до конца файла" огромным
+/// числом: строки берутся не дальше последней `last`.
+pub(super) fn underlines(problems: &[Problem], last: usize) -> Underlines {
     let mut lines = Vec::new();
-    for problem in problems.get(file).map(Vec::as_slice).unwrap_or_default() {
+    for problem in problems {
         let (start, end) = (problem.start, problem.end);
-        for line in start.line..=end.line {
+        for line in start.line.min(last)..=end.line.min(last) {
             let from = if line == start.line { start.column } else { 0 };
             let to = if line == end.line {
                 end.column
@@ -293,10 +303,9 @@ mod tests {
             error: false,
             message: String::new(),
         };
-        let file = PathBuf::from("a.php");
-        let problems = HashMap::from([(file.clone(), vec![empty, problem])]);
+        let problems = [empty, problem];
         assert_eq!(
-            *underlines(&problems, &file),
+            *underlines(&problems, 10),
             [
                 (1, 4, usize::MAX, true),
                 (2, 0, usize::MAX, true),
@@ -304,6 +313,13 @@ mod tests {
                 (5, 7, 8, false)
             ]
         );
+        let far = Problem {
+            start: at(1, 0),
+            end: at(FAR, FAR),
+            error: true,
+            message: String::new(),
+        };
+        assert_eq!(underlines(&[far], 2).len(), 2);
     }
 
     #[test]

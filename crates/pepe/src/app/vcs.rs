@@ -14,7 +14,7 @@ use std::{
 
 use pepe_core::{Command, Cursor};
 
-use crate::process::call;
+use crate::process::{LOCAL, call};
 
 use super::{App, Ask, Event, Follow, Hit, Work};
 use crate::git::{self, Review};
@@ -28,8 +28,7 @@ pub(super) const STEPS: [&str; 5] = [
     "считаю изменения",
 ];
 
-/// Срок на команду git, читающую локальный репозиторий, и на команду, идущую в сеть.
-const LOCAL: Duration = Duration::from_secs(20);
+/// Срок на команду git, идущую в сеть.
 const NETWORK: Duration = Duration::from_secs(120);
 /// Срок на проверку одного подключения в отчёте.
 const PROBE: Duration = Duration::from_secs(8);

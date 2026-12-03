@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Срок для git и других локальных программ.
+pub const LOCAL: Duration = Duration::from_secs(20);
+
 /// Убивает процесс вместе с его группой: с обёрткой запуска и потомками. Сигналы уходят сразу,
 /// а конца процессов ждёт фоновый поток.
 pub fn end(mut process: Child) {
@@ -60,10 +63,11 @@ pub fn run(
 pub fn output(
     program: impl AsRef<OsStr>,
     arguments: &[impl AsRef<OsStr>],
+    directory: Option<&Path>,
     limit: Duration,
 ) -> Result<Vec<u8>, String> {
     let program = program.as_ref();
-    let (success, said, failed) = launch(program, arguments, None, None, limit)?;
+    let (success, said, failed) = launch(program, arguments, directory, None, limit)?;
     match success {
         true => Ok(said),
         false => Err(format!(
@@ -103,10 +107,6 @@ fn launch(
     let mut child = command
         .spawn()
         .map_err(|error| format!("не удалось запустить {}: {error}", program.display()))?;
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-        // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
-        let _ = stdin.write_all(input.as_bytes());
-    }
     // Вывод читают отдельные потоки: заполненный канал остановил бы программу.
     let read = |mut pipe: Box<dyn Read + Send>| {
         thread::spawn(move || {
@@ -118,6 +118,11 @@ fn launch(
     };
     let said = child.stdout.take().map(|pipe| read(Box::new(pipe)));
     let failed = child.stderr.take().map(|pipe| read(Box::new(pipe)));
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let input = input.to_owned();
+        // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
+        thread::spawn(move || stdin.write_all(input.as_bytes()));
+    }
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -176,6 +181,12 @@ mod tests {
         assert_eq!(
             call("cat", &[] as &[&str], None, Some("ввод"), PROBE),
             Ok("ввод".into())
+        );
+        // Ввод больше канала: программа пишет вывод, не дочитав его.
+        let big = "x".repeat(1 << 20);
+        assert_eq!(
+            call("cat", &[] as &[&str], None, Some(&big), PROBE).map(|said| said.len()),
+            Ok(big.len())
         );
         assert_eq!(
             call("sh", &["-c", "echo плохо >&2; exit 3"], None, None, PROBE),

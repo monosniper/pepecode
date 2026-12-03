@@ -8,7 +8,13 @@ use std::{
     io::{BufReader, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
+
+use crate::process;
+
+/// Срок распаковки системной программой.
+const UNPACK: Duration = Duration::from_secs(600);
 
 /// Сколько файлов архива показывается в списке.
 const SHOWN: usize = 20_000;
@@ -221,22 +227,10 @@ pub fn target_name(path: &Path) -> String {
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String> {
     let text = |error: std::io::Error| error.to_string();
     let run = |program: &str, args: &[&std::ffi::OsStr]| {
-        let done = Command::new(program)
-            .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => format!("нет программы {program}"),
-                _ => format!("{program}: {error}"),
-            })?;
-        match done.status.success() {
+        let done = process::run(program, args, None, None, UNPACK)?;
+        match done.success {
             true => Ok(()),
-            false => Err(String::from_utf8_lossy(&done.stderr)
-                .lines()
-                .next()
-                .unwrap_or(program)
-                .to_owned()),
+            false => Err(done.failed.lines().next().unwrap_or(program).to_owned()),
         }
     };
     if format != Format::Gz {

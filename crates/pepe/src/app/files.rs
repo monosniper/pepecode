@@ -3,17 +3,20 @@
 
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
-    process::Command as Process,
     thread,
 };
 
 use pepe_core::{Buffer, Command, Editor};
 
 use super::{App, Ask, Event, Prompt, Stamp};
-use crate::settings;
+use crate::{
+    process::{self, LOCAL},
+    settings,
+};
 
 /// Что сделано с файлом или каталогом на диске.
 pub enum Filed {
@@ -214,19 +217,10 @@ impl App {
         }
         self.file_ops.doomed = None;
         self.file(move || {
-            let trashed = Process::new("gio")
-                .arg("trash")
-                .arg("--")
-                .arg(&path)
-                .output();
-            match trashed {
-                Ok(output) if output.status.success() => Ok(Filed::Gone(path.clone())),
-                Ok(output) => {
-                    let reason = String::from_utf8_lossy(&output.stderr);
-
-                    Err(format!("корзина: {}: {}", path.display(), reason.trim()))
-                }
-                Err(error) => Err(format!("корзина: не удалось запустить gio: {error}")),
+            let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
+            match process::call("gio", &trash, None, None, LOCAL) {
+                Ok(_) => Ok(Filed::Gone(path.clone())),
+                Err(reason) => Err(format!("корзина: {}: {reason}", path.display())),
             }
         });
     }

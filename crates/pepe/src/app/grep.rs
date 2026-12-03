@@ -24,6 +24,7 @@ use pepe_core::{Command, Cursor, Query};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Event, Follow, pointer::Clicks, prompt::Ask};
+use crate::process::{self, LOCAL};
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
@@ -665,13 +666,8 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
     // `git grep` идёт, пока перечисляются неотслеживаемые файлы.
     let (lines, untracked) = thread::scope(|scope| {
         let grepping = scope.spawn(|| tracked(root, text, &query, stale));
-        let untracked = Process::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["ls-files", "-o", "--exclude-standard", "-z"])
-            .output()
-            .ok()
-            .filter(|listed| listed.status.success());
+        let listed = ["ls-files", "-o", "--exclude-standard", "-z"];
+        let untracked = process::output("git", &listed, Some(root), LOCAL).ok();
 
         (grepping.join().unwrap_or_default(), untracked)
     });
@@ -683,7 +679,6 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
     };
     let mut lines = lines;
     let files = untracked
-        .stdout
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty());
     let files: Vec<PathBuf> = files

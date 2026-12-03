@@ -20,9 +20,8 @@ use crate::{
 pub(super) enum Asked {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
-    /// Мест определения, реализации или использования (метод запроса) для файла в этом
-    /// состоянии текста.
-    Places(PathBuf, u64, &'static str),
+    /// Мест определения, реализации или использования для файла в этом состоянии текста.
+    Places(PathBuf, u64, Places),
     /// Определения интерфейса, названного в файле: файл и имя интерфейса.
     Parent(PathBuf, String),
     /// Есть ли определение у слова под указателем: файл, состояние текста, строка и границы
@@ -96,12 +95,43 @@ impl Service {
     pub(super) fn scanning(&self) -> bool {
         self.working > 0 && !self.scanned
     }
+
+    /// Забывает ожидаемые ответы, для которых `stale` верно, и просит сервер не отвечать на них.
+    pub(super) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+        let ids: Vec<u64> = (self.asked.iter())
+            .filter(|(_, asked)| stale(asked))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.asked.remove(&id);
+            self.server
+                .notify("$/cancelRequest", json!({"id": id}), None);
+        }
+    }
+}
+
+/// Какие места кода спрашиваются у сервера.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Places {
+    Definition,
+    Implementation,
+    References,
+}
+
+impl Places {
+    fn method(self) -> &'static str {
+        match self {
+            Places::Definition => "textDocument/definition",
+            Places::Implementation => "textDocument/implementation",
+            Places::References => "textDocument/references",
+        }
+    }
 }
 
 /// Что спрашивают о месте в тексте.
 pub(super) enum Kind {
-    /// Мест определения, реализации или использования: метод запроса.
-    Places(&'static str),
+    /// Мест определения, реализации или использования.
+    Places(Places),
     /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
     Hover((usize, usize, usize)),
     /// Определения интерфейса, названного в файле: ради знаков у методов класса.
@@ -115,7 +145,7 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) fn method(&self) -> &'static str {
         match self {
-            Kind::Places(method) => method,
+            Kind::Places(places) => places.method(),
             Kind::Hover(_) | Kind::Parent(_) => "textDocument/definition",
             Kind::Complete => "textDocument/completion",
             Kind::Info(_) => "textDocument/hover",
@@ -128,16 +158,7 @@ impl App {
     /// не отвечать на них.
     pub(super) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
         for service in self.lsp.services.values_mut() {
-            let ids: Vec<u64> = (service.asked.iter())
-                .filter(|(_, asked)| stale(asked))
-                .map(|(id, _)| *id)
-                .collect();
-            for id in ids {
-                service.asked.remove(&id);
-                service
-                    .server
-                    .notify("$/cancelRequest", json!({"id": id}), None);
-            }
+            service.cancel(&stale);
         }
     }
 
@@ -150,11 +171,10 @@ impl App {
             return;
         };
         let editor = &self.tabs[index];
-        let command = self.lsp.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
+        let Some(service) = self.lsp.ready(language, false) else {
             return;
         };
-        if !service.ready || !editor.buffer().is_supported() {
+        if !editor.buffer().is_supported() {
             return;
         }
         let file = editor.buffer().path();
@@ -177,16 +197,7 @@ impl App {
         if !service.legend.is_empty() {
             let file = file.to_owned();
             // Прежний вопрос о токенах файла отменяется и у сервера: ответ устарел бы.
-            let stale: Vec<u64> = (service.asked.iter())
-                .filter(|(_, asked)| matches!(asked, Asked::Tokens(known, _) if *known == file))
-                .map(|(id, _)| *id)
-                .collect();
-            for id in stale {
-                service.asked.remove(&id);
-                service
-                    .server
-                    .notify("$/cancelRequest", json!({"id": id}), None);
-            }
+            service.cancel(|asked| matches!(asked, Asked::Tokens(known, _) if *known == file));
             let document = json!({"textDocument": {"uri": lsp::uri(&file)}});
             let id = service
                 .server
@@ -305,7 +316,7 @@ impl App {
             return;
         };
         if message.get("method").and_then(Value::as_str) == Some(lsp::DIAGNOSTICS) {
-            return self.diagnosed(message.get("params").unwrap_or(&Value::Null));
+            return self.diagnosed(id, message.get("params").unwrap_or(&Value::Null));
         }
         if let Some(method) = message.get("method").and_then(Value::as_str) {
             let kind = message
@@ -433,8 +444,7 @@ impl App {
             .retain(|_, service| service.server.id != id);
         if self.lsp.services.len() != before {
             // Ошибки остановленного сервера уже никто не обновит.
-            self.checks.served.clear();
-            self.remerge_all();
+            self.unserve(id);
             self.rest();
             self.say("языковой сервер остановился".into());
         }
@@ -443,16 +453,24 @@ impl App {
     /// Останавливает серверы, которые не нужны ни одному из включённых языков `languages`.
     pub(super) fn retire(&mut self, languages: &[bool]) {
         let provided = &self.lsp.provided;
-        self.lsp.services.retain(|command, _| {
-            provided
-                .iter()
-                .any(|(&module, kept)| languages[module] && kept == command)
+        let mut retired = Vec::new();
+        self.lsp.services.retain(|command, service| {
+            let kept =
+                (provided.iter()).any(|(&module, kept)| languages[module] && kept == command);
+            if !kept {
+                retired.push(service.server.id);
+            }
+
+            kept
         });
-        if self.lsp.services.is_empty() {
-            self.checks.served.clear();
-            self.remerge_all();
-        }
+        retired.into_iter().for_each(|id| self.unserve(id));
         self.rest();
+    }
+
+    /// Забывает ошибки сервера с номером запуска `id`.
+    fn unserve(&mut self, id: u64) {
+        let files = self.checks.served.remove(&id).unwrap_or_default();
+        files.keys().for_each(|file| self.remerge(file));
     }
 
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
@@ -476,7 +494,9 @@ impl App {
             }
             service.wanted.take_if(|question| question.file == file);
         }
-        self.checks.served.remove(file);
+        for served in self.checks.served.values_mut() {
+            served.remove(file);
+        }
         self.remerge(file);
         self.checks.tip = None;
         self.rest();
@@ -592,7 +612,7 @@ pub(super) fn send(service: &mut Service, question: Question) {
     // `context` - только у использований (само определение в их список не входит) и у
     // дополнения (вид вызова: 1 - набор).
     match question.kind {
-        Kind::Places("textDocument/references") => {
+        Kind::Places(Places::References) => {
             params["context"] = json!({"includeDeclaration": false});
         }
         Kind::Complete => params["context"] = json!({"triggerKind": 1}),
@@ -621,8 +641,23 @@ pub(super) struct Servers {
     pub(super) providing: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     pub(super) indexed: Option<u64>,
-    /// Вопрос об определении, заданный, пока сервер языка готовился: метод и файл.
-    pub(super) wish: Option<(&'static str, PathBuf)>,
+    /// Вопрос о местах, заданный, пока сервер языка готовился, и файл.
+    pub(super) wish: Option<(Places, PathBuf)>,
+}
+
+impl Servers {
+    /// Запущенный сервер языка `language`.
+    pub(super) fn of(&mut self, language: Language) -> Option<&mut Service> {
+        let command = self.provided.get(&language.module())?;
+
+        self.services.get_mut(command)
+    }
+
+    /// Запущенный сервер языка `language`, готовый к вопросам; `scan` - и закончивший первый
+    /// скан проекта.
+    pub(super) fn ready(&mut self, language: Language, scan: bool) -> Option<&mut Service> {
+        (self.of(language)).filter(|service| service.ready && !(scan && service.scanning()))
+    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
-use super::{App, Follow, Zone, layout, pane, scale, setup, text_height};
+use super::{App, Follow, Zone, layout, pane, scale, servers::Places, setup, text_height};
 use crate::{
     paint,
     scroll::{TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
@@ -654,7 +654,7 @@ impl App {
                     },
                     Follow::Stay,
                 );
-                self.define("textDocument/implementation");
+                self.define(Places::Implementation);
                 self.defs.menu_at = Some((
                     at.0,
                     at.1 + f64::from(paint::line_height(scale) as u32) / 2.0,
@@ -687,7 +687,7 @@ impl App {
         }
         // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
         if self.mouse.modifiers.control_key() && !double && !self.opening() {
-            self.define("textDocument/definition");
+            self.define(Places::Definition);
 
             return false;
         }

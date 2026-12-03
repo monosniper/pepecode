@@ -47,7 +47,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         .chain([video])
         .collect();
     let probed =
-        output("nice", &probe, LIMIT).map_err(|error| format!("{error} (пакет ffmpeg)"))?;
+        output("nice", &probe, None, LIMIT).map_err(|error| format!("{error} (пакет ffmpeg)"))?;
     let text = String::from_utf8_lossy(&probed);
     let value = |key: &str| {
         text.lines()
@@ -64,7 +64,8 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
     let grab = ["-n", "10", "ffmpeg", "-v", "error", "-ss", &at, "-i"].map(OsStr::new);
     let tail = ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"].map(OsStr::new);
     let grab: Vec<&OsStr> = grab.into_iter().chain([video]).chain(tail).collect();
-    let frame = output("nice", &grab, LIMIT).map_err(|error| format!("{error} (пакет ffmpeg)"))?;
+    let frame =
+        output("nice", &grab, None, LIMIT).map_err(|error| format!("{error} (пакет ffmpeg)"))?;
     if frame.is_empty() {
         return Err("ffmpeg не достал кадр".into());
     }

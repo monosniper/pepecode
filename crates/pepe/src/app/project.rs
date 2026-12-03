@@ -149,6 +149,8 @@ impl App {
             self.highlight(self.tabs.len() - 1);
             self.blame(self.tabs.len() - 1);
             self.diff(self.tabs.len() - 1);
+            let path = self.tabs[self.tabs.len() - 1].buffer().path().to_owned();
+            self.underline(&path);
 
             self.tabs.len() - 1
         });
