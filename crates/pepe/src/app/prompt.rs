@@ -40,6 +40,8 @@ pub(super) enum Ask {
     Rename,
     /// Ветка из origin для быстрого просмотра.
     Branch,
+    /// Ветка, на которую переключается проект: локальная либо из origin.
+    Checkout,
     /// Ссылка на merge request или pull request.
     Review,
     /// Сообщение Claude.
@@ -78,6 +80,10 @@ impl App {
         match ask {
             Ask::File => self.index(),
             Ask::Branch => self.branches(),
+            Ask::Checkout => {
+                self.branches();
+                self.heads();
+            }
             _ => {}
         }
         self.refresh();
@@ -91,7 +97,7 @@ impl App {
         let Some(prompt) = &mut self.prompt else {
             return;
         };
-        let listed = matches!(prompt.ask, Ask::File | Ask::Branch);
+        let listed = matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
         match (&event.logical_key, &event.text) {
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
@@ -135,7 +141,7 @@ impl App {
     pub(super) fn refresh(&mut self) {
         match self.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.seek(),
-            Some(Ask::File | Ask::Branch) => self.filter(),
+            Some(Ask::File | Ask::Branch | Ask::Checkout) => self.filter(),
             _ => {}
         }
         self.redraw();
@@ -173,6 +179,13 @@ impl App {
                     None => self.say("не похоже на ссылку merge request или pull request".into()),
                 }
             }
+            Some(Ask::Checkout) => {
+                let row = self.switching.get(self.hit).cloned().flatten();
+                self.dismiss();
+                if let Some((name, remote)) = row {
+                    self.checkout(name, remote);
+                }
+            }
             Some(Ask::Chat) => self.tell(),
             Some(Ask::Gitlab | Ask::Claude) => self.typed_setting(),
             Some(Ask::Create) => self.create(),
@@ -187,7 +200,7 @@ impl App {
         if let Some(prompt) = self.prompt.take() {
             self.found = Arc::default();
             self.painter.mark(Arc::default());
-            self.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch);
+            self.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
             self.grepped += 1;
             // Ответ буфера обмена, запрошенный этой строкой, в следующую не попадёт.
             self.pasting_prompt = false;
@@ -353,6 +366,9 @@ impl App {
         let Some(prompt) = &self.prompt else {
             return;
         };
+        if prompt.ask == Ask::Checkout {
+            return self.offer_branches();
+        }
         let (branch, names) = match prompt.ask {
             Ask::Branch => (true, &self.branch_names),
             _ => (false, &self.files),
@@ -410,7 +426,8 @@ impl App {
         if row < self.hits.len() {
             self.hit = row;
             // У списка веток строка - не файл: щелчок выбирает ветку, как Enter.
-            if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::Branch) {
+            let branch = |prompt: &Prompt| matches!(prompt.ask, Ask::Branch | Ask::Checkout);
+            if self.prompt.as_ref().is_some_and(branch) {
                 return self.submit(false);
             }
             self.open_hit();

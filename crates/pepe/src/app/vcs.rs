@@ -16,7 +16,7 @@ use std::{
 
 use pepe_core::{Command, Cursor};
 
-use super::{App, Ask, BRANCHING, Event, Follow, Hit, VIEWING};
+use super::{App, Ask, BRANCHING, Event, Follow, Hit, SWITCHING, VIEWING};
 use crate::git::{self, Blame, Review};
 
 /// Шаги подготовки просмотра, по порядку: их номера приходят событием `Step`.
@@ -112,6 +112,112 @@ impl App {
         changed.cloned().unwrap_or_default()
     }
 
+    /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
+    /// событием `Heads`. У каталога без git ветки нет.
+    pub(super) fn heads(&self) {
+        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        if !self.has_project() || self.base.is_some() {
+            return;
+        }
+        thread::spawn(move || {
+            let head =
+                git(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL).unwrap_or_default();
+            let locals = git(
+                &root,
+                &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                LOCAL,
+            );
+            let locals = locals
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Heads(head.trim().to_owned(), locals));
+        });
+    }
+
+    /// Список веток под строкой ввода: сначала локальные, затем ветки origin, которых локально
+    /// нет; набранный текст отбирает подходящие. Строка-заголовок группы веткой не является.
+    pub(super) fn offer_branches(&mut self) {
+        let typed = self
+            .prompt
+            .as_ref()
+            .map(|prompt| prompt.text.clone())
+            .unwrap_or_default();
+        let fits = |name: &&String| {
+            typed.is_empty() || name.to_lowercase().contains(&typed.to_lowercase())
+        };
+        let locals: Vec<&String> = self.local_names.iter().filter(fits).collect();
+        let remote = self
+            .branch_names
+            .iter()
+            .filter(|name| !self.local_names.contains(name));
+        let remote: Vec<&String> = remote.filter(fits).collect();
+        let mut rows: Vec<(String, Option<(String, bool)>)> = Vec::new();
+        for (title, names, far) in [
+            ("Локальные", locals, false),
+            ("origin: подтянуть и открыть", remote, true),
+        ] {
+            if names.is_empty() {
+                continue;
+            }
+            rows.push((format!("{title} ({})", names.len()), None));
+            rows.extend(names.into_iter().map(|name| {
+                let mark = if !far && *name == self.head {
+                    "●"
+                } else {
+                    " "
+                };
+
+                (format!(" {mark} {name}"), Some((name.clone(), far)))
+            }));
+        }
+        let hits = rows.iter().map(|(label, _)| Hit {
+            path: PathBuf::new(),
+            place: None,
+            label: label.clone(),
+        });
+        let hits = hits.collect();
+        self.switching = rows.into_iter().map(|(_, row)| row).collect();
+        self.offer(hits);
+        // Выбор встаёт на первую ветку, а не на заголовок группы.
+        self.hit = self.switching.iter().position(Option::is_some).unwrap_or(0);
+    }
+
+    /// Переключает проект на ветку `name`; ветка из origin (`remote`) сначала забирается
+    /// с сервера и заводится локально. Итог приходит событием `Switched`.
+    pub(super) fn checkout(&mut self, name: String, remote: bool) {
+        if !git::is_branch(&name) {
+            return self.say(format!("\"{name}\" не годится как имя ветки"));
+        }
+        if self.is_dirty() {
+            return self
+                .say("есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой ветки".into());
+        }
+        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        self.begin(SWITCHING);
+        thread::spawn(move || {
+            // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
+            let run = |arguments: &[&str], limit| call("git", arguments, Some(&root), None, limit);
+            let tracked = format!("origin/{name}");
+            let switched = match remote {
+                true => {
+                    let reference = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+
+                    run(&["fetch", "--no-tags", "origin", &reference], NETWORK)
+                        .and_then(|_| run(&["checkout", "-b", &name, "--track", &tracked], NETWORK))
+                }
+                false => run(&["checkout", &name], NETWORK),
+            };
+            let switched = switched
+                .map(|_| name)
+                .map_err(|error| format!("ветка не переключена: {error}"));
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Switched(switched));
+        });
+    }
+
     /// Читает ветки origin в фоновом потоке: сначала известные локально, затем список с сервера.
     /// Сервер только читается: в репозитории проекта ничего не меняется. Списки приходят
     /// событием `Branches`.
@@ -156,7 +262,8 @@ impl App {
             self.busy.retain(|&work| work != BRANCHING);
             return self.redraw();
         };
-        let asking = (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::Branch);
+        let asking = (self.prompt.as_ref())
+            .is_some_and(|prompt| matches!(prompt.ask, Ask::Branch | Ask::Checkout));
         if std::mem::replace(&mut self.branch_names, names.clone()) != names && asking {
             let picked = self.hits.get(self.hit).map(|hit| hit.label.clone());
             self.refresh();

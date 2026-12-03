@@ -307,6 +307,9 @@ impl App {
             return match (std::mem::take(&mut self.listing), self.base.is_some()) {
                 (true, _) => self.redraw(),
                 (false, true) => self.review(true),
+                (false, false) if self.mouse.y >= paint::line_height(scale) as f64 => {
+                    self.ask(Ask::Checkout)
+                }
                 (false, false) => self.project_menu(),
             };
         }

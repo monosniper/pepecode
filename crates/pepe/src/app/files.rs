@@ -35,6 +35,7 @@ impl App {
             dirs.into_iter().for_each(|dir| self.list(dir, true));
         }
         (0..self.tabs.len()).for_each(|index| self.recheck(index));
+        self.heads();
     }
 
     /// Перечитывает файл вкладки `index` с диска в фоновом потоке, если на диске у него

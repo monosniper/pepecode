@@ -75,6 +75,7 @@ const TUNING: &str = "записываю настройки";
 const CHATTING: &str = "Claude работает";
 const BRANCHING: &str = "обновляю ветки";
 const VIEWING: &str = "загружаю с сервера";
+const SWITCHING: &str = "переключаю ветку";
 const CONNECTING: &str = "проверяю подключения";
 const DEFINING: &str = "спрашиваю языковой сервер";
 /// Ширина колонки авторов строк в пикселях до масштабирования.
@@ -143,6 +144,10 @@ pub enum Event {
     Colored(PathBuf, Result<Colors, String>),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
+    /// Текущая ветка проекта и его локальные ветки.
+    Heads(String, Vec<String>),
+    /// Проект переключён на ветку либо причина отказа.
+    Switched(Result<String, String>),
     /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
     /// считать изменения, либо текст ошибки.
     Viewed(Result<(PathBuf, Option<String>, String), String>),
@@ -282,6 +287,12 @@ struct App {
     gitlab: String,
     /// Ветки origin для строки выбора ветки.
     branch_names: Vec<String>,
+    /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
+    head: String,
+    local_names: Vec<String>,
+    /// Что стоит за строками списка переключения ветки: имя и из origin ли она; у заголовка
+    /// группы ничего.
+    switching: Vec<Option<(String, bool)>>,
     /// Вставку из буфера обмена просила строка ввода.
     pasting_prompt: bool,
     /// Кто менял строки открытых файлов, по сведениям git.
@@ -665,7 +676,14 @@ impl App {
                 ],
                 // Над деревом - имя проекта: щелчок по нему открывает список проектов.
                 false => match self.tree.root().file_name() {
-                    Some(name) => vec![format!("{} ▾", name.to_string_lossy())],
+                    Some(name) => {
+                        let project = format!("{} ▾", name.to_string_lossy());
+                        // Вторая строка - текущая ветка: щелчок по ней открывает переключение.
+                        let branch =
+                            (!self.head.is_empty()).then(|| format!("ветка: {} ▾", self.head));
+
+                        std::iter::once(project).chain(branch).collect()
+                    }
                     None => Vec::new(),
                 },
             };
@@ -746,6 +764,7 @@ impl App {
                 Ask::Grep => ("Найти в проекте", String::new()),
                 Ask::File => ("Открыть файл", String::new()),
                 Ask::Branch => ("Показать ветку", String::new()),
+                Ask::Checkout => ("Переключить ветку", String::new()),
                 Ask::Review => (
                     "Ссылка на merge request или pull request (Ctrl+V)",
                     String::new(),
@@ -982,6 +1001,7 @@ impl ApplicationHandler<Event> for App {
             Event::Saved(_) => Some(SAVING),
             Event::Chosen(_) => Some(CHOOSING),
             Event::Viewed(_) => Some(VIEWING),
+            Event::Switched(_) => Some(SWITCHING),
             Event::Connected(_) => Some(CONNECTING),
             Event::Found(..) | Event::Hits(..) | Event::Files(_) | Event::Chats(_) => {
                 Some(SEARCHING)
@@ -1035,6 +1055,25 @@ impl ApplicationHandler<Event> for App {
             Event::Served(id, message) => return self.served(id, message),
             Event::Stopped(id) => return self.stopped(id),
             Event::Branches(names) => return self.branched(names),
+            Event::Heads(head, locals) => {
+                (self.head, self.local_names) = (head, locals);
+                let asking = self
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.ask == Ask::Checkout);
+                if asking {
+                    self.refresh();
+                }
+            }
+            Event::Switched(switched) => {
+                // Файлы под вкладками и деревом сменились вместе с веткой.
+                self.sync();
+                self.heads();
+                return match switched {
+                    Ok(name) => self.say(format!("ветка: {name}")),
+                    Err(error) => self.say(error),
+                };
+            }
             Event::Step(step) => self.viewing = self.viewing.map(|_| step),
             Event::Viewed(Ok((root, base, label))) => {
                 self.viewing = None;
@@ -1498,6 +1537,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         claude: settings.claude.clone(),
         gitlab: settings.gitlab.clone(),
         branch_names: Vec::new(),
+        head: String::new(),
+        local_names: Vec::new(),
+        switching: Vec::new(),
         pasting_prompt: false,
         blaming: false,
         languages: settings.languages,

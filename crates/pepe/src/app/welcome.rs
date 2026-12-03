@@ -53,6 +53,7 @@ impl App {
         self.list(root.clone(), false);
         self.session_read = false;
         self.recall_session();
+        self.heads();
         // Ошибка записи списка недавних проектов работе не мешает.
         thread::spawn(move || remember(&root));
         if let Some(surface) = &self.surface {

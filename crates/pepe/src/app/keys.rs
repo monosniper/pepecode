@@ -94,6 +94,7 @@ impl App {
                 'l' if shift && self.has_project() => self.saved(),
                 'l' => self.ask(Ask::Chat),
                 'b' if shift => self.ask(Ask::Branch),
+                'g' if shift => self.ask(Ask::Checkout),
                 'b' if event.repeat || self.busy.contains(&OPENING) => {}
                 'b' if self.modifiers.alt_key() => self.define("textDocument/implementation"),
                 'b' => self.define("textDocument/definition"),
