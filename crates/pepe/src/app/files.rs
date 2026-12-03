@@ -269,6 +269,9 @@ impl App {
                     if let Some(picture) = self.pictures.remove(&path) {
                         self.pictures.insert(moved.clone(), picture);
                     }
+                    if let Some(zoom) = self.zooms.remove(&path) {
+                        self.zooms.insert(moved.clone(), zoom);
+                    }
                     if let Some(view) = self.archives.remove(&path) {
                         self.archives.insert(moved.clone(), view);
                     }

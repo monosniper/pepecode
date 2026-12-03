@@ -55,6 +55,7 @@ mod setup;
 mod talk;
 mod vcs;
 mod welcome;
+mod zoom;
 
 use files::Filed;
 use guard::{Guard, Next};
@@ -420,6 +421,10 @@ struct App {
     pdfs: HashMap<PathBuf, pdfview::PdfView>,
     /// Открытые архивы по пути файла.
     archives: HashMap<PathBuf, archives::ArchiveView>,
+    /// Масштаб картинок, изменённый пользователем; нет - картинка вписана целиком.
+    zooms: HashMap<PathBuf, paint::Zoom>,
+    /// Картинку тянут мышью: прошлое место указателя.
+    panning: Option<(f64, f64)>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
     /// Подсветка грамматики без семантических токенов и токены от сервера с состоянием текста,
@@ -725,6 +730,8 @@ impl App {
             self.painter.problems(Arc::default());
             self.painter.link(None);
         }
+        let zoom = behind.and_then(|editor| self.zooms.get(editor.buffer().path()).copied());
+        self.painter.zoom(zoom);
         self.painter.pane(
             &mut pane,
             scale,
@@ -1333,8 +1340,10 @@ impl App {
         }
         if !editor.buffer().is_supported() {
             let size = self.pictures.get(editor.buffer().path());
+            let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
             let size = size.map_or(String::new(), |picture| {
-                format!(" · {}x{}", picture.width, picture.height)
+                let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
+                format!(" · {}x{}{percent}", picture.width, picture.height)
             });
 
             return format!(" {path}{size}{tail}");
@@ -1919,6 +1928,17 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::MouseWheel { delta, phase, .. } if self.zone == Zone::Tabs => {
                 self.roll_tabs(delta, phase);
             }
+            // Над картинкой колесо и тачпад меняют масштаб вокруг указателя.
+            WindowEvent::MouseWheel { delta, phase, .. }
+                if self.zone == Zone::Pane
+                    && self.tabs.get(self.active).is_some_and(|editor| {
+                        self.pictures.contains_key(editor.buffer().path())
+                    }) =>
+            {
+                if let Wheel::Push(lines) | Wheel::Drag(lines) = self.wheel(delta, phase) {
+                    self.zoom_wheel(lines);
+                }
+            }
             // Над архивом колесо листает список его файлов.
             WindowEvent::MouseWheel { delta, phase, .. }
                 if self.zone == Zone::Pane && self.shown_archive().is_some() =>
@@ -2033,6 +2053,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.peek_drag();
                 self.input_pull();
+                self.picture_pull();
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
                 if self.drag_speed() != (0.0, 0.0)
@@ -2089,9 +2110,15 @@ impl ApplicationHandler<Event> for App {
                 if pressed && self.thumb_click() {
                     return;
                 }
+                if pressed && self.picture_press() {
+                    return;
+                }
                 // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.
                 if pressed && self.menu.is_some() && self.menu_click() {
                     return;
+                }
+                if !pressed && self.panning.take().is_some() {
+                    self.aim();
                 }
                 if !pressed {
                     self.input_drag = false;
@@ -2268,6 +2295,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         pictures: HashMap::new(),
         pdfs: HashMap::new(),
         archives: HashMap::new(),
+        zooms: HashMap::new(),
+        panning: None,
         stamps: HashMap::new(),
         blames: HashMap::new(),
         base,

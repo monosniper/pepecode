@@ -271,6 +271,7 @@ impl App {
         self.pictures.remove(path);
         self.pdfs.remove(path);
         self.archives.remove(path);
+        self.zooms.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);
         self.changes.remove(path);

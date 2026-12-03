@@ -4,8 +4,6 @@ use std::{fs, io::Cursor, path::Path};
 
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
-use crate::paint::blend;
-
 /// Наибольшие сторона и число пикселей картинки: картинка 20000x20000 заняла бы 1.6 ГБ.
 const MAX_SIDE: usize = 16_384;
 const MAX_PIXELS: usize = 40_000_000;
@@ -145,24 +143,6 @@ pub fn fit((width, height): (usize, usize), room: (usize, usize)) -> (usize, usi
     }
 }
 
-impl Picture {
-    /// Картинка размером `width` x `height` поверх фона `background`: пиксели 0x00RRGGBB.
-    // ponytail: ближайший пиксель; при сильном уменьшении даёт ступеньки, усреднение по
-    // площади - когда это начнёт мешать.
-    pub fn scaled(&self, (width, height): (usize, usize), background: u32) -> Vec<u32> {
-        let mut scaled = Vec::with_capacity(width * height);
-        for y in 0..height {
-            let row = (y * self.height / height) * self.width;
-            for x in 0..width {
-                let pixel = self.pixels[row + x * self.width / width];
-                scaled.push(blend(background, pixel & 0xff_ffff, pixel >> 24));
-            }
-        }
-
-        scaled
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,10 +162,6 @@ mod tests {
 
         assert_eq!((picture.width, picture.height), (2, 1));
         assert_eq!(picture.pixels, [0xffff_0000, 0x8000_00ff]);
-        // Полупрозрачный синий поверх чёрного и поверх белого.
-        assert_eq!(picture.scaled((2, 1), 0x000000), [0xff0000, 0x000080]);
-        assert_eq!(picture.scaled((2, 1), 0xffffff)[1], 0x7e7eff);
-        assert_eq!(picture.scaled((4, 2), 0).len(), 8);
         assert!(png(&PNG[..40]).is_err());
         assert!(jpeg(&[0xff, 0xd8, 0xff, 0x00]).is_err());
     }

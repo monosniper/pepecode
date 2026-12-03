@@ -7,7 +7,7 @@ use cosmic_text::{
 use pepe_core::{Cursor, Editor};
 
 use crate::{
-    picture::{self, Picture},
+    picture::Picture,
     syntax::{Colors, Span},
     theme::Theme,
 };
@@ -18,6 +18,7 @@ mod findbar;
 mod finder;
 mod form;
 mod icons;
+mod image;
 mod info;
 mod markdown;
 mod modal;
@@ -30,6 +31,7 @@ pub use chrome::{
 };
 pub use finder::Row as FoundRow;
 pub use form::{Control, Field, Spot};
+pub use image::{Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use table::is_table;
 pub use title::{Button, title_button, title_height};
@@ -80,6 +82,8 @@ pub enum Hover {
     Find(usize),
     /// Кнопка распаковки во вкладке архива.
     Unpack,
+    /// Кнопка масштаба картинки: 0 - мельче, 1 - вписать или 100%, 2 - крупнее.
+    Zoom(usize),
     /// Миниатюра страницы PDF.
     Thumb(usize),
 }
@@ -165,7 +169,10 @@ pub struct Painter {
     tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
     picture: Option<Arc<Picture>>,
-    scaled: Option<((usize, usize), Vec<u32>)>,
+    /// Масштаб и точка картинки в середине области; `None` - картинка вписана целиком.
+    zoom: Option<image::Zoom>,
+    /// Нарисованная область картинки: размер области, масштаб и середина - и её пиксели.
+    scaled: Option<(image::Key, Vec<u32>)>,
     /// Подпись после конца строки с этим номером.
     note: Option<(usize, String)>,
     /// Номера изменённых строк показанного файла, по порядку: их фон подкрашен.
@@ -356,6 +363,7 @@ impl Painter {
             table: table::Table::default(),
             tints: None,
             picture: None,
+            zoom: None,
             scaled: None,
             note: None,
             changed: Arc::default(),
@@ -379,7 +387,7 @@ impl Painter {
             Some(editor) if editor.buffer().is_supported() => {
                 self.text(canvas, scale, editor, caret);
             }
-            Some(_) if self.picture.is_some() => self.image(canvas, status_top as usize),
+            Some(_) if self.picture.is_some() => self.image(canvas, scale, status_top as usize),
             Some(_) => {
                 let laid = chrome::label(&mut self.labels, &mut self.fonts, UNSUPPORTED, scale);
                 let left = ((width as f32 - laid.width) / 2.0).max(0.0);
@@ -418,27 +426,6 @@ impl Painter {
         let right = width as f32 - aside.width - self.cell_width(scale);
         let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
         draw(canvas, fonts, glyphs, &aside, right, status_top, theme.dim);
-    }
-
-    /// Рисует картинку в области высотой `height`: вписанной целиком, по центру, не крупнее
-    /// своего размера.
-    fn image(&mut self, canvas: &mut Canvas, height: usize) {
-        let Some(picture) = &self.picture else {
-            return;
-        };
-        let room = (canvas.area.width, height);
-        let size = picture::fit((picture.width, picture.height), room);
-        if size.0 == 0 || height == 0 {
-            return;
-        }
-        let scaled = (self.scaled.take()).filter(|(scaled, _)| *scaled == size);
-        let (_, pixels) = self
-            .scaled
-            .insert(scaled.unwrap_or_else(|| (size, picture.scaled(size, self.theme.background))));
-        let (left, top) = ((room.0 - size.0) / 2, (room.1 - size.1) / 2);
-        for (y, row) in pixels.chunks_exact(size.0).enumerate() {
-            canvas.row(top + y)[left..left + size.0].copy_from_slice(row);
-        }
     }
 
     fn text(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, caret: bool) {

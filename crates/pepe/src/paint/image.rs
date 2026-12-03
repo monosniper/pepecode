@@ -1,0 +1,200 @@
+//! Картинка во вкладке: масштаб, сдвиг и кнопки масштаба внизу справа.
+
+use super::{Canvas, Hover, Painter, blend, chrome::label, draw, line_height};
+
+/// Кнопки масштаба по порядку: мельче, вписать или 100%, крупнее.
+pub const ZOOM_BUTTONS: usize = 3;
+
+/// Масштаб картинки и её точка (в пикселях картинки), стоящая в середине области.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoom {
+    pub scale: f32,
+    pub center: (f64, f64),
+}
+
+/// Ключ нарисованной области: её размер, масштаб и середина.
+pub type Key = ((usize, usize), u32, (u64, u64));
+
+/// Масштаб, при котором картинка `size` вписана в область `room` целиком, не крупнее 100%.
+pub fn fit_zoom(size: (usize, usize), room: (usize, usize)) -> f32 {
+    let (fitted, _) = crate::picture::fit(size, room);
+
+    fitted as f32 / size.0.max(1) as f32
+}
+
+impl Painter {
+    /// Задаёт масштаб показанной картинки; `None` - вписана целиком.
+    pub fn zoom(&mut self, zoom: Option<Zoom>) {
+        self.zoom = zoom;
+    }
+
+    /// Прямоугольники кнопок масштаба в области шириной `width` и высотой текста `height`:
+    /// левый край, верх, ширина, высота каждой.
+    fn zoom_places(
+        &mut self,
+        scale: f32,
+        (width, height): (usize, usize),
+    ) -> [(f32, i32, f32, usize); ZOOM_BUTTONS] {
+        let (cell, line) = (self.cell_width(scale), line_height(scale));
+        let sizes = [3.0, 7.0, 3.0].map(|cells| cells * cell);
+        let total: f32 = sizes.iter().sum();
+        let mut left = width as f32 - total - 2.0 * cell;
+        let top = height as i32 - (line * 2) as i32;
+        sizes.map(|size| {
+            let place = (left, top, size, line + line / 2);
+            left += size;
+            place
+        })
+    }
+
+    /// Кнопка масштаба под точкой `point` области шириной `width` и высотой текста `height`.
+    pub fn zoom_button(
+        &mut self,
+        point: (f64, f64),
+        scale: f32,
+        room: (usize, usize),
+    ) -> Option<usize> {
+        let places = self.zoom_places(scale, room);
+
+        places.iter().position(|&(left, top, width, height)| {
+            point.0 >= f64::from(left)
+                && point.0 < f64::from(left + width)
+                && point.1 >= f64::from(top)
+                && point.1 < f64::from(top) + height as f64
+        })
+    }
+
+    /// Рисует картинку в области высотой `height`: в масштабе `zoom` (или вписанной целиком)
+    /// ближайшим пикселем, и кнопки масштаба.
+    pub(super) fn image(&mut self, canvas: &mut Canvas, scale: f32, height: usize) {
+        let Some(picture) = self.picture.clone() else {
+            return;
+        };
+        let theme = self.theme;
+        let room = (canvas.area.width, height);
+        let size = (picture.width, picture.height);
+        if room.0 == 0 || height == 0 || size.0 == 0 || size.1 == 0 {
+            return;
+        }
+        let zoom = self.zoom.unwrap_or(Zoom {
+            scale: fit_zoom(size, room),
+            center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
+        });
+        let key = (
+            room,
+            zoom.scale.to_bits(),
+            (zoom.center.0.to_bits(), zoom.center.1.to_bits()),
+        );
+        if self.scaled.as_ref().is_none_or(|(known, _)| *known != key) {
+            let mut pixels = vec![theme.background; room.0 * room.1];
+            let step = 1.0 / f64::from(zoom.scale);
+            let left = zoom.center.0 - room.0 as f64 / 2.0 * step;
+            let top = zoom.center.1 - room.1 as f64 / 2.0 * step;
+            // Колонки картинки для каждой колонки области: один раз на кадр.
+            let columns: Vec<Option<usize>> = (0..room.0)
+                .map(|x| {
+                    let source = left + (x as f64 + 0.5) * step;
+                    (source >= 0.0 && source < size.0 as f64).then_some(source as usize)
+                })
+                .collect();
+            for (y, row) in pixels.chunks_exact_mut(room.0).enumerate() {
+                let source = top + (y as f64 + 0.5) * step;
+                if source < 0.0 || source >= size.1 as f64 {
+                    continue;
+                }
+                let line = &picture.pixels[source as usize * size.0..][..size.0];
+                for (target, column) in row.iter_mut().zip(&columns) {
+                    if let Some(column) = column {
+                        let pixel = line[*column];
+                        *target = blend(theme.background, pixel & 0xff_ffff, pixel >> 24);
+                    }
+                }
+            }
+            self.scaled = Some((key, pixels));
+        }
+        if let Some((_, pixels)) = &self.scaled {
+            for (y, row) in pixels.chunks_exact(room.0).enumerate() {
+                if let Some(target) = canvas.row(y).get_mut(..room.0) {
+                    target.copy_from_slice(row);
+                }
+            }
+        }
+        // Кнопки масштаба: мельче, проценты, крупнее.
+        let percent = format!("{:.0}%", zoom.scale * 100.0);
+        let labels = ["−", percent.as_str(), "+"];
+        let places = self.zoom_places(scale, room);
+        let (first, last) = (places[0], places[ZOOM_BUTTONS - 1]);
+        let line = line_height(scale);
+        let radius = 5.0 * scale;
+        canvas.round(
+            (first.0 - 1.0, last.0 + last.2 + 1.0),
+            first.1 - 1,
+            first.3 + 2,
+            radius + 1.0,
+            theme.dim,
+        );
+        canvas.round(
+            (first.0, last.0 + last.2),
+            first.1,
+            first.3,
+            radius,
+            theme.chrome,
+        );
+        for (index, (left, top, width, height)) in places.into_iter().enumerate() {
+            if self.hover == Hover::Zoom(index) {
+                let fill = blend(theme.chrome, theme.selection, 200);
+                canvas.round(
+                    (left + 2.0, left + width - 2.0),
+                    top + 2,
+                    height - 4,
+                    3.0 * scale,
+                    fill,
+                );
+            }
+            let laid = label(&mut self.labels, &mut self.fonts, labels[index], scale);
+            let x = left + (width - laid.width) / 2.0;
+            let y = top + (height - line) as i32 / 2;
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                x,
+                y,
+                theme.text,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn picture_is_drawn_at_its_zoom_around_the_center() {
+        let mut painter = Painter::new();
+        // 2x1: красный и полупрозрачный синий.
+        let picture = crate::picture::Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xffff_0000, 0x8000_00ff],
+        };
+        painter.picture(Some(Arc::new(picture)));
+        // Масштаб 100: в области 400x200 картинка 200x100 по центру, кнопки - внизу справа.
+        painter.zoom(Some(Zoom {
+            scale: 100.0,
+            center: (1.0, 0.5),
+        }));
+        let mut pixels = vec![0; 400 * 200];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, 400);
+        painter.image(&mut canvas, 1.0, 200);
+        let background = painter.theme.background;
+        assert_eq!(pixels[100 * 400 + 150], 0xff0000);
+        assert_eq!(pixels[100 * 400 + 250], blend(background, 0x0000ff, 0x80));
+        assert_eq!(pixels[100 * 400 + 20], background);
+        assert_eq!(fit_zoom((200, 100), (100, 100)), 0.5);
+        assert_eq!(fit_zoom((20, 10), (100, 100)), 1.0);
+    }
+}

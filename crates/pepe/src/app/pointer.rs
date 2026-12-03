@@ -178,6 +178,10 @@ impl App {
                 {
                     return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
                 }
+                // Кнопка масштаба картинки: подсветка и рука.
+                if let Some(button) = self.zoom_button_under() {
+                    return (Hover::Zoom(button), true);
+                }
                 // Миниатюра страницы PDF: подсветка и рука.
                 if let Some(page) = self.thumb_under() {
                     return (Hover::Thumb(page), true);
@@ -276,10 +280,14 @@ impl App {
         // указатель текстовый, над остальным - стрелка.
         let (grepping, peek) = (self.grepping(), self.over_peek());
         let folding = folding && !grepping;
+        let picture = self.over_picture();
         let icon = match self.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
             Zone::Grip | Zone::AsideGrip => CursorIcon::EwResize,
             _ if self.pointing => CursorIcon::Pointer,
+            // Картинку тянут ладонью: сжатой, пока кнопка зажата.
+            Zone::Pane if self.panning.is_some() => CursorIcon::Grabbing,
+            Zone::Pane if picture => CursorIcon::Grab,
             Zone::Pane if peek => CursorIcon::Text,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.

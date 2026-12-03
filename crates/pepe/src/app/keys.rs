@@ -167,6 +167,12 @@ impl App {
 
             return self.redraw();
         }
+        // Картинка: `+`, `-`, `0` - масштаб.
+        if let Some(text) = &event.text
+            && self.zoom_key(text)
+        {
+            return;
+        }
         // Архив: Enter распаковывает, стрелки и страницы листают список файлов.
         if self.shown_archive().is_some() {
             let page = 20.0;
