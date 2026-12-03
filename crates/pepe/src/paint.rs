@@ -13,6 +13,7 @@ use crate::{
 };
 
 mod archive;
+mod blame;
 mod chrome;
 mod findbar;
 mod finder;
@@ -20,23 +21,25 @@ mod form;
 mod icons;
 mod image;
 mod info;
+mod labels;
 mod markdown;
 mod modal;
 mod pdf;
+mod popup;
 mod table;
 mod title;
+mod welcome;
 
 pub use archive::archive_rows;
-pub use chrome::{
-    Layout, POPUP_ROWS, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
-    widest,
-};
+pub use chrome::{Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row};
 pub use finder::Row as FoundRow;
 pub use form::{Card, Control, Field, Spot};
 pub use image::{Zoom, fit_zoom};
 pub use info::InfoRow;
+pub use popup::{POPUP_ROWS, widest};
 pub use table::{Shape, is_table, measure};
 pub use title::{Button, title_button, title_height};
+pub use welcome::{welcome_fit, welcome_row};
 
 /// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
 /// и высота в строках пикселей. Одно и то же место берут и отрисовка, и попадание указателя.
@@ -192,7 +195,7 @@ pub struct Painter {
     /// Масштаб и ширина символа при нём.
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
-    labels: chrome::Labels,
+    labels: labels::Labels,
     /// Масштаб и разложенные при нём иконки.
     signs: (f32, HashMap<char, Laid>),
     theme: Theme,
@@ -419,7 +422,7 @@ impl Painter {
             rows_for: (0, 0.0, 0, 0.0),
             peek_rows: (HashMap::new(), (0, 0.0, 0, 0.0)),
             cell: (0.0, 0.0),
-            labels: chrome::Labels::default(),
+            labels: labels::Labels::default(),
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
             broken: Arc::default(),
@@ -456,7 +459,7 @@ impl Painter {
             }
             Some(_) if self.picture.is_some() => self.image(canvas, scale, status_top as usize),
             Some(_) => {
-                let laid = chrome::label(&mut self.labels, &mut self.fonts, UNSUPPORTED, scale);
+                let laid = labels::label(&mut self.labels, &mut self.fonts, UNSUPPORTED, scale);
                 let left = ((width as f32 - laid.width) / 2.0).max(0.0);
                 let top = (status_top - line_height(scale) as i32) / 2;
                 draw(
@@ -560,7 +563,7 @@ impl Painter {
                 && buffer.line_len(index) <= row.from + row.limit
             {
                 let left = at.stop(usize::MAX) + NOTE_GAP * cell;
-                let laid = chrome::label(labels, fonts, text.as_str(), scale);
+                let laid = labels::label(labels, fonts, text.as_str(), scale);
                 draw(canvas, fonts, glyphs, laid, left, at.top, theme.dim);
             }
             let laid = row.from..row.from + row.text.stops.len();
@@ -669,7 +672,7 @@ impl Painter {
             );
         }
         let shown: String = input.text.chars().skip(start).take(room).collect();
-        let laid = chrome::label(&mut self.labels, &mut self.fonts, shown, scale);
+        let laid = labels::label(&mut self.labels, &mut self.fonts, shown, scale);
         draw(
             canvas,
             &mut self.fonts,
@@ -954,7 +957,7 @@ impl Painter {
         (x, y): (f32, i32),
         color: u32,
     ) -> f32 {
-        let laid = chrome::label(&mut self.labels, &mut self.fonts, text, scale);
+        let laid = labels::label(&mut self.labels, &mut self.fonts, text, scale);
         draw(canvas, &mut self.fonts, &mut self.glyphs, laid, x, y, color);
 
         laid.width
@@ -962,7 +965,7 @@ impl Painter {
 
     /// Ширина подписи `text`: из того же кэша, что и `write`.
     fn measure(&mut self, text: impl AsRef<str>, scale: f32) -> f32 {
-        chrome::label(&mut self.labels, &mut self.fonts, text, scale).width
+        labels::label(&mut self.labels, &mut self.fonts, text, scale).width
     }
 }
 
@@ -1088,7 +1091,7 @@ fn underlines(
 /// свёрнуто; под свёрнутой строкой черта: ниже неё скрыты строки).
 fn gutter(
     canvas: &mut Canvas,
-    (fonts, glyphs, labels): (&mut FontSystem, &mut SwashCache, &mut chrome::Labels),
+    (fonts, glyphs, labels): (&mut FontSystem, &mut SwashCache, &mut labels::Labels),
     at: &OnScreen,
     editor: &Editor,
     decor: &Decor,
@@ -1125,12 +1128,12 @@ fn gutter(
             size / 2.0,
             MARK_COLOR,
         );
-        let sign = chrome::label(labels, fonts, if down { "↓" } else { "↑" }, scale);
+        let sign = labels::label(labels, fonts, if down { "↓" } else { "↑" }, scale);
         let x = left + (size - cell) / 2.0;
         draw(canvas, fonts, glyphs, sign, x, top, theme.background);
     }
     if folded || foldable {
-        let sign = chrome::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
+        let sign = labels::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
         draw(
             canvas,
             fonts,

@@ -1,17 +1,11 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
 };
 
-use cosmic_text::FontSystem;
 use pepe_core::{Editor, Tree};
 
-use crate::git::{Blame, date};
-
-use super::{
-    Area, Canvas, Hover, Laid, Painter, Rect, blend, draw, icons, line_height, shape, shape_with,
-    text_height,
-};
+use super::{Area, Canvas, Hover, Painter, blend, draw, icons, labels::label, line_height};
 
 /// Каталоги чужих библиотек внутри проекта и цвет, к которому смещено имя такого файла на вкладке.
 const LIBRARIES: [&str; 2] = ["vendor", "node_modules"];
@@ -25,9 +19,7 @@ fn footer_button(cell: f32) -> (f32, f32) {
 }
 
 /// Ячейки значка типа файла с промежутком после него.
-const ICON_CELLS: usize = 3;
-/// Сколько строк всплывающего списка видно сразу: длинный список листается.
-pub const POPUP_ROWS: usize = 15;
+pub(super) const ICON_CELLS: usize = 3;
 
 /// Высота ряда вкладок и наибольшее число рядов на экране.
 const TABS_HEIGHT: f32 = 30.0;
@@ -41,10 +33,6 @@ const TAB_PADDING: usize = 8;
 const ROW_PADDING: usize = 5;
 /// Ячейки в конце вкладки, нажатие в которые закрывает её: знак закрытия и отступ.
 const CLOSE_WIDTH: usize = 3;
-/// Число подписей, после которого кэш подписей сбрасывается.
-const LABELS: usize = 2048;
-const OPEN: &str = "Открыть папку…    Ctrl+O";
-const HEADING: &str = "Недавние проекты";
 
 /// Части окна.
 pub struct Layout {
@@ -124,35 +112,6 @@ fn places(tabs: &[Editor], cell: f32, width: f32) -> impl Iterator<Item = (usize
     })
 }
 
-/// Строки стартового экрана, считая от верха редактора: заголовок, пункт "Открыть папку",
-/// подпись списка и первый недавний проект.
-const WELCOME_TITLE: usize = 1;
-const WELCOME_OPEN: usize = 3;
-const WELCOME_RECENT: usize = 6;
-/// Отступ строк стартового экрана от левого края, в символах.
-const WELCOME_LEFT: f32 = 4.0;
-
-/// Сколько недавних проектов помещается на стартовом экране в редакторе высотой `height`:
-/// строки, не поместившиеся целиком над строкой статуса, не показаны.
-pub fn welcome_fit(height: usize, scale: f32) -> usize {
-    (text_height(height, scale) / line_height(scale)).saturating_sub(WELCOME_RECENT)
-}
-
-/// Строка списка стартового экрана под точкой на высоте `y` от верха редактора высотой `height`:
-/// ноль - пункт "Открыть папку", дальше недавние проекты по порядку.
-pub fn welcome_row(y: f64, height: usize, scale: f32) -> Option<usize> {
-    let row = (y / line_height(scale) as f64) as usize;
-    match row {
-        // Строка статуса и всё ниже неё - не список.
-        _ if row >= text_height(height, scale) / line_height(scale) => None,
-        WELCOME_OPEN => Some(0),
-        WELCOME_RECENT.. => {
-            Some(row - WELCOME_RECENT + 1).filter(|&row| row <= welcome_fit(height, scale))
-        }
-        _ => None,
-    }
-}
-
 /// Строка дерева под точкой на высоте `y` от верха панели.
 pub fn tree_row(y: f64, scale: f32, tree: &Tree) -> usize {
     (y / line_height(scale) as f64 + tree.top()) as usize
@@ -163,63 +122,7 @@ pub fn tree_page(height: usize, scale: f32) -> f64 {
     height as f64 / line_height(scale) as f64
 }
 
-/// Ширина всплывающего списка в знаках: самая длинная подпись вместе с пояснением.
-pub fn widest<L: AsRef<str>, H: AsRef<str>>(rows: &[(L, H)]) -> usize {
-    (rows.iter())
-        .map(|(label, hint)| label.as_ref().chars().count() + hint.as_ref().chars().count())
-        .max()
-        .unwrap_or(0)
-}
-
 impl Painter {
-    /// Рисует стартовый экран поверх пустого редактора: пункт "Открыть папку" и недавние
-    /// проекты `recent` с подписями; строка `picked` выделена.
-    pub fn welcome(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        recent: &[(PathBuf, String)],
-        picked: usize,
-    ) {
-        let theme = self.theme;
-        let Area { width, height, .. } = canvas.area;
-        let width = width as f32;
-        let line_height = line_height(scale);
-        let recent = &recent[..recent.len().min(welcome_fit(height, scale))];
-        let left = WELCOME_LEFT * self.cell_width(scale);
-        let heading = (!recent.is_empty()).then_some((WELCOME_RECENT - 1, HEADING, theme.dim));
-        let fixed = [
-            (WELCOME_TITLE, "PepeCode", theme.dim),
-            (WELCOME_OPEN, OPEN, theme.text),
-        ];
-        let projects = recent.iter().enumerate();
-        let projects =
-            projects.map(|(index, (_, label))| (WELCOME_RECENT + index, &**label, theme.text));
-        let chosen = match picked.checked_sub(1) {
-            Some(index) => WELCOME_RECENT + index,
-            None => WELCOME_OPEN,
-        };
-        let pointed = match self.hover {
-            Hover::Welcome(0) => Some(WELCOME_OPEN),
-            Hover::Welcome(index) => Some(WELCOME_RECENT + index - 1),
-            _ => None,
-        };
-        for (row, text, color) in fixed.into_iter().chain(heading).chain(projects) {
-            // Строка, не поместившаяся над строкой статуса, не рисуется.
-            if (row + 1) * line_height > text_height(height, scale) {
-                continue;
-            }
-            let top = (row * line_height) as i32;
-            if row == chosen {
-                canvas.fill(0.0, width, top, line_height, theme.selection);
-            } else if pointed == Some(row) {
-                let lit = blend(theme.background, theme.selection, super::HOVER_ROW);
-                canvas.fill(0.0, width, top, line_height, lit);
-            }
-            self.write(canvas, scale, text, (left, top), color);
-        }
-    }
-
     /// Число рядов, которые вкладки занимают в полосе шириной `width` пикселей, не меньше одного.
     pub fn tab_rows(&mut self, scale: f32, tabs: &[Editor], width: usize) -> usize {
         let cell = self.cell_width(scale);
@@ -386,34 +289,6 @@ impl Painter {
         }
     }
 
-    /// Рисует иконку `sign` цветом `color` от точки (`left`, `top`).
-    pub(super) fn sign(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        sign: char,
-        left: f32,
-        top: i32,
-        color: u32,
-    ) {
-        if self.signs.0 != scale {
-            self.signs = (scale, HashMap::new());
-        }
-        let fonts = &mut self.fonts;
-        let laid = (self.signs.1.entry(sign)).or_insert_with(|| {
-            shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, icons::FAMILY)
-        });
-        draw(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            left,
-            top,
-            color,
-        );
-    }
-
     /// Рисует панель файлов: видимые строки дерева. Строка файла `shown` подсвечена;
     /// выбранная строка выделена, пока панель принимает клавиши (`focused`); имена из `marked`
     /// написаны цветом изменённого.
@@ -501,141 +376,6 @@ impl Painter {
 }
 
 impl Painter {
-    /// Рисует колонку авторов строк слева от редактора `editor`:
-    /// у каждой строки - дата последней правки и автор. `blames` - по записи на строку файла.
-    pub fn authors(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        blames: &[Option<Blame>],
-        editor: &Editor,
-    ) {
-        let top = editor.top();
-        let theme = self.theme;
-        let Area { width, height, .. } = canvas.area;
-        canvas.fill(0.0, width as f32, 0, height, theme.chrome);
-        let (line_height, cell) = (line_height(scale), self.cell_width(scale));
-        let offset = (top * line_height as f64).round() as usize;
-        let (first, hidden) = (offset / line_height, offset % line_height);
-        let rows = (text_height(height, scale) + hidden).div_ceil(line_height);
-        let fit = ((width as f32 / cell) as usize).saturating_sub(2);
-        let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));
-        for (place, line) in shown.enumerate() {
-            let Some(Some(written)) = blames.get(line) else {
-                continue;
-            };
-            let text = format!("{} {}", date(written.time), written.author);
-            let text: String = text.chars().take(fit).collect();
-            let y = (place * line_height) as i32 - hidden as i32;
-            self.write(canvas, scale, &text, (cell, y), theme.dim);
-        }
-        // Под колонкой продолжается строка статуса.
-        let status = text_height(height, scale);
-        canvas.fill(
-            0.0,
-            width as f32,
-            status as i32,
-            height - status,
-            theme.chrome,
-        );
-    }
-
-    /// Левый верхний угол и ширина всплывающего списка строк `rows` (подпись и пояснение справа)
-    /// у точки `at` в области `area`: список целиком остаётся внутри области.
-    fn popup_place(
-        &mut self,
-        at: (f64, f64),
-        scale: f32,
-        (count, widest): (usize, usize),
-        area: Area,
-        files: bool,
-    ) -> Rect {
-        let cell = self.cell_width(scale);
-        let icon = if files { ICON_CELLS } else { 0 };
-        let width = (widest + 5 + icon) as f32 * cell;
-        let height = count.min(POPUP_ROWS) * line_height(scale);
-        let left = (at.0 as f32).min(area.width as f32 - width).max(0.0);
-        let top = (at.1 as i32)
-            .min(text_height(area.height, scale) as i32 - height as i32)
-            .max(0);
-
-        Rect {
-            left,
-            top,
-            width,
-            height,
-        }
-    }
-
-    /// Строка всплывающего списка, открытого у точки `at`, под точкой `point`.
-    pub fn popup_row(
-        &mut self,
-        point: (f64, f64),
-        (at, scrolled): ((f64, f64), f64),
-        scale: f32,
-        size: (usize, usize),
-        area: Area,
-        files: bool,
-    ) -> Option<usize> {
-        let place = self.popup_place(at, scale, size, area, files);
-        let line = line_height(scale) as f64;
-        let row = ((point.1 - f64::from(place.top)) / line + scrolled) as usize;
-
-        (place.contains(point) && row < size.0).then_some(row)
-    }
-
-    /// Рисует всплывающий список `rows` с шириной `widest` знаков (`widest`) у точки `at`,
-    /// прокрученный до `scrolled` (дробно): строка `picked` выделена. Видно не больше
-    /// `POPUP_ROWS` строк.
-    #[allow(clippy::too_many_arguments)]
-    pub fn popup<L: AsRef<str>, H: AsRef<str>>(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (at, scrolled): ((f64, f64), f64),
-        (rows, widest): (&[(L, H)], usize),
-        picked: usize,
-        files: bool,
-        marks: &[Vec<usize>],
-    ) {
-        let theme = self.theme;
-        let Rect {
-            left, top, width, ..
-        } = self.popup_place(at, scale, (rows.len(), widest), canvas.area, files);
-        let (line_height, cell) = (line_height(scale), self.cell_width(scale));
-        let height = rows.len().min(POPUP_ROWS) * line_height;
-        canvas.framed((left, left + width), top, height, theme.dim, theme.chrome);
-        // Строки - в части под рамкой: сдвинутая на долю строки за её края не выходит.
-        let offset = (scrolled * line_height as f64).round() as usize;
-        let (first, hidden) = (offset / line_height, (offset % line_height) as i32);
-        let mut part = canvas.part(0, top.max(0) as usize, canvas.area.width, height);
-        let canvas = &mut part;
-        let shown = rows.iter().enumerate().skip(first).take(POPUP_ROWS + 1);
-        for (row, (text, hint)) in shown {
-            let (text, hint) = (text.as_ref(), hint.as_ref());
-            let y = ((row - first) * line_height) as i32 - hidden;
-            if row == picked {
-                canvas.fill(left, left + width, y, line_height, theme.selection);
-            }
-            // Строка о месте в файле ("путь:строка") начинается со значка типа файла.
-            let mut start = left + cell;
-            if files {
-                let path = text.rsplit_once(':').map_or(text, |(path, _)| path);
-                let (sign, tint) = icons::file(path.rsplit('/').next().unwrap_or(path));
-                self.sign(canvas, scale, sign, start, y, tint.unwrap_or(theme.dim));
-                start += ICON_CELLS as f32 * cell;
-            }
-            // Буквы, совпавшие с быстрым поиском, - на подложке.
-            for &mark in marks.get(row).map(Vec::as_slice).unwrap_or_default() {
-                let x = start + mark as f32 * cell;
-                canvas.fill(x, x + cell, y, line_height, theme.found);
-            }
-            self.write(canvas, scale, text, (start, y), theme.text);
-            let aside = left + width - (hint.chars().count() + 1) as f32 * cell;
-            self.write(canvas, scale, hint, (aside, y), theme.dim);
-        }
-    }
-
     /// Рисует в верхних строках панели файлов шапку: первая строка `lines` яркая, остальные
     /// приглушены.
     pub fn header(&mut self, canvas: &mut Canvas, scale: f32, lines: &[String]) {
@@ -711,106 +451,15 @@ fn name(editor: &Editor) -> std::borrow::Cow<'_, str> {
         .to_string_lossy()
 }
 
-/// Кэш разложенных подписей: подпись и номер кадра, в котором она была нужна последний раз.
-/// Масштаб сменился - кэш пустеет; переполнился - уходят подписи, не нужные в прошлом кадре
-/// (ячейки таблиц, пути, строки авторов), а частые остаются.
-#[derive(Default)]
-pub struct Labels {
-    scale: f32,
-    frame: u64,
-    laid: HashMap<String, (Laid, u64)>,
-}
-
-impl Labels {
-    /// Начался новый кадр.
-    pub(super) fn next_frame(&mut self) {
-        self.frame += 1;
-    }
-}
-
-/// Разложенная подпись `text` из кэша; строка ключа выделяется только при промахе.
-pub(super) fn label<'a>(
-    labels: &'a mut Labels,
-    fonts: &mut FontSystem,
-    text: impl AsRef<str>,
-    scale: f32,
-) -> &'a Laid {
-    let text = text.as_ref();
-    if labels.scale != scale {
-        (labels.scale, labels.laid) = (scale, HashMap::new());
-    }
-    if labels.laid.len() > LABELS {
-        let recent = labels.frame.saturating_sub(1);
-        labels.laid.retain(|_, (_, used)| *used >= recent);
-    }
-    let frame = labels.frame;
-    if let Some((_, used)) = labels.laid.get_mut(text) {
-        *used = frame;
-    } else {
-        labels
-            .laid
-            .insert(text.to_owned(), (shape(fonts, text, scale), frame));
-    }
-
-    &labels.laid[text].0
-}
-
 #[cfg(test)]
 mod tests {
     use pepe_core::Entry;
-
-    #[test]
-    fn label_cache_drops_only_labels_unused_lately() {
-        let mut painter = Painter::new();
-        let Painter { labels, fonts, .. } = &mut painter;
-        label(labels, fonts, "строка статуса", 1.0);
-        for index in 0..=LABELS {
-            label(labels, fonts, index.to_string(), 1.0);
-        }
-        // Следующий кадр: нужна только строка статуса - старые ячейки уходят, она остаётся.
-        labels.next_frame();
-        labels.next_frame();
-        label(labels, fonts, "строка статуса", 1.0);
-        label(labels, fonts, "новое", 1.0);
-        assert!(labels.laid.contains_key("строка статуса"));
-        assert!(labels.laid.len() <= 3);
-    }
-
-    #[test]
-    fn popup_row_follows_the_fractional_scroll() {
-        let mut painter = Painter::new();
-        let area = Area {
-            left: 0,
-            top: 0,
-            width: 800,
-            height: 600,
-        };
-        let rows: Vec<(String, &str)> = (0..40).map(|row| (format!("строка {row}"), "")).collect();
-        let size = (rows.len(), widest(&rows));
-        let line = line_height(1.0) as f64;
-        let at = (100.0, 50.0);
-        let mut row = |y: f64, scrolled| {
-            painter.popup_row((120.0, y), (at, scrolled), 1.0, size, area, false)
-        };
-        assert_eq!(row(50.0 + 0.5 * line, 0.0), Some(0));
-        assert_eq!(row(50.0 + 2.5 * line, 0.0), Some(2));
-        // Прокрутка на полторы строки: под той же точкой - строка на полторы ниже.
-        assert_eq!(row(50.0 + 0.2 * line, 1.5), Some(1));
-        assert_eq!(row(50.0 + 0.6 * line, 1.5), Some(2));
-        // Над списком и левее - мимо.
-        assert_eq!(row(40.0, 0.0), None);
-        assert_eq!(
-            painter.popup_row((10.0, 60.0), (at, 0.0), 1.0, size, area, false),
-            None
-        );
-    }
 
     use super::{super::tests::editor, *};
     use crate::theme::Theme;
 
     const BACKGROUND: u32 = Theme::DARK.background;
     const STATUS_BACKGROUND: u32 = Theme::DARK.chrome;
-    const SELECTION: u32 = Theme::DARK.selection;
     const SHOWN: u32 = Theme::DARK.shown;
 
     const WIDTH: usize = 1000;
@@ -856,48 +505,6 @@ mod tests {
         assert!(!on_grip(1.0, 0, 1.0));
         assert!(on_grip(262.0, 260, 1.0) && on_grip(257.0, 260, 1.0));
         assert!(!on_grip(264.0, 260, 1.0));
-    }
-
-    #[test]
-    fn welcome_rows_are_found_and_the_picked_one_is_highlighted() {
-        let row = line_height(1.0) as f64;
-        // Редактор в 10 строк: девять строк текста и строка статуса.
-        let height = line_height(1.0) * 10;
-        let at = |rows: f64| welcome_row(row * rows, height, 1.0);
-        assert_eq!(at(1.5), None);
-        assert_eq!(at(3.5), Some(0));
-        assert_eq!(at(5.5), None);
-        assert_eq!(at(6.5), Some(1));
-        assert_eq!(at(8.5), Some(3));
-        // Строка статуса и всё ниже неё - не список.
-        assert_eq!(at(9.5), None);
-        assert_eq!(welcome_fit(height, 1.0), 3);
-        assert_eq!(welcome_fit(line_height(1.0) * 4, 1.0), 0);
-        // Редактор в 4 строки: на строке пункта "Открыть папку" стоит строка статуса.
-        assert_eq!(welcome_row(row * 3.5, line_height(1.0) * 4, 1.0), None);
-
-        let area = Area {
-            left: 0,
-            top: 0,
-            width: WIDTH,
-            height: HEIGHT,
-        };
-        let recent = [
-            ("/p/a".into(), "~/a".to_owned()),
-            ("/p/b".into(), "~/b".to_owned()),
-        ];
-        let mut pixels = vec![0; WIDTH * HEIGHT];
-        Painter::new().welcome(&mut Canvas::new(&mut pixels, WIDTH, area), 1.0, &recent, 2);
-        let row = line_height(1.0);
-
-        // Выделен второй недавний проект, а не пункт "Открыть папку" и не первый проект.
-        // В области в 200 пикселей над строкой статуса помещаются оба проекта.
-        assert_eq!(pixels[7 * row * WIDTH], SELECTION);
-        assert_eq!(pixels[8 * row * WIDTH], 0);
-        assert_eq!(pixels[6 * row * WIDTH], 0);
-        assert_eq!(pixels[3 * row * WIDTH], 0);
-        let open = &pixels[3 * row * WIDTH..4 * row * WIDTH];
-        assert!(open.iter().any(|&pixel| pixel != 0));
     }
 
     #[test]

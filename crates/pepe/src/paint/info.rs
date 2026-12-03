@@ -92,7 +92,7 @@ impl Painter {
         }
         for row in rows.iter().take(shown) {
             let tint = row.code.then_some((row.colors, 0, &theme.syntax));
-            let laid = super::chrome::label(&mut self.labels, &mut self.fonts, row.text, scale);
+            let laid = super::labels::label(&mut self.labels, &mut self.fonts, row.text, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw_tinted(canvas, fonts, glyphs, laid, (x, y), theme.text, tint);
             y += line as i32;

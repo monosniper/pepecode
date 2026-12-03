@@ -2,7 +2,7 @@
 //! и предпросмотр файла выбранной строки.
 
 use super::{
-    Area, Canvas, Hover, Painter, blend, chrome::label, draw_tinted, icons, line_height,
+    Area, Canvas, Hover, Painter, blend, draw_tinted, icons, labels::label, line_height,
     text_height,
 };
 
