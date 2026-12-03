@@ -5,7 +5,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, Place, Work, rows, setup};
+use super::{App, Ask, Follow, Place, rows, setup};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";

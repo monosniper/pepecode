@@ -7,7 +7,7 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
-use super::{App, Follow, Work, Zone, layout, pane, scale, setup, text_height};
+use super::{App, Follow, Zone, layout, pane, scale, setup, text_height};
 use crate::paint;
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
