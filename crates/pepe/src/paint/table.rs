@@ -140,7 +140,7 @@ impl Painter {
                 canvas.fill(0.0, width as f32, y, line, theme.shown);
             } else if index == cursor.line {
                 canvas.fill(0.0, width as f32, y, line, theme.selection);
-            } else if index % 2 == 0 {
+            } else if index.is_multiple_of(2) {
                 canvas.fill(
                     0.0,
                     width as f32,
