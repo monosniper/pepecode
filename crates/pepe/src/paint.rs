@@ -441,21 +441,10 @@ impl Painter {
             line_height(scale),
             theme.chrome,
         );
-        let status = shape(&mut self.fonts, status, scale);
-        draw(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            &status,
-            0.0,
-            status_top,
-            theme.dim,
-        );
+        self.write(canvas, scale, status, (0.0, status_top), theme.dim);
         // Справа - то, что относится к выделению.
-        let aside = shape(&mut self.fonts, aside, scale);
-        let right = width as f32 - aside.width - self.cell_width(scale);
-        let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-        draw(canvas, fonts, glyphs, &aside, right, status_top, theme.dim);
+        let right = width as f32 - self.measure(aside, scale) - self.cell_width(scale);
+        self.write(canvas, scale, aside, (right, status_top), theme.dim);
     }
 
     fn text(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, caret: bool) {

@@ -1,6 +1,6 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, текст докблока и код с подсветкой.
 
-use super::{Canvas, ERROR_COLOR, Painter, draw, draw_tinted, line_height, shape, text_height};
+use super::{Canvas, ERROR_COLOR, Painter, draw_tinted, line_height, text_height};
 use crate::syntax::Span;
 
 /// Наибольшее число строк подсказки: остальное обрезается.
@@ -93,23 +93,14 @@ impl Painter {
             _ => ERROR_COLOR,
         };
         for text in &wrapped {
-            let laid = shape(&mut self.fonts, text, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                &laid,
-                x,
-                y,
-                color,
-            );
+            self.write(canvas, scale, text, (x, y), color);
             y += line as i32;
         }
         for row in rows.iter().take(shown) {
-            let laid = shape(&mut self.fonts, row.text, scale);
             let tint = row.code.then_some((row.colors, 0, &theme.syntax));
+            let laid = super::chrome::label(&mut self.labels, &mut self.fonts, row.text, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw_tinted(canvas, fonts, glyphs, &laid, (x, y), theme.text, tint);
+            draw_tinted(canvas, fonts, glyphs, laid, (x, y), theme.text, tint);
             y += line as i32;
         }
     }

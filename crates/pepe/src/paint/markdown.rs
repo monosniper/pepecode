@@ -35,6 +35,8 @@ struct Laid {
 pub struct Document {
     key: Option<(usize, usize, u32)>,
     lines: Vec<Laid>,
+    /// Куски каждой строки, разложенные шейпером один раз вместе с документом.
+    shaped: Vec<Vec<super::Laid>>,
     height: f32,
 }
 
@@ -62,18 +64,30 @@ impl Painter {
             let (lines, height) = lay(found, columns, line);
             self.document = Document {
                 key: Some(key),
+                shaped: (lines.iter())
+                    .map(|laid| {
+                        (laid.runs.iter())
+                            .map(|(text, _)| shape(&mut self.fonts, text, scale * laid.size))
+                            .collect()
+                    })
+                    .collect(),
                 lines,
                 height,
             };
         }
+        let Self {
+            document,
+            fonts,
+            glyphs,
+            ..
+        } = self;
         let view = (height as f32 - line).max(1.0);
         let rows = (editor.rows().saturating_sub(1)).max(1) as f32;
         let share = (editor.top() as f32 / rows).clamp(0.0, 1.0);
-        let shift = share * (self.document.height - view).max(0.0);
+        let shift = share * (document.height - view).max(0.0);
         let left = MARGIN * cell;
         let color = |class: Class| theme.syntax[class.index()];
-        for index in 0..self.document.lines.len() {
-            let laid = &self.document.lines[index];
+        for (laid, shaped) in document.lines.iter().zip(&document.shaped) {
             let top = (laid.top - shift + line / 2.0) as i32;
             let tall = (line * laid.size) as usize;
             if top + tall as i32 <= 0 {
@@ -103,9 +117,8 @@ impl Painter {
                 continue;
             }
             let mut at = x;
-            let runs = laid.runs.clone();
-            let (size, heading, header) = (laid.size, laid.heading, laid.header);
-            for (text, style) in runs {
+            let (heading, header) = (laid.heading, laid.header);
+            for ((_, style), laid_run) in laid.runs.iter().zip(shaped) {
                 let paint = match () {
                     _ if heading => color(Class::Function),
                     _ if style.code => color(Class::String),
@@ -115,20 +128,11 @@ impl Painter {
                     _ if style.strike => theme.dim,
                     _ => theme.text,
                 };
-                let laid_run = shape(&mut self.fonts, &text, scale * size);
                 let span = laid_run.width;
                 if style.code {
                     canvas.fill(at, at + span, top, tall, theme.shown);
                 }
-                draw(
-                    canvas,
-                    &mut self.fonts,
-                    &mut self.glyphs,
-                    &laid_run,
-                    at,
-                    top,
-                    paint,
-                );
+                draw(canvas, fonts, glyphs, laid_run, at, top, paint);
                 if style.link || style.strike {
                     let y = if style.link {
                         top + tall as i32 - 2

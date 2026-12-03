@@ -2,7 +2,8 @@
 //! и предпросмотр файла выбранной строки.
 
 use super::{
-    Area, Canvas, Hover, Painter, blend, draw_tinted, icons, line_height, shape, text_height,
+    Area, Canvas, Hover, Painter, blend, chrome::label, draw_tinted, icons, line_height,
+    text_height,
 };
 
 /// Наибольшая ширина окошка в ячейках и поля окошка от краёв редактора в строках.
@@ -223,10 +224,10 @@ impl Painter {
                         canvas.fill(from, to, top, line, theme.found);
                     }
                 }
-                let laid = shape(&mut self.fonts, &shown, scale);
                 let tint = Some((row.colors, byte(row.text, skip), &theme.syntax));
+                let laid = label(&mut self.labels, &mut self.fonts, &shown, scale);
                 let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-                draw_tinted(canvas, fonts, glyphs, &laid, (x, top), theme.text, tint);
+                draw_tinted(canvas, fonts, glyphs, laid, (x, top), theme.text, tint);
             }
         }
         // Черта между списком и предпросмотром.
