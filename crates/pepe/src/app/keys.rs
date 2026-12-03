@@ -5,7 +5,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, OPENING, Place, rows};
+use super::{App, Ask, Follow, OPENING, Place, rows, setup};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
@@ -66,11 +66,7 @@ impl App {
             return self.typed(&event);
         }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
-            return if shift {
-                self.connectors()
-            } else {
-                self.open_setup()
-            };
+            return self.open_setup(if shift { setup::CONNECTIONS } else { 0 });
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             match letter {

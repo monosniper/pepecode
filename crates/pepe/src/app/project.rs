@@ -160,6 +160,7 @@ impl App {
         self.stamps.remove(path);
         self.blames.remove(path);
         self.changes.remove(path);
+        self.idle();
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
@@ -211,7 +212,7 @@ impl App {
         // Нижняя строка панели - кнопка настроек.
         let panel = layout(window, self.split).panel.height;
         if self.mouse.y >= panel.saturating_sub(paint::line_height(scale)) as f64 {
-            return self.open_setup();
+            return self.open_setup(0);
         }
         // Шапка просмотра переключает панель между всем проектом и изменёнными файлами.
         let above = (self.head().len() * paint::line_height(scale)) as f64;

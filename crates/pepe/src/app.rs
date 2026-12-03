@@ -148,7 +148,7 @@ pub enum Event {
     /// Подготовка просмотра дошла до шага с этим номером.
     Step(usize),
     /// Отчёт о подключениях записан в этот файл, либо текст ошибки.
-    Connected(Result<PathBuf, String>),
+    Connected(String),
     /// Файлы, изменённые от ревизии просмотра.
     Reviewed(Vec<Hit>),
     /// Строки файла, изменённые от ревизии просмотра.
@@ -241,8 +241,10 @@ struct App {
     settings: settings::Settings,
     /// Меню по правой кнопке: точка в редакторе, у которой оно открыто, и выбранная строка.
     menu: Option<(f64, f64, usize)>,
-    /// Выбранная строка экрана настроек, пока он показан.
-    setup: Option<usize>,
+    /// Выбранные раздел и строка экрана настроек, пока он показан.
+    setup: Option<(usize, usize)>,
+    /// Строки последнего отчёта о подключениях.
+    report: Vec<String>,
     /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
     chats: HashMap<PathBuf, (crate::chat::Chat, usize)>,
     /// Запросы разрешений от чатов: стенограмма, номер запроса, вопрос, входные данные вызова.
@@ -357,7 +359,9 @@ impl App {
         self.spun = self.spin().map(|(frame, _)| frame);
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         let changed = self.changed();
-        let setup = self.setup.map(|picked| (picked, self.setup_rows()));
+        let setup = self
+            .setup
+            .map(|(section, row)| (section, row, self.setup_rows(section)));
         let steps = self.viewing.map(|step| (step, self.steps(step)));
         let head = self.head();
         // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
@@ -432,9 +436,9 @@ impl App {
         {
             self.painter.bar(&mut pane, scale, editor, bar);
         }
-        if let Some((picked, rows)) = setup {
+        if let Some((section, row, rows)) = &setup {
             self.painter
-                .menu(&mut pane, scale, "Настройки", &rows, picked);
+                .form(&mut pane, scale, &setup::SECTIONS, *section, rows, *row);
         } else if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.recent, self.picked);
@@ -666,6 +670,8 @@ impl App {
                     String::new(),
                 ),
                 Ask::Chat => ("Claude", String::new()),
+                Ask::Gitlab => ("Узел GitLab, например git.example.ru", String::new()),
+                Ask::Claude => ("Команда запуска Claude Code", String::new()),
                 Ask::Create => ("Новый файл (с / в конце - папка)", String::new()),
                 Ask::Rename => ("Новое имя", String::new()),
             };
@@ -957,18 +963,7 @@ impl ApplicationHandler<Event> for App {
                 self.viewing = None;
                 return self.say(error);
             }
-            Event::Connected(Err(error)) => return self.say(error),
-            Event::Connected(Ok(report)) => {
-                // Отчёт собран заново: открытая вкладка с прежним получает новый текст.
-                match self.tab_of(&report) {
-                    Some(index) => {
-                        self.activate(index);
-                        self.sync();
-                    }
-                    None => self.open_file(report),
-                }
-                return;
-            }
+            Event::Connected(report) => self.report = report.lines().map(str::to_owned).collect(),
             // Без изменений список не заменяет дерево файлов.
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
@@ -1383,6 +1378,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         providing: HashSet::new(),
         settings: settings.clone(),
         setup: None,
+        report: Vec::new(),
         menu: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),

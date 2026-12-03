@@ -44,6 +44,9 @@ pub(super) enum Ask {
     Review,
     /// Сообщение Claude.
     Chat,
+    /// Узел GitLab и команда Claude Code: значения настроек с экрана настроек.
+    Gitlab,
+    Claude,
 }
 
 /// Строка ввода на месте строки статуса.
@@ -171,6 +174,7 @@ impl App {
                 }
             }
             Some(Ask::Chat) => self.tell(),
+            Some(Ask::Gitlab | Ask::Claude) => self.typed_setting(),
             Some(Ask::Create) => self.create(),
             Some(Ask::Rename) => self.rename(),
             None => {}

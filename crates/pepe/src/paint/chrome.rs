@@ -98,8 +98,6 @@ fn places(tabs: &[Editor], cell: f32, width: f32) -> impl Iterator<Item = (usize
 
 /// Строки стартового экрана, считая от верха редактора: заголовок, пункт "Открыть папку",
 /// подпись списка и первый недавний проект.
-/// Строка, с которой начинается список экрана настроек.
-const MENU_TOP: usize = 3;
 const WELCOME_TITLE: usize = 1;
 const WELCOME_OPEN: usize = 3;
 const WELCOME_RECENT: usize = 6;
@@ -125,16 +123,6 @@ pub fn welcome_row(y: f64, height: usize, scale: f32) -> Option<usize> {
         }
         _ => None,
     }
-}
-
-/// Строка экрана со списком (`Painter::menu`) под точкой на высоте `y` от верха редактора
-/// высотой `height`.
-pub fn menu_row(y: f64, height: usize, scale: f32) -> Option<usize> {
-    let row = (y / line_height(scale) as f64) as usize;
-    // Строка статуса и всё ниже неё - не список.
-    let listed = row < text_height(height, scale) / line_height(scale);
-
-    row.checked_sub(MENU_TOP).filter(|_| listed)
 }
 
 /// Строка дерева под точкой на высоте `y` от верха панели.
@@ -183,44 +171,6 @@ impl Painter {
             let top = (row * line_height) as i32;
             if row == chosen {
                 canvas.fill(0.0, width, top, line_height, theme.selection);
-            }
-            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                left,
-                top,
-                color,
-            );
-        }
-    }
-
-    /// Рисует поверх пустого редактора экран со списком: заголовок `title` и строки `rows`,
-    /// строка `picked` выделена.
-    pub fn menu(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        title: &str,
-        rows: &[String],
-        picked: usize,
-    ) {
-        let theme = self.theme;
-        let Area { width, height, .. } = canvas.area;
-        let line_height = line_height(scale);
-        let left = WELCOME_LEFT * self.cell_width(scale);
-        let rows = rows.iter().enumerate();
-        let rows = rows.map(|(index, row)| (MENU_TOP + index, row.as_str(), theme.text));
-        for (row, text, color) in [(WELCOME_TITLE, title, theme.dim)].into_iter().chain(rows) {
-            // Строка, не поместившаяся над строкой статуса, не рисуется.
-            if (row + 1) * line_height > text_height(height, scale) {
-                continue;
-            }
-            let top = (row * line_height) as i32;
-            if row == MENU_TOP + picked {
-                canvas.fill(0.0, width as f32, top, line_height, theme.selection);
             }
             let laid = label(&mut self.labels, &mut self.fonts, text, scale);
             draw(

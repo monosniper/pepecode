@@ -16,7 +16,7 @@ use std::{
 
 use pepe_core::{Command, Cursor};
 
-use super::{App, Ask, BRANCHING, CONNECTING, Event, Follow, Hit, VIEWING};
+use super::{App, Ask, BRANCHING, Event, Follow, Hit, VIEWING};
 use crate::git::{self, Blame, Review};
 
 /// Шаги подготовки просмотра, по порядку: их номера приходят событием `Step`.
@@ -300,31 +300,12 @@ impl App {
             let _ = proxy.send_event(Event::Changed(path, git::changed(&diff)));
         });
     }
-
-    /// Ctrl+Shift+запятая: собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab,
-    /// ключи SSH) и открывает его вкладкой.
-    pub(super) fn connectors(&mut self) {
-        let Some(report) = crate::log::state().map(|state| state.join("connectors.txt")) else {
-            return self.say("не найден каталог состояния: не задан HOME".into());
-        };
-        let root = self.has_project().then(|| self.tree.root().to_owned());
-        let (gitlab, proxy) = (self.gitlab.clone(), self.proxy.clone());
-        self.begin(CONNECTING);
-        thread::spawn(move || {
-            let written = (report.parent().map_or(Ok(()), fs::create_dir_all))
-                .and_then(|()| fs::write(&report, connectors(root.as_deref(), &gitlab)))
-                .map(|()| report.clone())
-                .map_err(|error| format!("{}: {error}", report.display()));
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Connected(written));
-        });
-    }
 }
 
 /// Отчёт о подключениях: git, GitHub, GitLab, ключи SSH. Спрашивает программы и серверы, поэтому
 /// вызывается из фонового потока. Значения токенов и пароль из адреса origin в отчёт не попадают;
 /// токен GitLab уходит только на узел `gitlab` из настроек.
-fn connectors(root: Option<&Path>, gitlab: &str) -> String {
+pub(super) fn connectors(root: Option<&Path>, gitlab: &str) -> String {
     let told = |program: &str, arguments: &[&str]| call(program, arguments, None, None, PROBE).ok();
     let or = |answer: Option<String>, none: &str| {
         let answer = answer.map(|said| said.trim().to_owned());
@@ -358,20 +339,36 @@ fn connectors(root: Option<&Path>, gitlab: &str) -> String {
     let origin = origin.as_deref().and_then(git::origin);
     let origin = origin.map_or("нет".into(), |(host, path)| format!("{host}: {path}"));
     let mut report = vec![
-        "Подключения PepeCode. Файл собирается заново при каждом открытии; правки в нём ни на что не влияют.".to_owned(),
-        String::new(),
         format!("git: {}", or(told("git", &["--version"]), "не установлен")),
-        format!("  имя: {}", or(told("git", &["config", "--global", "user.name"]), "не задано")),
-        format!("  почта: {}", or(told("git", &["config", "--global", "user.email"]), "не задана")),
+        format!(
+            "  имя: {}",
+            or(
+                told("git", &["config", "--global", "user.name"]),
+                "не задано"
+            )
+        ),
+        format!(
+            "  почта: {}",
+            or(
+                told("git", &["config", "--global", "user.email"]),
+                "не задана"
+            )
+        ),
         format!("  origin проекта: {origin}"),
         String::new(),
         "GitHub".to_owned(),
-        format!("  gh: {}", or(told("gh", &["api", "user", "--jq", ".login"]), "не установлен или не вошёл")),
+        format!(
+            "  gh: {}",
+            or(
+                told("gh", &["api", "user", "--jq", ".login"]),
+                "не установлен или не вошёл"
+            )
+        ),
         format!("  SSH: {}", ssh("github.com")),
         String::new(),
     ];
     if gitlab.is_empty() {
-        report.push("GitLab: узел не задан. Строка `gitlab = git.example.ru` в настройках.".into());
+        report.push("GitLab: узел не задан".into());
     } else {
         let token = env::var("GITLAB_TOKEN")
             .ok()

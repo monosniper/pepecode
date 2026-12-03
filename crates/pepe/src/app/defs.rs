@@ -276,6 +276,17 @@ impl App {
         self.rest();
     }
 
+    /// Останавливает серверы языков, файлов которых не осталось во вкладках: следующий открытый
+    /// файл языка запустит сервер заново.
+    pub(super) fn idle(&mut self) {
+        let open = (0..self.tabs.len()).filter_map(|index| self.language(index));
+        let needed: Vec<&String> = open
+            .filter_map(|language| self.provided.get(&language.module()))
+            .collect();
+        self.services.retain(|command, _| needed.contains(&command));
+        self.rest();
+    }
+
     /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла
     /// и читают его с диска, вопрос о нём отменяется.
     pub(super) fn shut(&mut self, file: &std::path::Path) {

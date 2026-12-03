@@ -1,90 +1,183 @@
-//! Экран настроек: строки с переключателями на месте редактора. Выбор записывается в файл
-//! настроек и применяется сразу.
+//! Экран настроек на месте редактора: разделы и строки с переключателями. Выбор записывается
+//! в файл настроек и применяется сразу.
 
 use std::{fs, io, thread};
 
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Event, TUNING, pane, scale};
-use crate::{paint, settings, syntax::Language, theme};
+use super::{App, Ask, CONNECTING, Event, Prompt, TUNING, pane, scale, vcs};
+use crate::{
+    paint::{self, Control, Field, Spot},
+    settings,
+    syntax::Language,
+    theme::{self, Theme},
+};
 
-/// Строки экрана до модулей языков: тема, размер шрифта, автор строки.
-const FIXED: usize = 3;
-/// Строки после модулей языков: файл настроек и отчёт о подключениях.
-const FILE: usize = FIXED + Language::MODULES.len();
-const CONNECTORS: usize = FILE + 1;
+pub(super) const SECTIONS: [&str; 4] = ["Вид", "Языки", "Подключения", "Claude Code"];
+/// Номер раздела подключений.
+pub(super) const CONNECTIONS: usize = 2;
 
 impl App {
-    /// Ctrl+запятая и кнопка в панели файлов: показывает экран настроек.
-    pub(super) fn open_setup(&mut self) {
-        self.setup = Some(self.setup.unwrap_or(0));
+    /// Показывает экран настроек на разделе `section`.
+    pub(super) fn open_setup(&mut self, section: usize) {
+        self.setup = Some((section, 0));
         self.focus(false);
+        if section == CONNECTIONS && self.report.is_empty() {
+            self.connectors();
+        }
         self.redraw();
     }
 
-    /// Строки экрана настроек с нынешними значениями.
-    pub(super) fn setup_rows(&self) -> Vec<String> {
-        let switch = |on| if on { "вкл" } else { "выкл" };
+    /// Строки раздела `section` с нынешними значениями.
+    pub(super) fn setup_rows(&self, section: usize) -> Vec<Field> {
         let now = &self.settings;
-        let size = (now.zoom * paint::FONT_SIZE).round();
-        let mut rows = vec![
-            format!("Тема                 ‹ {} ›", now.theme_name),
-            format!("Размер шрифта        ‹ {size} ›"),
-            format!("Автор строки (blame) {}", switch(now.blame)),
-        ];
-        let languages = Language::MODULES.iter().zip(now.languages);
-        rows.extend(languages.map(|(name, on)| format!("Язык {name:<16}{}", switch(on))));
-        rows.push("Файл настроек: языковые серверы, GitLab, Claude, свои цвета…".into());
-        rows.push("Подключения: git, GitHub, GitLab, ключи…".into());
+        let row = |label: &str, control| Field {
+            label: label.to_owned(),
+            control,
+        };
+        let info = |text: &str| row(text, Control::Info);
+        match section {
+            0 => {
+                let cards = theme::NAMES.iter().filter_map(|name| {
+                    let theme = Theme::named(name)?;
 
-        rows
+                    Some((
+                        (*name).to_owned(),
+                        theme.background,
+                        theme.text,
+                        theme.syntax[0],
+                    ))
+                });
+                let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
+                let size = (now.zoom * paint::FONT_SIZE).round();
+                vec![
+                    row("", Control::Swatches(cards.collect(), chosen.unwrap_or(0))),
+                    row(
+                        "Размер шрифта",
+                        Control::Value(format!("‹ {size} ›   от 8 до 40")),
+                    ),
+                    row(
+                        "Свои цвета поверх темы",
+                        Control::Value("открыть файл настроек…".into()),
+                    ),
+                ]
+            }
+            1 => {
+                let languages = Language::MODULES.iter().enumerate();
+                let rows = languages.map(|(module, name)| {
+                    let on = now.languages[module];
+                    let state = match (on, self.provided.get(&module)) {
+                        (false, _) => "выключен",
+                        (_, _) if self.providing.contains(&module) => "готовлю языковой сервер…",
+                        (_, Some(command)) if command.is_empty() => "только подсветка",
+                        (_, Some(command)) if self.services.contains_key(command) => {
+                            "сервер запущен"
+                        }
+                        _ => "сервер запустится с первым открытым файлом",
+                    };
+
+                    row(name, Control::Toggle(on, state.into()))
+                });
+                let mut rows: Vec<Field> = rows.collect();
+                rows.push(info(""));
+                rows.push(info(
+                    "Язык - это подсветка и языковой сервер: Ctrl+B, Ctrl+Alt+B, Alt+F7.",
+                ));
+                rows.push(info("Сервера нет - редактор ставит его сам."));
+
+                rows
+            }
+            CONNECTIONS => {
+                let host = if now.gitlab.is_empty() {
+                    "не задан"
+                } else {
+                    &now.gitlab
+                };
+                let mut rows = vec![
+                    row(
+                        "Узел GitLab",
+                        Control::Value(format!("{host}   Enter - изменить")),
+                    ),
+                    row("Проверить подключения", Control::Value(String::new())),
+                    info(""),
+                ];
+                rows.extend(self.report.iter().map(|line| info(line)));
+
+                rows
+            }
+            _ => vec![
+                row(
+                    "Команда запуска",
+                    Control::Value(format!("{}   Enter - изменить", now.claude)),
+                ),
+                info(""),
+                info("Ctrl+L - сообщение Claude, из вкладки чата - в этот чат."),
+                info("Ctrl+Shift+L - сохранённые чаты."),
+                info("Ctrl+Enter и Ctrl+Delete - ответ на запрос разрешения."),
+                info("Режим разрешений и модель задаются аргументами команды."),
+            ],
+        }
     }
 
-    /// Клавиша на экране настроек: стрелки вверх и вниз выбирают строку, влево и вправо меняют
-    /// значение, Enter и пробел переключают или открывают, Escape закрывает экран.
+    /// Клавиша на экране настроек: вверх и вниз - строки, Tab и Shift+Tab - разделы, влево
+    /// и вправо меняют значение, Enter и пробел переключают или открывают, Escape закрывает.
     pub(super) fn setup_key(&mut self, key: &Key) {
-        let Some(row) = self.setup else {
+        let Some((section, row)) = self.setup else {
             return;
         };
+        let last = self.setup_rows(section).len().saturating_sub(1);
         match key {
             Key::Named(NamedKey::Escape) => self.setup = None,
-            Key::Named(NamedKey::ArrowDown) => self.setup = Some((row + 1).min(CONNECTORS)),
-            Key::Named(NamedKey::ArrowUp) => self.setup = Some(row.saturating_sub(1)),
-            Key::Named(NamedKey::ArrowLeft) => self.tune(row, -1),
+            Key::Named(NamedKey::ArrowDown) => self.setup = Some((section, (row + 1).min(last))),
+            Key::Named(NamedKey::ArrowUp) => self.setup = Some((section, row.saturating_sub(1))),
+            Key::Named(NamedKey::Tab) => {
+                let step = if self.modifiers.shift_key() {
+                    SECTIONS.len() - 1
+                } else {
+                    1
+                };
+
+                return self.open_setup((section + step) % SECTIONS.len());
+            }
+            Key::Named(NamedKey::ArrowLeft) => self.tune(section, row, -1, None),
             Key::Named(NamedKey::ArrowRight | NamedKey::Enter | NamedKey::Space) => {
-                self.tune(row, 1)
+                self.tune(section, row, 1, None);
             }
             _ => return,
         }
         self.redraw();
     }
 
-    /// Щелчок на экране настроек выбирает строку под указателем и переключает её.
+    /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.
     pub(super) fn setup_click(&mut self) {
-        let Some(surface) = &self.surface else {
+        let (Some((section, _)), Some(surface)) = (self.setup, &self.surface) else {
             return;
         };
         let window = surface.window();
-        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-        if let Some(row) =
-            paint::menu_row(self.pointer.y, height, scale).filter(|&row| row <= CONNECTORS)
+        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+        let rows = self.setup_rows(section);
+        let point = (self.pointer.x, self.pointer.y);
+        match self
+            .painter
+            .form_spot(point, scale, SECTIONS.len(), &rows, area)
         {
-            self.setup = Some(row);
-            self.tune(row, 1);
-            self.redraw();
+            Some(Spot::Section(section)) => self.open_setup(section),
+            Some(Spot::Row(row, card)) => {
+                self.setup = Some((section, row));
+                self.tune(section, row, 1, card);
+                self.redraw();
+            }
+            None => {}
         }
     }
 
-    /// Меняет значение строки `row` на шаг `step` и записывает его в файл настроек.
-    fn tune(&mut self, row: usize, step: isize) {
-        // Прошлая запись ещё идёт: новая прочла бы файл без неё.
-        if self.busy.contains(&TUNING) {
-            return;
-        }
+    /// Меняет значение строки `row` раздела `section` на шаг `step` (или на карточку `card`)
+    /// либо выполняет её действие.
+    fn tune(&mut self, section: usize, row: usize, step: isize, card: Option<usize>) {
         let now = &self.settings;
         let switch = |on: bool| if on { "off" } else { "on" }.to_owned();
-        let (key, value) = match row {
-            0 => {
+        let (key, value) = match (section, row) {
+            (0, 0) => {
                 let names = theme::NAMES;
                 let at = names
                     .iter()
@@ -92,33 +185,56 @@ impl App {
                     .unwrap_or(0);
                 let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
 
-                ("theme".to_owned(), names[next].to_owned())
+                ("theme".to_owned(), names[card.unwrap_or(next)].to_owned())
             }
-            1 => {
+            (0, 1) => {
                 let size = (now.zoom * paint::FONT_SIZE).round() + step as f32;
+                let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
 
-                (
-                    "font_size".into(),
-                    size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end())
-                        .to_string(),
-                )
+                ("font_size".into(), size.to_string())
             }
-            2 => ("blame".into(), switch(now.blame)),
-            FILE => return self.open_settings(),
-            CONNECTORS => {
-                self.setup = None;
-
-                return self.connectors();
-            }
-            _ => {
-                let module = row - FIXED;
-
-                (
-                    format!("language.{}", Language::MODULES[module]),
-                    switch(now.languages[module]),
-                )
-            }
+            (0, _) => return self.open_settings(),
+            (1, module) if module < Language::MODULES.len() => (
+                format!("language.{}", Language::MODULES[module]),
+                switch(now.languages[module]),
+            ),
+            (CONNECTIONS, 0) => return self.edit(Ask::Gitlab, now.gitlab.clone()),
+            (CONNECTIONS, 1) => return self.connectors(),
+            (3, 0) => return self.edit(Ask::Claude, now.claude.clone()),
+            _ => return,
         };
+        self.store(key, value);
+    }
+
+    /// Открывает строку ввода значения настройки с нынешним значением.
+    fn edit(&mut self, ask: Ask, text: String) {
+        self.prompt = Some(Prompt { ask, text });
+        self.redraw();
+    }
+
+    /// Enter в строке ввода значения настройки.
+    pub(super) fn typed_setting(&mut self) {
+        let Some(prompt) = self.prompt.take() else {
+            return;
+        };
+        let key = if prompt.ask == Ask::Gitlab {
+            "gitlab"
+        } else {
+            "claude"
+        };
+        self.store(key.into(), prompt.text.trim().to_owned());
+        // Отчёт о подключениях относился к прежнему узлу.
+        self.report.clear();
+        self.redraw();
+    }
+
+    /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
+    /// событием `Tuned`.
+    fn store(&mut self, key: String, value: String) {
+        // Прошлая запись ещё идёт: новая прочла бы файл без неё.
+        if self.busy.contains(&TUNING) {
+            return;
+        }
         let Some(path) = settings::path() else {
             return self.say("не найден каталог настроек: не задан HOME".into());
         };
@@ -154,5 +270,21 @@ impl App {
             }
             Err(error) => self.say(error),
         }
+    }
+
+    /// Собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для
+    /// раздела подключений; он приходит событием `Connected`.
+    pub(super) fn connectors(&mut self) {
+        if self.busy.contains(&CONNECTING) {
+            return;
+        }
+        let root = self.has_project().then(|| self.tree.root().to_owned());
+        let (gitlab, proxy) = (self.gitlab.clone(), self.proxy.clone());
+        self.begin(CONNECTING);
+        thread::spawn(move || {
+            let report = vcs::connectors(root.as_deref(), &gitlab);
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Connected(report));
+        });
     }
 }
