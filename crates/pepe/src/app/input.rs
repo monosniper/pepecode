@@ -29,7 +29,9 @@ impl super::App {
         match prompt.ask {
             Ask::Find => self.painter.findbar_input(point, scale, area, input),
             Ask::Grep | Ask::File | Ask::Symbol => {
-                self.painter.finder_input(point, scale, area, input)
+                let compact = prompt.ask != Ask::Grep;
+                self.painter
+                    .finder_input(point, scale, (area, compact), input)
             }
             // Остальные строки ввода - в строке статуса: " подпись: текст".
             ask => {

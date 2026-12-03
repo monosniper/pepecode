@@ -71,6 +71,16 @@ pub(super) struct PictureView {
 }
 
 impl PictureView {
+    /// Масштаб картинки в области `room`: заданный или вписанный целиком в пределах масштаба.
+    pub(super) fn zoom_in(&self, room: (usize, usize)) -> Zoom {
+        let size = (self.picture.width, self.picture.height);
+
+        self.zoom.unwrap_or(Zoom {
+            scale: crate::paint::fit_zoom(size, room).clamp(super::zoom::LEAST, super::zoom::MOST),
+            center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
+        })
+    }
+
     pub(super) fn new(picture: Picture) -> Self {
         Self {
             picture: Arc::new(picture),

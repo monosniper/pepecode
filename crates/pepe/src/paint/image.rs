@@ -22,33 +22,28 @@ pub fn fit_zoom(size: (usize, usize), room: (usize, usize)) -> f32 {
     fitted as f32 / size.0.max(1) as f32
 }
 
+/// Как рисуется показанная картинка в этом кадре.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub zoom: Zoom,
+    /// Кадр анимации.
+    pub frame: usize,
+    /// Картинка - кадр видео: поверх неё кнопка проигрывания.
+    pub video: bool,
+}
+
 impl Painter {
-    /// Задаёт масштаб показанной картинки; `None` - вписана целиком.
-    pub fn zoom(&mut self, zoom: Option<Zoom>) {
-        self.zoom = zoom;
-    }
-
-    /// Задаёт, кадр ли видео показанная картинка: тогда поверх неё кнопка проигрывания.
-    pub fn video(&mut self, video: bool) {
-        self.video = video;
-    }
-
     /// Середина и радиус кнопки проигрывания в области `room`.
     fn play_place(scale: f32, room: (usize, usize)) -> ((f32, f32), f32) {
         ((room.0 as f32 / 2.0, room.1 as f32 / 2.0), 32.0 * scale)
     }
 
     /// Указатель на кнопке проигрывания видео в области `room`.
-    pub fn play_at(&self, point: (f64, f64), scale: f32, room: (usize, usize)) -> bool {
+    pub fn play_at(point: (f64, f64), scale: f32, room: (usize, usize)) -> bool {
         let ((x, y), radius) = Self::play_place(scale, room);
         let (dx, dy) = (point.0 as f32 - x, point.1 as f32 - y);
 
-        self.video && dx.hypot(dy) <= radius
-    }
-
-    /// Задаёт кадр анимации показанной картинки.
-    pub fn frame(&mut self, frame: usize) {
-        self.frame = frame;
+        dx.hypot(dy) <= radius
     }
 
     /// Кнопки масштаба в области шириной `width` и высотой текста `height`.
@@ -82,9 +77,9 @@ impl Painter {
         places.iter().position(|place| place.contains(point))
     }
 
-    /// Рисует картинку в области высотой `height`: в масштабе `zoom` (или вписанной целиком)
-    /// ближайшим пикселем, и кнопки масштаба.
-    pub(super) fn image(&mut self, canvas: &mut Canvas, scale: f32, height: usize) {
+    /// Рисует картинку в области высотой `height` по `shot` ближайшим пикселем, и кнопки
+    /// масштаба.
+    pub(super) fn image(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: Shot) {
         let Some(picture) = self.picture.clone() else {
             return;
         };
@@ -94,11 +89,8 @@ impl Painter {
         if room.0 == 0 || height == 0 || size.0 == 0 || size.1 == 0 {
             return;
         }
-        let zoom = self.zoom.unwrap_or(Zoom {
-            scale: fit_zoom(size, room),
-            center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
-        });
-        let frame = self.frame.min(picture.frames.len().saturating_sub(1));
+        let zoom = shot.zoom;
+        let frame = shot.frame.min(picture.frames.len().saturating_sub(1));
         let shown = match frame {
             0 => &picture.pixels,
             _ => &picture.frames[frame].0,
@@ -136,7 +128,7 @@ impl Painter {
             canvas.blit((pixels, room.0), room.1, 0, 0);
         }
         // Кнопка проигрывания видео: круг с треугольником посередине.
-        if self.video {
+        if shot.video {
             let ((x, y), radius) = Self::play_place(scale, room);
             let lit = self.hover == Hover::Play;
             let fill = if lit { 0x000000 } else { 0x202020 };
@@ -221,12 +213,10 @@ mod tests {
             assert_eq!(painter.zoom_button(middle, 1.0, room), Some(index));
         }
         assert_eq!(painter.zoom_button((10.0, 10.0), 1.0, room), None);
-        // Кнопка проигрывания - только у кадра видео, кругом посередине.
-        assert!(!painter.play_at((400.0, 250.0), 1.0, room));
-        painter.video(true);
-        assert!(painter.play_at((400.0, 250.0), 1.0, room));
-        assert!(painter.play_at((420.0, 250.0), 1.0, room));
-        assert!(!painter.play_at((440.0, 280.0), 1.0, room));
+        // Кнопка проигрывания - кругом посередине.
+        assert!(Painter::play_at((400.0, 250.0), 1.0, room));
+        assert!(Painter::play_at((420.0, 250.0), 1.0, room));
+        assert!(!Painter::play_at((440.0, 280.0), 1.0, room));
     }
     use std::sync::Arc;
 
@@ -242,13 +232,17 @@ mod tests {
         };
         painter.picture(Some(Arc::new(picture)));
         // Масштаб 100: в области 400x200 картинка 200x100 по центру, кнопки - внизу справа.
-        painter.zoom(Some(Zoom {
-            scale: 100.0,
-            center: (1.0, 0.5),
-        }));
+        let shot = Shot {
+            zoom: Zoom {
+                scale: 100.0,
+                center: (1.0, 0.5),
+            },
+            frame: 0,
+            video: false,
+        };
         let mut pixels = vec![0; 400 * 200];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 400);
-        painter.image(&mut canvas, 1.0, 200);
+        painter.image(&mut canvas, 1.0, 200, shot);
         let background = painter.theme.background;
         assert_eq!(pixels[100 * 400 + 150], 0xff0000);
         assert_eq!(pixels[100 * 400 + 250], blend(background, 0x0000ff, 0x80));

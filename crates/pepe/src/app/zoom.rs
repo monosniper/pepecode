@@ -7,11 +7,11 @@ use super::{
     App,
     view::{PictureView, View},
 };
-use crate::paint::{self, Zoom, fit_zoom};
+use crate::paint::{self, Zoom};
 
 /// Пределы масштаба и шаг кнопки.
-const LEAST: f32 = 0.02;
-const MOST: f32 = 32.0;
+pub(super) const LEAST: f32 = 0.02;
+pub(super) const MOST: f32 = 32.0;
 const STEP: f32 = 1.25;
 /// Во сколько раз меняет масштаб одна строка прокрутки колеса или тачпада.
 const PER_LINE: f32 = 1.08;
@@ -46,17 +46,10 @@ impl App {
 
     /// Масштаб показанной картинки: заданный или вписанный целиком.
     pub(super) fn picture_zoom(&self) -> Option<Zoom> {
-        let (path, size) = self.shown_picture()?;
+        let (path, _) = self.shown_picture()?;
         let (room, _) = self.picture_room()?;
 
-        Some(
-            self.picture_view(path)
-                .and_then(|view| view.zoom)
-                .unwrap_or(Zoom {
-                    scale: fit_zoom(size, room).clamp(LEAST, MOST),
-                    center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
-                }),
-        )
+        Some(self.picture_view(path)?.zoom_in(room))
     }
 
     /// Меняет масштаб в `factor` раз так, что точка `anchor` области остаётся на месте.
@@ -162,7 +155,7 @@ impl App {
         self.picture_view(path)
             .is_some_and(|view| view.video.is_some())
             && self.pane_free()
-            && self.painter.play_at(point, scale, room)
+            && paint::Painter::play_at(point, scale, room)
     }
 
     /// Нажатие над картинкой: кнопка масштаба срабатывает, мимо кнопок - начинается сдвиг.

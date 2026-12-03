@@ -654,19 +654,23 @@ impl App {
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         let shown_picture =
             behind.and_then(|editor| view::picture_of(&self.views, editor.buffer().path()));
-        let zoom = shown_picture.and_then(|view| view.zoom);
-        let video = shown_picture.is_some_and(|view| view.video.is_some());
-        self.painter.zoom(zoom);
         let animation = animated
             .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
             .map(|(_, index)| index);
         self.shown_frame = animation;
-        self.painter.frame(animation.unwrap_or(0));
-        self.painter.video(video);
+        let room = (
+            layout.pane.width,
+            paint::text_height(layout.pane.height, scale),
+        );
+        let shot = shown_picture.map(|view| paint::Shot {
+            zoom: view.zoom_in(room),
+            frame: animation.unwrap_or(0),
+            video: view.video.is_some(),
+        });
         self.painter.pane(
             &mut pane,
             scale,
-            (behind, &behind_decor),
+            (behind, &behind_decor, shot),
             self.caret && !grepping,
             (&status, &aside),
         );
@@ -791,7 +795,6 @@ impl App {
             );
         }
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
-        self.painter.compact(modal);
         if modal {
             let typed = (self.find.prompt.as_ref()).map_or("", |prompt| prompt.field.text.as_str());
             let root_name = (self.tree.root().file_name())
@@ -813,6 +816,7 @@ impl App {
                 input,
                 (count, &row),
                 (top, picked),
+                true,
             );
         }
         if grepping {
@@ -834,6 +838,7 @@ impl App {
                 input,
                 (count, &row),
                 (top, picked),
+                false,
             );
             // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.
             let picked = self

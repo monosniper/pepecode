@@ -443,14 +443,18 @@ impl App {
                 }
                 if self.listing_modal() {
                     let top = self.find.hits_scroll.top();
-                    let row = self.painter.finder_at(point, scale, pane, top).flatten();
+                    let row = (self.painter)
+                        .finder_at(point, scale, (pane, true), top)
+                        .flatten();
                     let hover = row.map_or(Hover::Nothing, Hover::Line);
 
                     return (hover, row.is_some());
                 }
                 if self.grepping() {
                     let top = self.find.grep.scroll.top();
-                    let row = self.painter.finder_at(point, scale, pane, top).flatten();
+                    let row = (self.painter)
+                        .finder_at(point, scale, (pane, false), top)
+                        .flatten();
                     let hover = row.map_or(Hover::Nothing, Hover::Line);
 
                     return (hover, row.is_some());

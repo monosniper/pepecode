@@ -36,8 +36,9 @@ pub struct Frame {
 }
 
 impl Painter {
-    /// Место окошка в редакторе `area`.
-    pub fn finder_frame(&mut self, scale: f32, area: Area) -> Frame {
+    /// Место окошка в редакторе `area`; `compact` - окошко без предпросмотра (поиск файла и
+    /// символа).
+    pub fn finder_frame(&mut self, scale: f32, area: Area, compact: bool) -> Frame {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let columns = ((area.width as f32 / cell) as usize)
             .saturating_sub(4)
@@ -47,13 +48,13 @@ impl Painter {
         let body = lines.saturating_sub(2 * MARGIN + HEAD + 1);
         // Окошко без предпросмотра (поиск файла и символа) - весь его рост под список, но не
         // выше 20 строк.
-        let rows = match self.compact {
+        let rows = match compact {
             true => body.clamp(1, 20),
             false => ((body as f32 * LIST_SHARE) as usize)
                 .max(3)
                 .min(body.max(1)),
         };
-        let preview = if self.compact {
+        let preview = if compact {
             0
         } else {
             body.saturating_sub(rows + 1)
@@ -78,9 +79,9 @@ impl Painter {
         HEAD + frame.rows + preview + 1
     }
 
-    /// Стоит ли точка `point` редактора над предпросмотром.
+    /// Стоит ли точка `point` редактора над предпросмотром окошка поиска по проекту.
     pub fn over_preview(&mut self, point: (f64, f64), scale: f32, area: Area) -> bool {
-        let frame = self.finder_frame(scale, area);
+        let frame = self.finder_frame(scale, area, false);
         let line = line_height(scale) as f64;
         let top = f64::from(frame.top) + (HEAD + frame.rows + 1) as f64 * line;
         let left = f64::from(frame.left);
@@ -97,10 +98,10 @@ impl Painter {
         &mut self,
         point: (f64, f64),
         scale: f32,
-        area: Area,
+        (area, compact): (Area, bool),
         input: super::Input,
     ) -> Option<usize> {
-        let frame = self.finder_frame(scale, area);
+        let frame = self.finder_frame(scale, area, compact);
         let (cell, line) = (self.cell_width(scale), line_height(scale) as f64);
         let top = f64::from(frame.top) + line;
         let (x, right) = (frame.left + cell, frame.left + frame.width);
@@ -119,10 +120,10 @@ impl Painter {
         &mut self,
         point: (f64, f64),
         scale: f32,
-        area: Area,
+        (area, compact): (Area, bool),
         scrolled: f64,
     ) -> Option<Option<usize>> {
-        let frame = self.finder_frame(scale, area);
+        let frame = self.finder_frame(scale, area, compact);
         let line = line_height(scale) as f64;
         let (left, top) = (f64::from(frame.left), f64::from(frame.top));
         let height = Self::finder_height(&frame) as f64 * line;
@@ -141,7 +142,7 @@ impl Painter {
 
     /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, `count` строк (строку по
     /// номеру даёт `row_at`, спрашиваются только видимые) с верхом списка `top` (дробным: список
-    /// едет плавно), выбранная `picked`, и предпросмотр её файла.
+    /// едет плавно), выбранная `picked`, и предпросмотр её файла, если окошко не `compact`.
     #[allow(clippy::too_many_arguments)]
     pub fn finder<'r>(
         &mut self,
@@ -151,9 +152,10 @@ impl Painter {
         input: super::Input,
         (count, row_at): (usize, &dyn Fn(usize) -> Row<'r>),
         (top, picked): (f64, usize),
+        compact: bool,
     ) {
         let theme = self.theme;
-        let frame = self.finder_frame(scale, canvas.area);
+        let frame = self.finder_frame(scale, canvas.area, compact);
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let (left, right) = (frame.left, frame.left + frame.width);
         let height = Self::finder_height(&frame) * line;
@@ -231,10 +233,11 @@ impl Painter {
         }
     }
 
-    /// Область предпросмотра в редакторе `area` (от его левого верхнего угла) вместе со
-    /// строкой под ней: её занимает отступ окошка. `None` - места под предпросмотр нет.
+    /// Область предпросмотра окошка поиска по проекту в редакторе `area` (от его левого
+    /// верхнего угла) вместе со строкой под ней: её занимает отступ окошка. `None` - места под
+    /// предпросмотр нет.
     pub fn peek_area(&mut self, scale: f32, area: Area) -> Option<Area> {
-        let frame = self.finder_frame(scale, area);
+        let frame = self.finder_frame(scale, area, false);
         let line = line_height(scale);
         let top = frame.top as usize + first_row(&frame) * line;
 
@@ -334,18 +337,21 @@ mod tests {
             width: 1000,
             height: 700,
         };
-        let frame = painter.finder_frame(1.0, area);
+        let frame = painter.finder_frame(1.0, area, false);
         let line = line_height(1.0) as f64;
         let list = f64::from(frame.top) + HEAD as f64 * line;
         let x = f64::from(frame.left) + 50.0;
-        let mut at = |y: f64, top| painter.finder_at((x, list + y), 1.0, area, top);
+        let mut at = |y: f64, top| painter.finder_at((x, list + y), 1.0, (area, false), top);
         assert_eq!(at(0.5 * line, 0.0), Some(Some(0)));
         assert_eq!(at(1.5 * line, 0.0), Some(Some(1)));
         // Прокрутка на 2.5 строки: под той же точкой - строка на 2.5 ниже.
         assert_eq!(at(0.6 * line, 2.5), Some(Some(3)));
         // Строка ввода окошка - в окошке, но не строка списка; мимо окошка - `None`.
         assert_eq!(at(-0.5 * line, 0.0), Some(None));
-        assert_eq!(painter.finder_at((1.0, list), 1.0, area, 0.0), None);
+        assert_eq!(
+            painter.finder_at((1.0, list), 1.0, (area, false), 0.0),
+            None
+        );
     }
 
     #[test]

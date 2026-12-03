@@ -318,7 +318,7 @@ impl App {
             return 1;
         };
 
-        self.painter.finder_frame(scale, area).preview.max(1)
+        self.painter.finder_frame(scale, area, false).preview.max(1)
     }
 
     /// Сколько строк списка видно в окошке.
@@ -327,7 +327,9 @@ impl App {
             return 1;
         };
 
-        self.painter.finder_frame(scale, area).rows
+        (self.painter)
+            .finder_frame(scale, area, self.listing_modal())
+            .rows
     }
 
     /// Место в тексте предпросмотра под указателем (граница символов) и символ под ним.
@@ -355,7 +357,9 @@ impl App {
         };
         let point = (self.mouse.at.x, self.mouse.at.y);
         let at = (self.mouse.zone == super::Zone::Pane)
-            .then(|| (self.painter).finder_at(point, scale, area, self.find.grep.scroll.top()))
+            .then(|| {
+                (self.painter).finder_at(point, scale, (area, false), self.find.grep.scroll.top())
+            })
             .flatten();
         let over_peek = self.painter.over_preview(point, scale, area);
         match at {

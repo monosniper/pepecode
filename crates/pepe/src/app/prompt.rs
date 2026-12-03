@@ -508,7 +508,9 @@ impl App {
         );
         let point = (self.mouse.at.x, self.mouse.at.y);
         let at = (self.mouse.zone == super::Zone::Pane)
-            .then(|| (self.painter).finder_at(point, scale, area, self.find.hits_scroll.top()))
+            .then(|| {
+                (self.painter).finder_at(point, scale, (area, true), self.find.hits_scroll.top())
+            })
             .flatten();
         match at {
             Some(Some(index)) => {
