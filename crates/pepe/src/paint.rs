@@ -95,6 +95,9 @@ pub struct Painter {
     rows: HashMap<usize, Row>,
     /// Ширина кадра, масштаб и число цифр в номерах строк, для которых разложены `rows`.
     rows_for: (usize, f32, usize),
+    /// Свои разложенные строки и их ключ у редактора предпросмотра поиска по проекту: он
+    /// рисуется в том же кадре, что редактор под окошком.
+    peek_rows: (HashMap<usize, Row>, (usize, f32, usize)),
     /// Масштаб и ширина символа при нём.
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
@@ -298,6 +301,7 @@ impl Painter {
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0),
+            peek_rows: (HashMap::new(), (0, 0.0, 0)),
             cell: (0.0, 0.0),
             labels: (0.0, HashMap::new()),
             signs: (0.0, HashMap::new()),
@@ -702,6 +706,11 @@ impl Painter {
     /// Задаёт вхождения поиска, которые подсвечиваются в тексте.
     pub fn mark(&mut self, marks: Arc<Vec<(usize, usize, usize)>>) {
         self.marks = marks;
+    }
+
+    /// Цвета подсветки, заданные сейчас.
+    pub fn tinted(&self) -> Option<Arc<Colors>> {
+        self.tints.clone()
     }
 
     /// Задаёт цвета подсветки синтаксиса показанного файла; `None` - текст одного цвета.

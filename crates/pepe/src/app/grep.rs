@@ -313,7 +313,7 @@ impl App {
         let editor = self.tabs.get(self.active)?;
         let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
 
-        self.painter.locate(x, y, height, scale, editor)
+        self.painter.peek_locate((x, y), height, scale, editor).0
     }
 
     /// Нажатие мыши при открытом окошке: строка списка выбирается (второе подряд открывает
@@ -407,7 +407,7 @@ impl App {
         let editor = self.tabs.get(self.active)?;
         let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
 
-        self.painter.cell(x, y, height, scale, editor)
+        self.painter.peek_locate((x, y), height, scale, editor).1
     }
 
     /// Указатель двинулся при зажатой кнопке в предпросмотре: выделение тянется за ним.

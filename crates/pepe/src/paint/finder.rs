@@ -262,7 +262,33 @@ impl Painter {
         let mut part = canvas.part(left, top, width, height - line);
         part.fill(0.0, width as f32, 0, height - line, background);
         let mut part = canvas.part(left, top, width, height);
+        self.swap_peek();
         self.text(&mut part, scale, editor, caret);
+        self.swap_peek();
+    }
+
+    /// Меняет местами разложенные строки основного редактора и предпросмотра.
+    fn swap_peek(&mut self) {
+        std::mem::swap(&mut self.rows, &mut self.peek_rows.0);
+        std::mem::swap(&mut self.rows_for, &mut self.peek_rows.1);
+    }
+
+    /// Место и символ в тексте предпросмотра под точкой `x`, `y` его области высотой `height`.
+    pub fn peek_locate(
+        &mut self,
+        (x, y): (f64, f64),
+        height: usize,
+        scale: f32,
+        editor: &pepe_core::Editor,
+    ) -> (Option<pepe_core::Cursor>, Option<pepe_core::Cursor>) {
+        self.swap_peek();
+        let found = (
+            self.locate(x, y, height, scale, editor),
+            self.cell(x, y, height, scale, editor),
+        );
+        self.swap_peek();
+
+        found
     }
 }
 

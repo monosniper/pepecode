@@ -566,6 +566,10 @@ impl App {
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let question = self.question();
         let grepping = self.grepping();
+        let from = (self.grep.peek.as_ref())
+            .filter(|_| grepping)
+            .and_then(|peek| peek.from.as_ref())
+            .and_then(|path| self.tab_of(path));
         // Окошко поиска по файлу: набранное и счётчик найденного ("0" - ничего).
         let finding = (self.prompt.as_ref())
             .filter(|prompt| prompt.ask == Ask::Find)
@@ -635,9 +639,13 @@ impl App {
         );
         // Экран настроек стоит на месте редактора.
         let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
-        // Под окошком поиска по проекту редактор не рисуется: показанная вкладка - в его
-        // предпросмотре.
-        let behind = editor.filter(|_| !grepping);
+        // Под окошком поиска по проекту - вкладка, показанная до него: показанная сейчас
+        // вкладка - файл предпросмотра в окошке.
+        let behind = match from {
+            Some(index) => self.tabs.get(index),
+            None => editor.filter(|_| !grepping),
+        };
+        let apart = grepping && from.is_some_and(|index| index != self.active);
         self.painter.annotate(note);
         self.painter.changed(changed);
         let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
@@ -660,15 +668,40 @@ impl App {
         self.painter.problems(underlines.unwrap_or_default());
         self.painter.broken(problems::broken(&self.problems));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
-        self.painter
-            .pane(&mut pane, scale, behind, self.caret, (&status, &aside));
-        if let Some(editor) = editor
+        // Вкладка под окошком рисуется своими цветами, без знаков и ошибок показанной.
+        let shown_tint = self.painter.tinted();
+        if apart {
+            let colors = behind.and_then(|editor| self.colors.get(editor.buffer().path()));
+            self.painter.tint(colors.cloned());
+            self.painter.foldable(Arc::default());
+            self.painter.contracts(Arc::default());
+            self.painter.ups(Arc::default());
+            self.painter.problems(Arc::default());
+            self.painter.link(None);
+        }
+        self.painter.pane(
+            &mut pane,
+            scale,
+            behind,
+            self.caret && !grepping,
+            (&status, &aside),
+        );
+        if apart {
+            self.painter.tint(shown_tint);
+            let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
+            self.painter.foldable(foldable.cloned().unwrap_or_default());
+            let underlines =
+                editor.map(|editor| problems::underlines(&self.problems, editor.buffer().path()));
+            self.painter.problems(underlines.unwrap_or_default());
+        }
+        if let Some(editor) = behind
             && bar != 0
+            && !grepping
         {
             self.painter.bar(&mut pane, scale, editor, bar);
         }
 
-        if let Some(editor) = editor.filter(|editor| editor.buffer().is_supported()) {
+        if let Some(editor) = editor.filter(|editor| editor.buffer().is_supported() && !grepping) {
             self.painter.marks(&mut pane, scale, editor);
         }
         if let Some((section, row, rows)) = &setup {
