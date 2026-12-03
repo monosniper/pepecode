@@ -12,7 +12,7 @@ use crate::paint;
 const ITEMS: [(&str, &str); 6] = [
     ("Перейти к определению", "Ctrl+B"),
     ("Найти использования", "Alt+F7"),
-    ("Авторы строк", "Ctrl+Alt+A"),
+    ("Git Blame", "Ctrl+Alt+A"),
     ("Вырезать", "Ctrl+X"),
     ("Копировать", "Ctrl+C"),
     ("Вставить", "Ctrl+V"),
