@@ -9,7 +9,7 @@ use pepe_core::{Editor, Tree};
 use crate::git::{Blame, date};
 
 use super::{
-    Area, Canvas, Hover, Laid, Painter, blend, draw, icons, line_height, shape, shape_with,
+    Area, Canvas, Hover, Laid, Painter, Rect, blend, draw, icons, line_height, shape, shape_with,
     text_height,
 };
 
@@ -534,7 +534,7 @@ impl Painter {
         rows: &[(&str, &str)],
         area: Area,
         files: bool,
-    ) -> (f32, i32, f32) {
+    ) -> Rect {
         let cell = self.cell_width(scale);
         let longest = rows
             .iter()
@@ -547,7 +547,12 @@ impl Painter {
             .min(text_height(area.height, scale) as i32 - height as i32)
             .max(0);
 
-        (left, top, width)
+        Rect {
+            left,
+            top,
+            width,
+            height,
+        }
     }
 
     /// Строка всплывающего списка, открытого у точки `at`, под точкой `point`.
@@ -560,15 +565,11 @@ impl Painter {
         area: Area,
         files: bool,
     ) -> Option<usize> {
-        let (left, top, width) = self.popup_place(at, scale, rows, area, files);
+        let place = self.popup_place(at, scale, rows, area, files);
         let line = line_height(scale) as f64;
-        let inside = point.0 >= f64::from(left)
-            && point.0 < f64::from(left + width)
-            && point.1 >= f64::from(top)
-            && point.1 < f64::from(top) + (rows.len().min(POPUP_ROWS)) as f64 * line;
-        let row = ((point.1 - f64::from(top)) / line + scrolled) as usize;
+        let row = ((point.1 - f64::from(place.top)) / line + scrolled) as usize;
 
-        (inside && row < rows.len()).then_some(row)
+        (place.contains(point) && row < rows.len()).then_some(row)
     }
 
     /// Рисует всплывающий список у точки `at`, прокрученный до `scrolled` (дробно): строка
@@ -585,7 +586,9 @@ impl Painter {
         marks: &[Vec<usize>],
     ) {
         let theme = self.theme;
-        let (left, top, width) = self.popup_place(at, scale, rows, canvas.area, files);
+        let Rect {
+            left, top, width, ..
+        } = self.popup_place(at, scale, rows, canvas.area, files);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
         let height = rows.len().min(POPUP_ROWS) * line_height;
         // Рамка в один пиксель вокруг списка.
@@ -724,6 +727,35 @@ pub(super) fn label<'a>(
 #[cfg(test)]
 mod tests {
     use pepe_core::Entry;
+
+    #[test]
+    fn popup_row_follows_the_fractional_scroll() {
+        let mut painter = Painter::new();
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 600,
+        };
+        let names: Vec<String> = (0..40).map(|row| format!("строка {row}")).collect();
+        let rows: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "")).collect();
+        let line = line_height(1.0) as f64;
+        let at = (100.0, 50.0);
+        let mut row = |y: f64, scrolled| {
+            painter.popup_row((120.0, y), (at, scrolled), 1.0, &rows, area, false)
+        };
+        assert_eq!(row(50.0 + 0.5 * line, 0.0), Some(0));
+        assert_eq!(row(50.0 + 2.5 * line, 0.0), Some(2));
+        // Прокрутка на полторы строки: под той же точкой - строка на полторы ниже.
+        assert_eq!(row(50.0 + 0.2 * line, 1.5), Some(1));
+        assert_eq!(row(50.0 + 0.6 * line, 1.5), Some(2));
+        // Над списком и левее - мимо.
+        assert_eq!(row(40.0, 0.0), None);
+        assert_eq!(
+            painter.popup_row((10.0, 60.0), (at, 0.0), 1.0, &rows, area, false),
+            None
+        );
+    }
 
     use super::{super::tests::editor, *};
     use crate::theme::Theme;

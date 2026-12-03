@@ -327,6 +327,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finder_row_follows_the_fractional_scroll() {
+        let mut painter = Painter::new();
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 1000,
+            height: 700,
+        };
+        let frame = painter.finder_frame(1.0, area);
+        let line = line_height(1.0) as f64;
+        let list = f64::from(frame.top) + HEAD as f64 * line;
+        let x = f64::from(frame.left) + 50.0;
+        let mut at = |y: f64, top| painter.finder_at((x, list + y), 1.0, area, top);
+        assert_eq!(at(0.5 * line, 0.0), Some(Some(0)));
+        assert_eq!(at(1.5 * line, 0.0), Some(Some(1)));
+        // Прокрутка на 2.5 строки: под той же точкой - строка на 2.5 ниже.
+        assert_eq!(at(0.6 * line, 2.5), Some(Some(3)));
+        // Строка ввода окошка - в окошке, но не строка списка; мимо окошка - `None`.
+        assert_eq!(at(-0.5 * line, 0.0), Some(None));
+        assert_eq!(painter.finder_at((1.0, list), 1.0, area, 0.0), None);
+    }
+
+    #[test]
     fn far_match_shifts_the_line_into_view() {
         assert_eq!(skip((5, 10), 80), 0);
         assert_eq!(skip((100, 110), 80), 40);

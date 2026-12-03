@@ -1,7 +1,7 @@
 //! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: строка ввода, счётчик
 //! найденного и кнопки к предыдущему, следующему и закрытия.
 
-use super::{Area, Canvas, Hover, Painter, blend, line_height};
+use super::{Area, Canvas, Hover, Painter, Rect, blend, line_height};
 
 /// Ширина строки ввода в ячейках, ширина кнопки и отступ окошка от краёв.
 const FIELD: f32 = 28.0;
@@ -14,12 +14,28 @@ const RIGHT: f32 = 3.0;
 /// Кнопки окошка по порядку.
 pub const BUTTONS: [&str; 3] = ["↑", "↓", "×"];
 
-/// Где стоит окошко: левый край, верх, ширина, высота.
-fn place(area: Area, cell: f32, line: usize) -> (f32, i32, f32, usize) {
+/// Где стоит окошко.
+fn place(area: Area, cell: f32, line: usize) -> Rect {
     let width = (FIELD + COUNTER + BUTTON * BUTTONS.len() as f32 + 2.0 * MARGIN) * cell;
     let left = (area.width as f32 - width - RIGHT * cell).max(0.0);
 
-    (left, (line / 3) as i32, width, line + line / 2)
+    Rect {
+        left,
+        top: (line / 3) as i32,
+        width,
+        height: line + line / 2,
+    }
+}
+
+/// Строка ввода окошка `frame`.
+fn field(frame: Rect, cell: f32) -> Rect {
+    let left = frame.left + MARGIN * cell / 2.0;
+
+    Rect {
+        left,
+        width: frame.left + (MARGIN + FIELD) * cell - left,
+        ..frame
+    }
 }
 
 impl Painter {
@@ -32,15 +48,11 @@ impl Painter {
         area: Area,
     ) -> Option<Option<usize>> {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let (left, top, width, height) = place(area, cell, line);
-        let inside = point.0 >= f64::from(left)
-            && point.0 < f64::from(left + width)
-            && point.1 >= f64::from(top)
-            && point.1 < f64::from(top) + height as f64;
-        if !inside {
+        let frame = place(area, cell, line);
+        if !frame.contains(point) {
             return None;
         }
-        let buttons = left + (MARGIN + FIELD + COUNTER) * cell;
+        let buttons = frame.left + (MARGIN + FIELD + COUNTER) * cell;
         let column = (point.0 as f32 - buttons) / (BUTTON * cell);
 
         Some(
@@ -59,29 +71,23 @@ impl Painter {
         input: super::Input,
     ) -> Option<usize> {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let (left, top, _, height) = place(area, cell, line);
-        let field = (left + MARGIN * cell / 2.0, left + (MARGIN + FIELD) * cell);
-        let inside = point.0 >= f64::from(field.0)
-            && point.0 < f64::from(field.1)
-            && point.1 >= f64::from(top)
-            && point.1 < f64::from(top) + height as f64;
+        let frame = place(area, cell, line);
+        let left = frame.left + MARGIN * cell;
 
-        inside.then(|| {
-            super::input_at(
-                input,
-                point.0,
-                left + MARGIN * cell,
-                (FIELD - 1.0) as usize,
-                cell,
-            )
-        })
+        (field(frame, cell).contains(point))
+            .then(|| super::input_at(input, point.0, left, (FIELD - 1.0) as usize, cell))
     }
 
     /// Рисует окошко: набранное в поле `input` и `counter` ("3/17").
     pub fn findbar(&mut self, canvas: &mut Canvas, scale: f32, input: super::Input, counter: &str) {
         let theme = self.theme;
         let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let (left, top, width, height) = place(canvas.area, cell, line);
+        let Rect {
+            left,
+            top,
+            width,
+            height,
+        } = place(canvas.area, cell, line);
         let radius = 5.0 * scale;
         canvas.round(
             (left - 1.0, left + width + 1.0),
@@ -119,5 +125,44 @@ impl Painter {
             let color = if lit { theme.text } else { theme.dim };
             self.write(canvas, scale, *sign, (at, y), color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn findbar_buttons_and_field_are_hit_where_they_are_drawn() {
+        let mut painter = Painter::new();
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 1000,
+            height: 600,
+        };
+        let (cell, line) = (painter.cell_width(1.0), line_height(1.0));
+        let frame = place(area, cell, line);
+        let y = f64::from(frame.top) + frame.height as f64 / 2.0;
+        let buttons = frame.left + (MARGIN + FIELD + COUNTER) * cell;
+        for button in 0..BUTTONS.len() {
+            let x = buttons + (button as f32 + 0.5) * BUTTON * cell;
+            assert_eq!(
+                painter.findbar_at((f64::from(x), y), 1.0, area),
+                Some(Some(button))
+            );
+        }
+        // В окошке, но на счётчике - не кнопка; мимо окошка - `None`.
+        let counter = f64::from(buttons - cell);
+        assert_eq!(painter.findbar_at((counter, y), 1.0, area), Some(None));
+        assert_eq!(painter.findbar_at((5.0, y), 1.0, area), None);
+        let input = super::super::Input {
+            text: "поиск",
+            caret: 0,
+            selection: None,
+        };
+        let x = f64::from(frame.left + MARGIN * cell + 2.0 * cell);
+        assert_eq!(painter.findbar_input((x, y), 1.0, area, input), Some(2));
+        assert_eq!(painter.findbar_input((counter, y), 1.0, area, input), None);
     }
 }

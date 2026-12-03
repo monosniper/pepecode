@@ -1,6 +1,6 @@
 //! Вкладка архива: заголовок, строка о содержимом, кнопка распаковки и список файлов.
 
-use super::{Area, Canvas, Hover, Painter, blend, line_height, text_height};
+use super::{Area, Canvas, Hover, Painter, Rect, blend, line_height, text_height};
 
 /// Строка, с которой начинается список файлов: под заголовком, строкой о содержимом и кнопкой.
 const LIST: usize = 5;
@@ -13,29 +13,22 @@ impl Painter {
         (text_height(area.height, scale) / line).saturating_sub(LIST + 1)
     }
 
-    /// Прямоугольник кнопки распаковки с подписью `label`: левый край, верх, ширина, высота.
-    fn unpack_place(&mut self, scale: f32, label: &str) -> (f32, i32, f32, usize) {
+    /// Кнопка распаковки с подписью `label`.
+    fn unpack_place(&mut self, scale: f32, label: &str) -> Rect {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let width = (label.chars().count() + 4) as f32 * cell;
 
-        (
-            2.0 * cell,
-            (3 * line - line / 4) as i32,
-            width,
-            line + line / 2,
-        )
+        Rect {
+            left: 2.0 * cell,
+            top: (3 * line - line / 4) as i32,
+            width: (label.chars().count() + 4) as f32 * cell,
+            height: line + line / 2,
+        }
     }
 
     /// Указатель на кнопке распаковки.
     pub fn archive_button(&mut self, point: (f64, f64), scale: f32, label: &str) -> bool {
-        let (left, top, width, height) = self.unpack_place(scale, label);
         // Точка - от левого верхнего угла области редактора, как и место кнопки.
-        let (x, y) = point;
-
-        x >= f64::from(left)
-            && x < f64::from(left + width)
-            && y >= f64::from(top)
-            && y < f64::from(top) + height as f64
+        self.unpack_place(scale, label).contains(point)
     }
 
     /// Рисует вкладку архива `title`: строка `summary`, кнопка `button`, файлы `entries` (путь
@@ -61,7 +54,12 @@ impl Painter {
         let y = (line / 2 + line) as i32;
         self.write(canvas, scale, summary, (x, y), theme.dim);
         // Кнопка: под указателем ярче.
-        let (left, top_at, button_width, button_height) = self.unpack_place(scale, button);
+        let Rect {
+            left,
+            top: top_at,
+            width: button_width,
+            height: button_height,
+        } = self.unpack_place(scale, button);
         let lit = self.hover == Hover::Unpack;
         let fill = match lit {
             true => blend(theme.selection, theme.text, 40),
@@ -115,7 +113,7 @@ mod tests {
             bytes.to_string()
         });
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
-        let (left, top, ..) = painter.unpack_place(1.0, texts.2);
+        let Rect { left, top, .. } = painter.unpack_place(1.0, texts.2);
         let inside = (f64::from(left) + 5.0, f64::from(top) + 5.0);
         assert!(painter.archive_button(inside, 1.0, texts.2));
         assert!(!painter.archive_button((1.0, 1.0), 1.0, texts.2));

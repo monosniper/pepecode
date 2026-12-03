@@ -36,6 +36,30 @@ pub use info::InfoRow;
 pub use table::is_table;
 pub use title::{Button, title_button, title_height};
 
+/// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
+/// и высота в строках пикселей. Одно и то же место берут и отрисовка, и попадание указателя.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub left: f32,
+    pub top: i32,
+    pub width: f32,
+    pub height: usize,
+}
+
+impl Rect {
+    pub fn right(&self) -> f32 {
+        self.left + self.width
+    }
+
+    /// Лежит ли точка внутри: левый и верхний края - внутри, правый и нижний - снаружи.
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
+        x >= f64::from(self.left)
+            && x < f64::from(self.right())
+            && y >= f64::from(self.top)
+            && y < f64::from(self.top) + self.height as f64
+    }
+}
+
 /// Поле ввода для отрисовки: текст, курсор и выделение, номера символов.
 #[derive(Clone, Copy)]
 pub struct Input<'a> {

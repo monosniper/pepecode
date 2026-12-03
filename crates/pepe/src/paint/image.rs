@@ -1,6 +1,6 @@
 //! Картинка во вкладке: масштаб, сдвиг и кнопки масштаба внизу справа.
 
-use super::{Canvas, Hover, Painter, blend, line_height};
+use super::{Canvas, Hover, Painter, Rect, blend, line_height};
 
 /// Кнопки масштаба по порядку: мельче, вписать или 100%, крупнее.
 pub const ZOOM_BUTTONS: usize = 3;
@@ -51,20 +51,20 @@ impl Painter {
         self.frame = frame;
     }
 
-    /// Прямоугольники кнопок масштаба в области шириной `width` и высотой текста `height`:
-    /// левый край, верх, ширина, высота каждой.
-    fn zoom_places(
-        &mut self,
-        scale: f32,
-        (width, height): (usize, usize),
-    ) -> [(f32, i32, f32, usize); ZOOM_BUTTONS] {
+    /// Кнопки масштаба в области шириной `width` и высотой текста `height`.
+    fn zoom_places(&mut self, scale: f32, (width, height): (usize, usize)) -> [Rect; ZOOM_BUTTONS] {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let sizes = [3.0, 7.0, 3.0].map(|cells| cells * cell);
         let total: f32 = sizes.iter().sum();
         let mut left = width as f32 - total - 2.0 * cell;
         let top = height as i32 - (line * 2) as i32;
         sizes.map(|size| {
-            let place = (left, top, size, line + line / 2);
+            let place = Rect {
+                left,
+                top,
+                width: size,
+                height: line + line / 2,
+            };
             left += size;
             place
         })
@@ -79,12 +79,7 @@ impl Painter {
     ) -> Option<usize> {
         let places = self.zoom_places(scale, room);
 
-        places.iter().position(|&(left, top, width, height)| {
-            point.0 >= f64::from(left)
-                && point.0 < f64::from(left + width)
-                && point.1 >= f64::from(top)
-                && point.1 < f64::from(top) + height as f64
-        })
+        places.iter().position(|place| place.contains(point))
     }
 
     /// Рисует картинку в области высотой `height`: в масштабе `zoom` (или вписанной целиком)
@@ -176,21 +171,22 @@ impl Painter {
         let (first, last) = (places[0], places[ZOOM_BUTTONS - 1]);
         let line = line_height(scale);
         let radius = 5.0 * scale;
+        let edges = (first.left, last.right());
         canvas.round(
-            (first.0 - 1.0, last.0 + last.2 + 1.0),
-            first.1 - 1,
-            first.3 + 2,
+            (edges.0 - 1.0, edges.1 + 1.0),
+            first.top - 1,
+            first.height + 2,
             radius + 1.0,
             theme.dim,
         );
-        canvas.round(
-            (first.0, last.0 + last.2),
-            first.1,
-            first.3,
-            radius,
-            theme.chrome,
-        );
-        for (index, (left, top, width, height)) in places.into_iter().enumerate() {
+        canvas.round(edges, first.top, first.height, radius, theme.chrome);
+        for (index, place) in places.into_iter().enumerate() {
+            let Rect {
+                left,
+                top,
+                width,
+                height,
+            } = place;
             if self.hover == Hover::Zoom(index) {
                 let fill = blend(theme.chrome, theme.selection, 200);
                 canvas.round(
@@ -212,6 +208,27 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_buttons_and_play_are_hit_where_they_are_drawn() {
+        let mut painter = Painter::new();
+        let room = (800, 500);
+        let places = painter.zoom_places(1.0, room);
+        for (index, place) in places.iter().enumerate() {
+            let middle = (
+                f64::from(place.left + place.width / 2.0),
+                f64::from(place.top) + place.height as f64 / 2.0,
+            );
+            assert_eq!(painter.zoom_button(middle, 1.0, room), Some(index));
+        }
+        assert_eq!(painter.zoom_button((10.0, 10.0), 1.0, room), None);
+        // Кнопка проигрывания - только у кадра видео, кругом посередине.
+        assert!(!painter.play_at((400.0, 250.0), 1.0, room));
+        painter.video(true);
+        assert!(painter.play_at((400.0, 250.0), 1.0, room));
+        assert!(painter.play_at((420.0, 250.0), 1.0, room));
+        assert!(!painter.play_at((440.0, 280.0), 1.0, room));
+    }
     use std::sync::Arc;
 
     #[test]
