@@ -312,6 +312,12 @@ fn store() -> Option<PathBuf> {
     Some(log::state()?.join("recent"))
 }
 
+/// Проект, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
+/// при запуске, до создания окна.
+pub(super) fn last() -> Option<PathBuf> {
+    recent().into_iter().next().filter(|root| root.is_dir())
+}
+
 fn recent() -> Vec<PathBuf> {
     let listed = store().and_then(|store| fs::read(store).ok());
 

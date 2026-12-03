@@ -1483,7 +1483,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
                 _ => (Some(path), None),
             }
         }
-        None => (None, None),
+        // Запуск без пути открывает проект, с которым работали последним.
+        None => (welcome::last(), None),
     };
     // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
     let (settings, problems) = settings::load();
