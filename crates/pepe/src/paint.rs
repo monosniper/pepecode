@@ -162,7 +162,7 @@ pub struct Painter {
     /// Масштаб и ширина символа при нём.
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
-    labels: (f32, HashMap<String, Laid>),
+    labels: chrome::Labels,
     /// Масштаб и разложенные при нём иконки.
     signs: (f32, HashMap<char, Laid>),
     theme: Theme,
@@ -373,7 +373,7 @@ impl Painter {
             rows_for: (0, 0.0, 0),
             peek_rows: (HashMap::new(), (0, 0.0, 0)),
             cell: (0.0, 0.0),
-            labels: (0.0, HashMap::new()),
+            labels: chrome::Labels::default(),
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
             marks: Arc::default(),
@@ -408,6 +408,7 @@ impl Painter {
         caret: bool,
         (status, aside): (&str, &str),
     ) {
+        self.labels.next_frame();
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);

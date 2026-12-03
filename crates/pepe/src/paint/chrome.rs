@@ -705,28 +705,70 @@ fn name(editor: &Editor) -> std::borrow::Cow<'_, str> {
         .to_string_lossy()
 }
 
-/// Разложенная подпись из кэша: подписи вкладок и строк дерева повторяются из кадра в кадр.
+/// Кэш разложенных подписей: подпись и номер кадра, в котором она была нужна последний раз.
+/// Масштаб сменился - кэш пустеет; переполнился - уходят подписи, не нужные в прошлом кадре
+/// (ячейки таблиц, пути, строки авторов), а частые остаются.
+#[derive(Default)]
+pub struct Labels {
+    scale: f32,
+    frame: u64,
+    laid: HashMap<String, (Laid, u64)>,
+}
+
+impl Labels {
+    /// Начался новый кадр.
+    pub(super) fn next_frame(&mut self) {
+        self.frame += 1;
+    }
+}
+
+/// Разложенная подпись `text` из кэша; строка ключа выделяется только при промахе.
 pub(super) fn label<'a>(
-    labels: &'a mut (f32, HashMap<String, Laid>),
+    labels: &'a mut Labels,
     fonts: &mut FontSystem,
     text: impl AsRef<str>,
     scale: f32,
 ) -> &'a Laid {
     let text = text.as_ref();
-    if labels.0 != scale || labels.1.len() > LABELS {
-        *labels = (scale, HashMap::new());
+    if labels.scale != scale {
+        (labels.scale, labels.laid) = (scale, HashMap::new());
     }
-    // Строка ключа выделяется только при промахе кэша.
-    if !labels.1.contains_key(text) {
-        labels.1.insert(text.to_owned(), shape(fonts, text, scale));
+    if labels.laid.len() > LABELS {
+        let recent = labels.frame.saturating_sub(1);
+        labels.laid.retain(|_, (_, used)| *used >= recent);
+    }
+    let frame = labels.frame;
+    if let Some((_, used)) = labels.laid.get_mut(text) {
+        *used = frame;
+    } else {
+        labels
+            .laid
+            .insert(text.to_owned(), (shape(fonts, text, scale), frame));
     }
 
-    &labels.1[text]
+    &labels.laid[text].0
 }
 
 #[cfg(test)]
 mod tests {
     use pepe_core::Entry;
+
+    #[test]
+    fn label_cache_drops_only_labels_unused_lately() {
+        let mut painter = Painter::new();
+        let Painter { labels, fonts, .. } = &mut painter;
+        label(labels, fonts, "строка статуса", 1.0);
+        for index in 0..=LABELS {
+            label(labels, fonts, index.to_string(), 1.0);
+        }
+        // Следующий кадр: нужна только строка статуса - старые ячейки уходят, она остаётся.
+        labels.next_frame();
+        labels.next_frame();
+        label(labels, fonts, "строка статуса", 1.0);
+        label(labels, fonts, "новое", 1.0);
+        assert!(labels.laid.contains_key("строка статуса"));
+        assert!(labels.laid.len() <= 3);
+    }
 
     #[test]
     fn popup_row_follows_the_fractional_scroll() {
