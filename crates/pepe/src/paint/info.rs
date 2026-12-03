@@ -5,6 +5,38 @@ use crate::syntax::Span;
 
 /// Наибольшее число строк подсказки: остальное обрезается.
 const ROWS: usize = 20;
+/// Ширина строки ошибки в знаках, после которой она переносится.
+const WIDE: usize = 120;
+
+/// Разбивает текст на строки не длиннее `room` знаков: по пробелам, а слово длиннее строки -
+/// по знакам.
+fn wrap(text: &str, room: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let mut word: Vec<char> = word.chars().collect();
+        loop {
+            let line = lines.last_mut().expect("строк всегда хотя бы одна");
+            let length = line.chars().count();
+            let gap = usize::from(length > 0);
+            if length + gap + word.len() <= room {
+                if gap == 1 {
+                    line.push(' ');
+                }
+                line.extend(&word);
+                break;
+            }
+            if length > 0 {
+                lines.push(String::new());
+                continue;
+            }
+            line.extend(&word[..room]);
+            word.drain(..room);
+            lines.push(String::new());
+        }
+    }
+
+    lines
+}
 
 /// Строка подсказки: текст, цвета подсветки и код ли это.
 pub struct InfoRow<'a> {
@@ -27,9 +59,14 @@ impl Painter {
         let theme = self.theme;
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let shown = rows.len().min(ROWS);
-        let count = shown + usize::from(error.is_some());
+        // Длинная ошибка переносится по словам на ширину окна, но не шире `WIDE` знаков.
+        let room = ((canvas.area.width as f32 / cell) as usize)
+            .saturating_sub(4)
+            .clamp(20, WIDE);
+        let wrapped = error.map_or(Vec::new(), |(error, _)| wrap(error, room));
+        let count = shown + wrapped.len();
         let widest = (rows.iter().take(shown).map(|row| row.text.chars().count()))
-            .chain(error.map(|(error, _)| error.chars().count()))
+            .chain(wrapped.iter().map(|line| line.chars().count()))
             .max()
             .unwrap_or(0);
         let width = ((widest + 2) as f32 * cell).min(canvas.area.width as f32);
@@ -51,8 +88,12 @@ impl Painter {
         );
         canvas.fill(left, left + width, top, height, theme.chrome);
         let (x, mut y) = (left + cell, top + (line / 4) as i32);
-        if let Some((error, red)) = error {
-            let laid = shape(&mut self.fonts, error, scale);
+        let color = match error {
+            Some((_, false)) => super::WARNING_COLOR,
+            _ => ERROR_COLOR,
+        };
+        for text in &wrapped {
+            let laid = shape(&mut self.fonts, text, scale);
             draw(
                 canvas,
                 &mut self.fonts,
@@ -60,11 +101,7 @@ impl Painter {
                 &laid,
                 x,
                 y,
-                if red {
-                    ERROR_COLOR
-                } else {
-                    super::WARNING_COLOR
-                },
+                color,
             );
             y += line as i32;
         }
@@ -75,5 +112,17 @@ impl Painter {
             draw_tinted(canvas, fonts, glyphs, &laid, (x, y), theme.text, tint);
             y += line as i32;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_error_wraps_by_words_and_splits_long_words() {
+        assert_eq!(wrap("раз два три", 7), ["раз два", "три"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("коротко", 20), ["коротко"]);
     }
 }
