@@ -1,3 +1,66 @@
+/// Стили подсветки синтаксиса поверх темы: имя в настройках, подпись и цвета по порядку
+/// `Class` (ключевое слово, строка, комментарий, функция, тип, константа, свойство, тег).
+/// Первый - цвета самой темы.
+pub const PALETTES: [(&str, &str, Option<[u32; 8]>); 9] = [
+    ("theme", "как в теме", None),
+    (
+        "darcula",
+        "Darcula",
+        Some([
+            0xcc7832, 0x6a8759, 0x808080, 0xffc66d, 0xa9b7c6, 0x9876aa, 0x9876aa, 0xe8bf6a,
+        ]),
+    ),
+    (
+        "one-dark",
+        "One Dark",
+        Some([
+            0xc678dd, 0x98c379, 0x5c6370, 0x61afef, 0xe5c07b, 0xd19a66, 0xe06c75, 0xe06c75,
+        ]),
+    ),
+    (
+        "monokai",
+        "Monokai",
+        Some([
+            0xf92672, 0xe6db74, 0x75715e, 0xa6e22e, 0x66d9ef, 0xae81ff, 0xfd971f, 0xf92672,
+        ]),
+    ),
+    (
+        "dracula",
+        "Dracula",
+        Some([
+            0xff79c6, 0xf1fa8c, 0x6272a4, 0x50fa7b, 0x8be9fd, 0xbd93f9, 0xffb86c, 0xff79c6,
+        ]),
+    ),
+    (
+        "nord",
+        "Nord",
+        Some([
+            0x81a1c1, 0xa3be8c, 0x616e88, 0x88c0d0, 0x8fbcbb, 0xb48ead, 0xd8dee9, 0x81a1c1,
+        ]),
+    ),
+    (
+        "solarized",
+        "Solarized",
+        Some([
+            0x859900, 0x2aa198, 0x657b83, 0x268bd2, 0xb58900, 0xd33682, 0xcb4b16, 0x268bd2,
+        ]),
+    ),
+    (
+        "gruvbox",
+        "Gruvbox",
+        Some([
+            0xfb4934, 0xb8bb26, 0x928374, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xfe8019,
+        ]),
+    ),
+    (
+        "github-light",
+        "GitHub светлый",
+        Some([
+            0xcf222e, 0x0a3069, 0x6e7781, 0x8250df, 0x953800, 0x0550ae, 0x116329, 0x116329,
+        ]),
+    ),
+];
+
 /// Имена встроенных тем, какими их пишут в настройках.
 pub const NAMES: [&str; 5] = ["dark", "light", "midnight", "sand", "forest"];
 

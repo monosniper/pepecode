@@ -10,9 +10,12 @@ pub enum Control {
     Value(String),
     /// Переключатель и пояснение его состояния.
     Toggle(bool, String),
-    /// Карточки тем (имя, фон, текст, ключевое слово) и номер выбранной.
-    Swatches(Vec<(String, u32, u32, u32)>, usize),
+    /// Карточки и номер выбранной.
+    Swatches(Vec<Card>, usize),
 }
+
+/// Карточка темы или стиля подсветки: имя, фон, цвет имени и образец - слова со своими цветами.
+pub type Card = (String, u32, u32, Vec<(&'static str, u32)>);
 
 /// Строка экрана настроек.
 pub struct Field {
@@ -204,7 +207,7 @@ impl Painter {
                     if !fits(top + TALL - 2) {
                         continue;
                     }
-                    for (card, (name, background, text, keyword)) in themes.iter().enumerate() {
+                    for (card, (name, background, text, sample)) in themes.iter().enumerate() {
                         let left = (ROWS_LEFT + card as f32 * (SWATCH + 1.0)) * cell;
                         let (right, tall) = (left + SWATCH * cell, (TALL - 1) * line);
                         // Рамка: яркая у выбранной темы, а у строки под клавишами - у той же карточки.
@@ -223,16 +226,21 @@ impl Painter {
                             frame,
                         );
                         canvas.round((left, right), y, tall, corner, *background);
-                        let laid = label(&mut self.labels, &mut self.fonts, "fn", scale);
-                        draw(
-                            canvas,
-                            &mut self.fonts,
-                            &mut self.glyphs,
-                            laid,
-                            left + cell,
-                            y,
-                            *keyword,
-                        );
+                        let mut at = left + cell;
+                        for (word, color) in sample {
+                            let laid = label(&mut self.labels, &mut self.fonts, *word, scale);
+                            let width = laid.width;
+                            draw(
+                                canvas,
+                                &mut self.fonts,
+                                &mut self.glyphs,
+                                laid,
+                                at,
+                                y,
+                                *color,
+                            );
+                            at += width;
+                        }
                         let laid = label(&mut self.labels, &mut self.fonts, name.as_str(), scale);
                         draw(
                             canvas,

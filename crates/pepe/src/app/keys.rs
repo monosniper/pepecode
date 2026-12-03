@@ -120,7 +120,9 @@ impl App {
                 'o' if !event.repeat => self.choose(),
                 'f' if shift => self.ask(Ask::Grep),
                 'f' => self.ask(Ask::Find),
+                // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
                 'p' => self.ask(Ask::File),
+                'n' if shift => self.ask(Ask::File),
                 'l' if shift && self.has_project() => self.saved(),
                 'l' => self.ask(Ask::Chat),
                 'b' if shift => self.ask(Ask::Branch),
@@ -294,6 +296,7 @@ pub(super) fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
             KeyCode::KeyB => Some('b'),
             KeyCode::KeyC => Some('c'),
             KeyCode::KeyM => Some('m'),
+            KeyCode::KeyN => Some('n'),
             KeyCode::KeyF => Some('f'),
             KeyCode::KeyP => Some('p'),
             KeyCode::KeyO => Some('o'),

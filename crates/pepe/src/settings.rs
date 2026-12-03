@@ -13,6 +13,10 @@ pub const TEMPLATE: &str = "\
 # Тема: dark, light, midnight, sand, forest.
 theme = dark
 
+# Стиль подсветки синтаксиса поверх темы: theme (как в теме), darcula, one-dark, monokai,
+# dracula, nord, solarized, gruvbox, github-light.
+syntax = theme
+
 # Размер шрифта в пикселях, от 8 до 40. Вместе с ним масштабируется весь интерфейс.
 font_size = 14
 
@@ -50,6 +54,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Имя встроенной темы, поверх которой лежат отдельные цвета.
     pub theme_name: String,
+    /// Имя стиля подсветки синтаксиса из `theme::PALETTES`.
+    pub syntax_name: String,
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
     pub zoom: f32,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
@@ -68,6 +74,7 @@ impl Default for Settings {
         Self {
             theme: Theme::DARK,
             theme_name: "dark".into(),
+            syntax_name: "theme".into(),
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
             servers: Default::default(),
@@ -121,6 +128,19 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 }
                 None => Some(format!("нет темы \"{}\"", uncommented(name))),
             },
+            Some(("syntax", name)) => {
+                let name = uncommented(name);
+                match crate::theme::PALETTES
+                    .iter()
+                    .any(|(known, ..)| *known == name)
+                {
+                    true => {
+                        settings.syntax_name = name.to_owned();
+                        None
+                    }
+                    false => Some(format!("нет стиля подсветки \"{name}\"")),
+                }
+            }
             Some(("font_size", size)) => match uncommented(size).parse::<f32>() {
                 Ok(size) if FONT_SIZES.contains(&size) => {
                     settings.zoom = size / FONT_SIZE;
@@ -182,7 +202,13 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         };
         problems.extend(problem.map(|problem| (number, problem)));
     }
-    // Отдельные цвета ложатся поверх темы, где бы в файле она ни была выбрана.
+    // Стиль подсветки и отдельные цвета ложатся поверх темы, где бы в файле она ни была выбрана.
+    let palette = crate::theme::PALETTES
+        .iter()
+        .find(|(name, ..)| *name == settings.syntax_name);
+    if let Some((_, _, Some(colors))) = palette {
+        settings.theme.syntax = *colors;
+    }
     for (number, name, value) in colors {
         let color = value.strip_prefix('#');
         // Знак перед числом разбор шестнадцатеричного числа принял бы за его часть.

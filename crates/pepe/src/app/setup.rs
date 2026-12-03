@@ -45,13 +45,35 @@ impl App {
                         (*name).to_owned(),
                         theme.background,
                         theme.text,
-                        theme.syntax[0],
+                        vec![("fn", theme.syntax[0])],
                     ))
                 });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
+                // Стили подсветки: карточка - фон темы и образец кода цветами стиля.
+                let base = Theme::named(&now.theme_name).unwrap_or(now.theme);
+                let palettes = theme::PALETTES.iter().map(|(_, label, colors)| {
+                    let colors = colors.unwrap_or(base.syntax);
+
+                    let sample = vec![
+                        ("fn ", colors[0]),
+                        ("go", colors[3]),
+                        ("(", base.text),
+                        ("'s'", colors[1]),
+                        (")", base.text),
+                    ];
+
+                    ((*label).to_owned(), base.background, base.text, sample)
+                });
+                let style =
+                    (theme::PALETTES.iter()).position(|(name, ..)| *name == now.syntax_name);
                 vec![
                     row("", Control::Swatches(cards.collect(), chosen.unwrap_or(0))),
+                    info("Подсветка синтаксиса"),
+                    row(
+                        "",
+                        Control::Swatches(palettes.collect(), style.unwrap_or(0)),
+                    ),
                     row(
                         "Размер шрифта",
                         Control::Value(format!("‹ {size} ›   от 8 до 40")),
@@ -188,7 +210,17 @@ impl App {
 
                 ("theme".to_owned(), names[card.unwrap_or(next)].to_owned())
             }
-            (0, 1) => {
+            (0, 1) => return,
+            (0, 2) => {
+                let names: Vec<&str> = theme::PALETTES.iter().map(|(name, ..)| *name).collect();
+                let at = (names.iter())
+                    .position(|name| *name == now.syntax_name)
+                    .unwrap_or(0);
+                let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
+
+                ("syntax".to_owned(), names[card.unwrap_or(next)].to_owned())
+            }
+            (0, 3) => {
                 let size = (now.zoom * paint::FONT_SIZE).round() + step as f32;
                 let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
 
