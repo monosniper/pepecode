@@ -59,6 +59,8 @@ pub struct Painter {
     theme: Theme,
     /// Вхождения поиска в показанном файле: строка и столбцы начала и конца, по порядку.
     marks: Arc<Vec<(usize, usize, usize)>>,
+    /// Слово, с которого можно перейти к определению: строка и границы в символах.
+    link: Option<(usize, usize, usize)>,
     /// Цвета подсветки синтаксиса строк показанного файла.
     tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
@@ -221,6 +223,7 @@ impl Painter {
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
             marks: Arc::default(),
+            link: None,
             tints: None,
             picture: None,
             scaled: None,
@@ -315,6 +318,7 @@ impl Painter {
             rows,
             rows_for,
             marks,
+            link,
             tints,
             note,
             labels,
@@ -378,6 +382,13 @@ impl Painter {
             let found = marks.partition_point(|&(line, ..)| line < index);
             for &(_, start, end) in marks[found..].iter().take_while(|mark| mark.0 == index) {
                 canvas.fill(stop(start), stop(end), top, line_height, theme.found);
+            }
+            if let Some((_, start, end)) = link.filter(|link| link.0 == index) {
+                // Слово-ссылка: лёгкий фон и черта под ним.
+                let thick = scale.ceil() as usize;
+                let under = top + line_height as i32 - 2 * thick as i32;
+                canvas.fill(stop(start), stop(end), top, line_height, theme.shown);
+                canvas.fill(stop(start), stop(end), under, thick, theme.text);
             }
             if let Some((start, end)) = selection
                 && (start.line..=end.line).contains(&index)
@@ -471,6 +482,11 @@ impl Painter {
         let laid = shape_with(&mut self.fonts, &sign.to_string(), 1.0, icons::FAMILY);
 
         laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
+    }
+
+    /// Задаёт слово показанного файла, которое рисуется ссылкой: строка и границы в символах.
+    pub fn link(&mut self, link: Option<(usize, usize, usize)>) {
+        self.link = link;
     }
 
     /// Задаёт вхождения поиска, которые подсвечиваются в тексте.

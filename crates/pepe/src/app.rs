@@ -234,6 +234,10 @@ struct App {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, defs::Service>,
     commands: [String; Language::MODULES.len()],
+    /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
+    link: Option<(PathBuf, (usize, usize, usize))>,
+    /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
+    hovering: Option<(usize, usize)>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     indexed: Option<u64>,
     /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
@@ -431,6 +435,11 @@ impl App {
         let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
         self.painter.annotate(note);
         self.painter.changed(changed);
+        let link = self
+            .link
+            .as_ref()
+            .filter(|(file, _)| editor.is_some_and(|editor| editor.buffer().path() == file));
+        self.painter.link(link.map(|(_, word)| *word));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         self.painter
             .pane(&mut pane, scale, editor, self.caret, &status);
@@ -1169,7 +1178,10 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.key(event, event_loop);
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                self.point_link();
+            }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 self.blinked = Instant::now();
@@ -1195,6 +1207,7 @@ impl ApplicationHandler<Event> for App {
                 } else if !self.dragging {
                     self.hover(self.over_bar());
                     self.aim();
+                    self.point_link();
                 }
                 self.drag();
                 // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
@@ -1385,6 +1398,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         services: HashMap::new(),
         commands: settings.servers.clone(),
         indexed: None,
+        link: None,
+        hovering: None,
         provided: HashMap::new(),
         providing: HashSet::new(),
         settings: settings.clone(),

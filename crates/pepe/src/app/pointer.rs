@@ -68,6 +68,8 @@ impl App {
         }
         let icon = match self.zone {
             Zone::Grip => CursorIcon::EwResize,
+            // Над словом-ссылкой указатель - рука.
+            Zone::Pane if self.link.is_some() && !self.hovered => CursorIcon::Pointer,
             // Над картинкой и файлом без текста выделять нечего.
             Zone::Pane
                 if !self.hovered

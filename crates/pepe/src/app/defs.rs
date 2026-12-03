@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::PathBuf, thread};
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING};
+use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, Zone};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -17,6 +17,9 @@ enum Asked {
     Start,
     /// Мест определения или реализации для файла в этом состоянии текста.
     Places(PathBuf, u64),
+    /// Есть ли определение у слова под указателем: файл, состояние текста, строка и границы
+    /// слова в символах.
+    Hover(PathBuf, u64, (usize, usize, usize)),
 }
 
 /// Вопрос серверу: всё о файле и курсоре на момент нажатия.
@@ -28,6 +31,8 @@ struct Question {
     text: Snapshot,
     /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
     position: (usize, usize),
+    /// Слово под указателем, о котором спрашивают при зажатом Ctrl: строка и границы.
+    hover: Option<(usize, usize, usize)>,
 }
 
 /// Запущенный языковой сервер и то, что редактор ему уже сообщил.
@@ -82,6 +87,7 @@ impl App {
             state: editor.state(),
             text: buffer.snapshot(),
             position: (cursor.line, before.encode_utf16().count()),
+            hover: None,
         };
         // Сервер, который остановился, запускается заново.
         self.serve(&command, language.module());
@@ -182,6 +188,70 @@ impl App {
         }
     }
 
+    /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
+    /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
+    pub(super) fn point_link(&mut self) {
+        let held = self.modifiers.control_key() && self.zone == Zone::Pane && !self.dragging;
+        let editor = self
+            .tabs
+            .get(self.active)
+            .filter(|_| held && self.setup.is_none());
+        let word = editor
+            .zip(self.pointed(self.pointer.y))
+            .and_then(|(editor, cursor)| {
+                let part = |sign: &char| sign.is_alphanumeric() || *sign == '_';
+                let signs: Vec<char> = editor.buffer().line_chars(cursor.line).collect();
+                let start = signs[..cursor.column.min(signs.len())]
+                    .iter()
+                    .rev()
+                    .take_while(|sign| part(sign))
+                    .count();
+                let end = signs
+                    .get(cursor.column..)?
+                    .iter()
+                    .take_while(|sign| part(sign))
+                    .count();
+
+                (end > 0).then_some((cursor.line, cursor.column - start, cursor.column + end))
+            });
+        if word.map(|word| (word.0, word.1)) == self.hovering {
+            return;
+        }
+        self.hovering = word.map(|word| (word.0, word.1));
+        if self.link.take().is_some() {
+            self.aim();
+            self.redraw();
+        }
+        let (Some(word), Some(editor)) = (word, self.tabs.get(self.active)) else {
+            return;
+        };
+        let Some(language) = self
+            .language(self.active)
+            .filter(|_| editor.buffer().is_supported())
+        else {
+            return;
+        };
+        let buffer = editor.buffer();
+        let before = buffer.line(word.0, 0..word.1);
+        let question = Question {
+            method: "textDocument/definition",
+            language,
+            file: buffer.path().to_owned(),
+            state: editor.state(),
+            text: buffer.snapshot(),
+            position: (word.0, before.encode_utf16().count()),
+            hover: Some(word),
+        };
+        // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
+        let command = self.provided.get(&language.module());
+        if let Some(service) = command.and_then(|command| self.services.get_mut(command))
+            && service.ready
+            && service.working == 0
+        {
+            send(service, question);
+        }
+    }
+
     /// Ответ языкового сервера с номером запуска `id` на запрос редактора.
     pub(super) fn served(&mut self, id: u64, message: Value) {
         let found = self
@@ -238,6 +308,20 @@ impl App {
                 self.services.remove(&command);
                 self.rest();
                 self.say(failure);
+            }
+            (Asked::Hover(file, state, word), failure) => {
+                let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
+                let editor = self.tabs.get(self.active);
+                let same = editor.is_some_and(|editor| {
+                    editor.buffer().path() == file && editor.state() == state
+                });
+                // Ответ о слове, с которого указатель уже ушёл, не нужен.
+                let pointed =
+                    self.hovering == Some((word.0, word.1)) && self.modifiers.control_key();
+                let found = failure.is_none() && !places.is_empty() && same && pointed;
+                self.link = found.then_some((file, word));
+                self.aim();
+                self.redraw();
             }
             (Asked::Places(file, state), failure) => {
                 self.rest();
@@ -352,20 +436,24 @@ impl App {
     }
 }
 
-/// Отправляет готовому серверу отложенный вопрос: сначала текст файла, если сервер его не знает
-/// или знает другой, затем сам вопрос.
+/// Отправляет готовому серверу отложенный вопрос, когда он закончил индексацию.
 fn ask(service: &mut Service) {
     if service.working > 0 {
         return;
     }
-    let Some(question) = service.wanted.take() else {
-        return;
-    };
+    if let Some(question) = service.wanted.take() {
+        send(service, question);
+    }
+}
+
+/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
+fn send(service: &mut Service, question: Question) {
     let (address, state) = (lsp::uri(&question.file), question.state);
     match service.opened.get(&question.file).copied() {
         // Состояние 0 у текста, который не правили с открытия: оно одно и то же до и после
         // того, как файл перечитан с диска.
-        Some((known, _)) if known == state && state != 0 => {}
+        // Вопрос о слове под указателем идёт часто: ради него неправленый текст не шлётся.
+        Some((known, _)) if known == state && (state != 0 || question.hover.is_some()) => {}
         Some((_, version)) => {
             service
                 .opened
@@ -397,7 +485,9 @@ fn ask(service: &mut Service) {
     let params =
         json!({"textDocument": {"uri": address}, "position": position, "context": context});
     let id = service.server.request(question.method, params);
-    service
-        .asked
-        .insert(id, Asked::Places(question.file, state));
+    let asked = match question.hover {
+        Some(word) => Asked::Hover(question.file, state, word),
+        None => Asked::Places(question.file, state),
+    };
+    service.asked.insert(id, asked);
 }
