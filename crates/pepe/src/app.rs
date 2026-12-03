@@ -169,12 +169,8 @@ pub enum Event {
     /// Строки, найденные поиском по проекту: номер запроса и список.
     /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
     Grepped(u64, Vec<grep::Line>, bool, Option<String>),
-    /// Набор затих: пора проверить файл своими проверками (номер ожидания и файл).
-    CheckDue(u64, PathBuf),
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(Vec<(PathBuf, Vec<problems::Problem>)>, bool),
-    /// Указатель простоял на слове: номер ожидания.
-    Lingered(u64),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
     Informed(u64, info::Info),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
@@ -377,12 +373,15 @@ struct App {
     served: HashMap<PathBuf, Vec<problems::Problem>>,
     checked: HashMap<PathBuf, Vec<problems::Problem>>,
     /// Номер ожидания проверки показанного файла после правки.
-    check_due: u64,
+    /// Срок проверки показанного файла после затихшего набора.
+    check_at: Option<(Instant, PathBuf)>,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
     tip: Option<((f64, f64), String, bool)>,
     /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
     lingering: Option<info::Word>,
     linger_id: u64,
+    /// Срок, когда спросить о слове под указателем.
+    linger_at: Option<Instant>,
     info: Option<info::Info>,
     /// Подсказки, уже полученные от сервера: файл, номер текста и слово.
     infos: HashMap<(PathBuf, u64, info::Word), Vec<info::InfoLine>>,
@@ -1083,6 +1082,24 @@ impl App {
         Ok(())
     }
 
+    /// Срабатывают наступившие сроки (проверка после набора, подсказка о слове); возвращает
+    /// ближайший оставшийся: к нему цикл событий проснётся.
+    fn timers(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        if self.linger_at.is_some_and(|at| at <= now) {
+            self.linger_at = None;
+            self.lingered();
+        }
+        if self.check_at.as_ref().is_some_and(|(at, _)| *at <= now)
+            && let Some((_, path)) = self.check_at.take()
+        {
+            self.check_due(path);
+        }
+        let check = self.check_at.as_ref().map(|(at, _)| *at);
+
+        self.linger_at.into_iter().chain(check).min()
+    }
+
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
     fn frame_now(&self, path: &std::path::Path) -> Option<(usize, std::time::Duration)> {
         let picture = self.pictures.get(path)?;
@@ -1687,8 +1704,7 @@ impl ApplicationHandler<Event> for App {
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
-            Event::Lingered(id) => return self.lingered(id),
-            Event::CheckDue(id, path) => return self.check_due(id, path),
+
             Event::Checked(results, whole) => return self.checked(results, whole),
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(files) => return self.files(files),
@@ -1862,6 +1878,7 @@ impl ApplicationHandler<Event> for App {
         self.keep(false);
         // Отложенная запись состояния будит цикл один раз, когда выйдет её срок.
         let due = self.keep_due.then(|| self.kept_at + welcome::KEEP);
+        let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
         self.busy_since = match self.busy.is_empty() {
             true => None,
@@ -2405,10 +2422,11 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         problems: HashMap::new(),
         served: HashMap::new(),
         checked: HashMap::new(),
-        check_due: 0,
+        check_at: None,
         tip: None,
         lingering: None,
         linger_id: 0,
+        linger_at: None,
         info: None,
         infos: HashMap::new(),
         menu_at: None,

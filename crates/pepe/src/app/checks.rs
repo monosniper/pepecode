@@ -37,24 +37,16 @@ impl App {
         let Some(editor) = self.tabs.get(index) else {
             return;
         };
-        let path = editor.buffer().path().to_owned();
-        if !self.settings.checks.iter().any(|check| fits(check, &path)) {
+        let path = editor.buffer().path();
+        if !self.settings.checks.iter().any(|check| fits(check, path)) {
             return;
         }
-        self.check_due += 1;
-        let (id, proxy) = (self.check_due, self.proxy.clone());
-        thread::spawn(move || {
-            thread::sleep(SETTLE);
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::CheckDue(id, path));
-        });
+        // Срок отодвигается с каждой правкой; наступит - его заберёт цикл событий.
+        self.check_at = Some((std::time::Instant::now() + SETTLE, path.to_owned()));
     }
 
     /// Набор затих: файл проверяется, правленый - по копии текста из редактора.
-    pub(super) fn check_due(&mut self, id: u64, path: PathBuf) {
-        if id != self.check_due {
-            return;
-        }
+    pub(super) fn check_due(&mut self, path: PathBuf) {
         let Some(index) = self.tab_of(&path) else {
             return;
         };

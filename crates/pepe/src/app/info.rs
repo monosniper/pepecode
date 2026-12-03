@@ -73,7 +73,7 @@ impl App {
             return;
         }
         self.lingering = word;
-        self.linger_id += 1;
+        (self.linger_id, self.linger_at) = (self.linger_id + 1, None);
         if self.info.take().is_some() {
             self.redraw();
         }
@@ -91,19 +91,12 @@ impl App {
             });
             return self.redraw();
         }
-        let (id, proxy) = (self.linger_id, self.proxy.clone());
-        thread::spawn(move || {
-            thread::sleep(REST);
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Lingered(id));
-        });
+        // Наступит срок - о слове спросит цикл событий.
+        self.linger_at = Some(std::time::Instant::now() + REST);
     }
 
     /// Указатель простоял на слове: о нём спрашивается языковой сервер.
-    pub(super) fn lingered(&mut self, id: u64) {
-        if id != self.linger_id {
-            return;
-        }
+    pub(super) fn lingered(&mut self) {
         if let Some((line, start, _)) = self.lingering {
             self.ask_info(Cursor {
                 line,
@@ -162,7 +155,7 @@ impl App {
 
     /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
     pub(super) fn hide_info(&mut self) {
-        (self.lingering, self.linger_id) = (None, self.linger_id + 1);
+        (self.lingering, self.linger_id, self.linger_at) = (None, self.linger_id + 1, None);
         if self.info.take().is_some() {
             self.redraw();
         }
