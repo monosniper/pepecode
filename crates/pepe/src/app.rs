@@ -606,11 +606,18 @@ impl App {
         editor.apply(Command::Shift(shift))
     }
 
-    /// Строки шапки панели файлов в окне просмотра: что просматривается и сколько файлов
-    /// изменено. В обычном окне шапки нет.
+    /// Строки шапки панели файлов. В окне просмотра - что просматривается и сколько файлов
+    /// изменено; над списком на месте дерева - как вернуть дерево. Иначе шапки нет.
     fn head(&self) -> Vec<String> {
         let Some(label) = self.label.as_ref().filter(|_| self.base.is_some()) else {
-            return Vec::new();
+            // Над списком на месте дерева - что это за список и как вернуть дерево.
+            return match self.listing {
+                true => vec![
+                    format!("Список: {}", self.hits.len()),
+                    "‹ к дереву проекта · Esc".into(),
+                ],
+                false => Vec::new(),
+            };
         };
         let view = if self.listing {
             "только изменённые"

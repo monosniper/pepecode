@@ -214,7 +214,8 @@ impl App {
         if self.mouse.y >= panel.saturating_sub(paint::line_height(scale)) as f64 {
             return self.open_setup(0);
         }
-        // Шапка просмотра переключает панель между всем проектом и изменёнными файлами.
+        // Шапка возвращает дерево на место списка, а в окне просмотра ещё и открывает список
+        // изменённых файлов.
         let above = (self.head().len() * paint::line_height(scale)) as f64;
         if self.mouse.y < above {
             return match std::mem::take(&mut self.listing) {
