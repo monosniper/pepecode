@@ -7,7 +7,7 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
-use super::{App, Follow, OPENING, Zone, layout, pane, scale, text_height};
+use super::{App, Follow, OPENING, Zone, layout, pane, scale, setup, text_height};
 use crate::paint;
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
@@ -106,21 +106,11 @@ impl App {
             Zone::Grip
         } else if at.x < layout.panel.width as f64 {
             Zone::Panel
-        } else if at.y < layout.tabs.height as f64 {
+        } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
             Zone::Tabs
         } else {
             Zone::Pane
         };
-        let lit = zone == Zone::Panel
-            && self.painter.on_footer(
-                at.x - layout.panel.left as f64,
-                at.y - layout.panel.top as f64,
-                layout.panel.height,
-                scale,
-            );
-        if std::mem::replace(&mut self.footer_lit, lit) != lit {
-            window.request_redraw();
-        }
         // Подсветка кнопки окна следует за указателем.
         let titled = |zone| matches!(zone, Zone::Title(_));
         let old = std::mem::replace(&mut self.zone, zone);
@@ -131,6 +121,75 @@ impl App {
             at.x - layout.pane.left as f64,
             at.y - layout.pane.top as f64,
         );
+        let (hot, pointing) = self.under(&layout, scale);
+        self.pointing = pointing;
+        if std::mem::replace(&mut self.hot, hot) != hot {
+            self.painter.hover(hot);
+            self.redraw();
+        }
+    }
+
+    /// Нажимаемое место под указателем: что подсветить и нужна ли руке-указателю рука.
+    fn under(&mut self, layout: &paint::Layout, scale: f32) -> (paint::Hover, bool) {
+        use paint::Hover;
+        let (at, line) = (self.mouse, paint::line_height(scale) as f64);
+        match self.zone {
+            Zone::Title(button) => (Hover::Nothing, button.is_some()),
+            Zone::Panel => {
+                let panel = layout.panel;
+                let (x, y) = (at.x - panel.left as f64, at.y - panel.top as f64);
+                if self.painter.on_footer(x, y, panel.height, scale) {
+                    return (Hover::Footer, true);
+                }
+                let head = self.head().len() as f64 * line;
+                if y < head {
+                    return (Hover::Header((y / line) as usize), true);
+                }
+                let row = match self.listing {
+                    true => self.hits_top as usize + ((y - head) / line) as usize,
+                    false => paint::tree_row(y - head, scale, &self.tree),
+                };
+
+                (Hover::Row(row), false)
+            }
+            Zone::Tabs => {
+                let tabs = layout.tabs;
+                let point = (at.x - tabs.left as f64, at.y - tabs.top as f64);
+                let hit = (self.painter).tab_at(point, scale, &self.tabs, tabs.width, self.tab_top);
+
+                match hit {
+                    Some((index, close)) => (Hover::Tab(index, close), true),
+                    None => (Hover::Nothing, false),
+                }
+            }
+            Zone::Pane => {
+                let (pane, point) = (layout.pane, (self.pointer.x, self.pointer.y));
+                if let Some(menu) = &self.menu {
+                    let rows: Vec<_> = (menu.rows.iter())
+                        .map(|(label, hint)| (label.as_str(), hint.as_str()))
+                        .collect();
+                    let row = self.painter.popup_row(point, menu.at, scale, &rows, pane);
+
+                    return (Hover::Nothing, row.is_some());
+                }
+                if let Some((section, _)) = self.setup {
+                    let rows = self.setup_rows(section);
+                    let spot =
+                        (self.painter).form_spot(point, scale, setup::SECTIONS.len(), &rows, pane);
+
+                    return (Hover::Nothing, spot.is_some());
+                }
+                if self.is_welcome() {
+                    let row = paint::welcome_row(point.1, pane.height, scale)
+                        .filter(|&row| row <= self.recent.len());
+
+                    return (row.map_or(Hover::Nothing, Hover::Welcome), row.is_some());
+                }
+
+                (Hover::Nothing, self.mark_under().is_some())
+            }
+            _ => (Hover::Nothing, false),
+        }
     }
 
     /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью,
@@ -166,7 +225,7 @@ impl App {
         let icon = match self.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
             Zone::Grip => CursorIcon::EwResize,
-            Zone::Panel if self.footer_lit => CursorIcon::Pointer,
+            _ if self.pointing => CursorIcon::Pointer,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
             Zone::Pane if self.link.is_some() && !self.hovered => CursorIcon::Pointer,

@@ -43,16 +43,24 @@ impl App {
     /// Нажатие у правого края на отметку строки с ошибкой: курсор встаёт к первой ошибке этой
     /// строки, строка - в середину экрана. `false` - отметки под указателем нет.
     pub(super) fn mark_click(&mut self) -> bool {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
+        let Some((file, start)) = self.mark_under() else {
             return false;
         };
+        self.go(file, Some(start));
+
+        true
+    }
+
+    /// Отметка ошибки у правого края под указателем: файл и начало ошибки.
+    pub(super) fn mark_under(&self) -> Option<(PathBuf, Cursor)> {
+        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
         let window = surface.window();
         let (area, scale) = (
             super::pane(window, self.split),
             super::scale(window, self.split),
         );
         if self.pointer.x < crate::paint::bar_left(area.width, scale) as f64 {
-            return false;
+            return None;
         }
         let file = editor.buffer().path().to_owned();
         let reach = f64::from(3.0 * scale);
@@ -77,12 +85,9 @@ impl App {
                     .unwrap()
             })
         });
-        let Some(start) = near.map(|problem| problem.start) else {
-            return false;
-        };
-        self.go(file, Some(start));
+        let start = near.map(|problem| problem.start)?;
 
-        true
+        Some((file, start))
     }
 
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.

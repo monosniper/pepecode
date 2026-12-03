@@ -6,9 +6,9 @@ use crate::picture::Picture;
 /// Высота заголовка и ширина кнопки окна.
 const HEIGHT: f32 = 30.0;
 const BUTTON: f32 = 46.0;
-/// Сторона значка приложения слева в заголовке и отступ до него.
+/// Сторона значка приложения в заголовке и отступ от него до названия.
 const ICON: f32 = 20.0;
-const ICON_LEFT: f32 = 8.0;
+const ICON_GAP: f32 = 8.0;
 /// Фон кнопки закрытия под указателем.
 const CLOSE_HOVER: u32 = 0xc42b1c;
 
@@ -55,11 +55,12 @@ impl Painter {
         if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
             self.favicon_scaled = Some((side, shrink(picture, side)));
         }
+        let laid = label(&mut self.labels, &mut self.fonts, text, scale);
+        // Значок и название стоят вместе посередине заголовка.
+        let icon = (self.favicon_scaled.as_ref()).map_or(0.0, |_| side as f32 + ICON_GAP * scale);
+        let start = ((width as f32 - icon - laid.width) / 2.0).max(0.0);
         if let Some((_, pixels)) = &self.favicon_scaled {
-            let (left, top) = (
-                (ICON_LEFT * scale) as usize,
-                height.saturating_sub(side) / 2,
-            );
+            let (left, top) = (start as usize, height.saturating_sub(side) / 2);
             for (y, source) in pixels.chunks_exact(side).enumerate() {
                 let row = canvas.row(top + y);
                 for (x, &pixel) in source.iter().enumerate() {
@@ -69,9 +70,10 @@ impl Painter {
                 }
             }
         }
-        let laid = label(&mut self.labels, &mut self.fonts, text, scale);
-        let left = ((width as f32 - laid.width) / 2.0).max(0.0);
-        let top = (height as i32 - line_height(scale) as i32) / 2;
+        let (left, top) = (
+            start + icon,
+            (height as i32 - line_height(scale) as i32) / 2,
+        );
         draw(
             canvas,
             &mut self.fonts,

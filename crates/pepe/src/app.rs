@@ -302,8 +302,9 @@ struct App {
     menu: Option<menu::Menu>,
     /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
     title_clicked: Option<Instant>,
-    /// Указатель над кнопкой настроек.
-    footer_lit: bool,
+    /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
+    hot: paint::Hover,
+    pointing: bool,
     /// Ошибки и предупреждения языковых серверов по файлам.
     problems: HashMap<PathBuf, Vec<problems::Problem>>,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
@@ -653,7 +654,7 @@ impl App {
         }
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         self.painter.header(&mut panel, scale, &head);
-        self.painter.footer(&mut panel, scale, self.footer_lit);
+        self.painter.footer(&mut panel, scale);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
@@ -1438,9 +1439,10 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::CursorLeft { .. } => {
                 (self.dragging, self.grabbed, self.resizing) = (false, None, false);
                 self.hover(false);
-                // Подсветка кнопки окна гаснет, когда указатель ушёл из окна.
-                if matches!(self.zone, Zone::Title(Some(_))) {
-                    self.zone = Zone::Pane;
+                // Подсветка гаснет, когда указатель ушёл из окна.
+                if matches!(self.zone, Zone::Title(Some(_))) || self.hot != paint::Hover::Nothing {
+                    (self.zone, self.hot) = (Zone::Pane, paint::Hover::Nothing);
+                    self.painter.hover(self.hot);
                     self.redraw();
                 }
             }
@@ -1656,7 +1658,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         report: Vec::new(),
         menu: None,
         title_clicked: None,
-        footer_lit: false,
+        hot: paint::Hover::Nothing,
+        pointing: false,
         problems: HashMap::new(),
         tip: None,
         menu_at: None,

@@ -23,6 +23,23 @@ pub use chrome::{
 pub use form::{Control, Field, Spot};
 pub use title::{Button, title_button, title_height};
 
+/// Нажимаемое место под указателем: оно подсвечено.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Hover {
+    #[default]
+    Nothing,
+    /// Строка шапки панели файлов.
+    Header(usize),
+    /// Строка дерева или списка панели, номер в дереве или списке.
+    Row(usize),
+    /// Вкладка; `true` - указатель на её знаке закрытия.
+    Tab(usize, bool),
+    /// Кнопка настроек внизу панели.
+    Footer,
+    /// Строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
+    Welcome(usize),
+}
+
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";
 const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
@@ -89,6 +106,8 @@ pub struct Painter {
     /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
     favicon: Option<Picture>,
     favicon_scaled: Option<(usize, Vec<u32>)>,
+    /// Нажимаемое место под указателем.
+    hover: Hover,
     /// Цвета подсветки синтаксиса строк показанного файла.
     tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
@@ -259,6 +278,7 @@ impl Painter {
             broken: Vec::new(),
             favicon: None,
             favicon_scaled: None,
+            hover: Hover::Nothing,
             tints: None,
             picture: None,
             scaled: None,
@@ -618,6 +638,11 @@ impl Painter {
     /// Задаёт слово показанного файла, которое рисуется ссылкой: строка и границы в символах.
     pub fn link(&mut self, link: Option<(usize, usize, usize)>) {
         self.link = link;
+    }
+
+    /// Задаёт нажимаемое место под указателем: оно рисуется подсвеченным.
+    pub fn hover(&mut self, hover: Hover) {
+        self.hover = hover;
     }
 
     /// Задаёт значок приложения в заголовке окна.

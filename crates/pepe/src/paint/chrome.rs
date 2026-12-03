@@ -9,7 +9,8 @@ use pepe_core::{Editor, Tree};
 use crate::git::{Blame, date};
 
 use super::{
-    Area, Canvas, Laid, Painter, blend, draw, icons, line_height, shape, shape_with, text_height,
+    Area, Canvas, Hover, Laid, Painter, blend, draw, icons, line_height, shape, shape_with,
+    text_height,
 };
 
 /// Каталоги чужих библиотек внутри проекта и цвет, к которому смещено имя такого файла на вкладке.
@@ -22,6 +23,9 @@ const GRIP: f32 = 6.0;
 fn footer_button(cell: f32) -> (f32, f32) {
     (cell / 2.0, 3.5 * cell)
 }
+
+/// Доля цвета выделения в подсветке под указателем.
+const HOVER: u32 = 110;
 
 /// Высота ряда вкладок и наибольшее число рядов на экране.
 const TABS_HEIGHT: f32 = 30.0;
@@ -187,8 +191,16 @@ impl Painter {
                 continue;
             }
             let top = (row * line_height) as i32;
+            let pointed = match self.hover {
+                Hover::Welcome(0) => Some(WELCOME_OPEN),
+                Hover::Welcome(index) => Some(WELCOME_RECENT + index - 1),
+                _ => None,
+            };
             if row == chosen {
                 canvas.fill(0.0, width, top, line_height, theme.selection);
+            } else if pointed == Some(row) {
+                let lit = blend(theme.background, theme.selection, HOVER);
+                canvas.fill(0.0, width, top, line_height, lit);
             }
             let laid = label(&mut self.labels, &mut self.fonts, text, scale);
             draw(
@@ -267,8 +279,14 @@ impl Painter {
                 continue;
             };
             let row_top = (row * row_height) as i32;
+            let hovered = matches!(self.hover, Hover::Tab(tab, _) if tab == index);
             let color = if index == active {
                 canvas.fill(left, right, row_top, row_height, theme.background);
+
+                theme.text
+            } else if hovered {
+                let lit = blend(theme.chrome, theme.background, 2 * HOVER);
+                canvas.fill(left, right, row_top, row_height, lit);
 
                 theme.text
             } else {
@@ -282,7 +300,15 @@ impl Painter {
                 icons::CLOSE
             };
             self.sign(canvas, scale, sign, left + cell, top, tint.unwrap_or(color));
-            self.sign(canvas, scale, mark, right - 3.0 * cell, top, color);
+            // Знак закрытия под указателем - на подложке, ярче остального.
+            let closing = self.hover == Hover::Tab(index, true);
+            if closing {
+                let (from, to) = (right - 3.25 * cell, right - 0.75 * cell);
+                let lit = blend(theme.chrome, theme.selection, 2 * HOVER);
+                canvas.round((from, to), top, line_height(scale), 3.0 * scale, lit);
+            }
+            let sign_color = if closing { theme.text } else { color };
+            self.sign(canvas, scale, mark, right - 3.0 * cell, top, sign_color);
             // Имя файла не из проекта (чужая библиотека, файл вне каталога проекта) написано
             // тёплым цветом: правка в нём - правка чужого кода.
             let path = editor.buffer().path();
@@ -326,6 +352,9 @@ impl Painter {
             let y = ((row - top) * line_height) as i32;
             if row == picked {
                 canvas.fill(0.0, width as f32, y, line_height, theme.selection);
+            } else if self.hover == Hover::Row(row) {
+                let lit = blend(theme.chrome, theme.selection, HOVER);
+                canvas.fill(0.0, width as f32, y, line_height, lit);
             }
             // Строка о файле начинается с иконки его типа.
             let name = path.file_name().map(|name| name.to_string_lossy());
@@ -399,6 +428,9 @@ impl Painter {
                 canvas.fill(0.0, width as f32, top, line_height, theme.selection);
             } else if shown == Some(&node.path) {
                 canvas.fill(0.0, width as f32, top, line_height, theme.shown);
+            } else if self.hover == Hover::Row(first + row) {
+                let lit = blend(theme.chrome, theme.selection, HOVER);
+                canvas.fill(0.0, width as f32, top, line_height, lit);
             }
             let name = node.name();
             let (sign, tint) = match (node.dir, node.open) {
@@ -597,7 +629,16 @@ impl Painter {
             theme.shown,
         );
         for (row, line) in lines.iter().enumerate() {
-            let color = if row == 0 { theme.text } else { theme.dim };
+            if self.hover == Hover::Header(row) {
+                let lit = blend(theme.shown, theme.selection, 2 * HOVER);
+                let top = (row * line_height) as i32;
+                canvas.fill(0.0, canvas.area.width as f32, top, line_height, lit);
+            }
+            let color = if row == 0 || self.hover == Hover::Header(row) {
+                theme.text
+            } else {
+                theme.dim
+            };
             let laid = label(&mut self.labels, &mut self.fonts, line.as_str(), scale);
             draw(
                 canvas,
@@ -612,8 +653,9 @@ impl Painter {
     }
 
     /// Рисует в нижней строке панели файлов кнопку настроек - значок, подсвеченный под
-    /// указателем (`lit`); строка лежит поверх дерева и списка.
-    pub fn footer(&mut self, canvas: &mut Canvas, scale: f32, lit: bool) {
+    /// указателем; строка лежит поверх дерева и списка.
+    pub fn footer(&mut self, canvas: &mut Canvas, scale: f32) {
+        let lit = self.hover == Hover::Footer;
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let line_height = line_height(scale);

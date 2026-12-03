@@ -305,7 +305,7 @@ impl App {
         let at = self.mouse.y - panel.top as f64;
         let panel = panel.height;
         if at >= panel.saturating_sub(paint::line_height(scale)) as f64 {
-            if self.footer_lit {
+            if self.hot == paint::Hover::Footer {
                 self.open_setup(0);
             }
             return;
