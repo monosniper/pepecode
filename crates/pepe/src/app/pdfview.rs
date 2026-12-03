@@ -12,7 +12,7 @@ use winit::keyboard::Key;
 use super::{App, keys::scroll_lines};
 use crate::{
     paint,
-    pdf::{self, Document},
+    pdf::{self, Document, Job},
     picture::Picture,
     scroll::{List, Wheel},
 };
@@ -33,7 +33,7 @@ pub(super) struct PdfView {
     pub(super) document: Document,
     pub(super) scroll: List,
     pub(super) drawn: HashMap<usize, (usize, Arc<Picture>)>,
-    asked: HashSet<(usize, usize)>,
+    asked: HashSet<Job>,
     /// Страница посередине видимой части.
     pub(super) current: usize,
     /// Миниатюры страниц в полосе справа, их ширина и прокрутка полосы.
@@ -42,9 +42,57 @@ pub(super) struct PdfView {
     pub(super) strip: List,
     /// Страница, за которой полоса последней подъехала.
     followed: Option<usize>,
+    /// Раскладка страниц документа и миниатюр при последнем кадре.
+    pages_laid: Laid,
+    thumbs_laid: Laid,
+}
+
+/// Раскладка страниц для ширины и промежутка `key` (`pdf::layout`).
+#[derive(Default)]
+struct Laid {
+    key: (usize, usize),
+    placed: Arc<Vec<(usize, usize)>>,
+}
+
+/// Раскладка из `laid`, если она для `key`, иначе посчитанная заново.
+fn placed(laid: &Laid, pages: &[(f32, f32)], key: (usize, usize)) -> Arc<Vec<(usize, usize)>> {
+    match laid.key == key && !laid.placed.is_empty() {
+        true => Arc::clone(&laid.placed),
+        false => Arc::new(pdf::layout(pages, key.0, key.1)),
+    }
 }
 
 impl PdfView {
+    /// Раскладка страниц документа при расположении `frame`.
+    pub(super) fn pages(&self, frame: Frame) -> Arc<Vec<(usize, usize)>> {
+        placed(
+            &self.pages_laid,
+            &self.document.pages,
+            (frame.width, frame.gap),
+        )
+    }
+
+    /// Раскладка миниатюр при расположении `frame`.
+    pub(super) fn thumbs_placed(&self, frame: Frame) -> Arc<Vec<(usize, usize)>> {
+        placed(
+            &self.thumbs_laid,
+            &self.document.pages,
+            (frame.thumb, frame.thumb_gap()),
+        )
+    }
+
+    /// Запоминает раскладки для `frame`: следующие вызовы до смены размера их не считают.
+    fn lay(&mut self, frame: Frame) {
+        let (pages, thumbs) = (self.pages(frame), self.thumbs_placed(frame));
+        self.pages_laid = Laid {
+            key: (frame.width, frame.gap),
+            placed: pages,
+        };
+        self.thumbs_laid = Laid {
+            key: (frame.thumb, frame.thumb_gap()),
+            placed: thumbs,
+        };
+    }
     /// Забывает, какие страницы и миниатюры просили нарисовать, и нарисованные миниатюры.
     pub(super) fn forget(&mut self) {
         self.asked.clear();
@@ -62,6 +110,8 @@ impl PdfView {
             thumb_width: 0,
             strip: List::default(),
             followed: None,
+            pages_laid: Laid::default(),
+            thumbs_laid: Laid::default(),
         }
     }
 }
@@ -117,7 +167,7 @@ impl App {
 
     /// Высота документа и видимой части в строках при расположении `frame`.
     fn pdf_size(view: &PdfView, frame: Frame) -> (usize, usize) {
-        let placed = pdf::layout(&view.document.pages, frame.width, frame.gap);
+        let placed = view.pages(frame);
         let bottom = placed
             .last()
             .map_or(0, |(top, height)| top + height + frame.gap);
@@ -180,7 +230,7 @@ impl App {
             return None;
         }
         let view = self.shown_pdf()?;
-        let placed = pdf::layout(&view.document.pages, frame.thumb, frame.thumb_gap());
+        let placed = view.thumbs_placed(frame);
         let y = self.mouse.at.y + view.strip.top() * frame.line as f64;
 
         placed
@@ -196,7 +246,7 @@ impl App {
         let Some(view) = self.shown_pdf_mut() else {
             return false;
         };
-        let placed = pdf::layout(&view.document.pages, frame.width, frame.gap);
+        let placed = view.pages(frame);
         let (count, rows) = Self::pdf_size(view, frame);
         let top = placed[page].0.saturating_sub(frame.gap) as f64 / frame.line as f64;
         view.scroll.jump(top, count, rows);
@@ -214,9 +264,10 @@ impl App {
         let Some(view) = self.shown_pdf_mut() else {
             return false;
         };
+        view.lay(frame);
         let (count, page) = Self::pdf_size(view, frame);
         let gliding = view.scroll.step(count, page, now);
-        let placed = pdf::layout(&view.document.pages, frame.width, frame.gap);
+        let placed = view.pages(frame);
         let top = view.scroll.top() * frame.line as f64;
         let shown = visible(&placed, top, frame.view);
         // Для строки статуса: страница посередине видимой части.
@@ -227,11 +278,13 @@ impl App {
         view.current = current;
         let keep = shown.start.saturating_sub(AROUND)..shown.end + AROUND;
         view.drawn.retain(|page, _| keep.contains(page));
-        let mut wanted: HashSet<(usize, usize)> =
-            (shown.clone()).map(|page| (page, frame.width)).collect();
+        let job = |page, width, thumb| Job { page, width, thumb };
+        let mut wanted: HashSet<Job> = (shown.clone())
+            .map(|page| job(page, frame.width, false))
+            .collect();
         // Полоса миниатюр: подъезжает к текущей странице, когда та сменилась.
         let (count, rows) = strip_size(view, frame);
-        let thumbs = pdf::layout(&view.document.pages, frame.thumb, frame.thumb_gap());
+        let thumbs = view.thumbs_placed(frame);
         if view.followed != Some(current) {
             view.followed = Some(current);
             let (top, height) = thumbs[current];
@@ -255,21 +308,18 @@ impl App {
         let seen = visible(&thumbs, view.strip.top() * frame.line as f64, frame.view);
         let keep = seen.start.saturating_sub(THUMBS_AROUND)..seen.end + THUMBS_AROUND;
         view.thumbs.retain(|page, _| keep.contains(page));
-        wanted.extend(seen.map(|page| (page, frame.thumb)));
+        wanted.extend(seen.map(|page| job(page, frame.thumb, true)));
         // Поток рисует только нужное экрану сейчас; просьба о ненужном забывается и, когда
         // страница снова понадобится, уходит заново.
         view.document.want(wanted.clone());
         view.asked.retain(|job| wanted.contains(job));
-        for (page, width) in wanted {
-            let ready = match width == frame.thumb {
-                true => view.thumbs.contains_key(&page),
-                false => view
-                    .drawn
-                    .get(&page)
-                    .is_some_and(|(drawn, _)| *drawn == width),
+        for job in wanted {
+            let ready = match job.thumb {
+                true => view.thumbs.contains_key(&job.page),
+                false => (view.drawn.get(&job.page)).is_some_and(|(drawn, _)| *drawn == job.width),
             };
-            if !ready && view.asked.insert((page, width)) {
-                view.document.ask(page, width);
+            if !ready && view.asked.insert(job) {
+                view.document.ask(job);
             }
         }
 
@@ -277,20 +327,15 @@ impl App {
     }
 
     /// Нарисованная страница пришла: остаётся, если вкладка ещё открыта.
-    pub(super) fn pdf_page(
-        &mut self,
-        path: &Path,
-        page: usize,
-        width: usize,
-        picture: Arc<Picture>,
-    ) {
+    pub(super) fn pdf_page(&mut self, path: &Path, job: Job, picture: Arc<Picture>) {
         if let Some(view) = self.pdf_mut(path) {
-            match width == view.thumb_width {
-                true => {
-                    view.thumbs.insert(page, picture);
+            match job.thumb {
+                true if job.width == view.thumb_width => {
+                    view.thumbs.insert(job.page, picture);
                 }
+                true => {}
                 false => {
-                    view.drawn.insert(page, (width, picture));
+                    view.drawn.insert(job.page, (job.width, picture));
                 }
             }
             self.redraw();
@@ -300,7 +345,7 @@ impl App {
 
 /// Высота полосы миниатюр и её видимой части в строках.
 fn strip_size(view: &PdfView, frame: Frame) -> (usize, usize) {
-    let placed = pdf::layout(&view.document.pages, frame.thumb, frame.thumb_gap());
+    let placed = view.thumbs_placed(frame);
     let bottom = placed
         .last()
         .map_or(0, |(top, height)| top + height + frame.thumb_gap());

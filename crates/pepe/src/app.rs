@@ -238,7 +238,7 @@ pub enum Event {
     /// PDF разобран, либо текст ошибки.
     PdfOpened(PathBuf, Result<crate::pdf::Document, String>),
     /// Страница PDF нарисована: файл, номер, ширина в пикселях.
-    PdfPage(PathBuf, usize, usize, Arc<Picture>),
+    PdfPage(PathBuf, crate::pdf::Job, Arc<Picture>),
     /// Открывается архив: вкладка показывает его, пока читается содержимое.
     ArchiveOpened(PathBuf, crate::archive::Format),
     /// Содержимое архива прочитано, либо текст, почему предпросмотра нет.
@@ -657,11 +657,11 @@ impl App {
         // PDF - страницы на месте текста.
         let pdf = behind.and_then(|editor| view::pdf_of(&self.views, editor.buffer().path()));
         if let (Some(view), Some(frame)) = (pdf, pdf_frame) {
-            let placed = crate::pdf::layout(&view.document.pages, frame.width, frame.gap);
+            let placed = view.pages(frame);
             let top = view.scroll.top() * frame.line as f64;
             let place = (frame.left, frame.width);
             (self.painter).pdf(&mut pane, scale, &placed, &view.drawn, place, top);
-            let thumbs = crate::pdf::layout(&view.document.pages, frame.thumb, frame.thumb_gap());
+            let thumbs = view.thumbs_placed(frame);
             let strip = (frame.strip, frame.thumb, frame.pad);
             let top = view.strip.top() * frame.line as f64;
             (self.painter).pdf_strip(
@@ -1672,8 +1672,8 @@ impl ApplicationHandler<Event> for App {
             Event::PdfOpened(path, Err(error)) => {
                 return self.say(format!("{}: {error}", path.display()));
             }
-            Event::PdfPage(path, page, width, picture) => {
-                return self.pdf_page(&path, page, width, picture);
+            Event::PdfPage(path, job, picture) => {
+                return self.pdf_page(&path, job, picture);
             }
             Event::ArchiveOpened(path, format) => {
                 let view = archives::ArchiveView {

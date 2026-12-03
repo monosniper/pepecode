@@ -25,23 +25,32 @@ const MAX_FILE: u64 = 256 << 20;
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
 const MAX_SIDE: f32 = 16_384.0;
 
+/// Просьба нарисовать страницу `page` шириной `width` пикселей: для документа или для полосы
+/// миниатюр (`thumb`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Job {
+    pub page: usize,
+    pub width: usize,
+    pub thumb: bool,
+}
+
 /// Открытый документ: размеры страниц в пунктах, очередь просьб потоку отрисовки и то, что
 /// нужно экрану сейчас: поток рисует только это.
 pub struct Document {
     pub pages: Vec<(f32, f32)>,
-    jobs: Sender<(usize, usize)>,
-    wanted: Arc<Mutex<HashSet<(usize, usize)>>>,
+    jobs: Sender<Job>,
+    wanted: Arc<Mutex<HashSet<Job>>>,
 }
 
 impl Document {
-    /// Просит нарисовать страницу `page` шириной `width` пикселей: придёт `Event::PdfPage`,
-    /// если к тому времени она ещё нужна (`want`).
-    pub fn ask(&self, page: usize, width: usize) {
-        let _ = self.jobs.send((page, width));
+    /// Просит нарисовать страницу: придёт `Event::PdfPage`, если к тому времени она ещё нужна
+    /// (`want`).
+    pub fn ask(&self, job: Job) {
+        let _ = self.jobs.send(job);
     }
 
-    /// Страницы и ширины, нужные экрану: просьбы о прочих поток пропускает.
-    pub fn want(&self, wanted: HashSet<(usize, usize)>) {
+    /// Просьбы, нужные экрану: прочие поток пропускает.
+    pub fn want(&self, wanted: HashSet<Job>) {
         if let Ok(mut now) = self.wanted.lock() {
             *now = wanted;
         }
@@ -82,7 +91,7 @@ pub fn open(path: &Path, proxy: EventLoopProxy<Event>) -> Result<Document, Strin
     if pages.is_empty() {
         return Err("в PDF нет страниц".into());
     }
-    let (jobs, queue) = mpsc::channel::<(usize, usize)>();
+    let (jobs, queue) = mpsc::channel::<Job>();
     let wanted = Arc::new(Mutex::new(HashSet::new()));
     let (path, still) = (path.to_owned(), Arc::clone(&wanted));
     thread::spawn(move || {
@@ -90,8 +99,7 @@ pub fn open(path: &Path, proxy: EventLoopProxy<Event>) -> Result<Document, Strin
         while let Ok(job) = queue.recv() {
             // Всё, что накопилось, пока рисовалась прошлая: свежие просьбы первыми, и только
             // те, что экрану ещё нужны.
-            let mut jobs: Vec<(usize, usize)> =
-                std::iter::once(job).chain(queue.try_iter()).collect();
+            let mut jobs: Vec<Job> = std::iter::once(job).chain(queue.try_iter()).collect();
             jobs.reverse();
             let mut seen = HashSet::new();
             jobs.retain(|job| seen.insert(*job));
@@ -115,14 +123,14 @@ pub fn open(path: &Path, proxy: EventLoopProxy<Event>) -> Result<Document, Strin
 fn render<'a>(
     pdf: &'a Pdf,
     cache: &RenderCache<'a>,
-    (page, width): (usize, usize),
+    job: Job,
     path: &Path,
     proxy: &EventLoopProxy<Event>,
 ) -> Result<(), ()> {
-    let Some(picture) = draw(pdf, cache, page, width) else {
+    let Some(picture) = draw(pdf, cache, job.page, job.width) else {
         return Ok(());
     };
-    let event = Event::PdfPage(PathBuf::from(path), page, width, Arc::new(picture));
+    let event = Event::PdfPage(PathBuf::from(path), job, Arc::new(picture));
 
     proxy.send_event(event).map_err(|_| ())
 }
