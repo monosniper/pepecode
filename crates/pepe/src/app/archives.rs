@@ -67,7 +67,7 @@ impl App {
     pub(super) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
         let path = self.tabs.get(self.active)?.buffer().path();
 
-        Some((path, self.archives.get(path)?))
+        Some((path, self.archive(path)?))
     }
 
     /// Строк списка архива на экране.
@@ -89,7 +89,7 @@ impl App {
         else {
             return false;
         };
-        let Some(view) = self.archives.get_mut(&path) else {
+        let Some(view) = self.archive_mut(&path) else {
             return false;
         };
         let count = view.entries().len();
@@ -107,7 +107,7 @@ impl App {
         else {
             return false;
         };
-        let Some(view) = self.archives.get_mut(&path) else {
+        let Some(view) = self.archive_mut(&path) else {
             return false;
         };
         let count = view.entries().len();
@@ -150,7 +150,7 @@ impl App {
         else {
             return;
         };
-        let Some(view) = self.archives.get_mut(&path).filter(|view| !view.unpacking) else {
+        let Some(view) = self.archive_mut(&path).filter(|view| !view.unpacking) else {
             return;
         };
         view.unpacking = true;
@@ -166,7 +166,7 @@ impl App {
 
     /// Распаковка закончилась: итог в строке статуса.
     pub(super) fn unpacked(&mut self, path: PathBuf, done: Result<PathBuf, String>, next: String) {
-        if let Some(view) = self.archives.get_mut(&path) {
+        if let Some(view) = self.archive_mut(&path) {
             (view.unpacking, view.target) = (false, Some(next));
         }
         let root = self.tree.root().to_owned();

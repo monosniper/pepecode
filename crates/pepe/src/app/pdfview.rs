@@ -86,7 +86,7 @@ impl App {
     pub(super) fn shown_pdf(&self) -> Option<&PdfView> {
         let editor = self.tabs.get(self.active)?;
 
-        self.pdfs.get(editor.buffer().path())
+        self.pdf(editor.buffer().path())
     }
 
     /// Расположение страниц в области редактора при нынешнем размере окна.
@@ -140,11 +140,12 @@ impl App {
         else {
             return false;
         };
-        let Some(view) = self.pdfs.get_mut(&path) else {
+        let over_strip = self.pointer.x >= frame.strip as f64;
+        let Some(view) = self.pdf_mut(&path) else {
             return false;
         };
         // Над полосой миниатюр колесо листает её.
-        if self.pointer.x >= frame.strip as f64 {
+        if over_strip {
             let (count, page) = strip_size(view, frame);
 
             return view.strip.wheel(wheel, count, page);
@@ -182,7 +183,7 @@ impl App {
         else {
             return false;
         };
-        let Some(view) = self.pdfs.get_mut(&path) else {
+        let Some(view) = self.pdf_mut(&path) else {
             return false;
         };
         let placed = pdf::layout(&view.document.pages, frame.width, frame.gap);
@@ -207,7 +208,7 @@ impl App {
         else {
             return false;
         };
-        let Some(view) = self.pdfs.get_mut(&path) else {
+        let Some(view) = self.pdf_mut(&path) else {
             return false;
         };
         let (count, page) = Self::pdf_size(view, frame);
@@ -280,7 +281,7 @@ impl App {
         width: usize,
         picture: Arc<Picture>,
     ) {
-        if let Some(view) = self.pdfs.get_mut(path) {
+        if let Some(view) = self.pdf_mut(path) {
             match width == view.thumb_width {
                 true => {
                     view.thumbs.insert(page, picture);

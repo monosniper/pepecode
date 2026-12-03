@@ -15,7 +15,7 @@ impl App {
     /// Картинка показанной вкладки и её размер.
     fn shown_picture(&self) -> Option<(std::path::PathBuf, (usize, usize))> {
         let path = self.tabs.get(self.active)?.buffer().path();
-        let picture = self.pictures.get(path)?;
+        let picture = &self.picture_view(path)?.picture;
 
         Some((path.to_owned(), (picture.width, picture.height)))
     }
@@ -36,10 +36,14 @@ impl App {
         let (path, size) = self.shown_picture()?;
         let (room, _) = self.picture_room()?;
 
-        Some(self.zooms.get(&path).copied().unwrap_or(Zoom {
-            scale: fit_zoom(size, room),
-            center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
-        }))
+        Some(
+            self.picture_view(&path)
+                .and_then(|view| view.zoom)
+                .unwrap_or(Zoom {
+                    scale: fit_zoom(size, room),
+                    center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
+                }),
+        )
     }
 
     /// Меняет масштаб в `factor` раз так, что точка `anchor` области остаётся на месте.
@@ -62,13 +66,12 @@ impl App {
             point.0 - (anchor.0 - middle.0) / new,
             point.1 - (anchor.1 - middle.1) / new,
         );
-        self.zooms.insert(
-            path,
-            Zoom {
+        if let Some(view) = self.picture_view_mut(&path) {
+            view.zoom = Some(Zoom {
                 scale,
                 center: clamp(center, size),
-            },
-        );
+            });
+        }
         self.redraw();
     }
 
@@ -84,12 +87,11 @@ impl App {
         let Some((path, size)) = self.shown_picture() else {
             return;
         };
-        match self.zooms.remove(&path) {
-            Some(_) => {}
-            None => {
-                let center = (size.0 as f64 / 2.0, size.1 as f64 / 2.0);
-                self.zooms.insert(path, Zoom { scale: 1.0, center });
-            }
+        if let Some(view) = self.picture_view_mut(&path)
+            && view.zoom.take().is_none()
+        {
+            let center = (size.0 as f64 / 2.0, size.1 as f64 / 2.0);
+            view.zoom = Some(Zoom { scale: 1.0, center });
         }
         self.redraw();
     }
@@ -158,7 +160,8 @@ impl App {
         };
         let point = (self.pointer.x, self.pointer.y);
 
-        self.videos.contains_key(&path)
+        self.picture_view(&path)
+            .is_some_and(|view| view.video.is_some())
             && self.pane_free()
             && self.painter.play_at(point, scale, room)
     }
@@ -205,13 +208,12 @@ impl App {
             zoom.center.0 - (now.0 - last.0) / shift,
             zoom.center.1 - (now.1 - last.1) / shift,
         );
-        self.zooms.insert(
-            path,
-            Zoom {
+        if let Some(view) = self.picture_view_mut(&path) {
+            view.zoom = Some(Zoom {
                 center: clamp(center, size),
                 ..zoom
-            },
-        );
+            });
+        }
         self.redraw();
     }
 }

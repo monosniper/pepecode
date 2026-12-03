@@ -268,19 +268,12 @@ impl App {
                     self.blames.remove(&path);
                     self.changes.remove(&path);
                     self.shut(&path);
-                    if let Some(picture) = self.pictures.remove(&path) {
-                        self.pictures.insert(moved.clone(), picture);
-                    }
-                    if let Some(zoom) = self.zooms.remove(&path) {
-                        self.zooms.insert(moved.clone(), zoom);
-                    }
-                    if let Some(view) = self.archives.remove(&path) {
-                        self.archives.insert(moved.clone(), view);
-                    }
-                    // Страницы рисуются для прежнего пути: после переезда их просят заново.
-                    if let Some(mut view) = self.pdfs.remove(&path) {
-                        view.forget();
-                        self.pdfs.insert(moved.clone(), view);
+                    if let Some(mut view) = self.views.remove(&path) {
+                        // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
+                        if let super::view::View::Pdf(pdf) = &mut view {
+                            pdf.forget();
+                        }
+                        self.views.insert(moved.clone(), view);
                     }
                     if let Some(stamp) = self.stamps.remove(&path) {
                         self.stamps.insert(moved.clone(), stamp);

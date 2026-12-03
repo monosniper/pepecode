@@ -55,6 +55,7 @@ mod servers;
 mod setup;
 mod talk;
 mod vcs;
+mod view;
 mod welcome;
 mod zoom;
 
@@ -450,20 +451,10 @@ struct App {
     blaming: bool,
     /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
     stamps: HashMap<PathBuf, Stamp>,
-    /// Картинки открытых файлов.
-    pictures: HashMap<PathBuf, Arc<Picture>>,
-    /// Открытые PDF по пути файла.
-    pdfs: HashMap<PathBuf, pdfview::PdfView>,
-    /// Открытые архивы по пути файла.
-    archives: HashMap<PathBuf, archives::ArchiveView>,
-    /// Масштаб картинок, изменённый пользователем; нет - картинка вписана целиком.
-    zooms: HashMap<PathBuf, paint::Zoom>,
+    /// Вкладки с видом вместо текста: картинка, PDF, архив.
+    views: view::Views,
     /// Картинку тянут мышью: прошлое место указателя.
     panning: Option<(f64, f64)>,
-    /// Начало анимации картинок и кадр, показанный в прошлом кадре окна.
-    animated: HashMap<PathBuf, Instant>,
-    /// Открытые видео: строка сведений ("2:35 · h264"); картинка - их кадр-превью.
-    videos: HashMap<PathBuf, String>,
     shown_frame: Option<usize>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
@@ -775,14 +766,16 @@ impl App {
             self.painter.problems(Arc::default());
             self.painter.link(None);
         }
-        let zoom = behind.and_then(|editor| self.zooms.get(editor.buffer().path()).copied());
+        let shown_picture =
+            behind.and_then(|editor| view::picture_of(&self.views, editor.buffer().path()));
+        let zoom = shown_picture.and_then(|view| view.zoom);
+        let video = shown_picture.is_some_and(|view| view.video.is_some());
         self.painter.zoom(zoom);
         let animation = animated
             .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
             .map(|(_, index)| index);
         self.shown_frame = animation;
         self.painter.frame(animation.unwrap_or(0));
-        let video = behind.is_some_and(|editor| self.videos.contains_key(editor.buffer().path()));
         self.painter.video(video);
         self.painter.pane(
             &mut pane,
@@ -792,7 +785,7 @@ impl App {
             (&status, &aside),
         );
         // PDF - страницы на месте текста.
-        let pdf = behind.and_then(|editor| self.pdfs.get(editor.buffer().path()));
+        let pdf = behind.and_then(|editor| view::pdf_of(&self.views, editor.buffer().path()));
         if let (Some(view), Some(frame)) = (pdf, pdf_frame) {
             let placed = crate::pdf::layout(&view.document.pages, frame.width, frame.gap);
             let top = view.scroll.top() * frame.line as f64;
@@ -814,7 +807,7 @@ impl App {
         // Архив - карточка с кнопкой распаковки и список файлов.
         let archive = behind.and_then(|editor| {
             let path = editor.buffer().path();
-            Some((path, self.archives.get(path)?))
+            Some((path, view::archive_of(&self.views, path)?))
         });
         if let Some((path, view)) = archive {
             let name = path
@@ -1135,10 +1128,9 @@ impl App {
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
     fn frame_now(&self, path: &std::path::Path) -> Option<(usize, std::time::Duration)> {
-        let picture = self.pictures.get(path)?;
-        let since = self.animated.get(path)?;
+        let view = self.picture_view(path)?;
 
-        picture.frame_at(since.elapsed())
+        view.picture.frame_at(view.since.elapsed())
     }
 
     /// Указатель над самой вкладкой: в области редактора, и её не закрывают окошки поиска,
@@ -1438,18 +1430,19 @@ impl App {
             .strip_prefix(self.tree.root())
             .unwrap_or(path)
             .display();
-        if let Some(view) = self.pdfs.get(editor.buffer().path()) {
+        if let Some(view) = self.pdf(editor.buffer().path()) {
             let pages = view.document.pages.len();
 
             return format!(" {path} · стр. {} из {pages}{tail}", view.current + 1);
         }
         if !editor.buffer().is_supported() {
-            let size = self.pictures.get(editor.buffer().path());
+            let view = self.picture_view(editor.buffer().path());
             let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
-            let size = size.map_or(String::new(), |picture| {
+            let size = view.map_or(String::new(), |view| {
                 let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
-                let video = self.videos.get(editor.buffer().path());
-                let video = video.map_or(String::new(), |info| format!(" · {info}"));
+                let video =
+                    (view.video.as_ref()).map_or(String::new(), |info| format!(" · {info}"));
+                let picture = &view.picture;
                 format!(" · {}x{}{video}{percent}", picture.width, picture.height)
             });
 
@@ -1824,15 +1817,16 @@ impl ApplicationHandler<Event> for App {
                 return;
             }
             Event::Pictured(path, Ok(picture)) => {
-                self.animated.insert(path.clone(), Instant::now());
                 // Вкладка этого файла встаёт следом: картинку ей отдаёт `settle`.
-                self.pictures.insert(path, Arc::new(picture));
+                let view = view::PictureView::new(picture);
+                self.views.insert(path, view::View::Picture(view));
             }
             Event::Pictured(path, Err(error)) => {
                 return self.say(format!("{}: {error}", path.display()));
             }
             Event::PdfOpened(path, Ok(document)) => {
-                self.pdfs.insert(path, pdfview::PdfView::new(document));
+                let view = pdfview::PdfView::new(document);
+                self.views.insert(path, view::View::Pdf(Box::new(view)));
                 return self.redraw();
             }
             Event::PdfOpened(path, Err(error)) => {
@@ -1849,18 +1843,20 @@ impl ApplicationHandler<Event> for App {
                     unpacking: false,
                     target: None,
                 };
-                self.archives.insert(path, view);
+                self.views.insert(path, view::View::Archive(view));
                 return self.redraw();
             }
             Event::ArchiveListed(path, listing, target) => {
-                if let Some(view) = self.archives.get_mut(&path) {
+                if let Some(view) = self.archive_mut(&path) {
                     (view.listing, view.target) = (Some(listing), Some(target));
                 }
                 return self.redraw();
             }
             Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
             Event::Video(path, info) => {
-                self.videos.insert(path, info);
+                if let Some(view) = self.picture_view_mut(&path) {
+                    view.video = Some(info);
+                }
                 return self.redraw();
             }
             Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
@@ -2064,7 +2060,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::MouseWheel { delta, phase, .. }
                 if self.zone == Zone::Pane
                     && self.tabs.get(self.active).is_some_and(|editor| {
-                        self.pictures.contains_key(editor.buffer().path())
+                        self.picture_view(editor.buffer().path()).is_some()
                     }) =>
             {
                 if let Wheel::Push(lines) | Wheel::Drag(lines) = self.wheel(delta, phase) {
@@ -2425,13 +2421,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         colors: HashMap::new(),
         plain: HashMap::new(),
         tokens: HashMap::new(),
-        pictures: HashMap::new(),
-        pdfs: HashMap::new(),
-        archives: HashMap::new(),
-        zooms: HashMap::new(),
+        views: HashMap::new(),
         panning: None,
-        animated: HashMap::new(),
-        videos: HashMap::new(),
         shown_frame: None,
         stamps: HashMap::new(),
         blames: HashMap::new(),

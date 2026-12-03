@@ -114,8 +114,9 @@ impl App {
                         Ok((picture, info)) => (Ok(picture), info),
                         Err(error) => (Err(error), String::new()),
                     };
-                    let _ = proxy.send_event(Event::Video(path.clone(), info));
-                    let _ = proxy.send_event(Event::Pictured(path, picture));
+                    // Сведения ложатся в вид картинки: кадр приходит первым.
+                    let _ = proxy.send_event(Event::Pictured(path.clone(), picture));
+                    let _ = proxy.send_event(Event::Video(path, info));
                 });
             }
             if loaded.is_ok() && crate::pdf::is_pdf(&path) {
@@ -298,12 +299,7 @@ impl App {
         self.implementing.remove(path);
         self.ups.remove(path);
         self.parents.retain(|(file, _), _| file != path);
-        self.pictures.remove(path);
-        self.pdfs.remove(path);
-        self.archives.remove(path);
-        self.zooms.remove(path);
-        self.animated.remove(path);
-        self.videos.remove(path);
+        self.views.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);
         self.changes.remove(path);
@@ -339,7 +335,8 @@ impl App {
             .get(self.active)
             .map(|editor| editor.buffer().path());
         (self.painter).tint(shown.and_then(|path| self.colors.get(path).cloned()));
-        (self.painter).picture(shown.and_then(|path| self.pictures.get(path).cloned()));
+        let picture = shown.and_then(|path| self.picture_view(path));
+        (self.painter).picture(picture.map(|view| std::sync::Arc::clone(&view.picture)));
 
         self.slide_tabs(0, true);
         self.blinked = Instant::now();
