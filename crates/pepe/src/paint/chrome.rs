@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -306,12 +306,13 @@ impl Painter {
         }
     }
 
-    /// Рисует список в панели файлов: строки `rows` начиная с `top`, строка `picked` выделена.
+    /// Рисует список в панели файлов: строки `rows` (подпись и файл, о котором строка; пустой
+    /// путь - строка не о файле) начиная с `top`, строка `picked` выделена.
     pub fn list<'a>(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        rows: impl Iterator<Item = &'a str>,
+        rows: impl Iterator<Item = (&'a str, &'a Path)>,
         picked: usize,
         top: usize,
     ) {
@@ -321,14 +322,25 @@ impl Painter {
         let line_height = line_height(scale);
         let left = self.cell_width(scale);
         let count = height.div_ceil(line_height);
-        for (row, text) in rows.enumerate().skip(top).take(count) {
+        for (row, (text, path)) in rows.enumerate().skip(top).take(count) {
             let y = ((row - top) * line_height) as i32;
             if row == picked {
                 canvas.fill(0.0, width as f32, y, line_height, theme.selection);
             }
+            // Строка о файле начинается с иконки его типа.
+            let name = path.file_name().map(|name| name.to_string_lossy());
+            let indent = match name {
+                Some(name) => {
+                    let (sign, tint) = icons::file(&name);
+                    self.sign(canvas, scale, sign, left, y, tint.unwrap_or(theme.dim));
+
+                    ROW_PADDING as f32 * left
+                }
+                None => left,
+            };
             let laid = label(&mut self.labels, &mut self.fonts, text, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw(canvas, fonts, glyphs, laid, left, y, theme.text);
+            draw(canvas, fonts, glyphs, laid, indent, y, theme.text);
         }
     }
 
@@ -361,7 +373,8 @@ impl Painter {
     }
 
     /// Рисует панель файлов: видимые строки дерева. Строка файла `shown` подсвечена;
-    /// выбранная строка выделена, пока панель принимает клавиши (`focused`).
+    /// выбранная строка выделена, пока панель принимает клавиши (`focused`); имена из `marked`
+    /// написаны цветом изменённого.
     pub fn tree(
         &mut self,
         canvas: &mut Canvas,
@@ -369,6 +382,7 @@ impl Painter {
         tree: &Tree,
         shown: Option<&Path>,
         focused: bool,
+        marked: &HashSet<PathBuf>,
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -418,7 +432,11 @@ impl Painter {
                 laid,
                 left + ROW_PADDING as f32 * cell,
                 top,
-                theme.text,
+                if marked.contains(&node.path) {
+                    theme.changed
+                } else {
+                    theme.text
+                },
             );
         }
     }
@@ -643,6 +661,7 @@ mod tests {
             &tree,
             active,
             false,
+            &HashSet::new(),
         );
         let row = line_height(1.0);
 

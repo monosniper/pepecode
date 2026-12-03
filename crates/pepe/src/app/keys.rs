@@ -98,7 +98,7 @@ impl App {
                 'b' if self.modifiers.alt_key() => self.define("textDocument/implementation"),
                 'b' => self.define("textDocument/definition"),
                 // В окне просмотра сочетание возвращает список изменённых файлов.
-                'm' if shift && self.base.is_some() => self.review(),
+                'm' if shift && self.base.is_some() => self.review(true),
                 'm' if shift => self.ask(Ask::Review),
                 // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает предупреждение.
                 'w' if !event.repeat => self.close(self.active),
@@ -137,6 +137,8 @@ impl App {
             Key::Named(NamedKey::F12) if shift && !event.repeat => {
                 self.define("textDocument/references")
             }
+            // F7 без Alt - следующее изменённое место файла, с Shift - предыдущее.
+            Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
             Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),

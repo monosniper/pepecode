@@ -14,7 +14,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use super::{App, Ask, BRANCHING, CONNECTING, Event, Hit, VIEWING};
+use pepe_core::{Command, Cursor};
+
+use super::{App, Ask, BRANCHING, CONNECTING, Event, Follow, Hit, VIEWING};
 use crate::git::{self, Blame, Review};
 
 /// Срок на команду git, читающую локальный репозиторий, и на команду, идущую в сеть.
@@ -151,10 +153,11 @@ impl App {
     }
 
     /// Окно показывает изменения от ревизии `base`: список изменённых файлов встаёт в панель.
-    pub(super) fn review(&mut self) {
+    pub(super) fn review(&mut self, list: bool) {
         let Some(base) = self.base.clone() else {
             return;
         };
+        self.listing_review = list;
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         thread::spawn(move || {
             let range = ["diff", "--name-status", "--no-renames", "-z", &base, "HEAD"];
@@ -169,6 +172,82 @@ impl App {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Reviewed(hits.collect()));
         });
+    }
+
+    /// Файлы, изменённые от ревизии просмотра: в дереве они и их каталоги помечаются цветом,
+    /// а список встаёт в панель, если его просили.
+    pub(super) fn reviewed(&mut self, hits: Vec<Hit>) {
+        let root = self.tree.root();
+        let inside = |hit: &Hit| {
+            let above = hit.path.ancestors().take_while(|path| *path != root);
+
+            above.map(Path::to_owned).collect::<Vec<_>>()
+        };
+        self.reviewed = hits.iter().flat_map(inside).collect();
+        match (std::mem::take(&mut self.listing_review), hits.is_empty()) {
+            (true, true) => self.say("от ревизии просмотра изменений нет".into()),
+            (true, false) => {
+                self.offer(hits);
+                self.focus(true);
+                self.redraw();
+            }
+            (false, _) => self.redraw(),
+        }
+    }
+
+    /// Изменённые строки файла `path`. В окне просмотра курсор только что открытого файла
+    /// встаёт на первую из них.
+    pub(super) fn marked(&mut self, path: PathBuf, lines: Vec<usize>) {
+        let first = lines.first().copied();
+        let fresh = self.tabs.get(self.active).is_some_and(|editor| {
+            editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
+        });
+        self.changes.insert(path, Arc::new(lines));
+        match first.filter(|_| fresh && self.base.is_some()) {
+            Some(line) => self.act(
+                Command::Place {
+                    cursor: Cursor { line, column: 0 },
+                    select: false,
+                },
+                Follow::Reveal,
+            ),
+            None => self.redraw(),
+        }
+    }
+
+    /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
+    /// места показанного файла, по кругу.
+    pub(super) fn hop(&mut self, step: isize) {
+        let (Some(editor), changed) = (self.tabs.get(self.active), self.changed()) else {
+            return;
+        };
+        // Место - подряд идущие изменённые строки; переход ведёт к его первой строке.
+        let starts = changed
+            .iter()
+            .filter(|&&line| line == 0 || !changed.contains(&(line - 1)));
+        let starts: Vec<usize> = starts.copied().collect();
+        let line = editor.cursor().line;
+        let next = match step > 0 {
+            true => starts
+                .iter()
+                .find(|&&start| start > line)
+                .or(starts.first()),
+            false => starts
+                .iter()
+                .rev()
+                .find(|&&start| start < line)
+                .or(starts.last()),
+        };
+        match next {
+            Some(&line) => self.act(
+                Command::Place {
+                    cursor: Cursor { line, column: 0 },
+                    select: false,
+                },
+                Follow::Reveal,
+            ),
+            None => self.say("в этом файле нет изменённых строк".into()),
+        }
     }
 
     /// Спрашивает у git строки файла вкладки `index`, изменённые от ревизии просмотра; ответ

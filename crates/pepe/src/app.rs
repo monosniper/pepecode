@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     error::Error,
     fs,
     num::NonZeroU32,
@@ -67,6 +67,9 @@ const LISTING: &str = "читаю каталог";
 const SAVING: &str = "сохраняю";
 const CHOOSING: &str = "жду выбора папки";
 const SEARCHING: &str = "ищу";
+/// Кадры знака фоновой работы и время одного кадра.
+const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
+const SPIN: Duration = Duration::from_millis(120);
 const TUNING: &str = "записываю настройки";
 const CHATTING: &str = "Claude работает";
 const BRANCHING: &str = "обновляю ветки";
@@ -203,6 +206,13 @@ struct App {
     syntax: Option<Sender<Request>>,
     /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
     base: Option<String>,
+    /// Файлы, изменённые от ревизии просмотра, и каталоги, в которых они лежат.
+    reviewed: HashSet<PathBuf>,
+    /// Список изменённых файлов просили показать в панели.
+    listing_review: bool,
+    /// С какого времени идёт фоновая работа и какой кадр её знака нарисован.
+    busy_since: Option<Instant>,
+    spun: Option<usize>,
     /// Строки открытых файлов, изменённые от ревизии просмотра.
     changes: HashMap<PathBuf, Arc<Vec<usize>>>,
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
@@ -323,6 +333,7 @@ impl App {
     fn draw(&mut self) -> Outcome {
         let now = Instant::now();
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
+        self.spun = self.spin().map(|(frame, _)| frame);
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         let changed = self.changed();
         let setup = self.setup.map(|picked| (picked, self.setup_rows()));
@@ -402,12 +413,21 @@ impl App {
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         let shown = editor.map(|editor| editor.buffer().path());
         if self.listing {
-            let rows = self.hits.iter().map(|hit| hit.label.as_str());
+            let rows = self
+                .hits
+                .iter()
+                .map(|hit| (hit.label.as_str(), hit.path.as_path()));
             self.painter
                 .list(&mut panel, scale, rows, self.hit, self.hits_top as usize);
         } else {
-            self.painter
-                .tree(&mut panel, scale, &self.tree, shown, self.browsing);
+            self.painter.tree(
+                &mut panel,
+                scale,
+                &self.tree,
+                shown,
+                self.browsing,
+                &self.reviewed,
+            );
         }
         self.painter.footer(&mut panel, scale);
         frame.present()?;
@@ -508,11 +528,28 @@ impl App {
         editor.apply(Command::Shift(shift))
     }
 
+    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
+    fn spin(&self) -> Option<(usize, Instant)> {
+        let since = self.busy_since.filter(|_| !self.busy.is_empty())?;
+        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
+
+        Some((frame as usize, since + SPIN * (frame + 1)))
+    }
+
     fn status(&self) -> String {
         let failure =
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
         // Подпись идущей фоновой работы видна при любом содержимом строки.
-        let work = (self.busy.first()).map_or(String::new(), |work| format!(" · {work}…"));
+        // Знак вращается, а после первых секунд рядом идёт счёт времени: видно, что работа жива.
+        let spent = self.busy_since.map_or(0, |since| since.elapsed().as_secs());
+        let spent = if spent >= 2 {
+            format!(" {spent} с")
+        } else {
+            String::new()
+        };
+        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
+        let work =
+            (self.busy.first()).map_or(String::new(), |work| format!(" · {sign} {work}…{spent}"));
         let work = match self.permits.front() {
             Some((_, _, about, _)) => {
                 format!(
@@ -820,16 +857,8 @@ impl ApplicationHandler<Event> for App {
                 return;
             }
             // Без изменений список не заменяет дерево файлов.
-            Event::Reviewed(hits) if hits.is_empty() => {
-                return self.say("от ревизии просмотра изменений нет".into());
-            }
-            Event::Reviewed(hits) => {
-                self.offer(hits);
-                self.focus(true);
-            }
-            Event::Changed(path, lines) => {
-                self.changes.insert(path, Arc::new(lines));
-            }
+            Event::Reviewed(hits) => return self.reviewed(hits),
+            Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => {
                 match stamp {
                     Some(stamp) => self.stamps.insert(path, stamp),
@@ -907,10 +936,23 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
+        self.busy_since = match self.busy.is_empty() {
+            true => None,
+            false => self.busy_since.or(Some(Instant::now())),
+        };
+        let spin = self.spin();
+        if let (Some((frame, _)), Some(surface)) = (spin, &self.surface)
+            && self.spun != Some(frame)
+        {
+            surface.window().request_redraw();
+        }
+        let spin = spin.map(|(_, next)| next);
         let text = (self.tabs.get(self.active)).filter(|editor| editor.buffer().is_supported());
         let (Some(surface), Some(_)) = (&self.surface, text) else {
             // Без текста на экране мигать нечему: прошлое время пробуждения крутило бы цикл.
-            return event_loop.set_control_flow(ControlFlow::Wait);
+            return event_loop
+                .set_control_flow(spin.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         };
         let now = Instant::now();
         let elapsed = now - self.blinked;
@@ -929,7 +971,11 @@ impl ApplicationHandler<Event> for App {
         // Наступившее время не ставится: если кадры не идут, цикл крутился бы без остановки.
         let phases = elapsed.as_millis() / BLINK.as_millis() + 1;
         let blink = blinking.then(|| self.blinked + BLINK * phases as u32);
-        let wake = blink.into_iter().chain(fade.filter(|&at| at > now)).min();
+        let wake = blink
+            .into_iter()
+            .chain(fade.filter(|&at| at > now))
+            .chain(spin)
+            .min();
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -1201,6 +1247,10 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         stamps: HashMap::new(),
         blames: HashMap::new(),
         base,
+        reviewed: HashSet::new(),
+        listing_review: false,
+        busy_since: None,
+        spun: None,
         changes: HashMap::new(),
         services: HashMap::new(),
         commands: settings.servers.clone(),
@@ -1270,7 +1320,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
     match root {
         Some(root) => {
             app.open_project(root);
-            app.review();
+            app.review(false);
         }
         None => app.recall(),
     }
