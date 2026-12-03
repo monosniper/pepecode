@@ -2,7 +2,9 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     sync::Arc,
+    time::Instant,
 };
 
 use winit::keyboard::Key;
@@ -205,7 +207,7 @@ impl App {
 
     /// Перед кадром: шаг доезда, просьбы нарисовать видимые страницы, забывание далёких.
     /// `true` - прокрутка ещё едет.
-    pub(super) fn pdf_step(&mut self, now: std::time::Instant) -> bool {
+    pub(super) fn pdf_step(&mut self, now: Instant) -> bool {
         let Some(frame) = self.pdf_frame() else {
             return false;
         };
@@ -277,7 +279,7 @@ impl App {
     /// Нарисованная страница пришла: остаётся, если вкладка ещё открыта.
     pub(super) fn pdf_page(
         &mut self,
-        path: &std::path::Path,
+        path: &Path,
         page: usize,
         width: usize,
         picture: Arc<Picture>,

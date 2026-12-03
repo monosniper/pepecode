@@ -1,6 +1,9 @@
 //! Вкладка архива: список содержимого и кнопка распаковки.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use winit::keyboard::{Key, NamedKey};
 
@@ -118,7 +121,7 @@ impl App {
     }
 
     /// Шаг доезда списка архива в кадре; `true` - ещё едет.
-    pub(super) fn archive_step(&mut self, now: std::time::Instant) -> bool {
+    pub(super) fn archive_step(&mut self, now: Instant) -> bool {
         let page = self.archive_page();
         let Some(view) = self.shown_archive_mut() else {
             return false;

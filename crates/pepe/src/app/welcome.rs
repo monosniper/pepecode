@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use pepe_core::Tree;
@@ -17,7 +17,7 @@ use super::{App, Event, Work, pane, scale};
 use crate::{dialog::Chooser, log, paint};
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
-pub(super) const KEEP: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const KEEP: Duration = Duration::from_secs(2);
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
 
@@ -119,7 +119,7 @@ impl App {
         if self.session.keep_due {
             return;
         }
-        self.session.kept_at = std::time::Instant::now();
+        self.session.kept_at = Instant::now();
         let window = self
             .surface
             .as_ref()

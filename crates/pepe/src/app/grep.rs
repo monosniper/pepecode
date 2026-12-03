@@ -5,8 +5,10 @@
 //! если правили или файл открыт двойным нажатием.
 
 use std::{
+    collections::HashSet,
     fs,
     io::{BufRead, BufReader},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command as Process, Stdio},
     sync::{
@@ -719,11 +721,9 @@ fn guess(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Option<String> {
         .args(["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = std::os::unix::process::CommandExt::process_group(&mut command, 0)
-        .spawn()
-        .ok()?;
+    let mut child = command.process_group(0).spawn().ok()?;
     let limit = (length / 4).max(1);
-    let mut words = std::collections::HashSet::new();
+    let mut words = HashSet::new();
     if let Some(output) = child.stdout.take() {
         for word in BufReader::new(output).split(b'\n').map_while(Result::ok) {
             if stale() || words.len() >= WORDS {
@@ -775,7 +775,8 @@ fn tracked(root: &Path, text: &str, query: &Query, stale: &dyn Fn() -> bool) -> 
         command.arg("-i");
     }
     // Своя группа процессов: остановка чтения завершает и всё, что запустил git.
-    let child = std::os::unix::process::CommandExt::process_group(&mut command, 0)
+    let child = command
+        .process_group(0)
         .arg("-e")
         .arg(text)
         .stdout(Stdio::piped())

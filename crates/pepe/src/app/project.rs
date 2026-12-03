@@ -8,7 +8,7 @@ use std::{
 
 use pepe_core::{Buffer, Cursor, Editor, Entry};
 use winit::{
-    event::MouseScrollDelta,
+    event::{MouseScrollDelta, TouchPhase},
     keyboard::{Key, NamedKey},
 };
 
@@ -548,7 +548,7 @@ impl App {
     }
 
     /// Колесо или тачпад над панелью файлов прокручивают дерево.
-    pub(super) fn roll(&mut self, delta: MouseScrollDelta, phase: winit::event::TouchPhase) {
+    pub(super) fn roll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let wheel = self.wheel(delta, phase);
         let page = self.tree_page();
         let moved = match self.find.listing {
@@ -559,9 +559,7 @@ impl App {
             ),
             false => {
                 let tree = &mut self.tree;
-                (self.tree_glide).feed(wheel, std::time::Instant::now(), |lines| {
-                    tree.scroll(lines, page)
-                })
+                (self.tree_glide).feed(wheel, Instant::now(), |lines| tree.scroll(lines, page))
             }
         };
         if moved {
@@ -571,7 +569,7 @@ impl App {
 
     /// Колесо или тачпад над вкладками прокручивают их по рядам: путь пальцев копится, пока
     /// не наберётся на ряд.
-    pub(super) fn roll_tabs(&mut self, delta: MouseScrollDelta, phase: winit::event::TouchPhase) {
+    pub(super) fn roll_tabs(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let rows = match self.wheel(delta, phase) {
             // Колесо вбок даёт нулевой путь: вкладки от него не листаются.
             crate::scroll::Wheel::Push(lines) if lines != 0.0 => lines.signum(),

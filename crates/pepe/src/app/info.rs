@@ -93,7 +93,7 @@ impl App {
             return self.redraw();
         }
         // Наступит срок - о слове спросит цикл событий.
-        self.hint.linger_at = Some(std::time::Instant::now() + REST);
+        self.hint.linger_at = Some(Instant::now() + REST);
     }
 
     /// Указатель простоял на слове: о нём спрашивается языковой сервер.

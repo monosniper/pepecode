@@ -505,7 +505,7 @@ fn item(value: &Value) -> Option<Item> {
         .and_then(Value::as_str)
         .or_else(|| text("insertText"))
         .unwrap_or(&label);
-    let (text_, caret) = match value.get("insertTextFormat").and_then(Value::as_u64) {
+    let (insert, caret) = match value.get("insertTextFormat").and_then(Value::as_u64) {
         Some(2) => snippet(raw),
         _ => (raw.to_owned(), None),
     };
@@ -555,7 +555,7 @@ fn item(value: &Value) -> Option<Item> {
         filter: text("filterText").unwrap_or(&label).to_owned(),
         label,
         hint,
-        text: text_,
+        text: insert,
         caret,
         from,
         // Вид 14 - ключевое слово.

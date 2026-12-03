@@ -56,17 +56,26 @@ impl App {
         };
         let editor = &self.tabs[index];
         let kept = editor.state() != state || editor.is_dirty();
-        if kept && !force || !buffer.is_supported() {
+        if kept && !force {
             return;
         }
         self.file_ops.disk.remove(buffer.path());
-        log!("перечитан с диска {}", buffer.path().display());
         // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
         // сохранении предупредит, что файл изменён.
         match stamp {
             Some(stamp) => self.file_ops.stamps.insert(buffer.path().to_owned(), stamp),
             None => self.file_ops.stamps.remove(buffer.path()),
         };
+        // Вкладка остаётся с прежним текстом, а отметка новая: файл не перечитывается на каждое
+        // событие диска.
+        if !buffer.is_supported() {
+            let name = buffer.path().display();
+
+            return self.say(format!(
+                "{name}: файл на диске больше не текст, вкладка не обновлена"
+            ));
+        }
+        log!("перечитан с диска {}", buffer.path().display());
         self.tabs[index].apply(Command::Reload(buffer));
         self.highlight(index);
         self.blame(index);

@@ -254,7 +254,7 @@ pub enum Event {
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<PathBuf>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
-    Rechecked(PathBuf, u64, disk::Outcome),
+    Rechecked(PathBuf, u64, disk::Recheck),
     /// Текст файла прочитан с диска по выбору стереть правки вкладки.
     Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
@@ -958,7 +958,7 @@ impl App {
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
-    fn frame_now(&self, path: &std::path::Path) -> Option<(usize, std::time::Duration)> {
+    fn frame_now(&self, path: &Path) -> Option<(usize, Duration)> {
         let view = self.picture_view(path)?;
 
         view.picture.frame_at(view.since.elapsed())
@@ -1063,7 +1063,7 @@ impl App {
                 editor.row_of(editor.cursor().line) as f64,
                 editor.top(),
                 (editor.rows() - 1) as f64,
-                view.map_or(rows(surface.window(), self.split), |view| view.0) as f64,
+                view.map_or_else(|| rows(surface.window(), self.split), |view| view.0) as f64,
                 glide,
             )
         };

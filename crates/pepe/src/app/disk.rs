@@ -24,7 +24,7 @@ pub(super) enum Disk {
 }
 
 /// Итог сверки файла вкладки с диском.
-pub enum Outcome {
+pub enum Recheck {
     Gone,
     /// Изменён: что вышло с новым текстом и отметка диска.
     Changed(Read, Option<Stamp>),
@@ -41,17 +41,17 @@ pub enum Read {
 
 /// Сверка файла `path` с отметкой `known`: `None` - не изменился или есть, но не читается
 /// (остаётся в редакторе как был). Текст читается, только если во вкладке нет правок.
-fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Outcome> {
+fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Recheck> {
     let now = stamp(path);
 
     Some(match now {
         None if path.exists() => return None,
-        None => Outcome::Gone,
+        None => Recheck::Gone,
         Some(_) if now == known => return None,
-        Some(_) if dirty => Outcome::Changed(Read::Skipped, now),
+        Some(_) if dirty => Recheck::Changed(Read::Skipped, now),
         Some(_) => match Buffer::open(path) {
-            Ok(buffer) => Outcome::Changed(Read::Text(buffer), now),
-            Err(error) => Outcome::Changed(Read::Failed(error.to_string()), now),
+            Ok(buffer) => Recheck::Changed(Read::Text(buffer), now),
+            Err(error) => Recheck::Changed(Read::Failed(error.to_string()), now),
         },
     })
 }
@@ -90,7 +90,7 @@ const UNSAVED: &str = "Во вкладке есть несохранённые �
 
 impl App {
     /// Подписывается на изменения каталога `dir`.
-    pub(super) fn watch(&mut self, dir: &std::path::Path) {
+    pub(super) fn watch(&mut self, dir: &Path) {
         if let Some(watcher) = &mut self.watcher {
             watcher.watch(dir);
         }
@@ -195,17 +195,17 @@ impl App {
     }
 
     /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
-    pub(super) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: Outcome) {
+    pub(super) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: Recheck) {
         let Some(index) = self.tab_of(&path) else {
             return;
         };
         let dirty = self.tabs[index].is_dirty();
         let (read, stamp) = match outcome {
-            Outcome::Gone => {
+            Recheck::Gone => {
                 self.file_ops.disk.insert(path, Disk::Deleted);
                 return self.redraw();
             }
-            Outcome::Changed(read, stamp) => (read, stamp),
+            Recheck::Changed(read, stamp) => (read, stamp),
         };
         match (action(&read, dirty), read) {
             (Action::Reload, Read::Text(buffer)) => self.reloaded(buffer, state, stamp, false),

@@ -68,7 +68,7 @@ impl App {
             return;
         }
         // Срок отодвигается с каждой правкой; наступит - его заберёт цикл событий.
-        self.checks.check_at = Some((std::time::Instant::now() + SETTLE, path.to_owned()));
+        self.checks.check_at = Some((Instant::now() + SETTLE, path.to_owned()));
     }
 
     /// Набор затих: файл проверяется, правленый - по копии текста из редактора.

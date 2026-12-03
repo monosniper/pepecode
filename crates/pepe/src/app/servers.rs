@@ -3,7 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
 };
 
@@ -443,7 +443,7 @@ impl App {
 
     /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла
     /// и читают его с диска, вопрос о нём отменяется.
-    pub(super) fn shut(&mut self, file: &std::path::Path) {
+    pub(super) fn shut(&mut self, file: &Path) {
         for service in self.lsp.services.values_mut() {
             if service.opened.remove(file).is_some() {
                 let document = json!({"textDocument": {"uri": lsp::uri(file)}});
