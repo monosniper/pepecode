@@ -558,22 +558,33 @@ impl App {
             let done = message
                 .pointer("/params/value/percentage")
                 .and_then(Value::as_u64);
+            let scanning = service.scanning();
             match (method, kind) {
                 ("indexingStarted", _) | (_, Some("begin")) => service.working += 1,
                 ("indexingEnded", _) | (_, Some("end")) => {
                     service.working = service.working.saturating_sub(1);
                     service.scanned = true;
                 }
-                (_, Some("report")) => {}
+                // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
+                (_, Some("report")) => {
+                    let busy = service.working > 0;
+                    let indexed = done.or(self.indexed).filter(|_| busy);
+                    if std::mem::replace(&mut self.indexed, indexed) != indexed {
+                        self.redraw();
+                    }
+                    return;
+                }
                 _ => return,
             }
             // Доля сделанного, если сервер её сообщает, идёт в подпись индексации.
             let busy = service.working > 0;
             self.indexed = done.or(self.indexed).filter(|_| busy);
             ask(service);
-            let idle = !service.scanning();
+            // Знаки интерфейсов всех вкладок пересчитываются один раз - когда первый скан
+            // закончился.
+            let ready = scanning && !service.scanning();
             self.rest();
-            if idle {
+            if ready {
                 let open: Vec<PathBuf> = self
                     .tabs
                     .iter()
