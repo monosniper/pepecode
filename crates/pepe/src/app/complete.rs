@@ -303,7 +303,7 @@ impl App {
                         line,
                         column: start,
                     },
-                    &text[..byte(&text, offset)],
+                    &text[..crate::fuzzy::byte(&text, offset)],
                 )
             };
             self.act(place(at(from), false), Follow::Stay);
@@ -658,13 +658,6 @@ fn snippet(source: &str) -> (String, Option<(usize, usize)>) {
     let caret = caret.filter(|&(from, to)| from != count || to != count);
 
     (text, caret)
-}
-
-/// Байт, с которого начинается символ номер `offset` в `text`.
-fn byte(text: &str, offset: usize) -> usize {
-    text.char_indices()
-        .nth(offset)
-        .map_or(text.len(), |(index, _)| index)
 }
 
 /// Место после вставки текста `text` в место `at`.

@@ -220,7 +220,11 @@ impl Painter {
                         canvas.fill(from, to, top, line, theme.found);
                     }
                 }
-                let tint = Some((row.colors, byte(row.text, skip), &theme.syntax));
+                let tint = Some((
+                    row.colors,
+                    crate::fuzzy::byte(row.text, skip),
+                    &theme.syntax,
+                ));
                 let laid = label(&mut self.labels, &mut self.fonts, &shown, scale);
                 let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
                 draw_tinted(canvas, fonts, glyphs, laid, (x, top), theme.text, tint);
@@ -317,13 +321,6 @@ fn skip(found: (usize, usize), room: usize) -> usize {
     (found.1 + 10).saturating_sub(room).min(found.0)
 }
 
-/// Байт, с которого начинается символ номер `index` строки `text`.
-fn byte(text: &str, index: usize) -> usize {
-    text.char_indices()
-        .nth(index)
-        .map_or(text.len(), |(at, _)| at)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,6 +357,6 @@ mod tests {
         assert_eq!(skip((100, 110), 80), 40);
         // Найденное длиннее места: видно его начало.
         assert_eq!(skip((100, 300), 80), 100);
-        assert_eq!(byte("аб", 1), 2);
+        assert_eq!(crate::fuzzy::byte("аб", 1), 2);
     }
 }

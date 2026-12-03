@@ -9,31 +9,43 @@ const ROWS: usize = 20;
 const WIDE: usize = 120;
 
 /// Разбивает текст на строки не длиннее `room` знаков: по пробелам, а слово длиннее строки -
-/// по знакам.
-fn wrap(text: &str, room: usize) -> Vec<String> {
+/// по знакам. Продолжение - с отступом первой строки, если он оставляет место словам.
+pub fn wrap(text: &str, room: usize) -> Vec<String> {
     let room = room.max(1);
-    let mut lines = vec![String::new()];
-    for word in text.split(' ') {
+    let indent: Vec<char> = text
+        .chars()
+        .take_while(|sign| sign.is_whitespace())
+        .collect();
+    let indent = if indent.len() < room {
+        indent
+    } else {
+        Vec::new()
+    };
+    let (mut lines, mut line) = (Vec::new(), Vec::<char>::new());
+    for word in text.split_whitespace() {
         let mut word: Vec<char> = word.chars().collect();
         loop {
-            let line = lines.last_mut().expect("строк всегда хотя бы одна");
-            let length = line.chars().count();
-            let gap = usize::from(length > 0);
-            if length + gap + word.len() <= room {
-                if gap == 1 {
-                    line.push(' ');
+            let fresh = line.is_empty();
+            let start = if fresh { indent.len() } else { line.len() + 1 };
+            if start + word.len() <= room {
+                match fresh {
+                    true => line.extend(&indent),
+                    false => line.push(' '),
                 }
                 line.extend(&word);
                 break;
             }
-            if length > 0 {
-                lines.push(String::new());
+            if !fresh {
+                lines.push(line.drain(..).collect());
                 continue;
             }
-            line.extend(&word[..room]);
-            word.drain(..room);
-            lines.push(String::new());
+            line.extend(&indent);
+            line.extend(word.drain(..room - indent.len()));
+            lines.push(line.drain(..).collect());
         }
+    }
+    if !line.is_empty() {
+        lines.push(line.into_iter().collect());
     }
 
     lines
@@ -110,5 +122,7 @@ mod tests {
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("коротко", 20), ["коротко"]);
         assert_eq!(wrap("аб", 0), ["а", "б"]);
+        assert_eq!(wrap("  a b", 3), ["  a", "  b"]);
+        assert_eq!(wrap("  abcd", 4), ["  ab", "  cd"]);
     }
 }

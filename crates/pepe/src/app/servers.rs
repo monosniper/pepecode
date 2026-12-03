@@ -467,8 +467,10 @@ impl App {
         self.rest();
     }
 
-    /// Забывает ошибки сервера с номером запуска `id`.
+    /// Забывает ошибки сервера с номером запуска `id` и вопросы об интерфейсах без ответа:
+    /// их зададут снова.
     fn unserve(&mut self, id: u64) {
+        self.defs.parents.retain(|_, parent| parent.is_some());
         let files = self.checks.served.remove(&id).unwrap_or_default();
         files.keys().for_each(|file| self.remerge(file));
     }
@@ -476,6 +478,8 @@ impl App {
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
     pub(super) fn stop_servers(&mut self) {
         self.lsp.services.clear();
+        self.defs.parents.retain(|_, parent| parent.is_some());
+        self.defs.declared.clear();
         self.checks.served.clear();
         self.checks.checked.clear();
         self.remerge_all();

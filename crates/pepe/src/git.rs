@@ -10,6 +10,8 @@ pub struct Blame {
     /// Время правки: секунды с начала 1970 года.
     pub time: u64,
     pub summary: String,
+    /// Подпись в колонке авторов: дата и автор.
+    pub label: String,
 }
 
 /// Записи о строках файла: по записи на строку, `None` - строка ещё не записана в историю.
@@ -29,7 +31,13 @@ pub fn blame(porcelain: &str) -> Blames {
             (_, known) if line.starts_with('\t') => {
                 let committed = !current.bytes().all(|byte| byte == b'0');
                 let shared = known.filter(|_| committed).map(|(blame, shared)| {
-                    Arc::clone(shared.get_or_insert_with(|| Arc::new(blame.clone())))
+                    Arc::clone(shared.get_or_insert_with(|| {
+                        let label = format!("{} {}", date(blame.time), blame.author);
+                        Arc::new(Blame {
+                            label,
+                            ..blame.clone()
+                        })
+                    }))
                 });
                 lines.push(shared);
             }
@@ -43,6 +51,7 @@ pub fn blame(porcelain: &str) -> Blames {
                     author: String::new(),
                     time: 0,
                     summary: String::new(),
+                    label: String::new(),
                 };
                 commits.entry(hash).or_insert((empty, None));
             }
@@ -184,6 +193,12 @@ pub fn changed(diff: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_lines_come_from_hunk_headers() {
+        let diff = "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -10 +12 @@\n-x\n+y\n@@ -20,3 +23,0 @@\n";
+        assert_eq!(changed(diff), [3, 4, 11]);
+    }
 
     #[test]
     fn blame_follows_repeated_commits_and_skips_uncommitted_lines() {

@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -34,7 +35,7 @@ pub struct Info {
     pub(super) file: PathBuf,
     pub(super) revision: u64,
     pub(super) word: Word,
-    pub(super) lines: Vec<InfoLine>,
+    pub(super) lines: Arc<[InfoLine]>,
 }
 
 impl App {
@@ -76,7 +77,7 @@ impl App {
                 file: key.0,
                 revision: key.1,
                 word,
-                lines: lines.clone(),
+                lines: Arc::clone(lines),
             });
             return self.redraw();
         }
@@ -112,7 +113,7 @@ impl App {
         let (proxy, id) = (self.proxy.clone(), self.hint.linger_id);
         let language = Language::of(&file);
         thread::spawn(move || {
-            let lines = lines(&text, language);
+            let lines = lines(&text, language).into();
             let info = Info {
                 file,
                 revision,
@@ -131,7 +132,7 @@ impl App {
             self.hint.infos.clear();
         }
         let key = (info.file.clone(), info.revision, info.word);
-        self.hint.infos.insert(key, info.lines.clone());
+        self.hint.infos.insert(key, Arc::clone(&info.lines));
         if id == self.hint.linger_id && self.hint.lingering == Some(info.word) {
             self.hint.info = Some(info);
             self.redraw();
@@ -212,11 +213,15 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             }
             continue;
         }
-        lines.extend(wrap(plain, WIDTH).into_iter().map(|text| InfoLine {
-            text,
-            colors: Vec::new(),
-            code: false,
-        }));
+        lines.extend(
+            crate::paint::wrap(plain, WIDTH)
+                .into_iter()
+                .map(|text| InfoLine {
+                    text,
+                    colors: Vec::new(),
+                    code: false,
+                }),
+        );
     }
     if let Some(block) = code {
         lines.extend(colored(&block, language));
@@ -322,34 +327,6 @@ fn is_emoji(sign: char) -> bool {
     matches!(sign as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F)
 }
 
-/// Переносит строку по словам на куски не длиннее `width` символов; отступ продолжения - как
-/// у первой строки.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let indent: String = text
-        .chars()
-        .take_while(|sign| sign.is_whitespace())
-        .collect();
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let room = line.chars().count() + word.chars().count() + 1;
-        if !line.is_empty() && room > width {
-            lines.push(std::mem::take(&mut line));
-        }
-        if line.is_empty() {
-            line.push_str(&indent);
-        } else {
-            line.push(' ');
-        }
-        line.push_str(word);
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-
-    lines
-}
-
 /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
 #[derive(Default)]
 pub(super) struct Hint {
@@ -360,7 +337,7 @@ pub(super) struct Hint {
     pub(super) linger_at: Option<Instant>,
     pub(super) info: Option<Info>,
     /// Подсказки, уже полученные от сервера: файл, номер текста и слово.
-    pub(super) infos: HashMap<(PathBuf, u64, Word), Vec<InfoLine>>,
+    pub(super) infos: HashMap<(PathBuf, u64, Word), Arc<[InfoLine]>>,
 }
 
 #[cfg(test)]
@@ -431,11 +408,5 @@ mod tests {
         assert_eq!(typed("const string A = 'x';"), "const string A = 'x';");
         assert_eq!(typed("const A = self::B;"), "const A = self::B;");
         assert_eq!(typed("$a = 1;"), "$a = 1;");
-    }
-
-    #[test]
-    fn long_text_wraps_by_words() {
-        assert_eq!(wrap("раз два три", 7), ["раз два", "три"]);
-        assert_eq!(wrap("  a b", 3), ["  a", "  b"]);
     }
 }

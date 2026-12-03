@@ -3,7 +3,7 @@
 use pepe_core::Editor;
 
 use super::{Area, Canvas, Painter, line_height, text_height};
-use crate::git::{Blames, date};
+use crate::git::Blames;
 
 impl Painter {
     /// Рисует колонку авторов строк слева от редактора `editor`:
@@ -23,10 +23,11 @@ impl Painter {
             let Some(Some(written)) = blames.get(line) else {
                 continue;
             };
-            let text = format!("{} {}", date(written.time), written.author);
-            let text: String = text.chars().take(fit).collect();
+            let label = &written.label;
+            let end = (label.char_indices().nth(fit)).map_or(label.len(), |(at, _)| at);
+            let text = &label[..end];
             let y = (place * line_height) as i32 - hidden as i32;
-            self.write(canvas, scale, &text, (cell, y), theme.dim);
+            self.write(canvas, scale, text, (cell, y), theme.dim);
         }
         // Под колонкой продолжается строка статуса.
         let status = text_height(height, scale);

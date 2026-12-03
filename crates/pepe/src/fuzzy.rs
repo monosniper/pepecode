@@ -96,6 +96,13 @@ fn subsequence(wanted: &[char], letters: &[char]) -> bool {
 }
 
 /// Находит `typed` в пути файла: совпадение в имени файла всегда выше совпадения в каталогах.
+/// Байт, с которого начинается символ номер `index` строки `text`; за концом - её длина.
+pub fn byte(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map_or(text.len(), |(at, _)| at)
+}
+
 #[cfg(test)]
 pub fn path(typed: &str, path: &str) -> Option<i32> {
     Query::new(typed).path(path)

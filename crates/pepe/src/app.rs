@@ -157,8 +157,10 @@ struct Split {
     share: f32,
 }
 
-/// Файл интерфейса и объявленные в нём методы: имя, строка и символ имени.
-pub type Parent = (PathBuf, Vec<(String, usize, usize)>);
+/// Файл интерфейса и объявленные в нём методы.
+pub type Parent = (PathBuf, Methods);
+/// Методы, объявленные в файле интерфейса: имя, строка и символ имени.
+pub type Methods = Arc<Vec<(String, usize, usize)>>;
 
 /// Время правки и размер файла на диске.
 type Stamp = (Option<SystemTime>, u64);
@@ -1405,10 +1407,7 @@ impl ApplicationHandler<Event> for App {
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => return self.tuned(written),
             Event::Parented(file, interface, parent) => {
-                self.defs
-                    .parents
-                    .insert((file.clone(), interface), Some(parent));
-                self.raise(&file);
+                return self.parented(file, interface, parent);
             }
             Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),

@@ -4,6 +4,7 @@
 use pepe_core::is_word;
 
 use super::prompt::Ask;
+use crate::fuzzy::byte;
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -260,13 +261,6 @@ impl Field {
 
         true
     }
-}
-
-/// Байт, с которого начинается символ номер `index`.
-fn byte(text: &str, index: usize) -> usize {
-    text.char_indices()
-        .nth(index)
-        .map_or(text.len(), |(at, _)| at)
 }
 
 #[cfg(test)]

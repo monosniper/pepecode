@@ -5,6 +5,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
 };
 
@@ -334,15 +335,30 @@ impl App {
         let Some((target, ..)) = places.into_iter().next() else {
             return;
         };
+        // Файл интерфейса, уже разобранный для другого класса, с диска не читается.
+        if let Some(methods) = self.defs.declared.get(&target) {
+            let parent = (target, Arc::clone(methods));
+
+            return self.parented(file, interface, parent);
+        }
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let methods = Language::of(&target)
                 .zip(std::fs::read(&target).ok())
                 .map(|(language, text)| crate::syntax::declared(language, &text));
-            let parent = (target, methods.unwrap_or_default());
+            let parent = (target, Arc::new(methods.unwrap_or_default()));
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Parented(file, interface, parent));
         });
+    }
+
+    /// Методы интерфейса `interface`, названного в файле `file`, прочитаны.
+    pub(super) fn parented(&mut self, file: PathBuf, interface: String, parent: Parent) {
+        (self.defs.declared).insert(parent.0.clone(), Arc::clone(&parent.1));
+        self.defs
+            .parents
+            .insert((file.clone(), interface), Some(parent));
+        self.raise(&file);
     }
 
     /// Ответ о местах определения, реализации или использования для файла `file`
@@ -478,6 +494,8 @@ pub(super) struct Defs {
     /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
     /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
     pub(super) parents: HashMap<(PathBuf, String), Option<Parent>>,
+    /// Методы, объявленные в файле интерфейса: файл читается один раз на все классы.
+    pub(super) declared: HashMap<PathBuf, super::Methods>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     pub(super) link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.

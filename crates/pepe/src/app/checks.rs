@@ -414,24 +414,7 @@ fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<HashSet<usize>>
     let _ = fs::remove_dir_all(&place);
     let diff = diff.ok()?.said;
 
-    Some(added(&diff))
-}
-
-/// Строки (от нуля), добавленные или изменённые по заголовкам кусков `@@ -a,b +c,d @@`.
-fn added(diff: &str) -> HashSet<usize> {
-    let mut lines = HashSet::new();
-    for header in diff.lines().filter(|line| line.starts_with("@@")) {
-        let Some(new) = header.split_whitespace().find(|part| part.starts_with('+')) else {
-            continue;
-        };
-        let (start, count) = match new[1..].split_once(',') {
-            Some((start, count)) => (start.parse().unwrap_or(0), count.parse().unwrap_or(0)),
-            None => (new[1..].parse().unwrap_or(0), 1),
-        };
-        lines.extend((start..start + count).map(|line: usize| line - 1));
-    }
-
-    lines
+    Some(crate::git::changed(&diff).into_iter().collect())
 }
 
 /// Запускает проверку `check` по файлам `paths` и читает её замечания: файл, строка (от нуля)
@@ -545,14 +528,6 @@ mod tests {
         );
         assert_eq!(changed_lines(&root, &root.join("new.php"), "a\n"), None);
         let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn added_lines_come_from_hunk_headers() {
-        let diff = "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -10 +12 @@\n-x\n+y\n@@ -20,3 +23,0 @@\n";
-        let mut lines: Vec<usize> = added(diff).into_iter().collect();
-        lines.sort();
-        assert_eq!(lines, [3, 4, 11]);
     }
 
     #[test]

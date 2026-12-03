@@ -75,16 +75,17 @@ const BY_EXTENSION: [(&[&str], char, u32); 35] = [
 /// Иконка и её цвет для файла с именем `name`: по имени целиком, иначе по расширению.
 /// Цвет `None` - у файла нет своей иконки: рисуется общая, цветом темы.
 pub fn file(name: &str) -> (char, Option<u32>) {
-    let name = name.to_ascii_lowercase();
     let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
     // `Dockerfile.dev` - тот же Dockerfile.
-    let whole = match name.starts_with("dockerfile.") {
-        true => "dockerfile",
-        false => name.as_str(),
-    };
-    let by_name = BY_NAME.iter().find(|(names, ..)| names.contains(&whole));
+    let docker = name
+        .get(..11)
+        .is_some_and(|start| start.eq_ignore_ascii_case("dockerfile."));
+    let whole = if docker { "dockerfile" } else { name };
+    let known =
+        |names: &[&str], name: &str| names.iter().any(|known| known.eq_ignore_ascii_case(name));
+    let by_name = BY_NAME.iter().find(|(names, ..)| known(names, whole));
     let found = by_name
-        .or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| extensions.contains(&extension)));
+        .or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| known(extensions, extension)));
 
     found.map_or((FILE, None), |&(_, sign, color)| (sign, Some(color)))
 }
