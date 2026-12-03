@@ -1,6 +1,6 @@
 //! Окошко вопроса посреди редактора: заголовок, пояснение и кнопки.
 
-use super::{Area, Canvas, Hover, Painter, blend, chrome::label, draw, line_height, text_height};
+use super::{Area, Canvas, Hover, Painter, blend, line_height, text_height};
 
 /// Строки окошка: отступ, заголовок, пояснение, отступ, кнопки, отступ.
 const ROWS: usize = 6;
@@ -99,9 +99,8 @@ impl Painter {
         canvas.fill(left, right, top, ROWS * line, theme.chrome);
         let x = left + MARGIN as f32 * cell;
         for (row, text, color) in [(1, title, theme.text), (2, text, theme.dim)] {
-            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
             let y = top + (row * line) as i32;
-            draw(canvas, &mut self.fonts, &mut self.glyphs, laid, x, y, color);
+            self.write(canvas, scale, text, (x, y), color);
         }
         let y = top + (4 * line) as i32;
         for (index, (&(from, to), name)) in place.buttons.iter().zip(buttons).enumerate() {
@@ -112,17 +111,9 @@ impl Painter {
                 (false, false) => theme.shown,
             };
             canvas.round((from, to), y, line, 4.0 * scale, fill);
-            let laid = label(&mut self.labels, &mut self.fonts, *name, scale);
+
             let at = from + PAD as f32 * cell;
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                at,
-                y,
-                theme.text,
-            );
+            self.write(canvas, scale, *name, (at, y), theme.text);
         }
     }
 }

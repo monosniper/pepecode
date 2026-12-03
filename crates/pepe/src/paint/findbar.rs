@@ -1,7 +1,7 @@
 //! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: строка ввода, счётчик
 //! найденного и кнопки к предыдущему, следующему и закрытия.
 
-use super::{Area, Canvas, Hover, Painter, blend, chrome::label, draw, line_height};
+use super::{Area, Canvas, Hover, Painter, blend, line_height};
 
 /// Ширина строки ввода в ячейках, ширина кнопки и отступ окошка от краёв.
 const FIELD: f32 = 28.0;
@@ -103,17 +103,9 @@ impl Painter {
         } else {
             theme.dim
         };
-        let laid = label(&mut self.labels, &mut self.fonts, counter, scale);
+
         let at = left + (MARGIN + FIELD + 0.5) * cell;
-        draw(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            at,
-            y,
-            color,
-        );
+        self.write(canvas, scale, counter, (at, y), color);
         let buttons = left + (MARGIN + FIELD + COUNTER) * cell;
         for (index, sign) in BUTTONS.iter().enumerate() {
             let from = buttons + index as f32 * BUTTON * cell;
@@ -122,18 +114,10 @@ impl Painter {
                 let fill = blend(theme.chrome, theme.selection, 200);
                 canvas.round((from, from + BUTTON * cell), y, line, 3.0 * scale, fill);
             }
-            let laid = label(&mut self.labels, &mut self.fonts, *sign, scale);
-            let at = from + (BUTTON * cell - laid.width) / 2.0;
+            let width = self.measure(*sign, scale);
+            let at = from + (BUTTON * cell - width) / 2.0;
             let color = if lit { theme.text } else { theme.dim };
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                at,
-                y,
-                color,
-            );
+            self.write(canvas, scale, *sign, (at, y), color);
         }
     }
 }

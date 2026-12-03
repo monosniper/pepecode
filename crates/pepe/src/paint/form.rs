@@ -1,6 +1,6 @@
 //! Экран настроек: разделы слева, строки выбранного раздела справа.
 
-use super::{Area, Canvas, Painter, chrome::label, draw, line_height, text_height};
+use super::{Area, Canvas, Painter, line_height, text_height};
 
 /// Чем управляет строка экрана.
 pub enum Control {
@@ -122,14 +122,11 @@ impl Painter {
                      row: usize,
                      color: u32| {
             if fits(row) {
-                let laid = label(&mut painter.labels, &mut painter.fonts, text, scale);
-                draw(
+                painter.write(
                     canvas,
-                    &mut painter.fonts,
-                    &mut painter.glyphs,
-                    laid,
-                    column * cell,
-                    (row * line) as i32,
+                    scale,
+                    text,
+                    (column * cell, (row * line) as i32),
                     color,
                 );
             }
@@ -228,27 +225,15 @@ impl Painter {
                         canvas.round((left, right), y, tall, corner, *background);
                         let mut at = left + cell;
                         for (word, color) in sample {
-                            let laid = label(&mut self.labels, &mut self.fonts, *word, scale);
-                            let width = laid.width;
-                            draw(
-                                canvas,
-                                &mut self.fonts,
-                                &mut self.glyphs,
-                                laid,
-                                at,
-                                y,
-                                *color,
-                            );
+                            let width = self.measure(*word, scale);
+                            self.write(canvas, scale, *word, (at, y), *color);
                             at += width;
                         }
-                        let laid = label(&mut self.labels, &mut self.fonts, name.as_str(), scale);
-                        draw(
+                        self.write(
                             canvas,
-                            &mut self.fonts,
-                            &mut self.glyphs,
-                            laid,
-                            left + cell,
-                            y + line as i32,
+                            scale,
+                            name.as_str(),
+                            (left + cell, y + line as i32),
                             *text,
                         );
                     }

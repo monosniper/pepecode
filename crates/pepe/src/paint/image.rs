@@ -1,6 +1,6 @@
 //! Картинка во вкладке: масштаб, сдвиг и кнопки масштаба внизу справа.
 
-use super::{Canvas, Hover, Painter, blend, chrome::label, draw, line_height};
+use super::{Canvas, Hover, Painter, blend, line_height};
 
 /// Кнопки масштаба по порядку: мельче, вписать или 100%, крупнее.
 pub const ZOOM_BUTTONS: usize = 3;
@@ -201,18 +201,10 @@ impl Painter {
                     fill,
                 );
             }
-            let laid = label(&mut self.labels, &mut self.fonts, labels[index], scale);
-            let x = left + (width - laid.width) / 2.0;
+            let text_width = self.measure(labels[index], scale);
+            let x = left + (width - text_width) / 2.0;
             let y = top + (height - line) as i32 / 2;
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                x,
-                y,
-                theme.text,
-            );
+            self.write(canvas, scale, labels[index], (x, y), theme.text);
         }
     }
 }

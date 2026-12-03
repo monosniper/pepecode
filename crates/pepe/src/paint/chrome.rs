@@ -209,16 +209,7 @@ impl Painter {
                 let lit = blend(theme.background, theme.selection, HOVER);
                 canvas.fill(0.0, width, top, line_height, lit);
             }
-            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                left,
-                top,
-                color,
-            );
+            self.write(canvas, scale, text, (left, top), color);
         }
     }
 
@@ -521,16 +512,7 @@ impl Painter {
             let text = format!("{} {}", date(written.time), written.author);
             let text: String = text.chars().take(fit).collect();
             let y = ((row - first) * line_height) as i32 - hidden as i32;
-            let laid = label(&mut self.labels, &mut self.fonts, &text, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                cell,
-                y,
-                theme.dim,
-            );
+            self.write(canvas, scale, &text, (cell, y), theme.dim);
         }
         // Под колонкой продолжается строка статуса.
         let status = text_height(height, scale);
@@ -639,27 +621,9 @@ impl Painter {
                 let x = start + mark as f32 * cell;
                 canvas.fill(x, x + cell, y, line_height, theme.found);
             }
-            let laid = label(&mut self.labels, &mut self.fonts, *text, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                start,
-                y,
-                theme.text,
-            );
+            self.write(canvas, scale, *text, (start, y), theme.text);
             let aside = left + width - (hint.chars().count() + 1) as f32 * cell;
-            let laid = label(&mut self.labels, &mut self.fonts, *hint, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                aside,
-                y,
-                theme.dim,
-            );
+            self.write(canvas, scale, *hint, (aside, y), theme.dim);
         }
     }
 
@@ -686,14 +650,11 @@ impl Painter {
             } else {
                 theme.dim
             };
-            let laid = label(&mut self.labels, &mut self.fonts, line.as_str(), scale);
-            draw(
+            self.write(
                 canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                cell,
-                (row * line_height) as i32,
+                scale,
+                line.as_str(),
+                (cell, (row * line_height) as i32),
                 color,
             );
         }
@@ -745,17 +706,19 @@ fn name(editor: &Editor) -> std::borrow::Cow<'_, str> {
 pub(super) fn label<'a>(
     labels: &'a mut (f32, HashMap<String, Laid>),
     fonts: &mut FontSystem,
-    text: impl Into<String>,
+    text: impl AsRef<str>,
     scale: f32,
 ) -> &'a Laid {
+    let text = text.as_ref();
     if labels.0 != scale || labels.1.len() > LABELS {
         *labels = (scale, HashMap::new());
     }
+    // Строка ключа выделяется только при промахе кэша.
+    if !labels.1.contains_key(text) {
+        labels.1.insert(text.to_owned(), shape(fonts, text, scale));
+    }
 
-    labels
-        .1
-        .entry(text.into())
-        .or_insert_with_key(|text| shape(fonts, text, scale))
+    &labels.1[text]
 }
 
 #[cfg(test)]

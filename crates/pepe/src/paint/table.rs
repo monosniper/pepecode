@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Painter, blend, chrome::label, draw, line_height};
+use super::{Area, Canvas, Painter, blend, line_height};
 use crate::syntax::Class;
 
 /// По скольким первым строкам считаются ширины колонок.
@@ -165,9 +165,9 @@ impl Painter {
                 };
                 // Числа - вправо и цветом чисел, как в таблицах.
                 let number = !header && !text.is_empty() && text.trim().parse::<f64>().is_ok();
-                let laid = label(&mut self.labels, &mut self.fonts, shown, scale);
+                let width = self.measure(&shown, scale);
                 let at = match number {
-                    true => x + size as f32 * cell - laid.width,
+                    true => x + size as f32 * cell - width,
                     false => x,
                 };
                 let color = match (header, number) {
@@ -175,15 +175,7 @@ impl Painter {
                     (_, true) => numeric,
                     _ => theme.text,
                 };
-                draw(
-                    canvas,
-                    &mut self.fonts,
-                    &mut self.glyphs,
-                    laid,
-                    at,
-                    y,
-                    color,
-                );
+                self.write(canvas, scale, &shown, (at, y), color);
                 x += (size + 2) as f32 * cell;
                 let rule = x - cell;
                 canvas.fill(rule, rule + scale.max(1.0), y, line, theme.shown);

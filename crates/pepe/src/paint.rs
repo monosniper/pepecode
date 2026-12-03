@@ -1064,6 +1064,29 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, family: &str) -> L
 }
 
 /// Рисует разложенную строку от точки (`left`, `top`) одним цветом.
+impl Painter {
+    /// Пишет подпись `text` от точки `at` цветом `color` через кэш подписей; возвращает её
+    /// ширину.
+    fn write(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        text: impl AsRef<str>,
+        (x, y): (f32, i32),
+        color: u32,
+    ) -> f32 {
+        let laid = chrome::label(&mut self.labels, &mut self.fonts, text, scale);
+        draw(canvas, &mut self.fonts, &mut self.glyphs, laid, x, y, color);
+
+        laid.width
+    }
+
+    /// Ширина подписи `text`: из того же кэша, что и `write`.
+    fn measure(&mut self, text: impl AsRef<str>, scale: f32) -> f32 {
+        chrome::label(&mut self.labels, &mut self.fonts, text, scale).width
+    }
+}
+
 fn draw(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,

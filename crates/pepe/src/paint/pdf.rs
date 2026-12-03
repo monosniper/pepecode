@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Canvas, Hover, Painter, blend, chrome::label, draw, line_height, text_height};
+use super::{Canvas, Hover, Painter, blend, line_height, text_height};
 use crate::picture::Picture;
 
 impl Painter {
@@ -32,23 +32,11 @@ impl Painter {
             let picture = drawn.get(&page).filter(|(drawn, _)| *drawn == width);
             let Some((_, picture)) = picture else {
                 part.fill(left as f32, (left + width) as f32, y as i32, tall, 0xffffff);
-                let laid = label(
-                    &mut self.labels,
-                    &mut self.fonts,
-                    format!("стр. {}", page + 1),
-                    scale,
-                );
-                let x = left as f32 + (width as f32 - laid.width) / 2.0;
+                let page_label = format!("стр. {}", page + 1);
+                let text_width = self.measure(&page_label, scale);
+                let x = left as f32 + (width as f32 - text_width) / 2.0;
                 let middle = y as i32 + (tall / 2) as i32 - line_height(scale) as i32 / 2;
-                draw(
-                    &mut part,
-                    &mut self.fonts,
-                    &mut self.glyphs,
-                    laid,
-                    x,
-                    middle,
-                    0x808080,
-                );
+                self.write(&mut part, scale, &page_label, (x, middle), 0x808080);
                 continue;
             };
             let columns = picture.width.min(part.area.width.saturating_sub(left));
@@ -133,20 +121,18 @@ impl Painter {
                 None => part.fill(x as f32, (x + width) as f32, y as i32, tall, 0xffffff),
             }
             let number = (page + 1).to_string();
-            let laid = label(&mut self.labels, &mut self.fonts, number, scale);
-            let middle = x as f32 + (width as f32 - laid.width) / 2.0;
+            let text_width = self.measure(&number, scale);
+            let middle = x as f32 + (width as f32 - text_width) / 2.0;
             let color = if page == current {
                 theme.text
             } else {
                 theme.dim
             };
-            draw(
+            self.write(
                 &mut part,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                middle,
-                (y + tall as i64) as i32 + 2,
+                scale,
+                &number,
+                (middle, (y + tall as i64) as i32 + 2),
                 color,
             );
         }
