@@ -171,135 +171,21 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let problem = match line
-            .split_once('=')
-            .map(|(key, value)| (key.trim(), value.trim()))
-        {
-            Some(("theme", name)) => match Theme::named(uncommented(name)) {
-                Some(theme) => {
-                    settings.theme = theme;
-                    settings.theme_name = uncommented(name).to_owned();
-                    None
-                }
-                None => Some(format!("нет темы \"{}\"", uncommented(name))),
-            },
-            Some(("syntax", name)) => {
-                let name = uncommented(name);
-                match crate::theme::STYLES.iter().any(|(known, _)| *known == name) {
-                    true => {
-                        settings.syntax_name = name.to_owned();
-                        None
-                    }
-                    false => Some(format!("нет стиля подсветки \"{name}\"")),
-                }
-            }
-            Some(("checks.scope", scope)) => match uncommented(scope) {
-                "changed" | "project" => {
-                    settings.whole_project = uncommented(scope) == "project";
-                    None
-                }
-                other => Some(format!(
-                    "область проверок - changed или project, а не \"{other}\""
-                )),
-            },
-            Some((key, value)) if key.starts_with("check.") => {
-                let rest = &key["check.".len()..];
-                let (name, part) = rest.split_once('.').unwrap_or((rest, ""));
-                let value = uncommented(value);
-                let at = match settings.checks.iter().position(|check| check.name == name) {
-                    Some(at) => at,
-                    None => {
-                        settings.checks.push(Check {
-                            name: name.to_owned(),
-                            command: String::new(),
-                            extensions: Vec::new(),
-                            enabled: true,
-                        });
-                        settings.checks.len() - 1
-                    }
-                };
-                let check = &mut settings.checks[at];
-                match part {
-                    "" => {
-                        check.command = value.to_owned();
-                        None
-                    }
-                    "files" => {
-                        let list = value
-                            .split([',', ' '])
-                            .map(|part| part.trim_start_matches("*.").trim());
-                        check.extensions = list
-                            .filter(|part| !part.is_empty())
-                            .map(str::to_owned)
-                            .collect();
-                        None
-                    }
-                    "enabled" => {
-                        check.enabled = value != "off";
-                        None
-                    }
-                    other => Some(format!("у проверки нет настройки \"{other}\"")),
-                }
-            }
-            Some(("font_size", size)) => match uncommented(size).parse::<f32>() {
-                Ok(size) if FONT_SIZES.contains(&size) => {
-                    settings.zoom = size / FONT_SIZE;
-                    None
-                }
-                _ => Some(format!(
-                    "размер шрифта \"{}\" не число от 8 до 40",
-                    uncommented(size)
-                )),
-            },
-            Some(("claude", command)) => {
-                settings.claude = uncommented(command).to_owned();
-                None
-            }
-            Some(("gitlab", host)) => {
-                let host = uncommented(host);
-                let named = host
-                    .chars()
-                    .all(|sign| sign.is_alphanumeric() || ".-:".contains(sign));
-                if named && !host.starts_with('-') {
-                    settings.gitlab = host.to_owned();
-                    None
-                } else {
-                    Some(format!("узел GitLab \"{host}\" - не имя узла"))
-                }
-            }
-            // Колонка авторов строк включается на ходу: ключ принимается, но не действует.
-            Some(("blame", _)) => None,
-            Some((key, command)) if key.starts_with("server.") => {
-                let name = &key["server.".len()..];
-                match Language::MODULES.iter().position(|&module| module == name) {
-                    Some(module) => {
-                        settings.servers[module] = uncommented(command).to_owned();
-                        None
-                    }
-                    None => Some(format!("нет модуля языка \"{name}\"")),
-                }
-            }
-            Some((key, switch)) if key.starts_with("language.") => {
-                let name = &key["language.".len()..];
-                let module = Language::MODULES.iter().position(|&module| module == name);
-                match (module, uncommented(switch)) {
-                    (Some(module), switch @ ("on" | "off")) => {
-                        settings.languages[module] = switch == "on";
-                        None
-                    }
-                    (None, _) => Some(format!("нет модуля языка \"{name}\"")),
-                    (_, switch) => Some(format!(
-                        "модуль языка включается словом on или off, а не \"{switch}\""
-                    )),
-                }
-            }
-            Some((key, value)) if key.starts_with("color.") => {
-                colors.push((number, &key["color.".len()..], uncommented(value)));
-                None
-            }
-            Some((key, _)) => Some(format!("нет настройки \"{key}\"")),
-            None => Some("нет знака равенства".into()),
+        let Some((key, value)) = line.split_once('=') else {
+            problems.push((number, "нет знака равенства".into()));
+            continue;
         };
+        let (key, value) = (key.trim(), uncommented(value.trim()));
+        let set = match key.split_once('.') {
+            Some(("check", rest)) => check(&mut settings, rest, value),
+            Some(("server" | "language", name)) => language(&mut settings, key, name, value),
+            Some(("color", name)) => {
+                colors.push((number, name, value));
+                Ok(())
+            }
+            _ => plain(&mut settings, key, value),
+        };
+        let problem = set.err();
         problems.extend(problem.map(|problem| (number, problem)));
     }
     // Стиль подсветки и отдельные цвета ложатся поверх темы, где бы в файле она ни была выбрана.
@@ -332,6 +218,102 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             .map(|(number, problem)| format!("настройки, строка {}: {problem}", number + 1))
             .collect(),
     )
+}
+
+/// Ключ без группы: тема, стиль, область проверок, шрифт, Claude, GitLab.
+fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+    match key {
+        "theme" => {
+            settings.theme = Theme::named(value).ok_or(format!("нет темы \"{value}\""))?;
+            settings.theme_name = value.to_owned();
+        }
+        "syntax" => match crate::theme::STYLES
+            .iter()
+            .any(|(known, _)| *known == value)
+        {
+            true => settings.syntax_name = value.to_owned(),
+            false => return Err(format!("нет стиля подсветки \"{value}\"")),
+        },
+        "checks.scope" => match value {
+            "changed" | "project" => settings.whole_project = value == "project",
+            other => {
+                return Err(format!(
+                    "область проверок - changed или project, а не \"{other}\""
+                ));
+            }
+        },
+        "font_size" => match value.parse::<f32>() {
+            Ok(size) if FONT_SIZES.contains(&size) => settings.zoom = size / FONT_SIZE,
+            _ => return Err(format!("размер шрифта \"{value}\" не число от 8 до 40")),
+        },
+        "claude" => settings.claude = value.to_owned(),
+        "gitlab" => {
+            let named = value
+                .chars()
+                .all(|sign| sign.is_alphanumeric() || ".-:".contains(sign));
+            if !named || value.starts_with('-') {
+                return Err(format!("узел GitLab \"{value}\" - не имя узла"));
+            }
+            settings.gitlab = value.to_owned();
+        }
+        // Колонка авторов строк включается на ходу: ключ принимается, но не действует.
+        "blame" => {}
+        _ => return Err(format!("нет настройки \"{key}\"")),
+    }
+
+    Ok(())
+}
+
+/// Ключ проверки `check.<имя>[.<часть>]`: `rest` - всё после `check.`.
+fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String> {
+    let (name, part) = rest.split_once('.').unwrap_or((rest, ""));
+    let at = match settings.checks.iter().position(|check| check.name == name) {
+        Some(at) => at,
+        None => {
+            settings.checks.push(Check {
+                name: name.to_owned(),
+                command: String::new(),
+                extensions: Vec::new(),
+                enabled: true,
+            });
+            settings.checks.len() - 1
+        }
+    };
+    let check = &mut settings.checks[at];
+    match part {
+        "" => check.command = value.to_owned(),
+        "files" => {
+            let list = value
+                .split([',', ' '])
+                .map(|part| part.trim_start_matches("*.").trim());
+            check.extensions = list
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        "enabled" => check.enabled = value != "off",
+        other => return Err(format!("у проверки нет настройки \"{other}\"")),
+    }
+
+    Ok(())
+}
+
+/// Ключ модуля языка: `server.<модуль>` - команда сервера, `language.<модуль>` - on или off.
+fn language(settings: &mut Settings, key: &str, name: &str, value: &str) -> Result<(), String> {
+    let module = (Language::MODULES.iter())
+        .position(|&module| module == name)
+        .ok_or(format!("нет модуля языка \"{name}\""))?;
+    match (key.starts_with("server."), value) {
+        (true, command) => settings.servers[module] = command.to_owned(),
+        (false, switch @ ("on" | "off")) => settings.languages[module] = switch == "on",
+        (false, switch) => {
+            return Err(format!(
+                "модуль языка включается словом on или off, а не \"{switch}\""
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 /// Текст файла настроек, в котором ключу `key` задано значение `value`: меняется первая строка
