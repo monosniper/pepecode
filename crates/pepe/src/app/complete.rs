@@ -338,22 +338,13 @@ fn trigger(before: &str, typed: &str, dot: bool) -> bool {
     !typed.contains(|sign: char| sign.is_alphanumeric()) && (member || dotted)
 }
 
-/// Подходит ли вариант к набранному: буквы набранного идут в нём по порядку, без учёта
-/// регистра, а первая совпадает с первой буквой варианта.
+/// Подходит ли вариант к набранному (общий нечёткий поиск), если совпадение начинается
+/// с первой буквы варианта.
 fn matches(filter: &str, prefix: &str) -> bool {
     let filter = filter.trim_start_matches('$');
-    let (mut filter, mut prefix) = (
-        filter.chars().flat_map(char::to_lowercase),
-        prefix.chars().flat_map(char::to_lowercase),
-    );
-    let Some(first) = prefix.next() else {
-        return true;
-    };
-    if filter.next() != Some(first) {
-        return false;
-    }
 
-    prefix.all(|sign| filter.any(|other| other == sign))
+    crate::fuzzy::find(prefix, filter)
+        .is_some_and(|found| found.marks.first().is_none_or(|&(from, _)| from == 0))
 }
 
 /// Фразы кода, которые сокращает набранное `prefix` (`pf` - `public function`, `prf` -

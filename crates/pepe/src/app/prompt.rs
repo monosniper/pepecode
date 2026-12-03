@@ -13,7 +13,7 @@ use winit::{
 };
 
 use super::{App, Event, Follow, SEARCHING, input::Step, keys::shortcut, vcs::Target};
-use crate::git;
+use crate::{fuzzy, git};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 const FILES: usize = 200;
@@ -492,14 +492,14 @@ impl App {
         };
         let scored = names
             .iter()
-            .filter_map(|file| Some((score(&prompt.text, file)?, file)));
+            .filter_map(|file| Some((fuzzy::path(&prompt.text, file)?, file)));
         let mut scored: Vec<_> = scored.collect();
         // Буквы по порядку не нашлись нигде - набранное, возможно, с опечаткой: подходят имена
         // файлов, близкие к нему (чем меньше правок, тем выше).
         if scored.is_empty() && prompt.text.chars().count() >= 3 && !branch {
             let close = names.iter().filter_map(|file| {
                 let name = file.rsplit('/').next().unwrap_or(file);
-                let distance = typo(&prompt.text, name)?;
+                let distance = fuzzy::typo(&prompt.text, name)?;
 
                 Some((-(distance as i32), file))
             });
@@ -640,217 +640,6 @@ fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usi
     }
 }
 
-/// Сколько правок (вставка, удаление, замена, перестановка соседних знаков) отделяет набранное
-/// `typed` от начала имени файла `name` той же длины, без учёта регистра; `None` - больше, чем
-/// допустимо для такой длины: одна правка на каждые четыре знака, не меньше одной.
-fn typo(typed: &str, name: &str) -> Option<usize> {
-    let lower = |text: &str| {
-        text.chars()
-            .flat_map(char::to_lowercase)
-            .collect::<Vec<char>>()
-    };
-    let (typed, name) = (lower(typed), lower(name));
-    let limit = (typed.len() / 4).max(1);
-    // Начало имени длиной с набранное плюс-минус допуск: набранное - начало имени.
-    let lengths = typed.len().saturating_sub(limit)..=(typed.len() + limit).min(name.len());
-
-    lengths
-        .map(|length| distance(&typed, &name[..length]))
-        .min()
-        .filter(|&distance| distance <= limit)
-}
-
-/// Расстояние Дамерау - Левенштейна между `a` и `b`.
-pub(super) fn distance(a: &[char], b: &[char]) -> usize {
-    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
-    for (i, row) in rows.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in rows[0].iter_mut().enumerate() {
-        *cell = j;
-    }
-    for i in 1..=a.len() {
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (rows[i - 1][j] + 1)
-                .min(rows[i][j - 1] + 1)
-                .min(rows[i - 1][j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(rows[i - 2][j - 2] + 1);
-            }
-            rows[i][j] = best;
-        }
-    }
-
-    rows[a.len()][b.len()]
-}
-
-/// Насколько путь подходит под набранное, без учёта регистра; `None` - не подходит. По
-/// убыванию: набранное - начало имени файла, подстрока имени, буквы по порядку в имени,
-/// подстрока пути, буквы по порядку в пути. Внутри каждого вида короче имя - выше.
-fn score(typed: &str, path: &str) -> Option<i32> {
-    let lower = |text: &str| {
-        text.chars()
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    // Набрано с заглавными: где регистр совпал точно, те выше в своей ступени.
-    let exact = match typed.chars().any(char::is_uppercase) && path.contains(typed) {
-        true => 500,
-        false => 0,
-    };
-    // Горбы CamelCase видны только в исходном регистре.
-    let original = (typed, path.rsplit('/').next().unwrap_or(path));
-    let (typed, path) = (lower(typed), lower(path));
-    let name = path.rsplit('/').next().unwrap_or(&path);
-    let short = exact - (name.chars().count() as i32);
-    if name.starts_with(&typed) {
-        return Some(5000 + short);
-    }
-    if name.contains(&typed) {
-        return Some(4000 + short);
-    }
-    // Куски с начал слов, как в IDEA: `TOTPServ` - `TOTPSomethingService`.
-    if let Some(pieces) = humps(original.0, original.1) {
-        return Some(3500 - 10 * pieces.len() as i32 + short);
-    }
-    if let Some(letters) = in_order(&typed, name) {
-        return Some(3000 + letters + short);
-    }
-    if path.contains(&typed) {
-        return Some(2000 + short);
-    }
-
-    in_order(&typed, &path).map(|letters| 1000 + letters + short)
-}
-
-/// Куски `typed` в `text` (без учёта регистра), каждый новый - с начала слова: горб
-/// CamelCase, после разделителя или цифры. Участки - номера символов `text`, кусков как можно
-/// меньше; `None` - так не складывается.
-pub(super) fn humps(typed: &str, text: &str) -> Option<Vec<(usize, usize)>> {
-    let low = |sign: char| sign.to_lowercase().next().unwrap_or(sign);
-    let typed: Vec<char> = typed.chars().map(low).collect();
-    let raw: Vec<char> = text.chars().collect();
-    let text: Vec<char> = raw.iter().copied().map(low).collect();
-    let start = |at: usize| {
-        let Some(&before) = at.checked_sub(1).and_then(|at| raw.get(at)) else {
-            return true;
-        };
-        let sign = raw[at];
-        let next_lower = raw.get(at + 1).is_some_and(|next| next.is_lowercase());
-        !before.is_alphanumeric()
-            || (before.is_numeric() != sign.is_numeric())
-            || (sign.is_uppercase() && (before.is_lowercase() || next_lower))
-    };
-    if typed.is_empty() {
-        return None;
-    }
-    // best[i][j]: меньше всего кусков, чтобы уложить typed[i..], когда typed[i] стоит на
-    // text[j]; usize::MAX - нельзя.
-    let (n, m) = (typed.len(), text.len());
-    let mut best = vec![vec![usize::MAX; m + 1]; n];
-    let starts: Vec<bool> = (0..m).map(start).collect();
-    for i in (0..n).rev() {
-        // after[k]: лучший новый кусок для typed[i + 1] с начала слова не раньше k.
-        let mut after = vec![usize::MAX; m + 2];
-        if i + 1 < n {
-            for k in (0..m).rev() {
-                let here = match starts[k] {
-                    true => best[i + 1][k].saturating_add(1),
-                    false => usize::MAX,
-                };
-                after[k] = here.min(after[k + 1]);
-            }
-        }
-        for j in (0..m).rev() {
-            if text[j] != typed[i] {
-                continue;
-            }
-            // Следующий знак - сразу за этим (тот же кусок) или с начала слова дальше.
-            best[i][j] = match i + 1 == n {
-                true => 0,
-                false => best[i + 1][j + 1].min(after[j + 2]),
-            };
-        }
-    }
-    let first = (0..m)
-        .filter(|&j| start(j) && best[0][j] != usize::MAX)
-        .min_by_key(|&j| best[0][j])?;
-    let mut pieces = vec![(first, first + 1)];
-    let (mut i, mut j) = (0, first);
-    while i + 1 < n {
-        let left = best[i][j];
-        let next = match best[i + 1].get(j + 1) {
-            Some(&cost) if cost == left => j + 1,
-            _ => ((j + 2)..m).find(|&k| start(k) && best[i + 1][k].saturating_add(1) == left)?,
-        };
-        match pieces.last_mut() {
-            Some(piece) if piece.1 == next => piece.1 += 1,
-            _ => pieces.push((next, next + 1)),
-        }
-        (i, j) = (i + 1, next);
-    }
-
-    Some(pieces)
-}
-
-/// Что подсветить в имени `text` под набранное `typed`: подстрока, куски с начал слов или
-/// буквы по порядку. Участки - номера символов.
-pub(super) fn lit(typed: &str, text: &str) -> Vec<(usize, usize)> {
-    let low = |text: &str| -> Vec<char> {
-        text.chars()
-            .map(|sign| sign.to_lowercase().next().unwrap_or(sign))
-            .collect()
-    };
-    let (wanted, letters) = (low(typed), low(text));
-    if wanted.is_empty() {
-        return Vec::new();
-    }
-    if let Some(at) = (letters.windows(wanted.len())).position(|window| window == wanted) {
-        return vec![(at, at + wanted.len())];
-    }
-    if let Some(pieces) = humps(typed, text) {
-        return pieces;
-    }
-    let mut next = wanted.iter().peekable();
-    let mut found = Vec::new();
-    for (at, sign) in letters.iter().enumerate() {
-        if next.peek() == Some(&sign) {
-            found.push((at, at + 1));
-            next.next();
-        }
-    }
-
-    match next.peek() {
-        Some(_) => Vec::new(),
-        None => found,
-    }
-}
-
-/// Идут ли знаки `typed` в `text` по порядку; число - насколько плотно: знаки подряд и
-/// с начала слова ценятся выше.
-fn in_order(typed: &str, text: &str) -> Option<i32> {
-    let mut wanted = typed.chars().peekable();
-    let (mut score, mut last, mut before) = (0, None, None);
-    for (at, sign) in text.chars().enumerate() {
-        if wanted.peek() == Some(&sign) {
-            score += match last {
-                Some(last) if last + 1 == at => 5,
-                _ => 1,
-            };
-            // Начало слова: после разделителя или в начале текста.
-            if before.is_none_or(|before: char| !before.is_alphanumeric()) {
-                score += 3;
-            }
-            last = Some(at);
-            wanted.next();
-        }
-        before = Some(sign);
-    }
-
-    wanted.peek().is_none().then_some(score)
-}
-
 /// Файлы проекта, пути от его корня: по git, если это репозиторий (с учётом `.gitignore`),
 /// иначе обходом каталогов.
 fn files(root: &Path) -> Vec<PathBuf> {
@@ -917,54 +706,5 @@ mod tests {
         // Курсор между вхождениями.
         assert_eq!(next(&found, (3, 0), 1), 2);
         assert_eq!(next(&found, (3, 0), -1), 1);
-    }
-
-    #[test]
-    fn file_name_with_a_typo_is_still_found() {
-        assert_eq!(typo("Brodcast", "BroadcastingService.php"), Some(1));
-        assert_eq!(typo("servcie", "ServiceProvider.php"), Some(1));
-        assert_eq!(typo("bcast", "BroadcastingService.php"), None);
-        assert_eq!(typo("xyzzy", "BroadcastingService.php"), None);
-    }
-
-    #[test]
-    fn path_is_scored_by_its_letters_in_order() {
-        assert_eq!(score("xyz", "src/app.rs"), None);
-        assert!(score("", "src/app.rs").is_some());
-        // Подстрока имени файла выше букв, разбросанных по пути.
-        let deep = "app/src/Security/src/Service/MFA/TOTPSecretEncryptor.php";
-        assert!(score("TOTP", deep) > score("TOTP", "app/src/tests/output/ping.php"));
-        assert!(score("TOTP", deep) > score("TOTP", "app/totp/Service.php"));
-        // Куски с начал слов: TOTPServ - TOTP и Serv, без Something.
-        assert_eq!(
-            humps("TOTPServ", "TOTPSomethingService.php"),
-            Some(vec![(0, 4), (13, 17)])
-        );
-        assert_eq!(
-            lit("totpserv", "TOTPSomethingService.php"),
-            [(0, 4), (13, 17)]
-        );
-        assert!(
-            score("TOTPServ", "a/TOTPSomethingService.php")
-                > score("TOTPServ", "a/TOTPxSxexrxv.php")
-        );
-        assert!(
-            score("TOTPServ", "a/TOTPService.php")
-                > score("TOTPServ", "a/TOTPSomethingService.php")
-        );
-        assert_eq!(humps("ab", "xaxb"), None);
-        // Набрано заглавными - точный регистр выше.
-        assert!(score("TOTP", "a/TOTPService.php") > score("TOTP", "a/TotpService.php"));
-        assert_eq!(
-            score("totp", "a/TOTPService.php"),
-            score("totp", "a/TotpService.php")
-        );
-        assert!(score("APP", "src/app.rs").is_some());
-        // Начало имени файла и знаки подряд ценятся выше разбросанных по пути.
-        assert!(score("app", "src/app.rs") > score("app", "assets/pepe.desktop"));
-        assert!(score("paint", "src/paint.rs") > score("paint", "src/paint/chrome.rs"));
-        // Знаки подряд считаются по знакам, а не по байтам.
-        assert_eq!(score("аб", "аб"), score("ab", "ab"));
-        assert!(score("отчёт", "доки/отчёт.md") > score("отчёт", "о/т/ч/ё/т.md"));
     }
 }

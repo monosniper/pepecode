@@ -823,7 +823,8 @@ impl App {
                         text,
                         colors: &[],
                         found: (0, 0),
-                        pieces: prompt::lit(typed, text),
+                        pieces: (crate::fuzzy::find(typed, text))
+                            .map_or(Vec::new(), |found| found.marks),
                         name,
                         place,
                     }

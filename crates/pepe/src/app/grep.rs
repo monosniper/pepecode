@@ -711,7 +711,7 @@ fn guess(root: &Path, text: &str) -> Option<String> {
     words
         .into_iter()
         .filter(|word| *word != text && word.chars().count().abs_diff(length) <= limit)
-        .map(|word| (super::prompt::distance(&wanted, &lower(word)), word))
+        .map(|word| (crate::fuzzy::distance(&wanted, &lower(word)), word))
         .filter(|&(distance, _)| distance <= limit)
         .min_by_key(|&(distance, word)| (distance, word.len()))
         .map(|(_, word)| word.to_owned())

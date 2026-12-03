@@ -6,6 +6,7 @@ mod app;
 mod chat;
 mod clipboard;
 mod dialog;
+mod fuzzy;
 mod git;
 mod lsp;
 mod markdown;

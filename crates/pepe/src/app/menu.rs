@@ -22,20 +22,18 @@ const ITEMS: [(&str, &str); 4] = [
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub(super) const FEW: usize = 15;
 
-/// Номера символов `text`, совпавших с буквами `filter`, идущими по порядку, без учёта
-/// регистра; `None` - не все буквы нашлись.
+/// Номера символов `text`, совпавших с набранным `filter` (общий нечёткий поиск);
+/// `None` - не подходит.
 fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
-    let lower = |sign: char| sign.to_lowercase().next().unwrap_or(sign);
-    let mut wanted = filter.chars().map(lower).peekable();
-    let mut marks = Vec::new();
-    for (index, sign) in text.chars().enumerate() {
-        if wanted.peek() == Some(&lower(sign)) {
-            marks.push(index);
-            wanted.next();
-        }
-    }
+    let found = crate::fuzzy::find(filter, text)?;
 
-    wanted.peek().is_none().then_some(marks)
+    Some(
+        found
+            .marks
+            .into_iter()
+            .flat_map(|(from, to)| from..to)
+            .collect(),
+    )
 }
 
 /// Всплывающий список у точки редактора.
@@ -87,8 +85,8 @@ impl Menu {
         }
     }
 
-    /// Набранное для быстрого поиска изменилось: остаются строки, в подписи которых буквы
-    /// набранного идут по порядку (без учёта регистра); совпавшие буквы запоминаются.
+    /// Набранное для быстрого поиска изменилось: остаются подходящие строки (общий нечёткий
+    /// поиск), их порядок прежний; совпавшие буквы запоминаются.
     fn refilter(&mut self) {
         (self.rows, self.origin, self.marks) = (Vec::new(), Vec::new(), Vec::new());
         for (index, row) in self.all.iter().enumerate() {

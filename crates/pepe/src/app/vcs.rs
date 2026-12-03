@@ -148,9 +148,7 @@ impl App {
             .as_ref()
             .map(|prompt| prompt.text.clone())
             .unwrap_or_default();
-        let fits = |name: &&String| {
-            typed.is_empty() || name.to_lowercase().contains(&typed.to_lowercase())
-        };
+        let fits = |name: &&String| crate::fuzzy::find(&typed, name).is_some();
         let locals: Vec<&String> = self.local_names.iter().filter(fits).collect();
         let remote = self
             .branch_names
