@@ -572,8 +572,10 @@ impl App {
         let blamed = authors.is_some();
         self.split.blame = if blamed { BLAME } else { 0.0 };
         // Предпросмотр Markdown стоит справа, пока он включён и показан файл Markdown.
-        let markdown = (self.tabs.get(self.active))
-            .is_some_and(|editor| Language::of(editor.buffer().path()) == Some(Language::Markdown));
+        let markdown = (self.tabs.get(self.active)).is_some_and(|editor| {
+            let path = editor.buffer().path();
+            Language::of(path) == Some(Language::Markdown) || paint::is_table(path)
+        });
         self.split.preview = self.markdown && markdown && self.setup.is_none() && !self.grepping();
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
@@ -953,7 +955,10 @@ impl App {
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
-            self.painter.markdown(&mut aside, scale, editor);
+            match paint::is_table(editor.buffer().path()) {
+                true => self.painter.table(&mut aside, scale, editor),
+                false => self.painter.markdown(&mut aside, scale, editor),
+            }
         }
         let mut title = Canvas::new(&mut frame, stride, layout.title);
         let hovered = match self.zone {

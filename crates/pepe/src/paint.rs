@@ -21,6 +21,7 @@ mod info;
 mod markdown;
 mod modal;
 mod pdf;
+mod table;
 mod title;
 
 pub use chrome::{
@@ -29,6 +30,7 @@ pub use chrome::{
 pub use finder::Row as FoundRow;
 pub use form::{Control, Field, Spot};
 pub use info::InfoRow;
+pub use table::is_table;
 pub use title::{Button, title_button, title_height};
 
 /// Поле ввода для отрисовки: текст, курсор и выделение, номера символов.
@@ -152,6 +154,8 @@ pub struct Painter {
     compact: bool,
     /// Разложенный документ предпросмотра Markdown.
     document: markdown::Document,
+    /// Разметка предпросмотра CSV.
+    table: table::Table,
     /// Цвета подсветки синтаксиса строк показанного файла.
     tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
@@ -344,6 +348,7 @@ impl Painter {
             hover: Hover::Nothing,
             compact: false,
             document: markdown::Document::default(),
+            table: table::Table::default(),
             tints: None,
             picture: None,
             scaled: None,
