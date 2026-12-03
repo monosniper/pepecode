@@ -172,11 +172,7 @@ impl App {
                     .find_map(|line| line.strip_prefix("> "))?
                     .to_owned();
 
-                Some(Hit {
-                    path,
-                    place: None,
-                    label,
-                })
+                Some(Hit::file(label, path, None))
             });
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Chats(hits.collect()));

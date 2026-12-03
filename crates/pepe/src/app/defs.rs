@@ -663,13 +663,11 @@ impl App {
                 if asked {
                     let found = message.get("result").map(symbols).unwrap_or_default();
                     let root = self.tree.root().to_owned();
-                    let hits = found.into_iter().map(|(name, path, place)| super::Hit {
-                        label: format!(
-                            "{name}   {}",
-                            path.strip_prefix(&root).unwrap_or(&path).display()
-                        ),
-                        place: Some(place),
-                        path,
+                    let hits = found.into_iter().map(|(name, path, place)| {
+                        let shown = path.strip_prefix(&root).unwrap_or(&path).display();
+                        let label = format!("{name}   {shown}");
+
+                        super::Hit::file(label, path, Some(place))
                     });
                     self.offer(hits.collect());
                     self.redraw();

@@ -155,7 +155,7 @@ impl App {
             .iter()
             .filter(|name| !self.local_names.contains(name));
         let remote: Vec<&String> = remote.filter(fits).collect();
-        let mut rows: Vec<(String, Option<(String, bool)>)> = Vec::new();
+        let mut hits: Vec<Hit> = Vec::new();
         for (title, names, far) in [
             ("Локальные", locals, false),
             ("origin: подтянуть и открыть", remote, true),
@@ -163,27 +163,31 @@ impl App {
             if names.is_empty() {
                 continue;
             }
-            rows.push((format!("{title} ({})", names.len()), None));
-            rows.extend(names.into_iter().map(|name| {
+            hits.push(Hit {
+                label: format!("{title} ({})", names.len()),
+                aim: super::prompt::Aim::Title,
+            });
+            hits.extend(names.into_iter().map(|name| {
                 let mark = if !far && *name == self.head {
                     "●"
                 } else {
                     " "
                 };
+                let aim = super::prompt::Aim::Branch {
+                    name: name.clone(),
+                    remote: far,
+                };
 
-                (format!(" {mark} {name}"), Some((name.clone(), far)))
+                Hit {
+                    label: format!(" {mark} {name}"),
+                    aim,
+                }
             }));
         }
-        let hits = rows.iter().map(|(label, _)| Hit {
-            path: PathBuf::new(),
-            place: None,
-            label: label.clone(),
-        });
-        let hits = hits.collect();
-        self.switching = rows.into_iter().map(|(_, row)| row).collect();
-        self.offer(hits);
         // Выбор встаёт на первую ветку, а не на заголовок группы.
-        self.hit = self.switching.iter().position(Option::is_some).unwrap_or(0);
+        let first = (hits.iter()).position(|hit| !matches!(hit.aim, super::prompt::Aim::Title));
+        self.offer(hits);
+        self.hit = first.unwrap_or(0);
     }
 
     /// Переключает проект на ветку `name`; ветка из origin (`remote`) сначала забирается
@@ -306,13 +310,9 @@ impl App {
         thread::spawn(move || {
             let range = ["diff", "--name-status", "--no-renames", "-z", &base, "HEAD"];
             let listed = git(&root, &range, NETWORK).unwrap_or_default();
-            let hits = git::statuses(&listed)
-                .into_iter()
-                .map(|(status, file)| Hit {
-                    path: root.join(file),
-                    place: None,
-                    label: format!("{status}  {file}"),
-                });
+            let hits = git::statuses(&listed).into_iter().map(|(status, file)| {
+                Hit::file(format!("{status}  {file}"), root.join(file), None)
+            });
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Reviewed(hits.collect()));
         });
@@ -323,7 +323,9 @@ impl App {
     pub(super) fn reviewed(&mut self, hits: Vec<Hit>) {
         let root = self.tree.root();
         let inside = |hit: &Hit| {
-            let above = hit.path.ancestors().take_while(|path| *path != root);
+            let above = (hit.path().into_iter())
+                .flat_map(Path::ancestors)
+                .take_while(|path| *path != root);
 
             above.map(Path::to_owned).collect::<Vec<_>>()
         };

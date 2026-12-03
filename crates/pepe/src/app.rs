@@ -415,7 +415,7 @@ struct App {
     local_names: Vec<String>,
     /// Что стоит за строками списка переключения ветки: имя и из origin ли она; у заголовка
     /// группы ничего.
-    switching: Vec<Option<(String, bool)>>,
+
     /// Вставку из буфера обмена просила строка ввода.
     pasting_prompt: bool,
     /// Кто менял строки открытых файлов, по сведениям git.
@@ -917,9 +917,8 @@ impl App {
                             (name, dir)
                         }
                     };
-                    let name = hit
-                        .path
-                        .file_name()
+                    let name = (hit.path())
+                        .and_then(Path::file_name)
                         .and_then(|name| name.to_str())
                         .unwrap_or("");
 
@@ -1064,7 +1063,7 @@ impl App {
             let rows = self
                 .hits
                 .iter()
-                .map(|hit| (hit.label.as_str(), hit.path.as_path()));
+                .map(|hit| (hit.label.as_str(), hit.path().unwrap_or(Path::new(""))));
             self.painter
                 .list(&mut panel, scale, rows, self.hit, self.hits_scroll.top());
         } else {
@@ -2470,7 +2469,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         branch_names: Vec::new(),
         head: String::new(),
         local_names: Vec::new(),
-        switching: Vec::new(),
+
         pasting_prompt: false,
         blaming: false,
         languages: settings.languages,

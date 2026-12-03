@@ -77,12 +77,41 @@ pub(super) struct Prompt {
     pub(super) anchor: Option<usize>,
 }
 
-/// Строка списка в панели: найденное место или файл.
+/// Строка списка: подпись и то, к чему она ведёт.
 pub struct Hit {
-    pub(super) path: PathBuf,
-    /// Место в файле, на которое встаёт курсор.
-    pub(super) place: Option<Cursor>,
     pub(super) label: String,
+    pub(super) aim: Aim,
+}
+
+/// К чему ведёт строка списка.
+pub enum Aim {
+    /// Файл и место в нём, на которое встаёт курсор.
+    File {
+        path: PathBuf,
+        place: Option<Cursor>,
+    },
+    /// Ветка; `remote` - есть только в origin.
+    Branch { name: String, remote: bool },
+    /// Заголовок группы: не выбирается.
+    Title,
+}
+
+impl Hit {
+    /// Строка о файле `path`, с местом `place` в нём.
+    pub(super) fn file(label: String, path: PathBuf, place: Option<Cursor>) -> Self {
+        Self {
+            label,
+            aim: Aim::File { path, place },
+        }
+    }
+
+    /// Файл, к которому ведёт строка, если она о файле.
+    pub(super) fn path(&self) -> Option<&Path> {
+        match &self.aim {
+            Aim::File { path, .. } => Some(path),
+            _ => None,
+        }
+    }
 }
 
 impl App {
@@ -239,11 +268,11 @@ impl App {
             Some(Ask::Branch) => {
                 // Ветка из списка, а без подходящих в списке - набранная как есть.
                 let typed = self.prompt.as_ref().map(|prompt| prompt.text.clone());
-                let name = self
-                    .hits
-                    .get(self.hit)
-                    .map(|hit| hit.label.clone())
-                    .or(typed);
+                let picked = self.hits.get(self.hit).and_then(|hit| match &hit.aim {
+                    Aim::Branch { name, .. } => Some(name.clone()),
+                    _ => None,
+                });
+                let name = picked.or(typed);
                 self.dismiss();
                 name.into_iter()
                     .for_each(|name| self.view(Target::Branch(name)));
@@ -260,9 +289,12 @@ impl App {
                 }
             }
             Some(Ask::Checkout) => {
-                let row = self.switching.get(self.hit).cloned().flatten();
+                let picked = self.hits.get(self.hit).and_then(|hit| match &hit.aim {
+                    Aim::Branch { name, remote } => Some((name.clone(), *remote)),
+                    _ => None,
+                });
                 self.dismiss();
-                if let Some((name, remote)) = row {
+                if let Some((name, remote)) = picked {
                     self.checkout(name, remote);
                 }
             }
@@ -518,14 +550,15 @@ impl App {
         }
         scored.sort_by(order);
         let root = self.tree.root();
-        let hits = scored.into_iter().map(|(_, file)| Hit {
-            path: if branch {
-                PathBuf::new()
-            } else {
-                root.join(file)
+        let hits = scored.into_iter().map(|(_, file)| match branch {
+            true => Hit {
+                label: file.clone(),
+                aim: Aim::Branch {
+                    name: file.clone(),
+                    remote: false,
+                },
             },
-            place: None,
-            label: file.clone(),
+            false => Hit::file(file.clone(), root.join(file), None),
         });
         let hits = hits.collect();
         self.offer(hits);
@@ -534,7 +567,15 @@ impl App {
     /// Двигает выбор в списке на `rows` строк и прокручивает список за ним.
     pub(super) fn step(&mut self, rows: isize) {
         let last = self.hits.len().saturating_sub(1);
-        let hit = self.hit.saturating_add_signed(rows).min(last);
+        let mut hit = self.hit.saturating_add_signed(rows).min(last);
+        // Заголовок группы не выбирается: выбор переступает его в ту же сторону.
+        while matches!(self.hits.get(hit).map(|hit| &hit.aim), Some(Aim::Title)) {
+            match (rows > 0 && hit < last, rows < 0 && hit > 0) {
+                (true, _) => hit += 1,
+                (_, true) => hit -= 1,
+                _ => break,
+            }
+        }
         if std::mem::replace(&mut self.hit, hit) != hit {
             self.reveal_hit();
             self.redraw();
@@ -569,10 +610,10 @@ impl App {
 
     /// Открывает выбранную строку списка: файл, а в нём найденное место.
     pub(super) fn open_hit(&mut self) {
-        let Some(hit) = self.hits.get(self.hit) else {
+        let Some(Aim::File { path, place }) = self.hits.get(self.hit).map(|hit| &hit.aim) else {
             return;
         };
-        self.go(hit.path.clone(), hit.place);
+        self.go(path.clone(), *place);
     }
 
     /// Показывает файл `path`, а в нём ставит курсор на место `place`.
