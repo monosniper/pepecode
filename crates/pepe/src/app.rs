@@ -1262,6 +1262,8 @@ impl ApplicationHandler<Event> for App {
                         (Ok(state), Some(index)) => {
                             self.tabs[index].apply(Command::Saved(state));
                             log!("записан {}", path.display());
+                            // Записанный текст и есть файл на диске: вопрос о нём снят.
+                            self.disk.remove(&path);
                             self.blame(index);
                             // Правка, набранная за время записи, на диск не попала:
                             // настройки применит её сохранение.
