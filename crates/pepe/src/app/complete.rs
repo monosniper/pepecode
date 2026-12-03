@@ -16,8 +16,6 @@ use super::{
     menu::{Kind, Menu},
 };
 
-/// Строк списка видно сразу; остальные показываются, когда выбор уходит ниже.
-const SHOWN: usize = 10;
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEAR: usize = 2000;
 /// Пояснение у фразы кода, развёрнутой из сокращения.
@@ -65,9 +63,8 @@ pub(super) struct Completing {
     line: usize,
     /// Колонка начала набираемого слова.
     start: usize,
-    /// Все подходящие варианты; в меню видны строки с `top`.
+    /// Все подходящие варианты по порядку строк меню.
     items: Vec<Item>,
-    top: usize,
 }
 
 impl App {
@@ -181,7 +178,6 @@ impl App {
             line,
             start,
             items,
-            top: 0,
         };
         self.menu = Some(Menu::completion(at, completing));
         self.redraw();
@@ -210,9 +206,8 @@ impl App {
 
             return false;
         };
-        let count = completing.items.len();
-        let picked = completing.top + menu.picked;
-        let picked = match key {
+        let (count, picked) = (completing.items.len(), menu.picked);
+        menu.picked = match key {
             Key::Named(NamedKey::ArrowDown) => (picked + 1) % count,
             Key::Named(NamedKey::ArrowUp) => (picked + count - 1) % count,
             Key::Named(NamedKey::Enter | NamedKey::Tab) => {
@@ -237,26 +232,19 @@ impl App {
                 return false;
             }
         };
-        completing.top = completing
-            .top
-            .clamp(picked.saturating_sub(SHOWN - 1), picked);
-        menu.picked = picked - completing.top;
-        menu.rows = rows(completing);
+        menu.scroll.show(menu.picked, super::menu::FEW);
         self.menu = Some(menu);
         self.redraw();
 
         true
     }
 
-    /// Вставляет вариант из строки `row` видимой части списка, а без неё - выбранный.
+    /// Вставляет вариант из строки `row` списка, а без неё - выбранный.
     pub(super) fn insert_completion(&mut self, menu: Menu, row: Option<usize>) {
         let Kind::Completion(completing) = menu.kind else {
             return;
         };
-        let Some(item) = completing
-            .items
-            .get(completing.top + row.unwrap_or(menu.picked))
-        else {
+        let Some(item) = completing.items.get(row.unwrap_or(menu.picked)) else {
             return;
         };
         let Some(editor) = self.tabs.get(self.active) else {
@@ -339,11 +327,9 @@ fn place(cursor: Cursor, select: bool) -> Command {
     Command::Place { cursor, select }
 }
 
-/// Строки меню для видимой части списка: подпись и пояснение.
+/// Строки меню: подпись и пояснение варианта.
 fn rows(completing: &Completing) -> Vec<(String, String)> {
-    let shown = completing.items.iter().skip(completing.top).take(SHOWN);
-
-    shown
+    (completing.items.iter())
         .map(|item| (item.label.clone(), item.hint.clone()))
         .collect()
 }

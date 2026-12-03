@@ -468,15 +468,8 @@ impl App {
                         button.is_some(),
                     );
                 }
-                if let Some(menu) = &self.menu {
-                    let row = self.painter.popup_row(
-                        point,
-                        (menu.at, menu.scroll.top()),
-                        scale,
-                        menu.size(),
-                        pane,
-                        menu.files(),
-                    );
+                if self.menu.is_some() {
+                    let row = self.menu_row();
 
                     return (Hover::Nothing, row.is_some());
                 }

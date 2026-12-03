@@ -721,63 +721,13 @@ impl App {
             self.painter.findbar(&mut pane, scale, input, &counter);
         }
         if let Some(menu) = &self.menu {
-            // Длинный список виден окном с `top`.
-            let files = menu.files();
-            let place = (menu.at, menu.scroll.top());
-            (self.painter).popup(
-                &mut pane,
-                scale,
-                place,
-                (menu.rows.as_slice(), menu.widest),
-                menu.picked,
-                files,
-                &menu.marks,
-            );
-            // Набранное для быстрого поиска - строкой над списком.
-            if !menu.filter.is_empty() {
-                let line = paint::line_height(scale) as f64;
-                let found = format!("поиск: {}▏  ({})", menu.filter, menu.rows.len());
-                let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
-                self.painter.popup(
-                    &mut pane,
-                    scale,
-                    (above, 0.0),
-                    (&[(found.as_str(), "")], found.chars().count()),
-                    usize::MAX,
-                    false,
-                    &[],
-                );
-            }
+            paint_menu(&mut self.painter, &mut pane, scale, menu);
         }
         let shown = editor.map(|editor| editor.buffer().path());
         let info = (self.hint.info.as_ref())
             .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
-        if let (Some(info), Some(at)) = (info, info_at) {
-            let rows: Vec<_> = (info.lines.iter())
-                .map(|line| paint::InfoRow {
-                    text: &line.text,
-                    colors: &line.colors,
-                    code: line.code,
-                })
-                .collect();
-            let error = (self.checks.tip.as_ref()).map(|tip| (tip.text.as_str(), tip.error));
-            self.painter.info(&mut pane, scale, at, &rows, error);
-        } else if let Some(tip) = self
-            .checks
-            .tip
-            .as_ref()
-            .filter(|_| self.menu.is_none() && editor.is_some())
-        {
-            // Ошибка сразу в том же окошке и на том же месте, где к ней добавится подсказка.
-            let at = info_at.unwrap_or(tip.at);
-            self.painter.info(
-                &mut pane,
-                scale,
-                at,
-                &[],
-                Some((tip.text.as_str(), tip.error)),
-            );
-        }
+        let tip = (self.checks.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
+        paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         if modal {
             let typed = (self.find.prompt.as_ref()).map_or("", |prompt| prompt.field.text.as_str());
@@ -2055,6 +2005,61 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     event_loop.run_app(&mut app)?;
 
     app.error.map_or(Ok(()), Err)
+}
+
+/// Слой всплывающего списка `menu` над редактором и строка его быстрого поиска.
+fn paint_menu(painter: &mut Painter, pane: &mut Canvas, scale: f32, menu: &menu::Menu) {
+    // Длинный список виден окном с `top`.
+    let files = menu.files();
+    let place = (menu.at, menu.scroll.top());
+    painter.popup(
+        pane,
+        scale,
+        place,
+        (menu.rows.as_slice(), menu.widest),
+        menu.picked,
+        files,
+        &menu.marks,
+    );
+    // Набранное для быстрого поиска - строкой над списком.
+    if !menu.filter.is_empty() {
+        let line = paint::line_height(scale) as f64;
+        let found = format!("поиск: {}▏  ({})", menu.filter, menu.rows.len());
+        let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
+        painter.popup(
+            pane,
+            scale,
+            (above, 0.0),
+            (&[(found.as_str(), "")], found.chars().count()),
+            usize::MAX,
+            false,
+            &[],
+        );
+    }
+}
+
+/// Слой подсказки о слове `info` у места `at` и замечаний `tip` под указателем: ошибка сразу
+/// в том же окошке и на том же месте, где к ней добавится подсказка.
+fn paint_info(
+    painter: &mut Painter,
+    pane: &mut Canvas,
+    scale: f32,
+    (info, tip): (Option<&info::Info>, Option<&checks::Tip>),
+    at: Option<(f64, f64)>,
+) {
+    let error = tip.map(|tip| (tip.text.as_str(), tip.error));
+    if let (Some(info), Some(at)) = (info, at) {
+        let rows: Vec<_> = (info.lines.iter())
+            .map(|line| paint::InfoRow {
+                text: &line.text,
+                colors: &line.colors,
+                code: line.code,
+            })
+            .collect();
+        painter.info(pane, scale, at, &rows, error);
+    } else if let Some(tip) = tip {
+        painter.info(pane, scale, at.unwrap_or(tip.at), &[], error);
+    }
 }
 
 #[cfg(test)]

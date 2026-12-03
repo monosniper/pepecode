@@ -93,23 +93,58 @@ impl PictureView {
 
 /// Картинка вкладки `path` среди видов `views`: для мест, где `self` уже занят по частям.
 pub(super) fn picture_of<'a>(views: &'a Views, path: &Path) -> Option<&'a PictureView> {
-    match views.get(path)? {
-        View::Picture(view) => Some(view),
-        _ => None,
-    }
+    views.get(path)?.as_picture()
 }
 
 pub(super) fn pdf_of<'a>(views: &'a Views, path: &Path) -> Option<&'a PdfView> {
-    match views.get(path)? {
-        View::Pdf(view) => Some(view),
-        _ => None,
-    }
+    views.get(path)?.as_pdf()
 }
 
 pub(super) fn archive_of<'a>(views: &'a Views, path: &Path) -> Option<&'a ArchiveView> {
-    match views.get(path)? {
-        View::Archive(view) => Some(view),
-        _ => None,
+    views.get(path)?.as_archive()
+}
+
+impl View {
+    pub(super) fn as_picture(&self) -> Option<&PictureView> {
+        match self {
+            View::Picture(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_picture_mut(&mut self) -> Option<&mut PictureView> {
+        match self {
+            View::Picture(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_pdf(&self) -> Option<&PdfView> {
+        match self {
+            View::Pdf(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_pdf_mut(&mut self) -> Option<&mut PdfView> {
+        match self {
+            View::Pdf(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_archive(&self) -> Option<&ArchiveView> {
+        match self {
+            View::Archive(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_archive_mut(&mut self) -> Option<&mut ArchiveView> {
+        match self {
+            View::Archive(view) => Some(view),
+            _ => None,
+        }
     }
 }
 
@@ -122,10 +157,7 @@ impl App {
     }
 
     pub(super) fn picture_view_mut(&mut self, path: &Path) -> Option<&mut PictureView> {
-        match self.views.get_mut(path)? {
-            View::Picture(view) => Some(view),
-            _ => None,
-        }
+        self.views.get_mut(path)?.as_picture_mut()
     }
 
     pub(super) fn pdf(&self, path: &Path) -> Option<&PdfView> {
@@ -133,10 +165,7 @@ impl App {
     }
 
     pub(super) fn pdf_mut(&mut self, path: &Path) -> Option<&mut PdfView> {
-        match self.views.get_mut(path)? {
-            View::Pdf(view) => Some(view),
-            _ => None,
-        }
+        self.views.get_mut(path)?.as_pdf_mut()
     }
 
     pub(super) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
@@ -151,23 +180,14 @@ impl App {
     }
 
     pub(super) fn shown_pdf_mut(&mut self) -> Option<&mut PdfView> {
-        match self.shown_view_mut()? {
-            View::Pdf(view) => Some(view),
-            _ => None,
-        }
+        self.shown_view_mut()?.as_pdf_mut()
     }
 
     pub(super) fn shown_archive_mut(&mut self) -> Option<&mut ArchiveView> {
-        match self.shown_view_mut()? {
-            View::Archive(view) => Some(view),
-            _ => None,
-        }
+        self.shown_view_mut()?.as_archive_mut()
     }
 
     pub(super) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
-        match self.views.get_mut(path)? {
-            View::Archive(view) => Some(view),
-            _ => None,
-        }
+        self.views.get_mut(path)?.as_archive_mut()
     }
 }

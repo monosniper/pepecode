@@ -3,10 +3,7 @@
 
 use std::path::Path;
 
-use super::{
-    App,
-    view::{PictureView, View},
-};
+use super::{App, view::PictureView};
 use crate::paint::{self, Zoom};
 
 /// Пределы масштаба и шаг кнопки.
@@ -27,10 +24,7 @@ impl App {
 
     /// Вид картинки показанной вкладки для правки.
     fn shown_picture_mut(&mut self) -> Option<&mut PictureView> {
-        match self.shown_view_mut()? {
-            View::Picture(view) => Some(view),
-            _ => None,
-        }
+        self.shown_view_mut()?.as_picture_mut()
     }
 
     /// Область картинки: ширина и высота текста области редактора, и масштаб интерфейса.
