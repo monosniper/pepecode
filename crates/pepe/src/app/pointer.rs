@@ -178,6 +178,10 @@ impl App {
                 {
                     return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
                 }
+                // Миниатюра страницы PDF: подсветка и рука.
+                if let Some(page) = self.thumb_under() {
+                    return (Hover::Thumb(page), true);
+                }
                 // Кнопка распаковки во вкладке архива: подсветка и рука.
                 if let Some(hover) = self.archive_hover() {
                     return (hover, true);

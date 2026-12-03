@@ -85,6 +85,12 @@ impl List {
         self.glide.stop();
     }
 
+    /// Верх на `top` строк (в пределах краёв), без доезда.
+    pub fn jump(&mut self, top: f64, count: usize, page: usize) {
+        self.top = top.clamp(0.0, last(count, page));
+        self.glide.stop();
+    }
+
     /// К началу, без доезда: список сменился.
     pub fn reset(&mut self) {
         self.top = 0.0;

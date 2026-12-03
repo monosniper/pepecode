@@ -80,6 +80,8 @@ pub enum Hover {
     Find(usize),
     /// Кнопка распаковки во вкладке архива.
     Unpack,
+    /// Миниатюра страницы PDF.
+    Thumb(usize),
 }
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");

@@ -739,6 +739,18 @@ impl App {
             let top = view.scroll.top() * frame.line as f64;
             let place = (frame.left, frame.width);
             (self.painter).pdf(&mut pane, scale, &placed, &view.drawn, place, top);
+            let thumbs = crate::pdf::layout(&view.document.pages, frame.thumb, frame.thumb_gap());
+            let strip = (frame.strip, frame.thumb, frame.pad);
+            let top = view.strip.top() * frame.line as f64;
+            (self.painter).pdf_strip(
+                &mut pane,
+                scale,
+                &thumbs,
+                &view.thumbs,
+                strip,
+                top,
+                view.current,
+            );
         }
         // Архив - карточка с кнопкой распаковки и список файлов.
         let archive = behind.and_then(|editor| {
@@ -2072,6 +2084,9 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 if pressed && self.archive_click() {
+                    return;
+                }
+                if pressed && self.thumb_click() {
                     return;
                 }
                 // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.
