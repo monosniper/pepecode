@@ -225,6 +225,18 @@ impl Editor {
     /// Возвращает, изменилось ли что-либо из видимого: текст, курсор, выделение,
     /// область просмотра, признак несохранённых правок.
     pub fn apply(&mut self, command: Command) -> bool {
+        let edits = matches!(
+            command,
+            Command::Type(_)
+                | Command::Insert(_)
+                | Command::NewLine
+                | Command::Delete(_)
+                | Command::Duplicate
+        );
+        // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск.
+        if edits && !self.buffer.supported {
+            return false;
+        }
         let typed = matches!(command, Command::Type(_));
         let mut paired = false;
         let stepped = matches!(command, Command::Undo | Command::Redo);
@@ -276,6 +288,8 @@ impl Editor {
                     }
                 }
                 self.top = self.top.min((self.rows() - 1) as f64);
+                // Курсор мог переехать: следующая буква - новая правка, а не продолжение прежней.
+                self.typing = false;
 
                 return true;
             }
@@ -1462,8 +1476,26 @@ mod tests {
         assert!(!editor.apply(Command::Type("а".into())));
         assert!(!editor.apply(Command::Insert("а\nб".into())));
         assert!(!editor.apply(Command::NewLine));
+        // Парные знаки и кавычки тоже: курсор не уходит за конец пустого текста.
+        for sign in ["(", "[", "{", "\"", "'", "`"] {
+            assert!(!editor.apply(Command::Type(sign.into())));
+        }
+        assert!(!editor.apply(Command::Duplicate));
         assert!(!editor.is_dirty());
         assert_eq!(editor.buffer().line_len(0), 0);
+    }
+
+    #[test]
+    fn fold_ends_typing_so_undo_takes_back_only_its_own_letters() {
+        let mut editor = Editor::new(buffer("fold-typing", "fn a() {\n    x\n}\n"));
+        place(&mut editor, 1, 5, false);
+        editor.apply(Command::Type("1".into()));
+        // Свёртка переносит курсор на строку заголовка; буква там - уже другая правка.
+        editor.apply(Command::Fold(0, 2));
+        editor.apply(Command::Type("2".into()));
+        editor.apply(Command::Undo);
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "fn a() {\n    x\n}\n");
     }
 
     #[test]

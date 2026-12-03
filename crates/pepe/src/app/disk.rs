@@ -22,8 +22,40 @@ pub(super) enum Disk {
 /// Итог сверки файла вкладки с диском.
 pub enum Outcome {
     Gone,
-    /// Изменён: новый текст (если вкладка была без правок) и отметка диска.
-    Changed(Option<Buffer>, Option<Stamp>),
+    /// Изменён: что вышло с новым текстом и отметка диска.
+    Changed(Read, Option<Stamp>),
+}
+
+/// Новый текст изменённого файла.
+pub enum Read {
+    Text(Buffer),
+    /// Не читался: во вкладке были правки.
+    Skipped,
+    /// Не прочитался: текст ошибки.
+    Failed(String),
+}
+
+/// Что делать с изменённым на диске файлом вкладки.
+#[derive(Debug, PartialEq)]
+enum Action {
+    /// Подставить новый текст.
+    Reload,
+    /// Спросить: во вкладке правки.
+    Ask,
+    /// Сверить заново: текст не читался из-за правок, а их уже нет.
+    Recheck,
+    /// Сказать, что файл не прочитался, и запомнить отметку: без повторных сверок.
+    Fail,
+}
+
+/// Решение по итогу чтения `read` и тому, есть ли во вкладке правки сейчас.
+fn action(read: &Read, dirty: bool) -> Action {
+    match (read, dirty) {
+        (_, true) => Action::Ask,
+        (Read::Text(_), false) => Action::Reload,
+        (Read::Skipped, false) => Action::Recheck,
+        (Read::Failed(_), false) => Action::Fail,
+    }
 }
 
 /// Окошко вопроса о файле: заголовок, пояснение и кнопки.
@@ -124,11 +156,11 @@ impl App {
                 None if path.exists() => return,
                 None => Outcome::Gone,
                 Some(_) if now == known => return,
-                Some(_) => {
-                    let text = (!dirty).then(|| Buffer::open(&path).ok()).flatten();
-
-                    Outcome::Changed(text, now)
-                }
+                Some(_) if dirty => Outcome::Changed(Read::Skipped, now),
+                Some(_) => match Buffer::open(&path) {
+                    Ok(buffer) => Outcome::Changed(Read::Text(buffer), now),
+                    Err(error) => Outcome::Changed(Read::Failed(error.to_string()), now),
+                },
             };
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Rechecked(path, state, outcome));
@@ -141,18 +173,27 @@ impl App {
             return;
         };
         let dirty = self.tabs[index].is_dirty();
-        match outcome {
+        let (read, stamp) = match outcome {
             Outcome::Gone => {
                 self.disk.insert(path, Disk::Deleted);
+                return self.redraw();
             }
-            Outcome::Changed(Some(buffer), stamp) if !dirty => {
-                self.reloaded(buffer, state, stamp, false)
-            }
-            Outcome::Changed(..) if dirty => {
+            Outcome::Changed(read, stamp) => (read, stamp),
+        };
+        match (action(&read, dirty), read) {
+            (Action::Reload, Read::Text(buffer)) => self.reloaded(buffer, state, stamp, false),
+            (Action::Ask, _) => {
                 self.disk.insert(path, Disk::Changed);
             }
-            // Правки во вкладке исчезли за время сверки: сверка идёт заново.
-            Outcome::Changed(..) => self.recheck(index),
+            (Action::Recheck, _) => self.recheck(index),
+            (Action::Fail, Read::Failed(error)) => {
+                // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не изменится.
+                if let Some(stamp) = stamp {
+                    self.stamps.insert(path.clone(), stamp);
+                }
+                self.say(format!("{}: не прочитан: {error}", path.display()));
+            }
+            _ => {}
         }
         self.redraw();
     }
@@ -241,5 +282,19 @@ impl App {
             }
         }
         self.redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_file_is_reloaded_asked_rechecked_or_reported_once() {
+        let failed = Read::Failed("нет доступа".into());
+        assert_eq!(action(&failed, false), Action::Fail);
+        assert_eq!(action(&failed, true), Action::Ask);
+        assert_eq!(action(&Read::Skipped, false), Action::Recheck);
+        assert_eq!(action(&Read::Skipped, true), Action::Ask);
     }
 }
