@@ -12,7 +12,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, Follow, SEARCHING, input::Step, keys::shortcut, vcs::Target};
+use super::{App, Event, Follow, Work, input::Step, keys::shortcut, vcs::Target};
 use crate::{fuzzy, git};
 
 /// Наибольшее число файлов в списке быстрого открытия.
@@ -341,7 +341,7 @@ impl App {
         let snapshot = editor.buffer().snapshot();
         let (id, query) = (self.searched, Query::new(&prompt.text));
         let proxy = self.proxy.clone();
-        self.begin(SEARCHING);
+        self.begin(Work::Searching);
         // ponytail: поток на каждую букву, без отмены прежних; общий поток с очередью,
         // если быстрый набор на огромном файле займёт все ядра.
         thread::spawn(move || {
@@ -486,7 +486,7 @@ impl App {
     /// Читает список файлов проекта в фоновом потоке; он приходит событием `Files`.
     fn index(&mut self) {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
-        self.begin(SEARCHING);
+        self.begin(Work::Searching);
         thread::spawn(move || {
             let files = files(&root).into_iter();
             let files = files

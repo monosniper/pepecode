@@ -75,28 +75,53 @@ const BAR_FADE: Duration = Duration::from_millis(200);
 /// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
 const PANEL_WIDTH: f32 = 260.0;
 const PANEL_MIN: f32 = 120.0;
-/// Подписи фоновой работы в строке статуса.
-const OPENING: &str = "открываю файл";
-const LISTING: &str = "читаю каталог";
-const SAVING: &str = "сохраняю";
-const CHOOSING: &str = "жду выбора папки";
-const SEARCHING: &str = "ищу";
+/// Фоновая работа: пока она идёт, её подпись - в строке статуса.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Work {
+    Opening,
+    Listing,
+    Saving,
+    Choosing,
+    Searching,
+    Tuning,
+    Chatting,
+    Branching,
+    Viewing,
+    Switching,
+    Connecting,
+    Defining,
+    Providing,
+    Indexing,
+    Referencing,
+}
+
+impl Work {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Work::Opening => "открываю файл",
+            Work::Listing => "читаю каталог",
+            Work::Saving => "сохраняю",
+            Work::Choosing => "жду выбора папки",
+            Work::Searching => "ищу",
+            Work::Tuning => "записываю настройки",
+            Work::Chatting => "Claude работает",
+            Work::Branching => "обновляю ветки",
+            Work::Viewing => "загружаю с сервера",
+            Work::Switching => "переключаю ветку",
+            Work::Connecting => "проверяю подключения",
+            Work::Defining => "спрашиваю языковой сервер",
+            Work::Providing => "готовлю языковой сервер",
+            Work::Indexing => "языковой сервер индексирует проект",
+            Work::Referencing => "строится индекс использований",
+        }
+    }
+}
+
 /// Кадры знака фоновой работы и время одного кадра.
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
 const SPIN: Duration = Duration::from_millis(120);
-const TUNING: &str = "записываю настройки";
-const CHATTING: &str = "Claude работает";
-const BRANCHING: &str = "обновляю ветки";
-const VIEWING: &str = "загружаю с сервера";
-const SWITCHING: &str = "переключаю ветку";
-const CONNECTING: &str = "проверяю подключения";
-const DEFINING: &str = "спрашиваю языковой сервер";
 /// Ширина колонки авторов строк в пикселях до масштабирования.
 const BLAME: f32 = 190.0;
-const PROVIDING: &str = "готовлю языковой сервер";
-const INDEXING: &str = "языковой сервер индексирует проект";
-/// Полная индексация после первого скана: редактор уже отвечает, кроме поиска использований.
-const REFERENCING: &str = "строится индекс использований";
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -448,7 +473,7 @@ struct App {
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     languages: [bool; Language::MODULES.len()],
     /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
-    busy: Vec<&'static str>,
+    busy: Vec<Work>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного.
     tabs: Vec<Editor>,
@@ -1355,7 +1380,12 @@ impl App {
         // Индексация показывает ещё и полосу сделанного, когда сервер сообщает долю.
         let done = self
             .indexed
-            .filter(|_| matches!(self.busy.first(), Some(&INDEXING | &REFERENCING)))
+            .filter(|_| {
+                matches!(
+                    self.busy.first(),
+                    Some(&Work::Indexing | &Work::Referencing)
+                )
+            })
             .map(|done| {
                 let filled = (done as usize).min(100) / 10;
 
@@ -1363,7 +1393,7 @@ impl App {
             });
         let done = done.unwrap_or_default();
         let work = (self.busy.first()).map_or(String::new(), |work| {
-            format!(" · {sign} {work}…{done}{spent}")
+            format!(" · {sign} {}…{done}{spent}", work.label())
         });
         let work = match self.permits.front() {
             Some((_, _, about, _)) => {
@@ -1443,7 +1473,7 @@ impl App {
     fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
         match next {
             Next::Save => {
-                self.begin(SAVING);
+                self.begin(Work::Saving);
                 let only = self.save_only.clone();
                 let chosen = |editor: &Editor| {
                     only.as_ref()
@@ -1493,7 +1523,12 @@ impl App {
     }
 
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
-    fn begin(&mut self, work: &'static str) {
+    /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
+    pub(super) fn opening(&self) -> bool {
+        self.busy.contains(&Work::Opening)
+    }
+
+    fn begin(&mut self, work: Work) {
         self.busy.push(work);
         self.redraw();
     }
@@ -1679,15 +1714,15 @@ impl ApplicationHandler<Event> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         let done = match &event {
-            Event::Loaded(_) => Some(OPENING),
-            Event::Tuned(_) => Some(TUNING),
-            Event::Listed(..) => Some(LISTING),
-            Event::Saved(_) => Some(SAVING),
-            Event::Chosen(_) => Some(CHOOSING),
-            Event::Viewed(_) => Some(VIEWING),
-            Event::Switched(_) => Some(SWITCHING),
-            Event::Connected(_) => Some(CONNECTING),
-            Event::Found(..) | Event::Files(_) | Event::Chats(_) => Some(SEARCHING),
+            Event::Loaded(_) => Some(Work::Opening),
+            Event::Tuned(_) => Some(Work::Tuning),
+            Event::Listed(..) => Some(Work::Listing),
+            Event::Saved(_) => Some(Work::Saving),
+            Event::Chosen(_) => Some(Work::Choosing),
+            Event::Viewed(_) => Some(Work::Viewing),
+            Event::Switched(_) => Some(Work::Switching),
+            Event::Connected(_) => Some(Work::Connecting),
+            Event::Found(..) | Event::Files(_) | Event::Chats(_) => Some(Work::Searching),
             _ => None,
         };
         if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {

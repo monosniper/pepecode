@@ -7,7 +7,7 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
-use super::{App, Follow, OPENING, Zone, layout, pane, scale, setup, text_height};
+use super::{App, Follow, Work, Zone, layout, pane, scale, setup, text_height};
 use crate::paint;
 
 /// Наибольший учитываемый интервал между кадрами автопрокрутки, в секундах.
@@ -442,7 +442,7 @@ impl App {
             _ => self.act(Command::Place { cursor, select }, Follow::Stay),
         }
         // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
-        if self.modifiers.control_key() && !double && !self.busy.contains(&OPENING) {
+        if self.modifiers.control_key() && !double && !self.opening() {
             self.define("textDocument/definition");
 
             return false;

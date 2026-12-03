@@ -13,7 +13,7 @@ use winit::{
 };
 
 use super::files::stamp;
-use super::{App, Ask, Event, LISTING, OPENING, layout, reveal, scale};
+use super::{App, Ask, Event, Work, layout, reveal, scale};
 use crate::{paint, picture, settings};
 
 /// Сколько мест помнит история переходов.
@@ -27,7 +27,7 @@ impl App {
     /// статуса; каталог, который не читается, считается пустым.
     pub(super) fn list(&mut self, dir: PathBuf, quiet: bool) {
         if !quiet {
-            self.begin(LISTING);
+            self.begin(Work::Listing);
         }
         let proxy = self.proxy.clone();
         thread::spawn(move || {
@@ -60,7 +60,7 @@ impl App {
         if let Some(index) = self.tab_of(&path) {
             return self.activate(index);
         }
-        self.begin(OPENING);
+        self.begin(Work::Opening);
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let created = template.map_or(Ok(()), |template| create(&path, &template));
@@ -147,7 +147,7 @@ impl App {
             self.activate(shown);
             self.traveling = false;
         }
-        if !self.busy.contains(&OPENING) {
+        if !self.opening() {
             self.resumed = None;
         }
     }

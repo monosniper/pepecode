@@ -11,7 +11,7 @@ use std::{
 use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, CHOOSING, Event, pane, scale};
+use super::{App, Event, Work, pane, scale};
 use crate::{log, paint};
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
@@ -188,8 +188,7 @@ impl App {
         self.session_read = true;
         self.unfold = dirs.into_iter().collect();
         self.unfold();
-        self.resumed =
-            shown.filter(|_| self.tabs.is_empty() && !self.busy.contains(&super::OPENING));
+        self.resumed = shown.filter(|_| self.tabs.is_empty() && !self.opening());
         tabs.into_iter().for_each(|path| self.open_file(path));
     }
 
@@ -221,7 +220,7 @@ impl App {
         if std::mem::replace(&mut self.choosing, true) {
             return;
         }
-        self.begin(CHOOSING);
+        self.begin(Work::Choosing);
         let (chooser, proxy) = (self.chooser.clone(), self.proxy.clone());
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.

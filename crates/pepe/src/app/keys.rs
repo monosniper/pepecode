@@ -5,7 +5,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, OPENING, Place, rows, setup};
+use super::{App, Ask, Follow, Place, Work, rows, setup};
 
 /// Текст, который вставляет клавиша Tab.
 const INDENT: &str = "    ";
@@ -95,7 +95,7 @@ impl App {
                 }
                 // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую, а пока
                 // открывается файл - в прежний.
-                'z' | 'y' | 'a' | 'x' | 'v' if self.browsing || self.busy.contains(&OPENING) => {}
+                'z' | 'y' | 'a' | 'x' | 'v' if self.browsing || self.opening() => {}
                 // Удержание клавиши не ставит запись в очередь повторно.
                 's' if !event.repeat && !self.tabs.is_empty() => {
                     // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
@@ -104,7 +104,7 @@ impl App {
                     let next = self.guard.save();
                     self.follow(next, event_loop);
                 }
-                'd' if !self.browsing && !self.busy.contains(&OPENING) => {
+                'd' if !self.browsing && !self.opening() => {
                     self.act(Command::Duplicate, Follow::Reveal);
                 }
                 'z' if shift => self.act(Command::Redo, Follow::Reveal),
@@ -125,7 +125,7 @@ impl App {
                 'l' => self.ask(Ask::Chat),
                 'b' if shift => self.ask(Ask::Branch),
                 'g' if shift => self.ask(Ask::Checkout),
-                'b' if event.repeat || self.busy.contains(&OPENING) => {}
+                'b' if event.repeat || self.opening() => {}
                 'b' if self.modifiers.alt_key() => self.define("textDocument/implementation"),
                 'b' => self.define("textDocument/definition"),
                 // В окне просмотра сочетание возвращает список изменённых файлов.
@@ -148,7 +148,7 @@ impl App {
             return self.greet(&event.logical_key);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
-        if self.busy.contains(&OPENING) {
+        if self.opening() {
             return;
         }
         if self.browsing {

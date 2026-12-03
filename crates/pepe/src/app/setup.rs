@@ -5,7 +5,7 @@ use std::{fs, io, thread};
 
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Ask, CONNECTING, Event, Prompt, TUNING, pane, scale, vcs};
+use super::{App, Ask, Event, Prompt, Work, pane, scale, vcs};
 use crate::{
     paint::{self, Control, Field, Spot},
     settings,
@@ -428,14 +428,14 @@ impl App {
     /// Записывает несколько значений в файл настроек одной записью.
     fn store_all(&mut self, values: Vec<(String, String)>) {
         // Прошлая запись ещё идёт: новая прочла бы файл без неё.
-        if self.busy.contains(&TUNING) {
+        if self.busy.contains(&Work::Tuning) {
             return;
         }
         let Some(path) = settings::path() else {
             return self.say("не найден каталог настроек: не задан HOME".into());
         };
         let proxy = self.proxy.clone();
-        self.begin(TUNING);
+        self.begin(Work::Tuning);
         thread::spawn(move || {
             let text = match fs::read_to_string(&path) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -473,12 +473,12 @@ impl App {
     /// Собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для
     /// раздела подключений; он приходит событием `Connected`.
     pub(super) fn connectors(&mut self) {
-        if self.busy.contains(&CONNECTING) {
+        if self.busy.contains(&Work::Connecting) {
             return;
         }
         let root = self.has_project().then(|| self.tree.root().to_owned());
         let (gitlab, proxy) = (self.gitlab.clone(), self.proxy.clone());
-        self.begin(CONNECTING);
+        self.begin(Work::Connecting);
         thread::spawn(move || {
             let report = vcs::connectors(root.as_deref(), &gitlab);
             // Ошибка отправки означает, что цикл событий уже завершён.

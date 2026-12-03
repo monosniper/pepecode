@@ -4,7 +4,7 @@ use std::{fs, path::Path, thread};
 
 use pepe_core::Command;
 
-use super::{App, CHATTING, Event, Hit, SEARCHING, rows};
+use super::{App, Event, Hit, Work, rows};
 use crate::chat::{self, Chat, Told};
 
 impl App {
@@ -142,9 +142,9 @@ impl App {
 
     /// Подпись в строке статуса, пока хоть один чат занят ходом.
     fn toil(&mut self) {
-        self.busy.retain(|&work| work != CHATTING);
+        self.busy.retain(|&work| work != Work::Chatting);
         if self.chats.values().any(|(_, turns)| *turns > 0) {
-            self.busy.push(CHATTING);
+            self.busy.push(Work::Chatting);
         }
         self.redraw();
     }
@@ -156,7 +156,7 @@ impl App {
             return;
         };
         let proxy = self.proxy.clone();
-        self.begin(SEARCHING);
+        self.begin(Work::Searching);
         thread::spawn(move || {
             let files = fs::read_dir(&home).into_iter().flatten().flatten();
             let mut chats: Vec<_> = files

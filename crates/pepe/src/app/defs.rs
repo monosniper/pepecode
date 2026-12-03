@@ -9,7 +9,7 @@ use std::{
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Event, INDEXING, PROVIDING, REFERENCING, Zone};
+use super::{App, Event, Work, Zone};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -329,7 +329,7 @@ impl App {
         }
         self.providing.insert(module);
         let (custom, proxy) = (self.commands[module].clone(), self.proxy.clone());
-        self.begin(PROVIDING);
+        self.begin(Work::Providing);
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Provided(module, lsp::provide(module, &custom)));
@@ -340,7 +340,7 @@ impl App {
     pub(super) fn provided(&mut self, module: usize, command: Result<Option<String>, String>) {
         self.providing.remove(&module);
         if self.providing.is_empty() {
-            self.busy.retain(|&work| work != PROVIDING);
+            self.busy.retain(|&work| work != Work::Providing);
         }
         match command {
             Ok(command) => {
@@ -812,13 +812,13 @@ impl App {
             service.wanted.is_some() || service.asked.values().any(places)
         };
         self.busy
-            .retain(|&work| ![DEFINING, INDEXING, REFERENCING].contains(&work));
+            .retain(|&work| ![Work::Defining, Work::Indexing, Work::Referencing].contains(&work));
         if self.services.values().any(Service::scanning) {
-            self.busy.push(INDEXING);
+            self.busy.push(Work::Indexing);
         } else if self.services.values().any(waiting) {
-            self.busy.push(DEFINING);
+            self.busy.push(Work::Defining);
         } else if self.services.values().any(|service| service.working > 0) {
-            self.busy.push(REFERENCING);
+            self.busy.push(Work::Referencing);
         }
         self.redraw();
     }

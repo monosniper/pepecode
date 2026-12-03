@@ -16,7 +16,7 @@ use pepe_core::{Command, Cursor};
 
 use crate::process::call;
 
-use super::{App, Ask, BRANCHING, Event, Follow, Hit, SWITCHING, VIEWING};
+use super::{App, Ask, Event, Follow, Hit, Work};
 use crate::git::{self, Blame, Review};
 
 /// Шаги подготовки просмотра, по порядку: их номера приходят событием `Step`.
@@ -201,7 +201,7 @@ impl App {
                 .say("есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой ветки".into());
         }
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
-        self.begin(SWITCHING);
+        self.begin(Work::Switching);
         thread::spawn(move || {
             // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
             let run = |arguments: &[&str], limit| call("git", arguments, Some(&root), None, limit);
@@ -228,7 +228,7 @@ impl App {
     /// событием `Branches`.
     pub(super) fn branches(&mut self) {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
-        self.begin(BRANCHING);
+        self.begin(Work::Branching);
         thread::spawn(move || {
             let known = [
                 "for-each-ref",
@@ -264,7 +264,7 @@ impl App {
     /// на той же ветке.
     pub(super) fn branched(&mut self, names: Option<Vec<String>>) {
         let Some(names) = names else {
-            self.busy.retain(|&work| work != BRANCHING);
+            self.busy.retain(|&work| work != Work::Branching);
             return self.redraw();
         };
         let asking = (self.prompt.as_ref())
@@ -290,7 +290,7 @@ impl App {
         }
         let root = self.has_project().then(|| self.tree.root().to_owned());
         let proxy = self.proxy.clone();
-        self.begin(VIEWING);
+        self.begin(Work::Viewing);
         self.viewing = Some(0);
         thread::spawn(move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
