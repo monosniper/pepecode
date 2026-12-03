@@ -123,6 +123,7 @@ fn draw<'a>(pdf: &'a Pdf, cache: &RenderCache<'a>, page: usize, width: usize) ->
         width: pixmap.width() as usize,
         height: pixmap.height() as usize,
         pixels,
+        frames: Vec::new(),
     })
 }
 

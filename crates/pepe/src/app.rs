@@ -425,6 +425,9 @@ struct App {
     zooms: HashMap<PathBuf, paint::Zoom>,
     /// Картинку тянут мышью: прошлое место указателя.
     panning: Option<(f64, f64)>,
+    /// Начало анимации картинок и кадр, показанный в прошлом кадре окна.
+    animated: HashMap<PathBuf, Instant>,
+    shown_frame: Option<usize>,
     /// Цвета подсветки открытых файлов.
     colors: HashMap<PathBuf, Arc<Colors>>,
     /// Подсветка грамматики без семантических токенов и токены от сервера с состоянием текста,
@@ -597,6 +600,11 @@ impl App {
         self.aim();
         let gliding = self.glide_lists(now) | self.pdf_step(now) | self.archive_step(now);
         let pdf_frame = self.pdf_frame();
+        // Кадр анимации картинки показанной вкладки.
+        let animated = (self.tabs.get(self.active)).and_then(|editor| {
+            let path = editor.buffer().path();
+            Some((path.to_owned(), self.frame_now(path)?.0))
+        });
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
             // Доезд упёрся в край строк.
@@ -732,6 +740,11 @@ impl App {
         }
         let zoom = behind.and_then(|editor| self.zooms.get(editor.buffer().path()).copied());
         self.painter.zoom(zoom);
+        let animation = animated
+            .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
+            .map(|(_, index)| index);
+        self.shown_frame = animation;
+        self.painter.frame(animation.unwrap_or(0));
         self.painter.pane(
             &mut pane,
             scale,
@@ -1062,6 +1075,14 @@ impl App {
         }
 
         Ok(())
+    }
+
+    /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
+    fn frame_now(&self, path: &std::path::Path) -> Option<(usize, std::time::Duration)> {
+        let picture = self.pictures.get(path)?;
+        let since = self.animated.get(path)?;
+
+        picture.frame_at(since.elapsed())
     }
 
     /// Событие колеса или тачпада в строках при нынешнем масштабе.
@@ -1712,6 +1733,7 @@ impl ApplicationHandler<Event> for App {
                 return;
             }
             Event::Pictured(path, Ok(picture)) => {
+                self.animated.insert(path.clone(), Instant::now());
                 // Вкладка этого файла встаёт следом: картинку ей отдаёт `settle`.
                 self.pictures.insert(path, Arc::new(picture));
             }
@@ -1834,6 +1856,19 @@ impl ApplicationHandler<Event> for App {
             surface.window().request_redraw();
         }
         let spin = spin.map(|(_, next)| next);
+        // Анимация картинки: кадр сменился - нужен кадр окна; проснуться к следующей смене.
+        let shown = self
+            .tabs
+            .get(self.active)
+            .map(|editor| editor.buffer().path().to_owned());
+        let frame = shown.and_then(|path| self.frame_now(&path));
+        if let (Some((frame, _)), Some(surface)) = (frame, &self.surface)
+            && self.shown_frame != Some(frame)
+        {
+            surface.window().request_redraw();
+        }
+        let animation = frame.map(|(_, left)| Instant::now() + left);
+        let spin = spin.into_iter().chain(animation).min();
         let text = (self.tabs.get(self.active)).filter(|editor| editor.buffer().is_supported());
         let (Some(surface), Some(_)) = (&self.surface, text) else {
             // Без текста на экране мигать нечему: прошлое время пробуждения крутило бы цикл.
@@ -2297,6 +2332,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         archives: HashMap::new(),
         zooms: HashMap::new(),
         panning: None,
+        animated: HashMap::new(),
+        shown_frame: None,
         stamps: HashMap::new(),
         blames: HashMap::new(),
         base,

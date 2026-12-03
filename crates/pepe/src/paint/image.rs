@@ -12,8 +12,8 @@ pub struct Zoom {
     pub center: (f64, f64),
 }
 
-/// Ключ нарисованной области: её размер, масштаб и середина.
-pub type Key = ((usize, usize), u32, (u64, u64));
+/// Ключ нарисованной области: её размер, масштаб, середина и кадр анимации.
+pub type Key = ((usize, usize), u32, (u64, u64), usize);
 
 /// Масштаб, при котором картинка `size` вписана в область `room` целиком, не крупнее 100%.
 pub fn fit_zoom(size: (usize, usize), room: (usize, usize)) -> f32 {
@@ -26,6 +26,11 @@ impl Painter {
     /// Задаёт масштаб показанной картинки; `None` - вписана целиком.
     pub fn zoom(&mut self, zoom: Option<Zoom>) {
         self.zoom = zoom;
+    }
+
+    /// Задаёт кадр анимации показанной картинки.
+    pub fn frame(&mut self, frame: usize) {
+        self.frame = frame;
     }
 
     /// Прямоугольники кнопок масштаба в области шириной `width` и высотой текста `height`:
@@ -80,11 +85,10 @@ impl Painter {
             scale: fit_zoom(size, room),
             center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
         });
-        let key = (
-            room,
-            zoom.scale.to_bits(),
-            (zoom.center.0.to_bits(), zoom.center.1.to_bits()),
-        );
+        let frame = self.frame.min(picture.frames.len().saturating_sub(1));
+        let shown = (picture.frames.get(frame)).map_or(&picture.pixels, |(pixels, _)| pixels);
+        let center = (zoom.center.0.to_bits(), zoom.center.1.to_bits());
+        let key = (room, zoom.scale.to_bits(), center, frame);
         if self.scaled.as_ref().is_none_or(|(known, _)| *known != key) {
             let mut pixels = vec![theme.background; room.0 * room.1];
             let step = 1.0 / f64::from(zoom.scale);
@@ -102,7 +106,7 @@ impl Painter {
                 if source < 0.0 || source >= size.1 as f64 {
                     continue;
                 }
-                let line = &picture.pixels[source as usize * size.0..][..size.0];
+                let line = &shown[source as usize * size.0..][..size.0];
                 for (target, column) in row.iter_mut().zip(&columns) {
                     if let Some(column) = column {
                         let pixel = line[*column];
@@ -180,6 +184,7 @@ mod tests {
             width: 2,
             height: 1,
             pixels: vec![0xffff_0000, 0x8000_00ff],
+            frames: Vec::new(),
         };
         painter.picture(Some(Arc::new(picture)));
         // Масштаб 100: в области 400x200 картинка 200x100 по центру, кнопки - внизу справа.

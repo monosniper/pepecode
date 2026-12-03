@@ -171,6 +171,8 @@ pub struct Painter {
     picture: Option<Arc<Picture>>,
     /// Масштаб и точка картинки в середине области; `None` - картинка вписана целиком.
     zoom: Option<image::Zoom>,
+    /// Кадр анимации показанной картинки.
+    frame: usize,
     /// Нарисованная область картинки: размер области, масштаб и середина - и её пиксели.
     scaled: Option<(image::Key, Vec<u32>)>,
     /// Подпись после конца строки с этим номером.
@@ -364,6 +366,7 @@ impl Painter {
             tints: None,
             picture: None,
             zoom: None,
+            frame: 0,
             scaled: None,
             note: None,
             changed: Arc::default(),

@@ -10,11 +10,34 @@ const MAX_PIXELS: usize = 40_000_000;
 /// Файл крупнее этого не читается.
 const MAX_FILE: u64 = 256 << 20;
 
-/// Декодированная картинка: пиксели 0xAARRGGBB по строкам.
+/// Декодированная картинка: пиксели 0xAARRGGBB по строкам. У анимации - ещё кадры целиком
+/// и их длительность в миллисекундах; `pixels` - первый кадр.
 pub struct Picture {
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<u32>,
+    pub frames: Vec<(Vec<u32>, u32)>,
+}
+
+impl Picture {
+    /// Кадр анимации на момент `elapsed` от её начала (по кругу) и сколько ему ещё стоять;
+    /// `None` - картинка не анимирована.
+    pub fn frame_at(&self, elapsed: std::time::Duration) -> Option<(usize, std::time::Duration)> {
+        let total: u64 = self.frames.iter().map(|(_, delay)| u64::from(*delay)).sum();
+        if self.frames.len() < 2 || total == 0 {
+            return None;
+        }
+        let mut at = elapsed.as_millis() as u64 % total;
+        for (index, (_, delay)) in self.frames.iter().enumerate() {
+            let delay = u64::from(*delay);
+            if at < delay {
+                return Some((index, std::time::Duration::from_millis(delay - at)));
+            }
+            at -= delay;
+        }
+
+        Some((0, std::time::Duration::ZERO))
+    }
 }
 
 /// Похож ли файл на картинку, которую редактор умеет показать: по расширению.
@@ -22,7 +45,7 @@ pub fn is_picture(path: &Path) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str());
 
     extension.is_some_and(|extension| {
-        ["png", "jpg", "jpeg"].contains(&extension.to_ascii_lowercase().as_str())
+        ["png", "jpg", "jpeg", "gif"].contains(&extension.to_ascii_lowercase().as_str())
     })
 }
 
@@ -44,8 +67,10 @@ fn decode(path: &Path) -> Result<Picture, String> {
         png(&bytes)
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         jpeg(&bytes)
+    } else if bytes.starts_with(b"GIF8") {
+        gif(&bytes)
     } else {
-        Err("не PNG и не JPEG".into())
+        Err("не PNG, не JPEG и не GIF".into())
     }
 }
 
@@ -100,6 +125,7 @@ fn png(bytes: &[u8]) -> Result<Picture, String> {
         width,
         height,
         pixels,
+        frames: Vec::new(),
     })
 }
 
@@ -127,6 +153,77 @@ fn jpeg(bytes: &[u8]) -> Result<Picture, String> {
         width,
         height,
         pixels: pixels.collect(),
+        frames: Vec::new(),
+    })
+}
+
+/// Наибольший объём кадров анимации в пикселях: длиннее - показывается только первый кадр.
+const MAX_FRAMES: usize = 64_000_000;
+
+/// GIF: кадры накладываются на холст по правилам их смены (оставить, очистить, вернуть
+/// прежнее); задержка меньше 20 мс считается 100 мс, как в браузерах.
+fn gif(bytes: &[u8]) -> Result<Picture, String> {
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::RGBA);
+    let mut decoder = options
+        .read_info(Cursor::new(bytes))
+        .map_err(|error| error.to_string())?;
+    let (width, height) = (usize::from(decoder.width()), usize::from(decoder.height()));
+    check(width, height)?;
+    let mut canvas = vec![0u32; width * height];
+    let mut frames: Vec<(Vec<u32>, u32)> = Vec::new();
+    let mut whole = true;
+    while let Some(frame) = decoder
+        .read_next_frame()
+        .map_err(|error| error.to_string())?
+    {
+        let before = canvas.clone();
+        let (left, top) = (usize::from(frame.left), usize::from(frame.top));
+        let (wide, tall) = (usize::from(frame.width), usize::from(frame.height));
+        let (pixels, _) = frame.buffer.as_chunks::<4>();
+        for y in 0..tall.min(height.saturating_sub(top)) {
+            for x in 0..wide.min(width.saturating_sub(left)) {
+                let [red, green, blue, alpha] = pixels[y * wide + x];
+                // Прозрачные места кадра оставляют то, что под ними.
+                if alpha != 0 {
+                    canvas[(top + y) * width + left + x] =
+                        u32::from_be_bytes([alpha, red, green, blue]);
+                }
+            }
+        }
+        let delay = match u32::from(frame.delay) * 10 {
+            delay if delay < 20 => 100,
+            delay => delay,
+        };
+        frames.push((canvas.clone(), delay));
+        if frames.len() * width * height > MAX_FRAMES {
+            whole = false;
+            break;
+        }
+        match frame.dispose {
+            gif::DisposalMethod::Background => {
+                for y in top..(top + tall).min(height) {
+                    let row = &mut canvas[y * width..][..width];
+                    row[left.min(width)..(left + wide).min(width)].fill(0);
+                }
+            }
+            gif::DisposalMethod::Previous => canvas = before,
+            _ => {}
+        }
+    }
+    let first = frames
+        .first()
+        .map(|(pixels, _)| pixels.clone())
+        .ok_or("в GIF нет кадров")?;
+    if !whole {
+        frames.clear();
+    }
+
+    Ok(Picture {
+        width,
+        height,
+        pixels: first,
+        frames,
     })
 }
 
@@ -155,6 +252,37 @@ mod tests {
         0xcf, 0xc0, 0x00, 0x42, 0x0d, 0x00, 0x0f, 0x7a, 0x03, 0x7e, 0x6a, 0x81, 0x31, 0xe1, 0x00,
         0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
     ];
+
+    #[test]
+    fn gif_frames_are_composed_and_timed() {
+        // 2x1, палитра: красный, синий. Кадр 1 - оба красные, 50 мс; кадр 2 - только правый
+        // синий поверх, задержка 0 - считается 100 мс.
+        let mut bytes = Vec::new();
+        {
+            let palette = [255, 0, 0, 0, 0, 255];
+            let mut encoder = gif::Encoder::new(&mut bytes, 2, 1, &palette).unwrap();
+            let mut first = gif::Frame::default();
+            (first.width, first.height, first.delay) = (2, 1, 5);
+            first.buffer = std::borrow::Cow::Borrowed(&[0, 0]);
+            encoder.write_frame(&first).unwrap();
+            let mut second = gif::Frame::default();
+            (second.left, second.width, second.height) = (1, 1, 1);
+            second.buffer = std::borrow::Cow::Borrowed(&[1]);
+            encoder.write_frame(&second).unwrap();
+        }
+        let picture = gif(&bytes).unwrap();
+        assert_eq!(picture.frames.len(), 2);
+        assert_eq!(picture.frames[0], (vec![0xffff_0000; 2], 50));
+        assert_eq!(picture.frames[1], (vec![0xffff_0000, 0xff00_00ff], 100));
+        let at = |ms| {
+            picture
+                .frame_at(std::time::Duration::from_millis(ms))
+                .unwrap()
+        };
+        assert_eq!(at(10), (0, std::time::Duration::from_millis(40)));
+        assert_eq!(at(60).0, 1);
+        assert_eq!(at(160).0, 0);
+    }
 
     #[test]
     fn png_is_decoded_with_its_alpha() {

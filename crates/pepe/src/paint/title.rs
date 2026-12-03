@@ -195,6 +195,7 @@ mod tests {
             width: 2,
             height: 2,
             pixels: vec![0xffff_ffff, 0, 0, 0xffff_ffff],
+            frames: Vec::new(),
         };
         assert_eq!(shrink(&picture, 1), vec![0x7fff_ffff]);
     }
