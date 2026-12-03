@@ -9,13 +9,19 @@ use super::{App, Follow, pane, scale};
 use crate::paint;
 
 /// Строки меню по правой кнопке: подпись и сочетание клавиш того же действия.
+const DEFINITION: &str = "Перейти к определению";
+const USAGES: &str = "Найти использования";
+const BLAME: &str = "Git Blame";
+const CUT: &str = "Вырезать";
+const COPY: &str = "Копировать";
+const PASTE: &str = "Вставить";
 const ITEMS: [(&str, &str); 6] = [
-    ("Перейти к определению", "Ctrl+B"),
-    ("Найти использования", "Alt+F7"),
-    ("Git Blame", "Ctrl+Alt+A"),
-    ("Вырезать", "Ctrl+X"),
-    ("Копировать", "Ctrl+C"),
-    ("Вставить", "Ctrl+V"),
+    (DEFINITION, "Ctrl+B"),
+    (USAGES, "Alt+F7"),
+    (BLAME, "Ctrl+Alt+A"),
+    (CUT, "Ctrl+X"),
+    (COPY, "Ctrl+C"),
+    (PASTE, "Ctrl+V"),
 ];
 /// Больше мест, чем это, встаёт списком в панель файлов, а не всплывает у курсора.
 pub(super) const FEW: usize = 12;
@@ -52,11 +58,21 @@ impl App {
             );
         }
         self.focus(false);
-        let rows = ITEMS.map(|(label, hint)| (label.to_owned(), hint.to_owned()));
+        // Без выделения вырезать и копировать нечего: этих строк в меню нет.
+        let selected = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|editor| editor.selection().is_some());
+        let rows = ITEMS
+            .iter()
+            .filter(|(label, _)| selected || ![CUT, COPY].contains(label));
+        let rows: Vec<_> = rows
+            .map(|(label, hint)| ((*label).to_owned(), (*hint).to_owned()))
+            .collect();
         self.menu = Some(Menu {
             at: (self.pointer.x, self.pointer.y),
             picked: 0,
-            rows: rows.into(),
+            rows,
             places: Vec::new(),
             projects: Vec::new(),
             chooser: false,
@@ -188,13 +204,14 @@ impl App {
 
             return self.go(file, Some(place));
         }
-        match item {
-            0 => self.define("textDocument/definition"),
-            1 => self.define("textDocument/references"),
-            2 => self.toggle_blame(),
-            3 => self.exchange('x'),
-            4 => self.exchange('c'),
-            _ => self.exchange('v'),
+        match menu.rows.get(item).map(|(label, _)| label.as_str()) {
+            Some(DEFINITION) => self.define("textDocument/definition"),
+            Some(USAGES) => self.define("textDocument/references"),
+            Some(BLAME) => self.toggle_blame(),
+            Some(CUT) => self.exchange('x'),
+            Some(COPY) => self.exchange('c'),
+            Some(PASTE) => self.exchange('v'),
+            _ => {}
         }
     }
 }
