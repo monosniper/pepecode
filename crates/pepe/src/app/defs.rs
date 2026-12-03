@@ -346,8 +346,13 @@ impl App {
     /// во всплывающем списке у курсора, а много мест встаёт списком в панель файлов.
     // ponytail: позиция в строке от сервера - в единицах UTF-16, а берётся как число символов;
     // расходится, если левее на строке есть знаки вне основной плоскости (эмодзи).
-    fn arrive(&mut self, places: Vec<(PathBuf, usize, usize)>) {
+    fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
+        // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
+        // к классу, он в ответе первый.
+        if self.tabs.get(self.active).is_some_and(constructs) {
+            places.truncate(1);
+        }
         match places.as_slice() {
             [] => self.say("ничего не найдено".into()),
             [(file, line, column)] => self.go(file.clone(), Some(cursor(*line, *column))),
@@ -444,6 +449,15 @@ impl App {
         }
         self.redraw();
     }
+}
+
+/// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
+fn constructs(editor: &pepe_core::Editor) -> bool {
+    let cursor = editor.cursor();
+    let before = editor.buffer().line(cursor.line, 0..cursor.column);
+    let name = |sign: char| sign.is_alphanumeric() || sign == '_' || sign == '\\';
+
+    before.trim_end_matches(name).trim_end().ends_with("new")
 }
 
 /// Отправляет готовому серверу отложенный вопрос, когда он закончил индексацию.
