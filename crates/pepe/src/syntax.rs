@@ -106,6 +106,7 @@ pub enum Language {
     Diff,
     Graphql,
     Ruby,
+    Twig,
 }
 
 /// Правила подсветки из Helix (`queries/`, лицензия MPL-2.0 в `queries/LICENSE`): подробнее
@@ -119,7 +120,7 @@ macro_rules! helix {
 
 impl Language {
     /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 24] = [
+    pub const MODULES: [&'static str; 25] = [
         "php",
         "javascript",
         "typescript",
@@ -144,6 +145,7 @@ impl Language {
         "diff",
         "graphql",
         "ruby",
+        "twig",
     ];
 
     /// Язык файла по имени и расширению.
@@ -187,6 +189,7 @@ impl Language {
             "diff" | "patch" => Self::Diff,
             "graphql" | "gql" => Self::Graphql,
             "rb" | "rake" | "gemspec" => Self::Ruby,
+            "twig" => Self::Twig,
             _ => return None,
         })
     }
@@ -228,6 +231,7 @@ impl Language {
             Self::Diff => 21,
             Self::Graphql => 22,
             Self::Ruby => 23,
+            Self::Twig => 24,
         }
     }
 
@@ -376,6 +380,12 @@ impl Language {
                 helix!("ruby"),
                 tree_sitter_ruby::HIGHLIGHTS_QUERY,
             ),
+            // Twig - разметка HTML со вставками шаблона: вставки красит `twig`.
+            Self::Twig => pair(
+                tree_sitter_html::LANGUAGE,
+                helix!("html"),
+                tree_sitter_html::HIGHLIGHTS_QUERY,
+            ),
         }
     }
 }
@@ -502,7 +512,7 @@ fn colors(
         tree
     };
     let html = match (language, &tree) {
-        (Language::Html, _) => tree,
+        (Language::Html | Language::Twig, _) => tree,
         (Language::Php, Some(tree)) => {
             nested(Language::Html, parts(tree, "text", None), &mut classes)
         }
@@ -519,6 +529,9 @@ fn colors(
     // У строки одна свёртка: самая внешняя из начинающихся на ней.
     found.sort_by_key(|&(head, last)| (head, Reverse(last)));
     found.dedup_by_key(|fold| fold.0);
+    if language == Language::Twig {
+        twig(text, &mut classes);
+    }
 
     Ok((
         lines(text).map(|line| spans(&classes[line])).collect(),
@@ -526,6 +539,130 @@ fn colors(
         declared,
         heirs,
     ))
+}
+
+/// Слова языка шаблонов Twig: теги, операторы и значения.
+const TWIG_WORDS: [&str; 42] = [
+    "if",
+    "elseif",
+    "else",
+    "endif",
+    "for",
+    "endfor",
+    "in",
+    "set",
+    "endset",
+    "block",
+    "endblock",
+    "extends",
+    "include",
+    "embed",
+    "endembed",
+    "use",
+    "import",
+    "from",
+    "as",
+    "macro",
+    "endmacro",
+    "with",
+    "only",
+    "ignore",
+    "missing",
+    "apply",
+    "endapply",
+    "verbatim",
+    "endverbatim",
+    "and",
+    "or",
+    "not",
+    "is",
+    "defined",
+    "empty",
+    "same",
+    "true",
+    "false",
+    "null",
+    "trans",
+    "endtrans",
+    "autoescape",
+];
+
+/// Красит вставки Twig поверх разметки: `{# комментарий #}`, `{% тег %}`, `{{ выражение }}` -
+/// скобки как теги, слова языка, строки, числа и фильтры после `|`.
+fn twig(text: &[u8], classes: &mut [Option<Class>]) {
+    let mut at = 0;
+    while let Some(open) = find(text, at, b"{") {
+        let (kind, close): (u8, &[u8]) = match text.get(open + 1) {
+            Some(b'#') => (b'#', b"#}"),
+            Some(b'%') => (b'%', b"%}"),
+            Some(b'{') => (b'{', b"}}"),
+            _ => {
+                at = open + 1;
+                continue;
+            }
+        };
+        let end = find(text, open + 2, close).map_or(text.len(), |end| end + 2);
+        if kind == b'#' {
+            classes[open..end].fill(Some(Class::Comment));
+            at = end;
+            continue;
+        }
+        classes[open..open + 2].fill(Some(Class::Tag));
+        let inner_end = end.saturating_sub(2).max(open + 2);
+        classes[inner_end..end].fill(Some(Class::Tag));
+        let mut index = open + 2;
+        let mut first = kind == b'%';
+        while index < inner_end {
+            let sign = text[index];
+            if sign == b'\'' || sign == b'"' {
+                let close = find(text, index + 1, &[sign]).map_or(inner_end, |close| close + 1);
+                let close = close.min(inner_end);
+                classes[index..close].fill(Some(Class::String));
+                index = close;
+                continue;
+            }
+            if sign.is_ascii_digit() {
+                let stop = (index..inner_end)
+                    .find(|&at| !text[at].is_ascii_digit() && text[at] != b'.')
+                    .unwrap_or(inner_end);
+                classes[index..stop].fill(Some(Class::Constant));
+                index = stop;
+                continue;
+            }
+            if sign.is_ascii_alphabetic() || sign == b'_' {
+                let stop = (index..inner_end)
+                    .find(|&at| !(text[at].is_ascii_alphanumeric() || text[at] == b'_'))
+                    .unwrap_or(inner_end);
+                let word = std::str::from_utf8(&text[index..stop]).unwrap_or_default();
+                let before = text[open + 2..index]
+                    .iter()
+                    .rev()
+                    .find(|sign| !sign.is_ascii_whitespace());
+                let class = match () {
+                    _ if before == Some(&b'|') => Some(Class::Function),
+                    _ if first || TWIG_WORDS.contains(&word) => Some(Class::Keyword),
+                    _ if text.get(stop) == Some(&b'(') => Some(Class::Function),
+                    _ => None,
+                };
+                if class.is_some() {
+                    classes[index..stop].fill(class);
+                }
+                first = false;
+                index = stop;
+                continue;
+            }
+            index += 1;
+        }
+        at = end;
+    }
+}
+
+/// Первое вхождение `needle` в `text` начиная с `from`.
+fn find(text: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    text.get(from..)?
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|at| at + from)
 }
 
 /// Места, где код можно свернуть: строка, которая останется видна, и последняя скрываемая.
@@ -922,6 +1059,17 @@ mod tests {
         // Правила Helix, не подходящие к грамматике, видны здесь: для них подсветка берёт
         // правила самой грамматики.
         eprintln!("правила Helix не подошли: {unfit:#?}");
+    }
+
+    #[test]
+    fn twig_inserts_are_colored_over_html() {
+        let text = "<p>{{ user.name|upper }}</p>\n{% if items %}{# заметка #}{% endif %}\n";
+        let line = colored(Language::Twig, text, 0);
+        assert!(has(&line, "{{", Class::Tag), "{line:?}");
+        assert!(has(&line, "upper", Class::Function), "{line:?}");
+        let line = colored(Language::Twig, text, 1);
+        assert!(has(&line, "if", Class::Keyword), "{line:?}");
+        assert!(has(&line, "{# заметка #}", Class::Comment), "{line:?}");
     }
 
     #[test]
