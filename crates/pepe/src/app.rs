@@ -1511,18 +1511,21 @@ impl ApplicationHandler<Event> for App {
                         (pane(window, self.split), scale(window, self.split))
                     });
                     if let (Some((area, scale)), Some((line, preview))) =
-                        (place, self.shown_preview())
+                        (place, grep::shown(&self.grep))
                     {
-                        let found = (line.column, line.column + line.found.1 - line.found.0);
-                        let longest = (preview.lines.iter())
-                            .map(|line| line.chars().count())
-                            .max();
-                        let lines = preview.lines.len();
-                        let now = match self.grep.left {
-                            Some(left) => left,
-                            None => self.painter.preview_left(scale, area, lines, found),
+                        let shown = paint::FoundPreview {
+                            lines: &preview.lines,
+                            colors: None,
+                            line: line.line,
+                            found: (line.column, line.column + line.found.1 - line.found.0),
+                            shift: self.grep.shift,
+                            left: self.grep.left,
                         };
-                        let left = (now as isize + across).clamp(0, longest.unwrap_or(0) as isize);
+                        // Сдвиг вбок не дальше, чем нужно самой длинной из видимых строк.
+                        let (auto, most) = self.painter.preview_left(scale, area, &shown);
+                        let limit = most.max(auto);
+                        let now = self.grep.left.unwrap_or(auto).min(limit);
+                        let left = (now as isize + across).clamp(0, limit as isize);
                         self.grep.left = Some(left as usize);
                         self.redraw();
                     }

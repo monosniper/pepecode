@@ -228,13 +228,13 @@ impl Painter {
         canvas.fill(left, right, rule, scale.max(1.0) as usize, theme.shown);
         let first = HEAD + frame.rows + 1;
         // Строка с найденным - в трети предпросмотра сверху.
-        let last = preview.lines.len().saturating_sub(frame.preview) as isize;
-        let start = preview.line as isize - (frame.preview / 3) as isize + preview.shift;
-        let start = start.clamp(0, last.max(0)) as usize;
-        let (digits, room) = preview_room(&frame, cell, preview.lines.len());
+        let start = preview_start(&frame, &preview);
+        let (digits, _) = preview_room(&frame, cell, preview.lines.len());
         let code = x + (digits + 2) as f32 * cell;
         // Все строки предпросмотра сдвинуты одинаково: столбцы остаются друг под другом.
-        let skip = preview.left.unwrap_or_else(|| skip(preview.found, room));
+        let (auto, most) = self.preview_left(scale, canvas.area, &preview);
+        let skip = preview.left.map_or(auto, |left| left.min(most.max(auto)));
+        let room = preview_room(&frame, cell, preview.lines.len()).1;
         for row in 0..frame.preview {
             let (index, top) = (start + row, y(first + row));
             let Some(source) = preview.lines.get(index) else {
@@ -270,6 +270,15 @@ impl Painter {
     }
 }
 
+/// Первая показанная строка предпросмотра: строка с найденным в трети сверху, сдвинутая
+/// колесом, не дальше начала и конца файла.
+fn preview_start(frame: &Frame, preview: &Preview) -> usize {
+    let last = preview.lines.len().saturating_sub(frame.preview) as isize;
+    let start = preview.line as isize - (frame.preview / 3) as isize + preview.shift;
+
+    start.clamp(0, last.max(0)) as usize
+}
+
 /// Ширина колонки номеров и сколько символов строки помещается в предпросмотре файла из
 /// `lines` строк.
 fn preview_room(frame: &Frame, cell: f32, lines: usize) -> (usize, usize) {
@@ -285,17 +294,18 @@ fn preview_room(frame: &Frame, cell: f32, lines: usize) -> (usize, usize) {
 impl Painter {
     /// Первый видимый символ строк предпросмотра файла из `lines` строк, когда он сдвинут
     /// к найденному `found`.
-    pub fn preview_left(
-        &mut self,
-        scale: f32,
-        area: Area,
-        lines: usize,
-        found: (usize, usize),
-    ) -> usize {
+    /// Сдвиг строк предпросмотра вбок: с каким первым символом они показаны сами (к найденному)
+    /// и наибольший сдвиг, при котором самая длинная из видимых строк ещё не ушла за край.
+    pub fn preview_left(&mut self, scale: f32, area: Area, preview: &Preview) -> (usize, usize) {
         let frame = self.finder_frame(scale, area);
-        let (_, room) = preview_room(&frame, self.cell_width(scale), lines);
+        let (_, room) = preview_room(&frame, self.cell_width(scale), preview.lines.len());
+        let start = preview_start(&frame, preview);
+        let widest = (preview.lines.iter().skip(start).take(frame.preview))
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0);
 
-        skip(found, room)
+        (skip(preview.found, room), widest.saturating_sub(room))
     }
 }
 
