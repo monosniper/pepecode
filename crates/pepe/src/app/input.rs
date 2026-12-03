@@ -18,12 +18,7 @@ impl super::App {
     /// Символ поля ввода окошка (поиска по файлу, по проекту, файла, символа) под указателем.
     fn input_point(&mut self) -> Option<usize> {
         let prompt = self.prompt.as_ref()?;
-        let surface = self.surface.as_ref()?;
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
+        let (area, scale) = self.pane_frame()?;
         let point = (self.pointer.x, self.pointer.y);
         let input = prompt.input();
         if self.zone != super::Zone::Pane {

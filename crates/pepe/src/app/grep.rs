@@ -239,14 +239,9 @@ impl App {
 
     /// Стоит ли указатель над предпросмотром.
     pub(super) fn over_peek(&mut self) -> bool {
-        let Some(surface) = &self.surface else {
+        let Some((area, scale)) = self.pane_frame() else {
             return false;
         };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
         let point = (self.pointer.x, self.pointer.y);
 
         self.grepping() && self.painter.over_preview(point, scale, area)
@@ -257,12 +252,7 @@ impl App {
         if !self.grepping() {
             return None;
         }
-        let surface = self.surface.as_ref()?;
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
+        let (area, scale) = self.pane_frame()?;
         let (_, _, width, height) = self.painter.peek_area(scale, area)?;
 
         Some((
@@ -275,58 +265,42 @@ impl App {
 
     /// Сколько строк текста видно в предпросмотре.
     pub(super) fn peek_rows(&mut self) -> usize {
-        let Some(surface) = &self.surface else {
+        let Some((area, scale)) = self.pane_frame() else {
             return 1;
         };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
 
         self.painter.finder_frame(scale, area).preview.max(1)
     }
 
     /// Сколько строк списка видно в окошке.
     pub(super) fn finder_page(&mut self) -> usize {
-        let Some(surface) = &self.surface else {
+        let Some((area, scale)) = self.pane_frame() else {
             return 1;
         };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
 
         self.painter.finder_frame(scale, area).rows
     }
 
-    /// Место в тексте предпросмотра под указателем.
-    pub(super) fn peek_pointed(&mut self) -> Option<Cursor> {
-        let surface = self.surface.as_ref()?;
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
-        let (left, top, _, height) = self.painter.peek_area(scale, area)?;
-        let editor = self.tabs.get(self.active)?;
-        let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
+    /// Место в тексте предпросмотра под указателем (граница символов) и символ под ним.
+    pub(super) fn peek_spot(&mut self) -> (Option<Cursor>, Option<Cursor>) {
+        let mut found = || {
+            let (area, scale) = self.pane_frame()?;
+            let (left, top, _, height) = self.painter.peek_area(scale, area)?;
+            let editor = self.tabs.get(self.active)?;
+            let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
 
-        self.painter.peek_locate((x, y), height, scale, editor).0
+            Some(self.painter.peek_locate((x, y), height, scale, editor))
+        };
+
+        found().unwrap_or((None, None))
     }
 
     /// Нажатие мыши при открытом окошке: строка списка выбирается (второе подряд открывает
     /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие досталось окошку.
     pub(super) fn grep_click(&mut self) -> bool {
-        let Some(surface) = &self.surface else {
+        let Some((area, scale)) = self.pane_frame() else {
             return false;
         };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
         let point = (self.pointer.x, self.pointer.y);
         let at = (self.zone == super::Zone::Pane)
             .then(|| (self.painter).finder_at(point, scale, area, self.grep.scroll.top()))
@@ -373,7 +347,7 @@ impl App {
     /// выделение до него) и начинается протяжка; второе нажатие подряд в то же место выделяет
     /// слово, третье - строку. Клавиши переходят к предпросмотру.
     fn peek_click(&mut self) -> bool {
-        let (Some(cursor), letter) = (self.peek_pointed(), self.peek_letter()) else {
+        let (Some(cursor), letter) = self.peek_spot() else {
             return true;
         };
         let now = Instant::now();
@@ -397,27 +371,12 @@ impl App {
         true
     }
 
-    /// Символ предпросмотра под указателем: для выделения слова.
-    fn peek_letter(&mut self) -> Option<Cursor> {
-        let surface = self.surface.as_ref()?;
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
-        let (left, top, _, height) = self.painter.peek_area(scale, area)?;
-        let editor = self.tabs.get(self.active)?;
-        let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
-
-        self.painter.peek_locate((x, y), height, scale, editor).1
-    }
-
     /// Указатель двинулся при зажатой кнопке в предпросмотре: выделение тянется за ним.
     pub(super) fn peek_drag(&mut self) {
         if !self.grep.peek.as_ref().is_some_and(|peek| peek.dragging) {
             return;
         }
-        if let Some(cursor) = self.peek_pointed() {
+        if let (Some(cursor), _) = self.peek_spot() {
             self.act(
                 Command::Place {
                     cursor,

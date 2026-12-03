@@ -72,14 +72,9 @@ impl App {
 
     /// Строк списка архива на экране.
     fn archive_page(&mut self) -> usize {
-        let Some(surface) = self.surface.as_ref() else {
+        let Some((area, scale)) = self.pane_frame() else {
             return 1;
         };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
 
         self.painter.archive_rows(area, scale).max(1)
     }

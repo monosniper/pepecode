@@ -1116,6 +1116,13 @@ impl App {
         picture.frame_at(since.elapsed())
     }
 
+    /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
+    pub(super) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
+        let window = self.surface.as_ref()?.window();
+
+        Some((pane(window, self.split), scale(window, self.split)))
+    }
+
     /// Событие колеса или тачпада в строках при нынешнем масштабе.
     fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
         let line = (self.surface.as_ref()).map_or(20.0, |surface| {

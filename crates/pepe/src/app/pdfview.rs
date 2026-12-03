@@ -91,12 +91,7 @@ impl App {
 
     /// Расположение страниц в области редактора при нынешнем размере окна.
     pub(super) fn pdf_frame(&mut self) -> Option<Frame> {
-        let surface = self.surface.as_ref()?;
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
+        let (area, scale) = self.pane_frame()?;
         let (cell, line) = (self.painter.cell_width(scale), paint::line_height(scale));
         let (thumb, pad) = ((THUMB * scale) as usize, cell as usize);
         let strip = area.width.saturating_sub(thumb + 2 * pad);
