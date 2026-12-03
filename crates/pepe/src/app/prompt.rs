@@ -546,7 +546,7 @@ fn typo(typed: &str, name: &str) -> Option<usize> {
 }
 
 /// Расстояние Дамерау - Левенштейна между `a` и `b`.
-fn distance(a: &[char], b: &[char]) -> usize {
+pub(super) fn distance(a: &[char], b: &[char]) -> usize {
     let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
     for (i, row) in rows.iter_mut().enumerate() {
         row[0] = i;

@@ -1057,11 +1057,15 @@ pub fn bar_left(width: usize, scale: f32) -> usize {
 }
 
 /// Верх отметки строки `line` у правого края редактора высотой `height`.
+/// Масштаб тот же, что у ползунка (`thumb`): высота делится на все ряды прокрутки и ряды
+/// экрана, поэтому строка с отметкой, когда она видна, стоит внутри ползунка на своём месте.
 pub fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) -> i32 {
-    let height = text_height(height, scale) as f64 - (2.0 * scale) as f64;
-    let rows = editor.rows().max(1) as f64;
+    let text = text_height(height, scale) as f64;
+    let visible = text / line_height(scale) as f64;
+    let rows = (editor.rows().saturating_sub(1)) as f64 + visible;
+    let y = editor.row_of(line) as f64 / rows.max(1.0) * text;
 
-    (editor.row_of(line) as f64 / rows * height) as i32
+    y.min(text - (2.0 * scale) as f64) as i32
 }
 
 /// Верх и длина ползунка в редакторе высотой `height`, в пикселях: ход ползунка по области текста
@@ -1955,6 +1959,22 @@ mod tests {
         );
 
         assert!(pixels.iter().all(|&pixel| pixel != BACKGROUND));
+    }
+
+    #[test]
+    fn error_mark_stands_inside_the_thumb_when_its_line_is_shown() {
+        let text = "x\n".repeat(432);
+        let mut editor = editor("marks", &text);
+        editor.apply(Command::Scroll(340.0));
+        let height = 1000;
+        let (top, length) = thumb(height, 1.0, &editor).unwrap();
+        // Строка 368 видна на экране с 340-й - отметка внутри ползунка.
+        let mark = f64::from(mark_top(367, height, 1.0, &editor));
+        assert!(
+            mark >= top && mark <= top + length,
+            "{mark} не в {top}..{}",
+            top + length
+        );
     }
 
     #[test]

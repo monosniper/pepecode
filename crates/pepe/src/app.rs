@@ -160,7 +160,7 @@ pub enum Event {
     Found(u64, Vec<(usize, usize, usize)>),
     /// Строки, найденные поиском по проекту: номер запроса и список.
     /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
-    Grepped(u64, Vec<grep::Line>, bool),
+    Grepped(u64, Vec<grep::Line>, bool, Option<String>),
     /// Указатель простоял на слове: номер ожидания.
     Lingered(u64),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
@@ -351,6 +351,8 @@ struct App {
     lingering: Option<info::Word>,
     linger_id: u64,
     info: Option<info::Info>,
+    /// Подсказки, уже полученные от сервера: файл, номер текста и слово.
+    infos: HashMap<(PathBuf, u64, info::Word), Vec<info::InfoLine>>,
     /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
     /// номеров строк.
     menu_at: Option<(f64, f64)>,
@@ -557,7 +559,10 @@ impl App {
         }
         let heading = self.title();
         // Место подсказки о слове: под его началом.
-        let word = self.info.as_ref().map(|info| info.word);
+        // Подсказка о слове и ошибка под указателем встают под начало слова.
+        let word = (self.info.as_ref())
+            .map(|info| info.word)
+            .or(self.lingering);
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let question = self.question();
         let grepping = self.grepping();
@@ -719,15 +724,10 @@ impl App {
             .as_ref()
             .filter(|_| self.menu.is_none() && editor.is_some())
         {
-            self.painter.popup(
-                &mut pane,
-                scale,
-                *at,
-                &[(text.as_str(), "")],
-                usize::MAX,
-                false,
-                &[],
-            );
+            // Ошибка сразу в том же окошке и на том же месте, где к ней добавится подсказка.
+            let at = info_at.unwrap_or(*at);
+            self.painter
+                .info(&mut pane, scale, at, &[], Some(text.as_str()));
         }
         if grepping {
             let rows: Vec<_> = (self.grep.lines.iter())
@@ -753,7 +753,10 @@ impl App {
                 {
                     String::new()
                 }
-                (_, 0, _) => "ничего не найдено".to_owned(),
+                (_, 0, _) => match &self.grep.guess {
+                    Some(guess) => format!("ничего не найдено. Искать «{guess}»? Enter"),
+                    None => "ничего не найдено".to_owned(),
+                },
                 (_, count, true) => format!("больше {count}, показаны первые"),
                 (_, count, false) => format!("найдено строк: {count}"),
             };
@@ -1404,7 +1407,7 @@ impl ApplicationHandler<Event> for App {
             Event::Recent(recent) => self.recent = recent,
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
-            Event::Grepped(id, lines, more) => return self.grepped(id, lines, more),
+            Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
             Event::Lingered(id) => return self.lingered(id),
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(files) => return self.files(files),
@@ -2010,6 +2013,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         lingering: None,
         linger_id: 0,
         info: None,
+        infos: HashMap::new(),
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),

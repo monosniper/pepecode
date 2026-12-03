@@ -88,6 +88,8 @@ pub(super) struct Grep {
     latest: Arc<AtomicU64>,
     /// Предпросмотр, пока окошко открыто.
     pub(super) peek: Option<Peek>,
+    /// Ничего не нашлось, а в проекте есть близкое имя: возможно, искали его.
+    pub(super) guess: Option<String>,
 }
 
 impl Grep {
@@ -332,6 +334,10 @@ impl App {
         let over_peek = self.painter.over_preview(point, scale, area);
         match at {
             _ if over_peek && self.zone == super::Zone::Pane => return self.peek_click(),
+            // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
+            Some(Some(_)) if self.grep.lines.is_empty() && self.grep.guess.is_some() => {
+                self.take_guess();
+            }
             Some(Some(row)) => {
                 let (index, now) = (self.grep.top + row, Instant::now());
                 let double = (self.grep.clicked.replace((now, index)))
@@ -457,6 +463,7 @@ impl App {
             self.grep.query.clear();
             return self.redraw();
         }
+        self.grep.guess = None;
         // Список прежнего искомого к новому не относится: он убирается сразу.
         (
             self.grep.lines,
@@ -478,18 +485,21 @@ impl App {
                 return;
             }
             let (mut lines, more) = search(&root, &text);
+            // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
+            let guess = lines.is_empty().then(|| guess(&root, &text)).flatten();
             tint(&mut lines, &enabled);
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Grepped(id, lines, more));
+            let _ = proxy.send_event(Event::Grepped(id, lines, more, guess));
         });
         self.redraw();
     }
 
     /// Ответ поиска номер `id`; устаревший отбрасывается.
-    pub(super) fn grepped(&mut self, id: u64, lines: Vec<Line>, more: bool) {
+    pub(super) fn grepped(&mut self, id: u64, lines: Vec<Line>, more: bool, guess: Option<String>) {
         if id != self.grep.latest.load(Ordering::Relaxed) {
             return;
         }
+        self.grep.guess = guess;
         (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
         (self.grep.picked, self.grep.top) = (0, 0);
         self.grep.query = std::mem::take(&mut self.grep.pending);
@@ -512,6 +522,13 @@ impl App {
             Key::Named(NamedKey::ArrowUp) => -1,
             Key::Named(NamedKey::PageDown) => page as isize,
             Key::Named(NamedKey::PageUp) => -(page as isize),
+            Key::Named(NamedKey::Enter)
+                if self.grep.lines.is_empty() && self.grep.guess.is_some() =>
+            {
+                self.take_guess();
+
+                return true;
+            }
             Key::Named(NamedKey::Enter) => {
                 self.open_line(self.grep.picked);
 
@@ -535,6 +552,17 @@ impl App {
         self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
         self.peek_line();
         self.redraw();
+    }
+
+    /// Ищет подсказанное близкое имя вместо набранного.
+    fn take_guess(&mut self) {
+        let Some(guess) = self.grep.guess.take() else {
+            return;
+        };
+        if let Some(prompt) = &mut self.prompt {
+            prompt.text = guess;
+        }
+        self.grep();
     }
 
     /// Прокручивает список на `rows` строк, не дальше его краёв.
@@ -649,6 +677,44 @@ fn look_all(root: &Path, files: &[PathBuf], query: &Query) -> Vec<Line> {
             .flat_map(|worker| worker.join().unwrap_or_default())
             .collect()
     })
+}
+
+/// Имя из проекта, ближайшее к искомому `text` с опечаткой: из слов отслеживаемых файлов,
+/// начинающихся с тех же двух букв, - отличающееся не больше чем на одну правку на четыре
+/// знака. Искомое не одним словом подсказки не получает.
+fn guess(root: &Path, text: &str) -> Option<String> {
+    let word = |sign: char| sign.is_alphanumeric() || sign == '_';
+    let length = text.chars().count();
+    if length < 4 || !text.chars().all(word) {
+        return None;
+    }
+    let head: String = text.chars().take(2).collect();
+    let pattern = format!("\\b{head}[[:alnum:]_]*");
+    let found = Process::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let lower = |text: &str| {
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .collect::<Vec<char>>()
+    };
+    let wanted = lower(text);
+    let limit = (length / 4).max(1);
+    let words: std::collections::HashSet<&str> = (found.stdout.split(|&byte| byte == b'\n'))
+        .filter_map(|word| std::str::from_utf8(word).ok())
+        .collect();
+
+    words
+        .into_iter()
+        .filter(|word| *word != text && word.chars().count().abs_diff(length) <= limit)
+        .map(|word| (super::prompt::distance(&wanted, &lower(word)), word))
+        .filter(|&(distance, _)| distance <= limit)
+        .min_by_key(|&(distance, word)| (distance, word.len()))
+        .map(|(_, word)| word.to_owned())
 }
 
 fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {

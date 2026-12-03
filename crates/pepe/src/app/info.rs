@@ -18,6 +18,7 @@ const WIDTH: usize = 90;
 pub(super) type Word = (usize, usize, usize);
 
 /// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.
+#[derive(Clone)]
 pub struct InfoLine {
     pub(super) text: String,
     pub(super) colors: Vec<Span>,
@@ -76,8 +77,19 @@ impl App {
         if self.info.take().is_some() {
             self.redraw();
         }
-        if word.is_none() {
+        let Some(word) = word else {
             return;
+        };
+        // О слове уже спрашивали, и текст с тех пор не правили: подсказка из кэша сразу.
+        if let Some(key) = self.info_key(word)
+            && let Some(lines) = self.infos.get(&key)
+        {
+            self.info = Some(Info {
+                file: key.0,
+                word,
+                lines: lines.clone(),
+            });
+            return self.redraw();
         }
         let (id, proxy) = (self.linger_id, self.proxy.clone());
         thread::spawn(move || {
@@ -128,10 +140,24 @@ impl App {
 
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     pub(super) fn informed(&mut self, id: u64, info: Info) {
+        if let Some(key) = self.info_key(info.word) {
+            // ponytail: кэш просто сбрасывается, когда разросся.
+            if self.infos.len() > 500 {
+                self.infos.clear();
+            }
+            self.infos.insert(key, info.lines.clone());
+        }
         if id == self.linger_id && self.lingering == Some(info.word) {
             self.info = Some(info);
             self.redraw();
         }
+    }
+
+    /// Ключ кэша подсказок: файл показанной вкладки, номер его текста и слово.
+    fn info_key(&self, word: Word) -> Option<(PathBuf, u64, Word)> {
+        let buffer = self.tabs.get(self.active)?.buffer();
+
+        Some((buffer.path().to_owned(), buffer.revision(), word))
     }
 
     /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
