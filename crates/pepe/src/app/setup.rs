@@ -27,8 +27,32 @@ for file in \"$@\"; do
     awk -v file=\"$file\" 'length > 120 { print file \":\" NR \": строка длиннее 120 символов\" }' \"$file\"
 done
 ";
-/// Номер раздела подключений.
+/// Номера разделов, по порядку `SECTIONS`.
+const VIEW: usize = 0;
+const LANGUAGES: usize = 1;
 pub(super) const CONNECTIONS: usize = 2;
+const CLAUDE: usize = 3;
+
+/// Что делает строка настроек.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Act {
+    Theme,
+    Style,
+    FontSize,
+    OpenSettings,
+    Language(usize),
+    Gitlab,
+    Connectors,
+    Claude,
+    Scope,
+    /// Включить или выключить проверку с этим номером.
+    CheckSwitch(usize),
+    /// Открыть код проверки с этим номером.
+    CheckCode(usize),
+    AddCheck,
+    /// Строка только сообщает.
+    Nothing,
+}
 
 impl App {
     /// Показывает экран настроек на разделе `section`.
@@ -42,15 +66,16 @@ impl App {
     }
 
     /// Строки раздела `section` с нынешними значениями.
-    pub(super) fn setup_rows(&self, section: usize) -> Vec<Field> {
+    pub(super) fn setup_rows(&self, section: usize) -> Vec<Field<Act>> {
         let now = &self.settings;
-        let row = |label: &str, control| Field {
+        let row = |label: &str, control, act| Field {
             label: label.to_owned(),
             control,
+            act,
         };
-        let info = |text: &str| row(text, Control::Info);
+        let info = |text: &str| row(text, Control::Info, Act::Nothing);
         match section {
-            0 => {
+            VIEW => {
                 let cards = theme::NAMES.iter().filter_map(|name| {
                     let theme = Theme::named(name)?;
 
@@ -88,23 +113,30 @@ impl App {
                 });
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
                 vec![
-                    row("", Control::Swatches(cards.collect(), chosen.unwrap_or(0))),
+                    row(
+                        "",
+                        Control::Swatches(cards.collect(), chosen.unwrap_or(0)),
+                        Act::Theme,
+                    ),
                     info("Подсветка синтаксиса"),
                     row(
                         "",
                         Control::Swatches(palettes.collect(), style.unwrap_or(0)),
+                        Act::Style,
                     ),
                     row(
                         "Размер шрифта",
                         Control::Value(format!("‹ {size} ›   от 8 до 40")),
+                        Act::FontSize,
                     ),
                     row(
                         "Свои цвета поверх темы",
                         Control::Value("открыть файл настроек…".into()),
+                        Act::OpenSettings,
                     ),
                 ]
             }
-            1 => {
+            LANGUAGES => {
                 let languages = Language::MODULES.iter().enumerate();
                 let rows = languages.map(|(module, name)| {
                     let on = now.languages[module];
@@ -119,9 +151,13 @@ impl App {
                         _ => "сервер запустится с первым открытым файлом",
                     };
 
-                    row(name, Control::Toggle(on, state.into()))
+                    row(
+                        name,
+                        Control::Toggle(on, state.into()),
+                        Act::Language(module),
+                    )
                 });
-                let mut rows: Vec<Field> = rows.collect();
+                let mut rows: Vec<Field<Act>> = rows.collect();
                 rows.push(info(""));
                 rows.push(info(
                     "Язык - это подсветка и языковой сервер: Ctrl+B, Ctrl+Alt+B, Alt+F7.",
@@ -140,8 +176,13 @@ impl App {
                     row(
                         "Узел GitLab",
                         Control::Value(format!("{host}   Enter - изменить")),
+                        Act::Gitlab,
                     ),
-                    row("Проверить подключения", Control::Value(String::new())),
+                    row(
+                        "Проверить подключения",
+                        Control::Value(String::new()),
+                        Act::Connectors,
+                    ),
                     info(""),
                 ];
                 rows.extend(self.report.iter().map(|line| info(line)));
@@ -153,8 +194,12 @@ impl App {
                     true => "‹ весь проект ›",
                     false => "‹ изменённые файлы: только изменённые строки ›",
                 };
-                let mut rows = vec![row("Что проверять", Control::Value(scope.into()))];
-                for check in &now.checks {
+                let mut rows = vec![row(
+                    "Что проверять",
+                    Control::Value(scope.into()),
+                    Act::Scope,
+                )];
+                for (number, check) in now.checks.iter().enumerate() {
                     let files = match check.extensions.is_empty() {
                         true => "любые файлы".to_owned(),
                         false => check
@@ -164,16 +209,19 @@ impl App {
                             .collect::<Vec<_>>()
                             .join(", "),
                     };
-                    rows.push(row(&check.name, Control::Toggle(check.enabled, files)));
+                    let toggle = Control::Toggle(check.enabled, files);
+                    rows.push(row(&check.name, toggle, Act::CheckSwitch(number)));
                     let code = script(&check.command).unwrap_or_else(|| check.command.clone());
                     rows.push(row(
                         "    код",
                         Control::Value(format!("{code}   Enter - открыть")),
+                        Act::CheckCode(number),
                     ));
                 }
                 rows.push(row(
                     "Добавить проверку",
                     Control::Value("образец откроется вкладкой".into()),
+                    Act::AddCheck,
                 ));
                 rows.push(info(""));
                 rows.push(info(
@@ -188,10 +236,11 @@ impl App {
 
                 rows
             }
-            _ => vec![
+            CLAUDE => vec![
                 row(
                     "Команда запуска",
                     Control::Value(format!("{}   Enter - изменить", now.claude)),
+                    Act::Claude,
                 ),
                 info(""),
                 info("Ctrl+L - сообщение Claude, из вкладки чата - в этот чат."),
@@ -199,6 +248,7 @@ impl App {
                 info("Ctrl+Enter и Ctrl+Delete - ответ на запрос разрешения."),
                 info("Режим разрешений и модель задаются аргументами команды."),
             ],
+            _ => Vec::new(),
         }
     }
 
@@ -257,74 +307,69 @@ impl App {
     /// Меняет значение строки `row` раздела `section` на шаг `step` (или на карточку `card`)
     /// либо выполняет её действие.
     fn tune(&mut self, section: usize, row: usize, step: isize, card: Option<usize>) {
+        let Some(act) = self.setup_rows(section).get(row).map(|field| field.act) else {
+            return;
+        };
         let now = &self.settings;
         let switch = |on: bool| if on { "off" } else { "on" }.to_owned();
-        let (key, value) = match (section, row) {
-            (0, 0) => {
-                let names = theme::NAMES;
-                let at = names
-                    .iter()
-                    .position(|name| *name == now.theme_name)
-                    .unwrap_or(0);
-                let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
+        // Следующее (или выбранное карточкой) имя из списка `names` после нынешнего `now`.
+        let next = |names: &[&str], now: &str| {
+            let at = names.iter().position(|name| *name == now).unwrap_or(0);
+            let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
 
-                ("theme".to_owned(), names[card.unwrap_or(next)].to_owned())
-            }
-            (0, 1) => return,
-            (0, 2) => {
+            names[card.unwrap_or(next)].to_owned()
+        };
+        let (key, value) = match act {
+            Act::Theme => ("theme".to_owned(), next(&theme::NAMES, &now.theme_name)),
+            Act::Style => {
                 let names: Vec<&str> = theme::STYLES.iter().map(|(name, _)| *name).collect();
-                let at = (names.iter())
-                    .position(|name| *name == now.syntax_name)
-                    .unwrap_or(0);
-                let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
 
-                ("syntax".to_owned(), names[card.unwrap_or(next)].to_owned())
+                ("syntax".to_owned(), next(&names, &now.syntax_name))
             }
-            (0, 3) => {
+            Act::FontSize => {
                 let size = (now.zoom * paint::FONT_SIZE).round() + step as f32;
                 let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
 
                 ("font_size".into(), size.to_string())
             }
-            (0, _) => return self.open_settings(),
-            (1, module) if module < Language::MODULES.len() => (
+            Act::OpenSettings => return self.open_settings(),
+            Act::Language(module) => (
                 format!("language.{}", Language::MODULES[module]),
                 switch(now.languages[module]),
             ),
-            (CONNECTIONS, 0) => return self.edit(Ask::Gitlab, now.gitlab.clone()),
-            (CONNECTIONS, 1) => return self.connectors(),
-            (3, 0) => return self.edit(Ask::Claude, now.claude.clone()),
-            (CHECKS, 0) => (
-                "checks.scope".into(),
-                if now.whole_project {
+            Act::Gitlab => return self.edit(Ask::Gitlab, now.gitlab.clone()),
+            Act::Connectors => return self.connectors(),
+            Act::Claude => return self.edit(Ask::Claude, now.claude.clone()),
+            Act::Scope => {
+                let scope = if now.whole_project {
                     "changed"
                 } else {
                     "project"
-                }
-                .into(),
-            ),
-            (CHECKS, row) if row <= 2 * now.checks.len() => {
-                let check = &now.checks[(row - 1) / 2];
-                // Нечётная строка - переключатель проверки, чётная - её код.
-                if row % 2 == 1 {
-                    (
-                        format!("check.{}.enabled", check.name),
-                        switch(check.enabled),
-                    )
-                } else {
-                    let home = std::env::var("HOME").unwrap_or_default();
-                    return match script(&check.command) {
-                        Some(path) => {
-                            let path = std::path::PathBuf::from(path.replace('~', &home));
-                            self.setup = None;
-                            self.load(path, None);
-                        }
-                        None => self.open_settings(),
-                    };
-                }
+                };
+
+                ("checks.scope".into(), scope.into())
             }
-            (CHECKS, row) if row == 2 * now.checks.len() + 1 => return self.add_check(),
-            _ => return,
+            Act::CheckSwitch(number) => {
+                let check = &now.checks[number];
+
+                (
+                    format!("check.{}.enabled", check.name),
+                    switch(check.enabled),
+                )
+            }
+            Act::CheckCode(number) => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                return match script(&now.checks[number].command) {
+                    Some(path) => {
+                        let path = std::path::PathBuf::from(path.replace('~', &home));
+                        self.setup = None;
+                        self.load(path, None);
+                    }
+                    None => self.open_settings(),
+                };
+            }
+            Act::AddCheck => return self.add_check(),
+            Act::Nothing => return,
         };
         self.store(key, value);
     }

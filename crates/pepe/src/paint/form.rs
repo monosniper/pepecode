@@ -18,9 +18,11 @@ pub enum Control {
 pub type Card = (String, u32, u32, Vec<(&'static str, u32)>);
 
 /// Строка экрана настроек.
-pub struct Field {
+pub struct Field<A = ()> {
     pub label: String,
     pub control: Control,
+    /// Что делает строка: его разбирает экран настроек, отрисовке оно не нужно.
+    pub act: A,
 }
 
 /// Что на экране настроек стоит под точкой.
@@ -43,7 +45,7 @@ const TOP: usize = 3;
 const TALL: usize = 4;
 
 /// Строка экрана, с которой начинается каждая строка раздела.
-fn tops(rows: &[Field]) -> impl Iterator<Item = usize> + '_ {
+fn tops<A>(rows: &[Field<A>]) -> impl Iterator<Item = usize> + '_ {
     rows.iter().scan(TOP, |top, row| {
         let at = *top;
         *top += if matches!(row.control, Control::Swatches(..)) {
@@ -58,12 +60,12 @@ fn tops(rows: &[Field]) -> impl Iterator<Item = usize> + '_ {
 
 impl Painter {
     /// Что стоит под точкой `point` экрана настроек с `sections` разделами и строками `rows`.
-    pub fn form_spot(
+    pub fn form_spot<A>(
         &mut self,
         point: (f64, f64),
         scale: f32,
         sections: usize,
-        rows: &[Field],
+        rows: &[Field<A>],
         area: Area,
     ) -> Option<Spot> {
         let (cell, line) = (f64::from(self.cell_width(scale)), line_height(scale) as f64);
@@ -99,13 +101,13 @@ impl Painter {
 
     /// Рисует экран настроек на месте редактора: разделы `sections` (выбран `section`) и строки
     /// выбранного раздела `rows` (выбрана `picked`).
-    pub fn form(
+    pub fn form<A>(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         sections: &[&str],
         section: usize,
-        rows: &[Field],
+        rows: &[Field<A>],
         picked: usize,
     ) {
         let theme = self.theme;
@@ -260,6 +262,7 @@ mod tests {
     #[test]
     fn rows_after_the_theme_cards_start_lower() {
         let row = |control| Field {
+            act: (),
             label: String::new(),
             control,
         };
