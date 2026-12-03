@@ -13,6 +13,7 @@ use crate::{
 };
 
 mod chrome;
+mod finder;
 mod form;
 mod icons;
 mod modal;
@@ -21,6 +22,7 @@ mod title;
 pub use chrome::{
     Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
 };
+pub use finder::Row as FoundRow;
 pub use form::{Control, Field, Spot};
 pub use title::{Button, title_button, title_height};
 
@@ -41,6 +43,8 @@ pub enum Hover {
     Welcome(usize),
     /// Кнопка окошка вопроса.
     Question(usize),
+    /// Строка списка поиска по проекту.
+    Line(usize),
 }
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");

@@ -1,0 +1,424 @@
+//! Поиск по проекту в окошке посреди экрана: ищет по мере набора, найденные строки - списком.
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Command as Process, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use pepe_core::{Cursor, Query};
+use winit::keyboard::{Key, NamedKey};
+
+use super::{App, Event, prompt::Ask};
+
+/// Наибольшее число найденных строк в списке.
+const LINES: usize = 1000;
+/// Пауза после набранной буквы: поиск начинается, когда набор затих.
+const SETTLE: Duration = Duration::from_millis(120);
+/// Файл крупнее этого не просматривается.
+const BIG: u64 = 2 << 20;
+
+/// Найденная строка.
+pub struct Line {
+    pub(super) path: PathBuf,
+    /// Путь от корня проекта.
+    pub(super) name: String,
+    pub(super) line: usize,
+    /// Столбец начала найденного в строке файла, в символах.
+    pub(super) column: usize,
+    /// Строка без отступа и где в ней найденное: начало и конец в символах.
+    pub(super) text: String,
+    pub(super) found: (usize, usize),
+}
+
+/// Состояние окошка поиска по проекту.
+#[derive(Default)]
+pub(super) struct Grep {
+    pub(super) lines: Vec<Line>,
+    /// Выбранная строка и первая видимая.
+    pub(super) picked: usize,
+    pub(super) top: usize,
+    /// Найдено больше, чем показано.
+    pub(super) more: bool,
+    /// Поиск идёт.
+    pub(super) busy: bool,
+    /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
+    latest: Arc<AtomicU64>,
+}
+
+impl Grep {
+    /// Окошко закрыто: найденное забывается, поиск в работе отменяется.
+    pub(super) fn reset(&mut self) {
+        self.latest.fetch_add(1, Ordering::Relaxed);
+        (self.lines, self.picked, self.top, self.more, self.busy) =
+            (Vec::new(), 0, 0, false, false);
+    }
+}
+
+impl App {
+    /// Открыто окошко поиска по проекту.
+    pub(super) fn grepping(&self) -> bool {
+        self.prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.ask == Ask::Grep)
+    }
+
+    /// Сколько строк списка видно в окошке.
+    pub(super) fn finder_page(&mut self) -> usize {
+        let Some(surface) = &self.surface else {
+            return 1;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+
+        self.painter.finder_frame(scale, area).rows
+    }
+
+    /// Нажатие мыши при открытом окошке: строка списка открывается, нажатие мимо окошка
+    /// закрывает его. `true` - нажатие досталось окошку.
+    pub(super) fn grep_click(&mut self) -> bool {
+        let Some(surface) = &self.surface else {
+            return false;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let point = (self.pointer.x, self.pointer.y);
+        let at = (self.zone == super::Zone::Pane)
+            .then(|| self.painter.finder_at(point, scale, area))
+            .flatten();
+        match at {
+            Some(Some(row)) => self.open_line(self.grep.top + row),
+            Some(None) => {}
+            None => {
+                self.dismiss();
+
+                return false;
+            }
+        }
+
+        true
+    }
+
+    /// Текст окошка изменился: после паузы набора ищется заново.
+    pub(super) fn grep(&mut self) {
+        let Some(text) = (self.prompt.as_ref())
+            .filter(|prompt| prompt.ask == Ask::Grep)
+            .map(|prompt| prompt.text.clone())
+        else {
+            return;
+        };
+        let id = self.grep.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        if text.is_empty() {
+            (self.grep.lines, self.grep.more, self.grep.busy) = (Vec::new(), false, false);
+            return self.redraw();
+        }
+        self.grep.busy = true;
+        let (root, proxy, latest) = (
+            self.tree.root().to_owned(),
+            self.proxy.clone(),
+            self.grep.latest.clone(),
+        );
+        thread::spawn(move || {
+            thread::sleep(SETTLE);
+            if latest.load(Ordering::Relaxed) != id {
+                return;
+            }
+            let (lines, more) = search(&root, &text);
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Grepped(id, lines, more));
+        });
+        self.redraw();
+    }
+
+    /// Ответ поиска номер `id`; устаревший отбрасывается.
+    pub(super) fn grepped(&mut self, id: u64, lines: Vec<Line>, more: bool) {
+        if id != self.grep.latest.load(Ordering::Relaxed) {
+            return;
+        }
+        (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
+        (self.grep.picked, self.grep.top) = (0, 0);
+        self.redraw();
+    }
+
+    /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
+    /// `false` - клавиша не для списка, она правит текст поиска.
+    pub(super) fn grep_key(&mut self, key: &Key, page: usize) -> bool {
+        let count = self.grep.lines.len();
+        let step = match key {
+            Key::Named(NamedKey::ArrowDown) => 1,
+            Key::Named(NamedKey::ArrowUp) => -1,
+            Key::Named(NamedKey::PageDown) => page as isize,
+            Key::Named(NamedKey::PageUp) => -(page as isize),
+            Key::Named(NamedKey::Enter) => {
+                self.open_line(self.grep.picked);
+
+                return true;
+            }
+            _ => return false,
+        };
+        if count > 0 {
+            let picked = (self.grep.picked as isize + step).clamp(0, count as isize - 1);
+            self.pick_line(picked as usize, page);
+        }
+
+        true
+    }
+
+    /// Выбирает строку `index` списка; список прокручивается, чтобы она была видна среди
+    /// `page` видимых.
+    pub(super) fn pick_line(&mut self, index: usize, page: usize) {
+        self.grep.picked = index;
+        let page = page.max(1);
+        self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
+        self.redraw();
+    }
+
+    /// Прокручивает список на `rows` строк, не дальше его краёв.
+    pub(super) fn roll_lines(&mut self, rows: isize, page: usize) {
+        let last = self.grep.lines.len().saturating_sub(page.max(1));
+        self.grep.top = (self.grep.top as isize + rows).clamp(0, last as isize) as usize;
+        self.redraw();
+    }
+
+    /// Открывает найденную строку `index` и закрывает окошко.
+    pub(super) fn open_line(&mut self, index: usize) {
+        let Some(line) = self.grep.lines.get(index) else {
+            return;
+        };
+        let (path, place) = (
+            line.path.clone(),
+            Cursor {
+                line: line.line,
+                column: line.column,
+            },
+        );
+        self.dismiss();
+        self.go(path, Some(place));
+    }
+}
+
+/// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git
+/// отслеживаемые файлы просматривает `git grep` (параллельно и с учётом `.gitignore`),
+/// неотслеживаемые - сам редактор; без git - обход каталогов.
+fn search(root: &Path, text: &str) -> (Vec<Line>, bool) {
+    let query = Query::new(text);
+    // `git grep` идёт, пока перечисляются неотслеживаемые файлы.
+    let grepping = {
+        let (root, text) = (root.to_owned(), text.to_owned());
+        thread::spawn(move || tracked(&root, &text))
+    };
+    let untracked = Process::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-o", "--exclude-standard", "-z"])
+        .output()
+        .ok()
+        .filter(|listed| listed.status.success());
+    let Some(untracked) = untracked else {
+        let mut files = Vec::new();
+        super::prompt::walk(root, Path::new(""), &mut files);
+        let lines = files.iter().flat_map(|file| look(root, file, &query));
+
+        return limit(lines.collect());
+    };
+    let mut lines = grepping.join().unwrap_or_default();
+    let files = untracked
+        .stdout
+        .split(|&byte| byte == 0)
+        .filter(|path| !path.is_empty());
+    for file in files {
+        let file = PathBuf::from(String::from_utf8_lossy(file).into_owned());
+        lines.extend(look(root, &file, &query));
+    }
+
+    limit(lines)
+}
+
+fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
+    let more = lines.len() > LINES;
+    lines.truncate(LINES);
+
+    (lines, more)
+}
+
+/// Строки отслеживаемых файлов от `git grep`: без учёта регистра, если в искомом нет
+/// заглавных. Чтение останавливается на `LINES + 1` строке.
+fn tracked(root: &Path, text: &str) -> Vec<Line> {
+    let mut command = Process::new("git");
+    command
+        .arg("-C")
+        .arg(root)
+        .args(["grep", "-n", "-I", "--column", "-z", "-F", "--no-color"]);
+    if !text.chars().any(char::is_uppercase) {
+        command.arg("-i");
+    }
+    // Своя группа процессов: остановка чтения завершает и всё, что запустил git.
+    let child = std::os::unix::process::CommandExt::process_group(&mut command, 0)
+        .arg("-e")
+        .arg(text)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    if let Some(output) = child.stdout.take() {
+        for row in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+            lines.extend(parse(root, &row, text.chars().count()));
+            if lines.len() > LINES {
+                break;
+            }
+        }
+    }
+    crate::process::end(child);
+
+    lines
+}
+
+/// Строка вывода `git grep -n --column -z`: путь, номер строки, столбец в байтах и текст через
+/// нулевые байты; `length` - длина искомого в символах.
+fn parse(root: &Path, row: &[u8], length: usize) -> Option<Line> {
+    let mut parts = row.splitn(4, |&byte| byte == 0);
+    let name = String::from_utf8_lossy(parts.next()?).into_owned();
+    let number = |part: &[u8]| std::str::from_utf8(part).ok()?.parse::<usize>().ok();
+    let line = number(parts.next()?)?.checked_sub(1)?;
+    let byte = number(parts.next()?)?.checked_sub(1)?;
+    let source = String::from_utf8_lossy(parts.next()?);
+    let column = source.get(..byte).map_or(0, |head| head.chars().count());
+
+    Some(found(root.join(&name), name, line, &source, column, length))
+}
+
+/// Найденная строка: текст без отступа и место найденного в нём.
+fn found(
+    path: PathBuf,
+    name: String,
+    line: usize,
+    source: &str,
+    column: usize,
+    length: usize,
+) -> Line {
+    let indent = source
+        .chars()
+        .take_while(|sign| sign.is_whitespace())
+        .count();
+    let text = source.trim().to_owned();
+    let start = column.saturating_sub(indent);
+
+    Line {
+        path,
+        name,
+        line,
+        column,
+        text,
+        found: (start, start + length),
+    }
+}
+
+/// Строки файла `file` проекта `root`, где есть искомое. Файл, который не читается, велик или
+/// не похож на текст, пропускается.
+fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
+    let path = root.join(file);
+    // Ссылка на устройство или канал читалась бы без конца.
+    let small = fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= BIG);
+    let Some(bytes) = small.then(|| fs::read(&path).ok()).flatten() else {
+        return Vec::new();
+    };
+    if bytes.contains(&0) {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+    let name = file.to_string_lossy().into_owned();
+    let lines = text.split(['\n', '\r']).enumerate();
+
+    lines
+        .filter_map(|(line, source)| {
+            let (start, end) = *query.matches(source).first()?;
+
+            Some(found(
+                path.clone(),
+                name.clone(),
+                line,
+                source,
+                start,
+                end - start,
+            ))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_grep_row_gives_the_place_in_characters() {
+        let row = "app/Валидация.php\x0051\x0015\x00    $код = MATCHES;".as_bytes();
+        let line = parse(Path::new("/p"), row, 7).unwrap();
+        assert_eq!(line.path, Path::new("/p/app/Валидация.php"));
+        assert_eq!((line.line, line.column), (50, 11));
+        assert_eq!(line.text, "$код = MATCHES;");
+        assert_eq!(line.found, (7, 14));
+    }
+
+    #[test]
+    fn project_files_are_walked_and_searched() {
+        let root = std::env::temp_dir().join(format!("pepe-grep-{}", std::process::id()));
+        fs::create_dir_all(root.join("src/deep")).unwrap();
+        fs::create_dir_all(root.join("target")).unwrap();
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        fs::write(
+            root.join("src/a.rs"),
+            "fn main() {}\r    let Needle = 1;\r\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/deep/b.rs"), "needle\n").unwrap();
+        fs::write(root.join("src/bin.dat"), b"needle\0").unwrap();
+        fs::write(root.join("target/c.rs"), "needle\n").unwrap();
+        fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
+        let mut listed = Vec::new();
+        super::super::prompt::walk(&root, Path::new(""), &mut listed);
+        listed.sort();
+        let query = Query::new("needle");
+        let hits: Vec<_> = listed
+            .iter()
+            .flat_map(|file| look(&root, file, &query))
+            .collect();
+        fs::remove_dir_all(&root).unwrap();
+
+        let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
+        assert_eq!(listed, names.map(PathBuf::from));
+        let found: Vec<_> = (hits.iter())
+            .map(|hit| {
+                (
+                    hit.name.as_str(),
+                    hit.line,
+                    hit.column,
+                    hit.text.as_str(),
+                    hit.found,
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("src/a.rs", 1, 8, "let Needle = 1;", (4, 10)),
+                ("src/deep/b.rs", 0, 0, "needle", (0, 6)),
+            ]
+        );
+    }
+}

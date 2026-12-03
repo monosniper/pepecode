@@ -164,6 +164,12 @@ impl App {
             }
             Zone::Pane => {
                 let (pane, point) = (layout.pane, (self.pointer.x, self.pointer.y));
+                if self.grepping() {
+                    let row = self.painter.finder_at(point, scale, pane).flatten();
+                    let hover = row.map_or(Hover::Nothing, |row| Hover::Line(self.grep.top + row));
+
+                    return (hover, row.is_some());
+                }
                 if let Some(question) = self.question() {
                     let parts = (question.title, question.text, question.buttons);
                     let button = self.painter.question_button(point, scale, parts, pane);
@@ -242,6 +248,7 @@ impl App {
             Zone::Pane
                 if !self.hovered
                     && self.setup.is_none()
+                    && !self.grepping()
                     && self
                         .tabs
                         .get(self.active)

@@ -38,6 +38,7 @@ mod complete;
 mod defs;
 mod disk;
 mod files;
+mod grep;
 mod guard;
 mod keys;
 mod menu;
@@ -149,7 +150,8 @@ pub enum Event {
     /// Вхождения поиска в показанном файле: номер запроса, строка и столбцы начала и конца.
     Found(u64, Vec<(usize, usize, usize)>),
     /// Строки, найденные поиском по проекту: номер запроса и список.
-    Hits(u64, Vec<Hit>),
+    /// Строки, найденные поиском по проекту: номер запроса, строки и есть ли их больше.
+    Grepped(u64, Vec<grep::Line>, bool),
     /// Файлы проекта, пути от его корня: для быстрого открытия.
     Files(Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
@@ -237,6 +239,8 @@ struct App {
     /// Номера последних запросов поиска в файле и по проекту: ответы на прежние отбрасываются.
     searched: u64,
     grepped: u64,
+    /// Окошко поиска по проекту: найденное и выбранное.
+    grep: grep::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
     files: Vec<String>,
     /// Каталог, в котором строка ввода создаёт новое, либо путь, который она переименовывает.
@@ -518,6 +522,7 @@ impl App {
         }
         let heading = self.title();
         let question = self.question();
+        let grepping = self.grepping();
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
@@ -619,6 +624,47 @@ impl App {
         {
             self.painter
                 .popup(&mut pane, scale, *at, &[(text.as_str(), "")], usize::MAX);
+        }
+        if grepping {
+            let rows: Vec<_> = (self.grep.lines.iter())
+                .map(|line| paint::FoundRow {
+                    text: &line.text,
+                    found: line.found,
+                    file: format!(
+                        "{}:{}",
+                        line.name.rsplit('/').next().unwrap_or(&line.name),
+                        line.line + 1
+                    ),
+                })
+                .collect();
+            let status = match (self.grep.busy, self.grep.lines.len(), self.grep.more) {
+                (true, ..) => "ищу…".to_owned(),
+                (_, 0, _)
+                    if self
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|prompt| prompt.text.is_empty()) =>
+                {
+                    String::new()
+                }
+                (_, 0, _) => "ничего не найдено".to_owned(),
+                (_, count, true) => format!("больше {count}, показаны первые"),
+                (_, count, false) => format!("найдено строк: {count}"),
+            };
+            let text = self
+                .prompt
+                .as_ref()
+                .map_or("", |prompt| prompt.text.as_str());
+            let (top, picked) = (self.grep.top, self.grep.picked);
+            self.painter.finder(
+                &mut pane,
+                scale,
+                ("Найти в проекте", &status),
+                text,
+                &rows,
+                top,
+                picked,
+            );
         }
         if let Some(question) = &question {
             let focused = self.answer_at.min(question.buttons.len() - 1);
@@ -878,7 +924,12 @@ impl App {
             None => work,
         };
         let tail = format!("{failure}{work}");
-        if let Some(prompt) = &self.prompt {
+        // У поиска по проекту строка ввода - в его окошке.
+        if let Some(prompt) = self
+            .prompt
+            .as_ref()
+            .filter(|prompt| prompt.ask != Ask::Grep)
+        {
             let (label, counter) = match prompt.ask {
                 Ask::Find => ("Найти", self.counter()),
                 Ask::Grep => ("Найти в проекте", String::new()),
@@ -1138,9 +1189,7 @@ impl ApplicationHandler<Event> for App {
             Event::Viewed(_) => Some(VIEWING),
             Event::Switched(_) => Some(SWITCHING),
             Event::Connected(_) => Some(CONNECTING),
-            Event::Found(..) | Event::Hits(..) | Event::Files(_) | Event::Chats(_) => {
-                Some(SEARCHING)
-            }
+            Event::Found(..) | Event::Files(_) | Event::Chats(_) => Some(SEARCHING),
             _ => None,
         };
         if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {
@@ -1181,7 +1230,7 @@ impl ApplicationHandler<Event> for App {
             Event::Recent(recent) => self.recent = recent,
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
-            Event::Hits(id, hits) => return self.hits(id, hits),
+            Event::Grepped(id, lines, more) => return self.grepped(id, lines, more),
             Event::Files(files) => return self.files(files),
             Event::Blamed(path, lines) => return self.blamed(path, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
@@ -1384,6 +1433,15 @@ impl ApplicationHandler<Event> for App {
                     surface.window().request_redraw();
                 }
             }
+            // Над окошком поиска по проекту колесо листает его список.
+            WindowEvent::MouseWheel { delta, .. } if self.grepping() && self.zone == Zone::Pane => {
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
+                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
+                };
+                let page = self.finder_page();
+                self.roll_lines(rows.round() as isize, page);
+            }
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {
                 self.roll_tabs(delta);
@@ -1507,6 +1565,11 @@ impl ApplicationHandler<Event> for App {
                 ..
             } => {
                 let pressed = state == ElementState::Pressed;
+                // Окошко поиска по проекту забирает нажатия на себе; нажатие мимо закрывает
+                // его и срабатывает как обычное.
+                if pressed && self.grepping() && self.grep_click() {
+                    return;
+                }
                 // Щелчок мимо открытого списка закрывает его и срабатывает как обычный.
                 if pressed && self.menu.is_some() && self.menu_click() {
                     return;
@@ -1740,6 +1803,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         found: Arc::default(),
         searched: 0,
         grepped: 0,
+        grep: grep::Grep::default(),
         files: Vec::new(),
         landing: None,
         target: PathBuf::new(),

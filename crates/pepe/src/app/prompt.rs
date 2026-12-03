@@ -15,13 +15,8 @@ use winit::{
 use super::{App, Event, Follow, SEARCHING, keys::shortcut, vcs::Target};
 use crate::git;
 
-/// Наибольшее число строк, найденных в проекте, и файлов в списке быстрого открытия.
-const HITS: usize = 1000;
+/// Наибольшее число файлов в списке быстрого открытия.
 const FILES: usize = 200;
-/// Файл крупнее этого в поиске по проекту пропускается.
-const BIG: u64 = 2 << 20;
-/// Наибольшая длина строки файла в списке найденного, в символах.
-const PREVIEW: usize = 120;
 /// Каталоги, в которые не заходит обход проекта без git.
 const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
 
@@ -73,9 +68,14 @@ impl App {
         if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.has_project()) {
             return;
         }
+        // Поиск начинается с выделенного текста, если он в одну строку.
+        let selected = (self.tabs.get(self.active))
+            .and_then(|editor| editor.selected_text())
+            .filter(|text| matches!(ask, Ask::Find | Ask::Grep) && !text.contains(['\n', '\r']))
+            .unwrap_or_default();
         self.prompt = Some(Prompt {
             ask,
-            text: String::new(),
+            text: selected,
         });
         match ask {
             Ask::File => self.index(),
@@ -92,6 +92,12 @@ impl App {
     /// Клавиша, нажатая при открытой строке ввода. Мимо строки проходит только Alt+1:
     /// остальные сочетания ждут её закрытия.
     pub(super) fn typed(&mut self, event: &KeyEvent) {
+        if self.grepping() {
+            let page = self.finder_page();
+            if self.grep_key(&event.logical_key, page) {
+                return;
+            }
+        }
         let modifiers = self.modifiers;
         let held = modifiers.control_key() || modifiers.alt_key() || modifiers.super_key();
         let Some(prompt) = &mut self.prompt else {
@@ -142,6 +148,7 @@ impl App {
         match self.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.seek(),
             Some(Ask::File | Ask::Branch | Ask::Checkout) => self.filter(),
+            Some(Ask::Grep) => self.grep(),
             _ => {}
         }
         self.redraw();
@@ -151,7 +158,7 @@ impl App {
     fn submit(&mut self, back: bool) {
         match self.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.jump(if back { -1 } else { 1 }),
-            Some(Ask::Grep) => self.grep(),
+            Some(Ask::Grep) => self.open_line(self.grep.picked),
             Some(Ask::File) => {
                 self.open_hit();
                 self.dismiss();
@@ -198,6 +205,7 @@ impl App {
     /// идущий поиск по проекту остаётся без получателя.
     pub(super) fn dismiss(&mut self) {
         if let Some(prompt) = self.prompt.take() {
+            self.grep.reset();
             self.found = Arc::default();
             self.painter.mark(Arc::default());
             self.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
@@ -279,51 +287,6 @@ impl App {
             (Some(at), count) => format!("  {}/{count}", at + 1),
             (None, count) => format!("  {count}"),
         }
-    }
-
-    /// Ищет текст строки ввода по файлам проекта в фоновом потоке; найденные строки приходят
-    /// событием `Hits`. Строка ввода остаётся открытой, пока они не придут: клавиши не уходят
-    /// в текст, повторный Enter начинает поиск заново.
-    fn grep(&mut self) {
-        let Some(prompt) = self
-            .prompt
-            .as_ref()
-            .filter(|prompt| !prompt.text.is_empty())
-        else {
-            return;
-        };
-        self.grepped += 1;
-        let (id, root, proxy) = (
-            self.grepped,
-            self.tree.root().to_owned(),
-            self.proxy.clone(),
-        );
-        let query = Query::new(&prompt.text);
-        self.begin(SEARCHING);
-        thread::spawn(move || {
-            let files = files(&root).into_iter();
-            let hits = files.flat_map(|file| search(&root, &file, &query));
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Hits(id, hits.take(HITS + 1).collect()));
-        });
-    }
-
-    /// Строки, найденные поиском по проекту `id`: встают списком в панель файлов, клавиши
-    /// переходят к ней. Ответ на устаревший или отменённый запрос отбрасывается.
-    pub(super) fn hits(&mut self, id: u64, mut hits: Vec<Hit>) {
-        if id != self.grepped {
-            return;
-        }
-        let found = match hits.len() {
-            0 => "ничего не найдено".into(),
-            count if count > HITS => format!("найдено строк: больше {HITS}, показаны первые"),
-            count => format!("найдено строк: {count}"),
-        };
-        hits.truncate(HITS);
-        self.prompt = None;
-        self.offer(hits);
-        self.focus(true);
-        self.say(found);
     }
 
     /// Показывает список в панели файлов вместо дерева.
@@ -560,7 +523,7 @@ fn files(root: &Path) -> Vec<PathBuf> {
 
 /// Собирает файлы каталога `dir` (путь от корня `root`) и его подкаталогов, кроме скрытых
 /// и каталогов из `SKIPPED`.
-fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
+pub(super) fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(root.join(dir)) else {
         return;
     };
@@ -575,35 +538,6 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
             _ => {}
         }
     }
-}
-
-/// Строки файла `file` проекта `root`, в которых есть искомое. Файл, который не читается, велик
-/// или не похож на текст, пропускается.
-fn search(root: &Path, file: &Path, query: &Query) -> Vec<Hit> {
-    let path = root.join(file);
-    // Ссылка на устройство или канал читалась бы без конца.
-    let small = fs::metadata(&path).is_ok_and(|file| file.is_file() && file.len() <= BIG);
-    let Some(text) = small.then(|| fs::read(&path).ok()).flatten() else {
-        return Vec::new();
-    };
-    if text.contains(&0) {
-        return Vec::new();
-    }
-    // Строки делятся так же, как в редакторе: `\n`, `\r\n` и одиночный `\r`.
-    let text = String::from_utf8_lossy(&text).replace("\r\n", "\n");
-    let lines = text.split(['\n', '\r']).enumerate();
-    let hits = lines.filter_map(|(line, text)| {
-        let (column, _) = *query.matches(text).first()?;
-        let preview: String = text.trim().chars().take(PREVIEW).collect();
-
-        Some(Hit {
-            path: path.clone(),
-            place: Some(Cursor { line, column }),
-            label: format!("{}:{}  {preview}", file.display(), line + 1),
-        })
-    });
-
-    hits.collect()
 }
 
 #[cfg(test)]
@@ -640,40 +574,5 @@ mod tests {
         // Знаки подряд считаются по знакам, а не по байтам.
         assert_eq!(score("аб", "аб"), score("ab", "ab"));
         assert!(score("отчёт", "доки/отчёт.md") > score("отчёт", "о/т/ч/ё/т.md"));
-    }
-
-    #[test]
-    fn project_files_are_walked_and_searched() {
-        let root = std::env::temp_dir().join(format!("pepe-grep-{}", std::process::id()));
-        fs::create_dir_all(root.join("src/deep")).unwrap();
-        fs::create_dir_all(root.join("target")).unwrap();
-        fs::create_dir_all(root.join(".hidden")).unwrap();
-        fs::write(
-            root.join("src/a.rs"),
-            "fn main() {}\r    let Needle = 1;\r\n",
-        )
-        .unwrap();
-        fs::write(root.join("src/deep/b.rs"), "needle\n").unwrap();
-        fs::write(root.join("src/bin.dat"), b"needle\0").unwrap();
-        fs::write(root.join("target/c.rs"), "needle\n").unwrap();
-        fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
-        let mut listed = Vec::new();
-        walk(&root, Path::new(""), &mut listed);
-        listed.sort();
-        let query = Query::new("needle");
-        let hits: Vec<_> = listed
-            .iter()
-            .flat_map(|file| search(&root, file, &query))
-            .collect();
-        fs::remove_dir_all(&root).unwrap();
-
-        let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
-        assert_eq!(listed, names.map(PathBuf::from));
-        let labels: Vec<_> = hits.iter().map(|hit| hit.label.as_str()).collect();
-        assert_eq!(
-            labels,
-            ["src/a.rs:2  let Needle = 1;", "src/deep/b.rs:1  needle"]
-        );
-        assert_eq!(hits[0].place, Some(Cursor { line: 1, column: 8 }));
     }
 }
