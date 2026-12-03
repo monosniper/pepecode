@@ -139,8 +139,9 @@ impl App {
             .filter(|_| over)
             .and_then(|cursor| {
                 let editor = self.tabs.get(self.active)?;
-                // За концом строки указатель не над текстом.
-                if cursor.column >= editor.buffer().line_len(cursor.line) {
+                // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
+                // там рисуется волна замечания к ней.
+                if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {
                     return None;
                 }
                 let inside = |problem: &&Problem| {
