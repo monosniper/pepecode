@@ -219,6 +219,7 @@ impl Editor {
     /// область просмотра, признак несохранённых правок.
     pub fn apply(&mut self, command: Command) -> bool {
         let typed = matches!(command, Command::Type(_));
+        let mut paired = false;
         let stepped = matches!(command, Command::Undo | Command::Redo);
         let (lines, state) = (self.buffer.line_count(), self.state());
         let touched = [self.cursor.line, self.anchor.line];
@@ -316,11 +317,41 @@ impl Editor {
 
                 self.select(Cursor { line: 0, column: 0 }, end)
             }
-            Command::Type(text) => self.edit(self.selected(), &text, true),
+            Command::Type(text) => match self.pair(&text) {
+                Some(changed) => {
+                    paired = true;
+
+                    changed
+                }
+                None => self.edit(self.selected(), &text, true),
+            },
             Command::Insert(text) => {
                 let range = self.selected();
 
                 self.edit(range.clone(), &self.fit(&text, range), false)
+            }
+            Command::NewLine if self.between_pair() => {
+                // Перевод строки между парными скобками раскрывает блок: курсор встаёт
+                // на новую строку с отступом, закрывающая скобка - строкой ниже.
+                let line = self.cursor.line;
+                let indent: String = self
+                    .buffer
+                    .content(line)
+                    .chars()
+                    .take_while(|sign| matches!(sign, ' ' | '\t'))
+                    .collect();
+                let step = if indent.contains('\t') { "\t" } else { "    " };
+                let lb = self.buffer.line_break;
+                let text = format!("{lb}{indent}{step}{lb}{indent}");
+                let range = self.selected();
+                let changed = self.edit(range.clone(), &self.fit(&text, range), false);
+                let inside = Cursor {
+                    line: line + 1,
+                    column: indent.chars().count() + step.len(),
+                };
+                (self.cursor, self.anchor, self.goal) = (inside, inside, inside.column);
+
+                changed
             }
             Command::NewLine => {
                 let start = self.selection().map_or(self.cursor, |(start, _)| start);
@@ -338,6 +369,10 @@ impl Editor {
             }
             Command::Delete(motion) => {
                 let mut range = self.selected();
+                // Backspace между пустыми парными скобками удаляет обе.
+                if range.is_empty() && matches!(motion, Motion::Left) && self.between_pair() {
+                    return self.edit(range.start - 1..range.start + 1, "", false);
+                }
                 if range.is_empty() {
                     let target = self.buffer.index(self.target(motion, true));
                     range = range.start.min(target)..range.start.max(target);
@@ -369,7 +404,8 @@ impl Editor {
                 None => false,
             },
         };
-        self.typing = typed && changed;
+        // После парного знака набор начинается заново: он правил не в конце прошлой правки.
+        self.typing = typed && changed && !paired;
         if self.state() != state {
             // Правка двигает свёрнутое ниже себя и разворачивает то, что задела; шаг отмены может
             // править где угодно, поэтому разворачивает всё.
@@ -484,6 +520,82 @@ impl Editor {
         true
     }
 
+    /// Набор парного знака: открывающая скобка или кавычка дописывает закрывающую, выделение
+    /// оборачивается ими, а закрывающий знак перед таким же перешагивается. `None` - набран
+    /// не парный знак или пара здесь не нужна: он набирается как обычный.
+    fn pair(&mut self, text: &str) -> Option<bool> {
+        let mut signs = text.chars();
+        let (Some(sign), None) = (signs.next(), signs.next()) else {
+            return None;
+        };
+        let (at, rope) = (self.buffer.index(self.cursor), &self.buffer.text);
+        let next = (at < rope.len_chars()).then(|| rope.char(at));
+        let before = at.checked_sub(1).map(|at| rope.char(at));
+        let closer = PAIRS
+            .iter()
+            .find(|(open, _)| *open == sign)
+            .map(|(_, close)| *close);
+        let quote = QUOTES.contains(&sign);
+        if let Some((start, end)) = self.selection().filter(|_| closer.is_some() || quote) {
+            // Выделение оборачивается: внутри остаётся выделенным.
+            let close = closer.unwrap_or(sign);
+            let range = self.selected();
+            let inner = rope.slice(range.clone()).to_string();
+            self.edit(range, &format!("{sign}{inner}{close}"), false);
+            let shift = |cursor: Cursor, by: usize| Cursor {
+                column: cursor.column + by,
+                ..cursor
+            };
+            let same = start.line == end.line;
+            (self.anchor, self.cursor) = (shift(start, 1), shift(end, usize::from(same)));
+            self.goal = self.cursor.column;
+
+            return Some(true);
+        }
+        if next == Some(sign) && (quote || PAIRS.iter().any(|(_, close)| *close == sign)) {
+            let cursor = Cursor {
+                column: self.cursor.column + 1,
+                ..self.cursor
+            };
+
+            return Some(self.put(cursor, false, false));
+        }
+        // Пара нужна, только если дальше пусто, пробел или закрывающий знак: перед словом
+        // скобка набирается одна. Кавычка после буквы - апостроф, после `&` и `<` - время
+        // жизни в Rust.
+        let free = next.is_none_or(|next| next.is_whitespace() || ")]};,".contains(next));
+        let close = match (closer, quote) {
+            (Some(close), _) if free => close,
+            (None, true)
+                if free
+                    && !before.is_some_and(|before| {
+                        before.is_alphanumeric() || "&<\\".contains(before)
+                    }) =>
+            {
+                sign
+            }
+            _ => return None,
+        };
+        self.edit(at..at, &format!("{sign}{close}"), false);
+        self.settle(at + 1);
+
+        Some(true)
+    }
+
+    /// Стоит ли курсор без выделения между открывающим и закрывающим знаком одной пары.
+    fn between_pair(&self) -> bool {
+        let (at, rope) = (self.buffer.index(self.cursor), &self.buffer.text);
+        let (Some(before), true) = (
+            at.checked_sub(1),
+            self.selection().is_none() && at < rope.len_chars(),
+        ) else {
+            return false;
+        };
+        let (open, close) = (rope.char(before), rope.char(at));
+
+        PAIRS.contains(&(open, close)) || (QUOTES.contains(&open) && open == close)
+    }
+
     /// Курсор без выделения на символ с номером `index`.
     fn settle(&mut self, index: usize) {
         let cursor = self.buffer.cursor(index);
@@ -555,6 +667,10 @@ impl Editor {
         self.buffer.content(line).len_chars()
     }
 }
+
+/// Парные скобки и кавычки: набор открывающего знака дописывает закрывающий.
+const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+const QUOTES: [char; 3] = ['"', '\'', '`'];
 
 /// Род символа для движения и выделения по словам.
 #[derive(Clone, Copy, PartialEq)]
@@ -847,6 +963,59 @@ mod tests {
     }
 
     /// Текст буфера с переводами строк, как он был бы записан на диск.
+    #[test]
+    fn brackets_and_quotes_close_themselves() {
+        let mut editor = Editor::new(buffer("pairs", "x"));
+        place(&mut editor, 0, 1, false);
+        let typed = |editor: &mut Editor, text: &str| {
+            text.chars()
+                .for_each(|sign| drop(editor.apply(Command::Type(sign.into()))))
+        };
+        typed(&mut editor, " f(");
+        assert_eq!((text(&editor), editor.cursor().column), ("x f()".into(), 4));
+        typed(&mut editor, "'a");
+        assert_eq!(text(&editor), "x f('a')");
+        typed(&mut editor, "')");
+        assert_eq!(
+            (text(&editor), editor.cursor().column),
+            ("x f('a')".into(), 8)
+        );
+        // Перед словом скобка одна, после буквы кавычка - апостроф.
+        place(&mut editor, 0, 0, false);
+        typed(&mut editor, "(");
+        assert_eq!(text(&editor), "(x f('a')");
+        place(&mut editor, 0, 2, false);
+        typed(&mut editor, "'");
+        assert_eq!(text(&editor), "(x' f('a')");
+        // Перевод строки между фигурными скобками раскрывает блок, Backspace в пустой паре
+        // удаляет обе скобки, отмена снимает пару одним шагом.
+        let mut block = Editor::new(buffer("block", "  if x "));
+        place(&mut block, 0, 7, false);
+        typed(&mut block, "{");
+        block.apply(Command::NewLine);
+        assert_eq!(
+            (text(&block), block.cursor()),
+            (
+                "  if x {\n      \n  }".into(),
+                Cursor { line: 1, column: 6 }
+            )
+        );
+        block.apply(Command::Undo);
+        block.apply(Command::Undo);
+        assert_eq!(text(&block), "  if x ");
+        typed(&mut block, "[");
+        block.apply(Command::Delete(Motion::Left));
+        assert_eq!(text(&block), "  if x ");
+        // Выделение оборачивается.
+        place(&mut block, 0, 2, false);
+        place(&mut block, 0, 4, true);
+        typed(&mut block, "\"");
+        assert_eq!(
+            (text(&block), block.selected_text().as_deref()),
+            ("  \"if\" x ".into(), Some("if"))
+        );
+    }
+
     fn text(editor: &Editor) -> String {
         editor.buffer.text.to_string()
     }
