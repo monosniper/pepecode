@@ -17,6 +17,12 @@ const LIBRARIES: [&str; 2] = ["vendor", "node_modules"];
 const FOREIGN: u32 = 0xe8825a;
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
+/// Левый и правый край кнопки настроек при ширине символа `cell`: значок в две ячейки с
+/// полуячейкой по бокам.
+fn footer_button(cell: f32) -> (f32, f32) {
+    (cell / 2.0, 3.5 * cell)
+}
+
 /// Высота ряда вкладок и наибольшее число рядов на экране.
 const TABS_HEIGHT: f32 = 30.0;
 pub const TAB_ROWS: usize = 3;
@@ -605,8 +611,9 @@ impl Painter {
         }
     }
 
-    /// Рисует в нижней строке панели файлов кнопку настроек: она лежит поверх дерева и списка.
-    pub fn footer(&mut self, canvas: &mut Canvas, scale: f32) {
+    /// Рисует в нижней строке панели файлов кнопку настроек - значок, подсвеченный под
+    /// указателем (`lit`); строка лежит поверх дерева и списка.
+    pub fn footer(&mut self, canvas: &mut Canvas, scale: f32, lit: bool) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let line_height = line_height(scale);
@@ -615,18 +622,24 @@ impl Painter {
             self.cell_width(scale),
         );
         canvas.fill(0.0, width as f32, top, line_height, theme.chrome);
-        self.sign(canvas, scale, icons::SETTINGS, cell, top, theme.dim);
-        let laid = label(&mut self.labels, &mut self.fonts, "Настройки", scale);
-        let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-        draw(
-            canvas,
-            fonts,
-            glyphs,
-            laid,
-            ROW_PADDING as f32 * cell,
-            top,
-            theme.dim,
-        );
+        let (left, right) = footer_button(cell);
+        let color = if lit {
+            canvas.round((left, right), top, line_height, 4.0 * scale, theme.shown);
+
+            theme.text
+        } else {
+            theme.dim
+        };
+        self.sign(canvas, scale, icons::SETTINGS, cell, top, color);
+    }
+
+    /// Стоит ли точка панели файлов высотой `height` (от её левого верхнего угла) на кнопке
+    /// настроек.
+    pub fn on_footer(&mut self, x: f64, y: f64, height: usize, scale: f32) -> bool {
+        let (left, right) = footer_button(self.cell_width(scale));
+        let top = height.saturating_sub(line_height(scale)) as f64;
+
+        y >= top && y < height as f64 && x >= f64::from(left) && x < f64::from(right)
     }
 }
 

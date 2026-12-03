@@ -175,6 +175,8 @@ pub enum Event {
     Blamed(PathBuf, Vec<Option<Blame>>),
     /// Картинка из файла декодирована, либо текст ошибки.
     Pictured(PathBuf, Result<Picture, String>),
+    /// Значок приложения для заголовка окна прочитан.
+    Favicon(Picture),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
     Stamped(PathBuf, Option<Stamp>),
     /// Файл, изменившийся на диске, прочитан заново: состояние текста вкладки при сверке
@@ -300,6 +302,8 @@ struct App {
     menu: Option<menu::Menu>,
     /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
     title_clicked: Option<Instant>,
+    /// Указатель над кнопкой настроек.
+    footer_lit: bool,
     /// Ошибки и предупреждения языковых серверов по файлам.
     problems: HashMap<PathBuf, Vec<problems::Problem>>,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
@@ -428,6 +432,22 @@ impl App {
         };
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
+        // Значок заголовка - установленный значок приложения из темы значков пользователя.
+        let (proxy, size) = (
+            self.proxy.clone(),
+            if window.scale_factor() > 1.5 { 128 } else { 64 },
+        );
+        thread::spawn(move || {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let path = format!(".local/share/icons/hicolor/{size}x{size}/apps/pepe.png");
+            // Без установленного значка заголовок остаётся без него.
+            if let Ok(picture) = crate::picture::open(&home.join(path)) {
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                let _ = proxy.send_event(Event::Favicon(picture));
+            }
+        });
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
         let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {
@@ -633,7 +653,7 @@ impl App {
         }
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         self.painter.header(&mut panel, scale, &head);
-        self.painter.footer(&mut panel, scale);
+        self.painter.footer(&mut panel, scale, self.footer_lit);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
@@ -1183,6 +1203,10 @@ impl ApplicationHandler<Event> for App {
             Event::Pictured(path, Err(error)) => {
                 return self.say(format!("{}: {error}", path.display()));
             }
+            Event::Favicon(picture) => {
+                self.painter.favicon(picture);
+                return self.redraw();
+            }
             Event::Reloaded(buffer, state, stamp) => {
                 return self.reloaded(buffer, state, stamp);
             }
@@ -1632,6 +1656,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         report: Vec::new(),
         menu: None,
         title_clicked: None,
+        footer_lit: false,
         problems: HashMap::new(),
         tip: None,
         menu_at: None,

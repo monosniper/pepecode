@@ -111,6 +111,16 @@ impl App {
         } else {
             Zone::Pane
         };
+        let lit = zone == Zone::Panel
+            && self.painter.on_footer(
+                at.x - layout.panel.left as f64,
+                at.y - layout.panel.top as f64,
+                layout.panel.height,
+                scale,
+            );
+        if std::mem::replace(&mut self.footer_lit, lit) != lit {
+            window.request_redraw();
+        }
         // Подсветка кнопки окна следует за указателем.
         let titled = |zone| matches!(zone, Zone::Title(_));
         let old = std::mem::replace(&mut self.zone, zone);
@@ -156,6 +166,7 @@ impl App {
         let icon = match self.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
             Zone::Grip => CursorIcon::EwResize,
+            Zone::Panel if self.footer_lit => CursorIcon::Pointer,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
             Zone::Pane if self.link.is_some() && !self.hovered => CursorIcon::Pointer,

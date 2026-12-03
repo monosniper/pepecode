@@ -305,7 +305,10 @@ impl App {
         let at = self.mouse.y - panel.top as f64;
         let panel = panel.height;
         if at >= panel.saturating_sub(paint::line_height(scale)) as f64 {
-            return self.open_setup(0);
+            if self.footer_lit {
+                self.open_setup(0);
+            }
+            return;
         }
         // Шапка возвращает дерево на место списка; над деревом она открывает список проектов,
         // а в окне просмотра - список изменённых файлов.

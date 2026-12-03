@@ -86,6 +86,9 @@ pub struct Painter {
     problems: Arc<Vec<(usize, usize, usize, bool)>>,
     /// Файлы с ошибками: их имена во вкладках подчёркнуты волной.
     broken: Vec<std::path::PathBuf>,
+    /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
+    favicon: Option<Picture>,
+    favicon_scaled: Option<(usize, Vec<u32>)>,
     /// Цвета подсветки синтаксиса строк показанного файла.
     tints: Option<Arc<Colors>>,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
@@ -254,6 +257,8 @@ impl Painter {
             link: None,
             problems: Arc::default(),
             broken: Vec::new(),
+            favicon: None,
+            favicon_scaled: None,
             tints: None,
             picture: None,
             scaled: None,
@@ -613,6 +618,11 @@ impl Painter {
     /// Задаёт слово показанного файла, которое рисуется ссылкой: строка и границы в символах.
     pub fn link(&mut self, link: Option<(usize, usize, usize)>) {
         self.link = link;
+    }
+
+    /// Задаёт значок приложения в заголовке окна.
+    pub fn favicon(&mut self, picture: Picture) {
+        (self.favicon, self.favicon_scaled) = (Some(picture), None);
     }
 
     /// Задаёт файлы с ошибками: их имена во вкладках подчёркиваются волной.
