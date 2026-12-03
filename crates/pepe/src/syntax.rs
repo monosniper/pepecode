@@ -58,6 +58,15 @@ impl Class {
     }
 }
 
+/// Дополнение запроса подсветки PHP: класс перед `::` у константы класса.
+const PHP_SCOPES: &str = r#"
+(class_constant_access_expression
+  . [(name) @type (qualified_name (name) @type) (relative_name (name) @type)])
+(class_constant_access_expression
+  (name) @keyword .
+  (#eq? @keyword "class"))
+"#;
+
 /// Язык с подсветкой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -142,9 +151,11 @@ impl Language {
             format!("{own}\n{base}")
         };
         match self {
+            // Запрос грамматики PHP не красит обращение через `::` к константе класса
+            // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
             Self::Php => (
                 tree_sitter_php::LANGUAGE_PHP.into(),
-                tree_sitter_php::HIGHLIGHTS_QUERY.into(),
+                format!("{}\n{PHP_SCOPES}", tree_sitter_php::HIGHLIGHTS_QUERY),
             ),
             Self::JavaScript => (
                 tree_sitter_javascript::LANGUAGE.into(),
@@ -665,6 +676,20 @@ mod tests {
         colored
             .iter()
             .any(|(part, kind)| part == text && *kind == class)
+    }
+
+    #[test]
+    fn class_constant_access_is_colored() {
+        let line = colored(
+            Language::Php,
+            "<?php\n$a = [Handler::class => [Factory::class], Status::ACTIVE];\n",
+            1,
+        );
+        assert!(has(&line, "Handler", Class::Type), "{line:?}");
+        assert!(has(&line, "Factory", Class::Type), "{line:?}");
+        assert!(has(&line, "class", Class::Keyword), "{line:?}");
+        assert!(has(&line, "Status", Class::Type), "{line:?}");
+        assert!(has(&line, "ACTIVE", Class::Constant), "{line:?}");
     }
 
     #[test]
