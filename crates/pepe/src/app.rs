@@ -795,6 +795,10 @@ impl App {
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         self.painter.compact(modal);
         if modal {
+            let typed = self
+                .prompt
+                .as_ref()
+                .map_or("", |prompt| prompt.text.as_str());
             let rows: Vec<_> = (self.hits.iter())
                 .map(|hit| {
                     // Строка - имя и где лежит: у файла путь из подписи, у символа - то, что
@@ -819,6 +823,7 @@ impl App {
                         text,
                         colors: &[],
                         found: (0, 0),
+                        pieces: prompt::lit(typed, text),
                         name,
                         place,
                     }
@@ -852,6 +857,7 @@ impl App {
                         text: &line.text,
                         colors: &line.colors,
                         found: line.found,
+                        pieces: Vec::new(),
                         name,
                         place: format!("{name}:{}", line.line + 1),
                     }

@@ -20,6 +20,8 @@ pub struct Row<'a> {
     /// Цвета подсветки синтаксиса текста: участки в байтах.
     pub colors: &'a [crate::syntax::Span],
     pub found: (usize, usize),
+    /// Ещё подсвеченные участки текста, номера символов: куски найденного по имени.
+    pub pieces: Vec<(usize, usize)>,
     pub name: &'a str,
     pub place: String,
 }
@@ -232,9 +234,15 @@ impl Painter {
             let skip = skip(row.found, room);
             let shown: String = row.text.chars().skip(skip).take(room).collect();
             let (from, to) = (row.found.0 - skip, (row.found.1 - skip).min(room));
-            if to > from {
-                let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
-                canvas.fill(from, to, top, line, theme.found);
+            let pieces = row
+                .pieces
+                .iter()
+                .map(|&(from, to)| (from.saturating_sub(skip), to.saturating_sub(skip).min(room)));
+            for (from, to) in std::iter::once((from, to)).chain(pieces) {
+                if to > from {
+                    let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
+                    canvas.fill(from, to, top, line, theme.found);
+                }
             }
             let laid = shape(&mut self.fonts, &shown, scale);
             let tint = Some((row.colors, byte(row.text, skip), &theme.syntax));

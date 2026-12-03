@@ -699,6 +699,8 @@ fn score(typed: &str, path: &str) -> Option<i32> {
         true => 500,
         false => 0,
     };
+    // Горбы CamelCase видны только в исходном регистре.
+    let original = (typed, path.rsplit('/').next().unwrap_or(path));
     let (typed, path) = (lower(typed), lower(path));
     let name = path.rsplit('/').next().unwrap_or(&path);
     let short = exact - (name.chars().count() as i32);
@@ -708,6 +710,10 @@ fn score(typed: &str, path: &str) -> Option<i32> {
     if name.contains(&typed) {
         return Some(4000 + short);
     }
+    // Куски с начал слов, как в IDEA: `TOTPServ` - `TOTPSomethingService`.
+    if let Some(pieces) = humps(original.0, original.1) {
+        return Some(3500 - 10 * pieces.len() as i32 + short);
+    }
     if let Some(letters) = in_order(&typed, name) {
         return Some(3000 + letters + short);
     }
@@ -716,6 +722,109 @@ fn score(typed: &str, path: &str) -> Option<i32> {
     }
 
     in_order(&typed, &path).map(|letters| 1000 + letters + short)
+}
+
+/// Куски `typed` в `text` (без учёта регистра), каждый новый - с начала слова: горб
+/// CamelCase, после разделителя или цифры. Участки - номера символов `text`, кусков как можно
+/// меньше; `None` - так не складывается.
+pub(super) fn humps(typed: &str, text: &str) -> Option<Vec<(usize, usize)>> {
+    let low = |sign: char| sign.to_lowercase().next().unwrap_or(sign);
+    let typed: Vec<char> = typed.chars().map(low).collect();
+    let raw: Vec<char> = text.chars().collect();
+    let text: Vec<char> = raw.iter().copied().map(low).collect();
+    let start = |at: usize| {
+        let Some(&before) = at.checked_sub(1).and_then(|at| raw.get(at)) else {
+            return true;
+        };
+        let sign = raw[at];
+        let next_lower = raw.get(at + 1).is_some_and(|next| next.is_lowercase());
+        !before.is_alphanumeric()
+            || (before.is_numeric() != sign.is_numeric())
+            || (sign.is_uppercase() && (before.is_lowercase() || next_lower))
+    };
+    if typed.is_empty() {
+        return None;
+    }
+    // best[i][j]: меньше всего кусков, чтобы уложить typed[i..], когда typed[i] стоит на
+    // text[j]; usize::MAX - нельзя.
+    let (n, m) = (typed.len(), text.len());
+    let mut best = vec![vec![usize::MAX; m + 1]; n];
+    let starts: Vec<bool> = (0..m).map(start).collect();
+    for i in (0..n).rev() {
+        // after[k]: лучший новый кусок для typed[i + 1] с начала слова не раньше k.
+        let mut after = vec![usize::MAX; m + 2];
+        if i + 1 < n {
+            for k in (0..m).rev() {
+                let here = match starts[k] {
+                    true => best[i + 1][k].saturating_add(1),
+                    false => usize::MAX,
+                };
+                after[k] = here.min(after[k + 1]);
+            }
+        }
+        for j in (0..m).rev() {
+            if text[j] != typed[i] {
+                continue;
+            }
+            // Следующий знак - сразу за этим (тот же кусок) или с начала слова дальше.
+            best[i][j] = match i + 1 == n {
+                true => 0,
+                false => best[i + 1][j + 1].min(after[j + 2]),
+            };
+        }
+    }
+    let first = (0..m)
+        .filter(|&j| start(j) && best[0][j] != usize::MAX)
+        .min_by_key(|&j| best[0][j])?;
+    let mut pieces = vec![(first, first + 1)];
+    let (mut i, mut j) = (0, first);
+    while i + 1 < n {
+        let left = best[i][j];
+        let next = match best[i + 1].get(j + 1) {
+            Some(&cost) if cost == left => j + 1,
+            _ => ((j + 2)..m).find(|&k| start(k) && best[i + 1][k].saturating_add(1) == left)?,
+        };
+        match pieces.last_mut() {
+            Some(piece) if piece.1 == next => piece.1 += 1,
+            _ => pieces.push((next, next + 1)),
+        }
+        (i, j) = (i + 1, next);
+    }
+
+    Some(pieces)
+}
+
+/// Что подсветить в имени `text` под набранное `typed`: подстрока, куски с начал слов или
+/// буквы по порядку. Участки - номера символов.
+pub(super) fn lit(typed: &str, text: &str) -> Vec<(usize, usize)> {
+    let low = |text: &str| -> Vec<char> {
+        text.chars()
+            .map(|sign| sign.to_lowercase().next().unwrap_or(sign))
+            .collect()
+    };
+    let (wanted, letters) = (low(typed), low(text));
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    if let Some(at) = (letters.windows(wanted.len())).position(|window| window == wanted) {
+        return vec![(at, at + wanted.len())];
+    }
+    if let Some(pieces) = humps(typed, text) {
+        return pieces;
+    }
+    let mut next = wanted.iter().peekable();
+    let mut found = Vec::new();
+    for (at, sign) in letters.iter().enumerate() {
+        if next.peek() == Some(&sign) {
+            found.push((at, at + 1));
+            next.next();
+        }
+    }
+
+    match next.peek() {
+        Some(_) => Vec::new(),
+        None => found,
+    }
 }
 
 /// Идут ли знаки `typed` в `text` по порядку; число - насколько плотно: знаки подряд и
@@ -826,6 +935,24 @@ mod tests {
         let deep = "app/src/Security/src/Service/MFA/TOTPSecretEncryptor.php";
         assert!(score("TOTP", deep) > score("TOTP", "app/src/tests/output/ping.php"));
         assert!(score("TOTP", deep) > score("TOTP", "app/totp/Service.php"));
+        // Куски с начал слов: TOTPServ - TOTP и Serv, без Something.
+        assert_eq!(
+            humps("TOTPServ", "TOTPSomethingService.php"),
+            Some(vec![(0, 4), (13, 17)])
+        );
+        assert_eq!(
+            lit("totpserv", "TOTPSomethingService.php"),
+            [(0, 4), (13, 17)]
+        );
+        assert!(
+            score("TOTPServ", "a/TOTPSomethingService.php")
+                > score("TOTPServ", "a/TOTPxSxexrxv.php")
+        );
+        assert!(
+            score("TOTPServ", "a/TOTPService.php")
+                > score("TOTPServ", "a/TOTPSomethingService.php")
+        );
+        assert_eq!(humps("ab", "xaxb"), None);
         // Набрано заглавными - точный регистр выше.
         assert!(score("TOTP", "a/TOTPService.php") > score("TOTP", "a/TotpService.php"));
         assert_eq!(
