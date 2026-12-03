@@ -1,3 +1,6 @@
+//! Строка ввода на месте строки статуса и в окошках: поиск в файле, поиск по проекту,
+//! быстрое открытие файла, символы, ветки; список найденного в панели.
+
 use std::{
     ffi::OsStr,
     fs,
@@ -658,48 +661,6 @@ impl App {
             return;
         };
         self.go(path.clone(), *place);
-    }
-
-    /// Показывает файл `path`, а в нём ставит курсор на место `place`.
-    pub(super) fn go(&mut self, path: PathBuf, place: Option<Cursor>) {
-        self.trace();
-        // Место прошлого открытия, которое не состоялось, забывается.
-        self.history.landing = place.map(|place| (path.clone(), place));
-        self.focus(false);
-        match self.tab_of(&path) {
-            Some(index) => {
-                self.activate(index);
-                self.land();
-            }
-            None => self.open_file(path),
-        }
-    }
-
-    /// Ставит курсор на место, ради которого открывали показанный файл.
-    pub(super) fn land(&mut self) {
-        let shown = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path());
-        if let Some((_, cursor)) = self
-            .history
-            .landing
-            .take_if(|(path, _)| shown == Some(path))
-        {
-            let select = false;
-            self.act(Command::Place { cursor, select }, Follow::Reveal);
-            // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:
-            // у самого края его не видно в окружении.
-            if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) {
-                let page = super::rows(surface.window(), self.split) as f64;
-                let row = editor.row_of(editor.cursor().line) as f64;
-                let edge = (page / 4.0).floor();
-                if row < editor.top() + edge || row > editor.top() + page - 1.0 - edge {
-                    editor.apply(Command::Scroll(row - (page / 2.0).floor() - editor.top()));
-                    self.redraw();
-                }
-            }
-        }
     }
 }
 

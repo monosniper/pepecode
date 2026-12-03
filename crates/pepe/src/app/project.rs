@@ -1,3 +1,6 @@
+//! Вкладки и панель файлов: открытие, переключение и закрытие файлов, чтение каталогов в
+//! фоне, прокрутка дерева и вкладок.
+
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -6,7 +9,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Cursor, Editor, Entry};
+use pepe_core::{Buffer, Editor, Entry};
 use winit::{
     event::{MouseScrollDelta, TouchPhase},
     keyboard::{Key, NamedKey},
@@ -16,8 +19,6 @@ use super::files::stamp;
 use super::{App, Ask, Event, Work, layout, reveal, scale};
 use crate::{paint, picture, settings};
 
-/// Сколько мест помнит история переходов.
-const HISTORY: usize = 100;
 const TAB_UNSAVED: &str =
     "в файле несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - закрыть без сохранения";
 
@@ -190,59 +191,6 @@ impl App {
         // Показанный файл сменяет экран настроек.
         self.setup = None;
         self.settle();
-    }
-
-    /// Запоминает показанное место, чтобы к нему можно было вернуться.
-    pub(super) fn trace(&mut self) {
-        // Переходы предпросмотра поиска по проекту в историю не попадают.
-        let quiet = self.history.traveling || self.grepping();
-        let Some(editor) = self.tabs.get(self.active).filter(|_| !quiet) else {
-            return;
-        };
-        let place = (editor.buffer().path().to_owned(), editor.cursor());
-        if self.history.back.last() != Some(&place) {
-            self.history.back.push(place);
-            self.history.forward.clear();
-            // История не растёт без конца: самое давнее место забывается.
-            if self.history.back.len() > HISTORY {
-                self.history.back.remove(0);
-            }
-        }
-    }
-
-    /// Кнопки мыши "назад" и "вперёд", Alt+влево и Alt+вправо: возвращает к прошлому месту
-    /// (`backward`) или к тому, с которого вернулись.
-    pub(super) fn travel(&mut self, backward: bool) {
-        let here = self
-            .tabs
-            .get(self.active)
-            .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
-        let (from, to) = match backward {
-            true => (&mut self.history.back, &mut self.history.forward),
-            false => (&mut self.history.forward, &mut self.history.back),
-        };
-        // Место, на котором и так стоит курсор, пропускается.
-        while from
-            .last()
-            .is_some_and(|place| Some(place) == here.as_ref())
-        {
-            from.pop();
-        }
-        let Some((path, cursor)) = from.pop() else {
-            return;
-        };
-        to.extend(here);
-        self.history.landing = Some((path.clone(), cursor));
-        self.focus(false);
-        self.history.traveling = true;
-        match self.tab_of(&path) {
-            Some(index) => {
-                self.activate(index);
-                self.land();
-            }
-            None => self.open_file(path),
-        }
-        self.history.traveling = false;
     }
 
     /// Открывает в этом окне другой проект. Несохранённые правки сначала сохраняют: вкладки
@@ -637,18 +585,6 @@ pub(super) fn read(dir: &Path) -> io::Result<Vec<Entry>> {
             })
         })
         .collect()
-}
-
-/// История переходов и место, на которое встанет курсор открываемого файла.
-#[derive(Default)]
-pub(super) struct History {
-    /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
-    pub(super) back: Vec<(PathBuf, Cursor)>,
-    pub(super) forward: Vec<(PathBuf, Cursor)>,
-    /// Идёт переход по истории: он сам в неё не записывается.
-    pub(super) traveling: bool,
-    /// Файл и место в нём, на которое курсор встанет после открытия.
-    pub(super) landing: Option<(PathBuf, Cursor)>,
 }
 
 #[cfg(test)]

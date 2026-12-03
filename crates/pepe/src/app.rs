@@ -44,6 +44,7 @@ mod grep;
 mod guard;
 mod info;
 mod input;
+mod jump;
 mod keys;
 mod menu;
 mod pdfview;
@@ -285,7 +286,7 @@ pub enum Event {
 
 struct App {
     /// История переходов и место, на которое встанет курсор открываемого файла.
-    history: project::History,
+    history: jump::History,
     /// Чаты Claude: работающие процессы и запросы разрешений.
     talk: talk::Talk,
     /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.

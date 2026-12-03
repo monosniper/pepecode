@@ -130,7 +130,7 @@ impl App {
         let file = editor.buffer().path().to_owned();
         let reach = f64::from(3.0 * scale);
         let near = self.checks.problems.get(&file).and_then(|list| {
-            let top = |problem: &&Problem| {
+            let top = |problem: &Problem| {
                 f64::from(crate::paint::mark_top(
                     problem.start.line,
                     area.height,
@@ -139,16 +139,12 @@ impl App {
                 ))
             };
             // Ошибки раньше предупреждений, затем ближняя к указателю.
-            let hit = list
-                .iter()
-                .filter(|problem| (top(problem) - self.mouse.at.y).abs() <= reach);
+            let hit = (list.iter())
+                .map(|problem| (problem, (top(problem) - self.mouse.at.y).abs()))
+                .filter(|&(_, distance)| distance <= reach);
 
-            hit.min_by(|a, b| {
-                let distance = |problem| (top(problem) - self.mouse.at.y).abs();
-                (!a.error, distance(a))
-                    .partial_cmp(&(!b.error, distance(b)))
-                    .unwrap()
-            })
+            hit.min_by(|(a, near), (b, far)| (b.error.cmp(&a.error)).then(near.total_cmp(far)))
+                .map(|(problem, _)| problem)
         });
         let start = near.map(|problem| problem.start)?;
 

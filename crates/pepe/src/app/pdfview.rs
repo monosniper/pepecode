@@ -45,7 +45,7 @@ pub(super) struct PdfView {
 }
 
 impl PdfView {
-    /// Забывает, какие страницы уже просили нарисовать.
+    /// Забывает, какие страницы и миниатюры просили нарисовать, и нарисованные миниатюры.
     pub(super) fn forget(&mut self) {
         self.asked.clear();
         self.thumbs.clear();

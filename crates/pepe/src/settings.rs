@@ -1,3 +1,5 @@
+//! Файл настроек `~/.config/pepe/settings.conf`: путь, значения по умолчанию и разбор.
+
 use std::{env, fs, io, path::PathBuf};
 
 use crate::{paint::FONT_SIZE, syntax::Language, theme::Theme};
@@ -62,7 +64,7 @@ pub struct Settings {
     pub theme: Theme,
     /// Имя встроенной темы, поверх которой лежат отдельные цвета.
     pub theme_name: String,
-    /// Имя стиля подсветки синтаксиса из `theme::PALETTES`.
+    /// Имя стиля подсветки синтаксиса из `theme::STYLES`.
     pub syntax_name: String,
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
     pub zoom: f32,

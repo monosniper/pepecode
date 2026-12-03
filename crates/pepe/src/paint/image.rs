@@ -99,7 +99,10 @@ impl Painter {
             center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
         });
         let frame = self.frame.min(picture.frames.len().saturating_sub(1));
-        let shown = (picture.frames.get(frame)).map_or(&picture.pixels, |(pixels, _)| pixels);
+        let shown = match frame {
+            0 => &picture.pixels,
+            _ => &picture.frames[frame].0,
+        };
         let center = (zoom.center.0.to_bits(), zoom.center.1.to_bits());
         let key = (room, zoom.scale.to_bits(), center, frame);
         if self.scaled.as_ref().is_none_or(|(known, _)| *known != key) {

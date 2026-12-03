@@ -11,7 +11,7 @@ const MAX_PIXELS: usize = 40_000_000;
 const MAX_FILE: u64 = 256 << 20;
 
 /// Декодированная картинка: пиксели 0xAARRGGBB по строкам. У анимации - ещё кадры целиком
-/// и их длительность в миллисекундах; `pixels` - первый кадр.
+/// и их длительность в миллисекундах; `pixels` - первый кадр, его место в `frames` пусто.
 pub struct Picture {
     pub width: usize,
     pub height: usize,
@@ -184,7 +184,7 @@ fn gif(bytes: &[u8]) -> Result<Picture, String> {
         .read_next_frame()
         .map_err(|error| error.to_string())?
     {
-        let before = canvas.clone();
+        let before = (frame.dispose == gif::DisposalMethod::Previous).then(|| canvas.clone());
         let (left, top) = (usize::from(frame.left), usize::from(frame.top));
         let (wide, tall) = (usize::from(frame.width), usize::from(frame.height));
         let (pixels, _) = frame.buffer.as_chunks::<4>();
@@ -207,22 +207,19 @@ fn gif(bytes: &[u8]) -> Result<Picture, String> {
             whole = false;
             break;
         }
-        match frame.dispose {
-            gif::DisposalMethod::Background => {
-                for y in top..(top + tall).min(height) {
-                    let row = &mut canvas[y * width..][..width];
-                    row[left.min(width)..(left + wide).min(width)].fill(0);
-                }
+        if let Some(before) = before {
+            canvas = before;
+        } else if frame.dispose == gif::DisposalMethod::Background {
+            for y in top..(top + tall).min(height) {
+                let row = &mut canvas[y * width..][..width];
+                row[left.min(width)..(left + wide).min(width)].fill(0);
             }
-            gif::DisposalMethod::Previous => canvas = before,
-            _ => {}
         }
     }
-    let first = frames
-        .first()
-        .map(|(pixels, _)| pixels.clone())
+    let first = (frames.first_mut())
+        .map(|(pixels, _)| std::mem::take(pixels))
         .ok_or("в GIF нет кадров")?;
-    if !whole {
+    if !whole || frames.len() == 1 {
         frames.clear();
     }
 
@@ -279,7 +276,8 @@ mod tests {
         }
         let picture = gif(&bytes).unwrap();
         assert_eq!(picture.frames.len(), 2);
-        assert_eq!(picture.frames[0], (vec![0xffff_0000; 2], 50));
+        assert_eq!(picture.pixels, [0xffff_0000; 2]);
+        assert_eq!(picture.frames[0], (Vec::new(), 50));
         assert_eq!(picture.frames[1], (vec![0xffff_0000, 0xff00_00ff], 100));
         let at = |ms| {
             picture
