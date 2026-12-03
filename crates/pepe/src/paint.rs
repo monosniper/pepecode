@@ -2252,7 +2252,10 @@ mod tests {
 
         // Слово `fn` стоит после 60 двухбайтовых букв: байты 120..122.
         let decor = Decor {
-            tints: Some(Arc::new(vec![vec![(120, 122, Class::Keyword)], vec![]])),
+            tints: Some(Arc::new(vec![
+                [(120, 122, Class::Keyword)].into(),
+                Arc::new([]),
+            ])),
             ..Decor::default()
         };
         assert!(!frame(&mut painter, &editor, &decor).contains(&keyword));

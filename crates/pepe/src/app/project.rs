@@ -315,7 +315,7 @@ impl App {
         }
         // Шапка возвращает дерево на место списка; над деревом она открывает список проектов,
         // а в окне просмотра - список изменённых файлов.
-        let above = (self.head().len() * paint::line_height(scale)) as f64;
+        let above = (self.head_rows() * paint::line_height(scale)) as f64;
         if at < above {
             return match (
                 std::mem::take(&mut self.find.listing),
@@ -443,7 +443,7 @@ impl App {
             let scale = scale(window, self.split);
 
             // Сверху панели - шапка просмотра, внизу - кнопка настроек.
-            let taken = (self.head().len() + 1) * paint::line_height(scale);
+            let taken = (self.head_rows() + 1) * paint::line_height(scale);
 
             paint::tree_page(height.saturating_sub(taken), scale)
         })

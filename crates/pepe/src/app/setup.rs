@@ -88,29 +88,17 @@ impl App {
                 });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
-                // Стили подсветки: карточка - фон темы и образец кода цветами стиля.
-                let base = Theme::named(&now.theme_name).unwrap_or(now.theme);
-                let palettes = theme::STYLES.iter().map(|(_, style)| {
-                    let styled = base.styled(style);
-                    let color = |scope| {
-                        crate::syntax::Class::of(scope)
-                            .map_or(styled.text, |class| styled.syntax[class.index()])
-                    };
-                    let sample = vec![
-                        ("fn ", color("keyword")),
-                        ("go", color("function")),
-                        ("(", color("punctuation")),
-                        ("$s", color("variable")),
-                        (")", color("punctuation")),
-                    ];
-
-                    paint::Card {
-                        name: theme::label(style).to_owned(),
-                        background: base.background,
-                        text: base.text,
-                        sample,
+                // Стили подсветки: карточка - фон темы и образец кода цветами стиля. Разбор
+                // стилей - на смену темы, а не на каждое движение указателя.
+                let mut kept = self.style_cards.borrow_mut();
+                let palettes = match &*kept {
+                    Some((theme, cards)) if *theme == now.theme_name => cards.clone(),
+                    _ => {
+                        let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
+                        *kept = Some((now.theme_name.clone(), cards.clone()));
+                        cards
                     }
-                });
+                };
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
                 vec![
                     row(
@@ -121,7 +109,7 @@ impl App {
                     info("Подсветка синтаксиса"),
                     row(
                         "",
-                        Control::Swatches(palettes.collect(), style.unwrap_or(0)),
+                        Control::Swatches(palettes, style.unwrap_or(0)),
                         Act::Style,
                     ),
                     row(
@@ -502,4 +490,31 @@ fn script(command: &str) -> Option<String> {
         .split_whitespace()
         .find(|word| scripts.iter().any(|extension| word.ends_with(extension)))
         .map(str::to_owned)
+}
+
+/// Карточки стилей подсветки поверх темы `base`: фон темы и образец кода цветами стиля.
+fn style_cards(base: Theme) -> Vec<paint::Card> {
+    let cards = theme::STYLES.iter().map(|(_, style)| {
+        let styled = base.styled(style);
+        let color = |scope| {
+            crate::syntax::Class::of(scope)
+                .map_or(styled.text, |class| styled.syntax[class.index()])
+        };
+        let sample = vec![
+            ("fn ", color("keyword")),
+            ("go", color("function")),
+            ("(", color("punctuation")),
+            ("$s", color("variable")),
+            (")", color("punctuation")),
+        ];
+
+        paint::Card {
+            name: theme::label(style).to_owned(),
+            background: base.background,
+            text: base.text,
+            sample,
+        }
+    });
+
+    cards.collect()
 }

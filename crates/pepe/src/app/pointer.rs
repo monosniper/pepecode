@@ -393,7 +393,7 @@ impl App {
                 if self.painter.on_footer(x, y, panel.height, scale) {
                     return (Hover::Footer, true);
                 }
-                let head = self.head().len() as f64 * line;
+                let head = self.head_rows() as f64 * line;
                 if y < head {
                     return (Hover::Header((y / line) as usize), true);
                 }
@@ -517,7 +517,7 @@ impl App {
                 let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
 
                 let at = (self.mouse.at.x, self.mouse.at.y);
-                let decor = self.decor(editor);
+                let decor = self.signs(editor);
                 let painter = &self.painter;
 
                 painter.fold_at(at, height, scale, editor, &decor).is_some()
@@ -628,7 +628,7 @@ impl App {
             let window = surface.window();
             let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
             let at = (self.mouse.at.x, self.mouse.at.y);
-            let decor = self.decor(editor);
+            let decor = self.signs(editor);
             // Щелчок по знаку у метода, реализующего метод интерфейса, ведёт к этому методу.
             if let Some(line) = self.painter.up_at(at, height, scale, editor, &decor) {
                 let parsed = self.parsed.get(editor.buffer().path());

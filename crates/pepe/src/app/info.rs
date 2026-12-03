@@ -257,7 +257,7 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
             let spans = (colors.as_ref()).and_then(|colors| colors.get(index + skip));
             let spans = spans
                 .into_iter()
-                .flatten()
+                .flat_map(|spans| spans.iter())
                 .filter(|&&(start, ..)| start as usize >= indent);
             let shift = indent as u32;
 

@@ -72,7 +72,7 @@ impl App {
             return;
         }
         // Срок отодвигается с каждой правкой; наступит - его заберёт цикл событий.
-        self.checks.check_at = Some((Instant::now() + SETTLE, path.to_owned()));
+        self.checks.due = Some((Instant::now() + SETTLE, path.to_owned()));
     }
 
     /// Набор затих: файл проверяется, правленый - по копии текста из редактора.
@@ -105,17 +105,17 @@ impl App {
     /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) в очередь рабочего
     /// потока; итог приходит событием `Checked`.
     pub(super) fn run_checks(&mut self, targets: Vec<Target>, whole: bool) {
-        self.checks.check_generation += 1;
+        self.checks.generation += 1;
         let job = Job {
             root: self.tree.root().to_owned(),
             checks: self.settings.checks.clone(),
             targets,
             whole,
             lines_only: !self.settings.whole_project,
-            generation: self.checks.check_generation,
+            generation: self.checks.generation,
         };
         let proxy = self.proxy.clone();
-        let queue = self.checks.check_queue.get_or_insert_with(|| worker(proxy));
+        let queue = self.checks.queue.get_or_insert_with(|| worker(proxy));
         let _ = queue.send(job);
     }
 
@@ -137,7 +137,7 @@ impl App {
         if whole {
             let gone: Vec<PathBuf> = (self.checks.checked.keys())
                 .filter(|path| !checked.contains(*path) && self.tab_of(path).is_none())
-                .filter(|path| fresh(&self.checks.check_seen, path))
+                .filter(|path| fresh(&self.checks.seen, path))
                 .cloned()
                 .collect();
             for path in gone {
@@ -146,10 +146,10 @@ impl App {
             }
         }
         for path in checked {
-            if !fresh(&self.checks.check_seen, &path) {
+            if !fresh(&self.checks.seen, &path) {
                 continue;
             }
-            self.checks.check_seen.insert(path.clone(), generation);
+            self.checks.seen.insert(path.clone(), generation);
             let problems = found.remove(&path).unwrap_or_default();
             if self
                 .checks
@@ -490,20 +490,20 @@ pub(super) struct Checks {
     /// Ошибки от языковых серверов по номеру запуска сервера.
     pub(super) served: HashMap<u64, HashMap<PathBuf, Vec<super::problems::Problem>>>,
     pub(super) checked: HashMap<PathBuf, Vec<super::problems::Problem>>,
-    /// Очередь рабочего потока своих проверок, номер последнего задания и номер задания,
-    /// чей итог показан для файла: старый итог не затирает свежий.
-    pub(super) check_queue: Option<std::sync::mpsc::Sender<Job>>,
-    /// Подчёркивания ошибок по файлам и файлы с ошибками: считаются, когда ошибки меняются,
-    /// а не на каждом кадре.
+    /// Очередь рабочего потока своих проверок.
+    pub(super) queue: Option<std::sync::mpsc::Sender<Job>>,
+    /// Подчёркивания ошибок открытых вкладок: считаются, когда ошибки меняются, а не на
+    /// каждом кадре.
     pub(super) underlined: HashMap<PathBuf, super::problems::Underlines>,
-    /// Последние фразы дополнения: файл, ревизия, строка и набранное - и найденное.
-    pub(super) phrased: Option<super::complete::Phrased>,
+    /// Файлы с ошибками (не только предупреждениями) по порядку путей: для отметок у вкладок
+    /// и в дереве.
     pub(super) broken: Arc<Vec<PathBuf>>,
-    pub(super) check_generation: u64,
-    pub(super) check_seen: HashMap<PathBuf, u64>,
-    /// Номер ожидания проверки показанного файла после правки.
+    /// Номер последнего задания и номер задания, чей итог показан для файла: старый итог не
+    /// затирает свежий.
+    pub(super) generation: u64,
+    pub(super) seen: HashMap<PathBuf, u64>,
     /// Срок проверки показанного файла после затихшего набора.
-    pub(super) check_at: Option<(Instant, PathBuf)>,
+    pub(super) due: Option<(Instant, PathBuf)>,
     pub(super) tip: Option<Tip>,
 }
 

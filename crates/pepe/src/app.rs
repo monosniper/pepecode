@@ -307,6 +307,8 @@ struct App {
     review: vcs::Vcs,
     /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
     checks: checks::Checks,
+    /// Кэш фраз дополнения.
+    phrasing: complete::Phrasing,
     /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
     hint: info::Hint,
     /// Фоновая работа и знак её хода.
@@ -334,6 +336,8 @@ struct App {
     watcher: Option<crate::watch::Watcher>,
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     setup: Option<(usize, usize)>,
+    /// Карточки стилей подсветки экрана настроек и тема, для которой они собраны.
+    style_cards: std::cell::RefCell<Option<(String, Vec<paint::Card>)>>,
     /// Значения настроек, ждущие конца идущей записи файла настроек.
     tune_pending: Vec<(String, String)>,
     /// Строки последнего отчёта о подключениях.
@@ -441,19 +445,28 @@ impl App {
         Ok(())
     }
 
-    /// Оформление текста редактора `editor` по состоянию его файла. Вхождения поиска, подпись
-    /// строки и изменённые строки есть только у показанной вкладки.
-    fn decor(&self, editor: &Editor) -> paint::Decor {
-        let path = editor.buffer().path();
-        let parsed = self.parsed.get(path);
-        let arc = |pick: fn(&view::Parsed) -> paint::Decor| parsed.map(pick).unwrap_or_default();
-        let mut decor = arc(|parsed| paint::Decor {
-            tints: parsed.colors.clone(),
+    /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
+    /// интерфейсу. Их хватает проверке попадания указателя.
+    fn signs(&self, editor: &Editor) -> paint::Decor {
+        let parsed = self.parsed.get(editor.buffer().path());
+
+        parsed.map_or_else(Default::default, |parsed| paint::Decor {
             foldable: Arc::clone(&parsed.foldable),
             contracts: Arc::clone(&parsed.contracts),
             ups: Arc::clone(&parsed.up_lines),
             ..paint::Decor::default()
-        });
+        })
+    }
+
+    /// Оформление текста редактора `editor` по состоянию его файла. Вхождения поиска, подпись
+    /// строки и изменённые строки есть только у показанной вкладки.
+    fn decor(&self, editor: &Editor) -> paint::Decor {
+        let path = editor.buffer().path();
+        let mut decor = self.signs(editor);
+        decor.tints = self
+            .parsed
+            .get(path)
+            .and_then(|parsed| parsed.colors.clone());
         decor.problems = self
             .checks
             .underlined
@@ -545,6 +558,7 @@ impl App {
             .map(|(section, row)| (section, row, self.setup_rows(section)));
         let steps = self.review.viewing.map(|step| (step, self.steps(step)));
         let head = self.head();
+        debug_assert_eq!(head.len(), self.head_rows());
         // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
         let authors = self
             .authors()
@@ -948,16 +962,12 @@ impl App {
             self.hint.linger_at = None;
             self.lingered();
         }
-        if self
-            .checks
-            .check_at
-            .as_ref()
-            .is_some_and(|(at, _)| *at <= now)
-            && let Some((_, path)) = self.checks.check_at.take()
+        if self.checks.due.as_ref().is_some_and(|(at, _)| *at <= now)
+            && let Some((_, path)) = self.checks.due.take()
         {
             self.check_due(path);
         }
-        let check = self.checks.check_at.as_ref().map(|(at, _)| *at);
+        let check = self.checks.due.as_ref().map(|(at, _)| *at);
 
         self.hint.linger_at.into_iter().chain(check).min()
     }
@@ -1121,6 +1131,17 @@ impl App {
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
         editor.apply(Command::Shift(shift))
+    }
+
+    /// Сколько строк в шапке панели файлов (`head`), без сборки их текста: для попадания
+    /// указателя.
+    fn head_rows(&self) -> usize {
+        let reviewing = self.review.label.is_some() && self.review.base.is_some();
+        match (reviewing || self.find.listing, self.tree.root().file_name()) {
+            (true, _) => 2,
+            (false, Some(_)) => 1 + usize::from(!self.review.head.is_empty()),
+            (false, None) => 0,
+        }
     }
 
     /// Строки шапки панели файлов. В окне просмотра - что просматривается и сколько файлов
@@ -2151,6 +2172,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         },
         checks: Default::default(),
         hint: Default::default(),
+        phrasing: Default::default(),
+        style_cards: Default::default(),
         busy: Default::default(),
         painter: Painter::new(),
         clipboard: None,

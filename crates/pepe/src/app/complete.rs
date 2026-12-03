@@ -4,6 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::Arc,
 };
 
 use pepe_core::{Command, Cursor, Editor};
@@ -24,14 +25,22 @@ const PHRASE: &str = "фраза";
 /// Сокращение фразы - от двух до стольких букв.
 const ABBREVIATION: usize = 6;
 
-/// Вариант дополнения.
-/// Найденные фразы дополнения и то, для чего они найдены: файл, ревизия текста, строка и
-/// набранное.
-pub(super) struct Phrased {
-    key: (PathBuf, u64, usize, String),
-    found: Vec<Item>,
+/// Для чего найдены фразы: файл, ревизия текста, строка и набранное.
+type PhraseKey = (PathBuf, u64, usize, String);
+
+/// Фразы строк текста: фраза, отступ строки и сколько раз она так встретилась.
+type Table = HashMap<String, HashMap<usize, usize>>;
+
+/// Кэш фраз дополнения.
+#[derive(Default)]
+pub(super) struct Phrasing {
+    /// Последние найденные фразы и то, для чего они найдены.
+    last: Option<(PhraseKey, Vec<Item>)>,
+    /// Фразы показанных не активными вкладок по пути: для ревизии текста.
+    tables: HashMap<PathBuf, (u64, Arc<Table>)>,
 }
 
+/// Вариант дополнения.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Item {
     pub(super) label: String,
@@ -142,14 +151,17 @@ impl App {
             cursor.line,
             prefix.clone(),
         );
-        let found = match &self.checks.phrased {
-            Some(phrased) if phrased.key == key => phrased.found.clone(),
+        let found = match &self.phrasing.last {
+            Some((known, found)) if *known == key => found.clone(),
             _ => {
-                let found = phrases(&self.tabs, self.active, &before, &prefix);
-                self.checks.phrased = Some(Phrased {
-                    key,
-                    found: found.clone(),
-                });
+                let found = phrases(
+                    &self.tabs,
+                    self.active,
+                    &mut self.phrasing.tables,
+                    &before,
+                    &prefix,
+                );
+                self.phrasing.last = Some((key, found.clone()));
                 found
             }
         };
@@ -371,49 +383,66 @@ fn matches(filter: &str, prefix: &str) -> bool {
 /// `private function` и `protected function`): каждое слово фразы начинается со своего куска
 /// сокращения. Фразы - подряд идущие слова из строчных букв в начале строк открытых файлов;
 /// чаще встречающиеся идут выше, строки с тем же отступом, что у курсора, весят втрое.
-/// Только в начале строки: `before` - текст строки до курсора.
-fn phrases(tabs: &[Editor], active: usize, before: &str, prefix: &str) -> Vec<Item> {
+/// Только в начале строки: `before` - текст строки до курсора. Фразы неактивных вкладок
+/// берутся из `tables` и считаются заново, только когда их текст изменился.
+fn phrases(
+    tabs: &[Editor],
+    active: usize,
+    tables: &mut HashMap<PathBuf, (u64, Arc<Table>)>,
+    before: &str,
+    prefix: &str,
+) -> Vec<Item> {
     let indent = before.len() - prefix.len();
     let at_start = before[..indent].chars().all(char::is_whitespace);
     let letters = prefix.chars().all(|sign| sign.is_ascii_lowercase());
     if !at_start || !letters || !(2..=ABBREVIATION).contains(&prefix.len()) {
         return Vec::new();
     }
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let table = |editor: &Editor, lines: std::ops::Range<usize>, skip: Option<usize>| {
+        let buffer = editor.buffer();
+        let mut table = Table::new();
+        for line in lines.filter(|&line| Some(line) != skip) {
+            tally(&mut table, &buffer.line(line, 0..buffer.line_len(line)));
+        }
+
+        table
+    };
+    tables.retain(|path, _| tabs.iter().any(|editor| editor.buffer().path() == path));
+    let mut all = Vec::with_capacity(tabs.len());
     for (index, editor) in tabs.iter().enumerate() {
         let buffer = editor.buffer();
-        let middle = if index == active {
-            editor.cursor().line
-        } else {
-            0
-        };
-        let lines = middle.saturating_sub(NEAR)..(middle + NEAR).min(buffer.line_count());
-        for line in lines.filter(|&line| index != active || line != middle) {
-            let text = buffer.line(line, 0..buffer.line_len(line));
-            let body = text.trim_start();
-            let weight = if text.len() - body.len() == indent {
-                3
-            } else {
-                1
-            };
-            let words: Vec<&str> = body
-                .split(' ')
-                .take_while(|word| {
-                    !word.is_empty() && word.chars().all(|sign| sign.is_ascii_lowercase())
-                })
-                .collect();
-            for count in 2..=words.len() {
-                *counts.entry(words[..count].join(" ")).or_default() += weight;
-            }
+        if index == active {
+            let middle = editor.cursor().line;
+            let lines = middle.saturating_sub(NEAR)..(middle + NEAR).min(buffer.line_count());
+            all.push(Arc::new(table(editor, lines, Some(middle))));
+            continue;
         }
+        let revision = buffer.revision();
+        let known = tables
+            .get(buffer.path())
+            .filter(|(known, _)| *known == revision);
+        let found = match known {
+            Some((_, found)) => Arc::clone(found),
+            None => {
+                let found = Arc::new(table(editor, 0..NEAR.min(buffer.line_count()), None));
+                tables.insert(buffer.path().to_owned(), (revision, Arc::clone(&found)));
+                found
+            }
+        };
+        all.push(found);
+    }
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for (phrase, indents) in all.iter().flat_map(|table| table.iter()) {
+        let words: Vec<&str> = phrase.split(' ').collect();
+        if !abbreviates(prefix, &words) {
+            continue;
+        }
+        let weight = |(&at, &count): (&usize, &usize)| if at == indent { 3 * count } else { count };
+        *counts.entry(phrase).or_default() += indents.iter().map(weight).sum::<usize>();
     }
     let mut found: Vec<(String, usize)> = counts
         .into_iter()
-        .filter(|(phrase, _)| {
-            let words: Vec<&str> = phrase.split(' ').collect();
-
-            abbreviates(prefix, &words)
-        })
+        .map(|(phrase, count)| (phrase.to_owned(), count))
         .collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
@@ -431,6 +460,30 @@ fn phrases(tabs: &[Editor], active: usize, before: &str, prefix: &str) -> Vec<It
             edits: Vec::new(),
         })
         .collect()
+}
+
+/// Добавляет в `table` фразы строки `text`: подряд идущие слова из строчных букв в её начале,
+/// от двух слов.
+fn tally(table: &mut Table, text: &str) {
+    let body = text.trim_start();
+    let indent = text.len() - body.len();
+    let mut phrase = String::new();
+    let words = body
+        .split(' ')
+        .take_while(|word| !word.is_empty() && word.chars().all(|sign| sign.is_ascii_lowercase()));
+    for (index, word) in words.enumerate() {
+        if index > 0 {
+            phrase.push(' ');
+        }
+        phrase.push_str(word);
+        if index > 0 {
+            *table
+                .entry(phrase.clone())
+                .or_default()
+                .entry(indent)
+                .or_default() += 1;
+        }
+    }
 }
 
 /// Делится ли `abbreviation` на непустые куски, с которых по порядку начинаются все `words`.
@@ -695,6 +748,33 @@ mod tests {
             {"range": {"start": {"line": 7, "character": 0}, "end": {"line": 6, "character": 0}},
              "newText": "use A;\n"}]}]});
         assert!(items(&backwards)[0].edits.is_empty());
+    }
+
+    #[test]
+    fn phrases_of_other_tabs_are_counted_once_per_text() {
+        let place = std::env::temp_dir().join(format!("pepe-phrases-{}", std::process::id()));
+        std::fs::create_dir_all(&place).unwrap();
+        let (one, two) = (place.join("a.php"), place.join("b.php"));
+        std::fs::write(&one, "\n    public function a\n").unwrap();
+        std::fs::write(
+            &two,
+            "public function b\nprivate function c\nprivate function d\n",
+        )
+        .unwrap();
+        let open = |path| Editor::new(pepe_core::Buffer::open(path).unwrap());
+        let tabs = [open(&one), open(&two)];
+        let mut tables = HashMap::new();
+        let labels = |tables: &mut _| {
+            let found = phrases(&tabs, 0, tables, "    pf", "pf");
+            found.into_iter().map(|item| item.label).collect::<Vec<_>>()
+        };
+        // Строка с отступом курсора весит втрое: "public function" (3 + 1) выше "private" (2).
+        assert_eq!(labels(&mut tables), ["public function", "private function"]);
+        let cached = Arc::clone(&tables[&two].1);
+        labels(&mut tables);
+        assert!(Arc::ptr_eq(&cached, &tables[&two].1));
+        assert!(!tables.contains_key(&one));
+        std::fs::remove_dir_all(&place).unwrap();
     }
 
     #[test]

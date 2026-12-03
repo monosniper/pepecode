@@ -649,8 +649,8 @@ fn tint(lines: &mut [Line], enabled: &[bool]) {
             continue;
         };
         let shift = prefix.len() as u32;
-        let spans = colors.into_iter().next().unwrap_or_default().into_iter();
-        line.colors = spans
+        let first = colors.into_iter().next().unwrap_or_else(|| Arc::new([]));
+        line.colors = (first.iter().copied())
             .filter(|&(start, ..)| start >= shift)
             .map(|(start, end, class)| (start - shift, end - shift, class))
             .collect();

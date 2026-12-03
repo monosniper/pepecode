@@ -280,6 +280,7 @@ pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String>
             &[
                 "x".as_ref(),
                 "-o-".as_ref(),
+                "-p-".as_ref(),
                 path.as_os_str(),
                 target.as_os_str(),
             ],

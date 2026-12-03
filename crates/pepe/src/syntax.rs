@@ -5,7 +5,10 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
 };
 
@@ -28,7 +31,7 @@ const OWN_LIMIT: usize = 32 << 20;
 pub type Span = (u32, u32, Class);
 
 /// Цвета строк файла: по списку участков на строку, участки идут по порядку и не пересекаются.
-pub type Colors = Vec<Vec<Span>>;
+pub type Colors = Vec<Arc<[Span]>>;
 
 /// Вид подсветки: номер в `SCOPES`. Цвет каждому виду даёт стиль подсветки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -583,7 +586,9 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
     };
     if let Some(classes) = own {
         return Ok(Parsed {
-            colors: lines(text).map(|line| spans(&classes[line])).collect(),
+            colors: lines(text)
+                .map(|line| spans(&classes[line]).into())
+                .collect(),
             folds: Vec::new(),
             contracts: Vec::new(),
             heirs: Vec::new(),
@@ -650,7 +655,9 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
     }
 
     Ok(Parsed {
-        colors: lines(text).map(|line| spans(&classes[line])).collect(),
+        colors: lines(text)
+            .map(|line| spans(&classes[line]).into())
+            .collect(),
         folds: found,
         contracts: declared,
         heirs,
