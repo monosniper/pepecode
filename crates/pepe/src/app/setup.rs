@@ -518,3 +518,58 @@ fn style_cards(base: Theme) -> Vec<paint::Card> {
 
     cards.collect()
 }
+
+impl App {
+    /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
+    pub(super) fn configure(&mut self, index: usize) {
+        let mut text = Vec::new();
+        // Запись в память не отказывает.
+        let _ = self.tabs[index].snapshot().write_to(&mut text);
+        let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
+        self.adopt(settings, problems);
+    }
+    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
+    /// показывается в строке статуса.
+    pub(super) fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
+        let checks = (self.settings.checks.clone(), self.settings.whole_project);
+        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
+        let languages = self.settings.languages;
+        // Проверки или их область сменились: замечания собираются заново.
+        if checks != (settings.checks.clone(), settings.whole_project) {
+            self.checks.checked.clear();
+            self.remerge_all();
+            self.check_scope();
+        }
+        self.painter.set_theme(settings.theme);
+        self.split.zoom = settings.zoom;
+        if servers != settings.servers {
+            // Команды из настроек сменились: серверы готовятся заново.
+            self.lsp.provided.clear();
+        }
+        self.retire(&settings.languages);
+        if languages != settings.languages {
+            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
+            (0..self.tabs.len()).for_each(|index| self.text_changed(index));
+            let open: Vec<_> = (0..self.tabs.len())
+                .filter_map(|index| self.language(index))
+                .collect();
+            open.into_iter().for_each(|language| self.warm(language));
+        }
+        for problem in problems.iter().skip(1) {
+            log!("{problem}");
+        }
+        match problems.into_iter().next() {
+            Some(problem) => self.say(problem),
+            None => self.redraw(),
+        }
+    }
+    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
+    /// порога.
+    pub(super) fn language(&self, index: usize) -> Option<Language> {
+        let buffer = self.tabs[index].buffer();
+        let language = Language::of(buffer.path())
+            .filter(|language| self.settings.languages[language.module()]);
+
+        language.filter(|language| buffer.len_bytes() <= language.limit())
+    }
+}

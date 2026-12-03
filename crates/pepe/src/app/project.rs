@@ -146,7 +146,7 @@ impl App {
         }
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
             self.tabs.push(Editor::new(buffer));
-            self.highlight(self.tabs.len() - 1);
+            self.text_changed(self.tabs.len() - 1);
             self.blame(self.tabs.len() - 1);
             self.diff(self.tabs.len() - 1);
             let path = self.tabs[self.tabs.len() - 1].buffer().path().to_owned();

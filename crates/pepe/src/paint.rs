@@ -37,7 +37,6 @@ pub use form::{Card, Control, Field, Spot};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use popup::{POPUP_ROWS, widest};
-pub use table::{Shape, is_table, measure};
 pub use title::{Button, title_button, title_height};
 pub use welcome::{welcome_fit, welcome_row};
 

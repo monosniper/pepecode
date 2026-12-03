@@ -4,87 +4,10 @@
 use pepe_core::Editor;
 
 use super::{Area, Canvas, Painter, blend, line_height};
-use crate::syntax::Class;
-
-/// По скольким первым строкам считаются ширины колонок.
-const SAMPLE: usize = 2000;
-/// Ширина колонки в знаках: не уже и не шире.
-const NARROW: usize = 3;
-const WIDE: usize = 40;
-
-/// Разметка таблицы: разделитель и ширины колонок в знаках. Считается в фоне по тексту
-/// файла (`measure`), отрисовка берёт готовую.
-#[derive(Debug, Default, PartialEq)]
-pub struct Shape {
-    pub separator: char,
-    pub widths: Vec<usize>,
-}
-
-/// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
-/// `SAMPLE` строкам. Вызывать не из UI-потока.
-pub fn measure(text: &str) -> Shape {
-    let mut lines = text.lines();
-    let separator = separator(lines.clone().next().unwrap_or_default());
-    let mut widths: Vec<usize> = Vec::new();
-    for line in lines.by_ref().take(SAMPLE) {
-        for (column, cell) in cells(line, separator).iter().enumerate() {
-            let size = cell.chars().count().clamp(NARROW, WIDE);
-            match widths.get_mut(column) {
-                Some(width) => *width = (*width).max(size),
-                None => widths.push(size),
-            }
-        }
-    }
-
-    Shape { separator, widths }
-}
-
-/// Таблица ли файл: CSV или TSV по расширению.
-pub fn is_table(path: &std::path::Path) -> bool {
-    (path.extension().and_then(|extension| extension.to_str()))
-        .is_some_and(|extension| ["csv", "tsv"].contains(&extension.to_ascii_lowercase().as_str()))
-}
-
-/// Разделитель колонок: самый частый вне кавычек знак из `,`, `;`, табуляции и `|` в строке.
-fn separator(line: &str) -> char {
-    let count = |sign: char| {
-        let mut quoted = false;
-        line.chars()
-            .filter(|&other| {
-                quoted ^= other == '"';
-                !quoted && other == sign
-            })
-            .count()
-    };
-
-    [',', ';', '\t', '|']
-        .into_iter()
-        .max_by_key(|&sign| count(sign))
-        .filter(|&sign| count(sign) > 0)
-        .unwrap_or(',')
-}
-
-/// Ячейки строки: кавычки вокруг ячейки снимаются, `""` внутри - одна кавычка.
-// ponytail: строка файла - строка таблицы; ячейка в кавычках с переводом строки разорвётся.
-fn cells(line: &str, separator: char) -> Vec<String> {
-    let mut cells = vec![String::new()];
-    let (mut quoted, mut signs) = (false, line.chars().peekable());
-    while let Some(sign) = signs.next() {
-        let cell = cells.last_mut().expect("ячеек всегда хотя бы одна");
-        match sign {
-            '"' if quoted && signs.peek() == Some(&'"') => {
-                cell.push('"');
-                signs.next();
-            }
-            '"' => quoted = !quoted,
-            _ if sign == separator && !quoted => cells.push(String::new()),
-            '\r' if signs.peek().is_none() => {}
-            _ => cell.push(sign),
-        }
-    }
-
-    cells
-}
+use crate::{
+    preview::{NARROW, Shape, cells},
+    syntax::Class,
+};
 
 /// Номер колонки, в которой стоит знак `column` строки.
 fn column_of(line: &str, separator: char, column: usize) -> usize {
@@ -213,7 +136,7 @@ mod tests {
         let mut painter = Painter::new();
         let mut pixels = vec![0; 300 * 200];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 300);
-        let shape = measure(text);
+        let shape = crate::preview::measure(text);
         assert_eq!(shape.separator, ';');
         assert_eq!(shape.widths, [3, 10, 5]);
         painter.table(&mut canvas, 1.0, &editor, &shape);
@@ -221,15 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn cells_respect_quotes_and_separator_is_guessed() {
-        assert_eq!(
-            cells("a,\"b,c\",\"d \"\"e\"\"\"", ','),
-            ["a", "b,c", "d \"e\""]
-        );
-        assert_eq!(cells("a;b\r", ';'), ["a", "b"]);
-        assert_eq!(separator("id;name;\"x,y\""), ';');
-        assert_eq!(separator("a\tb\tc"), '\t');
-        assert_eq!(separator("одно"), ',');
+    fn column_counts_separators_outside_quotes() {
         assert_eq!(column_of("a,\"b,c\",d", ',', 8), 2);
     }
 }

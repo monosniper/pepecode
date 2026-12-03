@@ -457,8 +457,8 @@ impl App {
         true
     }
 
-    /// Номер выделенного вхождения с единицы и их число, для строки ввода.
-    pub(super) fn counter(&self) -> String {
+    /// Номер выделенного вхождения (от нуля) и число вхождений, для окошка поиска.
+    pub(super) fn counter(&self) -> (Option<usize>, usize) {
         let start = (self.tabs.get(self.active)).and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
@@ -469,11 +469,8 @@ impl App {
                 .binary_search_by_key(&at, |&(line, column, _)| (line, column)))
             .ok()
         });
-        match (at, self.find.found.len()) {
-            (_, 0) => String::new(),
-            (Some(at), count) => format!("  {}/{count}", at + 1),
-            (None, count) => format!("  {count}"),
-        }
+
+        (at, self.find.found.len())
     }
 
     /// Показывает список в панели файлов вместо дерева; список поиска файла или символа - в

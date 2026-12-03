@@ -30,7 +30,7 @@ use crate::{
     save,
     scroll::{self, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
-    syntax::{self, Language, Request},
+    syntax::{self, Request},
 };
 
 mod archives;
@@ -55,6 +55,7 @@ mod prompt;
 mod servers;
 mod setup;
 mod talk;
+mod text;
 mod vcs;
 mod view;
 mod welcome;
@@ -325,13 +326,13 @@ struct App {
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     parsed: HashMap<PathBuf, view::Parsed>,
     /// Очередь потока разбора для предпросмотра справа.
-    blocks_queue: Option<std::sync::mpsc::Sender<(PathBuf, pepe_core::Snapshot)>>,
+    preview_queue: Option<Sender<pepe_core::Snapshot>>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
-    /// Предпросмотр Markdown включён: Ctrl+Shift+V.
-    markdown: bool,
+    /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
+    preview_shown: bool,
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
     /// Выбранные раздел и строка экрана настроек, пока он показан.
@@ -494,15 +495,13 @@ impl App {
     fn tick(&mut self, now: Instant) -> bool {
         self.caret = !self.browsing && caret(self.focused, now - self.blinked);
         self.busy.spun = self.spin().map(|(frame, _)| frame);
-        // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
-        let blamed = self.review.blaming && self.setup.is_none() && self.authors().is_some();
+        let blamed = self.authors().is_some();
         self.split.blame = if blamed { BLAME } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
-        let previewed = (self.tabs.get(self.active)).is_some_and(|editor| {
-            let path = editor.buffer().path();
-            Language::of(path) == Some(Language::Markdown) || paint::is_table(path)
-        });
-        self.split.preview = self.markdown && previewed && self.setup.is_none() && !self.grepping();
+        let previewed = (self.tabs.get(self.active))
+            .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
+        self.split.preview =
+            self.preview_shown && previewed && self.setup.is_none() && !self.grepping();
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -559,10 +558,7 @@ impl App {
         let steps = self.review.viewing.map(|step| (step, self.steps(step)));
         let head = self.head();
         debug_assert_eq!(head.len(), self.head_rows());
-        // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
-        let authors = self
-            .authors()
-            .filter(|_| self.review.blaming && self.setup.is_none());
+        let authors = self.authors();
         let pdf_frame = self.pdf_frame();
         // Кадр анимации картинки показанной вкладки.
         let animated = (self.tabs.get(self.active)).and_then(|editor| {
@@ -587,19 +583,12 @@ impl App {
             .filter(|prompt| prompt.ask == Ask::Find)
             .map(|prompt| {
                 let counter = match (self.counter(), prompt.field.text.is_empty()) {
-                    (counter, _) if !counter.is_empty() => counter.trim().to_owned(),
-                    (_, true) => String::new(),
-                    (_, false) => "0".to_owned(),
+                    ((_, 0), true) => String::new(),
+                    ((Some(at), count), _) => format!("{}/{count}", at + 1),
+                    ((None, count), _) => count.to_string(),
                 };
 
-                (
-                    (
-                        prompt.field.text.clone(),
-                        prompt.field.caret,
-                        prompt.field.selection(),
-                    ),
-                    counter,
-                )
+                (prompt.field.input(), counter)
             });
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
         let shown_decor =
@@ -728,13 +717,8 @@ impl App {
                 .welcome(&mut pane, scale, &self.session.recent, self.session.picked);
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
-        if let Some((text, counter)) = &finding {
-            let input = paint::Input {
-                text: &text.0,
-                caret: text.1,
-                selection: text.2,
-            };
-            self.painter.findbar(&mut pane, scale, input, counter);
+        if let Some((input, counter)) = finding {
+            self.painter.findbar(&mut pane, scale, input, &counter);
         }
         if let Some(menu) = &self.menu {
             // Длинный список виден окном с `top`.
@@ -1116,7 +1100,7 @@ impl App {
             surface.window().request_redraw();
         }
         if edited {
-            self.highlight(self.active);
+            self.text_changed(self.active);
         }
     }
 
@@ -1385,178 +1369,11 @@ impl App {
         }
     }
 
-    /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
-    fn configure(&mut self, index: usize) {
-        let mut text = Vec::new();
-        // Запись в память не отказывает.
-        let _ = self.tabs[index].snapshot().write_to(&mut text);
-        let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
-        self.adopt(settings, problems);
-    }
-
-    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
-    /// показывается в строке статуса.
-    fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
-        let checks = (self.settings.checks.clone(), self.settings.whole_project);
-        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
-        let languages = self.settings.languages;
-        // Проверки или их область сменились: замечания собираются заново.
-        if checks != (settings.checks.clone(), settings.whole_project) {
-            self.checks.checked.clear();
-            self.remerge_all();
-            self.check_scope();
-        }
-        self.painter.set_theme(settings.theme);
-        self.split.zoom = settings.zoom;
-        if servers != settings.servers {
-            // Команды из настроек сменились: серверы готовятся заново.
-            self.lsp.provided.clear();
-        }
-        self.retire(&settings.languages);
-        if languages != settings.languages {
-            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
-            (0..self.tabs.len()).for_each(|index| self.highlight(index));
-            let open: Vec<_> = (0..self.tabs.len())
-                .filter_map(|index| self.language(index))
-                .collect();
-            open.into_iter().for_each(|language| self.warm(language));
-        }
-        for problem in problems.iter().skip(1) {
-            log!("{problem}");
-        }
-        match problems.into_iter().next() {
-            Some(problem) => self.say(problem),
-            None => self.redraw(),
-        }
-    }
-
-    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
-    /// порога.
-    fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.tabs[index].buffer();
-        let language = Language::of(buffer.path())
-            .filter(|language| self.settings.languages[language.module()]);
-
-        language.filter(|language| buffer.len_bytes() <= language.limit())
-    }
-
-    /// Просит поток подсветки разобрать текст вкладки `index`; цвета приходят событием
-    /// `Colored`. Файл выключенного языка и файл больше порога остаются без цветов.
-    fn highlight(&mut self, index: usize) {
-        // Предпросмотр справа (Markdown, таблица) разбирается в фоне по каждому новому тексту.
-        let path = self.tabs[index].buffer().path();
-        if Language::of(path) == Some(Language::Markdown) || paint::is_table(path) {
-            let buffer = self.tabs[index].buffer();
-            let ask = (buffer.path().to_owned(), buffer.snapshot());
-            let proxy = self.proxy.clone();
-            let queue = self
-                .blocks_queue
-                .get_or_insert_with(|| crate::preview::worker(proxy));
-            let _ = queue.send(ask);
-        }
-        let buffer = self.tabs[index].buffer();
-        let Some(language) = self.language(index) else {
-            let colors =
-                (self.parsed.get_mut(buffer.path())).and_then(|parsed| parsed.colors.take());
-            if colors.is_some() && index == self.active {
-                self.redraw();
-            }
-            return;
-        };
-        let text = buffer.snapshot();
-        let sent = (self.syntax.as_ref()).map(|syntax| syntax.send(Request { language, text }));
-        if sent.is_some_and(|sent| sent.is_err()) {
-            // Поток завершён паникой: она уже в логе. Новые просьбы не шлются, а прежние цвета
-            // гаснут: без него они разошлись бы с текстом.
-            self.syntax = None;
-            self.parsed
-                .values_mut()
-                .for_each(|parsed| parsed.colors = None);
-            self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
-        }
-        self.tell_server(index);
-        self.check_soon(index);
-    }
-
-    /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
-    /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
-    fn colored(&mut self, path: PathBuf, colored: Result<syntax::Parsed, String>) {
-        // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
-        let Some(index) = self
-            .tab_of(&path)
-            .filter(|&index| self.language(index).is_some())
-        else {
-            return;
-        };
-        match colored {
-            Ok(syntax::Parsed {
-                colors,
-                folds,
-                contracts,
-                heirs,
-            }) => {
-                let parsed = self.parsed.entry(path.clone()).or_default();
-                parsed.heirs = heirs;
-                parsed.foldable = Arc::new(folds);
-                parsed.contracts = Arc::new(contracts);
-                parsed.plain = Some(Arc::new(colors));
-                self.resolve(&path);
-                self.retint(&path, index);
-            }
-            Err(error) => self.say(error),
-        }
-    }
-
-    /// Семантические токены файла `file` в состоянии текста `revision` пришли от сервера.
-    pub(super) fn tokens_arrived(
-        &mut self,
-        file: PathBuf,
-        revision: u64,
-        tokens: Vec<crate::semantic::Token>,
-    ) {
-        let Some(index) = self.tab_of(&file) else {
-            return;
-        };
-        let lines = self.tabs[index].buffer().line_count();
-        self.parsed.entry(file.clone()).or_default().tokens = Some(view::Tokens {
-            revision,
-            lines,
-            tokens,
-        });
-        self.retint(&file, index);
-    }
-
-    /// Цвета вкладки `index`: подсветка грамматики, а поверх неё семантические токены. Пока
-    /// ответ о новом тексте не пришёл, остаются прежние токены, если строк столько же: иначе
-    /// цвета сервера мигали бы на каждую букву.
-    fn retint(&mut self, path: &Path, index: usize) {
-        let Some(parsed) = self.parsed.get_mut(path) else {
-            return;
-        };
-        let Some(plain) = &parsed.plain else {
-            return;
-        };
-        let buffer = self.tabs[index].buffer();
-        let fresh = (parsed.tokens.as_ref()).filter(|known| {
-            known.revision == buffer.revision() || known.lines == buffer.line_count()
-        });
-        let colors = match fresh {
-            Some(known) => Arc::new(crate::semantic::overlay(plain, &known.tokens, |line| {
-                buffer.line(line, 0..buffer.line_len(line))
-            })),
-            None => Arc::clone(plain),
-        };
-        parsed.colors = Some(Arc::clone(&colors));
-        if index == self.active {
-            self.redraw();
-        }
-    }
-
     fn is_dirty(&self) -> bool {
         self.tabs.iter().any(Editor::is_dirty)
     }
 
-    fn check(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
+    fn fail_on(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
         if let Err(error) = result {
             self.error.get_or_insert(error);
             event_loop.exit();
@@ -1567,7 +1384,7 @@ impl App {
 impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let result = self.open(event_loop);
-        self.check(result, event_loop);
+        self.fail_on(result, event_loop);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
@@ -1871,7 +1688,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
                 let result = self.draw();
-                self.check(result, event_loop);
+                self.fail_on(result, event_loop);
                 // После кадра: место под указателем ищется по нарисованным строкам.
                 self.drag();
                 if scrolling && let Some(surface) = &self.surface {
@@ -2188,14 +2005,14 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         views: HashMap::new(),
         shown_frame: None,
         parsed: HashMap::new(),
-        blocks_queue: None,
+        preview_queue: None,
         settings: settings.clone(),
         setup: None,
         tune_pending: Vec::new(),
         report: Vec::new(),
         menu: None,
         watcher: None,
-        markdown: true,
+        preview_shown: true,
 
         surface: None,
         tabs: Vec::new(),

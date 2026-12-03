@@ -80,7 +80,7 @@ impl App {
         }
         log!("перечитан с диска {}", buffer.path().display());
         self.tabs[index].apply(Command::Reload(buffer));
-        self.highlight(index);
+        self.text_changed(index);
         self.blame(index);
         if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
             self.configure(index);
@@ -285,7 +285,7 @@ impl App {
                         self.file_ops.stamps.insert(moved.clone(), stamp);
                     }
                     self.tabs[index].apply(Command::Retarget(moved));
-                    self.highlight(index);
+                    self.text_changed(index);
                     self.blame(index);
                     self.diff(index);
                 }

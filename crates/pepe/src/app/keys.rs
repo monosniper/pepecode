@@ -102,7 +102,7 @@ impl App {
             match letter {
                 // Предпросмотр Markdown справа от текста включается и выключается.
                 'v' if shift => {
-                    self.markdown = !self.markdown;
+                    self.preview_shown = !self.preview_shown;
                     self.redraw();
                 }
                 // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую, а пока
