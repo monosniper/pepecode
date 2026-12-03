@@ -58,52 +58,71 @@ pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
 
 /// Цвета `colors` с токенами поверх: участок токена перекрашивается целиком, участки грамматики
 /// вокруг него обрезаются. `line` - текст строки по номеру: столбцы токенов в символах,
-/// участки цветов - в байтах.
+/// участки цветов - в байтах. Токены идут по порядку строк и столбцов (так их отдаёт сервер):
+/// строка текста берётся один раз, участки строки сливаются с её токенами за один проход.
 pub fn overlay<'a>(
     colors: &Colors,
     tokens: &[Token],
     line: impl Fn(usize) -> std::borrow::Cow<'a, str>,
 ) -> Colors {
     let mut colors = colors.clone();
-    for &(index, start, length, class) in tokens {
+    for run in tokens.chunk_by(|a, b| a.0 == b.0) {
+        let index = run[0].0;
         let Some(spans) = colors.get_mut(index) else {
             continue;
         };
         let text = line(index);
-        let byte = |column: usize| {
-            text.char_indices()
-                .nth(column)
-                .map_or(text.len(), |(at, _)| at) as u32
-        };
-        let (from, to) = (byte(start), byte(start + length));
-        if from >= to {
-            continue;
-        }
-        paint(spans, from, to, class);
+        // Границы символов в байтах одним проходом по строке.
+        let mut stops: Vec<u32> = text.char_indices().map(|(at, _)| at as u32).collect();
+        stops.push(text.len() as u32);
+        let byte = |column: usize| stops.get(column).copied().unwrap_or(text.len() as u32);
+        let painted: Vec<(u32, u32, Class)> = run
+            .iter()
+            .map(|&(_, start, length, class)| (byte(start), byte(start + length), class))
+            .filter(|(from, to, _)| from < to)
+            .collect();
+        merge(spans, &painted);
     }
 
     colors
 }
 
-/// Красит байты строки от `from` до `to` классом `class` поверх участков `spans`, которые
-/// идут по порядку и не перекрываются.
-fn paint(spans: &mut Vec<Span>, from: u32, to: u32, class: Class) {
-    let mut out: Vec<Span> = Vec::with_capacity(spans.len() + 2);
-    for &(start, end, kind) in spans.iter() {
-        if end <= from || start >= to {
+/// Кладёт участки `painted` (по порядку, без перекрытий) поверх участков строки `spans`:
+/// участки строки вне них остаются, внутри - обрезаются. Один проход по обоим спискам.
+fn merge(spans: &mut Vec<Span>, painted: &[(u32, u32, Class)]) {
+    if painted.is_empty() {
+        return;
+    }
+    let mut out: Vec<Span> = Vec::with_capacity(spans.len() + 2 * painted.len());
+    let mut over = painted.iter().peekable();
+    for &(mut start, end, kind) in spans.iter() {
+        // Токены, начинающиеся до конца этого участка: участок режется вокруг них.
+        while let Some(&&(from, to, class)) = over.peek() {
+            if from >= end {
+                break;
+            }
+            if start < from {
+                out.push((start, from, kind));
+            }
+            out.push((from, to, class));
+            start = start.max(to);
+            over.next();
+        }
+        if start < end {
             out.push((start, end, kind));
-            continue;
-        }
-        if start < from {
-            out.push((start, from, kind));
-        }
-        if end > to {
-            out.push((to, end, kind));
         }
     }
-    out.push((from, to, class));
-    out.sort_by_key(|&(start, ..)| start);
-    *spans = out;
+    out.extend(over.copied());
+    // Токен, вышедший за конец предыдущего участка, перекрывает начало следующего: такие
+    // остатки отсекаются, порядок сохраняется.
+    let mut tidy: Vec<Span> = Vec::with_capacity(out.len());
+    for span in out {
+        let start = tidy.last().map_or(span.0, |last: &Span| span.0.max(last.1));
+        if start < span.1 {
+            tidy.push((start, span.1, span.2));
+        }
+    }
+    *spans = tidy;
 }
 
 #[cfg(test)]
@@ -118,6 +137,32 @@ mod tests {
         assert_eq!(
             decode(&data, &legend),
             [(2, 4, 3, Class::Type), (2, 10, 5, Class::Function)]
+        );
+    }
+
+    #[test]
+    fn tokens_merge_with_spans_across_borders_and_in_gaps() {
+        let mut spans = vec![
+            (0, 10, Class::Keyword),
+            (10, 20, Class::String),
+            (30, 32, Class::Tag),
+        ];
+        let painted = [
+            (8, 15, Class::Type),
+            (22, 25, Class::Function),
+            (31, 40, Class::Constant),
+        ];
+        merge(&mut spans, &painted);
+        assert_eq!(
+            spans,
+            [
+                (0, 8, Class::Keyword),
+                (8, 15, Class::Type),
+                (15, 20, Class::String),
+                (22, 25, Class::Function),
+                (30, 31, Class::Tag),
+                (31, 40, Class::Constant),
+            ]
         );
     }
 
