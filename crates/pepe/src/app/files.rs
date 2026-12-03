@@ -264,7 +264,7 @@ impl App {
                         new.join(rest)
                     };
                     // Всё, что помнилось по прежнему пути, переезжает на новый.
-                    self.colors.remove(&path);
+                    self.parsed.remove(&path);
                     self.blames.remove(&path);
                     self.changes.remove(&path);
                     self.shut(&path);

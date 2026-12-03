@@ -5,7 +5,28 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use super::{App, archives::ArchiveView, pdfview::PdfView};
-use crate::{paint::Zoom, picture::Picture};
+use crate::{
+    paint::Zoom,
+    picture::Picture,
+    semantic::Token,
+    syntax::{Colors, Contracts, Heirs},
+};
+
+/// Что известно о тексте файла вкладки из подсветки и сервера: цвета (с семантическими
+/// токенами), подсветка грамматики без них, токены и состояние текста, к которому они
+/// относятся, места свёртки, имена интерфейсов, методы классов с интерфейсами и знаки
+/// перехода к методу интерфейса.
+#[derive(Default)]
+pub(super) struct Parsed {
+    pub(super) colors: Option<Arc<Colors>>,
+    pub(super) plain: Option<Arc<Colors>>,
+    pub(super) tokens: Option<(u64, usize, Vec<Token>)>,
+    pub(super) foldable: Arc<Vec<(usize, usize)>>,
+    pub(super) contracts: Arc<Contracts>,
+    pub(super) heirs: Heirs,
+    /// Строка метода, файл и место метода интерфейса.
+    pub(super) ups: Vec<(usize, std::path::PathBuf, pepe_core::Cursor)>,
+}
 
 /// Вид вкладки вместо текста.
 pub(super) enum View {

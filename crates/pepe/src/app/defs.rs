@@ -227,7 +227,8 @@ impl App {
     /// интерфейсе спрашивается один раз; сервер, который не готов, спросят позже.
     pub(super) fn resolve(&mut self, path: &Path) {
         self.raise(path);
-        let (Some(index), Some(heirs)) = (self.tab_of(path), self.implementing.get(path)) else {
+        let heirs = self.parsed.get(path).map(|parsed| &parsed.heirs);
+        let (Some(index), Some(heirs)) = (self.tab_of(path), heirs) else {
             return;
         };
         let Some(language) = self.language(index) else {
@@ -268,10 +269,8 @@ impl App {
     /// Пересчитывает знаки перехода к методу интерфейса у методов файла `path` по тому, что
     /// известно об интерфейсах его классов.
     pub(super) fn raise(&mut self, path: &Path) {
-        let heirs = self
-            .implementing
-            .get(path)
-            .map(Vec::as_slice)
+        let heirs = (self.parsed.get(path))
+            .map(|parsed| parsed.heirs.as_slice())
             .unwrap_or_default();
         let ups = heirs.iter().filter_map(|heir| {
             let (line, method, interface) =
@@ -292,7 +291,7 @@ impl App {
             ))
         });
         let ups = ups.collect();
-        self.ups.insert(path.to_owned(), ups);
+        self.parsed.entry(path.to_owned()).or_default().ups = ups;
         self.redraw();
     }
 

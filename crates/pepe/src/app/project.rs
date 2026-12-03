@@ -291,13 +291,7 @@ impl App {
         self.disk.remove(path);
         self.shut(path);
         self.hang_up(path);
-        self.colors.remove(path);
-        self.plain.remove(path);
-        self.tokens.remove(path);
-        self.foldable.remove(path);
-        self.contracts.remove(path);
-        self.implementing.remove(path);
-        self.ups.remove(path);
+        self.parsed.remove(path);
         self.parents.retain(|(file, _), _| file != path);
         self.views.remove(path);
         self.stamps.remove(path);
@@ -334,7 +328,8 @@ impl App {
             .tabs
             .get(self.active)
             .map(|editor| editor.buffer().path());
-        (self.painter).tint(shown.and_then(|path| self.colors.get(path).cloned()));
+        let parsed = shown.and_then(|path| self.parsed.get(path));
+        (self.painter).tint(parsed.and_then(|parsed| parsed.colors.clone()));
         let picture = shown.and_then(|path| self.picture_view(path));
         (self.painter).picture(picture.map(|view| std::sync::Arc::clone(&view.picture)));
 

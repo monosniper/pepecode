@@ -31,7 +31,7 @@ use crate::{
     save,
     scroll::{self, List, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
-    syntax::{self, Colors, Language, Request},
+    syntax::{self, Language, Request},
 };
 
 mod archives;
@@ -343,17 +343,11 @@ struct App {
     unfold: HashSet<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
     resumed: Option<PathBuf>,
-    /// Места файлов, где код можно свернуть: из разбора подсветки.
-    foldable: HashMap<PathBuf, Arc<Vec<(usize, usize)>>>,
-    /// Имена интерфейсов и их методов в файлах: строка и символ в строке.
-    contracts: HashMap<PathBuf, Arc<syntax::Contracts>>,
-    /// Методы классов, объявивших интерфейсы, по файлам: из разбора подсветки.
-    implementing: HashMap<PathBuf, syntax::Heirs>,
+    /// Что известно о тексте открытых файлов из подсветки и сервера.
+    parsed: HashMap<PathBuf, view::Parsed>,
     /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
     /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
     parents: HashMap<(PathBuf, String), Option<Parent>>,
-    /// Методы файла, реализующие метод интерфейса: строка метода и место метода интерфейса.
-    ups: HashMap<PathBuf, Vec<(usize, PathBuf, Cursor)>>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
@@ -456,12 +450,6 @@ struct App {
     /// Картинку тянут мышью: прошлое место указателя.
     panning: Option<(f64, f64)>,
     shown_frame: Option<usize>,
-    /// Цвета подсветки открытых файлов.
-    colors: HashMap<PathBuf, Arc<Colors>>,
-    /// Подсветка грамматики без семантических токенов и токены от сервера с состоянием текста,
-    /// к которому они относятся.
-    plain: HashMap<PathBuf, Arc<Colors>>,
-    tokens: HashMap<PathBuf, (u64, usize, Vec<crate::semantic::Token>)>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     languages: [bool; Language::MODULES.len()],
     /// Подписи фоновой работы, которая идёт сейчас: первая показана в строке статуса.
@@ -735,15 +723,14 @@ impl App {
         let apart = grepping && from.is_some_and(|index| index != self.active);
         self.painter.annotate(note);
         self.painter.changed(changed);
-        let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
-        self.painter.foldable(foldable.cloned().unwrap_or_default());
-        let contracts = editor.and_then(|editor| self.contracts.get(editor.buffer().path()));
+        let parsed = editor.and_then(|editor| self.parsed.get(editor.buffer().path()));
         self.painter
-            .contracts(contracts.cloned().unwrap_or_default());
-        let ups = editor.and_then(|editor| self.ups.get(editor.buffer().path()));
-        let ups = ups
-            .map(|ups| ups.iter().map(|up| up.0).collect())
-            .unwrap_or_default();
+            .foldable(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.foldable)));
+        self.painter
+            .contracts(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.contracts)));
+        let ups = parsed.map_or_else(Vec::new, |parsed| {
+            parsed.ups.iter().map(|up| up.0).collect()
+        });
         self.painter.ups(Arc::new(ups));
         let link = self
             .link
@@ -758,8 +745,9 @@ impl App {
         // Вкладка под окошком рисуется своими цветами, без знаков и ошибок показанной.
         let shown_tint = self.painter.tinted();
         if apart {
-            let colors = behind.and_then(|editor| self.colors.get(editor.buffer().path()));
-            self.painter.tint(colors.cloned());
+            let parsed = behind.and_then(|editor| self.parsed.get(editor.buffer().path()));
+            self.painter
+                .tint(parsed.and_then(|parsed| parsed.colors.clone()));
             self.painter.foldable(Arc::default());
             self.painter.contracts(Arc::default());
             self.painter.ups(Arc::default());
@@ -822,8 +810,9 @@ impl App {
         }
         if apart {
             self.painter.tint(shown_tint);
-            let foldable = editor.and_then(|editor| self.foldable.get(editor.buffer().path()));
-            self.painter.foldable(foldable.cloned().unwrap_or_default());
+            let parsed = editor.and_then(|editor| self.parsed.get(editor.buffer().path()));
+            self.painter
+                .foldable(parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.foldable)));
             let underlines = editor.and_then(|editor| self.underlined.get(editor.buffer().path()));
             self.painter
                 .problems(underlines.cloned().unwrap_or_default());
@@ -1601,7 +1590,9 @@ impl App {
     fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         let Some(language) = self.language(index) else {
-            if self.colors.remove(buffer.path()).is_some() && index == self.active {
+            let colors =
+                (self.parsed.get_mut(buffer.path())).and_then(|parsed| parsed.colors.take());
+            if colors.is_some() && index == self.active {
                 self.painter.tint(None);
                 self.redraw();
             }
@@ -1613,7 +1604,9 @@ impl App {
             // Поток завершён паникой: она уже в логе. Новые просьбы не шлются, а прежние цвета
             // гаснут: без него они разошлись бы с текстом.
             self.syntax = None;
-            self.colors.clear();
+            self.parsed
+                .values_mut()
+                .for_each(|parsed| parsed.colors = None);
             self.painter.tint(None);
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
@@ -1638,11 +1631,12 @@ impl App {
                 contracts,
                 heirs,
             }) => {
-                self.implementing.insert(path.clone(), heirs);
+                let parsed = self.parsed.entry(path.clone()).or_default();
+                parsed.heirs = heirs;
+                parsed.foldable = Arc::new(folds);
+                parsed.contracts = Arc::new(contracts);
+                parsed.plain = Some(Arc::new(colors));
                 self.resolve(&path);
-                self.foldable.insert(path.clone(), Arc::new(folds));
-                self.contracts.insert(path.clone(), Arc::new(contracts));
-                self.plain.insert(path.clone(), Arc::new(colors));
                 self.retint(&path, index);
             }
             Err(error) => self.say(error),
@@ -1660,7 +1654,7 @@ impl App {
             return;
         };
         let lines = self.tabs[index].buffer().line_count();
-        self.tokens.insert(file.clone(), (revision, lines, tokens));
+        self.parsed.entry(file.clone()).or_default().tokens = Some((revision, lines, tokens));
         self.retint(&file, index);
     }
 
@@ -1668,24 +1662,27 @@ impl App {
     /// ответ о новом тексте не пришёл, остаются прежние токены, если строк столько же: иначе
     /// цвета сервера мигали бы на каждую букву.
     fn retint(&mut self, path: &Path, index: usize) {
-        let Some(plain) = self.plain.get(path) else {
+        let Some(parsed) = self.parsed.get_mut(path) else {
+            return;
+        };
+        let Some(plain) = &parsed.plain else {
             return;
         };
         let buffer = self.tabs[index].buffer();
-        let fresh = (self.tokens.get(path)).filter(|(revision, lines, _)| {
+        let fresh = (parsed.tokens.as_ref()).filter(|(revision, lines, _)| {
             *revision == buffer.revision() || *lines == buffer.line_count()
         });
         let colors = match fresh {
             Some((_, _, tokens)) => Arc::new(crate::semantic::overlay(plain, tokens, |line| {
                 buffer.line(line, 0..buffer.line_len(line))
             })),
-            None => plain.clone(),
+            None => Arc::clone(plain),
         };
+        parsed.colors = Some(Arc::clone(&colors));
         if index == self.active {
-            self.painter.tint(Some(colors.clone()));
+            self.painter.tint(Some(colors));
             self.redraw();
         }
-        self.colors.insert(path.to_owned(), colors);
     }
 
     fn is_dirty(&self) -> bool {
@@ -2418,9 +2415,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         pasting: None,
         notice: problems.into_iter().next(),
         syntax: Some(syntax::start(proxy.clone())),
-        colors: HashMap::new(),
-        plain: HashMap::new(),
-        tokens: HashMap::new(),
         views: HashMap::new(),
         panning: None,
         shown_frame: None,
@@ -2440,11 +2434,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         indexed: None,
         wish: None,
         link: None,
-        foldable: HashMap::new(),
-        contracts: HashMap::new(),
-        implementing: HashMap::new(),
+        parsed: HashMap::new(),
         parents: HashMap::new(),
-        ups: HashMap::new(),
         session_read: false,
         written: Vec::new(),
         kept_at: Instant::now(),

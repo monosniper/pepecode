@@ -384,8 +384,9 @@ impl App {
             let at = (self.pointer.x, self.pointer.y);
             // Щелчок по знаку у метода, реализующего метод интерфейса, ведёт к этому методу.
             if let Some(line) = self.painter.up_at(at.0, at.1, height, scale, editor) {
-                let ups = self.ups.get(editor.buffer().path());
-                let target = ups.and_then(|ups| ups.iter().find(|up| up.0 == line).cloned());
+                let parsed = self.parsed.get(editor.buffer().path());
+                let target =
+                    parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.0 == line).cloned());
                 self.clicked = None;
                 if let Some((_, file, place)) = target {
                     self.go(file, Some(place));
