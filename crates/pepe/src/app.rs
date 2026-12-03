@@ -34,6 +34,7 @@ use crate::{
     syntax::{self, Colors, Language, Request},
 };
 
+mod complete;
 mod defs;
 mod files;
 mod guard;

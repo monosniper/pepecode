@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use pepe_core::{Command, Cursor};
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Follow, pane, scale};
+use super::{App, Follow, complete::Completing, pane, scale};
 use crate::paint;
 
 /// Строки меню по правой кнопке: подпись и сочетание клавиш того же действия.
@@ -29,11 +29,13 @@ pub(super) struct Menu {
     /// Подпись строки и пояснение справа.
     pub(super) rows: Vec<(String, String)>,
     /// Места, к которым ведут строки; у меню по правой кнопке их нет.
-    places: Vec<(PathBuf, Cursor)>,
+    pub(super) places: Vec<(PathBuf, Cursor)>,
     /// Проекты, которые открывают строки; за ними идёт строка выбора папки.
-    projects: Vec<PathBuf>,
+    pub(super) projects: Vec<PathBuf>,
     /// Это список проектов.
-    chooser: bool,
+    pub(super) chooser: bool,
+    /// Это список дополнения.
+    pub(super) completing: Option<Completing>,
 }
 
 impl App {
@@ -72,6 +74,7 @@ impl App {
             places: Vec::new(),
             projects: Vec::new(),
             chooser: false,
+            completing: None,
         });
         self.redraw();
     }
@@ -96,6 +99,7 @@ impl App {
             places: Vec::new(),
             projects,
             chooser: true,
+            completing: None,
         });
         self.redraw();
     }
@@ -122,18 +126,12 @@ impl App {
 
     /// Несколько мест определения: список под курсором, выбранное открывается.
     pub(super) fn choose_place(&mut self, places: Vec<(String, PathBuf, Cursor)>) {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
+        let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) else {
             return;
         };
-        // Точка под курсором: ширина колонки номеров строк считается так же, как при отрисовке.
-        let scale = scale(surface.window(), self.split);
-        let (cursor, buffer) = (editor.cursor(), editor.buffer());
-        let digits = buffer.line_count().ilog10() as f64 + 1.0;
-        // Колонка номеров строк: пробел, цифры и место знаков.
-        let column = digits + 6.0 + cursor.column as f64 - editor.left();
-        let x = column * f64::from(self.painter.cell_width(scale));
-        let y = (editor.row_of(cursor.line) as f64 - editor.top() + 1.0)
-            * paint::line_height(scale) as f64;
+        let Some((x, y)) = self.spot(cursor) else {
+            return;
+        };
         let (rows, places) = places
             .into_iter()
             .map(|(label, file, place)| ((label, String::new()), (file, place)))
@@ -147,8 +145,24 @@ impl App {
             places,
             projects: Vec::new(),
             chooser: false,
+            completing: None,
         });
         self.redraw();
+    }
+
+    /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
+    pub(super) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
+        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
+        // Ширина колонки номеров строк считается так же, как при отрисовке.
+        let scale = scale(surface.window(), self.split);
+        let digits = editor.buffer().line_count().ilog10() as f64 + 1.0;
+        // Колонка номеров строк: пробел, цифры и место знаков.
+        let column = digits + 6.0 + cursor.column as f64 - editor.left();
+        let x = column * f64::from(self.painter.cell_width(scale));
+        let y = (editor.row_of(cursor.line) as f64 - editor.top() + 1.0)
+            * paint::line_height(scale) as f64;
+
+        Some((x, y))
     }
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
@@ -192,6 +206,9 @@ impl App {
 
     /// Выполняет строку `row` списка, а без неё - выбранную клавишами.
     fn choose_item(&mut self, mut menu: Menu, row: Option<usize>) {
+        if menu.completing.is_some() {
+            return self.insert_completion(menu, row);
+        }
         let item = row.unwrap_or(menu.picked);
         self.redraw();
         if menu.chooser {

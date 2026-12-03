@@ -436,6 +436,7 @@ pub fn initialize(root: &Path, options: Value) -> Value {
         "capabilities": {
             "window": {"workDoneProgress": true},
             "textDocument": {
+                "completion": {"completionItem": {"snippetSupport": true}},
                 "definition": {"linkSupport": true},
                 "implementation": {"linkSupport": true},
             },

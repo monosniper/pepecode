@@ -34,6 +34,14 @@ impl App {
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         self.clicked = None;
+        // Список дополнения забирает только свои клавиши; с остальными он закрывается.
+        let completing = self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.completing.is_some());
+        if completing && self.completion_key(&event.logical_key) {
+            return;
+        }
         if self.menu.is_some() {
             return self.menu_key(&event.logical_key);
         }
@@ -161,6 +169,10 @@ impl App {
             Key::Named(NamedKey::Backspace) => {
                 let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
                 self.act(Command::Delete(motion), Follow::Reveal);
+                // Открытый список дополнения сужается обратно по стёртому.
+                if completing {
+                    self.complete(None);
+                }
             }
             Key::Named(NamedKey::Delete) => {
                 let motion = if ctrl {
@@ -177,6 +189,7 @@ impl App {
                     && !text.chars().any(char::is_control)
                 {
                     self.act(Command::Type(text.as_str().into()), Follow::Reveal);
+                    self.complete(Some(&text));
                 }
             }
         }

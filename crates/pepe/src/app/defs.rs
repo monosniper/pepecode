@@ -27,6 +27,8 @@ enum Asked {
     /// Есть ли определение у слова под указателем: файл, состояние текста, строка и границы
     /// слова в символах.
     Hover(PathBuf, u64, (usize, usize, usize)),
+    /// Вариантов дополнения для файла в этом состоянии текста.
+    Complete(PathBuf, u64),
 }
 
 /// Вопрос серверу: всё о файле и курсоре на момент нажатия.
@@ -118,6 +120,43 @@ impl App {
             ask(service);
         }
         self.rest();
+    }
+
+    /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
+    /// событием `Served`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
+    /// ответить: не запущен, не начал работу или индексирует проект.
+    pub(super) fn ask_completion(&mut self) -> bool {
+        let Some(editor) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let Some(language) = self.language(self.active) else {
+            return false;
+        };
+        let command = self.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+            return false;
+        };
+        if !service.ready || service.working > 0 {
+            return false;
+        }
+        service
+            .asked
+            .retain(|_, asked| !matches!(asked, Asked::Complete(..)));
+        let (buffer, cursor) = (editor.buffer(), editor.cursor());
+        let before = buffer.line(cursor.line, 0..cursor.column);
+        let question = Question {
+            method: "textDocument/completion",
+            language,
+            file: buffer.path().to_owned(),
+            state: editor.state(),
+            text: buffer.snapshot(),
+            position: (cursor.line, before.encode_utf16().count()),
+            hover: None,
+            parent: None,
+        };
+        send(service, question);
+
+        true
     }
 
     /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
@@ -424,6 +463,11 @@ impl App {
                 self.aim();
                 self.redraw();
             }
+            (Asked::Complete(file, state), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.completed(file, state, result);
+            }
+            (Asked::Complete(..), Some(_)) => {}
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let Some((target, ..)) = places.into_iter().next() else {
@@ -646,6 +690,9 @@ fn send(service: &mut Service, question: Question) {
     let asked = match (question.hover, question.parent) {
         (Some(word), _) => Asked::Hover(question.file, state, word),
         (None, Some(interface)) => Asked::Parent(question.file, interface),
+        (None, None) if question.method == "textDocument/completion" => {
+            Asked::Complete(question.file, state)
+        }
         (None, None) => Asked::Places(question.file, state, question.method),
     };
     service.asked.insert(id, asked);
