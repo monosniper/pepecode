@@ -1,7 +1,11 @@
 use std::time::{Duration, Instant};
 
 use pepe_core::{Command, Cursor};
-use winit::{dpi::PhysicalPosition, window::CursorIcon};
+use winit::{
+    dpi::PhysicalPosition,
+    event_loop::ActiveEventLoop,
+    window::{CursorIcon, ResizeDirection},
+};
 
 use super::{App, Follow, OPENING, Zone, layout, pane, scale, text_height};
 use crate::paint;
@@ -10,8 +14,55 @@ use crate::paint;
 const DRAG_STEP: f64 = 0.05;
 /// Наибольшее время между нажатиями двойного клика.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Ширина полосы у края окна, за которую меняют его размер.
+const EDGE: f32 = 5.0;
 
 impl App {
+    /// Нажатие у края окна: композитор меняет размер окна, пока кнопка зажата.
+    pub(super) fn resize_window(&mut self, direction: ResizeDirection) {
+        if let Some(surface) = &self.surface
+            && let Err(error) = surface.window().drag_resize_window(direction)
+        {
+            log!("размер окна не меняется: {error}");
+        }
+    }
+
+    /// Нажатие в заголовке: кнопка окна срабатывает; двойное нажатие разворачивает окно или
+    /// возвращает прежний размер, одиночное начинает перенос окна.
+    pub(super) fn title_press(
+        &mut self,
+        button: Option<paint::Button>,
+        event_loop: &ActiveEventLoop,
+    ) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let window = surface.window();
+        let now = Instant::now();
+        let double = self
+            .title_clicked
+            .replace(now)
+            .is_some_and(|at| now - at <= DOUBLE_CLICK);
+        match button {
+            Some(paint::Button::Minimize) => window.set_minimized(true),
+            Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
+            Some(paint::Button::Close) => {
+                let next = self.guard.close(self.is_dirty());
+                self.follow(next, event_loop);
+            }
+            None if double => {
+                self.title_clicked = None;
+                window.set_maximized(!window.is_maximized());
+            }
+            None => {
+                if let Err(error) = window.drag_window() {
+                    log!("окно не переносится: {error}");
+                }
+            }
+        }
+        self.redraw();
+    }
+
     /// Стоит ли указатель на полосе прокрутки.
     pub(super) fn over_bar(&self) -> bool {
         let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
@@ -44,7 +95,14 @@ impl App {
         let window = surface.window();
         let (layout, at) = (layout(window, self.split), self.mouse);
         let scale = scale(window, self.split);
-        self.zone = if paint::on_grip(at.x, layout.panel.width, scale) {
+        let size = window.inner_size();
+        let zone = if let Some(direction) =
+            edge(at, (size.width, size.height), scale).filter(|_| !window.is_maximized())
+        {
+            Zone::Edge(direction)
+        } else if at.y < layout.title.height as f64 {
+            Zone::Title(paint::title_button(at.x, layout.title.width, scale))
+        } else if paint::on_grip(at.x, layout.panel.width, scale) {
             Zone::Grip
         } else if at.x < layout.panel.width as f64 {
             Zone::Panel
@@ -53,6 +111,12 @@ impl App {
         } else {
             Zone::Pane
         };
+        // Подсветка кнопки окна следует за указателем.
+        let titled = |zone| matches!(zone, Zone::Title(_));
+        let old = std::mem::replace(&mut self.zone, zone);
+        if old != zone && (titled(old) || titled(zone)) {
+            window.request_redraw();
+        }
         self.pointer = PhysicalPosition::new(
             at.x - layout.pane.left as f64,
             at.y - layout.pane.top as f64,
@@ -90,6 +154,7 @@ impl App {
                         .is_some()
             });
         let icon = match self.zone {
+            Zone::Edge(direction) => CursorIcon::from(direction),
             Zone::Grip => CursorIcon::EwResize,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
@@ -339,6 +404,25 @@ fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
     (10.0 + over.abs() / unit * 15.0).min(300.0).copysign(over)
 }
 
+/// Край окна размером `size` под точкой `at`, за который меняют размер окна.
+fn edge(at: PhysicalPosition<f64>, size: (u32, u32), scale: f32) -> Option<ResizeDirection> {
+    let band = f64::from(EDGE * scale);
+    let (west, east) = (at.x < band, at.x >= f64::from(size.0) - band);
+    let (north, south) = (at.y < band, at.y >= f64::from(size.1) - band);
+
+    match (north, south, west, east) {
+        (true, _, true, _) => Some(ResizeDirection::NorthWest),
+        (true, _, _, true) => Some(ResizeDirection::NorthEast),
+        (_, true, true, _) => Some(ResizeDirection::SouthWest),
+        (_, true, _, true) => Some(ResizeDirection::SouthEast),
+        (true, ..) => Some(ResizeDirection::North),
+        (_, true, ..) => Some(ResizeDirection::South),
+        (_, _, true, _) => Some(ResizeDirection::West),
+        (_, _, _, true) => Some(ResizeDirection::East),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +459,24 @@ mod tests {
             place(6)
         ));
         assert!(!is_double_click(DOUBLE_CLICK, place(5), place(5)));
+    }
+
+    #[test]
+    fn window_edges_resize_and_corners_go_both_ways() {
+        let at = |x, y| PhysicalPosition::new(x, y);
+        let size = (1000, 500);
+        assert_eq!(
+            edge(at(2.0, 2.0), size, 1.0),
+            Some(ResizeDirection::NorthWest)
+        );
+        assert_eq!(
+            edge(at(998.0, 250.0), size, 1.0),
+            Some(ResizeDirection::East)
+        );
+        assert_eq!(
+            edge(at(500.0, 497.0), size, 1.0),
+            Some(ResizeDirection::South)
+        );
+        assert_eq!(edge(at(500.0, 250.0), size, 1.0), None);
     }
 }

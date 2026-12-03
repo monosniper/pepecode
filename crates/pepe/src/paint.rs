@@ -15,11 +15,13 @@ use crate::{
 mod chrome;
 mod form;
 mod icons;
+mod title;
 
 pub use chrome::{
     Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
 };
 pub use form::{Control, Field, Spot};
+pub use title::{Button, title_button, title_height};
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const FAMILY: &str = "DejaVu Sans Mono";

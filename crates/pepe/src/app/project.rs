@@ -300,24 +300,25 @@ impl App {
         let scale = scale(window, self.split);
         self.doomed = None;
         // Нижняя строка панели - кнопка настроек.
-        let panel = layout(window, self.split).panel.height;
-        if self.mouse.y >= panel.saturating_sub(paint::line_height(scale)) as f64 {
+        let panel = layout(window, self.split).panel;
+        // Высота от верха панели: над ней заголовок окна.
+        let at = self.mouse.y - panel.top as f64;
+        let panel = panel.height;
+        if at >= panel.saturating_sub(paint::line_height(scale)) as f64 {
             return self.open_setup(0);
         }
         // Шапка возвращает дерево на место списка; над деревом она открывает список проектов,
         // а в окне просмотра - список изменённых файлов.
         let above = (self.head().len() * paint::line_height(scale)) as f64;
-        if self.mouse.y < above {
+        if at < above {
             return match (std::mem::take(&mut self.listing), self.base.is_some()) {
                 (true, _) => self.redraw(),
                 (false, true) => self.review(true),
-                (false, false) if self.mouse.y >= paint::line_height(scale) as f64 => {
-                    self.ask(Ask::Checkout)
-                }
+                (false, false) if at >= paint::line_height(scale) as f64 => self.ask(Ask::Checkout),
                 (false, false) => self.project_menu(),
             };
         }
-        let y = self.mouse.y - above;
+        let y = at - above;
         if self.listing {
             return self.pick_hit((y / paint::line_height(scale) as f64) as usize);
         }
@@ -470,7 +471,10 @@ impl App {
         let scale = scale(surface.window(), self.split);
         let tabs = layout(surface.window(), self.split).tabs;
         let width = tabs.width;
-        let point = (self.mouse.x - tabs.left as f64, self.mouse.y);
+        let point = (
+            self.mouse.x - tabs.left as f64,
+            self.mouse.y - tabs.top as f64,
+        );
         let hit = (self.painter).tab_at(point, scale, &self.tabs, width, self.tab_top);
         self.focus(false);
         match hit {

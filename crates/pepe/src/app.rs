@@ -19,7 +19,7 @@ use winit::{
     keyboard::ModifiersState,
     platform::wayland::WindowAttributesExtWayland,
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
-    window::{CursorIcon, Theme, Window, WindowId},
+    window::{CursorIcon, ResizeDirection, Window, WindowId},
 };
 
 use crate::{
@@ -111,6 +111,10 @@ type Stamp = (Option<SystemTime>, u64);
 /// Часть окна под указателем мыши.
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
+    /// Край окна, за который меняют его размер.
+    Edge(ResizeDirection),
+    /// Заголовок окна; кнопка окна под указателем, если она есть.
+    Title(Option<paint::Button>),
     Panel,
     /// Граница панели файлов, за которую её тянут.
     Grip,
@@ -294,6 +298,8 @@ struct App {
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
+    /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
+    title_clicked: Option<Instant>,
     /// Ошибки и предупреждения языковых серверов по файлам.
     problems: HashMap<PathBuf, Vec<problems::Problem>>,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
@@ -402,7 +408,8 @@ impl App {
             .with_title(self.title())
             // Идентификатор окна совпадает с именем ярлыка `pepe.desktop`.
             .with_name("pepe", "pepe")
-            .with_theme(Some(Theme::Dark));
+            // Рамку и заголовок окна рисует редактор сам.
+            .with_decorations(false);
         // Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
         let kept =
             crate::log::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
@@ -463,9 +470,11 @@ impl App {
                 self.sideways.stop();
             }
         }
+        let heading = self.title();
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
+        let maximized = surface.window().is_maximized();
         let size = surface.window().inner_size();
         let scale = scale(surface.window(), self.split);
         let (Some(width), Some(height)) =
@@ -575,6 +584,13 @@ impl App {
             );
             self.painter.popup(&mut pane, scale, at, &rows, *step);
         }
+        let mut title = Canvas::new(&mut frame, stride, layout.title);
+        let hovered = match self.zone {
+            Zone::Title(button) => button,
+            _ => None,
+        };
+        self.painter
+            .title(&mut title, scale, &heading, hovered, maximized);
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
         self.painter.tabs(
             &mut tabs,
@@ -1398,6 +1414,11 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::CursorLeft { .. } => {
                 (self.dragging, self.grabbed, self.resizing) = (false, None, false);
                 self.hover(false);
+                // Подсветка кнопки окна гаснет, когда указатель ушёл из окна.
+                if matches!(self.zone, Zone::Title(Some(_))) {
+                    self.zone = Zone::Pane;
+                    self.redraw();
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -1423,6 +1444,8 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 match self.zone {
+                    Zone::Edge(direction) if pressed => return self.resize_window(direction),
+                    Zone::Title(button) if pressed => return self.title_press(button, event_loop),
                     Zone::Grip if pressed => return self.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
                     Zone::Tabs if pressed => return self.tab(),
@@ -1608,6 +1631,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         setup: None,
         report: Vec::new(),
         menu: None,
+        title_clicked: None,
         problems: HashMap::new(),
         tip: None,
         menu_at: None,

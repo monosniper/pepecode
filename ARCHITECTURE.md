@@ -7,7 +7,7 @@
 | Компонент | Версия | Роль |
 |---|---|---|
 | Rust | stable, edition 2024 | язык |
-| `winit` | 0.30 | окно и события; фичи `rwh_06`, `wayland`, `wayland-dlopen`, `wayland-csd-adwaita-notitle` |
+| `winit` | 0.30 | окно и события; фичи `rwh_06`, `wayland`, `wayland-dlopen`; рамку и заголовок окна рисует редактор |
 | `softbuffer` | 0.4 | вывод кадра, отрисовка на процессоре; фичи `wayland`, `wayland-dlopen` |
 | `cosmic-text` | 0.19 | шейпинг и растеризация глифов: режим `Shaping::Basic`, один встроенный шрифт, только видимые строки и только видимая часть каждой, кэш разложенных строк; фичи `std`, `swash` |
 | `ropey` | 1.6 | буфер текста: `default-features = false`, фичи `cr_lines` и `simd` |
