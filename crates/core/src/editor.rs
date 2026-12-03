@@ -360,13 +360,19 @@ impl Editor {
             }
             Command::NewLine => {
                 let start = self.selection().map_or(self.cursor, |(start, _)| start);
-                let indent = self
-                    .buffer
-                    .content(start.line)
-                    .chars()
+                let before: String = (self.buffer.content(start.line).chars())
                     .take(start.column)
-                    .take_while(|ch| matches!(ch, ' ' | '\t'));
-                let text: String = self.buffer.line_break.chars().chain(indent).collect();
+                    .collect();
+                let indent: String = (before.chars())
+                    .take_while(|ch| matches!(ch, ' ' | '\t'))
+                    .collect();
+                // После открывающей скобки строка ниже - на шаг правее.
+                let step = match before.trim_end().ends_with(['{', '(', '[']) {
+                    true if indent.contains('\t') => "\t",
+                    true => "    ",
+                    false => "",
+                };
+                let text = format!("{}{indent}{step}", self.buffer.line_break);
 
                 let range = self.selected();
 
@@ -1113,13 +1119,14 @@ mod tests {
         let mut editor = Editor::new(buffer("newline", "    если {\r\n\tконец"));
         editor.apply(end);
         editor.apply(Command::NewLine);
-        assert_eq!(text(&editor), "    если {\r\n    \r\n\tконец");
-        assert_eq!(editor.cursor(), Cursor { line: 1, column: 4 });
+        // После открывающей скобки - на шаг правее.
+        assert_eq!(text(&editor), "    если {\r\n        \r\n\tконец");
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 8 });
 
         // Внутри отступа переносится только его часть слева от курсора.
         place(&mut editor, 0, 2, false);
         editor.apply(Command::NewLine);
-        assert_eq!(text(&editor), "  \r\n    если {\r\n    \r\n\tконец");
+        assert_eq!(text(&editor), "  \r\n    если {\r\n        \r\n\tконец");
 
         // Выделение заменяется переводом строки с отступом его первой строки.
         place(&mut editor, 1, 6, false);
