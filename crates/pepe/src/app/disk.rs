@@ -230,23 +230,7 @@ impl App {
         let editor = self.tabs.get(self.active)?;
         let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
-        Some(match (disk, editor.is_dirty()) {
-            (Disk::Changed, _) => Question {
-                title: "Файл изменён на диске",
-                text: UNSAVED,
-                buttons: &["Загрузить с диска", "Записать мой текст"],
-            },
-            (Disk::Deleted, true) => Question {
-                title: "Файл удалён на диске",
-                text: UNSAVED,
-                buttons: &["Закрыть вкладку", "Сохранить мой текст"],
-            },
-            (Disk::Deleted, false) => Question {
-                title: "Файл удалён на диске",
-                text: "Вкладка закроется.",
-                buttons: &["ОК"],
-            },
-        })
+        Some(ask(*disk, editor.is_dirty()))
     }
 
     /// Клавиша при открытом вопросе: стрелки и Tab выбирают кнопку, Enter нажимает её.
@@ -279,9 +263,8 @@ impl App {
             return;
         };
         self.file_ops.answer_at = 0;
-        match (disk, dirty, button) {
-            // Загрузить с диска: правки стираются.
-            (Disk::Changed, _, 0) => {
+        match reply(disk, dirty, button) {
+            Reply::Reload => {
                 let (state, proxy) = (editor.state(), self.proxy.clone());
                 thread::spawn(move || {
                     let read =
@@ -290,8 +273,7 @@ impl App {
                     let _ = proxy.send_event(Event::Restored(read, state, stamp(&path)));
                 });
             }
-            // Записать свой текст поверх изменённого или удалённого файла.
-            (Disk::Changed, _, _) | (Disk::Deleted, true, 1) => {
+            Reply::Overwrite => {
                 self.file_ops.disk.remove(&path);
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
                 self.file_ops.stamps.remove(&path);
@@ -300,8 +282,7 @@ impl App {
                 self.follow(next, event_loop);
                 self.file_ops.save_only = None;
             }
-            // Закрыть вкладку удалённого файла: правки стираются.
-            (Disk::Deleted, ..) => {
+            Reply::Close => {
                 self.file_ops.disk.remove(&path);
                 let index = self.active;
                 self.forget(index);
@@ -313,9 +294,76 @@ impl App {
     }
 }
 
+/// Вопрос о файле, с которым на диске случилось `disk`; `dirty` - есть несохранённые правки.
+fn ask(disk: Disk, dirty: bool) -> Question {
+    match (disk, dirty) {
+        (Disk::Changed, _) => Question {
+            title: "Файл изменён на диске",
+            text: UNSAVED,
+            buttons: &["Загрузить с диска", "Записать мой текст"],
+        },
+        (Disk::Deleted, true) => Question {
+            title: "Файл удалён на диске",
+            text: UNSAVED,
+            buttons: &["Закрыть вкладку", "Сохранить мой текст"],
+        },
+        (Disk::Deleted, false) => Question {
+            title: "Файл удалён на диске",
+            text: "Вкладка закроется.",
+            buttons: &["ОК"],
+        },
+    }
+}
+
+/// Что делает кнопка вопроса.
+#[derive(Debug, PartialEq)]
+enum Reply {
+    /// Загрузить с диска: правки стираются.
+    Reload,
+    /// Записать свой текст поверх изменённого или удалённого файла.
+    Overwrite,
+    /// Закрыть вкладку удалённого файла: правки стираются.
+    Close,
+}
+
+/// Кнопка `button` вопроса `ask(disk, dirty)`.
+fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
+    match (disk, dirty, button) {
+        (Disk::Changed, _, 0) => Reply::Reload,
+        (Disk::Changed, ..) | (Disk::Deleted, true, 1) => Reply::Overwrite,
+        (Disk::Deleted, ..) => Reply::Close,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_button_of_a_disk_question_does_what_it_says() {
+        let cases = [
+            (
+                Disk::Changed,
+                false,
+                [Reply::Reload, Reply::Overwrite].as_slice(),
+            ),
+            (Disk::Changed, true, &[Reply::Reload, Reply::Overwrite]),
+            (Disk::Deleted, true, &[Reply::Close, Reply::Overwrite]),
+            (Disk::Deleted, false, &[Reply::Close]),
+        ];
+        for (disk, dirty, replies) in cases {
+            let buttons = ask(disk, dirty).buttons;
+            assert_eq!(buttons.len(), replies.len());
+            for (button, expected) in replies.iter().enumerate() {
+                assert_eq!(
+                    &reply(disk, dirty, button),
+                    expected,
+                    "{:?}",
+                    buttons[button]
+                );
+            }
+        }
+    }
 
     #[test]
     fn changed_file_is_reloaded_asked_rechecked_or_reported_once() {

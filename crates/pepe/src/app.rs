@@ -1722,7 +1722,7 @@ impl ApplicationHandler<Event> for App {
             Event::Filed(Err(error)) => return self.say(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
-                let (written, failure) = settle(saved);
+                let (written, failure) = tally(saved);
                 for (path, state) in written {
                     // Вкладку закрыли, пока файл писался.
                     if let Some(index) = self.tab_of(&path) {
@@ -2156,7 +2156,7 @@ fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
 /// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
 /// Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло
 /// их молча.
-fn settle(saved: Vec<(PathBuf, Result<u64, String>)>) -> (Vec<(PathBuf, u64)>, Option<String>) {
+fn tally(saved: Vec<(PathBuf, Result<u64, String>)>) -> (Vec<(PathBuf, u64)>, Option<String>) {
     let (mut written, mut failures) = (Vec::new(), Vec::new());
     for (path, result) in saved {
         match result {
@@ -2360,14 +2360,14 @@ mod tests {
         let ok = |name: &str, state| (PathBuf::from(name), Ok(state));
         let bad = |name: &str, error: &str| (PathBuf::from(name), Err(error.to_owned()));
         assert_eq!(
-            settle(vec![ok("a", 1), ok("b", 2)]),
+            tally(vec![ok("a", 1), ok("b", 2)]),
             (vec![(PathBuf::from("a"), 1), (PathBuf::from("b"), 2)], None)
         );
         assert_eq!(
-            settle(vec![ok("a", 1), bad("b", "нет места")]),
+            tally(vec![ok("a", 1), bad("b", "нет места")]),
             (vec![(PathBuf::from("a"), 1)], Some("нет места".into()))
         );
-        let (written, failure) = settle(vec![bad("a", "нет прав"), bad("b", "нет места")]);
+        let (written, failure) = tally(vec![bad("a", "нет прав"), bad("b", "нет места")]);
         assert!(written.is_empty());
         assert_eq!(failure.as_deref(), Some("нет прав; не записано файлов: 2"));
     }
