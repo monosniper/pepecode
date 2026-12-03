@@ -552,7 +552,7 @@ fn create(path: &Path, text: &str) -> io::Result<()> {
     }
 }
 
-fn read(dir: &Path) -> io::Result<Vec<Entry>> {
+pub(super) fn read(dir: &Path) -> io::Result<Vec<Entry>> {
     fs::read_dir(dir)?
         .map(|entry| {
             let entry = entry?;

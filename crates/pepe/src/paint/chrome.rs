@@ -470,6 +470,15 @@ impl Painter {
                     theme.text
                 },
             );
+            // Файл с ошибками и каталоги над ним подчёркнуты волной.
+            let broken =
+                |file: &PathBuf| *file == node.path || node.dir && file.starts_with(&node.path);
+            if self.broken.iter().any(broken) {
+                let start = left + ROW_PADDING as f32 * cell;
+                let end = start + name.chars().count() as f32 * cell;
+                let bottom = top + line_height as i32;
+                super::wave(canvas, start, end, bottom, scale, super::ERROR_COLOR);
+            }
         }
     }
 }

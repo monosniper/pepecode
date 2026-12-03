@@ -54,6 +54,8 @@ use guard::{Guard, Next};
 use prompt::{Ask, Hit, Prompt};
 
 const WHEEL_LINES: f64 = 3.0;
+/// Как часто дерево и вкладки сверяются с диском.
+const POLL: Duration = Duration::from_secs(2);
 /// Во сколько раз текст едет быстрее пальцев на тачпаде.
 const TOUCHPAD_SPEED: f64 = 1.5;
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
@@ -177,6 +179,10 @@ pub enum Event {
     Pictured(PathBuf, Result<Picture, String>),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
+    /// Пора сверить дерево и вкладки с диском.
+    Poll,
+    /// Сверка дерева с диском закончена.
+    Polled,
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
     Stamped(PathBuf, Option<Stamp>),
     /// Файл, изменившийся на диске, прочитан заново: состояние текста вкладки при сверке
@@ -300,6 +306,8 @@ struct App {
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
+    /// Идёт сверка дерева с диском.
+    polling: bool,
     /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
     title_clicked: Option<Instant>,
     /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
@@ -433,6 +441,14 @@ impl App {
         };
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
+        // Дерево и вкладки сверяются с диском раз в `POLL`: файлы меняют и другие программы.
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            while proxy.send_event(Event::Poll).is_ok() {
+                thread::sleep(POLL);
+            }
+        });
         // Значок заголовка - установленный значок приложения из темы значков пользователя.
         let (proxy, size) = (
             self.proxy.clone(),
@@ -1204,6 +1220,8 @@ impl ApplicationHandler<Event> for App {
             Event::Pictured(path, Err(error)) => {
                 return self.say(format!("{}: {error}", path.display()));
             }
+            Event::Poll => return self.poll(),
+            Event::Polled => return self.polling = false,
             Event::Favicon(picture) => {
                 self.painter.favicon(picture);
                 return self.redraw();
@@ -1658,6 +1676,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         report: Vec::new(),
         menu: None,
         title_clicked: None,
+        polling: false,
         hot: paint::Hover::Nothing,
         pointing: false,
         problems: HashMap::new(),

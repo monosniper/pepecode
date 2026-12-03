@@ -38,6 +38,48 @@ impl App {
         self.heads();
     }
 
+    /// Раз в `POLL`: раскрытые каталоги дерева сверяются с диском в фоновом потоке, и дерево
+    /// перечитывает только изменившиеся; вкладки сверяются с файлами на диске. Пока идёт
+    /// прошлая сверка, новая не начинается.
+    pub(super) fn poll(&mut self) {
+        if self.polling || !self.has_project() {
+            return;
+        }
+        self.polling = true;
+        let nodes = self.tree.nodes();
+        let children = |at: usize, depth: usize| -> Vec<(std::ffi::OsString, bool)> {
+            let under = nodes[at..].iter().take_while(|node| node.depth >= depth);
+            let own = under.filter(|node| node.depth == depth);
+
+            own.filter_map(|node| Some((node.path.file_name()?.to_owned(), node.dir)))
+                .collect()
+        };
+        let mut known = vec![(self.tree.root().to_owned(), children(0, 0))];
+        for (at, node) in nodes.iter().enumerate().filter(|(_, node)| node.open) {
+            known.push((node.path.clone(), children(at + 1, node.depth + 1)));
+        }
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            for (dir, mut was) in known {
+                // Пропавший каталог уберёт сверка каталога над ним.
+                let Ok(entries) = super::project::read(&dir) else {
+                    continue;
+                };
+                let mut now: Vec<_> = (entries.iter())
+                    .map(|entry| (entry.name.clone(), entry.dir))
+                    .collect();
+                now.sort();
+                was.sort();
+                if now != was {
+                    // Ошибка отправки означает, что цикл событий уже завершён.
+                    let _ = proxy.send_event(Event::Listed(dir, Ok(entries)));
+                }
+            }
+            let _ = proxy.send_event(Event::Polled);
+        });
+        (0..self.tabs.len()).for_each(|index| self.recheck(index));
+    }
+
     /// Перечитывает файл вкладки `index` с диска в фоновом потоке, если на диске у него
     /// сменились время правки или размер. Файл с несохранёнными правками не перечитывается:
     /// правки важнее.
