@@ -656,16 +656,13 @@ impl App {
                     }
                 })
                 .collect();
-            let picked = self.grep.lines.get(self.grep.picked);
-            let preview = picked
-                .zip(self.grep.preview.as_ref())
-                .filter(|(line, preview)| line.path == preview.path);
-            let preview = preview.map(|(line, preview)| paint::FoundPreview {
+            let preview = grep::shown(&self.grep).map(|(line, preview)| paint::FoundPreview {
                 lines: &preview.lines,
                 colors: preview.colors.as_ref(),
                 line: line.line,
                 found: (line.column, line.column + line.found.1 - line.found.0),
                 shift: self.grep.shift,
+                left: self.grep.left,
             });
             let status = match (self.grep.busy, self.grep.lines.len(), self.grep.more) {
                 (true, ..) => "ищу…".to_owned(),
@@ -1485,11 +1482,20 @@ impl ApplicationHandler<Event> for App {
             }
             // Над окошком поиска по проекту колесо листает его список.
             WindowEvent::MouseWheel { delta, .. } if self.grepping() && self.zone == Zone::Pane => {
-                let rows = match delta {
-                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
-                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
+                let (across, rows) = match delta {
+                    MouseScrollDelta::LineDelta(across, along) => {
+                        (-across * WHEEL_LINES as f32, -along * WHEEL_LINES as f32)
+                    }
+                    MouseScrollDelta::PixelDelta(at) => {
+                        (-(at.x / 10.0) as f32, -(at.y / 20.0) as f32)
+                    }
                 };
-                let rows = rows.round() as isize;
+                // С Shift колесо листает вбок.
+                let (across, rows) = match self.modifiers.shift_key() {
+                    true => (across + rows, 0.0),
+                    false => (across, rows),
+                };
+                let (across, rows) = (across.round() as isize, rows.round() as isize);
                 let over = self.surface.as_ref().is_some_and(|surface| {
                     let window = surface.window();
                     let (area, scale) = (pane(window, self.split), scale(window, self.split));
@@ -1498,7 +1504,30 @@ impl ApplicationHandler<Event> for App {
                     self.painter.over_preview(point, scale, area)
                 });
                 // Над предпросмотром колесо листает файл, над списком - список.
-                if over {
+                if over && across != 0 {
+                    let place = self.surface.as_ref().map(|surface| {
+                        let window = surface.window();
+
+                        (pane(window, self.split), scale(window, self.split))
+                    });
+                    if let (Some((area, scale)), Some((line, preview))) =
+                        (place, self.shown_preview())
+                    {
+                        let found = (line.column, line.column + line.found.1 - line.found.0);
+                        let longest = (preview.lines.iter())
+                            .map(|line| line.chars().count())
+                            .max();
+                        let lines = preview.lines.len();
+                        let now = match self.grep.left {
+                            Some(left) => left,
+                            None => self.painter.preview_left(scale, area, lines, found),
+                        };
+                        let left = (now as isize + across).clamp(0, longest.unwrap_or(0) as isize);
+                        self.grep.left = Some(left as usize);
+                        self.redraw();
+                    }
+                }
+                if over && rows != 0 {
                     let height = self.surface.as_ref().map_or(0, |surface| {
                         let window = surface.window();
                         let (area, scale) = (pane(window, self.split), scale(window, self.split));
@@ -1507,10 +1536,8 @@ impl ApplicationHandler<Event> for App {
                     }) as isize;
                     let picked = self.grep.lines.get(self.grep.picked);
                     let lines = self
-                        .grep
-                        .preview
-                        .as_ref()
-                        .map_or(0, |preview| preview.lines.len());
+                        .shown_preview()
+                        .map_or(0, |(_, preview)| preview.lines.len());
                     if let Some(line) = picked {
                         // Сдвиг не уводит предпросмотр за начало и конец файла.
                         let base = line.line as isize - height / 3;
@@ -1518,7 +1545,7 @@ impl ApplicationHandler<Event> for App {
                         self.grep.shift = (self.grep.shift + rows).clamp(-base, last - base);
                     }
                     self.redraw();
-                } else {
+                } else if !over {
                     let page = self.finder_page();
                     self.roll_lines(rows, page);
                 }

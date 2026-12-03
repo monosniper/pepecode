@@ -33,6 +33,8 @@ pub struct Preview<'a> {
     pub found: (usize, usize),
     /// Сдвиг колесом от места, где строка с найденным стоит в трети сверху, в строках.
     pub shift: isize,
+    /// Первый видимый символ строк, заданный колесом вбок; `None` - сдвиг к найденному.
+    pub left: Option<usize>,
 }
 
 /// Где стоит окошко: левый край, верх, ширина, сколько строк у списка и у предпросмотра.
@@ -229,11 +231,10 @@ impl Painter {
         let last = preview.lines.len().saturating_sub(frame.preview) as isize;
         let start = preview.line as isize - (frame.preview / 3) as isize + preview.shift;
         let start = start.clamp(0, last.max(0)) as usize;
-        let digits = (start + frame.preview).to_string().len();
+        let (digits, room) = preview_room(&frame, cell, preview.lines.len());
         let code = x + (digits + 2) as f32 * cell;
-        let room = ((right - cell - code) / cell) as usize;
         // Все строки предпросмотра сдвинуты одинаково: столбцы остаются друг под другом.
-        let skip = skip(preview.found, room);
+        let skip = preview.left.unwrap_or_else(|| skip(preview.found, room));
         for row in 0..frame.preview {
             let (index, top) = (start + row, y(first + row));
             let Some(source) = preview.lines.get(index) else {
@@ -266,6 +267,35 @@ impl Painter {
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw_tinted(canvas, fonts, glyphs, &laid, (code, top), theme.text, tint);
         }
+    }
+}
+
+/// Ширина колонки номеров и сколько символов строки помещается в предпросмотре файла из
+/// `lines` строк.
+fn preview_room(frame: &Frame, cell: f32, lines: usize) -> (usize, usize) {
+    let digits = lines.max(1).to_string().len();
+    let code = (digits + 3) as f32 * cell;
+
+    (
+        digits,
+        ((frame.width - cell - code) / cell).max(0.0) as usize,
+    )
+}
+
+impl Painter {
+    /// Первый видимый символ строк предпросмотра файла из `lines` строк, когда он сдвинут
+    /// к найденному `found`.
+    pub fn preview_left(
+        &mut self,
+        scale: f32,
+        area: Area,
+        lines: usize,
+        found: (usize, usize),
+    ) -> usize {
+        let frame = self.finder_frame(scale, area);
+        let (_, room) = preview_room(&frame, self.cell_width(scale), lines);
+
+        skip(found, room)
     }
 }
 

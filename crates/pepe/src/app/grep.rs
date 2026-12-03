@@ -22,6 +22,15 @@ use super::{App, Event, prompt::Ask};
 const LINES: usize = 1000;
 /// Пауза после набранной буквы: поиск начинается, когда набор затих.
 const SETTLE: Duration = Duration::from_millis(120);
+/// Выбранная строка окошка `grep` и предпросмотр её файла, если он прочитан.
+pub(super) fn shown(grep: &Grep) -> Option<(&Line, &Preview)> {
+    let line = grep.lines.get(grep.picked)?;
+
+    Some((line, grep.previews.get(&line.path)?))
+}
+
+/// Сколько прочитанных файлов держит кэш предпросмотра.
+const PREVIEWS: usize = 64;
 /// Файл крупнее этого не просматривается.
 const BIG: u64 = 2 << 20;
 
@@ -54,8 +63,12 @@ pub(super) struct Grep {
     /// Искомое, к которому относится список, и искомое поиска в работе.
     pub(super) query: String,
     pending: String,
-    /// Файл выбранной строки для предпросмотра: путь, строки и цвета подсветки.
-    pub(super) preview: Option<Preview>,
+    /// Прочитанные для предпросмотра файлы и те, что читаются сейчас.
+    pub(super) previews: std::collections::HashMap<PathBuf, Preview>,
+    loading: std::collections::HashSet<PathBuf>,
+    /// Первый видимый символ строк предпросмотра, заданный колесом вбок; `None` - строки
+    /// сдвинуты сами так, чтобы найденное было видно.
+    pub(super) left: Option<usize>,
     /// Сдвиг предпросмотра колесом; сбрасывается с выбором другой строки.
     pub(super) shift: isize,
     /// Прошлое нажатие на строку списка: второе на ту же строку подряд открывает её.
@@ -190,7 +203,14 @@ impl App {
             return;
         }
         (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-        (self.grep.picked, self.grep.top, self.grep.shift) = (0, 0, 0);
+        (
+            self.grep.picked,
+            self.grep.top,
+            self.grep.shift,
+            self.grep.left,
+        ) = (0, 0, 0, None);
+        // Файлы могли измениться с прошлого поиска.
+        self.grep.previews.clear();
         self.grep.query = std::mem::take(&mut self.grep.pending);
         self.preview();
         self.redraw();
@@ -224,7 +244,7 @@ impl App {
     /// `page` видимых.
     pub(super) fn pick_line(&mut self, index: usize, page: usize) {
         self.grep.picked = index;
-        self.grep.shift = 0;
+        (self.grep.shift, self.grep.left) = (0, None);
         let page = page.max(1);
         self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
         self.preview();
@@ -233,19 +253,24 @@ impl App {
 
     /// Читает в фоновом потоке файл выбранной строки для предпросмотра, если он ещё не прочитан;
     /// текст и цвета приходят событием `Previewed`.
+    /// Файлы соседних строк читаются заранее: переход к ним показывает предпросмотр сразу.
     fn preview(&mut self) {
-        let Some(line) = self.grep.lines.get(self.grep.picked) else {
-            return;
-        };
-        if self
-            .grep
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.path == line.path)
-        {
+        let picked = self.grep.picked;
+        let near = picked.saturating_sub(2)..(picked + 3).min(self.grep.lines.len());
+        // Сначала файл выбранной строки.
+        let order = std::iter::once(picked).chain(near.filter(|&index| index != picked));
+        let paths: Vec<PathBuf> = order
+            .filter_map(|index| self.grep.lines.get(index))
+            .map(|line| line.path.clone())
+            .collect();
+        paths.into_iter().for_each(|path| self.load_preview(path));
+    }
+
+    /// Читает файл для предпросмотра в фоновом потоке, если он не прочитан и не читается.
+    fn load_preview(&mut self, path: PathBuf) {
+        if self.grep.previews.contains_key(&path) || !self.grep.loading.insert(path.clone()) {
             return;
         }
-        let path = line.path.clone();
         let language =
             crate::syntax::Language::of(&path).filter(|language| self.languages[language.module()]);
         let proxy = self.proxy.clone();
@@ -272,11 +297,22 @@ impl App {
 
     /// Файл для предпросмотра прочитан: он показывается, если выбранная строка всё ещё из него.
     pub(super) fn previewed(&mut self, preview: Preview) {
+        self.grep.loading.remove(&preview.path);
+        // ponytail: кэш просто сбрасывается, когда разросся; LRU, если начнёт мешать.
+        if self.grep.previews.len() >= PREVIEWS {
+            self.grep.previews.clear();
+        }
         let picked = self.grep.lines.get(self.grep.picked);
-        if picked.is_some_and(|line| line.path == preview.path) {
-            self.grep.preview = Some(preview);
+        let shown = picked.is_some_and(|line| line.path == preview.path);
+        self.grep.previews.insert(preview.path.clone(), preview);
+        if shown {
             self.redraw();
         }
+    }
+
+    /// Предпросмотр файла выбранной строки, если он прочитан.
+    pub(super) fn shown_preview(&self) -> Option<(&Line, &Preview)> {
+        shown(&self.grep)
     }
 
     /// Прокручивает список на `rows` строк, не дальше его краёв.

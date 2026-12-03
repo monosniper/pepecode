@@ -404,21 +404,14 @@ impl App {
         !double
     }
 
-    /// Выделяет строку `line` целиком, с переводом строки в конце, если он есть.
+    /// Выделяет строку `line` целиком; курсор встаёт в её конец.
     fn select_line(&mut self, line: usize) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
-        let lines = editor.buffer().line_count();
-        let end = match line + 1 < lines {
-            true => Cursor {
-                line: line + 1,
-                column: 0,
-            },
-            false => Cursor {
-                line,
-                column: editor.buffer().line_len(line),
-            },
+        let end = Cursor {
+            line,
+            column: editor.buffer().line_len(line),
         };
         let start = Cursor { line, column: 0 };
         self.act(
