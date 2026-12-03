@@ -180,6 +180,12 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             continue;
         }
         let plain = raw.replace("**", "").replace('`', "");
+        // Эмодзи (PHPantom ставит 📦 перед пакетом) в шрифте редактора нет.
+        let plain: String = plain.chars().filter(|sign| !is_emoji(*sign)).collect();
+        let plain = match raw.contains('\u{1F4E6}') {
+            true => format!("пакет: {}", plain.trim()),
+            false => plain,
+        };
         let plain = plain.trim_end();
         if plain.is_empty() {
             if lines.last().is_some_and(|line| !line.text.is_empty()) {
@@ -207,24 +213,48 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     lines
 }
 
-/// Строки кода с цветами: блок разбирается целиком, у PHP - с открывающим тегом.
+/// Строки кода с цветами: блок разбирается целиком (у PHP - с открывающим тегом), а
+/// показывается без обёртки, которую сервер дописывает ради разбора: `namespace`, заголовка
+/// класса и закрывающей скобки. Отступ оставшихся строк убран.
 fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
     let php = language == Some(Language::Php);
     let source = format!("{}{}", if php { "<?php\n" } else { "" }, block.join("\n"));
     let colors = language.and_then(|language| preview_colors(language, source.as_bytes()));
     let skip = usize::from(php);
+    let wrapper = |text: &str| {
+        let text = text.trim();
+        text.starts_with("namespace ") || text.ends_with('{') || text == "}"
+    };
+    let kept = block.iter().filter(|text| !wrapper(text)).count();
 
     block
         .iter()
         .enumerate()
-        .map(|(index, text)| InfoLine {
-            text: text.clone(),
-            colors: (colors.as_ref())
-                .and_then(|colors| colors.get(index + skip).cloned())
-                .unwrap_or_default(),
-            code: true,
+        // Без обёртки не остаётся ничего - блок показывается как есть.
+        .filter(|(_, text)| kept == 0 || !wrapper(text))
+        .map(|(index, text)| {
+            let indent = text.len() - text.trim_start().len();
+            let spans = (colors.as_ref()).and_then(|colors| colors.get(index + skip));
+            let spans = spans
+                .into_iter()
+                .flatten()
+                .filter(|&&(start, ..)| start as usize >= indent);
+            let shift = indent as u32;
+
+            InfoLine {
+                text: text.trim_start().to_owned(),
+                colors: spans
+                    .map(|&(start, end, class)| (start - shift, end - shift, class))
+                    .collect(),
+                code: true,
+            }
         })
         .collect()
+}
+
+/// Знак эмодзи или пиктограммы: их нет в шрифте редактора.
+fn is_emoji(sign: char) -> bool {
+    matches!(sign as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F)
 }
 
 /// Переносит строку по словам на куски не длиннее `width` символов; отступ продолжения - как
@@ -280,6 +310,28 @@ mod tests {
                 ("function find(int $id): ?Model;", true),
             ]
         );
+    }
+
+    #[test]
+    fn server_wrapper_around_a_member_is_dropped() {
+        let block = [
+            "namespace App;".to_owned(),
+            "class Limits {".to_owned(),
+            "    public const MAX = 10;".to_owned(),
+            "}".to_owned(),
+        ];
+        let lines = colored(&block, None);
+        let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["public const MAX = 10;"]);
+        let package = lines_of("\u{1F4E6} symfony/validator");
+        assert_eq!(package, ["пакет: symfony/validator"]);
+    }
+
+    fn lines_of(text: &str) -> Vec<String> {
+        lines(text, None)
+            .into_iter()
+            .map(|line| line.text)
+            .collect()
     }
 
     #[test]
