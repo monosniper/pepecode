@@ -36,6 +36,8 @@ pub struct Line {
     /// Строка без отступа и где в ней найденное: начало и конец в символах.
     pub(super) text: String,
     pub(super) found: (usize, usize),
+    /// Цвета подсветки синтаксиса строки: участки в байтах от начала `text`.
+    pub(super) colors: Vec<crate::syntax::Span>,
 }
 
 /// Состояние окошка поиска по проекту.
@@ -168,12 +170,14 @@ impl App {
             self.proxy.clone(),
             self.grep.latest.clone(),
         );
+        let enabled = self.languages;
         thread::spawn(move || {
             thread::sleep(SETTLE);
             if latest.load(Ordering::Relaxed) != id {
                 return;
             }
-            let (lines, more) = search(&root, &text);
+            let (mut lines, more) = search(&root, &text);
+            tint(&mut lines, &enabled);
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Grepped(id, lines, more));
         });
@@ -302,6 +306,34 @@ impl App {
 /// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git
 /// отслеживаемые файлы просматривает `git grep` (параллельно и с учётом `.gitignore`),
 /// неотслеживаемые - сам редактор; без git - обход каталогов.
+/// Раскрашивает найденные строки по языкам их файлов, если модуль языка включён (`enabled`):
+/// каждая строка разбирается отдельно, без остального файла.
+fn tint(lines: &mut [Line], enabled: &[bool]) {
+    use crate::syntax::{Language, preview_colors};
+    for line in lines {
+        let Some(language) = Language::of(&line.path).filter(|language| enabled[language.module()])
+        else {
+            continue;
+        };
+        // Код PHP без открывающего тега грамматика считает текстом страницы.
+        let prefix = if language == Language::Php {
+            "<?php "
+        } else {
+            ""
+        };
+        let source = format!("{prefix}{}", line.text);
+        let Some(colors) = preview_colors(language, source.as_bytes()) else {
+            continue;
+        };
+        let shift = prefix.len() as u32;
+        let spans = colors.into_iter().next().unwrap_or_default().into_iter();
+        line.colors = spans
+            .filter(|&(start, ..)| start >= shift)
+            .map(|(start, end, class)| (start - shift, end - shift, class))
+            .collect();
+    }
+}
+
 fn search(root: &Path, text: &str) -> (Vec<Line>, bool) {
     let query = Query::new(text);
     // `git grep` идёт, пока перечисляются неотслеживаемые файлы.
@@ -439,6 +471,7 @@ fn found(
         column,
         text,
         found: (start, start + length),
+        colors: Vec::new(),
     }
 }
 

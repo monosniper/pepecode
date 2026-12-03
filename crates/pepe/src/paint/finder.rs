@@ -18,6 +18,8 @@ const LIST_SHARE: f32 = 0.4;
 /// Строка списка: найденный текст, где в нём найденное (в символах), имя файла и подпись места.
 pub struct Row<'a> {
     pub text: &'a str,
+    /// Цвета подсветки синтаксиса текста: участки в байтах.
+    pub colors: &'a [crate::syntax::Span],
     pub found: (usize, usize),
     pub name: &'a str,
     pub place: String,
@@ -203,22 +205,18 @@ impl Painter {
             let sign_at = file - 3.0 * cell;
             self.sign(canvas, scale, sign, sign_at, top, tint.unwrap_or(theme.dim));
             let room = (((sign_at - x) / cell) as usize).saturating_sub(1);
-            let shown: String = row.text.chars().take(room).collect();
-            let (from, to) = (row.found.0.min(room), row.found.1.min(room));
+            // Найденное правее края: строка сдвинута влево, чтобы оно было видно.
+            let skip = skip(row.found, room);
+            let shown: String = row.text.chars().skip(skip).take(room).collect();
+            let (from, to) = (row.found.0 - skip, (row.found.1 - skip).min(room));
             if to > from {
                 let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
                 canvas.fill(from, to, top, line, theme.found);
             }
-            let laid = label(&mut self.labels, &mut self.fonts, shown, scale);
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                x,
-                top,
-                theme.text,
-            );
+            let laid = shape(&mut self.fonts, &shown, scale);
+            let tint = Some((row.colors, byte(row.text, skip), &theme.syntax));
+            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
+            draw_tinted(canvas, fonts, glyphs, &laid, (x, top), theme.text, tint);
         }
         let Some(preview) = preview.filter(|_| frame.preview > 0) else {
             return;
@@ -234,6 +232,8 @@ impl Painter {
         let digits = (start + frame.preview).to_string().len();
         let code = x + (digits + 2) as f32 * cell;
         let room = ((right - cell - code) / cell) as usize;
+        // Все строки предпросмотра сдвинуты одинаково: столбцы остаются друг под другом.
+        let skip = skip(preview.found, room);
         for row in 0..frame.preview {
             let (index, top) = (start + row, y(first + row));
             let Some(source) = preview.lines.get(index) else {
@@ -241,7 +241,7 @@ impl Painter {
             };
             if index == preview.line {
                 canvas.fill(left, right, top, line, theme.shown);
-                let (from, to) = (preview.found.0.min(room), preview.found.1.min(room));
+                let (from, to) = (preview.found.0 - skip, (preview.found.1 - skip).min(room));
                 if to > from {
                     let (from, to) = (code + from as f32 * cell, code + to as f32 * cell);
                     canvas.fill(from, to, top, line, theme.found);
@@ -259,12 +259,43 @@ impl Painter {
                 theme.dim,
             );
             // Строка обрезана по краю окошка; участки цветов считаются в байтах от её начала.
-            let shown: String = source.chars().take(room).collect();
+            let shown: String = source.chars().skip(skip).take(room).collect();
             let laid = shape(&mut self.fonts, &shown, scale);
             let spans = preview.colors.and_then(|colors| colors.get(index));
-            let tint = spans.map(|spans| (&spans[..], 0, &theme.syntax));
+            let tint = spans.map(|spans| (&spans[..], byte(source, skip), &theme.syntax));
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw_tinted(canvas, fonts, glyphs, &laid, (code, top), theme.text, tint);
         }
+    }
+}
+
+/// Сколько символов строки пропустить слева, чтобы найденное `found` поместилось в `room`
+/// ячеек вместе с десятком символов после него; начало найденного не пропускается.
+fn skip(found: (usize, usize), room: usize) -> usize {
+    if found.1 <= room {
+        return 0;
+    }
+
+    (found.1 + 10).saturating_sub(room).min(found.0)
+}
+
+/// Байт, с которого начинается символ номер `index` строки `text`.
+fn byte(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map_or(text.len(), |(at, _)| at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_match_shifts_the_line_into_view() {
+        assert_eq!(skip((5, 10), 80), 0);
+        assert_eq!(skip((100, 110), 80), 40);
+        // Найденное длиннее места: видно его начало.
+        assert_eq!(skip((100, 300), 80), 100);
+        assert_eq!(byte("аб", 1), 2);
     }
 }

@@ -647,6 +647,7 @@ impl App {
 
                     paint::FoundRow {
                         text: &line.text,
+                        colors: &line.colors,
                         found: line.found,
                         name,
                         place: format!("{name}:{}", line.line + 1),
