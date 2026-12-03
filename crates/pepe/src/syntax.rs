@@ -45,6 +45,17 @@ impl Class {
         let kind = capture.split('.').next().unwrap_or_default();
         Some(match kind {
             _ if capture == "variable.builtin" => Self::Keyword,
+            _ if capture.starts_with("variable.other.member") => Self::Property,
+            _ if capture.starts_with("diff.plus") => Self::String,
+            _ if capture.starts_with("diff.minus") => Self::Tag,
+            _ if capture.starts_with("diff.delta") => Self::Type,
+            _ if capture.starts_with("markup.heading") => Self::Function,
+            _ if capture.starts_with("markup.link") => Self::Property,
+            _ if capture.starts_with("markup.raw") => Self::String,
+            _ if capture.starts_with("markup.bold") || capture.starts_with("markup.italic") => {
+                Self::Type
+            }
+            "namespace" => Self::Type,
             "keyword" => Self::Keyword,
             "string" | "escape" => Self::String,
             "comment" => Self::Comment,
@@ -80,11 +91,35 @@ pub enum Language {
     Css,
     Sql,
     Markdown,
+    Yaml,
+    Shell,
+    Make,
+    Toml,
+    Xml,
+    Python,
+    Go,
+    Ini,
+    Java,
+    C,
+    Cpp,
+    Lua,
+    Diff,
+    Graphql,
+    Ruby,
+}
+
+/// Правила подсветки из Helix (`queries/`, лицензия MPL-2.0 в `queries/LICENSE`): подробнее
+/// правил самих грамматик. Правило, которое не подходит к версии грамматики, не собирается -
+/// тогда подсветка берёт правила грамматики.
+macro_rules! helix {
+    ($name:literal) => {
+        include_str!(concat!("../queries/", $name, ".scm"))
+    };
 }
 
 impl Language {
     /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 9] = [
+    pub const MODULES: [&'static str; 24] = [
         "php",
         "javascript",
         "typescript",
@@ -94,22 +129,64 @@ impl Language {
         "css",
         "sql",
         "markdown",
+        "yaml",
+        "shell",
+        "make",
+        "toml",
+        "xml",
+        "python",
+        "go",
+        "ini",
+        "java",
+        "c",
+        "cpp",
+        "lua",
+        "diff",
+        "graphql",
+        "ruby",
     ];
 
-    /// Язык файла по расширению.
+    /// Язык файла по имени и расширению.
     pub fn of(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_str()?;
+        let by_name = match name {
+            "Makefile" | "makefile" | "GNUmakefile" => Some(Self::Make),
+            ".bashrc" | ".bash_profile" | ".profile" | ".zshrc" => Some(Self::Shell),
+            ".env" | ".editorconfig" | ".gitconfig" => Some(Self::Ini),
+            "Gemfile" | "Rakefile" => Some(Self::Ruby),
+            _ if name.starts_with(".env.") => Some(Self::Ini),
+            _ => None,
+        };
+        if by_name.is_some() {
+            return by_name;
+        }
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match extension.as_str() {
             "php" => Self::Php,
             "js" | "mjs" | "cjs" | "jsx" => Self::JavaScript,
-            "ts" => Self::TypeScript,
+            "ts" | "mts" | "cts" => Self::TypeScript,
             "tsx" => Self::Tsx,
             "rs" => Self::Rust,
             "html" | "htm" => Self::Html,
-            "json" => Self::Json,
+            "json" | "jsonc" => Self::Json,
             "css" => Self::Css,
             "sql" => Self::Sql,
             "md" | "markdown" => Self::Markdown,
+            "yaml" | "yml" => Self::Yaml,
+            "sh" | "bash" | "zsh" => Self::Shell,
+            "mk" | "mak" => Self::Make,
+            "toml" => Self::Toml,
+            "xml" | "xsd" | "xsl" | "svg" | "plist" | "dist" => Self::Xml,
+            "py" | "pyi" => Self::Python,
+            "go" => Self::Go,
+            "ini" | "cfg" | "conf" | "properties" | "env" => Self::Ini,
+            "java" => Self::Java,
+            "c" | "h" => Self::C,
+            "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Self::Cpp,
+            "lua" => Self::Lua,
+            "diff" | "patch" => Self::Diff,
+            "graphql" | "gql" => Self::Graphql,
+            "rb" | "rake" | "gemspec" => Self::Ruby,
             _ => return None,
         })
     }
@@ -117,16 +194,10 @@ impl Language {
     /// Имя языка, каким его знают языковые серверы.
     pub fn id(self) -> &'static str {
         match self {
-            Self::Php => "php",
-            Self::JavaScript => "javascript",
-            Self::TypeScript => "typescript",
             Self::Tsx => "typescriptreact",
-            Self::Rust => "rust",
-            Self::Html => "html",
-            Self::Json => "json",
-            Self::Css => "css",
-            Self::Sql => "sql",
-            Self::Markdown => "markdown",
+            Self::Shell => "shellscript",
+            Self::Make => "makefile",
+            other => Self::MODULES[other.module()],
         }
     }
 
@@ -142,58 +213,169 @@ impl Language {
             Self::Css => 6,
             Self::Sql => 7,
             Self::Markdown => 8,
+            Self::Yaml => 9,
+            Self::Shell => 10,
+            Self::Make => 11,
+            Self::Toml => 12,
+            Self::Xml => 13,
+            Self::Python => 14,
+            Self::Go => 15,
+            Self::Ini => 16,
+            Self::Java => 17,
+            Self::C => 18,
+            Self::Cpp => 19,
+            Self::Lua => 20,
+            Self::Diff => 21,
+            Self::Graphql => 22,
+            Self::Ruby => 23,
         }
     }
 
-    /// Грамматика и запрос подсветки: у TypeScript запрос дополняет запрос JavaScript.
-    fn grammar(self) -> (tree_sitter::Language, String) {
+    /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
+    /// самой грамматики.
+    fn grammar(self) -> (tree_sitter::Language, [String; 2]) {
+        fn pair(
+            grammar: impl Into<tree_sitter::Language>,
+            helix: &str,
+            own: &str,
+        ) -> (tree_sitter::Language, [String; 2]) {
+            (grammar.into(), [helix.to_owned(), own.to_owned()])
+        }
         let typescript = || {
-            let (own, base) = (
+            format!(
+                "{}\n{}",
                 tree_sitter_typescript::HIGHLIGHTS_QUERY,
-                tree_sitter_javascript::HIGHLIGHT_QUERY,
-            );
-
-            format!("{own}\n{base}")
+                tree_sitter_javascript::HIGHLIGHT_QUERY
+            )
         };
         match self {
-            // Запрос грамматики PHP не красит обращение через `::` к константе класса
+            // Запросы PHP не красят обращение через `::` к константе класса
             // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
             Self::Php => (
                 tree_sitter_php::LANGUAGE_PHP.into(),
-                format!("{}\n{PHP_SCOPES}", tree_sitter_php::HIGHLIGHTS_QUERY),
+                [
+                    format!("{}\n{PHP_SCOPES}", helix!("php")),
+                    format!("{}\n{PHP_SCOPES}", tree_sitter_php::HIGHLIGHTS_QUERY),
+                ],
             ),
-            Self::JavaScript => (
-                tree_sitter_javascript::LANGUAGE.into(),
-                tree_sitter_javascript::HIGHLIGHT_QUERY.into(),
+            Self::JavaScript => pair(
+                tree_sitter_javascript::LANGUAGE,
+                helix!("javascript"),
+                tree_sitter_javascript::HIGHLIGHT_QUERY,
             ),
             Self::TypeScript => (
                 tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                typescript(),
+                [helix!("typescript").to_owned(), typescript()],
             ),
-            Self::Tsx => (tree_sitter_typescript::LANGUAGE_TSX.into(), typescript()),
-            Self::Rust => (
-                tree_sitter_rust::LANGUAGE.into(),
-                tree_sitter_rust::HIGHLIGHTS_QUERY.into(),
+            Self::Tsx => (
+                tree_sitter_typescript::LANGUAGE_TSX.into(),
+                [helix!("tsx").to_owned(), typescript()],
             ),
-            Self::Html => (
-                tree_sitter_html::LANGUAGE.into(),
-                tree_sitter_html::HIGHLIGHTS_QUERY.into(),
+            Self::Rust => pair(
+                tree_sitter_rust::LANGUAGE,
+                helix!("rust"),
+                tree_sitter_rust::HIGHLIGHTS_QUERY,
             ),
-            Self::Json => (
-                tree_sitter_json::LANGUAGE.into(),
-                tree_sitter_json::HIGHLIGHTS_QUERY.into(),
+            Self::Html => pair(
+                tree_sitter_html::LANGUAGE,
+                helix!("html"),
+                tree_sitter_html::HIGHLIGHTS_QUERY,
             ),
-            Self::Css => (
-                tree_sitter_css::LANGUAGE.into(),
-                tree_sitter_css::HIGHLIGHTS_QUERY.into(),
+            Self::Json => pair(
+                tree_sitter_json::LANGUAGE,
+                helix!("json"),
+                tree_sitter_json::HIGHLIGHTS_QUERY,
             ),
-            Self::Sql => (
-                tree_sitter_sequel::LANGUAGE.into(),
-                tree_sitter_sequel::HIGHLIGHTS_QUERY.into(),
+            Self::Css => pair(
+                tree_sitter_css::LANGUAGE,
+                helix!("css"),
+                tree_sitter_css::HIGHLIGHTS_QUERY,
+            ),
+            Self::Sql => pair(
+                tree_sitter_sequel::LANGUAGE,
+                helix!("sql"),
+                tree_sitter_sequel::HIGHLIGHTS_QUERY,
             ),
             // Markdown размечает `markdown::classes`, грамматика ему не нужна: пустой запрос
             // ничего не красит.
-            Self::Markdown => (tree_sitter_json::LANGUAGE.into(), String::new()),
+            Self::Markdown => pair(tree_sitter_json::LANGUAGE, "", ""),
+            Self::Yaml => pair(
+                tree_sitter_yaml::LANGUAGE,
+                helix!("yaml"),
+                tree_sitter_yaml::HIGHLIGHTS_QUERY,
+            ),
+            Self::Shell => pair(
+                tree_sitter_bash::LANGUAGE,
+                helix!("bash"),
+                tree_sitter_bash::HIGHLIGHT_QUERY,
+            ),
+            Self::Make => pair(
+                tree_sitter_make::LANGUAGE,
+                helix!("make"),
+                tree_sitter_make::HIGHLIGHTS_QUERY,
+            ),
+            Self::Toml => pair(
+                tree_sitter_toml_ng::LANGUAGE,
+                helix!("toml"),
+                tree_sitter_toml_ng::HIGHLIGHTS_QUERY,
+            ),
+            Self::Xml => pair(
+                tree_sitter_xml::LANGUAGE_XML,
+                helix!("xml"),
+                tree_sitter_xml::XML_HIGHLIGHT_QUERY,
+            ),
+            Self::Python => pair(
+                tree_sitter_python::LANGUAGE,
+                helix!("python"),
+                tree_sitter_python::HIGHLIGHTS_QUERY,
+            ),
+            Self::Go => pair(
+                tree_sitter_go::LANGUAGE,
+                helix!("go"),
+                tree_sitter_go::HIGHLIGHTS_QUERY,
+            ),
+            Self::Ini => pair(
+                tree_sitter_ini::LANGUAGE,
+                helix!("ini"),
+                tree_sitter_ini::HIGHLIGHTS_QUERY,
+            ),
+            Self::Java => pair(
+                tree_sitter_java::LANGUAGE,
+                helix!("java"),
+                tree_sitter_java::HIGHLIGHTS_QUERY,
+            ),
+            Self::C => pair(
+                tree_sitter_c::LANGUAGE,
+                helix!("c"),
+                tree_sitter_c::HIGHLIGHT_QUERY,
+            ),
+            Self::Cpp => (
+                tree_sitter_cpp::LANGUAGE.into(),
+                [
+                    helix!("cpp").to_owned(),
+                    format!(
+                        "{}\n{}",
+                        tree_sitter_c::HIGHLIGHT_QUERY,
+                        tree_sitter_cpp::HIGHLIGHT_QUERY
+                    ),
+                ],
+            ),
+            Self::Lua => pair(
+                tree_sitter_lua::LANGUAGE,
+                helix!("lua"),
+                tree_sitter_lua::HIGHLIGHTS_QUERY,
+            ),
+            Self::Diff => pair(
+                tree_sitter_diff::LANGUAGE,
+                helix!("diff"),
+                tree_sitter_diff::HIGHLIGHTS_QUERY,
+            ),
+            Self::Graphql => pair(tree_sitter_graphql::LANGUAGE, helix!("graphql"), ""),
+            Self::Ruby => pair(
+                tree_sitter_ruby::LANGUAGE,
+                helix!("ruby"),
+                tree_sitter_ruby::HIGHLIGHTS_QUERY,
+            ),
         }
     }
 }
@@ -213,12 +395,19 @@ struct Grammar {
 
 impl Grammar {
     fn new(language: Language) -> Result<Self, String> {
-        let (grammar, source) = language.grammar();
+        let (grammar, sources) = language.grammar();
         let mut parser = Parser::new();
         parser
             .set_language(&grammar)
             .map_err(|error| error.to_string())?;
-        let query = Query::new(&grammar, &source).map_err(|error| error.to_string())?;
+        // Первый запрос, который собирается к этой версии грамматики.
+        let mut failure = String::new();
+        let query = sources.iter().find_map(|source| {
+            Query::new(&grammar, source)
+                .map_err(|error| failure = error.to_string())
+                .ok()
+        });
+        let query = query.ok_or(failure)?;
         let classes = query
             .capture_names()
             .iter()
@@ -695,6 +884,47 @@ mod tests {
     }
 
     #[test]
+    fn every_language_has_a_working_query_and_helix_rules_fit() {
+        let all = [
+            Language::Php,
+            Language::JavaScript,
+            Language::TypeScript,
+            Language::Tsx,
+            Language::Rust,
+            Language::Html,
+            Language::Json,
+            Language::Css,
+            Language::Sql,
+            Language::Yaml,
+            Language::Shell,
+            Language::Make,
+            Language::Toml,
+            Language::Xml,
+            Language::Python,
+            Language::Go,
+            Language::Ini,
+            Language::Java,
+            Language::C,
+            Language::Cpp,
+            Language::Lua,
+            Language::Diff,
+            Language::Graphql,
+            Language::Ruby,
+        ];
+        let mut unfit = Vec::new();
+        for language in all {
+            assert!(Grammar::new(language).is_ok(), "{language:?}");
+            let (grammar, [helix, _]) = language.grammar();
+            if let Err(error) = Query::new(&grammar, &helix) {
+                unfit.push(format!("{language:?}: {error}"));
+            }
+        }
+        // Правила Helix, не подходящие к грамматике, видны здесь: для них подсветка берёт
+        // правила самой грамматики.
+        eprintln!("правила Helix не подошли: {unfit:#?}");
+    }
+
+    #[test]
     fn class_constant_access_is_colored() {
         let line = colored(
             Language::Php,
@@ -851,9 +1081,16 @@ mod tests {
     fn language_is_known_by_the_extension() {
         assert_eq!(Language::of(Path::new("a/B.PHP")), Some(Language::Php));
         assert_eq!(Language::of(Path::new("x.tsx")), Some(Language::Tsx));
-        assert_eq!(Language::of(Path::new("Makefile")), None);
+        assert_eq!(
+            Language::of(Path::new("app/Makefile")),
+            Some(Language::Make)
+        );
+        assert_eq!(Language::of(Path::new(".env.local")), Some(Language::Ini));
+        assert_eq!(Language::of(Path::new("ci.yml")), Some(Language::Yaml));
         assert_eq!(Language::of(Path::new("x.md")), Some(Language::Markdown));
         assert_eq!(Language::of(Path::new("x.txt")), None);
         assert_eq!(Language::MODULES[Language::Tsx.module()], "typescript");
+        assert_eq!(Language::MODULES[Language::Ruby.module()], "ruby");
+        assert_eq!(Language::Shell.id(), "shellscript");
     }
 }

@@ -68,6 +68,7 @@ impl App {
                     let on = now.languages[module];
                     let state = match (on, self.provided.get(&module)) {
                         (false, _) => "выключен",
+                        _ if !crate::lsp::has_server(module) => "только подсветка",
                         (_, _) if self.providing.contains(&module) => "готовлю языковой сервер…",
                         (_, Some(command)) if command.is_empty() => "только подсветка",
                         (_, Some(command)) if self.services.contains_key(command) => {

@@ -263,10 +263,8 @@ mod tests {
             "language.php = off\nlanguage.rust = on # да\nlanguage.cobol = on\nlanguage.html = maybe\n",
         );
 
-        assert_eq!(
-            settings.languages,
-            [false, true, true, true, true, true, true, true, true]
-        );
+        assert!(!settings.languages[0]);
+        assert!(settings.languages[1..].iter().all(|&on| on));
         assert_eq!(
             problems,
             [
