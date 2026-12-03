@@ -51,6 +51,7 @@ mod pointer;
 mod problems;
 mod project;
 mod prompt;
+mod servers;
 mod setup;
 mod talk;
 mod vcs;
@@ -323,7 +324,7 @@ struct App {
     /// Строки открытых файлов, изменённые от ревизии просмотра.
     changes: HashMap<PathBuf, Arc<Vec<usize>>>,
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
-    services: HashMap<String, defs::Service>,
+    services: HashMap<String, servers::Service>,
     commands: [String; Language::MODULES.len()],
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
     back: Vec<(PathBuf, Cursor)>,
