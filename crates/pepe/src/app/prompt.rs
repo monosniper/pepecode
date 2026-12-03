@@ -478,6 +478,17 @@ impl App {
         if let Some((_, cursor)) = self.landing.take_if(|(path, _)| shown == Some(path)) {
             let select = false;
             self.act(Command::Place { cursor, select }, Follow::Reveal);
+            // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:
+            // у самого края его не видно в окружении.
+            if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) {
+                let page = super::rows(surface.window(), self.split) as f64;
+                let row = editor.row_of(editor.cursor().line) as f64;
+                let edge = (page / 4.0).floor();
+                if row < editor.top() + edge || row > editor.top() + page - 1.0 - edge {
+                    editor.apply(Command::Scroll(row - (page / 2.0).floor() - editor.top()));
+                    self.redraw();
+                }
+            }
         }
     }
 }
