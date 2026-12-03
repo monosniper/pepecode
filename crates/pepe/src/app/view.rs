@@ -30,6 +30,10 @@ pub(super) struct Parsed {
     pub(super) up_lines: Arc<Vec<usize>>,
     /// Готовое для предпросмотра справа (Markdown, таблица), разобранное в фоне.
     pub(super) preview: Option<crate::preview::Preview>,
+    /// Строки, изменённые от ревизии просмотра, по сведениям git.
+    pub(super) changes: Arc<Vec<usize>>,
+    /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
+    pub(super) blame: Option<Arc<Vec<Option<crate::git::Blame>>>>,
 }
 
 /// Вид вкладки вместо текста.

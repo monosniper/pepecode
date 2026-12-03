@@ -63,7 +63,7 @@ impl App {
     /// Ответ git о строках файла `path`.
     pub(super) fn blamed(&mut self, path: PathBuf, lines: Vec<Option<Blame>>) {
         if self.tab_of(&path).is_some() {
-            self.blames.insert(path, Arc::new(lines));
+            self.parsed.entry(path).or_default().blame = Some(Arc::new(lines));
             self.redraw();
         }
     }
@@ -73,7 +73,10 @@ impl App {
         self.blaming = !self.blaming;
         match self.blaming {
             true => (0..self.tabs.len()).for_each(|index| self.blame(index)),
-            false => self.blames.clear(),
+            false => self
+                .parsed
+                .values_mut()
+                .for_each(|parsed| parsed.blame = None),
         }
         if self.blaming && self.base.is_some() {
             self.say("в окне просмотра ветки авторы строк не показываются".into());
@@ -87,7 +90,7 @@ impl App {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
-        let blames = self.blames.get(editor.buffer().path())?;
+        let blames = self.parsed.get(editor.buffer().path())?.blame.as_ref()?;
 
         blames.iter().any(Option::is_some).then(|| blames.clone())
     }
@@ -97,7 +100,8 @@ impl App {
     pub(super) fn note(&self) -> Option<(usize, String)> {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
         let line = editor.cursor().line;
-        let blame = (self.blames.get(editor.buffer().path())?.get(line)?).as_ref()?;
+        let blames = self.parsed.get(editor.buffer().path())?.blame.as_ref()?;
+        let blame = blames.get(line)?.as_ref()?;
         let date = git::date(blame.time);
 
         Some((
@@ -110,9 +114,9 @@ impl App {
     /// правками их нет: номера строк уже не те.
     pub(super) fn changed(&self) -> Arc<Vec<usize>> {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty());
-        let changed = editor.and_then(|editor| self.changes.get(editor.buffer().path()));
+        let parsed = editor.and_then(|editor| self.parsed.get(editor.buffer().path()));
 
-        changed.cloned().unwrap_or_default()
+        parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
     }
 
     /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
@@ -349,7 +353,7 @@ impl App {
         let fresh = self.tabs.get(self.active).is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
-        self.changes.insert(path, Arc::new(lines));
+        self.parsed.entry(path.clone()).or_default().changes = Arc::new(lines);
         match first.filter(|_| fresh && self.base.is_some()) {
             Some(line) => self.act(
                 Command::Place {

@@ -295,8 +295,6 @@ impl App {
         self.parents.retain(|(file, _), _| file != path);
         self.views.remove(path);
         self.stamps.remove(path);
-        self.blames.remove(path);
-        self.changes.remove(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.

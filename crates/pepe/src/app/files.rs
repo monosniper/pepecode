@@ -265,8 +265,6 @@ impl App {
                     };
                     // Всё, что помнилось по прежнему пути, переезжает на новый.
                     self.parsed.remove(&path);
-                    self.blames.remove(&path);
-                    self.changes.remove(&path);
                     self.shut(&path);
                     if let Some(mut view) = self.views.remove(&path) {
                         // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.

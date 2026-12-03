@@ -326,8 +326,6 @@ struct App {
     /// С какого времени идёт фоновая работа и какой кадр её знака нарисован.
     busy_since: Option<Instant>,
     spun: Option<usize>,
-    /// Строки открытых файлов, изменённые от ревизии просмотра.
-    changes: HashMap<PathBuf, Arc<Vec<usize>>>,
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<String, servers::Service>,
     commands: [String; Language::MODULES.len()],
@@ -445,8 +443,6 @@ struct App {
 
     /// Вставку из буфера обмена просила строка ввода.
     pasting_prompt: bool,
-    /// Кто менял строки открытых файлов, по сведениям git.
-    blames: HashMap<PathBuf, Arc<Vec<Option<Blame>>>>,
     /// Показывать ли подпись строки под курсором: из настроек.
     blaming: bool,
     /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
@@ -2449,7 +2445,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         panning: None,
         shown_frame: None,
         stamps: HashMap::new(),
-        blames: HashMap::new(),
         base,
         label,
         viewing: None,
@@ -2458,7 +2453,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         listing_review: false,
         busy_since: None,
         spun: None,
-        changes: HashMap::new(),
         services: HashMap::new(),
         commands: settings.servers.clone(),
         indexed: None,
