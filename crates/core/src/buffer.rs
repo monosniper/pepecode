@@ -4,9 +4,12 @@ use std::{
     io::{self, BufReader},
     ops::Range,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use ropey::{Rope, RopeSlice};
+
+static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
 pub struct Buffer {
     pub(crate) path: PathBuf,
@@ -17,6 +20,8 @@ pub struct Buffer {
     pub(crate) supported: bool,
     /// Оценка сверху длины самой длинной строки, см. `longest_line`.
     longest: usize,
+    /// Номер текста: свой у каждого прочитанного текста и у каждой его правки.
+    revision: u64,
 }
 
 impl Buffer {
@@ -36,6 +41,7 @@ impl Buffer {
         Ok(Self {
             path: path.to_owned(),
             longest: longest(text.lines()),
+            revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
             text,
             line_break,
             supported,
@@ -150,6 +156,13 @@ impl Buffer {
         let last = self.text.char_to_line(range.start + text.chars().count());
         let touched = self.text.lines_at(first).take(last - first + 1);
         self.longest = self.longest.max(longest(touched));
+        self.revision = REVISIONS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Номер текста: меняется с каждой правкой, в том числе с каждой набранной буквой, и не
+    /// повторяется. В отличие от состояния редактора не возвращается при отмене правки.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 }
 

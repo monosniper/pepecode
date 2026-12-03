@@ -964,6 +964,16 @@ mod tests {
 
     /// Текст буфера с переводами строк, как он был бы записан на диск.
     #[test]
+    fn every_typed_letter_changes_the_revision() {
+        let mut editor = Editor::new(buffer("revision", "x"));
+        let first = editor.buffer().revision();
+        editor.apply(Command::Type("a".into()));
+        let second = editor.buffer().revision();
+        editor.apply(Command::Type("b".into()));
+        assert!(first != second && second != editor.buffer().revision());
+    }
+
+    #[test]
     fn brackets_and_quotes_close_themselves() {
         let mut editor = Editor::new(buffer("pairs", "x"));
         place(&mut editor, 0, 1, false);

@@ -97,7 +97,7 @@ impl App {
             method,
             language,
             file: buffer.path().to_owned(),
-            state: editor.state(),
+            state: editor.buffer().revision(),
             text: buffer.snapshot(),
             position: (cursor.line, before.encode_utf16().count()),
             hover: None,
@@ -124,7 +124,8 @@ impl App {
 
     /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
     /// событием `Served`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
-    /// ответить: не запущен, не начал работу или индексирует проект.
+    /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
+    /// отвечает и во время полной индексации проекта, а она идёт минутами.
     pub(super) fn ask_completion(&mut self) -> bool {
         let Some(editor) = self.tabs.get(self.active) else {
             return false;
@@ -136,7 +137,7 @@ impl App {
         let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
             return false;
         };
-        if !service.ready || service.working > 0 {
+        if !service.ready {
             return false;
         }
         service
@@ -148,7 +149,7 @@ impl App {
             method: "textDocument/completion",
             language,
             file: buffer.path().to_owned(),
-            state: editor.state(),
+            state: editor.buffer().revision(),
             text: buffer.snapshot(),
             position: (cursor.line, before.encode_utf16().count()),
             hover: None,
@@ -179,7 +180,7 @@ impl App {
         if service
             .opened
             .get(file)
-            .is_some_and(|(known, _)| *known == editor.state())
+            .is_some_and(|(known, _)| *known == editor.buffer().revision())
         {
             return;
         }
@@ -187,7 +188,7 @@ impl App {
             service,
             file.to_owned(),
             language,
-            editor.state(),
+            editor.buffer().revision(),
             editor.buffer().snapshot(),
         );
     }
@@ -326,7 +327,7 @@ impl App {
             method: "textDocument/definition",
             language,
             file: buffer.path().to_owned(),
-            state: editor.state(),
+            state: editor.buffer().revision(),
             text: buffer.snapshot(),
             position: (word.0, before.encode_utf16().count()),
             hover: Some(word),
@@ -373,7 +374,7 @@ impl App {
                 method: "textDocument/definition",
                 language,
                 file: path.to_owned(),
-                state: editor.state(),
+                state: editor.buffer().revision(),
                 text: editor.buffer().snapshot(),
                 position: (*line, before.encode_utf16().count()),
                 hover: None,
@@ -491,7 +492,7 @@ impl App {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let editor = self.tabs.get(self.active);
                 let same = editor.is_some_and(|editor| {
-                    editor.buffer().path() == file && editor.state() == state
+                    editor.buffer().path() == file && editor.buffer().revision() == state
                 });
                 // Ответ о слове, с которого указатель уже ушёл, не нужен.
                 let pointed =
@@ -525,9 +526,9 @@ impl App {
                 self.rest();
                 // Ответ о файле, с которого ушли или который с тех пор правили, отбрасывается.
                 let editor = self.tabs.get(self.active);
-                if editor
-                    .is_none_or(|editor| editor.buffer().path() != file || editor.state() != state)
-                {
+                if editor.is_none_or(|editor| {
+                    editor.buffer().path() != file || editor.buffer().revision() != state
+                }) {
                     return;
                 }
                 match failure {
@@ -723,12 +724,7 @@ fn tell(service: &mut Service, file: PathBuf, language: Language, state: u64, te
 fn send(service: &mut Service, question: Question) {
     let (address, state) = (lsp::uri(&question.file), question.state);
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
-    // Состояние 0 у текста, который не правили с открытия: оно одно и то же до и после
-    // того, как файл перечитан с диска.
-    // Вопрос о слове под указателем идёт часто: ради него неправленый текст не шлётся.
-    let fresh = known == Some(state)
-        && (state != 0 || question.hover.is_some() || question.parent.is_some());
-    if !fresh {
+    if known != Some(state) {
         tell(
             service,
             question.file.clone(),

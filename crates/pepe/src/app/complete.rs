@@ -1,7 +1,10 @@
 //! Автодополнение: список вариантов у курсора при наборе. Варианты даёт языковой сервер,
 //! а без него - слова открытого файла.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use pepe_core::{Command, Cursor, Editor};
 use serde_json::Value;
@@ -13,6 +16,10 @@ use super::{App, Follow, menu::Menu};
 const SHOWN: usize = 10;
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEAR: usize = 2000;
+/// Пояснение у фразы кода, развёрнутой из сокращения.
+const PHRASE: &str = "фраза";
+/// Сокращение фразы - от двух до стольких букв.
+const ABBREVIATION: usize = 6;
 
 /// Вариант дополнения.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,10 +90,7 @@ impl App {
         if !asked {
             items = words(&self.tabs[self.active], &prefix);
         }
-        items.retain(|item| {
-            matches(&item.filter, &prefix) && item.filter.trim_start_matches('$') != prefix
-        });
-        self.show_completion(file, cursor.line, start, items);
+        self.show_completion(file, items);
     }
 
     /// Ответ языкового сервера о вариантах для файла `file` в состоянии текста `state`.
@@ -95,21 +99,28 @@ impl App {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
-        if editor.buffer().path() != file || editor.state() != state {
+        if editor.buffer().path() != file || editor.buffer().revision() != state {
             return;
         }
+        self.show_completion(file, items(result));
+    }
+
+    /// Показывает варианты `items`, подходящие к слову перед курсором, а перед ними - фразы
+    /// кода, которые сокращает это слово.
+    fn show_completion(&mut self, file: PathBuf, mut items: Vec<Item>) {
+        let editor = &self.tabs[self.active];
         let cursor = editor.cursor();
         let before = editor.buffer().line(cursor.line, 0..cursor.column);
         let start = cursor.column - word_before(&before);
         let prefix: String = before.chars().skip(start).collect();
-        let mut items = items(result);
         items.retain(|item| {
-            matches(&item.filter, &prefix) && item.filter.trim_start_matches('$') != prefix
+            item.hint != PHRASE
+                && matches(&item.filter, &prefix)
+                && item.filter.trim_start_matches('$') != prefix
         });
-        self.show_completion(file, cursor.line, start, items);
-    }
-
-    fn show_completion(&mut self, file: PathBuf, line: usize, start: usize, items: Vec<Item>) {
+        let found = phrases(&self.tabs, self.active, &before, &prefix);
+        let items: Vec<Item> = found.into_iter().chain(items).collect();
+        let line = cursor.line;
         if items.is_empty() {
             return self.close_completion();
         }
@@ -333,6 +344,82 @@ fn matches(filter: &str, prefix: &str) -> bool {
     }
 
     prefix.all(|sign| filter.any(|other| other == sign))
+}
+
+/// Фразы кода, которые сокращает набранное `prefix` (`pf` - `public function`, `prf` -
+/// `private function` и `protected function`): каждое слово фразы начинается со своего куска
+/// сокращения. Фразы - подряд идущие слова из строчных букв в начале строк открытых файлов;
+/// чаще встречающиеся идут выше, строки с тем же отступом, что у курсора, весят втрое.
+/// Только в начале строки: `before` - текст строки до курсора.
+fn phrases(tabs: &[Editor], active: usize, before: &str, prefix: &str) -> Vec<Item> {
+    let indent = before.len() - prefix.len();
+    let at_start = before[..indent].chars().all(char::is_whitespace);
+    let letters = prefix.chars().all(|sign| sign.is_ascii_lowercase());
+    if !at_start || !letters || !(2..=ABBREVIATION).contains(&prefix.len()) {
+        return Vec::new();
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for (index, editor) in tabs.iter().enumerate() {
+        let buffer = editor.buffer();
+        let middle = if index == active {
+            editor.cursor().line
+        } else {
+            0
+        };
+        let lines = middle.saturating_sub(NEAR)..(middle + NEAR).min(buffer.line_count());
+        for line in lines.filter(|&line| index != active || line != middle) {
+            let text = buffer.line(line, 0..buffer.line_len(line));
+            let body = text.trim_start();
+            let weight = if text.len() - body.len() == indent {
+                3
+            } else {
+                1
+            };
+            let words: Vec<&str> = body
+                .split(' ')
+                .take_while(|word| {
+                    !word.is_empty() && word.chars().all(|sign| sign.is_ascii_lowercase())
+                })
+                .collect();
+            for count in 2..=words.len() {
+                *counts.entry(words[..count].join(" ")).or_default() += weight;
+            }
+        }
+    }
+    let mut found: Vec<(String, usize)> = counts
+        .into_iter()
+        .filter(|(phrase, _)| {
+            let words: Vec<&str> = phrase.split(' ').collect();
+
+            abbreviates(prefix, &words)
+        })
+        .collect();
+    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+    found
+        .into_iter()
+        .take(5)
+        .map(|(phrase, _)| Item {
+            label: phrase.clone(),
+            hint: PHRASE.into(),
+            filter: phrase.clone(),
+            text: phrase,
+            caret: None,
+            from: None,
+            keyword: true,
+            edits: Vec::new(),
+        })
+        .collect()
+}
+
+/// Делится ли `abbreviation` на непустые куски, с которых по порядку начинаются все `words`.
+fn abbreviates(abbreviation: &str, words: &[&str]) -> bool {
+    let Some((word, rest)) = words.split_first() else {
+        return abbreviation.is_empty();
+    };
+    (1..=abbreviation.len().min(word.len()))
+        .filter(|&take| word.starts_with(&abbreviation[..take]))
+        .any(|take| abbreviates(&abbreviation[take..], rest))
 }
 
 /// Варианты без языкового сервера: слова файла рядом с курсором, начинающиеся с набранного.
@@ -579,6 +666,16 @@ mod tests {
         assert!(found[0].keyword);
         assert_eq!(found[1].hint, "Integration\\Hook");
         assert_eq!(found[1].edits[0].0, Cursor { line: 7, column: 0 });
+    }
+
+    #[test]
+    fn abbreviation_takes_a_piece_of_every_word() {
+        assert!(abbreviates("pf", &["public", "function"]));
+        assert!(abbreviates("prf", &["private", "function"]));
+        assert!(abbreviates("prf", &["protected", "function"]));
+        assert!(abbreviates("psf", &["public", "static", "function"]));
+        assert!(!abbreviates("pf", &["public", "static", "function"]));
+        assert!(!abbreviates("pfx", &["public", "function"]));
     }
 
     #[test]

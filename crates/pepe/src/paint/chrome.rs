@@ -281,6 +281,12 @@ impl Painter {
             let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, named);
+            // Имя файла с ошибками подчёркнуто волной.
+            if self.broken.iter().any(|file| file == path) {
+                let (start, bottom) = (left + 4.0 * cell, top + line_height(scale) as i32);
+                let end = start + name.chars().count() as f32 * cell;
+                super::wave(canvas, start, end, bottom, scale, super::ERROR_COLOR);
+            }
         }
     }
 

@@ -103,6 +103,15 @@ pub(super) fn underlines(
     Arc::new(lines)
 }
 
+/// Файлы, в которых есть ошибки (не только предупреждения).
+pub(super) fn broken(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<PathBuf> {
+    let broken = problems
+        .iter()
+        .filter(|(_, list)| list.iter().any(|problem| problem.error));
+
+    broken.map(|(file, _)| file.clone()).collect()
+}
+
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
 fn problems(params: &Value) -> Vec<Problem> {
     let list = params

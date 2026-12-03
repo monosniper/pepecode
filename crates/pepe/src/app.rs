@@ -528,6 +528,7 @@ impl App {
         let underlines =
             editor.map(|editor| problems::underlines(&self.problems, editor.buffer().path()));
         self.painter.problems(underlines.unwrap_or_default());
+        self.painter.broken(problems::broken(&self.problems));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         self.painter
             .pane(&mut pane, scale, editor, self.caret, &status);
