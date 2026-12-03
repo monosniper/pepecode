@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     error::Error,
     fs,
     num::NonZeroU32,
@@ -279,6 +279,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
+    lsp: servers::Servers,
     /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
     file_ops: files::FileOps,
     /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
@@ -320,8 +322,6 @@ struct App {
     landing: Option<(PathBuf, Cursor)>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
-    /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
-    services: HashMap<String, servers::Service>,
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
     back: Vec<(PathBuf, Cursor)>,
     forward: Vec<(PathBuf, Cursor)>,
@@ -338,14 +338,6 @@ struct App {
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
     hovering: Option<(usize, usize)>,
-    /// Вопрос об определении, заданный, пока сервер языка готовился: метод и файл.
-    wish: Option<(&'static str, PathBuf)>,
-    /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
-    indexed: Option<u64>,
-    /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
-    /// нет) и модули, серверы которых сейчас готовятся.
-    provided: HashMap<usize, String>,
-    providing: HashSet<usize>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
@@ -1305,6 +1297,7 @@ impl App {
         let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
         // Индексация показывает ещё и полосу сделанного, когда сервер сообщает долю.
         let done = self
+            .lsp
             .indexed
             .filter(|_| {
                 matches!(
@@ -1498,7 +1491,7 @@ impl App {
         self.split.zoom = settings.zoom;
         if servers != settings.servers {
             // Команды из настроек сменились: серверы готовятся заново.
-            self.provided.clear();
+            self.lsp.provided.clear();
         }
         self.retire(&settings.languages);
         if languages != settings.languages {
@@ -2374,6 +2367,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        lsp: Default::default(),
         file_ops: Default::default(),
         session: Default::default(),
         review: vcs::Vcs {
@@ -2392,9 +2386,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         views: HashMap::new(),
         panning: None,
         shown_frame: None,
-        services: HashMap::new(),
-        indexed: None,
-        wish: None,
         link: None,
         parsed: HashMap::new(),
         blocks_queue: None,
@@ -2403,8 +2394,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         forward: Vec::new(),
         traveling: false,
         hovering: None,
-        provided: HashMap::new(),
-        providing: HashSet::new(),
         settings: settings.clone(),
         setup: None,
         report: Vec::new(),

@@ -33,7 +33,7 @@ impl App {
 
             return self.say(format!("языковой сервер не спрошен: {why}"));
         };
-        let command = match self.provided.get(&language.module()) {
+        let command = match self.lsp.provided.get(&language.module()) {
             Some(command) if command.is_empty() => {
                 return self.say(format!("у языка {} нет языкового сервера", language.id()));
             }
@@ -41,7 +41,7 @@ impl App {
             None => {
                 // Сервер ещё находится или ставится: вопрос запоминается и задаётся сам, когда
                 // сервер будет готов. Подпись о подготовке уже в строке статуса.
-                self.wish = Some((method, editor.buffer().path().to_owned()));
+                self.lsp.wish = Some((method, editor.buffer().path().to_owned()));
 
                 return self.warm(language);
             }
@@ -51,7 +51,7 @@ impl App {
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
-        for service in self.services.values_mut() {
+        for service in self.lsp.services.values_mut() {
             let stale: Vec<u64> = (service.asked.iter())
                 .filter(|(_, asked)| matches!(asked, Asked::Places(..)))
                 .map(|(id, _)| *id)
@@ -64,7 +64,7 @@ impl App {
             }
             service.wanted = None;
         }
-        let Some(service) = self.services.get_mut(&command) else {
+        let Some(service) = self.lsp.services.get_mut(&command) else {
             return;
         };
         service.wanted = Some(question);
@@ -92,11 +92,11 @@ impl App {
             .contains(&self.active)
             .then(|| self.language(self.active))
             .flatten()
-            .and_then(|language| self.provided.get(&language.module()).cloned());
+            .and_then(|language| self.lsp.provided.get(&language.module()).cloned());
         let command = own
-            .filter(|command| self.services.contains_key(command))
-            .or_else(|| self.services.keys().next().cloned());
-        let Some(service) = command.and_then(|command| self.services.get_mut(&command)) else {
+            .filter(|command| self.lsp.services.contains_key(command))
+            .or_else(|| self.lsp.services.keys().next().cloned());
+        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(&command)) else {
             return self.say("языковой сервер не запущен: откройте файл языка".into());
         };
         if !service.ready {
@@ -124,8 +124,8 @@ impl App {
         else {
             return;
         };
-        let command = self.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+        let command = self.lsp.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
             return;
         };
         if !service.ready || service.scanning() {
@@ -145,8 +145,8 @@ impl App {
         let Some(language) = self.language(self.active) else {
             return false;
         };
-        let command = self.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+        let command = self.lsp.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
             return false;
         };
         if !service.ready {
@@ -213,8 +213,8 @@ impl App {
         };
         let question = Question::at(editor, language, Kind::Hover(word), at);
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
-        let command = self.provided.get(&language.module());
-        if let Some(service) = command.and_then(|command| self.services.get_mut(command))
+        let command = self.lsp.provided.get(&language.module());
+        if let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command))
             && service.ready
             && !service.scanning()
         {
@@ -235,8 +235,8 @@ impl App {
             return;
         };
         let editor = &self.tabs[index];
-        let command = self.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+        let command = self.lsp.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
             return;
         };
         if !service.ready || service.scanning() || !editor.buffer().is_supported() {

@@ -1,7 +1,11 @@
 //! Языковые серверы: запуск и остановка, синхронизация текста файлов и разбор того, что
 //! сервер присылает. Сами вопросы о местах, словах и интерфейсах задаёт `defs`.
 
-use std::{collections::HashMap, path::PathBuf, thread};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    thread,
+};
 
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
@@ -129,8 +133,8 @@ impl App {
             return;
         };
         let editor = &self.tabs[index];
-        let command = self.provided.get(&language.module());
-        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+        let command = self.lsp.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(command)) else {
             return;
         };
         if !service.ready || !editor.buffer().is_supported() {
@@ -181,14 +185,14 @@ impl App {
         let module = language.module();
         if !self.has_project()
             || !self.settings.languages[module]
-            || self.providing.contains(&module)
+            || self.lsp.providing.contains(&module)
         {
             return;
         }
-        if let Some(command) = self.provided.get(&module).cloned() {
+        if let Some(command) = self.lsp.provided.get(&module).cloned() {
             return self.serve(&command, module);
         }
-        self.providing.insert(module);
+        self.lsp.providing.insert(module);
         let (custom, proxy) = (self.settings.servers[module].clone(), self.proxy.clone());
         self.begin(Work::Providing);
         thread::spawn(move || {
@@ -199,29 +203,31 @@ impl App {
 
     /// Команда языкового сервера модуля `module` готова либо сервер не удалось поставить.
     pub(super) fn provided(&mut self, module: usize, command: Result<Option<String>, String>) {
-        self.providing.remove(&module);
-        if self.providing.is_empty() {
+        self.lsp.providing.remove(&module);
+        if self.lsp.providing.is_empty() {
             self.busy.work.retain(|&work| work != Work::Providing);
         }
         match command {
             Ok(command) => {
                 let command = command.unwrap_or_default();
-                self.provided.insert(module, command.clone());
+                self.lsp.provided.insert(module, command.clone());
                 self.serve(&command, module);
                 // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан.
                 let shown = self
                     .tabs
                     .get(self.active)
                     .map(|editor| editor.buffer().path());
-                if let Some((method, _)) =
-                    self.wish.take_if(|(_, file)| shown == Some(file.as_path()))
+                if let Some((method, _)) = self
+                    .lsp
+                    .wish
+                    .take_if(|(_, file)| shown == Some(file.as_path()))
                 {
                     self.define(method);
                 }
                 self.redraw();
             }
             Err(error) => {
-                self.wish = None;
+                self.lsp.wish = None;
                 self.say(error);
             }
         }
@@ -231,7 +237,7 @@ impl App {
     /// сервера у языка нет.
     pub(super) fn serve(&mut self, command: &str, module: usize) {
         if command.is_empty()
-            || self.services.contains_key(command)
+            || self.lsp.services.contains_key(command)
             || !self.settings.languages[module]
         {
             return;
@@ -261,7 +267,7 @@ impl App {
                     legend: Vec::new(),
                     scanned: false,
                 };
-                self.services.insert(command.to_owned(), service);
+                self.lsp.services.insert(command.to_owned(), service);
             }
             Err(error) => self.say(error),
         }
@@ -270,6 +276,7 @@ impl App {
     /// Ответ языкового сервера с номером запуска `id` на запрос редактора.
     pub(super) fn served(&mut self, id: u64, message: Value) {
         let found = self
+            .lsp
             .services
             .iter_mut()
             .find(|(_, service)| service.server.id == id);
@@ -296,8 +303,8 @@ impl App {
                 // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
                 (_, Some("report")) => {
                     let busy = service.working > 0;
-                    let indexed = done.or(self.indexed).filter(|_| busy);
-                    if std::mem::replace(&mut self.indexed, indexed) != indexed {
+                    let indexed = done.or(self.lsp.indexed).filter(|_| busy);
+                    if std::mem::replace(&mut self.lsp.indexed, indexed) != indexed {
                         self.redraw();
                     }
                     return;
@@ -306,7 +313,7 @@ impl App {
             }
             // Доля сделанного, если сервер её сообщает, идёт в подпись индексации.
             let busy = service.working > 0;
-            self.indexed = done.or(self.indexed).filter(|_| busy);
+            self.lsp.indexed = done.or(self.lsp.indexed).filter(|_| busy);
             ask(service);
             // Знаки интерфейсов всех вкладок пересчитываются один раз - когда первый скан
             // закончился.
@@ -348,7 +355,7 @@ impl App {
                 // Сервер, который не начал работу, останавливается: следующий вопрос
                 // запустит его заново.
                 let command = command.clone();
-                self.services.remove(&command);
+                self.lsp.services.remove(&command);
                 self.rest();
                 self.say(failure);
             }
@@ -397,9 +404,11 @@ impl App {
 
     /// Языковой сервер с номером запуска `id` завершился: следующий вопрос запустит его заново.
     pub(super) fn stopped(&mut self, id: u64) {
-        let before = self.services.len();
-        self.services.retain(|_, service| service.server.id != id);
-        if self.services.len() != before {
+        let before = self.lsp.services.len();
+        self.lsp
+            .services
+            .retain(|_, service| service.server.id != id);
+        if self.lsp.services.len() != before {
             // Ошибки остановленного сервера уже никто не обновит.
             self.checks.served.clear();
             self.remerge_all();
@@ -410,13 +419,13 @@ impl App {
 
     /// Останавливает серверы, которые не нужны ни одному из включённых языков `languages`.
     pub(super) fn retire(&mut self, languages: &[bool]) {
-        let provided = &self.provided;
-        self.services.retain(|command, _| {
+        let provided = &self.lsp.provided;
+        self.lsp.services.retain(|command, _| {
             provided
                 .iter()
                 .any(|(&module, kept)| languages[module] && kept == command)
         });
-        if self.services.is_empty() {
+        if self.lsp.services.is_empty() {
             self.checks.served.clear();
             self.remerge_all();
         }
@@ -425,7 +434,7 @@ impl App {
 
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
     pub(super) fn stop_servers(&mut self) {
-        self.services.clear();
+        self.lsp.services.clear();
         self.checks.served.clear();
         self.checks.checked.clear();
         self.remerge_all();
@@ -435,7 +444,7 @@ impl App {
     /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла
     /// и читают его с диска, вопрос о нём отменяется.
     pub(super) fn shut(&mut self, file: &std::path::Path) {
-        for service in self.services.values_mut() {
+        for service in self.lsp.services.values_mut() {
             if service.opened.remove(file).is_some() {
                 let document = json!({"textDocument": {"uri": lsp::uri(file)}});
                 service
@@ -460,11 +469,16 @@ impl App {
         self.busy
             .work
             .retain(|&work| ![Work::Defining, Work::Indexing, Work::Referencing].contains(&work));
-        if self.services.values().any(Service::scanning) {
+        if self.lsp.services.values().any(Service::scanning) {
             self.busy.work.push(Work::Indexing);
-        } else if self.services.values().any(waiting) {
+        } else if self.lsp.services.values().any(waiting) {
             self.busy.work.push(Work::Defining);
-        } else if self.services.values().any(|service| service.working > 0) {
+        } else if self
+            .lsp
+            .services
+            .values()
+            .any(|service| service.working > 0)
+        {
             self.busy.work.push(Work::Referencing);
         }
         self.redraw();
@@ -571,4 +585,19 @@ pub(super) fn send(service: &mut Service, question: Question) {
         Kind::Info => Asked::Info(file),
     };
     service.asked.insert(id, asked);
+}
+
+/// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
+#[derive(Default)]
+pub(super) struct Servers {
+    /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
+    pub(super) services: HashMap<String, Service>,
+    /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
+    /// нет) и модули, серверы которых сейчас готовятся.
+    pub(super) provided: HashMap<usize, String>,
+    pub(super) providing: HashSet<usize>,
+    /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
+    pub(super) indexed: Option<u64>,
+    /// Вопрос об определении, заданный, пока сервер языка готовился: метод и файл.
+    pub(super) wish: Option<(&'static str, PathBuf)>,
 }

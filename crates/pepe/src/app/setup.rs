@@ -140,12 +140,14 @@ impl App {
                 let languages = Language::MODULES.iter().enumerate();
                 let rows = languages.map(|(module, name)| {
                     let on = now.languages[module];
-                    let state = match (on, self.provided.get(&module)) {
+                    let state = match (on, self.lsp.provided.get(&module)) {
                         (false, _) => "выключен",
                         _ if !crate::lsp::has_server(module) => "только подсветка",
-                        (_, _) if self.providing.contains(&module) => "готовлю языковой сервер…",
+                        (_, _) if self.lsp.providing.contains(&module) => {
+                            "готовлю языковой сервер…"
+                        }
                         (_, Some(command)) if command.is_empty() => "только подсветка",
-                        (_, Some(command)) if self.services.contains_key(command) => {
+                        (_, Some(command)) if self.lsp.services.contains_key(command) => {
                             "сервер запущен"
                         }
                         _ => "сервер запустится с первым открытым файлом",
