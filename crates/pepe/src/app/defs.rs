@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::PathBuf, thread};
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Event, Hit, PROVIDING};
+use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -40,6 +40,9 @@ pub(super) struct Service {
     opened: HashMap<PathBuf, (u64, i64)>,
     /// Вопрос, заданный до готовности сервера.
     wanted: Option<Question>,
+    /// Сколько работ (индексация проекта) сервер начал и не закончил: вопрос ждёт их конца,
+    /// иначе сервер ответил бы по неполному индексу.
+    working: usize,
 }
 
 impl App {
@@ -96,9 +99,7 @@ impl App {
         if service.ready {
             ask(service);
         }
-        if !self.busy.contains(&DEFINING) {
-            self.begin(DEFINING);
-        }
+        self.rest();
     }
 
     /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
@@ -153,6 +154,14 @@ impl App {
                 "procMacro": {"enable": false},
                 "checkOnSave": false,
             }),
+            // Индекс intelephense лежит в кэше редактора: следующий запуск не индексирует
+            // проект заново.
+            _ if module == Language::Php.module() => match super::vcs::cache() {
+                Some(cache) => {
+                    json!({"storagePath": cache.join("intelephense"), "clearCache": false})
+                }
+                None => Value::Null,
+            },
             _ => Value::Null,
         };
         log!("запуск языкового сервера: {command}");
@@ -165,6 +174,7 @@ impl App {
                     asked: HashMap::from([(id, Asked::Start)]),
                     opened: HashMap::new(),
                     wanted: None,
+                    working: 0,
                 };
                 self.services.insert(command.to_owned(), service);
             }
@@ -181,6 +191,21 @@ impl App {
         let Some((command, service)) = found else {
             return;
         };
+        if let Some(method) = message.get("method").and_then(Value::as_str) {
+            let kind = message
+                .pointer("/params/value/kind")
+                .and_then(Value::as_str);
+            match (method, kind) {
+                ("indexingStarted", _) | (_, Some("begin")) => service.working += 1,
+                ("indexingEnded", _) | (_, Some("end")) => {
+                    service.working = service.working.saturating_sub(1)
+                }
+                _ => return,
+            }
+            ask(service);
+
+            return self.rest();
+        }
         let number = message.get("id").and_then(Value::as_u64);
         let Some(asked) = number.and_then(|number| service.asked.remove(&number)) else {
             return;
@@ -302,23 +327,30 @@ impl App {
         self.rest();
     }
 
-    /// Снимает подпись о вопросе серверу, когда ответа не ждёт ни один вопрос.
+    /// Подпись в строке статуса о серверах: идёт индексация проекта либо вопрос ждёт ответа.
     fn rest(&mut self) {
         let waiting = |service: &Service| {
             let places = |asked| matches!(asked, &Asked::Places(..));
 
             service.wanted.is_some() || service.asked.values().any(places)
         };
-        if !self.services.values().any(waiting) {
-            self.busy.retain(|&work| work != DEFINING);
-            self.redraw();
+        self.busy
+            .retain(|&work| work != DEFINING && work != INDEXING);
+        if self.services.values().any(|service| service.working > 0) {
+            self.busy.push(INDEXING);
+        } else if self.services.values().any(waiting) {
+            self.busy.push(DEFINING);
         }
+        self.redraw();
     }
 }
 
 /// Отправляет готовому серверу отложенный вопрос: сначала текст файла, если сервер его не знает
 /// или знает другой, затем сам вопрос.
 fn ask(service: &mut Service) {
+    if service.working > 0 {
+        return;
+    }
     let Some(question) = service.wanted.take() else {
         return;
     };

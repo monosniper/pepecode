@@ -21,6 +21,8 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::{app::Event, syntax::Language};
 
+/// Уведомления сервера о ходе работы: общее для протокола и свои у intelephense.
+pub const PROGRESS: [&str; 3] = ["$/progress", "indexingStarted", "indexingEnded"];
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
 static SERVERS: AtomicU64 = AtomicU64::new(1);
@@ -92,7 +94,11 @@ impl Server {
                         replies.send((reply, None)).is_ok()
                     }
                     (Some(_), None) => proxy.send_event(Event::Served(id, message)).is_ok(),
-                    // Уведомления сервера (диагностика, ход индексации) редактору не нужны.
+                    // О ходе своей работы (индексация проекта) сервер сообщает уведомлениями.
+                    (None, Some(method)) if PROGRESS.iter().any(|name| method == name) => {
+                        proxy.send_event(Event::Served(id, message)).is_ok()
+                    }
+                    // Остальные уведомления сервера (диагностика) редактору не нужны.
                     _ => true,
                 };
                 if !sent {
@@ -374,6 +380,7 @@ pub fn initialize(root: &Path, options: Value) -> Value {
         "rootUri": uri(root),
         "workspaceFolders": [{"uri": uri(root), "name": "project"}],
         "capabilities": {
+            "window": {"workDoneProgress": true},
             "textDocument": {
                 "definition": {"linkSupport": true},
                 "implementation": {"linkSupport": true},
