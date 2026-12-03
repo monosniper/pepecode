@@ -218,6 +218,11 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
 /// класса и закрывающей скобки. Отступ оставшихся строк убран.
 fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
     let php = language == Some(Language::Php);
+    let typed: Vec<String> = match php {
+        true => block.iter().map(|line| typed_const(line)).collect(),
+        false => block.to_vec(),
+    };
+    let block = &typed[..];
     let source = format!("{}{}", if php { "<?php\n" } else { "" }, block.join("\n"));
     let colors = language.and_then(|language| preview_colors(language, source.as_bytes()));
     let skip = usize::from(php);
@@ -250,6 +255,51 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
             }
         })
         .collect()
+}
+
+/// Объявление константы PHP без типа с типом, выведенным из значения-литерала
+/// (`const A = 'x';` - `const string A = 'x';`), как его показывает IDEA. Значение-выражение
+/// (`self::B`, вызов) и константа с типом остаются как есть.
+fn typed_const(line: &str) -> String {
+    let Some(at) = line.find("const ") else {
+        return line.to_owned();
+    };
+    let (head, rest) = line.split_at(at + "const ".len());
+    let modifiers = ["public", "protected", "private", "final"];
+    let before_ok = head[..at]
+        .split_whitespace()
+        .all(|word| modifiers.contains(&word));
+    let Some((name, value)) = rest.split_once('=') else {
+        return line.to_owned();
+    };
+    // Между `const` и `=` - одно имя: типа нет.
+    let mut words = name.split_whitespace();
+    let (Some(_), None) = (words.next(), words.next()) else {
+        return line.to_owned();
+    };
+    let value = value.trim().trim_end_matches(';').trim();
+    let lower = value.to_ascii_lowercase();
+    let number = value.trim_start_matches('-');
+    let kind = match () {
+        _ if value.starts_with(['\'', '"']) => "string",
+        _ if lower == "true" || lower == "false" => "bool",
+        _ if lower == "null" => "null",
+        _ if value.starts_with('[') || lower.starts_with("array(") => "array",
+        _ if !number.is_empty()
+            && number
+                .chars()
+                .all(|sign| sign.is_ascii_digit() || sign == '_') =>
+        {
+            "int"
+        }
+        _ if number.parse::<f64>().is_ok() => "float",
+        _ => return line.to_owned(),
+    };
+    if !before_ok {
+        return line.to_owned();
+    }
+
+    format!("{head}{kind} {}", rest.trim_start())
 }
 
 /// Знак эмодзи или пиктограммы: их нет в шрифте редактора.
@@ -332,6 +382,23 @@ mod tests {
             .into_iter()
             .map(|line| line.text)
             .collect()
+    }
+
+    #[test]
+    fn constant_gets_its_type_from_the_literal() {
+        let typed = |line: &str| typed_const(line);
+        assert_eq!(
+            typed("    public const A = '30fb';"),
+            "    public const string A = '30fb';"
+        );
+        assert_eq!(typed("const N = -42;"), "const int N = -42;");
+        assert_eq!(typed("const F = 1.5;"), "const float F = 1.5;");
+        assert_eq!(typed("const L = [1, 2];"), "const array L = [1, 2];");
+        assert_eq!(typed("const B = FALSE;"), "const bool B = FALSE;");
+        // Тип уже есть, значение - выражение, не объявление константы.
+        assert_eq!(typed("const string A = 'x';"), "const string A = 'x';");
+        assert_eq!(typed("const A = self::B;"), "const A = self::B;");
+        assert_eq!(typed("$a = 1;"), "$a = 1;");
     }
 
     #[test]
