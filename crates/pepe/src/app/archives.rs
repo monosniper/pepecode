@@ -121,7 +121,7 @@ impl App {
             return false;
         };
         let scale = super::scale(surface.window(), self.split);
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
         let Some((_, view)) = self.shown_archive() else {
             return false;
         };

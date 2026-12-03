@@ -140,7 +140,7 @@ impl App {
         else {
             return false;
         };
-        let over_strip = self.pointer.x >= frame.strip as f64;
+        let over_strip = self.mouse.at.x >= frame.strip as f64;
         let Some(view) = self.pdf_mut(&path) else {
             return false;
         };
@@ -159,14 +159,14 @@ impl App {
     pub(super) fn thumb_under(&mut self) -> Option<usize> {
         let frame = self.pdf_frame()?;
         if !self.pane_free()
-            || self.pointer.x < frame.strip as f64
-            || self.pointer.y >= frame.view as f64
+            || self.mouse.at.x < frame.strip as f64
+            || self.mouse.at.y >= frame.view as f64
         {
             return None;
         }
         let view = self.shown_pdf()?;
         let placed = pdf::layout(&view.document.pages, frame.thumb, frame.thumb_gap());
-        let y = self.pointer.y + view.strip.top() * frame.line as f64;
+        let y = self.mouse.at.y + view.strip.top() * frame.line as f64;
 
         placed
             .iter()

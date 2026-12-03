@@ -19,9 +19,9 @@ impl super::App {
     fn input_point(&mut self) -> Option<usize> {
         let prompt = self.prompt.as_ref()?;
         let (area, scale) = self.pane_frame()?;
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
         let input = prompt.input();
-        if self.zone != super::Zone::Pane {
+        if self.mouse.zone != super::Zone::Pane {
             return None;
         }
         match prompt.ask {
@@ -57,10 +57,10 @@ impl super::App {
             return false;
         };
         let now = std::time::Instant::now();
-        let double = (self.input_clicked.replace((now, at))).is_some_and(|(then, was)| {
+        let double = (self.mouse.input_clicked.replace((now, at))).is_some_and(|(then, was)| {
             was == at && now - then <= std::time::Duration::from_millis(400)
         });
-        let select = self.modifiers.shift_key();
+        let select = self.mouse.modifiers.shift_key();
         if let Some(prompt) = &mut self.prompt {
             match double {
                 true => prompt.select_word(at),
@@ -71,7 +71,7 @@ impl super::App {
         if let Some(peek) = &mut self.grep.peek {
             peek.focused = false;
         }
-        self.input_drag = !double;
+        self.mouse.input_drag = !double;
         self.redraw();
 
         true
@@ -79,7 +79,7 @@ impl super::App {
 
     /// Указатель двинулся при зажатой кнопке в поле ввода: выделение тянется за ним.
     pub(super) fn input_pull(&mut self) {
-        if !self.input_drag {
+        if !self.mouse.input_drag {
             return;
         }
         if let Some(at) = self.input_point()

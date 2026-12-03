@@ -41,7 +41,7 @@ impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
     pub(super) fn word_under(&self) -> Option<Word> {
         let editor = self.tabs.get(self.active)?;
-        let cursor = self.pointed(self.pointer.y)?;
+        let cursor = self.pointed(self.mouse.at.y)?;
         let signs: Vec<char> = editor.buffer().line_chars(cursor.line).collect();
         if cursor.column >= signs.len() {
             return None;
@@ -63,8 +63,10 @@ impl App {
     /// Указатель двинулся: если он встал на другое слово, прежняя подсказка гаснет, а о новом
     /// слове спросят, когда указатель на нём постоит.
     pub(super) fn linger(&mut self) {
-        let calm =
-            self.pane_free() && !self.dragging && !self.modifiers.control_key() && !self.hovered;
+        let calm = self.pane_free()
+            && !self.mouse.dragging
+            && !self.mouse.modifiers.control_key()
+            && !self.mouse.hovered;
         let text =
             (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);

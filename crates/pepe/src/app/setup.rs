@@ -266,7 +266,7 @@ impl App {
             Key::Named(NamedKey::ArrowDown) => self.setup = Some((section, (row + 1).min(last))),
             Key::Named(NamedKey::ArrowUp) => self.setup = Some((section, row.saturating_sub(1))),
             Key::Named(NamedKey::Tab) => {
-                let step = if self.modifiers.shift_key() {
+                let step = if self.mouse.modifiers.shift_key() {
                     SECTIONS.len() - 1
                 } else {
                     1
@@ -291,7 +291,7 @@ impl App {
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
         let rows = self.setup_rows(section);
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
         match self
             .painter
             .form_spot(point, scale, SECTIONS.len(), &rows, area)

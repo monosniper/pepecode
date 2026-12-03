@@ -118,7 +118,7 @@ impl App {
         if self.shown_picture().is_none() {
             return false;
         }
-        let anchor = (self.pointer.x, self.pointer.y);
+        let anchor = (self.mouse.at.x, self.mouse.at.y);
         self.zoom_by(PER_LINE.powf(-lines as f32), anchor);
 
         true
@@ -131,7 +131,7 @@ impl App {
         if !self.pane_free() {
             return None;
         }
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
 
         self.painter.zoom_button(point, scale, room)
     }
@@ -141,7 +141,7 @@ impl App {
         let Some((room, _)) = self.picture_room() else {
             return false;
         };
-        let inside = self.pointer.y >= 0.0 && self.pointer.y < room.1 as f64;
+        let inside = self.mouse.at.y >= 0.0 && self.mouse.at.y < room.1 as f64;
 
         self.shown_picture().is_some()
             && self.pane_free()
@@ -158,7 +158,7 @@ impl App {
         let Some((room, scale)) = self.picture_room() else {
             return false;
         };
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
 
         self.picture_view(&path)
             .is_some_and(|view| view.video.is_some())
@@ -184,7 +184,7 @@ impl App {
             Some(1) => self.zoom_toggle(),
             Some(_) => self.zoom_by(STEP, middle),
             None if self.over_picture() => {
-                self.panning = Some((self.pointer.x, self.pointer.y));
+                self.mouse.panning = Some((self.mouse.at.x, self.mouse.at.y));
                 self.aim();
             }
             None => return false,
@@ -195,14 +195,14 @@ impl App {
 
     /// Указатель двинулся при зажатой кнопке над картинкой: картинка едет за ним.
     pub(super) fn picture_pull(&mut self) {
-        let Some(last) = self.panning else {
+        let Some(last) = self.mouse.panning else {
             return;
         };
         let (Some((path, size)), Some(zoom)) = (self.shown_picture(), self.picture_zoom()) else {
             return;
         };
-        let now = (self.pointer.x, self.pointer.y);
-        self.panning = Some(now);
+        let now = (self.mouse.at.x, self.mouse.at.y);
+        self.mouse.panning = Some(now);
         let shift = f64::from(zoom.scale);
         let center = (
             zoom.center.0 - (now.0 - last.0) / shift,

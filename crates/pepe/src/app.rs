@@ -13,10 +13,9 @@ use pepe_core::{Buffer, Command, Cursor, Editor, Entry, Snapshot, Tree};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::PhysicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
-    keyboard::ModifiersState,
     platform::wayland::WindowAttributesExtWayland,
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
     window::{CursorIcon, ResizeDirection, Window, WindowId},
@@ -279,6 +278,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
+    mouse: pointer::Mouse,
     /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
     lsp: servers::Servers,
     /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
@@ -344,19 +345,8 @@ struct App {
     menu: Option<menu::Menu>,
     /// Предпросмотр Markdown включён: Ctrl+Shift+V.
     markdown: bool,
-    /// Тянут границу предпросмотра Markdown.
-    sizing: bool,
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
-    /// Протяжка выделения в поле ввода окошка и прошлое нажатие в нём: второе подряд в то же
-    /// место выделяет слово.
-    input_drag: bool,
-    input_clicked: Option<(Instant, usize)>,
-    /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
-    title_clicked: Option<Instant>,
-    /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
-    hot: paint::Hover,
-    pointing: bool,
     /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
     /// номеров строк.
     menu_at: Option<(f64, f64)>,
@@ -375,8 +365,6 @@ struct App {
     pasting_prompt: bool,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
     views: view::Views,
-    /// Картинку тянут мышью: прошлое место указателя.
-    panning: Option<(f64, f64)>,
     shown_frame: Option<usize>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного.
@@ -387,8 +375,6 @@ struct App {
     split: Split,
     /// Ширина, с которой спрятанная панель покажется снова.
     kept: f32,
-    /// Границу панели тянут мышью.
-    resizing: bool,
     /// Клавиши принимает панель файлов, а не редактор.
     browsing: bool,
     /// Верхний видимый ряд вкладок.
@@ -407,31 +393,11 @@ struct App {
     shown: f64,
     /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
     scrolled: Option<Instant>,
-    /// Указатель стоит на полосе прокрутки.
-    hovered: bool,
-    /// Ползунок взят мышью на столько пикселей ниже своего верха.
-    grabbed: Option<f64>,
-    /// Указатель мыши в пикселях от левого верхнего угла окна.
-    mouse: PhysicalPosition<f64>,
-    /// Он же от левого верхнего угла редактора.
-    pointer: PhysicalPosition<f64>,
-    zone: Zone,
-    /// Вид указателя, выставленный окну.
-    icon: CursorIcon,
-    /// Левая кнопка мыши зажата после нажатия в тексте.
-    dragging: bool,
-    /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
-    dragged: Option<Instant>,
-    modifiers: ModifiersState,
     focused: bool,
     /// Время последнего действия с курсором: от него отсчитывается мигание.
     blinked: Instant,
     /// Виден ли курсор по расчёту последнего кадра.
     caret: bool,
-    /// Время и место прошлого нажатия кнопки мыши: по ним распознаётся двойной клик.
-    clicked: Option<(Instant, Cursor)>,
-    /// Сколько нажатий подряд пришлось в одно место.
-    clicks: usize,
     guard: Guard,
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
@@ -600,7 +566,7 @@ impl App {
             if std::mem::replace(&mut self.shown, editor.top()) != editor.top() {
                 self.scrolled = Some(now);
             }
-            let held = self.hovered || self.grabbed.is_some();
+            let held = self.mouse.hovered || self.mouse.grabbed.is_some();
             bar = bar_alpha(held, self.scrolled.map(|at| now - at));
             if bar == 0 {
                 self.scrolled = None;
@@ -965,7 +931,7 @@ impl App {
             }
         }
         let mut title = Canvas::new(&mut frame, stride, layout.title);
-        let hovered = match self.zone {
+        let hovered = match self.mouse.zone {
             Zone::Title(button) => button,
             _ => None,
         };
@@ -1056,7 +1022,7 @@ impl App {
     /// Указатель над самой вкладкой: в области редактора, и её не закрывают окошки поиска,
     /// всплывающий список, вопрос о файле или настройки.
     pub(super) fn pane_free(&self) -> bool {
-        self.zone == Zone::Pane
+        self.mouse.zone == Zone::Pane
             && !self.grepping()
             && !self.listing_modal()
             && self.menu.is_none()
@@ -1133,7 +1099,7 @@ impl App {
         let noticed = self.guard.acted() | self.notice.take().is_some();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
-        self.dragging = false;
+        self.mouse.dragging = false;
         self.scroller.stop();
         self.sideways.stop();
         self.blinked = Instant::now();
@@ -1931,7 +1897,7 @@ impl ApplicationHandler<Event> for App {
         // Время, с которого полоса прокрутки гаснет, если её не держит указатель.
         let fade = self
             .scrolled
-            .filter(|_| !self.hovered && self.grabbed.is_none())
+            .filter(|_| !self.mouse.hovered && self.mouse.grabbed.is_none())
             .map(|at| at + BAR_HOLD);
         // Пока клавиши у панели файлов, курсор не рисуется и не мигает.
         let blinking = self.focused && !self.browsing;
@@ -1972,7 +1938,7 @@ impl ApplicationHandler<Event> for App {
             // Над списком окошка поиска по проекту колесо листает список; над предпросмотром
             // оно листает редактор, как обычно: показанная вкладка - это и есть предпросмотр.
             WindowEvent::MouseWheel { delta, phase, .. }
-                if self.grepping() && self.zone == Zone::Pane && !self.over_peek() =>
+                if self.grepping() && self.mouse.zone == Zone::Pane && !self.over_peek() =>
             {
                 let wheel = self.wheel(delta, phase);
                 let (count, page) = (self.grep.lines.len(), self.finder_page());
@@ -1996,7 +1962,7 @@ impl ApplicationHandler<Event> for App {
             }
             // Над окошком поиска файла или символа колесо листает его список.
             WindowEvent::MouseWheel { delta, phase, .. }
-                if self.listing_modal() && self.zone == Zone::Pane =>
+                if self.listing_modal() && self.mouse.zone == Zone::Pane =>
             {
                 let wheel = self.wheel(delta, phase);
                 let (count, page) = (self.hits.len(), self.finder_page());
@@ -2004,15 +1970,15 @@ impl ApplicationHandler<Event> for App {
                     self.redraw();
                 }
             }
-            WindowEvent::MouseWheel { delta, phase, .. } if self.zone == Zone::Panel => {
+            WindowEvent::MouseWheel { delta, phase, .. } if self.mouse.zone == Zone::Panel => {
                 self.roll(delta, phase);
             }
-            WindowEvent::MouseWheel { delta, phase, .. } if self.zone == Zone::Tabs => {
+            WindowEvent::MouseWheel { delta, phase, .. } if self.mouse.zone == Zone::Tabs => {
                 self.roll_tabs(delta, phase);
             }
             // Над картинкой колесо и тачпад меняют масштаб вокруг указателя.
             WindowEvent::MouseWheel { delta, phase, .. }
-                if self.zone == Zone::Pane
+                if self.mouse.zone == Zone::Pane
                     && self.tabs.get(self.active).is_some_and(|editor| {
                         self.picture_view(editor.buffer().path()).is_some()
                     }) =>
@@ -2023,7 +1989,7 @@ impl ApplicationHandler<Event> for App {
             }
             // Над архивом колесо листает список его файлов.
             WindowEvent::MouseWheel { delta, phase, .. }
-                if self.zone == Zone::Pane && self.shown_archive().is_some() =>
+                if self.mouse.zone == Zone::Pane && self.shown_archive().is_some() =>
             {
                 let wheel = self.wheel(delta, phase);
                 if self.archive_wheel(wheel) {
@@ -2032,7 +1998,7 @@ impl ApplicationHandler<Event> for App {
             }
             // Над PDF колесо листает страницы.
             WindowEvent::MouseWheel { delta, phase, .. }
-                if self.zone == Zone::Pane && self.shown_pdf().is_some() =>
+                if self.mouse.zone == Zone::Pane && self.shown_pdf().is_some() =>
             {
                 let wheel = self.wheel(delta, phase);
                 if self.pdf_wheel(wheel) {
@@ -2048,7 +2014,7 @@ impl ApplicationHandler<Event> for App {
                 };
                 let (window, now) = (surface.window(), Instant::now());
                 let scale = scale(window, self.split);
-                let sideways = self.modifiers.shift_key();
+                let sideways = self.mouse.modifiers.shift_key();
                 match delta {
                     // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
                     MouseScrollDelta::LineDelta(across, along) => {
@@ -2089,7 +2055,7 @@ impl ApplicationHandler<Event> for App {
                 self.key(event, event_loop);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.modifiers = modifiers.state();
+                self.mouse.modifiers = modifiers.state();
                 self.point_link();
             }
             WindowEvent::Focused(focused) => {
@@ -2104,14 +2070,14 @@ impl ApplicationHandler<Event> for App {
                     return;
                 };
                 let window = surface.window();
-                if self.resizing {
+                if self.mouse.resizing {
                     let scale = f64::from(scale(window, self.split));
                     let half = (f64::from(window.inner_size().width) / scale / 2.0) as f32;
                     self.split.panel = ((position.x / scale) as f32).min(half).max(PANEL_MIN);
                     window.request_redraw();
                 }
                 // Граница предпросмотра Markdown идёт за указателем: от 15 до 85% места.
-                if self.sizing {
+                if self.mouse.sizing {
                     let layout = layout(window, self.split);
                     let (left, right) = (
                         layout.pane.left as f64,
@@ -2121,11 +2087,11 @@ impl ApplicationHandler<Event> for App {
                     self.split.share = share.clamp(0.15, 0.85);
                     window.request_redraw();
                 }
-                self.mouse = position;
+                self.mouse.window = position;
                 self.point();
-                if let Some(grip) = self.grabbed {
+                if let Some(grip) = self.mouse.grabbed {
                     self.pull(grip);
-                } else if !self.dragging {
+                } else if !self.mouse.dragging {
                     self.hover(self.over_bar());
                     self.aim();
                     self.point_link();
@@ -2146,12 +2112,15 @@ impl ApplicationHandler<Event> for App {
             }
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
-                (self.dragging, self.grabbed, self.resizing) = (false, None, false);
+                (self.mouse.dragging, self.mouse.grabbed, self.mouse.resizing) =
+                    (false, None, false);
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
-                if matches!(self.zone, Zone::Title(Some(_))) || self.hot != paint::Hover::Nothing {
-                    (self.zone, self.hot) = (Zone::Pane, paint::Hover::Nothing);
-                    self.painter.hover(self.hot);
+                if matches!(self.mouse.zone, Zone::Title(Some(_)))
+                    || self.mouse.hot != paint::Hover::Nothing
+                {
+                    (self.mouse.zone, self.mouse.hot) = (Zone::Pane, paint::Hover::Nothing);
+                    self.painter.hover(self.mouse.hot);
                     self.redraw();
                 }
             }
@@ -2164,7 +2133,7 @@ impl ApplicationHandler<Event> for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.zone == Zone::Pane && self.setup.is_none() => self.open_menu(),
+            } if self.mouse.zone == Zone::Pane && self.setup.is_none() => self.open_menu(),
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
@@ -2199,33 +2168,33 @@ impl ApplicationHandler<Event> for App {
                 if pressed && self.menu.is_some() && self.menu_click() {
                     return;
                 }
-                if !pressed && self.panning.take().is_some() {
+                if !pressed && self.mouse.panning.take().is_some() {
                     self.aim();
                 }
                 if !pressed {
-                    self.input_drag = false;
+                    self.mouse.input_drag = false;
                     self.peek_release();
-                    self.sizing = false;
+                    self.mouse.sizing = false;
                 }
-                if !pressed && std::mem::take(&mut self.resizing) {
+                if !pressed && std::mem::take(&mut self.mouse.resizing) {
                     return;
                 }
                 let question = self.question().is_some();
-                match self.zone {
+                match self.mouse.zone {
                     Zone::Edge(direction) if pressed => return self.resize_window(direction),
                     // Предпросмотр нажатий не принимает: его правят в тексте слева. Отпускание над
                     // ним проходит дальше и заканчивает протяжку выделения и ползунка.
                     Zone::Aside if pressed => return,
-                    Zone::AsideGrip if pressed => return self.sizing = true,
+                    Zone::AsideGrip if pressed => return self.mouse.sizing = true,
                     Zone::Title(button) if pressed => return self.title_press(button, event_loop),
-                    Zone::Grip if pressed => return self.resizing = true,
+                    Zone::Grip if pressed => return self.mouse.resizing = true,
                     Zone::Panel if pressed => return self.pick(),
                     Zone::Tabs if pressed => return self.tab(),
                     Zone::Pane if pressed && self.setup.is_some() => return self.setup_click(),
                     Zone::Pane if pressed && self.is_welcome() => return self.greet_click(),
                     // Пока на экране вопрос о файле, текст под ним не нажимается.
                     Zone::Pane if pressed && question => {
-                        if let paint::Hover::Question(button) = self.hot {
+                        if let paint::Hover::Question(button) = self.mouse.hot {
                             self.answer(button, event_loop);
                         }
                         return;
@@ -2233,21 +2202,21 @@ impl ApplicationHandler<Event> for App {
                     Zone::Pane if pressed => self.focus(false),
                     _ => {}
                 }
-                if pressed && self.zone == Zone::Pane && self.mark_click() {
+                if pressed && self.mouse.zone == Zone::Pane && self.mark_click() {
                     return;
                 }
                 if pressed {
                     // Полоса могла появиться или пропасть под неподвижным указателем.
                     self.hover(self.over_bar());
                 }
-                if pressed && self.hovered {
-                    self.clicked = None;
+                if pressed && self.mouse.hovered {
+                    self.mouse.clicked = None;
                     self.grab();
-                } else if self.grabbed.take().is_some() {
+                } else if self.mouse.grabbed.take().is_some() {
                     self.hover(self.over_bar());
                     self.aim();
                 } else {
-                    self.dragging = pressed && self.click();
+                    self.mouse.dragging = pressed && self.click();
                 }
             }
             _ => {}
@@ -2367,6 +2336,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        mouse: Default::default(),
         lsp: Default::default(),
         file_ops: Default::default(),
         session: Default::default(),
@@ -2384,7 +2354,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         notice: problems.into_iter().next(),
         syntax: Some(syntax::start(proxy.clone())),
         views: HashMap::new(),
-        panning: None,
         shown_frame: None,
         link: None,
         parsed: HashMap::new(),
@@ -2398,14 +2367,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         setup: None,
         report: Vec::new(),
         menu: None,
-        title_clicked: None,
-        input_drag: false,
-        input_clicked: None,
         watcher: None,
         markdown: true,
-        sizing: false,
-        hot: paint::Hover::Nothing,
-        pointing: false,
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),
@@ -2435,7 +2398,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             share: 0.5,
         },
         kept: PANEL_WIDTH,
-        resizing: false,
         browsing: false,
         tab_top: 0,
         tabs_drag: 0.0,
@@ -2445,20 +2407,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         tree_glide: Scroller::new(Instant::now()),
         shown: 0.0,
         scrolled: None,
-        hovered: false,
-        grabbed: None,
-        mouse: PhysicalPosition::default(),
-        pointer: PhysicalPosition::default(),
-        zone: Zone::Pane,
-        icon: CursorIcon::Text,
-        dragging: false,
-        dragged: None,
-        modifiers: ModifiersState::empty(),
         focused: false,
         blinked: Instant::now(),
         caret: true,
-        clicked: None,
-        clicks: 0,
         guard: Guard::default(),
         saver: None,
         proxy,

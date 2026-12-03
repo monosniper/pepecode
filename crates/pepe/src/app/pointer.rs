@@ -4,6 +4,7 @@ use pepe_core::{Command, Cursor};
 use winit::{
     dpi::PhysicalPosition,
     event_loop::ActiveEventLoop,
+    keyboard::ModifiersState,
     window::{CursorIcon, ResizeDirection},
 };
 
@@ -40,6 +41,7 @@ impl App {
         let window = surface.window();
         let now = Instant::now();
         let double = self
+            .mouse
             .title_clicked
             .replace(now)
             .is_some_and(|at| now - at <= DOUBLE_CLICK);
@@ -51,7 +53,7 @@ impl App {
                 self.follow(next, event_loop);
             }
             None if double => {
-                self.title_clicked = None;
+                self.mouse.title_clicked = None;
                 window.set_maximized(!window.is_maximized());
             }
             None => {
@@ -71,14 +73,14 @@ impl App {
         let window = surface.window();
         let (size, scale) = (pane(window, self.split), scale(window, self.split));
 
-        self.pointer.x >= paint::bar_left(size.width, scale) as f64
-            && (0.0..text_height(window, self.split)).contains(&self.pointer.y)
+        self.mouse.at.x >= paint::bar_left(size.width, scale) as f64
+            && (0.0..text_height(window, self.split)).contains(&self.mouse.at.y)
             && paint::thumb(size.height, scale, editor).is_some()
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё: она видна, пока он на ней.
     pub(super) fn hover(&mut self, hovered: bool) {
-        if std::mem::replace(&mut self.hovered, hovered) != hovered
+        if std::mem::replace(&mut self.mouse.hovered, hovered) != hovered
             && let Some(surface) = &self.surface
         {
             self.scrolled = Some(Instant::now());
@@ -93,7 +95,7 @@ impl App {
             return;
         };
         let window = surface.window();
-        let (layout, at) = (layout(window, self.split), self.mouse);
+        let (layout, at) = (layout(window, self.split), self.mouse.window);
         let scale = scale(window, self.split);
         let size = window.inner_size();
         let zone = if let Some(direction) =
@@ -119,17 +121,17 @@ impl App {
         };
         // Подсветка кнопки окна следует за указателем.
         let titled = |zone| matches!(zone, Zone::Title(_));
-        let old = std::mem::replace(&mut self.zone, zone);
+        let old = std::mem::replace(&mut self.mouse.zone, zone);
         if old != zone && (titled(old) || titled(zone)) {
             window.request_redraw();
         }
-        self.pointer = PhysicalPosition::new(
+        self.mouse.at = PhysicalPosition::new(
             at.x - layout.pane.left as f64,
             at.y - layout.pane.top as f64,
         );
         let (hot, pointing) = self.under(&layout, scale);
-        self.pointing = pointing;
-        if std::mem::replace(&mut self.hot, hot) != hot {
+        self.mouse.pointing = pointing;
+        if std::mem::replace(&mut self.mouse.hot, hot) != hot {
             self.painter.hover(hot);
             self.redraw();
         }
@@ -138,8 +140,8 @@ impl App {
     /// Нажимаемое место под указателем: что подсветить и нужна ли руке-указателю рука.
     fn under(&mut self, layout: &paint::Layout, scale: f32) -> (paint::Hover, bool) {
         use paint::Hover;
-        let (at, line) = (self.mouse, paint::line_height(scale) as f64);
-        match self.zone {
+        let (at, line) = (self.mouse.window, paint::line_height(scale) as f64);
+        match self.mouse.zone {
             Zone::Title(button) => (Hover::Nothing, button.is_some()),
             Zone::Panel => {
                 let panel = layout.panel;
@@ -169,7 +171,7 @@ impl App {
                 }
             }
             Zone::Pane => {
-                let (pane, point) = (layout.pane, (self.pointer.x, self.pointer.y));
+                let (pane, point) = (layout.pane, (self.mouse.at.x, self.mouse.at.y));
                 if self
                     .prompt
                     .as_ref()
@@ -254,7 +256,11 @@ impl App {
     /// двойная стрелка на границе панели.
     pub(super) fn aim(&mut self) {
         // Посреди жеста вид указателя не меняется.
-        if self.dragging || self.grabbed.is_some() || self.resizing || self.sizing {
+        if self.mouse.dragging
+            || self.mouse.grabbed.is_some()
+            || self.mouse.resizing
+            || self.mouse.sizing
+        {
             return;
         }
         // Над знаками свёртки и реализаций в колонке номеров строк указатель - рука.
@@ -266,7 +272,7 @@ impl App {
                 let window = surface.window();
                 let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
 
-                let at = (self.pointer.x, self.pointer.y);
+                let at = (self.mouse.at.x, self.mouse.at.y);
 
                 self.painter
                     .fold_at(at.0, at.1, height, scale, editor)
@@ -285,20 +291,20 @@ impl App {
         let (grepping, peek) = (self.grepping(), self.over_peek());
         let folding = folding && !grepping;
         let picture = self.over_picture();
-        let icon = match self.zone {
+        let icon = match self.mouse.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
             Zone::Grip | Zone::AsideGrip => CursorIcon::EwResize,
-            _ if self.pointing => CursorIcon::Pointer,
+            _ if self.mouse.pointing => CursorIcon::Pointer,
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
-            Zone::Pane if self.panning.is_some() => CursorIcon::Grabbing,
+            Zone::Pane if self.mouse.panning.is_some() => CursorIcon::Grabbing,
             Zone::Pane if picture => CursorIcon::Grab,
             Zone::Pane if peek => CursorIcon::Text,
             Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
-            Zone::Pane if self.link.is_some() && !self.hovered => CursorIcon::Pointer,
+            Zone::Pane if self.link.is_some() && !self.mouse.hovered => CursorIcon::Pointer,
             // Над картинкой и файлом без текста выделять нечего.
             Zone::Pane
-                if !self.hovered
+                if !self.mouse.hovered
                     && self.setup.is_none()
                     && !self.grepping()
                     && self.tabs.get(self.active).is_some_and(|editor| {
@@ -312,7 +318,7 @@ impl App {
             }
             _ => CursorIcon::Default,
         };
-        if std::mem::replace(&mut self.icon, icon) != icon
+        if std::mem::replace(&mut self.mouse.icon, icon) != icon
             && let Some(surface) = &self.surface
         {
             surface.window().set_cursor(icon);
@@ -328,13 +334,13 @@ impl App {
         let window = surface.window();
         let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
         if let Some((top, length)) = paint::thumb(height, scale, editor) {
-            let grip = self.pointer.y - top;
+            let grip = self.mouse.at.y - top;
             let grip = if (0.0..length).contains(&grip) {
                 grip
             } else {
                 length / 2.0
             };
-            self.grabbed = Some(grip);
+            self.mouse.grabbed = Some(grip);
             self.pull(grip);
         }
     }
@@ -348,7 +354,7 @@ impl App {
         // Доезд увёл бы ползунок из-под указателя.
         self.scroller.stop();
         let lines = paint::thumb_scroll(
-            self.pointer.y - grip,
+            self.mouse.at.y - grip,
             pane(window, self.split).height,
             scale(window, self.split),
             editor,
@@ -363,7 +369,7 @@ impl App {
         let window = self.surface.as_ref()?.window();
 
         self.painter.locate(
-            self.pointer.x,
+            self.mouse.at.x,
             y,
             pane(window, self.split).height,
             scale(window, self.split),
@@ -381,13 +387,13 @@ impl App {
         {
             let window = surface.window();
             let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-            let at = (self.pointer.x, self.pointer.y);
+            let at = (self.mouse.at.x, self.mouse.at.y);
             // Щелчок по знаку у метода, реализующего метод интерфейса, ведёт к этому методу.
             if let Some(line) = self.painter.up_at(at.0, at.1, height, scale, editor) {
                 let parsed = self.parsed.get(editor.buffer().path());
                 let target =
                     parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.0 == line).cloned());
-                self.clicked = None;
+                self.mouse.clicked = None;
                 if let Some((_, file, place)) = target {
                     self.go(file, Some(place));
                 }
@@ -398,7 +404,7 @@ impl App {
             if let Some((line, column)) =
                 self.painter.contract_at(at.0, at.1, height, scale, editor)
             {
-                self.clicked = None;
+                self.mouse.clicked = None;
                 let cursor = Cursor { line, column };
                 self.act(
                     Command::Place {
@@ -416,34 +422,35 @@ impl App {
                 return false;
             }
             if let Some((head, last)) = self.painter.fold_at(at.0, at.1, height, scale, editor) {
-                self.clicked = None;
+                self.mouse.clicked = None;
                 self.act(Command::Fold(head, last), Follow::Stay);
 
                 return false;
             }
         }
-        let Some(cursor) = self.pointed(self.pointer.y) else {
-            self.clicked = None;
+        let Some(cursor) = self.pointed(self.mouse.at.y) else {
+            self.mouse.clicked = None;
 
             return false;
         };
         let now = Instant::now();
         let double = self
+            .mouse
             .clicked
             .replace((now, cursor))
             .is_some_and(|(at, place)| is_double_click(now - at, place, cursor));
         // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
-        self.clicks = if double { self.clicks + 1 } else { 1 };
-        let select = self.modifiers.shift_key();
+        self.mouse.clicks = if double { self.mouse.clicks + 1 } else { 1 };
+        let select = self.mouse.modifiers.shift_key();
         match (double, self.under_pointer()) {
-            (true, _) if self.clicks >= 3 => self.select_line(cursor.line),
+            (true, _) if self.mouse.clicks >= 3 => self.select_line(cursor.line),
             (true, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Reveal),
             // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
             // тут же выделила бы соседний символ.
             _ => self.act(Command::Place { cursor, select }, Follow::Stay),
         }
         // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
-        if self.modifiers.control_key() && !double && !self.opening() {
+        if self.mouse.modifiers.control_key() && !double && !self.opening() {
             self.define("textDocument/definition");
 
             return false;
@@ -483,8 +490,8 @@ impl App {
         let window = self.surface.as_ref()?.window();
 
         self.painter.cell(
-            self.pointer.x,
-            self.pointer.y,
+            self.mouse.at.x,
+            self.mouse.at.y,
             pane(window, self.split).height,
             scale(window, self.split),
             self.tabs.get(self.active)?,
@@ -494,11 +501,12 @@ impl App {
     /// Протяжка: выделение тянется до указателя; указатель за краем текста считается стоящим
     /// на крайней целой строке. Область просмотра не двигается, это дело `drag_scroll`.
     pub(super) fn drag(&mut self) {
-        let (Some(surface), true) = (&self.surface, self.dragging) else {
+        let (Some(surface), true) = (&self.surface, self.mouse.dragging) else {
             return;
         };
         let y = self
-            .pointer
+            .mouse
+            .at
             .y
             .clamp(0.0, text_height(surface.window(), self.split) - 1.0);
         if let (Some(cursor), Some(editor)) = (self.pointed(y), self.tabs.get_mut(self.active)) {
@@ -514,14 +522,16 @@ impl App {
     /// пока при протяжке указатель стоит за краем текста. Правым краем служит полоса прокрутки:
     /// в окне во весь экран указателю некуда уйти правее.
     pub(super) fn drag_speed(&mut self) -> (f64, f64) {
-        let (Some(surface), Some(editor), true) =
-            (&self.surface, self.tabs.get(self.active), self.dragging)
-        else {
+        let (Some(surface), Some(editor), true) = (
+            &self.surface,
+            self.tabs.get(self.active),
+            self.mouse.dragging,
+        ) else {
             return (0.0, 0.0);
         };
         let window = surface.window();
         let scale = scale(window, self.split);
-        let (width, at) = (pane(window, self.split).width, self.pointer);
+        let (width, at) = (pane(window, self.split).width, self.mouse.at);
         let cell = f64::from(self.painter.cell_width(scale));
         let numbers = width as f64 - self.painter.text_columns(width, scale, editor) * cell;
         let line_height = paint::line_height(scale) as f64;
@@ -538,12 +548,12 @@ impl App {
         let (down, right) = self.drag_speed();
         let (Some(editor), true) = (self.tabs.get_mut(self.active), (down, right) != (0.0, 0.0))
         else {
-            self.dragged = None;
+            self.mouse.dragged = None;
 
             return false;
         };
         // Первый шаг только запоминает время: путь считается от него.
-        let Some(before) = self.dragged.replace(now) else {
+        let Some(before) = self.mouse.dragged.replace(now) else {
             return true;
         };
         let elapsed = (now - before).as_secs_f64().min(DRAG_STEP);
@@ -590,6 +600,71 @@ fn edge(at: PhysicalPosition<f64>, size: (u32, u32), scale: f32) -> Option<Resiz
         (_, _, true, _) => Some(ResizeDirection::West),
         (_, _, _, true) => Some(ResizeDirection::East),
         _ => None,
+    }
+}
+
+/// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
+pub(super) struct Mouse {
+    /// Указатель мыши в пикселях от левого верхнего угла окна.
+    pub(super) window: PhysicalPosition<f64>,
+    /// Он же от левого верхнего угла редактора.
+    pub(super) at: PhysicalPosition<f64>,
+    pub(super) zone: Zone,
+    /// Вид указателя, выставленный окну.
+    pub(super) icon: CursorIcon,
+    /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
+    pub(super) hot: paint::Hover,
+    pub(super) pointing: bool,
+    /// Левая кнопка мыши зажата после нажатия в тексте.
+    pub(super) dragging: bool,
+    /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
+    pub(super) dragged: Option<Instant>,
+    /// Ползунок взят мышью на столько пикселей ниже своего верха.
+    pub(super) grabbed: Option<f64>,
+    /// Указатель стоит на полосе прокрутки.
+    pub(super) hovered: bool,
+    /// Границу панели тянут мышью.
+    pub(super) resizing: bool,
+    /// Тянут границу предпросмотра Markdown.
+    pub(super) sizing: bool,
+    /// Картинку тянут мышью: прошлое место указателя.
+    pub(super) panning: Option<(f64, f64)>,
+    /// Время и место прошлого нажатия кнопки мыши: по ним распознаётся двойной клик.
+    pub(super) clicked: Option<(Instant, Cursor)>,
+    /// Сколько нажатий подряд пришлось в одно место.
+    pub(super) clicks: usize,
+    /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
+    pub(super) title_clicked: Option<Instant>,
+    pub(super) modifiers: ModifiersState,
+    /// Протяжка выделения в поле ввода окошка и прошлое нажатие в нём: второе подряд в то же
+    /// место выделяет слово.
+    pub(super) input_drag: bool,
+    pub(super) input_clicked: Option<(Instant, usize)>,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self {
+            window: PhysicalPosition::default(),
+            at: PhysicalPosition::default(),
+            zone: Zone::Pane,
+            icon: CursorIcon::Text,
+            hot: paint::Hover::Nothing,
+            pointing: false,
+            dragging: false,
+            dragged: None,
+            grabbed: None,
+            hovered: false,
+            resizing: false,
+            sizing: false,
+            panning: None,
+            clicked: None,
+            clicks: 0,
+            title_clicked: None,
+            modifiers: ModifiersState::empty(),
+            input_drag: false,
+            input_clicked: None,
+        }
     }
 }
 

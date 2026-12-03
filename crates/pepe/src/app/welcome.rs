@@ -299,7 +299,7 @@ impl App {
         };
         let window = surface.window();
         let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-        if let Some(row) = paint::welcome_row(self.pointer.y, height, scale)
+        if let Some(row) = paint::welcome_row(self.mouse.at.y, height, scale)
             && row <= self.session.recent.len()
         {
             self.session.picked = row;

@@ -242,7 +242,7 @@ impl App {
         let Some((area, scale)) = self.pane_frame() else {
             return false;
         };
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
 
         self.grepping() && self.painter.over_preview(point, scale, area)
     }
@@ -287,7 +287,7 @@ impl App {
             let (area, scale) = self.pane_frame()?;
             let (left, top, _, height) = self.painter.peek_area(scale, area)?;
             let editor = self.tabs.get(self.active)?;
-            let (x, y) = (self.pointer.x - left as f64, self.pointer.y - top as f64);
+            let (x, y) = (self.mouse.at.x - left as f64, self.mouse.at.y - top as f64);
 
             Some(self.painter.peek_locate((x, y), height, scale, editor))
         };
@@ -301,13 +301,13 @@ impl App {
         let Some((area, scale)) = self.pane_frame() else {
             return false;
         };
-        let point = (self.pointer.x, self.pointer.y);
-        let at = (self.zone == super::Zone::Pane)
+        let point = (self.mouse.at.x, self.mouse.at.y);
+        let at = (self.mouse.zone == super::Zone::Pane)
             .then(|| (self.painter).finder_at(point, scale, area, self.grep.scroll.top()))
             .flatten();
         let over_peek = self.painter.over_preview(point, scale, area);
         match at {
-            _ if over_peek && self.zone == super::Zone::Pane => return self.peek_click(),
+            _ if over_peek && self.mouse.zone == super::Zone::Pane => return self.peek_click(),
             // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
             Some(Some(_)) if self.grep.lines.is_empty() && self.grep.guess.is_some() => {
                 self.take_guess();
@@ -362,7 +362,7 @@ impl App {
             (3.., _) => self.select_line(cursor.line),
             (2, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Stay),
             _ => {
-                let select = self.modifiers.shift_key();
+                let select = self.mouse.modifiers.shift_key();
                 self.act(Command::Place { cursor, select }, Follow::Stay);
             }
         }

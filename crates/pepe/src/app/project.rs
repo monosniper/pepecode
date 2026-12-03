@@ -306,7 +306,7 @@ impl App {
     pub(super) fn settle(&mut self) {
         self.scroller.stop();
         self.sideways.stop();
-        (self.dragging, self.grabbed, self.clicked) = (false, None, None);
+        (self.mouse.dragging, self.mouse.grabbed, self.mouse.clicked) = (false, None, None);
         self.file_ops.doomed = None;
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self
@@ -324,7 +324,7 @@ impl App {
         self.guard.acted();
         self.shown = self.tabs.get(self.active).map_or(0.0, Editor::top);
         self.scrolled = None;
-        self.hovered = self.over_bar();
+        self.mouse.hovered = self.over_bar();
         self.aim();
         self.painter.forget();
         let shown = self
@@ -353,10 +353,10 @@ impl App {
         // Нижняя строка панели - кнопка настроек.
         let panel = layout(window, self.split).panel;
         // Высота от верха панели: над ней заголовок окна.
-        let at = self.mouse.y - panel.top as f64;
+        let at = self.mouse.window.y - panel.top as f64;
         let panel = panel.height;
         if at >= panel.saturating_sub(paint::line_height(scale)) as f64 {
-            if self.hot == paint::Hover::Footer {
+            if self.mouse.hot == paint::Hover::Footer {
                 self.open_setup(0);
             }
             return;
@@ -534,8 +534,8 @@ impl App {
         let tabs = layout(surface.window(), self.split).tabs;
         let width = tabs.width;
         let point = (
-            self.mouse.x - tabs.left as f64,
-            self.mouse.y - tabs.top as f64,
+            self.mouse.window.x - tabs.left as f64,
+            self.mouse.window.y - tabs.top as f64,
         );
         let hit = (self.painter).tab_at(point, scale, &self.tabs, width, self.tab_top);
         self.focus(false);

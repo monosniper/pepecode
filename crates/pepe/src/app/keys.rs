@@ -15,7 +15,7 @@ const PASTE_DROPPED: &str = "вставка отменена: текст или 
 impl App {
     /// Движение курсора с клавиатуры; с Shift тянет выделение.
     fn press(&mut self, motion: Motion) {
-        let select = self.modifiers.shift_key();
+        let select = self.mouse.modifiers.shift_key();
         self.act(Command::Move { motion, select }, Follow::Reveal);
     }
 
@@ -23,7 +23,7 @@ impl App {
     fn turn_page(&mut self, sign: isize) {
         if let Some(surface) = &self.surface {
             let lines = sign * rows(surface.window(), self.split) as isize;
-            let select = self.modifiers.shift_key();
+            let select = self.mouse.modifiers.shift_key();
             let motion = Motion::Lines(lines);
             self.act(
                 Command::Move { motion, select },
@@ -33,7 +33,7 @@ impl App {
     }
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
-        self.clicked = None;
+        self.mouse.clicked = None;
         self.checks.tip = None;
         self.hide_info();
         // Список дополнения забирает только свои клавиши; с остальными он закрывается.
@@ -47,16 +47,21 @@ impl App {
         // Вопрос о файле показанной вкладки забирает клавиши редактора; сочетания с Ctrl
         // работают, а правку текста под вопросом не пускает `act`.
         let asking = self.question().is_some() && !self.browsing && self.prompt.is_none();
-        if asking && !self.modifiers.control_key() {
+        if asking && !self.mouse.modifiers.control_key() {
             return self.question_key(&event.logical_key, event_loop);
         }
         // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
         if event.logical_key != Key::Named(NamedKey::Delete) {
             self.file_ops.doomed = None;
         }
-        let (ctrl, shift) = (self.modifiers.control_key(), self.modifiers.shift_key());
+        let (ctrl, shift) = (
+            self.mouse.modifiers.control_key(),
+            self.mouse.modifiers.shift_key(),
+        );
         // Место клавиши, а не её символ: сочетание не зависит от раскладки.
-        if self.modifiers.alt_key() && event.physical_key == PhysicalKey::Code(KeyCode::Digit1) {
+        if self.mouse.modifiers.alt_key()
+            && event.physical_key == PhysicalKey::Code(KeyCode::Digit1)
+        {
             return self.toggle_panel();
         }
         // Ответ на запрос разрешения Claude - отдельные сочетания без автоповтора: клавиша,
@@ -110,7 +115,7 @@ impl App {
                 'z' if shift => self.act(Command::Redo, Follow::Reveal),
                 'z' => self.act(Command::Undo, Follow::Reveal),
                 'y' => self.act(Command::Redo, Follow::Reveal),
-                'a' if self.modifiers.alt_key() => self.toggle_blame(),
+                'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
                 'a' => self.act(Command::SelectAll, Follow::Stay),
                 'c' | 'x' | 'v' => self.exchange(letter),
                 'o' if !event.repeat => self.choose(),
@@ -126,7 +131,7 @@ impl App {
                 'b' if shift => self.ask(Ask::Branch),
                 'g' if shift => self.ask(Ask::Checkout),
                 'b' if event.repeat || self.opening() => {}
-                'b' if self.modifiers.alt_key() => self.define("textDocument/implementation"),
+                'b' if self.mouse.modifiers.alt_key() => self.define("textDocument/implementation"),
                 'b' => self.define("textDocument/definition"),
                 // В окне просмотра сочетание возвращает список изменённых файлов.
                 'm' if shift && self.review.base.is_some() => self.review(true),
@@ -202,7 +207,7 @@ impl App {
         }
         match event.logical_key {
             // Использования того, что под курсором: Alt+F7 и Shift+F12.
-            Key::Named(NamedKey::F7) if self.modifiers.alt_key() && !event.repeat => {
+            Key::Named(NamedKey::F7) if self.mouse.modifiers.alt_key() && !event.repeat => {
                 self.define("textDocument/references")
             }
             Key::Named(NamedKey::F12) if shift && !event.repeat => {
@@ -210,8 +215,10 @@ impl App {
             }
             // F7 без Alt - следующее изменённое место файла, с Shift - предыдущее.
             Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
-            Key::Named(NamedKey::ArrowLeft) if self.modifiers.alt_key() => self.travel(true),
-            Key::Named(NamedKey::ArrowRight) if self.modifiers.alt_key() => self.travel(false),
+            Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers.alt_key() => self.travel(true),
+            Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers.alt_key() => {
+                self.travel(false)
+            }
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
             Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),
@@ -245,7 +252,8 @@ impl App {
                 self.act(Command::Delete(motion), Follow::Reveal);
             }
             _ => {
-                let modified = ctrl || self.modifiers.alt_key() || self.modifiers.super_key();
+                let modified =
+                    ctrl || self.mouse.modifiers.alt_key() || self.mouse.modifiers.super_key();
                 if let Some(text) = event.text
                     && !modified
                     && !text.chars().any(char::is_control)

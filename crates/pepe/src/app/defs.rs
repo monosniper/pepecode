@@ -164,16 +164,16 @@ impl App {
     /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
     /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
     pub(super) fn point_link(&mut self) {
-        let held = self.modifiers.control_key()
-            && self.zone == Zone::Pane
-            && !self.dragging
+        let held = self.mouse.modifiers.control_key()
+            && self.mouse.zone == Zone::Pane
+            && !self.mouse.dragging
             && !self.grepping();
         let editor = self
             .tabs
             .get(self.active)
             .filter(|_| held && self.setup.is_none());
         let word = editor
-            .zip(self.pointed(self.pointer.y))
+            .zip(self.pointed(self.mouse.at.y))
             .and_then(|(editor, cursor)| {
                 let part = |sign: &char| sign.is_alphanumeric() || *sign == '_';
                 let signs: Vec<char> = editor.buffer().line_chars(cursor.line).collect();
@@ -311,7 +311,7 @@ impl App {
             editor.buffer().path() == file && editor.buffer().revision() == state
         });
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
-        let pointed = self.hovering == Some((word.0, word.1)) && self.modifiers.control_key();
+        let pointed = self.hovering == Some((word.0, word.1)) && self.mouse.modifiers.control_key();
         self.link = (found && same && pointed).then_some((file, word));
         self.aim();
         self.redraw();

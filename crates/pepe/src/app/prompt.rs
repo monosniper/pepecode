@@ -158,7 +158,7 @@ impl App {
                 return;
             }
         }
-        let modifiers = self.modifiers;
+        let modifiers = self.mouse.modifiers;
         let held = modifiers.control_key() || modifiers.alt_key() || modifiers.super_key();
         let Some(prompt) = &mut self.prompt else {
             return;
@@ -393,7 +393,7 @@ impl App {
         let Some(surface) = self
             .surface
             .as_ref()
-            .filter(|_| finding && self.zone == super::Zone::Pane)
+            .filter(|_| finding && self.mouse.zone == super::Zone::Pane)
         else {
             return false;
         };
@@ -402,7 +402,7 @@ impl App {
             super::pane(window, self.split),
             super::scale(window, self.split),
         );
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
         match self.painter.findbar_at(point, scale, area) {
             Some(Some(0)) => self.jump(-1),
             Some(Some(1)) => self.jump(1),
@@ -460,8 +460,8 @@ impl App {
             super::pane(window, self.split),
             super::scale(window, self.split),
         );
-        let point = (self.pointer.x, self.pointer.y);
-        let at = (self.zone == super::Zone::Pane)
+        let point = (self.mouse.at.x, self.mouse.at.y);
+        let at = (self.mouse.zone == super::Zone::Pane)
             .then(|| (self.painter).finder_at(point, scale, area, self.hits_scroll.top()))
             .flatten();
         match at {

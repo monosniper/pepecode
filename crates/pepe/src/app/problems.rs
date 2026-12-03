@@ -124,7 +124,7 @@ impl App {
             super::pane(window, self.split),
             super::scale(window, self.split),
         );
-        if self.pointer.x < crate::paint::bar_left(area.width, scale) as f64 {
+        if self.mouse.at.x < crate::paint::bar_left(area.width, scale) as f64 {
             return None;
         }
         let file = editor.buffer().path().to_owned();
@@ -141,10 +141,10 @@ impl App {
             // Ошибки раньше предупреждений, затем ближняя к указателю.
             let hit = list
                 .iter()
-                .filter(|problem| (top(problem) - self.pointer.y).abs() <= reach);
+                .filter(|problem| (top(problem) - self.mouse.at.y).abs() <= reach);
 
             hit.min_by(|a, b| {
-                let distance = |problem| (top(problem) - self.pointer.y).abs();
+                let distance = |problem| (top(problem) - self.mouse.at.y).abs();
                 (!a.error, distance(a))
                     .partial_cmp(&(!b.error, distance(b)))
                     .unwrap()
@@ -159,7 +159,7 @@ impl App {
     pub(super) fn point_problem(&mut self) {
         let over = self.pane_free();
         let tip = self
-            .pointed(self.pointer.y)
+            .pointed(self.mouse.at.y)
             .filter(|_| over)
             .and_then(|cursor| {
                 let editor = self.tabs.get(self.active)?;
@@ -194,7 +194,7 @@ impl App {
         if tip.as_ref().map(|(text, _)| text.as_str())
             != self.checks.tip.as_ref().map(|(_, text, _)| text.as_str())
         {
-            let at = (self.pointer.x, self.pointer.y + 4.0);
+            let at = (self.mouse.at.x, self.mouse.at.y + 4.0);
             self.checks.tip = tip.map(|(text, error)| (at, text, error));
             self.redraw();
         }

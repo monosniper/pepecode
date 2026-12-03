@@ -142,7 +142,7 @@ impl App {
         let Some(editor) = self.tabs.get(self.active).filter(text) else {
             return;
         };
-        if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.pointer.y)) {
+        if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at.y)) {
             self.act(
                 Command::Place {
                     cursor,
@@ -166,7 +166,7 @@ impl App {
                 (label.to_owned(), hint.to_owned())
             })
             .collect();
-        let at = (self.pointer.x, self.pointer.y);
+        let at = (self.mouse.at.x, self.mouse.at.y);
         self.menu = Some(Menu::new(at, rows, Kind::Actions(actions)));
         self.redraw();
     }
@@ -197,7 +197,7 @@ impl App {
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
         let rows = menu.shown();
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
         let row = (self.painter).popup_row(
             point,
             (menu.at, menu.scroll.top()),
@@ -255,7 +255,7 @@ impl App {
         let Some(mut menu) = self.menu.take() else {
             return;
         };
-        let held = self.modifiers.control_key() || self.modifiers.alt_key();
+        let held = self.mouse.modifiers.control_key() || self.mouse.modifiers.alt_key();
         // Набранное, пока список открыт, - быстрый поиск по его строкам.
         match (key, text) {
             (Key::Named(NamedKey::Backspace), _) if !menu.filter.is_empty() => {
@@ -305,7 +305,7 @@ impl App {
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
         let rows = menu.shown();
-        let point = (self.pointer.x, self.pointer.y);
+        let point = (self.mouse.at.x, self.mouse.at.y);
         let row = (self.painter).popup_row(
             point,
             (menu.at, menu.scroll.top()),
