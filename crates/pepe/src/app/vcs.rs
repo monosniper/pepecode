@@ -366,25 +366,9 @@ impl App {
         let (Some(editor), changed) = (self.tabs.get(self.active), self.changed()) else {
             return;
         };
-        // Место - подряд идущие изменённые строки; переход ведёт к его первой строке.
-        let starts = changed
-            .iter()
-            .filter(|&&line| line == 0 || !changed.contains(&(line - 1)));
-        let starts: Vec<usize> = starts.copied().collect();
-        let line = editor.cursor().line;
-        let next = match step > 0 {
-            true => starts
-                .iter()
-                .find(|&&start| start > line)
-                .or(starts.first()),
-            false => starts
-                .iter()
-                .rev()
-                .find(|&&start| start < line)
-                .or(starts.last()),
-        };
+        let next = next_change(&changed, editor.cursor().line, step);
         match next {
-            Some(&line) => self.act(
+            Some(line) => self.act(
                 Command::Place {
                     cursor: Cursor { line, column: 0 },
                     select: false,
@@ -659,6 +643,33 @@ fn repository(root: Option<&Path>, review: &Review, cache: &Path) -> Result<Path
     Ok(clone)
 }
 
+/// Начало следующего (`step > 0`) или предыдущего изменённого места от строки `line`, по
+/// кругу. Место - подряд идущие строки из отсортированного списка `changed`; переход ведёт
+/// к его первой строке.
+fn next_change(changed: &[usize], line: usize, step: isize) -> Option<usize> {
+    let starts = changed
+        .iter()
+        .enumerate()
+        .filter(|&(index, &start)| index == 0 || changed[index - 1] + 1 != start)
+        .map(|(_, &start)| start);
+    let mut starts = starts.peekable();
+    let first = *starts.peek()?;
+    match step > 0 {
+        true => Some(starts.find(|&start| start > line).unwrap_or(first)),
+        false => {
+            let (mut before, mut last) = (None, first);
+            for start in starts {
+                if start < line {
+                    before = Some(start);
+                }
+                last = start;
+            }
+
+            Some(before.unwrap_or(last))
+        }
+    }
+}
+
 /// Каталог кэша редактора: `$XDG_CACHE_HOME/pepe`, по умолчанию `~/.cache/pepe`.
 pub(super) fn cache() -> Option<PathBuf> {
     let cache = env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
@@ -706,6 +717,18 @@ fn about(path: &Path, arguments: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_change_jumps_between_starts_of_changed_runs_in_a_circle() {
+        let changed = [2, 3, 4, 10, 11, 20];
+        assert_eq!(next_change(&changed, 0, 1), Some(2));
+        // Курсор внутри места: следующее - начало следующего места.
+        assert_eq!(next_change(&changed, 3, 1), Some(10));
+        assert_eq!(next_change(&changed, 20, 1), Some(2));
+        assert_eq!(next_change(&changed, 11, -1), Some(10));
+        assert_eq!(next_change(&changed, 2, -1), Some(20));
+        assert_eq!(next_change(&[], 5, 1), None);
+    }
 
     #[test]
     fn service_git_calls_skip_repository_hooks() {
