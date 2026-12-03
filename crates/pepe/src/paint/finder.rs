@@ -183,6 +183,21 @@ impl Painter {
             theme.text,
         );
         canvas.fill(caret, caret + scale.max(1.0), y(1), line, theme.cursor);
+        // Пустой список: на его месте состояние поиска ("ищу…", "ничего не найдено").
+        if rows.is_empty() && !status.is_empty() {
+            let laid = label(&mut self.labels, &mut self.fonts, status, scale);
+            let middle = left + (frame.width - laid.width) / 2.0;
+            let row = y(HEAD + frame.rows / 2);
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                middle,
+                row,
+                theme.dim,
+            );
+        }
         for (place, row) in rows.iter().skip(top).take(frame.rows).enumerate() {
             let (index, top) = (top + place, y(HEAD + place));
             if index == picked {

@@ -176,6 +176,13 @@ impl App {
             self.grep.query.clear();
             return self.redraw();
         }
+        // Список прежнего искомого к новому не относится: он убирается сразу.
+        (
+            self.grep.lines,
+            self.grep.more,
+            self.grep.picked,
+            self.grep.top,
+        ) = (Vec::new(), false, 0, 0);
         self.grep.busy = true;
         self.grep.pending = text.clone();
         let (root, proxy, latest) = (
