@@ -1,11 +1,15 @@
 //! Переход к определению и реализации: вопросы языковому серверу и его ответы.
 
-use std::{collections::HashMap, path::PathBuf, thread};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    thread,
+};
 
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, SEARCHING, Zone, menu::FEW};
+use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, Zone, menu::FEW};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -18,9 +22,8 @@ enum Asked {
     /// Мест определения, реализации или использования (метод запроса) для файла в этом
     /// состоянии текста.
     Places(PathBuf, u64, &'static str),
-    /// Использований имени интерфейса, из которых отбираются его реализации; с именем метода -
-    /// реализации этого метода.
-    Heirs(Option<String>),
+    /// Определения интерфейса, названного в файле: файл и имя интерфейса.
+    Parent(PathBuf, String),
     /// Есть ли определение у слова под указателем: файл, состояние текста, строка и границы
     /// слова в символах.
     Hover(PathBuf, u64, (usize, usize, usize)),
@@ -37,9 +40,8 @@ struct Question {
     position: (usize, usize),
     /// Слово под указателем, о котором спрашивают при зажатом Ctrl: строка и границы.
     hover: Option<(usize, usize, usize)>,
-    /// Вопрос об использованиях имени интерфейса ради его реализаций: имя метода, если ищут
-    /// реализации метода.
-    heirs: Option<Option<String>>,
+    /// Имя интерфейса, файл которого ищут ради знаков у методов класса.
+    parent: Option<String>,
 }
 
 /// Запущенный языковой сервер и то, что редактор ему уже сообщил.
@@ -97,7 +99,7 @@ impl App {
             text: buffer.snapshot(),
             position: (cursor.line, before.encode_utf16().count()),
             hover: None,
-            heirs: None,
+            parent: None,
         };
         // Сервер, который остановился, запускается заново.
         self.serve(&command, language.module());
@@ -183,18 +185,10 @@ impl App {
                 "procMacro": {"enable": false},
                 "checkOnSave": false,
             }),
-            // Индекс intelephense лежит в кэше редактора: следующий запуск не индексирует
-            // проект заново.
-            _ if module == Language::Php.module() => match super::vcs::cache() {
-                Some(cache) => {
-                    json!({"storagePath": cache.join("intelephense"), "clearCache": false})
-                }
-                None => Value::Null,
-            },
             _ => Value::Null,
         };
         log!("запуск языкового сервера: {command}");
-        match Server::start(command, root, lsp::settings(module), self.proxy.clone()) {
+        match Server::start(command, root, self.proxy.clone()) {
             Ok(mut server) => {
                 let id = server.request("initialize", lsp::initialize(root, options));
                 let service = Service {
@@ -264,7 +258,7 @@ impl App {
             text: buffer.snapshot(),
             position: (word.0, before.encode_utf16().count()),
             hover: Some(word),
-            heirs: None,
+            parent: None,
         };
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         let command = self.provided.get(&language.module());
@@ -274,6 +268,79 @@ impl App {
         {
             send(service, question);
         }
+    }
+
+    /// Узнаёт у языкового сервера, где объявлены интерфейсы, названные классами файла `path`:
+    /// по ним у методов, реализующих метод интерфейса, встаёт знак перехода к нему. Об
+    /// интерфейсе спрашивается один раз; сервер, который не готов, спросят позже.
+    pub(super) fn resolve(&mut self, path: &Path) {
+        self.raise(path);
+        let (Some(index), Some(heirs)) = (self.tab_of(path), self.implementing.get(path)) else {
+            return;
+        };
+        let Some(language) = self.language(index) else {
+            return;
+        };
+        let editor = &self.tabs[index];
+        let command = self.provided.get(&language.module());
+        let Some(service) = command.and_then(|command| self.services.get_mut(command)) else {
+            return;
+        };
+        if !service.ready || service.working > 0 || !editor.buffer().is_supported() {
+            return;
+        }
+        let mut asked = Vec::new();
+        for (.., line, column, interface) in heirs {
+            let key = (path.to_owned(), interface.clone());
+            if self.parents.contains_key(&key) || asked.contains(interface) {
+                continue;
+            }
+            asked.push(interface.clone());
+            let before = editor.buffer().line(*line, 0..*column);
+            let question = Question {
+                method: "textDocument/definition",
+                language,
+                file: path.to_owned(),
+                state: editor.state(),
+                text: editor.buffer().snapshot(),
+                position: (*line, before.encode_utf16().count()),
+                hover: None,
+                parent: Some(interface.clone()),
+            };
+            send(service, question);
+        }
+        for interface in asked {
+            self.parents.insert((path.to_owned(), interface), None);
+        }
+    }
+
+    /// Пересчитывает знаки перехода к методу интерфейса у методов файла `path` по тому, что
+    /// известно об интерфейсах его классов.
+    pub(super) fn raise(&mut self, path: &Path) {
+        let heirs = self
+            .implementing
+            .get(path)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let ups = heirs.iter().filter_map(|(line, _, method, .., interface)| {
+            let (target, methods) = self
+                .parents
+                .get(&(path.to_owned(), interface.clone()))?
+                .as_ref()?;
+            let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
+
+            Some((
+                *line,
+                target.clone(),
+                Cursor {
+                    line: *row,
+                    column: *column,
+                },
+            ))
+        });
+        let ups = ups.collect();
+        self.ups.insert(path.to_owned(), ups);
+        self.redraw();
     }
 
     /// Ответ языкового сервера с номером запуска `id` на запрос редактора.
@@ -304,8 +371,18 @@ impl App {
             let busy = service.working > 0;
             self.indexed = done.or(self.indexed).filter(|_| busy);
             ask(service);
+            let idle = service.working == 0;
+            self.rest();
+            if idle {
+                let open: Vec<PathBuf> = self
+                    .tabs
+                    .iter()
+                    .map(|editor| editor.buffer().path().to_owned())
+                    .collect();
+                open.iter().for_each(|path| self.resolve(path));
+            }
 
-            return self.rest();
+            return;
         }
         let number = message.get("id").and_then(Value::as_u64);
         let Some(asked) = number.and_then(|number| service.asked.remove(&number)) else {
@@ -347,18 +424,19 @@ impl App {
                 self.aim();
                 self.redraw();
             }
-            (Asked::Heirs(method), failure) => {
-                self.rest();
-                let used = lsp::locations(message.get("result").unwrap_or(&Value::Null));
-                if let Some(failure) = failure {
-                    return self.say(failure);
-                }
-                // Файлы использований читаются в фоновом потоке: итог приходит событием `Heirs`.
+            (Asked::Parent(file, interface), _) => {
+                let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
+                let Some((target, ..)) = places.into_iter().next() else {
+                    return;
+                };
+                // Файл интерфейса читается в фоновом потоке: итог приходит событием `Parented`.
                 let proxy = self.proxy.clone();
-                self.begin(SEARCHING);
                 thread::spawn(move || {
+                    let methods =
+                        std::fs::read_to_string(&target).map(|text| crate::syntax::declared(&text));
+                    let parent = (target, methods.unwrap_or_default());
                     // Ошибка отправки означает, что цикл событий уже завершён.
-                    let _ = proxy.send_event(Event::Heirs(heirs(used, method.as_deref())));
+                    let _ = proxy.send_event(Event::Parented(file, interface, parent));
                 });
             }
             (Asked::Places(file, state, method), failure) => {
@@ -380,13 +458,9 @@ impl App {
                         let own = places
                             .iter()
                             .all(|(place, line, _)| *place == file && *line == cursor);
-                        // Сервер, который не ищет реализации сам, отвечает пусто: тогда их
-                        // ищет редактор.
-                        let heirless = places.is_empty() && method == "textDocument/implementation";
-                        match (own && method == "textDocument/definition", heirless) {
-                            (true, _) => self.define("textDocument/references"),
-                            (_, true) => self.heirs(),
-                            _ => self.arrive(places),
+                        match own && method == "textDocument/definition" {
+                            true => self.define("textDocument/references"),
+                            false => self.arrive(places),
                         }
                     }
                 }
@@ -394,50 +468,11 @@ impl App {
         }
     }
 
-    /// Ищет реализации интерфейса или его метода под курсором без помощи сервера: спрашивает
-    /// использования имени интерфейса и отбирает из них объявления классов.
-    fn heirs(&mut self) {
-        let Some(editor) = self.tabs.get(self.active) else {
-            return;
-        };
-        let (buffer, cursor) = (editor.buffer(), editor.cursor());
-        let marks = self.contracts.get(buffer.path());
-        let mark = marks.and_then(|marks| marks.iter().find(|mark| mark.0 == cursor.line).copied());
-        let (Some((line, column, owner_line, owner_column)), Some(language)) =
-            (mark, self.language(self.active))
-        else {
-            return self.say("ничего не найдено".into());
-        };
-        // Имя метода, если знак стоит у метода, а не у самого интерфейса.
-        let word: String = buffer
-            .line_chars(line)
-            .skip(column)
-            .take_while(|sign| sign.is_alphanumeric() || *sign == '_')
-            .collect();
-        let method = ((line, column) != (owner_line, owner_column)).then_some(word);
-        let before = buffer.line(owner_line, 0..owner_column);
-        let question = Question {
-            method: "textDocument/references",
-            language,
-            file: buffer.path().to_owned(),
-            state: editor.state(),
-            text: buffer.snapshot(),
-            position: (owner_line, before.encode_utf16().count()),
-            hover: None,
-            heirs: Some(method),
-        };
-        let command = self.provided.get(&language.module());
-        if let Some(service) = command.and_then(|command| self.services.get_mut(command)) {
-            send(service, question);
-        }
-        self.rest();
-    }
-
     /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
     /// во всплывающем списке у курсора, а много мест встаёт списком в панель файлов.
     // ponytail: позиция в строке от сервера - в единицах UTF-16, а берётся как число символов;
     // расходится, если левее на строке есть знаки вне основной плоскости (эмодзи).
-    pub(super) fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
+    fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
         // Точка у знака нужна только всплывающему списку этого ответа.
         let at = self
@@ -533,7 +568,7 @@ impl App {
     /// Подпись в строке статуса о серверах: идёт индексация проекта либо вопрос ждёт ответа.
     fn rest(&mut self) {
         let waiting = |service: &Service| {
-            let places = |asked| matches!(asked, &Asked::Places(..) | &Asked::Heirs(_));
+            let places = |asked| matches!(asked, &Asked::Places(..));
 
             service.wanted.is_some() || service.asked.values().any(places)
         };
@@ -546,52 +581,6 @@ impl App {
         }
         self.redraw();
     }
-}
-
-/// Реализации из мест `used`, где встречается имя интерфейса: строки объявления класса
-/// с этим именем (`implements`, `extends`, `impl`), а с именем метода `method` - объявления
-/// этого метода в тех же файлах. Читает файлы: вызывается из фонового потока.
-fn heirs(used: Vec<(PathBuf, usize, usize)>, method: Option<&str>) -> Vec<(PathBuf, usize, usize)> {
-    let mut found = Vec::new();
-    for (file, line, column) in used {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        let lines: Vec<&str> = text.lines().collect();
-        // Список интерфейсов бывает разбит на строки: слово ищется и строкой-двумя выше.
-        let declares = lines[line.saturating_sub(2)..=line.min(lines.len().saturating_sub(1))]
-            .iter()
-            .any(|line| {
-                ["implements", "extends"]
-                    .iter()
-                    .any(|word| line.contains(word))
-                    || line.trim_start().starts_with("impl")
-            });
-        if !declares || lines.is_empty() {
-            continue;
-        }
-        let Some(method) = method else {
-            found.push((file, line, column));
-            continue;
-        };
-        let forms = [
-            format!("function {method}("),
-            format!("fn {method}("),
-            format!("fn {method}<"),
-        ];
-        let declared = lines.iter().enumerate().find_map(|(row, line)| {
-            let at = forms
-                .iter()
-                .find_map(|form| Some(line.find(form.as_str())? + form.len() - method.len() - 1))?;
-
-            Some((row, line[..at].chars().count()))
-        });
-        found.extend(declared.map(|(row, column)| (file, row, column)));
-    }
-    found.sort();
-    found.dedup();
-
-    found
 }
 
 /// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
@@ -620,7 +609,9 @@ fn send(service: &mut Service, question: Question) {
         // Состояние 0 у текста, который не правили с открытия: оно одно и то же до и после
         // того, как файл перечитан с диска.
         // Вопрос о слове под указателем идёт часто: ради него неправленый текст не шлётся.
-        Some((known, _)) if known == state && (state != 0 || question.hover.is_some()) => {}
+        Some((known, _))
+            if known == state
+                && (state != 0 || question.hover.is_some() || question.parent.is_some()) => {}
         Some((_, version)) => {
             service
                 .opened
@@ -652,41 +643,10 @@ fn send(service: &mut Service, question: Question) {
     let params =
         json!({"textDocument": {"uri": address}, "position": position, "context": context});
     let id = service.server.request(question.method, params);
-    let asked = match (question.hover, question.heirs) {
+    let asked = match (question.hover, question.parent) {
         (Some(word), _) => Asked::Hover(question.file, state, word),
-        (None, Some(method)) => Asked::Heirs(method),
+        (None, Some(interface)) => Asked::Parent(question.file, interface),
         (None, None) => Asked::Places(question.file, state, question.method),
     };
     service.asked.insert(id, asked);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn heirs_are_the_classes_that_name_the_interface_and_their_methods() {
-        let dir = std::env::temp_dir().join(format!("pepe-heirs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let write = |name: &str, text: &str| {
-            let file = dir.join(name);
-            std::fs::write(&file, text).unwrap();
-
-            file
-        };
-        let heir = write(
-            "A.php",
-            "<?php\nclass A implements\n    Имя,\n    Other\n{\n    public function go(): void {}\n}\n",
-        );
-        let user = write("B.php", "<?php\nfunction f(Имя $x) { $x->go(); }\n");
-        let used = vec![
-            (heir.clone(), 2, 4),
-            (user, 1, 11),
-            (dir.join("gone.php"), 0, 0),
-        ];
-
-        assert_eq!(heirs(used.clone(), None), [(heir.clone(), 2, 4)]);
-        assert_eq!(heirs(used, Some("go")), [(heir, 5, 20)]);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

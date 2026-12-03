@@ -73,6 +73,8 @@ pub struct Painter {
     foldable: Arc<Vec<(usize, usize)>>,
     /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
     contracts: Arc<crate::syntax::Contracts>,
+    /// Строки методов, реализующих метод интерфейса: у них знак перехода к нему.
+    ups: Arc<Vec<usize>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     link: Option<(usize, usize, usize)>,
     /// Цвета подсветки синтаксиса строк показанного файла.
@@ -239,6 +241,7 @@ impl Painter {
             marks: Arc::default(),
             foldable: Arc::default(),
             contracts: Arc::default(),
+            ups: Arc::default(),
             link: None,
             tints: None,
             picture: None,
@@ -337,6 +340,7 @@ impl Painter {
             link,
             foldable,
             contracts,
+            ups,
             tints,
             note,
             labels,
@@ -480,8 +484,10 @@ impl Painter {
                     theme.dim,
                 );
             }
-            if contracts.iter().any(|mark| mark.0 == index) {
-                // Кружок со стрелкой между номером строки и знаком свёртки.
+            // Знак между номером строки и знаком свёртки: стрелка вниз - к реализациям, вверх -
+            // к методу интерфейса.
+            let down = contracts.iter().any(|mark| mark.0 == index);
+            if down || ups.contains(&index) {
                 let size = (line_height as f32 - 4.0 * scale).min(MARK * cell);
                 let (left, above) = (
                     gutter - MARK_LEFT * cell,
@@ -494,7 +500,7 @@ impl Painter {
                     size / 2.0,
                     MARK_COLOR,
                 );
-                let sign = chrome::label(labels, fonts, "↓", scale);
+                let sign = chrome::label(labels, fonts, if down { "↓" } else { "↑" }, scale);
                 draw(
                     canvas,
                     fonts,
@@ -581,6 +587,27 @@ impl Painter {
     /// Задаёт имена интерфейсов и их методов показанного файла: строка и символ в строке.
     pub fn contracts(&mut self, contracts: Arc<crate::syntax::Contracts>) {
         self.contracts = contracts;
+    }
+
+    /// Задаёт строки методов показанного файла, реализующих метод интерфейса.
+    pub fn ups(&mut self, ups: Arc<Vec<usize>>) {
+        self.ups = ups;
+    }
+
+    /// Строка метода, знак перехода к методу интерфейса которого стоит под точкой.
+    pub fn up_at(
+        &self,
+        x: f64,
+        y: f64,
+        height: usize,
+        scale: f32,
+        editor: &Editor,
+    ) -> Option<usize> {
+        let (line, _, row) = self.row(x, y, height, scale, editor)?;
+        let left = f64::from(row.number.width - MARK_LEFT * self.cell.1);
+        let sign = x >= left && x < left + f64::from(MARK * self.cell.1);
+
+        (sign && self.ups.contains(&line)).then_some(line)
     }
 
     /// Имя интерфейса или его метода, знак реализаций которого стоит под точкой.

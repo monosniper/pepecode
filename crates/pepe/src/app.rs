@@ -100,6 +100,9 @@ struct Split {
     blame: f32,
 }
 
+/// Файл интерфейса и объявленные в нём методы: имя, строка и символ имени.
+pub type Parent = (PathBuf, Vec<(String, usize, usize)>);
+
 /// Время правки и размер файла на диске.
 type Stamp = (Option<SystemTime>, u64);
 
@@ -143,7 +146,7 @@ pub enum Event {
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(
         PathBuf,
-        Result<(Colors, syntax::Folds, syntax::Contracts), String>,
+        Result<(Colors, syntax::Folds, syntax::Contracts, syntax::Heirs), String>,
     ),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
@@ -177,8 +180,8 @@ pub enum Event {
     Resumed(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>),
     /// Файл настроек записан с экрана настроек: его новый текст.
     Tuned(Result<String, String>),
-    /// Реализации интерфейса или его метода, отобранные из использований имени интерфейса.
-    Heirs(Vec<(PathBuf, usize, usize)>),
+    /// Найден интерфейс, названный в файле: файл, имя интерфейса и что в нём объявлено.
+    Parented(PathBuf, String, Parent),
     /// Сохранённые чаты Claude для списка в панели файлов.
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
@@ -266,6 +269,13 @@ struct App {
     foldable: HashMap<PathBuf, Arc<Vec<(usize, usize)>>>,
     /// Имена интерфейсов и их методов в файлах: строка и символ в строке.
     contracts: HashMap<PathBuf, Arc<syntax::Contracts>>,
+    /// Методы классов, объявивших интерфейсы, по файлам: из разбора подсветки.
+    implementing: HashMap<PathBuf, syntax::Heirs>,
+    /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
+    /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
+    parents: HashMap<(PathBuf, String), Option<Parent>>,
+    /// Методы файла, реализующие метод интерфейса: строка метода и место метода интерфейса.
+    ups: HashMap<PathBuf, Vec<(usize, PathBuf, Cursor)>>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
@@ -499,6 +509,11 @@ impl App {
         let contracts = editor.and_then(|editor| self.contracts.get(editor.buffer().path()));
         self.painter
             .contracts(contracts.cloned().unwrap_or_default());
+        let ups = editor.and_then(|editor| self.ups.get(editor.buffer().path()));
+        let ups = ups
+            .map(|ups| ups.iter().map(|up| up.0).collect())
+            .unwrap_or_default();
+        self.painter.ups(Arc::new(ups));
         let link = self
             .link
             .as_ref()
@@ -973,7 +988,7 @@ impl App {
     fn colored(
         &mut self,
         path: PathBuf,
-        colored: Result<(Colors, syntax::Folds, syntax::Contracts), String>,
+        colored: Result<(Colors, syntax::Folds, syntax::Contracts, syntax::Heirs), String>,
     ) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
@@ -983,7 +998,9 @@ impl App {
             return;
         };
         match colored {
-            Ok((colors, folds, contracts)) => {
+            Ok((colors, folds, contracts, heirs)) => {
+                self.implementing.insert(path.clone(), heirs);
+                self.resolve(&path);
                 self.foldable.insert(path.clone(), Arc::new(folds));
                 self.contracts.insert(path.clone(), Arc::new(contracts));
                 let colors = Arc::new(colors);
@@ -1025,11 +1042,9 @@ impl ApplicationHandler<Event> for App {
             Event::Viewed(_) => Some(VIEWING),
             Event::Switched(_) => Some(SWITCHING),
             Event::Connected(_) => Some(CONNECTING),
-            Event::Found(..)
-            | Event::Hits(..)
-            | Event::Files(_)
-            | Event::Chats(_)
-            | Event::Heirs(_) => Some(SEARCHING),
+            Event::Found(..) | Event::Hits(..) | Event::Files(_) | Event::Chats(_) => {
+                Some(SEARCHING)
+            }
             _ => None,
         };
         if let Some(at) = done.and_then(|done| self.busy.iter().position(|&work| work == done)) {
@@ -1073,7 +1088,10 @@ impl ApplicationHandler<Event> for App {
             Event::Blamed(path, lines) => return self.blamed(path, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => return self.tuned(written),
-            Event::Heirs(places) => return self.arrive(places),
+            Event::Parented(file, interface, parent) => {
+                self.parents.insert((file.clone(), interface), Some(parent));
+                self.raise(&file);
+            }
             Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),
             Event::Provided(module, command) => return self.provided(module, command),
@@ -1545,6 +1563,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         link: None,
         foldable: HashMap::new(),
         contracts: HashMap::new(),
+        implementing: HashMap::new(),
+        parents: HashMap::new(),
+        ups: HashMap::new(),
         session_read: false,
         written: Vec::new(),
         kept_at: Instant::now(),

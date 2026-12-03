@@ -244,6 +244,9 @@ impl App {
         self.colors.remove(path);
         self.foldable.remove(path);
         self.contracts.remove(path);
+        self.implementing.remove(path);
+        self.ups.remove(path);
+        self.parents.retain(|(file, _), _| file != path);
         self.pictures.remove(path);
         self.stamps.remove(path);
         self.blames.remove(path);

@@ -84,6 +84,10 @@ impl App {
                         .painter
                         .contract_at(at.0, at.1, height, scale, editor)
                         .is_some()
+                    || self
+                        .painter
+                        .up_at(at.0, at.1, height, scale, editor)
+                        .is_some()
             });
         let icon = match self.zone {
             Zone::Grip => CursorIcon::EwResize,
@@ -173,6 +177,17 @@ impl App {
             let window = surface.window();
             let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
             let at = (self.pointer.x, self.pointer.y);
+            // Щелчок по знаку у метода, реализующего метод интерфейса, ведёт к этому методу.
+            if let Some(line) = self.painter.up_at(at.0, at.1, height, scale, editor) {
+                let ups = self.ups.get(editor.buffer().path());
+                let target = ups.and_then(|ups| ups.iter().find(|up| up.0 == line).cloned());
+                self.clicked = None;
+                if let Some((_, file, place)) = target {
+                    self.go(file, Some(place));
+                }
+
+                return false;
+            }
             // Щелчок по знаку у интерфейса или его метода показывает реализации.
             if let Some((line, column)) =
                 self.painter.contract_at(at.0, at.1, height, scale, editor)

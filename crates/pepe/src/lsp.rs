@@ -21,7 +21,10 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::{app::Event, syntax::Language};
 
-/// Уведомления сервера о ходе работы: общее для протокола и свои у intelephense.
+/// Готовая сборка языкового сервера PHP (PHPantom): версия закреплена, чтобы установка
+/// давала один и тот же сервер.
+const PHPANTOM: &str = "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz";
+/// Уведомления сервера о ходе работы: общее для протокола и свои у отдельных серверов.
 pub const PROGRESS: [&str; 3] = ["$/progress", "indexingStarted", "indexingEnded"];
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
@@ -45,14 +48,8 @@ pub struct Server {
 
 impl Server {
     /// Запускает сервер командой `command` (программа и аргументы через пробел) в каталоге
-    /// проекта `root`; `settings` - настройки, которые сервер спросит у редактора. Его ответы
-    /// приходят событием `Served`, конец работы - событием `Stopped`.
-    pub fn start(
-        command: &str,
-        root: &Path,
-        settings: Value,
-        proxy: EventLoopProxy<Event>,
-    ) -> Result<Self, String> {
+    /// проекта `root`. Его ответы приходят событием `Served`, конец работы - событием `Stopped`.
+    pub fn start(command: &str, root: &Path, proxy: EventLoopProxy<Event>) -> Result<Self, String> {
         let mut words = command.split_whitespace();
         let program = words.next().ok_or("команда сервера пуста")?;
         let mut process = Command::new(program)
@@ -94,16 +91,8 @@ impl Server {
                 let sent = match (message.get("id"), message.get("method")) {
                     // Запрос сервера к редактору (настройки, регистрация возможностей) ждёт
                     // ответа: редактор отвечает пустым, иначе сервер может остановиться.
-                    (Some(request), Some(method)) => {
-                        // На вопрос о настройках сервер получает их разделы из `settings`.
-                        let items = message.pointer("/params/items").and_then(Value::as_array);
-                        let result = match (method.as_str(), items) {
-                            (Some("workspace/configuration"), Some(items)) => {
-                                items.iter().map(|item| section(&settings, item)).collect()
-                            }
-                            _ => Value::Null,
-                        };
-                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": result});
+                    (Some(request), Some(_)) => {
+                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": null});
 
                         replies.send((reply, None)).is_ok()
                     }
@@ -214,7 +203,58 @@ pub fn provide(module: usize, custom: &str) -> Result<Option<String>, String> {
         )))
     };
     match Language::MODULES[module] {
-        "php" => node("php", &["intelephense"], "intelephense/lib/intelephense.js"),
+        "php" => {
+            let home = env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or("не задан HOME")?;
+            if let Some(found) = tool("phpantom_lsp", &home) {
+                return Ok(Some(found.display().to_string()));
+            }
+            let data =
+                env::var_os("XDG_DATA_HOME").map_or(home.join(".local/share"), PathBuf::from);
+            let place = data.join("pepe/servers/phpantom");
+            let binary = place.join("phpantom_lsp");
+            if !binary.is_file() {
+                // Готовая сборка сервера с его страницы выпусков: архив с одним файлом.
+                std::fs::create_dir_all(&place).map_err(|error| error.to_string())?;
+                let archive = place.join("phpantom.tar.gz");
+                let run = |program: &str, arguments: &[&std::ffi::OsStr]| {
+                    let done = Command::new(program)
+                        .args(arguments)
+                        .stdin(Stdio::null())
+                        .output();
+
+                    done.is_ok_and(|done| done.status.success())
+                };
+                let fetched = run(
+                    "curl",
+                    &[
+                        "-sfL".as_ref(),
+                        "-m".as_ref(),
+                        "300".as_ref(),
+                        "-o".as_ref(),
+                        archive.as_os_str(),
+                        PHPANTOM.as_ref(),
+                    ],
+                ) && run(
+                    "tar",
+                    &[
+                        "xzf".as_ref(),
+                        archive.as_os_str(),
+                        "-C".as_ref(),
+                        place.as_os_str(),
+                    ],
+                );
+                let _ = std::fs::remove_file(&archive);
+                if !fetched || !binary.is_file() {
+                    return Err(
+                        "языковой сервер PHP не установлен: не удалось скачать PHPantom".into(),
+                    );
+                }
+            }
+
+            Ok(Some(binary.display().to_string()))
+        }
         "javascript" | "typescript" => {
             let packages = ["typescript-language-server", "typescript"];
 
@@ -284,35 +324,6 @@ fn tool(name: &str, home: &Path) -> Option<PathBuf> {
         .chain(nvm)
         .map(|directory| directory.join(name))
         .find(|file| file.is_file())
-}
-
-/// Раздел настроек, о котором спрашивает сервер: `section` в `item` - путь через точку.
-fn section(settings: &Value, item: &Value) -> Value {
-    let path = item
-        .get("section")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let found = path
-        .split('.')
-        .try_fold(settings, |inside, key| inside.get(key));
-
-    found.cloned().unwrap_or(Value::Null)
-}
-
-/// Настройки, которые сервер модуля языка `module` спрашивает у редактора.
-pub fn settings(module: usize) -> Value {
-    match Language::MODULES[module] {
-        // Скрытые каталоги (копии проекта у агентов, кэши) не индексируются: на большом
-        // проекте с ними индексация не кончается.
-        "php" => json!({"intelephense": {"files": {"exclude": [
-            "**/.*/**",
-            "**/node_modules/**",
-            "**/bower_components/**",
-            "**/vendor/**/{Tests,tests}/**",
-            "**/vendor/**/vendor/**",
-        ]}}}),
-        _ => Value::Null,
-    }
 }
 
 /// Пишет сообщение с заголовком длины.
@@ -424,7 +435,6 @@ pub fn initialize(root: &Path, options: Value) -> Value {
         "workspaceFolders": [{"uri": uri(root), "name": "project"}],
         "capabilities": {
             "window": {"workDoneProgress": true},
-            "workspace": {"configuration": true},
             "textDocument": {
                 "definition": {"linkSupport": true},
                 "implementation": {"linkSupport": true},
@@ -491,12 +501,6 @@ mod tests {
             [place("/p/a.rs"), place("/p/b.rs")]
         );
         assert_eq!(locations(&Value::Null), []);
-        let asked = json!({"section": "intelephense.files"});
-        assert!(section(&settings(0), &asked)["exclude"].is_array());
-        assert_eq!(
-            section(&settings(0), &json!({"section": "editor"})),
-            Value::Null
-        );
         assert_eq!(
             locations(&json!([{"uri": "http://x", "range": start}, 5])),
             []

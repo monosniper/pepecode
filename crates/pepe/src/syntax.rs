@@ -247,7 +247,7 @@ fn colors(
     grammars: &mut Grammars,
     language: Language,
     text: &[u8],
-) -> Result<(Colors, Folds, Contracts), String> {
+) -> Result<(Colors, Folds, Contracts, Heirs), String> {
     let mut classes = vec![None; text.len()];
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
         let grammar = grammars
@@ -265,6 +265,7 @@ fn colors(
     let declared = tree
         .as_ref()
         .map_or(Vec::new(), |tree| contracts(tree, text));
+    let heirs = tree.as_ref().map_or(Vec::new(), |tree| heirs(tree, text));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
     let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
         let tree = match ranges.is_empty() {
@@ -298,6 +299,7 @@ fn colors(
         lines(text).map(|line| spans(&classes[line])).collect(),
         found,
         declared,
+        heirs,
     ))
 }
 
@@ -360,6 +362,135 @@ fn contracts(tree: &Tree, text: &[u8]) -> Contracts {
             }
         }
     }
+}
+
+/// Методы классов, объявивших, что реализуют интерфейс (трейт): строка и символ имени метода,
+/// само имя, затем строка, символ и имя интерфейса. Какой метод интерфейса реализован,
+/// выясняет окно: по одной записи на каждую пару метода и интерфейса класса.
+pub type Heirs = Vec<(usize, usize, String, usize, usize, String)>;
+
+/// Виды узлов классов, списков их интерфейсов и их методов.
+const CLASSES: [&str; 2] = ["class_declaration", "impl_item"];
+const CLAUSES: [&str; 2] = ["class_interface_clause", "implements_clause"];
+const DEFINED: [&str; 3] = ["method_declaration", "method_definition", "function_item"];
+
+fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
+    // Строка и символ в строке байта `at`: дерево считает позицию в байтах.
+    let place = |at: usize| {
+        let start = text[..at]
+            .iter()
+            .rposition(|byte| matches!(byte, b'\n' | b'\r'))
+            .map_or(0, |end| end + 1);
+        let row = text[..at].iter().filter(|&&byte| byte == b'\n').count();
+
+        (
+            row,
+            String::from_utf8_lossy(&text[start..at]).chars().count(),
+        )
+    };
+    // Имя без пространства имён и параметров типа и байт его начала.
+    let named = |node: tree_sitter::Node| {
+        let whole = String::from_utf8_lossy(&text[node.byte_range()]).into_owned();
+        let plain = whole.split('<').next().unwrap_or_default().trim_end();
+        let last = plain
+            .rsplit(['\\', ':'])
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+
+        (node.start_byte() + plain.len() - last.len(), last)
+    };
+    let (mut found, mut cursor) = (Vec::new(), tree.walk());
+    loop {
+        let node = cursor.node();
+        if CLASSES.contains(&node.kind()) {
+            let mut walk = node.walk();
+            let children: Vec<_> = node.children(&mut walk).collect();
+            // Список интерфейсов - прямо в классе либо на уровень глубже, как в TypeScript.
+            let deeper = children.iter().flat_map(|child| {
+                let mut walk = child.walk();
+
+                child.children(&mut walk).collect::<Vec<_>>()
+            });
+            let clauses = children
+                .iter()
+                .copied()
+                .chain(deeper)
+                .filter(|child| CLAUSES.contains(&child.kind()));
+            let listed = clauses.flat_map(|clause| {
+                let mut walk = clause.walk();
+
+                clause.named_children(&mut walk).collect::<Vec<_>>()
+            });
+            let interfaces: Vec<_> = node
+                .child_by_field_name("trait")
+                .into_iter()
+                .chain(listed)
+                .map(named)
+                .collect();
+            let body = node.child_by_field_name("body");
+            let mut walk = node.walk();
+            let methods = body
+                .into_iter()
+                .flat_map(|body| body.children(&mut walk).collect::<Vec<_>>());
+            for method in methods.filter(|method| DEFINED.contains(&method.kind())) {
+                let Some(name) = method.child_by_field_name("name") else {
+                    continue;
+                };
+                let (line, column) = place(name.start_byte());
+                let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
+                for (at, interface) in &interfaces {
+                    let (owner_line, owner_column) = place(*at);
+                    found.push((
+                        line,
+                        column,
+                        word.clone(),
+                        owner_line,
+                        owner_column,
+                        interface.clone(),
+                    ));
+                }
+            }
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
+    }
+}
+
+/// Объявления методов и функций в тексте: имя, строка и символ имени. По ним метод класса
+/// находит свой метод в файле интерфейса.
+pub fn declared(text: &str) -> Vec<(String, usize, usize)> {
+    let word = |from: &str| {
+        from.chars()
+            .take_while(|sign| sign.is_alphanumeric() || *sign == '_')
+            .collect::<String>()
+    };
+    let found = text.lines().enumerate().filter_map(|(row, line)| {
+        let keyword = ["function ", "fn "]
+            .iter()
+            .find_map(|keyword| Some(line.find(keyword)? + keyword.len()));
+        // Без ключевого слова метод объявлен именем перед скобкой, как в интерфейсе TypeScript.
+        let bare = || {
+            let indent = line.len() - line.trim_start().len();
+            let name = word(&line[indent..]);
+
+            line[indent + name.len()..]
+                .starts_with('(')
+                .then_some(indent)
+        };
+        let at = keyword.or_else(bare)?;
+        let name = word(&line[at..]);
+
+        (!name.is_empty()).then(|| (name, row, line[..at].chars().count()))
+    });
+
+    found.collect()
 }
 
 /// Добавляет в `found` свёртки дерева разбора: узлы длиной от трёх строк, кроме корня. Последняя
@@ -519,7 +650,7 @@ mod tests {
     #[test]
     fn blocks_of_three_lines_and_more_can_be_folded() {
         let text = "fn a() {\n    let b = [\n        1,\n        2,\n    ];\n}\nfn c() {}\n";
-        let (_, folds, _) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
+        let (_, folds, ..) = colors(&mut HashMap::new(), Language::Rust, text.as_bytes()).unwrap();
 
         assert_eq!(folds, [(0, 4), (1, 3)]);
     }
@@ -527,12 +658,44 @@ mod tests {
     #[test]
     fn interfaces_and_their_methods_are_marked() {
         let php = "<?php\ninterface Имя\n{\n    public function go(): void;\n}\nclass A { function b() {} }\n";
-        let (.., marks) = colors(&mut HashMap::new(), Language::Php, php.as_bytes()).unwrap();
+        let (_, _, marks, _) = colors(&mut HashMap::new(), Language::Php, php.as_bytes()).unwrap();
         assert_eq!(marks, [(1, 10, 1, 10), (3, 20, 1, 10)]);
 
         let rust = "trait T {\n    fn a(&self);\n}\nfn b() {}\n";
-        let (.., marks) = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
+        let (_, _, marks, _) =
+            colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
         assert_eq!(marks, [(0, 6, 0, 6), (1, 7, 0, 6)]);
+    }
+
+    #[test]
+    fn methods_of_implementing_classes_name_their_interfaces() {
+        let php = "<?php\nclass A extends B implements Ns\\\\One, Two\n{\n    public function go(): void {}\n}\n";
+        let (.., heirs) = colors(&mut HashMap::new(), Language::Php, php.as_bytes()).unwrap();
+        let names: Vec<_> = heirs
+            .iter()
+            .map(|heir| {
+                (
+                    heir.0,
+                    heir.1,
+                    heir.2.as_str(),
+                    heir.3,
+                    heir.4,
+                    heir.5.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [(3, 20, "go", 1, 33, "One"), (3, 20, "go", 1, 38, "Two")]
+        );
+
+        let rust = "impl Tr for S {\n    fn a(&self) {}\n}\nimpl S {\n    fn b() {}\n}\n";
+        let (.., heirs) = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
+        assert_eq!(heirs, [(1, 7, "a".to_owned(), 0, 5, "Tr".to_owned())]);
+
+        let found =
+            declared("interface I {\n    public function go(): void;\n    run(x): void;\n}\n");
+        assert_eq!(found, [("go".to_owned(), 1, 20), ("run".to_owned(), 2, 4)]);
     }
 
     #[test]
