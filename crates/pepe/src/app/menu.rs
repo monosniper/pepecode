@@ -9,15 +9,11 @@ use super::{App, Follow, pane, scale};
 use crate::paint;
 
 /// Строки меню по правой кнопке: подпись и сочетание клавиш того же действия.
-const DEFINITION: &str = "Перейти к определению";
-const USAGES: &str = "Найти использования";
 const BLAME: &str = "Git Blame";
 const CUT: &str = "Вырезать";
 const COPY: &str = "Копировать";
 const PASTE: &str = "Вставить";
-const ITEMS: [(&str, &str); 6] = [
-    (DEFINITION, "Ctrl+B"),
-    (USAGES, "Alt+F7"),
+const ITEMS: [(&str, &str); 4] = [
     (BLAME, "Ctrl+Alt+A"),
     (CUT, "Ctrl+X"),
     (COPY, "Ctrl+C"),
@@ -205,8 +201,6 @@ impl App {
             return self.go(file, Some(place));
         }
         match menu.rows.get(item).map(|(label, _)| label.as_str()) {
-            Some(DEFINITION) => self.define("textDocument/definition"),
-            Some(USAGES) => self.define("textDocument/references"),
             Some(BLAME) => self.toggle_blame(),
             Some(CUT) => self.exchange('x'),
             Some(COPY) => self.exchange('c'),
