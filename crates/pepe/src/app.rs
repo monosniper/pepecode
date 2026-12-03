@@ -537,6 +537,9 @@ impl App {
         {
             self.painter.bar(&mut pane, scale, editor, bar);
         }
+        if let Some(editor) = editor.filter(|editor| editor.buffer().is_supported()) {
+            self.painter.marks(&mut pane, scale, editor);
+        }
         if let Some((section, row, rows)) = &setup {
             self.painter
                 .form(&mut pane, scale, &setup::SECTIONS, *section, rows, *row);
@@ -1427,6 +1430,9 @@ impl ApplicationHandler<Event> for App {
                     Zone::Pane if pressed && self.is_welcome() => return self.greet_click(),
                     Zone::Pane if pressed => self.focus(false),
                     _ => {}
+                }
+                if pressed && self.zone == Zone::Pane && self.mark_click() {
+                    return;
                 }
                 if pressed {
                     // Полоса могла появиться или пропасть под неподвижным указателем.

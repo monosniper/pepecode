@@ -582,6 +582,24 @@ impl Painter {
         }
     }
 
+    /// Рисует у правого края отметки строк с ошибками и предупреждениями: место отметки по
+    /// высоте отвечает месту строки в файле. Видны всегда, и когда полоса прокрутки скрыта.
+    pub fn marks(&self, canvas: &mut Canvas, scale: f32, editor: &Editor) {
+        let Area { width, height, .. } = canvas.area;
+        let inset = BAR_INSET * scale;
+        let (left, right) = (bar_left(width, scale) as f32 + inset, width as f32 - inset);
+        let thick = (2.0 * scale).round().max(2.0) as usize;
+        // Ошибки поверх предупреждений.
+        for error in [false, true] {
+            let lines = self.problems.iter().filter(|place| place.3 == error);
+            for &(line, ..) in lines {
+                let color = if error { ERROR_COLOR } else { WARNING_COLOR };
+                let top = mark_top(line, height, scale, editor);
+                canvas.fill(left, right, top, thick, color);
+            }
+        }
+    }
+
     /// Есть ли у знака рисунок в шрифте, которым он раскладывается.
     #[cfg(test)]
     fn has_glyph(&mut self, sign: char) -> bool {
@@ -960,6 +978,14 @@ fn draw_tinted(
 /// Левый край полосы прокрутки в редакторе шириной `width`.
 pub fn bar_left(width: usize, scale: f32) -> usize {
     width.saturating_sub((BAR_WIDTH * scale) as usize)
+}
+
+/// Верх отметки строки `line` у правого края редактора высотой `height`.
+pub fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) -> i32 {
+    let height = text_height(height, scale) as f64 - (2.0 * scale) as f64;
+    let rows = editor.rows().max(1) as f64;
+
+    (editor.row_of(line) as f64 / rows * height) as i32
 }
 
 /// Верх и длина ползунка в редакторе высотой `height`, в пикселях: ход ползунка по области текста

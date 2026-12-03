@@ -40,6 +40,51 @@ impl App {
         self.redraw();
     }
 
+    /// Нажатие у правого края на отметку строки с ошибкой: курсор встаёт к первой ошибке этой
+    /// строки, строка - в середину экрана. `false` - отметки под указателем нет.
+    pub(super) fn mark_click(&mut self) -> bool {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
+            return false;
+        };
+        let window = surface.window();
+        let (area, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        if self.pointer.x < crate::paint::bar_left(area.width, scale) as f64 {
+            return false;
+        }
+        let file = editor.buffer().path().to_owned();
+        let reach = f64::from(3.0 * scale);
+        let near = self.problems.get(&file).and_then(|list| {
+            let top = |problem: &&Problem| {
+                f64::from(crate::paint::mark_top(
+                    problem.start.line,
+                    area.height,
+                    scale,
+                    editor,
+                ))
+            };
+            // Ошибки раньше предупреждений, затем ближняя к указателю.
+            let hit = list
+                .iter()
+                .filter(|problem| (top(problem) - self.pointer.y).abs() <= reach);
+
+            hit.min_by(|a, b| {
+                let distance = |problem| (top(problem) - self.pointer.y).abs();
+                (!a.error, distance(a))
+                    .partial_cmp(&(!b.error, distance(b)))
+                    .unwrap()
+            })
+        });
+        let Some(start) = near.map(|problem| problem.start) else {
+            return false;
+        };
+        self.go(file, Some(start));
+
+        true
+    }
+
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
     pub(super) fn point_problem(&mut self) {
         let over = self.zone == super::Zone::Pane && self.menu.is_none();
