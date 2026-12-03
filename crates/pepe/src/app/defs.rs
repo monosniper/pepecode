@@ -123,11 +123,17 @@ impl App {
         };
         // Сервер, который остановился, запускается заново.
         self.serve(&command, language.module());
-        // Прежний вопрос, какому бы серверу он ни был задан, отменяется.
+        // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
+        // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
         for service in self.services.values_mut() {
-            service
-                .asked
-                .retain(|_, asked| matches!(asked, Asked::Start));
+            let stale: Vec<u64> = (service.asked.iter())
+                .filter(|(_, asked)| matches!(asked, Asked::Places(..)))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in stale {
+                service.asked.remove(&id);
+                service.server.notify("$/cancelRequest", json!({"id": id}), None);
+            }
             service.wanted = None;
         }
         let Some(service) = self.services.get_mut(&command) else {
