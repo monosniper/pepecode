@@ -1182,42 +1182,13 @@ impl App {
     fn status(&self) -> String {
         let failure =
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
-        // Подпись идущей фоновой работы видна при любом содержимом строки.
-        // Знак вращается, а после первых секунд рядом идёт счёт времени: видно, что работа жива.
-        let spent = self.busy.since.map_or(0, |since| since.elapsed().as_secs());
-        let spent = if spent >= 2 {
-            format!(" {spent} с")
-        } else {
-            String::new()
-        };
-        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        // Индексация показывает ещё и полосу сделанного, когда сервер сообщает долю.
-        let done = self
-            .lsp
-            .indexed
-            .filter(|_| {
-                matches!(
-                    self.busy.work.first(),
-                    Some(&Work::Indexing | &Work::Referencing)
-                )
-            })
-            .map(|done| {
-                let filled = (done as usize).min(100) / 10;
-
-                format!(" {}{} {done}%", "█".repeat(filled), "░".repeat(10 - filled))
-            });
-        let done = done.unwrap_or_default();
-        let work = (self.busy.work.first()).map_or(String::new(), |work| {
-            format!(" · {sign} {}…{done}{spent}", work.label())
+        let work = working(Working {
+            work: self.busy.work.first().copied(),
+            spent: self.busy.since.map_or(0, |since| since.elapsed().as_secs()),
+            frame: self.spin().map_or(0, |(frame, _)| frame),
+            indexed: self.lsp.indexed,
+            permit: (self.talk.permits.front()).map(|(_, _, about, _)| about.as_str()),
         });
-        let work = match self.talk.permits.front() {
-            Some((_, _, about, _)) => {
-                format!(
-                    " · Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}{work}"
-                )
-            }
-            None => work,
-        };
         let tail = format!("{failure}{work}");
         // У поиска по проекту строка ввода - в его окошке.
         if let Some(prompt) =
@@ -2153,6 +2124,47 @@ fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
     }
 }
 
+/// Что идёт в фоне - для хвоста строки статуса.
+#[derive(Clone, Copy)]
+struct Working<'a> {
+    work: Option<Work>,
+    /// Сколько секунд идёт работа.
+    spent: u64,
+    /// Кадр знака работы.
+    frame: usize,
+    /// Сколько процентов проекта проиндексировал языковой сервер.
+    indexed: Option<u64>,
+    /// О чём Claude просит разрешения.
+    permit: Option<&'a str>,
+}
+
+/// Хвост строки статуса о фоновой работе: виден при любом её содержимом. Знак вращается, а
+/// после первых секунд рядом идёт счёт времени: видно, что работа жива. Индексация показывает
+/// ещё и полосу сделанного; запрос разрешения Claude стоит первым.
+fn working(state: Working) -> String {
+    let spent = match state.spent {
+        0 | 1 => String::new(),
+        spent => format!(" {spent} с"),
+    };
+    let sign = SPINNER[state.frame % SPINNER.len()];
+    let indexing = matches!(state.work, Some(Work::Indexing | Work::Referencing));
+    let done = (state.indexed.filter(|_| indexing)).map_or(String::new(), |done| {
+        let filled = (done as usize).min(100) / 10;
+
+        format!(" {}{} {done}%", "█".repeat(filled), "░".repeat(10 - filled))
+    });
+    let work = (state.work).map_or(String::new(), |work| {
+        format!(" · {sign} {}…{done}{spent}", work.label())
+    });
+
+    match state.permit {
+        Some(about) => format!(
+            " · Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}{work}"
+        ),
+        None => work,
+    }
+}
+
 /// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
 /// Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло
 /// их молча.
@@ -2354,6 +2366,42 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_tail_tells_what_runs_in_the_background() {
+        let idle = Working {
+            work: None,
+            spent: 0,
+            frame: 0,
+            indexed: Some(40),
+            permit: None,
+        };
+        assert_eq!(working(Working { ..idle }), "");
+        let sign = SPINNER[0];
+        let label = Work::Saving.label();
+        let saving = Working {
+            work: Some(Work::Saving),
+            spent: 1,
+            ..idle
+        };
+        assert_eq!(working(saving), format!(" · {sign} {label}…"));
+        let long = Working {
+            work: Some(Work::Saving),
+            spent: 5,
+            ..idle
+        };
+        assert_eq!(working(long), format!(" · {sign} {label}… 5 с"));
+        let indexing = working(Working {
+            work: Some(Work::Indexing),
+            ..idle
+        });
+        assert!(indexing.ends_with(" ████░░░░░░ 40%"), "{indexing}");
+        let asking = working(Working {
+            permit: Some("запись"),
+            ..idle
+        });
+        assert!(asking.ends_with("просит разрешения на запись"), "{asking}");
+    }
 
     #[test]
     fn saving_results_name_the_first_failure_and_count_the_rest() {
