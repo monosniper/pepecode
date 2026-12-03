@@ -583,6 +583,7 @@ impl Painter {
     }
 
     /// Рисует всплывающий список у точки `at`: строка `picked` выделена.
+    #[allow(clippy::too_many_arguments)]
     pub fn popup(
         &mut self,
         canvas: &mut Canvas,
@@ -591,6 +592,7 @@ impl Painter {
         rows: &[(&str, &str)],
         picked: usize,
         files: bool,
+        marks: &[Vec<usize>],
     ) {
         let theme = self.theme;
         let (left, top, width) = self.popup_place(at, scale, rows, canvas.area, files);
@@ -617,6 +619,11 @@ impl Painter {
                 let (sign, tint) = icons::file(path.rsplit('/').next().unwrap_or(path));
                 self.sign(canvas, scale, sign, start, y, tint.unwrap_or(theme.dim));
                 start += ICON_CELLS as f32 * cell;
+            }
+            // Буквы, совпавшие с быстрым поиском, - на подложке.
+            for &mark in marks.get(row).map(Vec::as_slice).unwrap_or_default() {
+                let x = start + mark as f32 * cell;
+                canvas.fill(x, x + cell, y, line_height, theme.found);
             }
             let laid = label(&mut self.labels, &mut self.fonts, *text, scale);
             draw(

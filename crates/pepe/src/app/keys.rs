@@ -45,7 +45,7 @@ impl App {
             return;
         }
         if self.menu.is_some() {
-            return self.menu_key(&event.logical_key);
+            return self.menu_key(&event.logical_key, event.text.as_deref());
         }
         // Вопрос о файле показанной вкладки забирает клавиши редактора: текст под ним не
         // правится, пока не выбран ответ. Сочетания с Ctrl, кроме правки, работают.

@@ -666,8 +666,24 @@ impl App {
             let rows = menu.shown();
             let picked = menu.picked.wrapping_sub(menu.top);
             let files = !menu.places.is_empty();
+            let marks = menu.shown_marks().to_vec();
             self.painter
-                .popup(&mut pane, scale, menu.at, &rows, picked, files);
+                .popup(&mut pane, scale, menu.at, &rows, picked, files, &marks);
+            // Набранное для быстрого поиска - строкой над списком.
+            if !menu.filter.is_empty() {
+                let line = paint::line_height(scale) as f64;
+                let found = format!("поиск: {}▏  ({})", menu.filter, menu.rows.len());
+                let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
+                self.painter.popup(
+                    &mut pane,
+                    scale,
+                    above,
+                    &[(found.as_str(), "")],
+                    usize::MAX,
+                    false,
+                    &[],
+                );
+            }
         }
         let shown = editor.map(|editor| editor.buffer().path());
         let info = (self.info.as_ref())
@@ -694,6 +710,7 @@ impl App {
                 &[(text.as_str(), "")],
                 usize::MAX,
                 false,
+                &[],
             );
         }
         if grepping {
@@ -763,7 +780,7 @@ impl App {
                 layout.pane.height as f64 * 0.3,
             );
             self.painter
-                .popup(&mut pane, scale, at, &rows, *step, false);
+                .popup(&mut pane, scale, at, &rows, *step, false, &[]);
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);

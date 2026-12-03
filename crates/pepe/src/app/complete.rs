@@ -295,6 +295,10 @@ impl Menu {
             chooser: false,
             completing: Some(completing),
             top: 0,
+            filter: String::new(),
+            all: Vec::new(),
+            origin: Vec::new(),
+            marks: Vec::new(),
         }
     }
 }
