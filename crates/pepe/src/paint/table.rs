@@ -129,63 +129,75 @@ impl Painter {
         let offset = (top * line as f64).round() as i64;
         let rows = height.div_ceil(line) + 1;
         let start = (top.floor() as usize).max(1);
-        let numeric = theme.syntax[Class::NUMBER.index()];
-        let mut row = |canvas: &mut Canvas, index: usize, y: i32, header: bool| {
-            if header {
-                canvas.fill(0.0, width as f32, y, line, theme.shown);
-            } else if index == cursor.line {
-                canvas.fill(0.0, width as f32, y, line, theme.selection);
-            } else if index.is_multiple_of(2) {
-                canvas.fill(
-                    0.0,
-                    width as f32,
-                    y,
-                    line,
-                    blend(theme.background, theme.shown, 90),
-                );
-            }
-            let mut x = cell;
-            for (column, text) in cells(&line_text(index), separator)
-                .iter()
-                .enumerate()
-                .skip(first)
-            {
-                let size = widths.get(column).copied().unwrap_or(NARROW);
-                if x >= width as f32 {
-                    break;
-                }
-                let shown: String = match text.chars().count() > size {
-                    true => text.chars().take(size - 1).chain(['…']).collect(),
-                    false => text.clone(),
-                };
-                // Числа - вправо и цветом чисел, как в таблицах.
-                let number = !header && !text.is_empty() && text.trim().parse::<f64>().is_ok();
-                let width = self.measure(&shown, scale);
-                let at = match number {
-                    true => x + size as f32 * cell - width,
-                    false => x,
-                };
-                let color = match (header, number) {
-                    (true, _) => theme.syntax[Class::Keyword.index()],
-                    (_, true) => numeric,
-                    _ => theme.text,
-                };
-                self.write(canvas, scale, &shown, (at, y), color);
-                x += (size + 2) as f32 * cell;
-                let rule = x - cell;
-                canvas.fill(rule, rule + scale.max(1.0), y, line, theme.shown);
-            }
-        };
         for index in start..(start + rows).min(buffer.line_count()) {
             let y = (index as i64 * line as i64 - offset) as i32;
             if y + line as i32 <= line as i32 {
                 continue;
             }
-            row(canvas, index, y, false);
+            let text = line_text(index);
+            self.table_row(
+                canvas,
+                scale,
+                (&text, index, y),
+                (shape, first),
+                cursor.line,
+            );
         }
         // Шапка - первая строка файла, закреплена сверху.
         if buffer.line_count() > 0 {
-            row(canvas, 0, 0, true);
+            let header = line_text(0);
+            self.table_row(canvas, scale, (&header, 0, 0), (shape, first), usize::MAX);
+        }
+    }
+
+    /// Строка таблицы `index` с текстом `text` и верхом `y`, с колонки `first`: строка `0` -
+    /// шапка, строка курсора `cursor` выделена, чётные - на лёгкой подложке. Числа - вправо
+    /// и цветом чисел, как в таблицах.
+    fn table_row(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (text, index, y): (&str, usize, i32),
+        (shape, first): (&Shape, usize),
+        cursor: usize,
+    ) {
+        let theme = self.theme;
+        let width = canvas.area.width as f32;
+        let (cell, line) = (self.cell_width(scale), line_height(scale));
+        let header = index == 0;
+        let fill = match () {
+            _ if header => Some(theme.shown),
+            _ if index == cursor => Some(theme.selection),
+            _ if index.is_multiple_of(2) => Some(blend(theme.background, theme.shown, 90)),
+            _ => None,
+        };
+        if let Some(fill) = fill {
+            canvas.fill(0.0, width, y, line, fill);
+        }
+        let mut x = cell;
+        for (column, value) in cells(text, shape.separator).iter().enumerate().skip(first) {
+            if x >= width {
+                break;
+            }
+            let size = shape.widths.get(column).copied().unwrap_or(NARROW);
+            let shown: String = match value.chars().count() > size {
+                true => value.chars().take(size - 1).chain(['…']).collect(),
+                false => value.clone(),
+            };
+            let number = !header && !value.is_empty() && value.trim().parse::<f64>().is_ok();
+            let at = match number {
+                true => x + size as f32 * cell - self.measure(&shown, scale),
+                false => x,
+            };
+            let color = match (header, number) {
+                (true, _) => theme.syntax[Class::Keyword.index()],
+                (_, true) => theme.syntax[Class::NUMBER.index()],
+                _ => theme.text,
+            };
+            self.write(canvas, scale, &shown, (at, y), color);
+            x += (size + 2) as f32 * cell;
+            let rule = x - cell;
+            canvas.fill(rule, rule + scale.max(1.0), y, line, theme.shown);
         }
     }
 }
