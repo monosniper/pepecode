@@ -1,5 +1,7 @@
 use std::{
+    ffi::OsStr,
     fs,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command as Process,
     sync::{
@@ -417,7 +419,6 @@ impl App {
         self.act(place(end, true), Follow::Reveal);
     }
 
-    /// Номер выделенного вхождения с единицы и их число, для строки ввода.
     /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
     /// и закрывают окошко. `true` - нажатие досталось окошку.
     pub(super) fn findbar_click(&mut self) -> bool {
@@ -450,6 +451,7 @@ impl App {
         true
     }
 
+    /// Номер выделенного вхождения с единицы и их число, для строки ввода.
     pub(super) fn counter(&self) -> String {
         let start = (self.tabs.get(self.active)).and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
@@ -468,8 +470,8 @@ impl App {
         }
     }
 
-    /// Показывает список в панели файлов вместо дерева.
-    /// Список поиска файла или символа идёт в окошко посреди редактора, а не в панель.
+    /// Показывает список в панели файлов вместо дерева; список поиска файла или символа - в
+    /// окошке посреди редактора.
     pub(super) fn offer(&mut self, hits: Vec<Hit>) {
         let modal = self.listing_modal();
         (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal);
@@ -730,7 +732,7 @@ fn files(root: &Path) -> Vec<PathBuf> {
             let paths = paths.filter(|path| !path.is_empty());
 
             paths
-                .map(|path| String::from_utf8_lossy(path).into_owned().into())
+                .map(|path| PathBuf::from(OsStr::from_bytes(path)))
                 .collect()
         }
         _ => {

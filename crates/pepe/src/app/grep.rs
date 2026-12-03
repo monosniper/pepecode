@@ -6,9 +6,10 @@
 
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     fs,
     io::{BufRead, BufReader},
-    os::unix::process::CommandExt,
+    os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command as Process, Stdio},
     sync::{
@@ -30,6 +31,8 @@ const LINES: usize = 1000;
 const SETTLE: Duration = Duration::from_millis(120);
 /// Сколько прошлых поисков помнит кэш найденного: он сбрасывается любым изменением на диске.
 const SEARCHES: usize = 16;
+/// Сколько знаков строки вокруг найденного остаётся в списке.
+const AROUND: usize = 200;
 /// Файл крупнее этого не просматривается.
 const BIG: u64 = 2 << 20;
 
@@ -63,11 +66,21 @@ pub(super) struct Peek {
     clicks: Clicks<Cursor>,
 }
 
+/// Найденное прошлым поиском: искомое, строки, было ли их больше и близкое имя из проекта,
+/// если не нашлось ничего.
+#[derive(Clone)]
+struct Searched {
+    query: String,
+    lines: Arc<[Line]>,
+    more: bool,
+    guess: Option<String>,
+}
+
 /// Состояние окошка поиска по проекту.
 #[derive(Default)]
 pub(super) struct Grep {
-    pub(super) lines: Vec<Line>,
-    /// Выбранная строка и первая видимая.
+    pub(super) lines: Arc<[Line]>,
+    /// Выбранная строка.
     pub(super) picked: usize,
     pub(super) scroll: crate::scroll::List,
     /// Найдено больше, чем показано.
@@ -80,7 +93,7 @@ pub(super) struct Grep {
     /// Список мог устареть: диск менялся после поиска.
     stale: bool,
     /// Найденное прошлыми поисками: искомое, строки и было ли их больше; последний - в конце.
-    searches: Vec<(String, Vec<Line>, bool)>,
+    searches: Vec<Searched>,
     /// Нажатия на строку списка: второе на ту же строку подряд открывает её.
     clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
@@ -447,15 +460,22 @@ impl App {
             self.peek_line();
             return self.redraw();
         }
+        self.find.grep.guess = None;
         // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
-        if let Some(at) = (self.find.grep.searches.iter()).position(|(query, ..)| *query == text) {
+        if let Some(at) = (self.find.grep.searches.iter()).position(|found| found.query == text) {
             self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
-            let (query, lines, more) = self.find.grep.searches[at].clone();
+            let Searched {
+                query,
+                lines,
+                more,
+                guess,
+            } = self.find.grep.searches[at].clone();
             (
                 self.find.grep.lines,
                 self.find.grep.more,
                 self.find.grep.busy,
             ) = (lines, more, false);
+            self.find.grep.guess = guess;
             self.find.grep.picked = 0;
             self.find.grep.scroll.reset();
             (self.find.grep.query, self.find.grep.stale) = (query, false);
@@ -468,17 +488,16 @@ impl App {
                 self.find.grep.lines,
                 self.find.grep.more,
                 self.find.grep.busy,
-            ) = (Vec::new(), false, false);
+            ) = (Arc::default(), false, false);
             self.find.grep.query.clear();
             return self.redraw();
         }
-        self.find.grep.guess = None;
         // Список прежнего искомого к новому не относится: он убирается сразу.
         (
             self.find.grep.lines,
             self.find.grep.more,
             self.find.grep.picked,
-        ) = (Vec::new(), false, 0);
+        ) = (Arc::default(), false, 0);
         self.find.grep.scroll.reset();
         self.find.grep.busy = true;
         self.find.grep.pending = text.clone();
@@ -515,12 +534,13 @@ impl App {
         if id != self.find.grep.latest.load(Ordering::Relaxed) {
             return;
         }
-        self.find.grep.guess = guess;
+        let lines: Arc<[Line]> = lines.into();
+        self.find.grep.guess = guess.clone();
         (
             self.find.grep.lines,
             self.find.grep.more,
             self.find.grep.busy,
-        ) = (lines, more, false);
+        ) = (Arc::clone(&lines), more, false);
         self.find.grep.picked = 0;
         self.find.grep.scroll.reset();
         self.find.grep.query = std::mem::take(&mut self.find.grep.pending);
@@ -529,11 +549,12 @@ impl App {
         if searches.len() >= SEARCHES {
             searches.remove(0);
         }
-        searches.push((
-            self.find.grep.query.clone(),
-            self.find.grep.lines.clone(),
+        searches.push(Searched {
+            query: self.find.grep.query.clone(),
+            lines,
             more,
-        ));
+            guess,
+        });
         self.peek_line();
         self.redraw();
     }
@@ -607,9 +628,6 @@ impl App {
     }
 }
 
-/// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git
-/// отслеживаемые файлы просматривает `git grep` (параллельно и с учётом `.gitignore`),
-/// неотслеживаемые - сам редактор; без git - обход каталогов.
 /// Раскрашивает найденные строки по языкам их файлов, если модуль языка включён (`enabled`):
 /// каждая строка разбирается отдельно, без остального файла.
 fn tint(lines: &mut [Line], enabled: &[bool]) {
@@ -638,7 +656,9 @@ fn tint(lines: &mut [Line], enabled: &[bool]) {
     }
 }
 
-/// Строки проекта с искомым: отслеживаемые файлы - `git grep`, неотслеживаемые - чтением.
+/// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git
+/// отслеживаемые файлы просматривает `git grep` (параллельно и с учётом `.gitignore`),
+/// неотслеживаемые - сам редактор; без git - обход каталогов.
 /// `stale` - поиск устарел: работа бросается.
 fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Line>, bool) {
     let query = Query::new(text);
@@ -667,7 +687,7 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty());
     let files: Vec<PathBuf> = files
-        .map(|file| PathBuf::from(String::from_utf8_lossy(file).into_owned()))
+        .map(|file| PathBuf::from(OsStr::from_bytes(file)))
         .collect();
     lines.extend(look_all(root, &files, &query, stale));
 
@@ -809,17 +829,26 @@ fn tracked(root: &Path, text: &str, query: &Query, stale: &dyn Fn() -> bool) -> 
 /// нулевые байты; `length` - длина искомого в символах.
 fn parse(root: &Path, row: &[u8], length: usize) -> Option<Line> {
     let mut parts = row.splitn(4, |&byte| byte == 0);
-    let name = String::from_utf8_lossy(parts.next()?).into_owned();
+    let path = parts.next()?;
+    let name = String::from_utf8_lossy(path).into_owned();
     let number = |part: &[u8]| std::str::from_utf8(part).ok()?.parse::<usize>().ok();
     let line = number(parts.next()?)?.checked_sub(1)?;
     let byte = number(parts.next()?)?.checked_sub(1)?;
     let source = String::from_utf8_lossy(parts.next()?);
     let column = source.get(..byte).map_or(0, |head| head.chars().count());
 
-    Some(found(root.join(&name), name, line, &source, column, length))
+    Some(found(
+        root.join(OsStr::from_bytes(path)),
+        name,
+        line,
+        &source,
+        column,
+        length,
+    ))
 }
 
-/// Найденная строка: текст без отступа и место найденного в нём.
+/// Найденная строка: текст без отступа и место найденного в нём. От длинной строки остаётся
+/// окно вокруг найденного: `AROUND` знаков с каждой стороны, обрезанный край - многоточием.
 fn found(
     path: PathBuf,
     name: String,
@@ -832,8 +861,18 @@ fn found(
         .chars()
         .take_while(|sign| sign.is_whitespace())
         .count();
-    let text = source.trim().to_owned();
+    let text = source.trim();
     let start = column.saturating_sub(indent);
+    let from = start.saturating_sub(AROUND);
+    let to = start + length + AROUND;
+    let mut window: String = text.chars().skip(from).take(to - from).collect();
+    if text.chars().count() > to {
+        window.push('…');
+    }
+    let (text, start) = match from {
+        0 => (window, start),
+        _ => (format!("…{window}"), start - from + 1),
+    };
 
     Line {
         path,
@@ -881,6 +920,19 @@ fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_line_keeps_a_window_around_the_match() {
+        let source = format!("  {}needle{}", "а".repeat(500), "б".repeat(500));
+        let line = found(PathBuf::from("a"), "a".into(), 0, &source, 502, 6);
+        let shown: Vec<char> = line.text.chars().collect();
+        let (start, end) = line.found;
+        assert_eq!(shown[start..end].iter().collect::<String>(), "needle");
+        assert_eq!(shown.len(), 1 + AROUND + 6 + AROUND + 1);
+        assert_eq!((shown[0], shown[shown.len() - 1]), ('…', '…'));
+        let short = found(PathBuf::from("a"), "a".into(), 0, "  x needle", 4, 6);
+        assert_eq!((short.text.as_str(), short.found), ("x needle", (2, 8)));
+    }
 
     #[test]
     fn status_tells_what_the_search_found() {

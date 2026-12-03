@@ -54,7 +54,7 @@ impl App {
         }
         let (path, proxy) = (buffer.path().to_owned(), self.proxy.clone());
         thread::spawn(move || {
-            let blamed = about(&path, &["blame", "--porcelain", "--"]).unwrap_or_default();
+            let blamed = about(&path, &["blame", "--porcelain", "--"], LOCAL).unwrap_or_default();
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Blamed(path, git::blame(&blamed)));
         });
@@ -319,7 +319,7 @@ impl App {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         thread::spawn(move || {
             let range = ["diff", "--name-status", "--no-renames", "-z", &base, "HEAD"];
-            let listed = git(&root, &range, NETWORK).unwrap_or_default();
+            let listed = git(&root, &range, LOCAL).unwrap_or_default();
             let hits = git::statuses(&listed).into_iter().map(|(status, file)| {
                 Hit::file(format!("{status}  {file}"), root.join(file), None)
             });
@@ -405,7 +405,10 @@ impl App {
             self.proxy.clone(),
         );
         thread::spawn(move || {
-            let diff = about(&path, &["diff", "-U0", &base, "HEAD", "--"]).unwrap_or_default();
+            // Рабочий каталог просмотра - частичный клон: содержимое файлов git дочитывает с
+            // сервера.
+            let diff = about(&path, &["diff", "-U0", &base, "HEAD", "--"], NETWORK);
+            let diff = diff.unwrap_or_default();
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Changed(path, git::changed(&diff)));
         });
@@ -721,12 +724,13 @@ fn git(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, 
     said.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
 }
 
-/// Запускает `git` с аргументами `arguments` и именем файла `path` в каталоге этого файла.
-fn about(path: &Path, arguments: &[&str]) -> Option<String> {
+/// Запускает `git` с аргументами `arguments` и именем файла `path` в каталоге этого файла,
+/// со сроком `limit`.
+fn about(path: &Path, arguments: &[&str], limit: Duration) -> Option<String> {
     let (directory, name) = (path.parent()?, path.file_name()?.to_str()?);
     let arguments: Vec<&str> = arguments.iter().copied().chain([name]).collect();
 
-    git(directory, &arguments, NETWORK).ok()
+    git(directory, &arguments, limit).ok()
 }
 
 /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
