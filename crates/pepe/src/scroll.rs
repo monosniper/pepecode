@@ -1,4 +1,14 @@
+//! Прокрутка - одна на весь редактор: текст, дерево файлов, списки окон поиска и всплывающие
+//! списки. Колесо доезжает плавно, тачпад сдвигает сразу и отпускает с инерцией.
+
 use std::time::{Duration, Instant};
+
+use winit::event::{MouseScrollDelta, TouchPhase};
+
+/// Строк на щелчок колеса.
+pub const WHEEL_LINES: f64 = 3.0;
+/// Во сколько раз путь пальцев на тачпаде длиннее пути текста.
+pub const TOUCHPAD_SPEED: f64 = 1.5;
 
 /// Время, за которое остаток доезда сокращается в e раз, в секундах.
 const PUSH_DECAY: f64 = 0.05;
@@ -7,6 +17,92 @@ const INERTIA_DECAY: f64 = 0.325;
 const VELOCITY_DECAY: f64 = 0.04;
 /// Остаток доезда в строках, меньше которого движение завершается.
 const REST_END: f64 = 0.02;
+
+/// Что сделали колесо или тачпад, в строках.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wheel {
+    /// Щелчок колеса: путь доезда.
+    Push(f64),
+    /// Движение пальцев: путь сразу.
+    Drag(f64),
+    /// Пальцы оторваны: дальше - инерция.
+    Release,
+}
+
+/// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
+pub fn wheel(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
+    match delta {
+        MouseScrollDelta::LineDelta(_, along) => Wheel::Push(-f64::from(along) * WHEEL_LINES),
+        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => Wheel::Release,
+        MouseScrollDelta::PixelDelta(pixels) => Wheel::Drag(-pixels.y * TOUCHPAD_SPEED / line),
+    }
+}
+
+/// Прокручиваемый список: верх в строках, дробный, и плавность.
+pub struct List {
+    top: f64,
+    glide: Scroller,
+}
+
+impl Default for List {
+    fn default() -> Self {
+        Self {
+            top: 0.0,
+            glide: Scroller::new(Instant::now()),
+        }
+    }
+}
+
+impl List {
+    pub fn top(&self) -> f64 {
+        self.top
+    }
+
+    /// Номер строки под точкой `y` от верха списка при строке высотой `line`.
+    pub fn row_at(&self, y: f64, line: f64) -> usize {
+        (y / line + self.top).max(0.0) as usize
+    }
+
+    /// Колесо или тачпад над списком из `count` строк, `page` видимых; `true` - нужен кадр.
+    pub fn wheel(&mut self, wheel: Wheel, count: usize, page: usize) -> bool {
+        let (top, last) = (&mut self.top, last(count, page));
+
+        self.glide
+            .feed(wheel, Instant::now(), |lines| shift(top, lines, last))
+    }
+
+    /// Шаг доезда в кадре; `true` - список ещё едет.
+    pub fn step(&mut self, count: usize, page: usize, now: Instant) -> bool {
+        let (top, last) = (&mut self.top, last(count, page));
+
+        self.glide.glide(now, |lines| shift(top, lines, last))
+    }
+
+    /// Строка `row` видна целиком среди `page` видимых; доезд прерывается.
+    pub fn show(&mut self, row: usize, page: usize) {
+        let (row, page) = (row as f64, page.max(1) as f64);
+        self.top = self.top.clamp((row + 1.0 - page).max(0.0), row);
+        self.glide.stop();
+    }
+
+    /// К началу, без доезда: список сменился.
+    pub fn reset(&mut self) {
+        self.top = 0.0;
+        self.glide.stop();
+    }
+}
+
+/// Наибольший верх списка из `count` строк при `page` видимых.
+fn last(count: usize, page: usize) -> f64 {
+    count.saturating_sub(page) as f64
+}
+
+/// Сдвигает верх на `lines`, не дальше `0..=last`; `false` - не сдвинулся.
+fn shift(top: &mut f64, lines: f64, last: f64) -> bool {
+    let moved = (*top + lines).clamp(0.0, last);
+
+    std::mem::replace(top, moved) != moved
+}
 
 #[derive(PartialEq)]
 enum Glide {
@@ -94,6 +190,38 @@ impl Scroller {
         self.rest != 0.0
     }
 
+    /// Колесо или тачпад: щелчок - доезд, пальцы - сразу сдвиг через `shift`, отрыв - инерция.
+    /// `true` - нужен кадр.
+    pub fn feed(&mut self, wheel: Wheel, now: Instant, mut shift: impl FnMut(f64) -> bool) -> bool {
+        match wheel {
+            Wheel::Push(lines) => {
+                self.push(lines, now);
+                lines != 0.0
+            }
+            Wheel::Drag(lines) => {
+                self.drag(lines, now);
+                shift(lines)
+            }
+            Wheel::Release => {
+                self.release(now);
+                self.is_gliding()
+            }
+        }
+    }
+
+    /// Шаг доезда в кадре через `shift`; упёрлось в край - доезд прерван. `true` - ещё едет.
+    pub fn glide(&mut self, now: Instant, mut shift: impl FnMut(f64) -> bool) -> bool {
+        if !self.is_gliding() {
+            return false;
+        }
+        let lines = self.step(now);
+        if lines != 0.0 && !shift(lines) {
+            self.stop();
+        }
+
+        self.is_gliding()
+    }
+
     fn impulse(&self, now: Instant) -> f64 {
         self.impulse * fade(now - self.touched, VELOCITY_DECAY)
     }
@@ -107,6 +235,25 @@ fn fade(elapsed: Duration, decay: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_glides_within_its_edges() {
+        let mut list = List::default();
+        assert!(list.wheel(Wheel::Push(3.0), 10, 4));
+        let later = Instant::now() + Duration::from_secs(5);
+        list.step(10, 4, later);
+        assert_eq!(list.top(), 3.0);
+        // Доезд за край упирается и гаснет.
+        list.wheel(Wheel::Push(30.0), 10, 4);
+        assert!(!list.step(10, 4, later + Duration::from_secs(5)));
+        assert_eq!(list.top(), 6.0);
+        // Пальцы двигают сразу и дробно.
+        list.wheel(Wheel::Drag(-0.25), 10, 4);
+        assert_eq!(list.top(), 5.75);
+        assert_eq!(list.row_at(10.0, 20.0), 6);
+        list.show(0, 4);
+        assert_eq!(list.top(), 0.0);
+    }
 
     const FRAME: Duration = Duration::from_micros(8333);
 

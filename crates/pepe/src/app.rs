@@ -29,7 +29,7 @@ use crate::{
     paint::{self, Area, Canvas, Painter},
     picture::Picture,
     save,
-    scroll::Scroller,
+    scroll::{self, List, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
     syntax::{self, Colors, Language, Request},
 };
@@ -58,15 +58,12 @@ use files::Filed;
 use guard::{Guard, Next};
 use prompt::{Ask, Hit, Prompt};
 
-const WHEEL_LINES: f64 = 3.0;
 /// Пустое поле ввода.
 const EMPTY: paint::Input = paint::Input {
     text: "",
     caret: 0,
     selection: None,
 };
-/// Во сколько раз текст едет быстрее пальцев на тачпаде.
-const TOUCHPAD_SPEED: f64 = 1.5;
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
 const BLINK: Duration = Duration::from_millis(530);
 /// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
@@ -256,7 +253,7 @@ struct App {
     hits: Vec<Hit>,
     /// Выбранная строка списка и позиция его области просмотра в строках.
     hit: usize,
-    hits_top: f64,
+    hits_scroll: List,
     /// Панель файлов показывает список, а не дерево.
     listing: bool,
     /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
@@ -439,12 +436,16 @@ struct App {
     browsing: bool,
     /// Верхний видимый ряд вкладок.
     tab_top: usize,
+    /// Путь пальцев над вкладками, ещё не набравший на ряд.
+    tabs_drag: f64,
     scroller: Scroller,
     /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
     /// и конец найденного.
     peek_at: Option<(PathBuf, Cursor, Cursor)>,
     /// Доезд горизонтальной прокрутки колесом, в символах.
     sideways: Scroller,
+    /// Доезд и инерция прокрутки дерева файлов.
+    tree_glide: Scroller,
     /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
     shown: f64,
     /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
@@ -571,6 +572,7 @@ impl App {
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
         self.aim();
+        let gliding = self.glide_lists(now);
         if self.sideways.is_gliding() {
             let columns = self.sideways.step(now);
             // Доезд упёрся в край строк.
@@ -748,11 +750,17 @@ impl App {
         if let Some(menu) = &self.menu {
             // Длинный список виден окном с `top`.
             let rows = menu.shown();
-            let picked = menu.picked.wrapping_sub(menu.top);
             let files = !menu.places.is_empty();
-            let marks = menu.shown_marks().to_vec();
-            self.painter
-                .popup(&mut pane, scale, menu.at, &rows, picked, files, &marks);
+            let place = (menu.at, menu.scroll.top());
+            (self.painter).popup(
+                &mut pane,
+                scale,
+                place,
+                &rows,
+                menu.picked,
+                files,
+                &menu.marks,
+            );
             // Набранное для быстрого поиска - строкой над списком.
             if !menu.filter.is_empty() {
                 let line = paint::line_height(scale) as f64;
@@ -761,7 +769,7 @@ impl App {
                 self.painter.popup(
                     &mut pane,
                     scale,
-                    above,
+                    (above, 0.0),
                     &[(found.as_str(), "")],
                     usize::MAX,
                     false,
@@ -847,7 +855,7 @@ impl App {
                 count => format!("найдено: {count}"),
             };
             let input = self.prompt.as_ref().map_or(EMPTY, Prompt::input);
-            let (top, picked) = (self.hits_top as usize, self.hit);
+            let (top, picked) = (self.hits_scroll.top(), self.hit);
             self.painter.finder(
                 &mut pane,
                 scale,
@@ -890,7 +898,7 @@ impl App {
                 (_, count, false) => format!("найдено строк: {count}"),
             };
             let input = self.prompt.as_ref().map_or(EMPTY, Prompt::input);
-            let (top, picked) = (self.grep.top, self.grep.picked);
+            let (top, picked) = (self.grep.scroll.top(), self.grep.picked);
             self.painter.finder(
                 &mut pane,
                 scale,
@@ -925,7 +933,7 @@ impl App {
                 layout.pane.height as f64 * 0.3,
             );
             self.painter
-                .popup(&mut pane, scale, at, &rows, *step, false, &[]);
+                .popup(&mut pane, scale, (at, 0.0), &rows, *step, false, &[]);
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
@@ -967,7 +975,7 @@ impl App {
                 .iter()
                 .map(|hit| (hit.label.as_str(), hit.path.as_path()));
             self.painter
-                .list(&mut panel, scale, rows, self.hit, self.hits_top as usize);
+                .list(&mut panel, scale, rows, self.hit, self.hits_scroll.top());
         } else {
             self.painter.tree(
                 &mut panel,
@@ -983,11 +991,42 @@ impl App {
         self.painter.footer(&mut panel, scale);
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        if self.scroller.is_gliding() || self.sideways.is_gliding() || (1..255).contains(&bar) {
+        let moving = self.scroller.is_gliding() || self.sideways.is_gliding() || gliding;
+        if moving || (1..255).contains(&bar) {
             surface.window().request_redraw();
         }
 
         Ok(())
+    }
+
+    /// Событие колеса или тачпада в строках при нынешнем масштабе.
+    fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
+        let line = (self.surface.as_ref()).map_or(20.0, |surface| {
+            paint::line_height(scale(surface.window(), self.split)) as f64
+        });
+
+        scroll::wheel(delta, phase, line)
+    }
+
+    /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
+    fn glide_lists(&mut self, now: Instant) -> bool {
+        let page = self.finder_page();
+        let tree_page = self.tree_page();
+        let hits_page = match self.listing_modal() {
+            true => page,
+            false => tree_page.floor().max(1.0) as usize,
+        };
+        let mut gliding = self.hits_scroll.step(self.hits.len(), hits_page, now);
+        gliding |= self.grep.scroll.step(self.grep.lines.len(), page, now);
+        if let Some(menu) = &mut self.menu {
+            gliding |= menu.scroll.step(menu.rows.len(), menu::FEW, now);
+        }
+        let tree = &mut self.tree;
+
+        gliding
+            | self
+                .tree_glide
+                .glide(now, |lines| tree.scroll(lines, tree_page))
     }
 
     /// Применяет команду и ведёт область просмотра за курсором. Начатое движение прерывается,
@@ -1514,6 +1553,7 @@ impl ApplicationHandler<Event> for App {
                 self.watch(&dir);
                 self.unfold();
                 // Строк могло стать меньше, чем над областью просмотра дерева.
+                self.tree_glide.stop();
                 self.tree.scroll(0.0, self.tree_page());
             }
             Event::Loaded(Err(message)) => {
@@ -1747,48 +1787,44 @@ impl ApplicationHandler<Event> for App {
             }
             // Над списком окошка поиска по проекту колесо листает список; над предпросмотром
             // оно листает редактор, как обычно: показанная вкладка - это и есть предпросмотр.
-            WindowEvent::MouseWheel { delta, .. }
+            WindowEvent::MouseWheel { delta, phase, .. }
                 if self.grepping() && self.zone == Zone::Pane && !self.over_peek() =>
             {
-                let rows = match delta {
-                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
-                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
-                };
-                let page = self.finder_page();
-                self.roll_lines(rows.round() as isize, page);
+                let wheel = self.wheel(delta, phase);
+                let (count, page) = (self.grep.lines.len(), self.finder_page());
+                if self.grep.scroll.wheel(wheel, count, page) {
+                    self.redraw();
+                }
             }
             // Над длинным всплывающим списком колесо листает его.
-            WindowEvent::MouseWheel { delta, .. }
+            WindowEvent::MouseWheel { delta, phase, .. }
                 if self
                     .menu
                     .as_ref()
                     .is_some_and(|menu| menu.rows.len() > menu::FEW) =>
             {
-                let rows = match delta {
-                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
-                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
-                };
-                if let Some(menu) = &mut self.menu {
-                    menu.roll(rows.round() as isize);
+                let wheel = self.wheel(delta, phase);
+                if let Some(menu) = &mut self.menu
+                    && menu.scroll.wheel(wheel, menu.rows.len(), menu::FEW)
+                {
+                    self.redraw();
                 }
-                self.redraw();
             }
             // Над окошком поиска файла или символа колесо листает его список.
-            WindowEvent::MouseWheel { delta, .. }
+            WindowEvent::MouseWheel { delta, phase, .. }
                 if self.listing_modal() && self.zone == Zone::Pane =>
             {
-                let rows = match delta {
-                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
-                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
-                };
-                let page = self.finder_page();
-                let last = self.hits.len().saturating_sub(page) as f64;
-                self.hits_top = (self.hits_top + f64::from(rows.round())).clamp(0.0, last);
-                self.redraw();
+                let wheel = self.wheel(delta, phase);
+                let (count, page) = (self.hits.len(), self.finder_page());
+                if self.hits_scroll.wheel(wheel, count, page) {
+                    self.redraw();
+                }
             }
-            WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
-            WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {
-                self.roll_tabs(delta);
+            WindowEvent::MouseWheel { delta, phase, .. } if self.zone == Zone::Panel => {
+                self.roll(delta, phase);
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } if self.zone == Zone::Tabs => {
+                self.roll_tabs(delta, phase);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 // Текст сдвинется под указателем: подсказка о слове уже не о том.
@@ -1817,24 +1853,20 @@ impl ApplicationHandler<Event> for App {
                             window.request_redraw();
                         }
                     }
-                    MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => {
-                        self.scroller.release(now);
-                        if self.scroller.is_gliding() {
-                            window.request_redraw();
-                        }
-                    }
                     // Жест идёт по той оси, по которой пальцы сдвинулись дальше.
-                    MouseScrollDelta::PixelDelta(pixels) if pixels.x.abs() > pixels.y.abs() => {
+                    MouseScrollDelta::PixelDelta(pixels)
+                        if phase != TouchPhase::Ended && pixels.x.abs() > pixels.y.abs() =>
+                    {
                         let cell = f64::from(self.painter.cell_width(scale));
                         self.sideways.stop();
                         if self.slide(-pixels.x * TOUCHPAD_SPEED / cell) {
                             self.redraw();
                         }
                     }
-                    MouseScrollDelta::PixelDelta(pixels) => {
-                        let lines = -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64;
-                        self.scroller.drag(lines, now);
-                        if editor.apply(Command::Scroll(lines)) {
+                    MouseScrollDelta::PixelDelta(_) => {
+                        let wheel = scroll::wheel(delta, phase, paint::line_height(scale) as f64);
+                        let scroll = |lines| editor.apply(Command::Scroll(lines));
+                        if self.scroller.feed(wheel, now, scroll) {
                             window.request_redraw();
                         }
                     }
@@ -2190,7 +2222,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         prompt: None,
         hits: Vec::new(),
         hit: 0,
-        hits_top: 0.0,
+        hits_scroll: List::default(),
         listing: false,
         found: Arc::default(),
         searched: 0,
@@ -2220,9 +2252,11 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         resizing: false,
         browsing: false,
         tab_top: 0,
+        tabs_drag: 0.0,
         scroller: Scroller::new(Instant::now()),
         peek_at: None,
         sideways: Scroller::new(Instant::now()),
+        tree_glide: Scroller::new(Instant::now()),
         shown: 0.0,
         scrolled: None,
         hovered: false,

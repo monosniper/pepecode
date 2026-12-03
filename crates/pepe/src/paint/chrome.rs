@@ -26,6 +26,8 @@ fn footer_button(cell: f32) -> (f32, f32) {
 
 /// Ячейки значка типа файла с промежутком после него.
 const ICON_CELLS: usize = 3;
+/// Сколько строк всплывающего списка видно сразу: длинный список листается.
+pub const POPUP_ROWS: usize = 15;
 /// Доля цвета выделения в подсветке под указателем.
 const HOVER: u32 = 110;
 
@@ -345,16 +347,19 @@ impl Painter {
         scale: f32,
         rows: impl Iterator<Item = (&'a str, &'a Path)>,
         picked: usize,
-        top: usize,
+        top: f64,
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let line_height = line_height(scale);
         let left = self.cell_width(scale);
-        let count = height.div_ceil(line_height);
-        for (row, (text, path)) in rows.enumerate().skip(top).take(count) {
-            let y = ((row - top) * line_height) as i32;
+        // Верх дробный: список едет плавно, как дерево.
+        let offset = (top * line_height as f64).round() as usize;
+        let (first, hidden) = (offset / line_height, offset % line_height);
+        let count = (height + hidden).div_ceil(line_height);
+        for (row, (text, path)) in rows.enumerate().skip(first).take(count) {
+            let y = ((row - first) * line_height) as i32 - hidden as i32;
             if row == picked {
                 canvas.fill(0.0, width as f32, y, line_height, theme.selection);
             } else if self.hover == Hover::Row(row) {
@@ -554,7 +559,7 @@ impl Painter {
             .map(|(label, hint)| label.chars().count() + hint.chars().count());
         let icon = if files { ICON_CELLS } else { 0 };
         let width = (longest.max().unwrap_or(0) + 5 + icon) as f32 * cell;
-        let height = rows.len() * line_height(scale);
+        let height = rows.len().min(POPUP_ROWS) * line_height(scale);
         let left = (at.0 as f32).min(area.width as f32 - width).max(0.0);
         let top = (at.1 as i32)
             .min(text_height(area.height, scale) as i32 - height as i32)
@@ -567,28 +572,31 @@ impl Painter {
     pub fn popup_row(
         &mut self,
         point: (f64, f64),
-        at: (f64, f64),
+        (at, scrolled): ((f64, f64), f64),
         scale: f32,
         rows: &[(&str, &str)],
         area: Area,
         files: bool,
     ) -> Option<usize> {
         let (left, top, width) = self.popup_place(at, scale, rows, area, files);
+        let line = line_height(scale) as f64;
         let inside = point.0 >= f64::from(left)
             && point.0 < f64::from(left + width)
-            && point.1 >= f64::from(top);
-        let row = ((point.1 - f64::from(top)) / line_height(scale) as f64) as usize;
+            && point.1 >= f64::from(top)
+            && point.1 < f64::from(top) + (rows.len().min(POPUP_ROWS)) as f64 * line;
+        let row = ((point.1 - f64::from(top)) / line + scrolled) as usize;
 
         (inside && row < rows.len()).then_some(row)
     }
 
-    /// Рисует всплывающий список у точки `at`: строка `picked` выделена.
+    /// Рисует всплывающий список у точки `at`, прокрученный до `scrolled` (дробно): строка
+    /// `picked` выделена. Видно не больше `POPUP_ROWS` строк.
     #[allow(clippy::too_many_arguments)]
     pub fn popup(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        at: (f64, f64),
+        (at, scrolled): ((f64, f64), f64),
         rows: &[(&str, &str)],
         picked: usize,
         files: bool,
@@ -597,7 +605,7 @@ impl Painter {
         let theme = self.theme;
         let (left, top, width) = self.popup_place(at, scale, rows, canvas.area, files);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
-        let height = rows.len() * line_height;
+        let height = rows.len().min(POPUP_ROWS) * line_height;
         // Рамка в один пиксель вокруг списка.
         canvas.fill(
             left - 1.0,
@@ -607,8 +615,14 @@ impl Painter {
             theme.dim,
         );
         canvas.fill(left, left + width, top, height, theme.chrome);
-        for (row, (text, hint)) in rows.iter().enumerate() {
-            let y = top + (row * line_height) as i32;
+        // Строки - в части под рамкой: сдвинутая на долю строки за её края не выходит.
+        let offset = (scrolled * line_height as f64).round() as usize;
+        let (first, hidden) = (offset / line_height, (offset % line_height) as i32);
+        let mut part = canvas.part(0, top.max(0) as usize, canvas.area.width, height);
+        let canvas = &mut part;
+        let shown = rows.iter().enumerate().skip(first).take(POPUP_ROWS + 1);
+        for (row, (text, hint)) in shown {
+            let y = ((row - first) * line_height) as i32 - hidden;
             if row == picked {
                 canvas.fill(left, left + width, y, line_height, theme.selection);
             }

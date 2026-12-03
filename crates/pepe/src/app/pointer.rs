@@ -152,7 +152,7 @@ impl App {
                     return (Hover::Header((y / line) as usize), true);
                 }
                 let row = match self.listing {
-                    true => self.hits_top as usize + ((y - head) / line) as usize,
+                    true => self.hits_scroll.row_at(y - head, line),
                     false => paint::tree_row(y - head, scale, &self.tree),
                 };
 
@@ -179,15 +179,16 @@ impl App {
                     return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
                 }
                 if self.listing_modal() {
-                    let row = self.painter.finder_at(point, scale, pane).flatten();
-                    let top = self.hits_top as usize;
-                    let hover = row.map_or(Hover::Nothing, |row| Hover::Line(top + row));
+                    let top = self.hits_scroll.top();
+                    let row = self.painter.finder_at(point, scale, pane, top).flatten();
+                    let hover = row.map_or(Hover::Nothing, Hover::Line);
 
                     return (hover, row.is_some());
                 }
                 if self.grepping() {
-                    let row = self.painter.finder_at(point, scale, pane).flatten();
-                    let hover = row.map_or(Hover::Nothing, |row| Hover::Line(self.grep.top + row));
+                    let top = self.grep.scroll.top();
+                    let row = self.painter.finder_at(point, scale, pane, top).flatten();
+                    let hover = row.map_or(Hover::Nothing, Hover::Line);
 
                     return (hover, row.is_some());
                 }
@@ -204,7 +205,7 @@ impl App {
                     let rows = menu.shown();
                     let row = self.painter.popup_row(
                         point,
-                        menu.at,
+                        (menu.at, menu.scroll.top()),
                         scale,
                         &rows,
                         pane,

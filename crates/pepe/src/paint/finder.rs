@@ -120,6 +120,7 @@ impl Painter {
         point: (f64, f64),
         scale: f32,
         area: Area,
+        scrolled: f64,
     ) -> Option<Option<usize>> {
         let frame = self.finder_frame(scale, area);
         let line = line_height(scale) as f64;
@@ -132,13 +133,14 @@ impl Painter {
         if !inside {
             return None;
         }
-        let row = ((point.1 - top) / line) as usize;
+        let row = ((point.1 - f64::from(frame.top)) / line) as usize;
+        let list = point.1 - f64::from(frame.top) - (HEAD as f64) * line;
 
-        Some(row.checked_sub(HEAD).filter(|&row| row < frame.rows))
+        Some((row >= HEAD && row < HEAD + frame.rows).then(|| (list / line + scrolled) as usize))
     }
 
-    /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, строки `rows` начиная
-    /// с `top`, выбранная `picked`, и предпросмотр её файла.
+    /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, строки `rows` с верхом
+    /// списка `top` (дробным: список едет плавно), выбранная `picked`, и предпросмотр её файла.
     #[allow(clippy::too_many_arguments)]
     pub fn finder(
         &mut self,
@@ -147,7 +149,7 @@ impl Painter {
         (title, status): (&str, &str),
         input: super::Input,
         rows: &[Row],
-        (top, picked): (usize, usize),
+        (top, picked): (f64, usize),
     ) {
         let theme = self.theme;
         let frame = self.finder_frame(scale, canvas.area);
@@ -206,48 +208,60 @@ impl Painter {
                 theme.dim,
             );
         }
-        for (place, row) in rows.iter().skip(top).take(frame.rows).enumerate() {
-            let (index, top) = (top + place, y(HEAD + place));
-            if index == picked {
-                canvas.fill(left, right, top, line, theme.selection);
-            } else if self.hover == Hover::Line(index) {
-                let lit = blend(theme.chrome, theme.selection, 110);
-                canvas.fill(left, right, top, line, lit);
-            }
-            // Справа значок типа файла и подпись места, текст строки - сколько влезет левее.
-            let laid = label(&mut self.labels, &mut self.fonts, row.place.as_str(), scale);
-            let file = right - laid.width - cell;
-            draw(
-                canvas,
-                &mut self.fonts,
-                &mut self.glyphs,
-                laid,
-                file,
-                top,
-                theme.dim,
+        // Строки - в части окошка под строкой ввода: сдвинутая на долю строки за её края
+        // не выходит.
+        let offset = (top * line as f64).round() as usize;
+        let (first, hidden) = (offset / line, (offset % line) as i32);
+        {
+            let mut list = canvas.part(
+                0,
+                y(HEAD).max(0) as usize,
+                canvas.area.width,
+                frame.rows * line,
             );
-            let (sign, tint) = icons::file(row.name);
-            let sign_at = file - 3.0 * cell;
-            self.sign(canvas, scale, sign, sign_at, top, tint.unwrap_or(theme.dim));
-            let room = (((sign_at - x) / cell) as usize).saturating_sub(1);
-            // Найденное правее края: строка сдвинута влево, чтобы оно было видно.
-            let skip = skip(row.found, room);
-            let shown: String = row.text.chars().skip(skip).take(room).collect();
-            let (from, to) = (row.found.0 - skip, (row.found.1 - skip).min(room));
-            let pieces = row
-                .pieces
-                .iter()
-                .map(|&(from, to)| (from.saturating_sub(skip), to.saturating_sub(skip).min(room)));
-            for (from, to) in std::iter::once((from, to)).chain(pieces) {
-                if to > from {
-                    let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
-                    canvas.fill(from, to, top, line, theme.found);
+            let canvas = &mut list;
+            for (place, row) in rows.iter().skip(first).take(frame.rows + 1).enumerate() {
+                let (index, top) = (first + place, (place * line) as i32 - hidden);
+                if index == picked {
+                    canvas.fill(left, right, top, line, theme.selection);
+                } else if self.hover == Hover::Line(index) {
+                    let lit = blend(theme.chrome, theme.selection, 110);
+                    canvas.fill(left, right, top, line, lit);
                 }
+                // Справа значок типа файла и подпись места, текст строки - сколько влезет левее.
+                let laid = label(&mut self.labels, &mut self.fonts, row.place.as_str(), scale);
+                let file = right - laid.width - cell;
+                draw(
+                    canvas,
+                    &mut self.fonts,
+                    &mut self.glyphs,
+                    laid,
+                    file,
+                    top,
+                    theme.dim,
+                );
+                let (sign, tint) = icons::file(row.name);
+                let sign_at = file - 3.0 * cell;
+                self.sign(canvas, scale, sign, sign_at, top, tint.unwrap_or(theme.dim));
+                let room = (((sign_at - x) / cell) as usize).saturating_sub(1);
+                // Найденное правее края: строка сдвинута влево, чтобы оно было видно.
+                let skip = skip(row.found, room);
+                let shown: String = row.text.chars().skip(skip).take(room).collect();
+                let (from, to) = (row.found.0 - skip, (row.found.1 - skip).min(room));
+                let pieces = row.pieces.iter().map(|&(from, to)| {
+                    (from.saturating_sub(skip), to.saturating_sub(skip).min(room))
+                });
+                for (from, to) in std::iter::once((from, to)).chain(pieces) {
+                    if to > from {
+                        let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
+                        canvas.fill(from, to, top, line, theme.found);
+                    }
+                }
+                let laid = shape(&mut self.fonts, &shown, scale);
+                let tint = Some((row.colors, byte(row.text, skip), &theme.syntax));
+                let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
+                draw_tinted(canvas, fonts, glyphs, &laid, (x, top), theme.text, tint);
             }
-            let laid = shape(&mut self.fonts, &shown, scale);
-            let tint = Some((row.colors, byte(row.text, skip), &theme.syntax));
-            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw_tinted(canvas, fonts, glyphs, &laid, (x, top), theme.text, tint);
         }
         // Черта между списком и предпросмотром.
         if frame.preview > 0 {

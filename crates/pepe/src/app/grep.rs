@@ -70,7 +70,7 @@ pub(super) struct Grep {
     pub(super) lines: Vec<Line>,
     /// Выбранная строка и первая видимая.
     pub(super) picked: usize,
-    pub(super) top: usize,
+    pub(super) scroll: crate::scroll::List,
     /// Найдено больше, чем показано.
     pub(super) more: bool,
     /// Поиск идёт.
@@ -329,7 +329,7 @@ impl App {
         );
         let point = (self.pointer.x, self.pointer.y);
         let at = (self.zone == super::Zone::Pane)
-            .then(|| self.painter.finder_at(point, scale, area))
+            .then(|| (self.painter).finder_at(point, scale, area, self.grep.scroll.top()))
             .flatten();
         let over_peek = self.painter.over_preview(point, scale, area);
         match at {
@@ -338,8 +338,10 @@ impl App {
             Some(Some(_)) if self.grep.lines.is_empty() && self.grep.guess.is_some() => {
                 self.take_guess();
             }
-            Some(Some(row)) => {
-                let (index, now) = (self.grep.top + row, Instant::now());
+            // Щелчок под коротким списком строку не выбирает.
+            Some(Some(index)) if index >= self.grep.lines.len() => {}
+            Some(Some(index)) => {
+                let now = Instant::now();
                 let double = (self.grep.clicked.replace((now, index)))
                     .is_some_and(|(at, was)| was == index && now - at <= DOUBLE);
                 if double {
@@ -452,7 +454,8 @@ impl App {
             self.grep.latest.fetch_add(1, Ordering::Relaxed);
             let (query, lines, more) = self.grep.searches[at].clone();
             (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-            (self.grep.picked, self.grep.top) = (0, 0);
+            self.grep.picked = 0;
+            self.grep.scroll.reset();
             (self.grep.query, self.grep.stale) = (query, false);
             self.peek_line();
             return self.redraw();
@@ -465,12 +468,8 @@ impl App {
         }
         self.grep.guess = None;
         // Список прежнего искомого к новому не относится: он убирается сразу.
-        (
-            self.grep.lines,
-            self.grep.more,
-            self.grep.picked,
-            self.grep.top,
-        ) = (Vec::new(), false, 0, 0);
+        (self.grep.lines, self.grep.more, self.grep.picked) = (Vec::new(), false, 0);
+        self.grep.scroll.reset();
         self.grep.busy = true;
         self.grep.pending = text.clone();
         let (root, proxy, latest) = (
@@ -501,7 +500,8 @@ impl App {
         }
         self.grep.guess = guess;
         (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
-        (self.grep.picked, self.grep.top) = (0, 0);
+        self.grep.picked = 0;
+        self.grep.scroll.reset();
         self.grep.query = std::mem::take(&mut self.grep.pending);
         self.grep.stale = false;
         let searches = &mut self.grep.searches;
@@ -548,8 +548,7 @@ impl App {
     /// `page` видимых.
     pub(super) fn pick_line(&mut self, index: usize, page: usize) {
         self.grep.picked = index;
-        let page = page.max(1);
-        self.grep.top = self.grep.top.clamp(index.saturating_sub(page - 1), index);
+        self.grep.scroll.show(index, page);
         self.peek_line();
         self.redraw();
     }
@@ -563,13 +562,6 @@ impl App {
             prompt.set(guess);
         }
         self.grep();
-    }
-
-    /// Прокручивает список на `rows` строк, не дальше его краёв.
-    pub(super) fn roll_lines(&mut self, rows: isize, page: usize) {
-        let last = self.grep.lines.len().saturating_sub(page.max(1));
-        self.grep.top = (self.grep.top as isize + rows).clamp(0, last as isize) as usize;
-        self.redraw();
     }
 
     /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым.

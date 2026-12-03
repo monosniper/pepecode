@@ -20,7 +20,7 @@ const ITEMS: [(&str, &str); 4] = [
     (PASTE, "Ctrl+V"),
 ];
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
-pub(super) const FEW: usize = 15;
+pub(super) const FEW: usize = crate::paint::POPUP_ROWS;
 
 /// Номера символов `text`, совпавших с набранным `filter` (общий нечёткий поиск);
 /// `None` - не подходит.
@@ -50,8 +50,8 @@ pub(super) struct Menu {
     pub(super) chooser: bool,
     /// Это список дополнения.
     pub(super) completing: Option<Completing>,
-    /// Первая видимая строка длинного списка.
-    pub(super) top: usize,
+    /// Прокрутка длинного списка.
+    pub(super) scroll: crate::scroll::List,
     /// Набранное для быстрого поиска по строкам, все строки до него, номер каждой строки
     /// `rows` среди них и совпавшие буквы каждой строки `rows`.
     pub(super) filter: String,
@@ -80,7 +80,7 @@ impl Menu {
             projects,
             chooser,
             completing: None,
-            top: 0,
+            scroll: crate::scroll::List::default(),
             filter: String::new(),
         }
     }
@@ -96,7 +96,8 @@ impl Menu {
                 self.marks.push(marks);
             }
         }
-        (self.picked, self.top) = (0, 0);
+        self.picked = 0;
+        self.scroll.reset();
     }
 
     /// Номер строки `row` видимого списка среди всех строк.
@@ -104,24 +105,11 @@ impl Menu {
         self.origin.get(row).copied().unwrap_or(row)
     }
 
-    /// Совпавшие буквы видимых строк.
-    pub(super) fn shown_marks(&self) -> &[Vec<usize>] {
-        let end = (self.top + FEW).min(self.marks.len());
-
-        self.marks.get(self.top..end).unwrap_or_default()
-    }
-
-    /// Видимые строки списка: подпись и пояснение.
+    /// Строки списка: подпись и пояснение.
     pub(super) fn shown(&self) -> Vec<(&str, &str)> {
-        (self.rows.iter().skip(self.top).take(FEW))
+        (self.rows.iter())
             .map(|(label, hint)| (label.as_str(), hint.as_str()))
             .collect()
-    }
-
-    /// Листает длинный список на `rows` строк, не дальше его краёв.
-    pub(super) fn roll(&mut self, rows: isize) {
-        let last = self.rows.len().saturating_sub(FEW);
-        self.top = (self.top as isize + rows).clamp(0, last as isize) as usize;
     }
 }
 
@@ -190,9 +178,14 @@ impl App {
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
         let rows = menu.shown();
         let point = (self.pointer.x, self.pointer.y);
-        let row = (self.painter)
-            .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty())
-            .map(|row| menu.top + row);
+        let row = (self.painter).popup_row(
+            point,
+            (menu.at, menu.scroll.top()),
+            scale,
+            &rows,
+            area,
+            !menu.places.is_empty(),
+        );
         if let Some(row) = row
             && std::mem::replace(&mut menu.picked, row) != row
         {
@@ -280,9 +273,7 @@ impl App {
             _ => return self.redraw(),
         }
         // Выбранная строка остаётся видимой.
-        menu.top = menu
-            .top
-            .clamp(menu.picked.saturating_sub(FEW - 1), menu.picked);
+        menu.scroll.show(menu.picked, FEW);
         self.menu = Some(menu);
         self.redraw();
     }
@@ -297,9 +288,14 @@ impl App {
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
         let rows = menu.shown();
         let point = (self.pointer.x, self.pointer.y);
-        let row = (self.painter)
-            .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty())
-            .map(|row| menu.top + row);
+        let row = (self.painter).popup_row(
+            point,
+            (menu.at, menu.scroll.top()),
+            scale,
+            &rows,
+            area,
+            !menu.places.is_empty(),
+        );
         self.redraw();
         if row.is_some() {
             self.choose_item(menu, row);

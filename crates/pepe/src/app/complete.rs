@@ -294,7 +294,7 @@ impl Menu {
             projects: Vec::new(),
             chooser: false,
             completing: Some(completing),
-            top: 0,
+            scroll: crate::scroll::List::default(),
             filter: String::new(),
             all: Vec::new(),
             origin: Vec::new(),

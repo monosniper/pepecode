@@ -57,6 +57,7 @@ impl App {
         }
         self.checked.clear();
         self.tree = Tree::new(root.clone());
+        self.tree_glide.stop();
         self.split.panel = self.kept;
         self.list(root.clone(), false);
         self.session_read = false;

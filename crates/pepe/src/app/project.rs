@@ -13,9 +13,7 @@ use winit::{
 };
 
 use super::files::stamp;
-use super::{
-    App, Ask, Event, LISTING, OPENING, TOUCHPAD_SPEED, WHEEL_LINES, layout, reveal, scale,
-};
+use super::{App, Ask, Event, LISTING, OPENING, layout, reveal, scale};
 use crate::{paint, picture, settings};
 
 /// Сколько мест помнит история переходов.
@@ -334,7 +332,9 @@ impl App {
         }
         let y = at - above;
         if self.listing {
-            return self.pick_hit((y / paint::line_height(scale) as f64) as usize);
+            let row = (self.hits_scroll).row_at(y, paint::line_height(scale) as f64);
+
+            return self.pick_hit(row);
         }
         let row = paint::tree_row(y, scale, &self.tree);
         self.focus(true);
@@ -353,6 +353,7 @@ impl App {
                     self.list(dir, false);
                 }
                 // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
+                self.tree_glide.stop();
                 self.tree.scroll(0.0, self.tree_page());
             }
             Some(node) => {
@@ -413,6 +414,8 @@ impl App {
             }
             _ => return,
         }
+        // Клавиши показывают выбранную строку: оставшийся доезд колеса её не уносит.
+        self.tree_glide.stop();
         self.tree.reveal(self.tree_page());
         self.blinked = Instant::now();
         self.redraw();
@@ -499,32 +502,44 @@ impl App {
     }
 
     /// Колесо или тачпад над панелью файлов прокручивают дерево.
-    pub(super) fn roll(&mut self, delta: MouseScrollDelta) {
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let window = surface.window();
-        let scale = scale(window, self.split);
-        let lines = match delta {
-            MouseScrollDelta::LineDelta(_, along) => -f64::from(along) * WHEEL_LINES,
-            MouseScrollDelta::PixelDelta(pixels) => {
-                -pixels.y * TOUCHPAD_SPEED / paint::line_height(scale) as f64
+    pub(super) fn roll(&mut self, delta: MouseScrollDelta, phase: winit::event::TouchPhase) {
+        let wheel = self.wheel(delta, phase);
+        let page = self.tree_page();
+        let moved = match self.listing {
+            true => {
+                (self.hits_scroll).wheel(wheel, self.hits.len(), page.floor().max(1.0) as usize)
+            }
+            false => {
+                let tree = &mut self.tree;
+                (self.tree_glide).feed(wheel, std::time::Instant::now(), |lines| {
+                    tree.scroll(lines, page)
+                })
             }
         };
-        if self.listing {
-            return self.roll_hits(lines);
-        }
-        if self.tree.scroll(lines, self.tree_page()) {
-            window.request_redraw();
+        if moved {
+            self.redraw();
         }
     }
 
-    /// Колесо над вкладками прокручивает их по рядам.
-    pub(super) fn roll_tabs(&mut self, delta: MouseScrollDelta) {
-        if let MouseScrollDelta::LineDelta(_, along) = delta
-            && along != 0.0
-            && self.slide_tabs(if along < 0.0 { 1 } else { -1 }, false)
-        {
+    /// Колесо или тачпад над вкладками прокручивают их по рядам: путь пальцев копится, пока
+    /// не наберётся на ряд.
+    pub(super) fn roll_tabs(&mut self, delta: MouseScrollDelta, phase: winit::event::TouchPhase) {
+        let rows = match self.wheel(delta, phase) {
+            // Колесо вбок даёт нулевой путь: вкладки от него не листаются.
+            crate::scroll::Wheel::Push(lines) if lines != 0.0 => lines.signum(),
+            crate::scroll::Wheel::Push(_) => 0.0,
+            crate::scroll::Wheel::Drag(lines) => {
+                self.tabs_drag += lines;
+                let rows = self.tabs_drag.trunc();
+                self.tabs_drag -= rows;
+                rows
+            }
+            crate::scroll::Wheel::Release => {
+                self.tabs_drag = 0.0;
+                0.0
+            }
+        };
+        if rows != 0.0 && self.slide_tabs(rows as isize, false) {
             self.redraw();
         }
     }

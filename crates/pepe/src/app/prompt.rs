@@ -403,7 +403,8 @@ impl App {
     /// Список поиска файла или символа идёт в окошко посреди редактора, а не в панель.
     pub(super) fn offer(&mut self, hits: Vec<Hit>) {
         let modal = self.listing_modal();
-        (self.hits, self.hit, self.hits_top, self.listing) = (hits, 0, 0.0, !modal);
+        (self.hits, self.hit, self.listing) = (hits, 0, !modal);
+        self.hits_scroll.reset();
         if self.split.panel == 0.0 && !modal {
             self.split.panel = self.kept;
         }
@@ -429,11 +430,10 @@ impl App {
         );
         let point = (self.pointer.x, self.pointer.y);
         let at = (self.zone == super::Zone::Pane)
-            .then(|| self.painter.finder_at(point, scale, area))
+            .then(|| (self.painter).finder_at(point, scale, area, self.hits_scroll.top()))
             .flatten();
         match at {
-            Some(Some(row)) => {
-                let index = self.hits_top as usize + row;
+            Some(Some(index)) => {
                 if index < self.hits.len() {
                     self.hit = index;
                     self.open_hit();
@@ -542,19 +542,16 @@ impl App {
 
     /// Прокручивает список так, чтобы выбранная строка была видна.
     pub(super) fn reveal_hit(&mut self) {
-        // Список рисуется целыми строками: страница считается в целых.
         let page = match self.listing_modal() {
-            true => self.finder_page() as f64,
-            false => self.tree_page().floor().max(1.0),
+            true => self.finder_page(),
+            false => self.tree_page().floor().max(1.0) as usize,
         };
-        let hit = self.hit as f64;
-        self.hits_top = self.hits_top.clamp((hit + 1.0 - page).max(0.0), hit);
+        self.hits_scroll.show(self.hit, page);
     }
 
-    /// Выбирает строку списка `row`, считая от первой видимой, и открывает её; список файлов
-    /// быстрого открытия на этом закрывается, как по Enter.
+    /// Выбирает строку списка `row` и открывает её; список файлов быстрого открытия на этом
+    /// закрывается, как по Enter.
     pub(super) fn pick_hit(&mut self, row: usize) {
-        let row = self.hits_top as usize + row;
         if row < self.hits.len() {
             self.hit = row;
             // У списка веток строка - не файл: щелчок выбирает ветку, как Enter.
@@ -566,15 +563,6 @@ impl App {
             if (self.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
                 self.dismiss();
             }
-        }
-    }
-
-    /// Прокручивает список на `rows` строк, не дальше его концов.
-    pub(super) fn roll_hits(&mut self, rows: f64) {
-        let last = (self.hits.len() as f64 - self.tree_page().floor()).max(0.0);
-        let top = (self.hits_top + rows).clamp(0.0, last);
-        if std::mem::replace(&mut self.hits_top, top) != top {
-            self.redraw();
         }
     }
 

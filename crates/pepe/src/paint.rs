@@ -23,7 +23,7 @@ mod modal;
 mod title;
 
 pub use chrome::{
-    Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
+    Layout, POPUP_ROWS, TAB_ROWS, layout, on_grip, tree_page, tree_row, welcome_fit, welcome_row,
 };
 pub use finder::Row as FoundRow;
 pub use form::{Control, Field, Spot};
