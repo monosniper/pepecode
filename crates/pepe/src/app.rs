@@ -1722,38 +1722,24 @@ impl ApplicationHandler<Event> for App {
             Event::Filed(Err(error)) => return self.say(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
-                let (mut failure, mut failed) = (None, 0);
-                for (path, saved) in saved {
-                    match (saved, self.tab_of(&path)) {
-                        (Ok(state), Some(index)) => {
-                            self.tabs[index].apply(Command::Saved(state));
-                            log!("записан {}", path.display());
-                            // Записанный текст и есть файл на диске: вопрос о нём снят.
-                            self.file_ops.disk.remove(&path);
-                            self.check_soon(index);
-                            self.blame(index);
-                            // Правка, набранная за время записи, на диск не попала:
-                            // настройки применит её сохранение.
-                            let written = !self.tabs[index].is_dirty();
-                            if written && settings::path().as_deref() == Some(&path) {
-                                self.configure(index);
-                            }
-                        }
-                        // Вкладку закрыли, пока файл писался.
-                        (Ok(_), None) => {}
-                        (Err(error), _) => {
-                            log!("{error}");
-                            failed += 1;
-                            failure.get_or_insert(error);
+                let (written, failure) = settle(saved);
+                for (path, state) in written {
+                    // Вкладку закрыли, пока файл писался.
+                    if let Some(index) = self.tab_of(&path) {
+                        self.tabs[index].apply(Command::Saved(state));
+                        log!("записан {}", path.display());
+                        // Записанный текст и есть файл на диске: вопрос о нём снят.
+                        self.file_ops.disk.remove(&path);
+                        self.check_soon(index);
+                        self.blame(index);
+                        // Правка, набранная за время записи, на диск не попала:
+                        // настройки применит её сохранение.
+                        let written = !self.tabs[index].is_dirty();
+                        if written && settings::path().as_deref() == Some(&path) {
+                            self.configure(index);
                         }
                     }
                 }
-                // Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное
-                // сохранение не затёрло их молча.
-                let failure = failure.map(|failure| match failed {
-                    1 => failure,
-                    _ => format!("{failure}; не записано файлов: {failed}"),
-                });
                 let next = self.guard.saved(failure, self.is_dirty());
                 self.follow(next, event_loop);
             }
@@ -2167,6 +2153,29 @@ fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
     }
 }
 
+/// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
+/// Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло
+/// их молча.
+fn settle(saved: Vec<(PathBuf, Result<u64, String>)>) -> (Vec<(PathBuf, u64)>, Option<String>) {
+    let (mut written, mut failures) = (Vec::new(), Vec::new());
+    for (path, result) in saved {
+        match result {
+            Ok(state) => written.push((path, state)),
+            Err(error) => {
+                log!("{error}");
+                failures.push(error);
+            }
+        }
+    }
+    let failure = match failures.len() {
+        0 => None,
+        1 => failures.pop(),
+        count => Some(format!("{}; не записано файлов: {count}", failures[0])),
+    };
+
+    (written, failure)
+}
+
 /// Сдвиг области просмотра на `columns` символов от левого края `left` с остановкой на краях:
 /// слева - начало строк, справа - `room`. Область, уже стоящая правее `room`, назад не дёргается.
 fn slide(columns: f64, left: f64, room: f64) -> f64 {
@@ -2345,6 +2354,23 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_results_name_the_first_failure_and_count_the_rest() {
+        let ok = |name: &str, state| (PathBuf::from(name), Ok(state));
+        let bad = |name: &str, error: &str| (PathBuf::from(name), Err(error.to_owned()));
+        assert_eq!(
+            settle(vec![ok("a", 1), ok("b", 2)]),
+            (vec![(PathBuf::from("a"), 1), (PathBuf::from("b"), 2)], None)
+        );
+        assert_eq!(
+            settle(vec![ok("a", 1), bad("b", "нет места")]),
+            (vec![(PathBuf::from("a"), 1)], Some("нет места".into()))
+        );
+        let (written, failure) = settle(vec![bad("a", "нет прав"), bad("b", "нет места")]);
+        assert!(written.is_empty());
+        assert_eq!(failure.as_deref(), Some("нет прав; не записано файлов: 2"));
+    }
 
     #[test]
     fn follow_scrolls_only_as_far_as_the_line_needs() {

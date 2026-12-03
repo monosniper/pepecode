@@ -41,52 +41,43 @@ impl App {
         if completing && self.completion_key(&event.logical_key) {
             return;
         }
-        if self.menu.is_some() {
-            return self.menu_key(&event.logical_key, event.text.as_deref());
-        }
-        // Вопрос о файле показанной вкладки забирает клавиши редактора; сочетания с Ctrl
-        // работают, а правку текста под вопросом не пускает `act`.
-        let asking = self.question().is_some() && !self.browsing && self.find.prompt.is_none();
-        if asking && !self.mouse.modifiers.control_key() {
-            return self.question_key(&event.logical_key, event_loop);
-        }
-        // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
-        if event.logical_key != Key::Named(NamedKey::Delete) {
-            self.file_ops.doomed = None;
-        }
         let (ctrl, shift) = (
             self.mouse.modifiers.control_key(),
             self.mouse.modifiers.shift_key(),
         );
-        // Место клавиши, а не её символ: сочетание не зависит от раскладки.
-        if self.mouse.modifiers.alt_key()
-            && event.physical_key == PhysicalKey::Code(KeyCode::Digit1)
-        {
-            return self.toggle_panel();
-        }
-        // Ответ на запрос разрешения Claude - отдельные сочетания без автоповтора: клавиша,
-        // нажатая для другого, команду не разрешит.
-        let answer = match event.logical_key {
-            Key::Named(NamedKey::Enter) => Some(true),
-            Key::Named(NamedKey::Delete) => Some(false),
-            _ => None,
-        };
-        if let (Some(allowed), true, false) = (answer, ctrl, self.talk.permits.is_empty()) {
+        let route = route(Keys {
+            menu: self.menu.is_some(),
+            asking: self.question().is_some() && !self.browsing && self.find.prompt.is_none(),
+            ctrl,
+            // Место клавиши, а не её символ: сочетание не зависит от раскладки.
+            panel: self.mouse.modifiers.alt_key()
+                && event.physical_key == PhysicalKey::Code(KeyCode::Digit1),
+            key: &event.logical_key,
+            permits: !self.talk.permits.is_empty(),
+            peeking: self.peeking(),
+            prompt: self.find.prompt.is_some(),
+        });
+        // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
+        let deleting = event.logical_key == Key::Named(NamedKey::Delete);
+        if !matches!(route, Route::Menu | Route::Question) && !deleting {
             self.file_ops.doomed = None;
-            // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
-            if !event.repeat {
-                self.permit(allowed);
-            }
+        }
+        match route {
+            Route::Menu => return self.menu_key(&event.logical_key, event.text.as_deref()),
+            Route::Question => return self.question_key(&event.logical_key, event_loop),
+            Route::Panel => return self.toggle_panel(),
+            Route::Permit(allowed) => {
+                self.file_ops.doomed = None;
+                // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
+                if !event.repeat {
+                    self.permit(allowed);
+                }
 
-            return;
-        }
-        // Клавиши у редактора предпросмотра поиска по проекту: Esc закрывает окошко, остальное
-        // правит показанную вкладку, как обычный редактор.
-        if self.peeking() && event.logical_key == Key::Named(NamedKey::Escape) {
-            return self.dismiss();
-        }
-        if self.find.prompt.is_some() && !self.peeking() {
-            return self.typed(&event);
+                return;
+            }
+            Route::Dismiss => return self.dismiss(),
+            Route::Prompt => return self.typed(&event),
+            Route::Rest => {}
         }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
             return self.open_setup(if shift { setup::CONNECTIONS } else { 0 });
@@ -399,9 +390,152 @@ fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
     }
 }
 
+/// Что известно о нажатой клавише и о том, что сейчас ждёт клавиш.
+#[derive(Clone, Copy)]
+struct Keys<'a> {
+    menu: bool,
+    /// Показан вопрос о файле показанной вкладки.
+    asking: bool,
+    ctrl: bool,
+    /// Alt+1 по месту клавиши.
+    panel: bool,
+    key: &'a Key,
+    /// Есть запросы разрешений от чатов.
+    permits: bool,
+    /// Открыт предпросмотр поиска по проекту с редактором.
+    peeking: bool,
+    /// Открыта строка ввода.
+    prompt: bool,
+}
+
+/// Кто забирает клавишу.
+#[derive(Debug, PartialEq)]
+enum Route {
+    Menu,
+    Question,
+    Panel,
+    /// Ответ на запрос разрешения Claude: Ctrl+Enter - разрешить, Ctrl+Delete - отказать.
+    Permit(bool),
+    /// Esc у предпросмотра поиска по проекту закрывает окошко.
+    Dismiss,
+    Prompt,
+    /// Сочетания и редактор.
+    Rest,
+}
+
+/// Порядок перехвата клавиши: открытый список, вопрос о файле (сочетания с Ctrl идут мимо
+/// него, а правку под вопросом не пускает `act`), панель файлов, ответ на запрос разрешения,
+/// предпросмотр поиска, строка ввода; остальное - сочетаниям и редактору.
+fn route(keys: Keys) -> Route {
+    let answer = match keys.key {
+        Key::Named(NamedKey::Enter) => Some(true),
+        Key::Named(NamedKey::Delete) => Some(false),
+        _ => None,
+    };
+
+    match answer.filter(|_| keys.ctrl && keys.permits) {
+        _ if keys.menu => Route::Menu,
+        _ if keys.asking && !keys.ctrl => Route::Question,
+        _ if keys.panel => Route::Panel,
+        Some(allowed) => Route::Permit(allowed),
+        None if keys.peeking && *keys.key == Key::Named(NamedKey::Escape) => Route::Dismiss,
+        None if keys.prompt && !keys.peeking => Route::Prompt,
+        None => Route::Rest,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_goes_to_whoever_waits_for_it_first() {
+        let (enter, escape, letter) = (
+            Key::Named(NamedKey::Enter),
+            Key::Named(NamedKey::Escape),
+            Key::Character("a".into()),
+        );
+        let idle = Keys {
+            menu: false,
+            asking: false,
+            ctrl: false,
+            panel: false,
+            key: &letter,
+            permits: false,
+            peeking: false,
+            prompt: false,
+        };
+        assert_eq!(route(Keys { ..idle }), Route::Rest);
+        // Список забирает всё, даже при вопросе и строке ввода.
+        let all = Keys {
+            menu: true,
+            asking: true,
+            prompt: true,
+            ..idle
+        };
+        assert_eq!(route(all), Route::Menu);
+        // Вопрос забирает клавиши без Ctrl, сочетания идут дальше.
+        assert_eq!(
+            route(Keys {
+                asking: true,
+                ..idle
+            }),
+            Route::Question
+        );
+        assert_eq!(
+            route(Keys {
+                asking: true,
+                ctrl: true,
+                ..idle
+            }),
+            Route::Rest
+        );
+        assert_eq!(
+            route(Keys {
+                asking: true,
+                panel: true,
+                ..idle
+            }),
+            Route::Question
+        );
+        // Ctrl+Enter отвечает на запрос разрешения, только если он есть.
+        let answer = Keys {
+            ctrl: true,
+            key: &enter,
+            permits: true,
+            prompt: true,
+            ..idle
+        };
+        assert_eq!(route(answer), Route::Permit(true));
+        let typed = Keys {
+            ctrl: true,
+            key: &enter,
+            prompt: true,
+            ..idle
+        };
+        assert_eq!(route(typed), Route::Prompt);
+        // У предпросмотра поиска Esc закрывает окошко, остальное правит текст.
+        let peek = Keys {
+            peeking: true,
+            prompt: true,
+            ..idle
+        };
+        assert_eq!(
+            route(Keys {
+                key: &escape,
+                ..peek
+            }),
+            Route::Dismiss
+        );
+        assert_eq!(route(peek), Route::Rest);
+        assert_eq!(
+            route(Keys {
+                prompt: true,
+                ..idle
+            }),
+            Route::Prompt
+        );
+    }
 
     #[test]
     fn shortcut_follows_latin_layouts_and_falls_back_to_the_key_place() {
