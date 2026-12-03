@@ -121,6 +121,13 @@ impl App {
             return self.browse(&event.logical_key, event.repeat);
         }
         match event.logical_key {
+            // Использования того, что под курсором: Alt+F7 и Shift+F12.
+            Key::Named(NamedKey::F7) if self.modifiers.alt_key() && !event.repeat => {
+                self.define("textDocument/references")
+            }
+            Key::Named(NamedKey::F12) if shift && !event.repeat => {
+                self.define("textDocument/references")
+            }
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
             Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),

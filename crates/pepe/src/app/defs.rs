@@ -43,8 +43,9 @@ pub(super) struct Service {
 }
 
 impl App {
-    /// Спрашивает у языкового сервера место определения (`textDocument/definition`) или
-    /// реализации (`textDocument/implementation`) того, что стоит под курсором. Сервер
+    /// Спрашивает у языкового сервера место определения (`textDocument/definition`),
+    /// реализации (`textDocument/implementation`) или использования
+    /// (`textDocument/references`) того, что стоит под курсором. Сервер
     /// запускается при первом вопросе; ответ приходит событием `Served`. Новый вопрос
     /// отменяет прежний, на который ответа ещё нет.
     pub(super) fn define(&mut self, method: &'static str) {
@@ -184,7 +185,7 @@ impl App {
     fn arrive(&mut self, places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
         match places.as_slice() {
-            [] => self.say("определение не найдено".into()),
+            [] => self.say("ничего не найдено".into()),
             [(file, line, column)] => self.go(file.clone(), Some(cursor(*line, *column))),
             _ => {
                 let root = self.tree.root().to_owned();
@@ -291,7 +292,10 @@ fn ask(service: &mut Service) {
     }
     let (line, character) = question.position;
     let position = json!({"line": line, "character": character});
-    let params = json!({"textDocument": {"uri": address}, "position": position});
+    // `context` читает только запрос использований: само определение в их список не входит.
+    let context = json!({"includeDeclaration": false});
+    let params =
+        json!({"textDocument": {"uri": address}, "position": position, "context": context});
     let id = service.server.request(question.method, params);
     service
         .asked
