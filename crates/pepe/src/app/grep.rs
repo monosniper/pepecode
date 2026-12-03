@@ -93,22 +93,19 @@ pub(super) struct Grep {
 }
 
 impl Grep {
-    /// Строки окошка: найденная строка с подсветкой, имя файла и место.
-    pub(super) fn rows(&self) -> Vec<crate::paint::FoundRow<'_>> {
-        (self.lines.iter())
-            .map(|line| {
-                let name = line.name.rsplit('/').next().unwrap_or(&line.name);
+    /// Строка `index` окошка: найденная строка с подсветкой, имя файла и место.
+    pub(super) fn row(&self, index: usize) -> crate::paint::FoundRow<'_> {
+        let line = &self.lines[index];
+        let name = line.name.rsplit('/').next().unwrap_or(&line.name);
 
-                crate::paint::FoundRow {
-                    text: &line.text,
-                    colors: &line.colors,
-                    found: line.found,
-                    pieces: Vec::new(),
-                    name,
-                    place: format!("{name}:{}", line.line + 1),
-                }
-            })
-            .collect()
+        crate::paint::FoundRow {
+            text: &line.text,
+            colors: &line.colors,
+            found: line.found,
+            pieces: Vec::new(),
+            name,
+            place: format!("{name}:{}", line.line + 1),
+        }
     }
 
     /// Строка состояния окошка; `typed` - набрано ли что-то.

@@ -761,31 +761,34 @@ impl App {
             let typed = (self.find.prompt.as_ref()).map_or("", |prompt| prompt.text.as_str());
             let root_name = (self.tree.root().file_name())
                 .map_or(String::new(), |name| name.to_string_lossy().into_owned());
-            let rows = self.find.hit_rows(typed, &root_name);
+            let query = crate::fuzzy::Query::new(typed);
+            let row = |index| self.find.hit_row(index, &query, &root_name);
             let (title, status) = self.find.hit_heading();
             let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
             let (top, picked) = (self.find.hits_scroll.top(), self.find.hit);
+            let count = self.find.hits.len();
             self.painter.finder(
                 &mut pane,
                 scale,
                 (title, &status),
                 input,
-                &rows,
+                (count, &row),
                 (top, picked),
             );
         }
         if grepping {
-            let rows = self.find.grep.rows();
+            let row = |index| self.find.grep.row(index);
             let typed = (self.find.prompt.as_ref()).is_some_and(|prompt| !prompt.text.is_empty());
             let status = self.find.grep.status(typed);
             let input = self.find.prompt.as_ref().map_or(EMPTY, Prompt::input);
             let (top, picked) = (self.find.grep.scroll.top(), self.find.grep.picked);
+            let count = self.find.grep.lines.len();
             self.painter.finder(
                 &mut pane,
                 scale,
                 ("Найти в проекте", &status),
                 input,
-                &rows,
+                (count, &row),
                 (top, picked),
             );
             // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.

@@ -139,16 +139,16 @@ impl Painter {
         Some((row >= HEAD && row < HEAD + frame.rows).then(|| (list / line + scrolled) as usize))
     }
 
-    /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, строки `rows` с верхом
-    /// списка `top` (дробным: список едет плавно), выбранная `picked`, и предпросмотр её файла.
+    /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, `count` строк (строку по
+    /// номеру даёт `row_at`, спрашиваются только видимые) с верхом списка `top` (дробным: список едет плавно), выбранная `picked`, и предпросмотр её файла.
     #[allow(clippy::too_many_arguments)]
-    pub fn finder(
+    pub fn finder<'r>(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (title, status): (&str, &str),
         input: super::Input,
-        rows: &[Row],
+        (count, row_at): (usize, &dyn Fn(usize) -> Row<'r>),
         (top, picked): (f64, usize),
     ) {
         let theme = self.theme;
@@ -177,7 +177,7 @@ impl Painter {
         let room = ((right - cell - x) / cell) as usize;
         self.input(canvas, scale, (x, y(1)), room, input);
         // Пустой список: на его месте состояние поиска ("ищу…", "ничего не найдено").
-        if rows.is_empty() && !status.is_empty() {
+        if count == 0 && !status.is_empty() {
             let width = self.measure(status, scale);
             let middle = left + (frame.width - width) / 2.0;
             let row = y(HEAD + frame.rows / 2);
@@ -195,7 +195,8 @@ impl Painter {
                 frame.rows * line,
             );
             let canvas = &mut list;
-            for (place, row) in rows.iter().skip(first).take(frame.rows + 1).enumerate() {
+            let shown = first.min(count)..(first + frame.rows + 1).min(count);
+            for (place, row) in shown.map(row_at).enumerate() {
                 let (index, top) = (first + place, (place * line) as i32 - hidden);
                 if index == picked {
                     canvas.fill(left, right, top, line, theme.selection);

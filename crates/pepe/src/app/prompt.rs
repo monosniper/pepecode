@@ -763,39 +763,38 @@ pub(super) struct Finder {
 }
 
 impl Finder {
-    /// Строки окошка поиска файла и символа: имя и где лежит. У файла место - каталог из
-    /// подписи (у файла в корне - имя папки проекта `root_name`), у символа - то, что сервер
-    /// сказал о нём, и путь; куски набранного `typed` подсвечены.
-    pub(super) fn hit_rows<'a>(&'a self, typed: &str, root_name: &str) -> Vec<paint::FoundRow<'a>> {
-        let query = fuzzy::Query::new(typed);
+    /// Строка `index` окошка поиска файла и символа: имя и где лежит. У файла место - каталог
+    /// из подписи (у файла в корне - имя папки проекта `root_name`), у символа - то, что сервер
+    /// сказал о нём, и путь; куски набранного `query` подсвечены.
+    pub(super) fn hit_row<'a>(
+        &'a self,
+        index: usize,
+        query: &fuzzy::Query,
+        root_name: &str,
+    ) -> paint::FoundRow<'a> {
+        let hit = &self.hits[index];
+        let (text, place) = match hit.label.split_once("   ") {
+            Some((symbol, path)) => (symbol, path.to_owned()),
+            None => {
+                let (dir, name) = (hit.label.rsplit_once('/')).unwrap_or(("", hit.label.as_str()));
+                let dir = if dir.is_empty() { root_name } else { dir };
 
-        (self.hits.iter())
-            .map(|hit| {
-                let (text, place) = match hit.label.split_once("   ") {
-                    Some((symbol, path)) => (symbol, path.to_owned()),
-                    None => {
-                        let (dir, name) =
-                            (hit.label.rsplit_once('/')).unwrap_or(("", hit.label.as_str()));
-                        let dir = if dir.is_empty() { root_name } else { dir };
+                (name, dir.to_owned())
+            }
+        };
+        let name = (hit.path())
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
 
-                        (name, dir.to_owned())
-                    }
-                };
-                let name = (hit.path())
-                    .and_then(Path::file_name)
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("");
-
-                paint::FoundRow {
-                    text,
-                    colors: &[],
-                    found: (0, 0),
-                    pieces: query.find(text).map_or(Vec::new(), |found| found.marks),
-                    name,
-                    place,
-                }
-            })
-            .collect()
+        paint::FoundRow {
+            text,
+            colors: &[],
+            found: (0, 0),
+            pieces: query.find(text).map_or(Vec::new(), |found| found.marks),
+            name,
+            place,
+        }
     }
 
     /// Заголовок и строка состояния окошка поиска файла и символа.
