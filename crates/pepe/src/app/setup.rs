@@ -363,7 +363,7 @@ impl App {
                 let home = std::env::var("HOME").unwrap_or_default();
                 return match script(&now.checks[number].command) {
                     Some(path) => {
-                        let path = std::path::PathBuf::from(path.replace('~', &home));
+                        let path = std::path::PathBuf::from(settings::expand_home(&path, &home));
                         self.setup = None;
                         self.load(path, None);
                     }
@@ -389,12 +389,13 @@ impl App {
             return;
         };
         let script = folder.join(format!("{name}.sh"));
-        let shown = format!("~/.config/pepe/checks/{name}.sh");
+        let home = std::env::var("HOME").unwrap_or_default();
+        let shown = settings::shorten_home(&script, &home);
         self.store_all(vec![
             (format!("check.{name}"), format!("sh {shown} {{files}}")),
             (format!("check.{name}.files"), "php".into()),
         ]);
-        let _ = fs::create_dir_all(&folder);
+        // Каталог проверок создаёт поток, который пишет образец.
         self.setup = None;
         self.load(script, Some(CHECK_TEMPLATE.into()));
     }
@@ -429,9 +430,9 @@ impl App {
 
     /// Записывает несколько значений в файл настроек одной записью.
     fn store_all(&mut self, values: Vec<(String, String)>) {
-        // Прошлая запись ещё идёт: новая прочла бы файл без неё.
+        // Прошлая запись ещё идёт: новая прочла бы файл без неё. Значения ждут её конца.
         if self.busy.work.contains(&Work::Tuning) {
-            return;
+            return self.tune_pending.extend(values);
         }
         let Some(path) = settings::path() else {
             return self.say("не найден каталог настроек: не задан HOME".into());
@@ -450,7 +451,7 @@ impl App {
                     .iter()
                     .fold(text, |text, (key, value)| settings::set(&text, key, value));
                 path.parent().map_or(Ok(()), fs::create_dir_all)?;
-                fs::write(&path, &text)?;
+                crate::save::replace(&path, |writer| writer.write_all(text.as_bytes()))?;
 
                 Ok(text)
             });
@@ -462,6 +463,10 @@ impl App {
 
     /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
     pub(super) fn tuned(&mut self, written: Result<String, String>) {
+        let pending = std::mem::take(&mut self.tune_pending);
+        if !pending.is_empty() {
+            self.store_all(pending);
+        }
         match written {
             Ok(text) => {
                 let (settings, problems) = settings::parse(&text);

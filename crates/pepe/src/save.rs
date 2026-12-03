@@ -3,6 +3,7 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     os::unix::fs::OpenOptionsExt,
+    path::Path,
 };
 
 use pepe_core::Snapshot;
@@ -11,8 +12,14 @@ use pepe_core::Snapshot;
 /// при сбое посреди записи исходный файл остаётся целым. Одновременно вызывать нельзя:
 /// имя временного файла у процесса одно.
 pub fn write(snapshot: &Snapshot) -> io::Result<()> {
+    replace(snapshot.path(), |writer| snapshot.write_to(writer))
+}
+
+/// Заменяет файл `path` текстом, который пишет `fill`, так же, как `write`: через временный
+/// файл рядом и переименование.
+pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
     // Через символическую ссылку пишется сам файл, а не подменяется ссылка.
-    let path = fs::canonicalize(snapshot.path()).unwrap_or_else(|_| snapshot.path().to_owned());
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let mut name = OsString::from(".");
     name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
     name.push(format!(".{}.pepe-save", std::process::id()));
@@ -32,7 +39,7 @@ pub fn write(snapshot: &Snapshot) -> io::Result<()> {
             file.set_permissions(metadata.permissions())?;
         }
         let mut writer = BufWriter::new(&file);
-        snapshot.write_to(&mut writer)?;
+        fill(&mut writer)?;
         writer.flush()?;
         file.sync_all()?;
 

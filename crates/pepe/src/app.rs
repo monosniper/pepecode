@@ -334,6 +334,8 @@ struct App {
     watcher: Option<crate::watch::Watcher>,
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     setup: Option<(usize, usize)>,
+    /// Значения настроек, ждущие конца идущей записи файла настроек.
+    tune_pending: Vec<(String, String)>,
     /// Строки последнего отчёта о подключениях.
     report: Vec<String>,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
@@ -2161,6 +2163,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         blocks_queue: None,
         settings: settings.clone(),
         setup: None,
+        tune_pending: Vec::new(),
         report: Vec::new(),
         menu: None,
         watcher: None,

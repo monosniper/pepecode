@@ -1,11 +1,13 @@
 //! Проект: открытие и смена, недавние проекты, стартовый экран, сеанс проекта и окна.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, hash_map::DefaultHasher},
     env,
-    ffi::OsStr,
-    fs, io,
-    os::unix::ffi::OsStrExt,
+    ffi::{OsStr, OsString},
+    fs,
+    hash::{Hash, Hasher},
+    io,
+    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -82,32 +84,46 @@ impl App {
 
     /// Файл прошлого сеанса проекта в каталоге состояния: по файлу на корень проекта.
     fn session(&self) -> Option<PathBuf> {
-        let name = self.tree.root().to_string_lossy().replace('/', "%");
-
-        Some(log::state()?.join("sessions").join(name))
+        Some(
+            log::state()?
+                .join("sessions")
+                .join(session_name(self.tree.root())),
+        )
     }
 
     /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки и показанная вкладка. Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
-    fn session_state(&self) -> Option<(PathBuf, String)> {
+    fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
         let ready = self.has_project() && self.review.base.is_none() && self.session.session_read;
         let session = self.session().filter(|_| ready)?;
-        let line = |kind: &str, path: &Path| format!("{kind} {}\n", path.display());
+        // Путь пишется байтами; путь с переводом строки разбил бы файл и не пишется.
+        let line = |kind: &str, path: &Path| {
+            let bytes = path.as_os_str().as_bytes();
+            let mut line = Vec::new();
+            if !bytes.contains(&b'\n') {
+                line.extend(kind.as_bytes());
+                line.push(b' ');
+                line.extend(bytes);
+                line.push(b'\n');
+            }
+            line
+        };
         let dirs = self
             .tree
             .nodes()
             .iter()
             .filter(|node| node.dir && node.open);
-        let mut text: String = dirs.map(|node| line("dir", &node.path)).collect();
+        let mut text: Vec<u8> = dirs.flat_map(|node| line("dir", &node.path)).collect();
         text.extend(
             self.tabs
                 .iter()
-                .map(|editor| line("tab", editor.buffer().path())),
+                .flat_map(|editor| line("tab", editor.buffer().path())),
         );
         text.extend(
             self.tabs
                 .get(self.active)
-                .map(|editor| line("shown", editor.buffer().path())),
+                .into_iter()
+                .flat_map(|editor| line("shown", editor.buffer().path())),
         );
 
         Some((session, text))
@@ -129,13 +145,13 @@ impl App {
             .map(|(surface, state)| {
                 let (window, size) = (surface.window(), surface.window().inner_size());
                 let kept = match window.is_maximized() {
-                    true => "maximized".to_owned(),
-                    false => format!("{} {}", size.width, size.height),
+                    true => b"maximized".to_vec(),
+                    false => format!("{} {}", size.width, size.height).into_bytes(),
                 };
 
                 (state.join("window"), kept)
             });
-        let files: Vec<(PathBuf, String)> =
+        let files: Vec<(PathBuf, Vec<u8>)> =
             window.into_iter().chain(self.session_state()).collect();
         if files == self.session.written {
             return;
@@ -163,13 +179,14 @@ impl App {
         };
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let text = fs::read_to_string(session).unwrap_or_default();
+            let text = fs::read(session).unwrap_or_default();
             let of = |kind: &str| {
-                let paths = text
-                    .lines()
-                    .filter_map(|line| line.strip_prefix(kind)?.strip_prefix(' '));
+                let paths = (text.split(|&byte| byte == b'\n'))
+                    .filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
 
-                paths.map(PathBuf::from).collect::<Vec<_>>()
+                paths
+                    .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+                    .collect::<Vec<_>>()
             };
             // Файл, которого с прошлого сеанса не стало, не открывается.
             let tabs = of("tab")
@@ -376,6 +393,23 @@ fn remember(root: &Path) -> io::Result<()> {
     written
 }
 
+/// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Длинное имя укорачивается и
+/// дополняется хешем пути: имя файла не длиннее 255 байт.
+fn session_name(root: &Path) -> OsString {
+    let bytes: Vec<u8> = (root.as_os_str().as_bytes().iter())
+        .map(|&byte| if byte == b'/' { b'%' } else { byte })
+        .collect();
+    if bytes.len() <= 200 {
+        return OsString::from_vec(bytes);
+    }
+    let mut hasher = DefaultHasher::new();
+    root.hash(&mut hasher);
+    let mut name = bytes[bytes.len() - 180..].to_vec();
+    name.extend(format!("-{:016x}", hasher.finish()).into_bytes());
+
+    OsString::from_vec(name)
+}
+
 /// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
 /// строки в список не попадает: он разбил бы его.
 fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
@@ -401,7 +435,7 @@ pub(super) struct Session {
     /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
     pub(super) session_read: bool,
     /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
-    pub(super) written: Vec<(PathBuf, String)>,
+    pub(super) written: Vec<(PathBuf, Vec<u8>)>,
     pub(super) kept_at: Instant,
     /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
     pub(super) keep_due: bool,
@@ -438,6 +472,15 @@ impl Default for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_name_keeps_short_paths_and_hashes_long_ones() {
+        assert_eq!(session_name(Path::new("/home/a/p")), "%home%a%p");
+        let deep = PathBuf::from(format!("/{}", "каталог/".repeat(40)));
+        let name = session_name(&deep);
+        assert!(name.len() <= 255, "{}", name.len());
+        assert_ne!(name, session_name(&deep.join("x")));
+    }
 
     #[test]
     fn opened_project_moves_to_the_top_of_the_recent_list() {

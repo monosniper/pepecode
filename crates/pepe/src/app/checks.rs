@@ -456,7 +456,7 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
         .collect();
     let files = quoted.join(" ");
     let home = std::env::var("HOME").unwrap_or_default();
-    let command = check.command.replace("~/", &format!("{home}/"));
+    let command = crate::settings::expand_home(&check.command, &home);
     let command = match command.contains("{files}") {
         true => command.replace("{files}", &files),
         false => format!("{command} {files}"),

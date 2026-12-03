@@ -9,7 +9,10 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Sender},
+    sync::{
+        OnceLock,
+        mpsc::{self, Sender},
+    },
     thread,
 };
 
@@ -212,9 +215,12 @@ pub fn session() -> Result<String, String> {
     Ok(id.trim().to_owned())
 }
 
-/// Каталог стенограмм: `$XDG_STATE_HOME/pepe/chats`.
-pub fn home() -> Option<PathBuf> {
-    Some(crate::log::state()?.join("chats"))
+/// Каталог стенограмм: `$XDG_STATE_HOME/pepe/chats`; считается один раз.
+pub fn home() -> Option<&'static Path> {
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+    HOME.get_or_init(|| Some(crate::log::state()?.join("chats")))
+        .as_deref()
 }
 
 /// Текст для стенограммы и событие для окна из события `claude`. `open` - набирается ли

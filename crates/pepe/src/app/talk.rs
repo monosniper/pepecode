@@ -28,7 +28,7 @@ impl App {
             return;
         };
         let shown = self.tabs.get(self.active).map(|editor| editor.buffer());
-        let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(&home)) {
+        let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(home)) {
             Some(buffer) => {
                 let first = buffer.line(0, 0..buffer.line_len(0));
                 let root = first.trim_end().strip_prefix(chat::TITLE).map(Into::into);
@@ -170,7 +170,7 @@ impl App {
         let proxy = self.proxy.clone();
         self.begin(Work::Searching);
         thread::spawn(move || {
-            let files = fs::read_dir(&home).into_iter().flatten().flatten();
+            let files = fs::read_dir(home).into_iter().flatten().flatten();
             let mut chats: Vec<_> = files
                 .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
                 .collect();
