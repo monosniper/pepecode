@@ -202,6 +202,8 @@ pub enum Language {
     Graphql,
     Ruby,
     Twig,
+    /// Переводы gettext (`.po`, `.pot`).
+    Po,
 }
 
 /// Правила подсветки из Helix (`queries/`, лицензия MPL-2.0 в `queries/LICENSE`): подробнее
@@ -215,7 +217,7 @@ macro_rules! helix {
 
 impl Language {
     /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 25] = [
+    pub const MODULES: [&'static str; 26] = [
         "php",
         "javascript",
         "typescript",
@@ -241,6 +243,7 @@ impl Language {
         "graphql",
         "ruby",
         "twig",
+        "po",
     ];
 
     /// Язык файла по имени и расширению.
@@ -285,6 +288,7 @@ impl Language {
             "graphql" | "gql" => Self::Graphql,
             "rb" | "rake" | "gemspec" => Self::Ruby,
             "twig" => Self::Twig,
+            "po" | "pot" => Self::Po,
             _ => return None,
         })
     }
@@ -327,6 +331,7 @@ impl Language {
             Self::Graphql => 22,
             Self::Ruby => 23,
             Self::Twig => 24,
+            Self::Po => 25,
         }
     }
 
@@ -475,6 +480,8 @@ impl Language {
                 helix!("ruby"),
                 tree_sitter_ruby::HIGHLIGHTS_QUERY,
             ),
+            // У переводов gettext грамматики нет: их красит `po`, до грамматик дело не доходит.
+            Self::Po => pair(tree_sitter_ini::LANGUAGE, "", ""),
             // Twig - разметка HTML со вставками шаблона: вставки красит `twig`.
             Self::Twig => pair(
                 tree_sitter_html::LANGUAGE,
@@ -578,6 +585,12 @@ fn colors(
 
         return Ok((colors, Vec::new(), Vec::new(), Vec::new()));
     }
+    if language == Language::Po {
+        let classes = po(text);
+        let colors = lines(text).map(|line| spans(&classes[line])).collect();
+
+        return Ok((colors, Vec::new(), Vec::new(), Vec::new()));
+    }
     let mut classes = vec![None; text.len()];
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
         let grammar = grammars
@@ -634,6 +647,70 @@ fn colors(
         declared,
         heirs,
     ))
+}
+
+/// Красит перевод gettext: комментарии `#`, ключевые слова `msgid`, `msgstr[1]`..., строки
+/// в кавычках и их `\n`, `\"`. Классы - на каждый байт текста.
+fn po(text: &[u8]) -> Vec<Option<Class>> {
+    let mut classes = vec![None; text.len()];
+    let escape = Class::of("constant.character.escape");
+    let mut start = 0;
+    for line in text.split(|&byte| byte == b'\n') {
+        let end = start + line.len();
+        let indent = line
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace())
+            .count();
+        let at = start + indent;
+        if line[indent..].starts_with(b"#") {
+            classes[at..end].fill(Some(Class::Comment));
+        } else if line[indent..].starts_with(b"msg") {
+            let word = line[indent..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+                .count();
+            classes[at..at + word].fill(Some(Class::Keyword));
+        }
+        // Строки в кавычках, с экранированием.
+        let mut index = 0;
+        while index < line.len() {
+            if line[index] != b'"' || classes[start + index] == Some(Class::Comment) {
+                index += 1;
+                continue;
+            }
+            let from = index;
+            index += 1;
+            while index < line.len() && line[index] != b'"' {
+                if line[index] == b'\\' && index + 1 < line.len() {
+                    classes[start + index..start + index + 2].fill(escape);
+                    index += 2;
+                    continue;
+                }
+                classes[start + index] = Some(Class::String);
+                index += 1;
+            }
+            let close = index.min(line.len() - 1);
+            classes[start + from] = Some(Class::String);
+            classes[start + close] = Some(Class::String);
+            index += 1;
+        }
+        // Номер формы во множественном числе: `msgstr[1]`.
+        if let Some(open) = line.iter().position(|&byte| byte == b'[')
+            && classes[start..start + open]
+                .iter()
+                .all(|class| *class == Some(Class::Keyword) || class.is_none())
+        {
+            let digits = line[open + 1..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+            classes[start + open + 1..start + open + 1 + digits]
+                .fill(Class::of("constant.numeric"));
+        }
+        start = end + 1;
+    }
+
+    classes
 }
 
 /// Слова языка шаблонов Twig: теги, операторы и значения.
@@ -1167,6 +1244,26 @@ mod tests {
         let line = colored(Language::Twig, text, 1);
         assert!(has(&line, "if", Class::Keyword), "{line:?}");
         assert!(has(&line, "{# заметка #}", Class::Comment), "{line:?}");
+    }
+
+    #[test]
+    fn gettext_translation_is_colored() {
+        let text = "# заметка\nmsgid \"a\\nb\"\nmsgstr[1] \"с\"\n";
+        let comment = colored(Language::Po, text, 0);
+        assert!(has(&comment, "# заметка", Class::Comment), "{comment:?}");
+        let id = colored(Language::Po, text, 1);
+        assert!(has(&id, "msgid", Class::Keyword), "{id:?}");
+        assert!(
+            has(&id, "\\n", Class::of("constant.character.escape").unwrap()),
+            "{id:?}"
+        );
+        let plural = colored(Language::Po, text, 2);
+        assert!(has(&plural, "msgstr", Class::Keyword), "{plural:?}");
+        assert!(
+            has(&plural, "1", Class::of("constant.numeric").unwrap()),
+            "{plural:?}"
+        );
+        assert!(has(&plural, "\"с\"", Class::String), "{plural:?}");
     }
 
     #[test]
