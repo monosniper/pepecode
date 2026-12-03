@@ -51,6 +51,10 @@ impl App {
         // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
         // останавливает, иначе следующий файл ждал бы полной индексации заново.
         self.stop_servers();
+        if let Some(watcher) = &mut self.watcher {
+            watcher.clear();
+            watcher.watch(&root);
+        }
         self.tree = Tree::new(root.clone());
         self.split.panel = self.kept;
         self.list(root.clone(), false);

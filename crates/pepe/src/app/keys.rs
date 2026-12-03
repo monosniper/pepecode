@@ -46,6 +46,16 @@ impl App {
         if self.menu.is_some() {
             return self.menu_key(&event.logical_key);
         }
+        // Вопрос о файле показанной вкладки забирает клавиши редактора: текст под ним не
+        // правится, пока не выбран ответ. Сочетания с Ctrl, кроме правки, работают.
+        let editing = self.question().is_some() && !self.browsing && self.prompt.is_none();
+        let letter = shortcut(&event.logical_key, event.physical_key);
+        if editing && !self.modifiers.control_key() {
+            return self.question_key(&event.logical_key, event_loop);
+        }
+        if editing && matches!(letter, Some('z' | 'y' | 'x' | 'v' | 'a')) {
+            return;
+        }
         // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
         if event.logical_key != Key::Named(NamedKey::Delete) {
             self.doomed = None;

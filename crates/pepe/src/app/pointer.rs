@@ -164,6 +164,15 @@ impl App {
             }
             Zone::Pane => {
                 let (pane, point) = (layout.pane, (self.pointer.x, self.pointer.y));
+                if let Some(question) = self.question() {
+                    let parts = (question.title, question.text, question.buttons);
+                    let button = self.painter.question_button(point, scale, parts, pane);
+
+                    return (
+                        button.map_or(Hover::Nothing, Hover::Question),
+                        button.is_some(),
+                    );
+                }
                 if let Some(menu) = &self.menu {
                     let rows: Vec<_> = (menu.rows.iter())
                         .map(|(label, hint)| (label.as_str(), hint.as_str()))

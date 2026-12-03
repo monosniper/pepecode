@@ -15,6 +15,7 @@ use crate::{
 mod chrome;
 mod form;
 mod icons;
+mod modal;
 mod title;
 
 pub use chrome::{
@@ -38,6 +39,8 @@ pub enum Hover {
     Footer,
     /// Строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
     Welcome(usize),
+    /// Кнопка окошка вопроса.
+    Question(usize),
 }
 
 const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");

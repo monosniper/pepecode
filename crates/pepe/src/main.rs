@@ -16,6 +16,7 @@ mod scroll;
 mod settings;
 mod syntax;
 mod theme;
+mod watch;
 
 use std::{env, process::ExitCode};
 

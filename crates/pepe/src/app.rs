@@ -36,6 +36,7 @@ use crate::{
 
 mod complete;
 mod defs;
+mod disk;
 mod files;
 mod guard;
 mod keys;
@@ -54,8 +55,6 @@ use guard::{Guard, Next};
 use prompt::{Ask, Hit, Prompt};
 
 const WHEEL_LINES: f64 = 3.0;
-/// Как часто дерево и вкладки сверяются с диском.
-const POLL: Duration = Duration::from_secs(2);
 /// Во сколько раз текст едет быстрее пальцев на тачпаде.
 const TOUCHPAD_SPEED: f64 = 1.5;
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
@@ -179,15 +178,17 @@ pub enum Event {
     Pictured(PathBuf, Result<Picture, String>),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
-    /// Пора сверить дерево и вкладки с диском.
-    Poll,
-    /// Сверка дерева с диском закончена.
-    Polled,
+    /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
+    Disk(Vec<PathBuf>, bool),
+    /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
+    Rechecked(PathBuf, u64, disk::Outcome),
+    /// Текст файла прочитан с диска по выбору стереть правки вкладки.
+    Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
     Stamped(PathBuf, Option<Stamp>),
     /// Файл, изменившийся на диске, прочитан заново: состояние текста вкладки при сверке
     /// и отметка диска, снятая перед чтением.
-    Reloaded(Buffer, u64, Option<Stamp>),
+
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
     /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки и показанная вкладка.
@@ -306,8 +307,14 @@ struct App {
     settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
-    /// Идёт сверка дерева с диском.
-    polling: bool,
+    /// Слежка за каталогами проекта и вкладок.
+    watcher: Option<crate::watch::Watcher>,
+    /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
+    disk: HashMap<PathBuf, disk::Disk>,
+    /// Выбранная кнопка вопроса о файле.
+    answer_at: usize,
+    /// Запись касается только этого файла: выбрано записать свой текст поверх диска.
+    save_only: Option<PathBuf>,
     /// Время прошлого нажатия в заголовке окна: второе подряд разворачивает окно.
     title_clicked: Option<Instant>,
     /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
@@ -441,14 +448,14 @@ impl App {
         };
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
-        // Дерево и вкладки сверяются с диском раз в `POLL`: файлы меняют и другие программы.
-        let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            while proxy.send_event(Event::Poll).is_ok() {
-                thread::sleep(POLL);
+        // Файлы меняют и другие программы: ядро сообщает об изменениях каталогов проекта.
+        match crate::watch::Watcher::start(self.proxy.clone()) {
+            Ok(mut watcher) => {
+                watcher.watch(self.tree.root());
+                self.watcher = Some(watcher);
             }
-        });
+            Err(error) => log!("слежка за диском не запущена: {error}"),
+        }
         // Значок заголовка - установленный значок приложения из темы значков пользователя.
         let (proxy, size) = (
             self.proxy.clone(),
@@ -508,6 +515,7 @@ impl App {
             }
         }
         let heading = self.title();
+        let question = self.question();
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
@@ -609,6 +617,11 @@ impl App {
         {
             self.painter
                 .popup(&mut pane, scale, *at, &[(text.as_str(), "")], usize::MAX);
+        }
+        if let Some(question) = &question {
+            let focused = self.answer_at.min(question.buttons.len() - 1);
+            let parts = (question.title, question.text, question.buttons);
+            self.painter.question(&mut pane, scale, parts, focused);
         }
         if let Some((step, rows)) = &steps {
             let rows: Vec<_> = rows
@@ -924,7 +937,13 @@ impl App {
         match next {
             Next::Save => {
                 self.begin(SAVING);
-                let dirty = self.tabs.iter_mut().filter(|editor| editor.is_dirty());
+                let only = self.save_only.clone();
+                let chosen = |editor: &Editor| {
+                    only.as_ref()
+                        .is_none_or(|path| editor.buffer().path() == path)
+                };
+                let dirty =
+                    (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
                 let jobs: Vec<_> = dirty
                     .map(|editor| {
                         let known = self.stamps.get(editor.buffer().path()).copied();
@@ -1133,6 +1152,8 @@ impl ApplicationHandler<Event> for App {
                 if !self.tree.list(&dir, entries) {
                     return;
                 }
+                // Показанный каталог отслеживается: его изменения сразу попадают в дерево.
+                self.watch(&dir);
                 self.unfold();
                 // Строк могло стать меньше, чем над областью просмотра дерева.
                 self.tree.scroll(0.0, self.tree_page());
@@ -1220,15 +1241,17 @@ impl ApplicationHandler<Event> for App {
             Event::Pictured(path, Err(error)) => {
                 return self.say(format!("{}: {error}", path.display()));
             }
-            Event::Poll => return self.poll(),
-            Event::Polled => return self.polling = false,
+            Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
+            Event::Rechecked(path, state, outcome) => return self.rechecked(path, state, outcome),
+            Event::Restored(Ok(buffer), state, stamp) => {
+                return self.reloaded(buffer, state, stamp, true);
+            }
+            Event::Restored(Err(error), ..) => return self.say(error),
             Event::Favicon(picture) => {
                 self.painter.favicon(picture);
                 return self.redraw();
             }
-            Event::Reloaded(buffer, state, stamp) => {
-                return self.reloaded(buffer, state, stamp);
-            }
+
             Event::Filed(Ok(filed)) => return self.filed(filed),
             Event::Filed(Err(error)) => return self.say(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
@@ -1487,6 +1510,7 @@ impl ApplicationHandler<Event> for App {
                 if !pressed && std::mem::take(&mut self.resizing) {
                     return;
                 }
+                let question = self.question().is_some();
                 match self.zone {
                     Zone::Edge(direction) if pressed => return self.resize_window(direction),
                     Zone::Title(button) if pressed => return self.title_press(button, event_loop),
@@ -1495,6 +1519,13 @@ impl ApplicationHandler<Event> for App {
                     Zone::Tabs if pressed => return self.tab(),
                     Zone::Pane if pressed && self.setup.is_some() => return self.setup_click(),
                     Zone::Pane if pressed && self.is_welcome() => return self.greet_click(),
+                    // Пока на экране вопрос о файле, текст под ним не нажимается.
+                    Zone::Pane if pressed && question => {
+                        if let paint::Hover::Question(button) = self.hot {
+                            self.answer(button, event_loop);
+                        }
+                        return;
+                    }
                     Zone::Pane if pressed => self.focus(false),
                     _ => {}
                 }
@@ -1676,7 +1707,10 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         report: Vec::new(),
         menu: None,
         title_clicked: None,
-        polling: false,
+        watcher: None,
+        disk: HashMap::new(),
+        answer_at: 0,
+        save_only: None,
         hot: paint::Hover::Nothing,
         pointing: false,
         problems: HashMap::new(),

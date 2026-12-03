@@ -38,85 +38,25 @@ impl App {
         self.heads();
     }
 
-    /// Раз в `POLL`: раскрытые каталоги дерева сверяются с диском в фоновом потоке, и дерево
-    /// перечитывает только изменившиеся; вкладки сверяются с файлами на диске. Пока идёт
-    /// прошлая сверка, новая не начинается.
-    pub(super) fn poll(&mut self) {
-        if self.polling || !self.has_project() {
-            return;
-        }
-        self.polling = true;
-        let nodes = self.tree.nodes();
-        let children = |at: usize, depth: usize| -> Vec<(std::ffi::OsString, bool)> {
-            let under = nodes[at..].iter().take_while(|node| node.depth >= depth);
-            let own = under.filter(|node| node.depth == depth);
-
-            own.filter_map(|node| Some((node.path.file_name()?.to_owned(), node.dir)))
-                .collect()
-        };
-        let mut known = vec![(self.tree.root().to_owned(), children(0, 0))];
-        for (at, node) in nodes.iter().enumerate().filter(|(_, node)| node.open) {
-            known.push((node.path.clone(), children(at + 1, node.depth + 1)));
-        }
-        let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            for (dir, mut was) in known {
-                // Пропавший каталог уберёт сверка каталога над ним.
-                let Ok(entries) = super::project::read(&dir) else {
-                    continue;
-                };
-                let mut now: Vec<_> = (entries.iter())
-                    .map(|entry| (entry.name.clone(), entry.dir))
-                    .collect();
-                now.sort();
-                was.sort();
-                if now != was {
-                    // Ошибка отправки означает, что цикл событий уже завершён.
-                    let _ = proxy.send_event(Event::Listed(dir, Ok(entries)));
-                }
-            }
-            let _ = proxy.send_event(Event::Polled);
-        });
-        (0..self.tabs.len()).for_each(|index| self.recheck(index));
-    }
-
-    /// Перечитывает файл вкладки `index` с диска в фоновом потоке, если на диске у него
-    /// сменились время правки или размер. Файл с несохранёнными правками не перечитывается:
-    /// правки важнее.
-    fn recheck(&self, index: usize) {
-        let editor = &self.tabs[index];
-        // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
-        let chatting = self.chats.contains_key(editor.buffer().path());
-        if editor.is_dirty() || !editor.buffer().is_supported() || chatting {
-            return;
-        }
-        let path = editor.buffer().path().to_owned();
-        let (known, state, proxy) = (
-            self.stamps.get(&path).copied(),
-            editor.state(),
-            self.proxy.clone(),
-        );
-        thread::spawn(move || {
-            let now = stamp(&path);
-            // Файл, который пропал или не читается, остаётся в редакторе как был.
-            let changed = now.is_some() && now != known;
-            if let Some(buffer) = changed.then(|| Buffer::open(&path).ok()).flatten() {
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Reloaded(buffer, state, now));
-            }
-        });
-    }
-
     /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
     /// не правили и несохранённых правок в ней нет.
-    pub(super) fn reloaded(&mut self, buffer: Buffer, state: u64, stamp: Option<Stamp>) {
+    /// С `force` текст заменяется и при несохранённых правках: их выбрали стереть.
+    pub(super) fn reloaded(
+        &mut self,
+        buffer: Buffer,
+        state: u64,
+        stamp: Option<Stamp>,
+        force: bool,
+    ) {
         let Some(index) = self.tab_of(buffer.path()) else {
             return;
         };
         let editor = &self.tabs[index];
-        if editor.state() != state || editor.is_dirty() || !buffer.is_supported() {
+        let kept = editor.state() != state || editor.is_dirty();
+        if kept && !force || !buffer.is_supported() {
             return;
         }
+        self.disk.remove(buffer.path());
         log!("перечитан с диска {}", buffer.path().display());
         // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
         // сохранении предупредит, что файл изменён.

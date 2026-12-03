@@ -98,6 +98,10 @@ impl App {
                 " (не текст)"
             }
         );
+        // Каталог файла отслеживается: изменения файла на диске сразу доходят до вкладки.
+        if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
+            self.watch(&dir);
+        }
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
             self.tabs.push(Editor::new(buffer));
             self.highlight(self.tabs.len() - 1);
@@ -239,6 +243,7 @@ impl App {
     pub(super) fn forget(&mut self, index: usize) {
         let closed = self.tabs.remove(index);
         let path = closed.buffer().path();
+        self.disk.remove(path);
         self.shut(path);
         self.hang_up(path);
         self.colors.remove(path);
