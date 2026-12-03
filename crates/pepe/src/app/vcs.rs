@@ -59,6 +59,27 @@ impl App {
         }
     }
 
+    /// Ctrl+Alt+A и строка меню: показывает или прячет колонку авторов строк.
+    pub(super) fn toggle_blame(&mut self) {
+        self.blaming = !self.blaming;
+        match self.blaming {
+            true => (0..self.tabs.len()).for_each(|index| self.blame(index)),
+            false => self.blames.clear(),
+        }
+        if self.blaming && self.base.is_some() {
+            self.say("в окне просмотра ветки авторы строк не показываются".into());
+        }
+        self.redraw();
+    }
+
+    /// Авторы строк показанного файла. Их нет у файла с несохранёнными правками: номера строк
+    /// в нём уже не те, что знает git.
+    pub(super) fn authors(&self) -> Option<Arc<Vec<Option<Blame>>>> {
+        let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
+
+        self.blames.get(editor.buffer().path()).cloned()
+    }
+
     /// Подпись строки под курсором: кто и когда менял её последним. Её нет у файла
     /// с несохранёнными правками: номера строк в нём уже не те, что знает git.
     pub(super) fn note(&self) -> Option<(usize, String)> {

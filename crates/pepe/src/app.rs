@@ -38,6 +38,7 @@ mod defs;
 mod files;
 mod guard;
 mod keys;
+mod menu;
 mod pointer;
 mod project;
 mod prompt;
@@ -76,6 +77,8 @@ const BRANCHING: &str = "обновляю ветки";
 const VIEWING: &str = "загружаю с сервера";
 const CONNECTING: &str = "проверяю подключения";
 const DEFINING: &str = "спрашиваю языковой сервер";
+/// Ширина колонки авторов строк в пикселях до масштабирования.
+const BLAME: f32 = 190.0;
 const PROVIDING: &str = "готовлю языковой сервер";
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -91,6 +94,8 @@ struct Split {
     tab_rows: usize,
     /// Во сколько раз интерфейс крупнее исходного: из размера шрифта в настройках.
     zoom: f32,
+    /// Ширина колонки авторов строк в пикселях до масштабирования; ноль - колонки нет.
+    blame: f32,
 }
 
 /// Время правки и размер файла на диске.
@@ -227,6 +232,8 @@ struct App {
     providing: HashSet<usize>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
+    /// Меню по правой кнопке: точка в редакторе, у которой оно открыто, и выбранная строка.
+    menu: Option<(f64, f64, usize)>,
     /// Выбранная строка экрана настроек, пока он показан.
     setup: Option<usize>,
     /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
@@ -344,6 +351,12 @@ impl App {
         let (status, welcome, note) = (self.status(), self.is_welcome(), self.note());
         let changed = self.changed();
         let setup = self.setup.map(|picked| (picked, self.setup_rows()));
+        // Колонка авторов есть, пока она включена и показан текст файла из репозитория.
+        let authors = self
+            .authors()
+            .filter(|_| self.blaming && self.setup.is_none());
+        let blamed = authors.is_some();
+        self.split.blame = if blamed { BLAME } else { 0.0 };
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -392,9 +405,12 @@ impl App {
         let mut frame = surface.buffer_mut()?;
         let stride = size.width as usize;
         let Split {
-            panel, tab_rows, ..
+            panel,
+            tab_rows,
+            blame,
+            ..
         } = self.split;
-        let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows);
+        let layout = paint::layout(stride, size.height as usize, scale, panel, tab_rows, blame);
         // Экран настроек стоит на месте редактора.
         let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
         self.painter.annotate(note);
@@ -414,9 +430,18 @@ impl App {
             self.painter
                 .welcome(&mut pane, scale, &self.recent, self.picked);
         }
+        if let Some((x, y, picked)) = self.menu {
+            self.painter
+                .popup(&mut pane, scale, (x, y), &menu::ITEMS, picked);
+        }
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
         self.painter
             .tabs(&mut tabs, scale, &self.tabs, self.active, self.tab_top);
+        if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
+            let mut column = Canvas::new(&mut frame, stride, layout.blame);
+            self.painter
+                .authors(&mut column, scale, blames, editor.top());
+        }
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         let shown = editor.map(|editor| editor.buffer().path());
         if self.listing {
@@ -1107,11 +1132,19 @@ impl ApplicationHandler<Event> for App {
                 self.hover(false);
             }
             WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.zone == Zone::Pane && self.setup.is_none() => self.open_menu(),
+            WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
             } => {
                 let pressed = state == ElementState::Pressed;
+                if pressed && self.menu.is_some() {
+                    return self.menu_click();
+                }
                 if !pressed && std::mem::take(&mut self.resizing) {
                     return;
                 }
@@ -1201,6 +1234,7 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         scale(window, split),
         split.panel,
         split.tab_rows,
+        split.blame,
     )
 }
 
@@ -1273,6 +1307,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
         providing: HashSet::new(),
         settings: settings.clone(),
         setup: None,
+        menu: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),
         claude: settings.claude.clone(),
@@ -1306,6 +1341,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>) -> Outcome {
             panel: 0.0,
             tab_rows: 1,
             zoom: settings.zoom,
+            blame: 0.0,
         },
         kept: PANEL_WIDTH,
         resizing: false,

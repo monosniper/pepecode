@@ -128,7 +128,7 @@ impl App {
     }
 
     /// Место в тексте под указателем мыши, стоящим на высоте `y`.
-    fn pointed(&self, y: f64) -> Option<Cursor> {
+    pub(super) fn pointed(&self, y: f64) -> Option<Cursor> {
         let window = self.surface.as_ref()?.window();
 
         self.painter.locate(

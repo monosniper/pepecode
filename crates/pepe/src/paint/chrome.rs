@@ -1,10 +1,13 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use cosmic_text::FontSystem;
 use pepe_core::{Editor, Tree};
+
+use crate::git::{Blame, ago};
 
 use super::{
     Area, Canvas, Laid, Painter, draw, icons, line_height, shape, shape_with, text_height,
@@ -35,14 +38,24 @@ pub struct Layout {
     pub panel: Area,
     /// Полоса вкладок: над редактором.
     pub tabs: Area,
+    /// Колонка авторов строк: слева от редактора; без неё ширина нулевая.
+    pub blame: Area,
     /// Редактор: текст и строка статуса.
     pub pane: Area,
 }
 
-/// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана) и вкладках
-/// в `tab_rows` рядов; в узком окне панель занимает не больше его половины.
-pub fn layout(width: usize, height: usize, scale: f32, panel: f32, tab_rows: usize) -> Layout {
+/// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана), вкладках
+/// в `tab_rows` рядов и колонке авторов строк шириной `blame` (ноль - колонки нет); в узком окне панель занимает не больше его половины.
+pub fn layout(
+    width: usize,
+    height: usize,
+    scale: f32,
+    panel: f32,
+    tab_rows: usize,
+    blame: f32,
+) -> Layout {
     let panel = ((panel * scale) as usize).min(width / 2);
+    let blame = ((blame * scale) as usize).min((width - panel) / 2);
     let tabs = (tab_height(scale) * tab_rows).min(height);
     let area = |left, top, width, height| Area {
         left,
@@ -54,7 +67,8 @@ pub fn layout(width: usize, height: usize, scale: f32, panel: f32, tab_rows: usi
     Layout {
         panel: area(0, 0, panel, height),
         tabs: area(panel, 0, width - panel, tabs),
-        pane: area(panel, tabs, width - panel, height - tabs),
+        blame: area(panel, tabs, blame, height - tabs),
+        pane: area(panel + blame, tabs, width - panel - blame, height - tabs),
     }
 }
 
@@ -443,6 +457,147 @@ impl Painter {
 }
 
 impl Painter {
+    /// Рисует колонку авторов строк слева от редактора, верхняя строка которого - `top`:
+    /// у первой строки каждой правки - давность и автор. `blames` - по записи на строку файла.
+    pub fn authors(&mut self, canvas: &mut Canvas, scale: f32, blames: &[Option<Blame>], top: f64) {
+        let theme = self.theme;
+        let Area { width, height, .. } = canvas.area;
+        canvas.fill(0.0, width as f32, 0, height, theme.chrome);
+        let (line_height, cell) = (line_height(scale), self.cell_width(scale));
+        let offset = (top * line_height as f64).round() as usize;
+        let (first, hidden) = (offset / line_height, offset % line_height);
+        let rows = (text_height(height, scale) + hidden).div_ceil(line_height);
+        let fit = ((width as f32 / cell) as usize).saturating_sub(2);
+        let now = SystemTime::now();
+        let same = |one: &Option<Blame>, other: &Option<Blame>| match (one, other) {
+            (Some(one), Some(other)) => one.time == other.time && one.author == other.author,
+            _ => false,
+        };
+        for (row, blame) in blames.iter().enumerate().skip(first).take(rows) {
+            let Some(written) = blame else {
+                continue;
+            };
+            // Подпись стоит у первой строки правки и у верхней видимой строки.
+            if row > first && same(blame, &blames[row - 1]) {
+                continue;
+            }
+            let text = format!("{} {}", ago(written.time, now), written.author);
+            let text: String = text.chars().take(fit).collect();
+            let y = ((row - first) * line_height) as i32 - hidden as i32;
+            let laid = label(&mut self.labels, &mut self.fonts, &text, scale);
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                cell,
+                y,
+                theme.dim,
+            );
+        }
+        // Под колонкой продолжается строка статуса.
+        let status = text_height(height, scale);
+        canvas.fill(
+            0.0,
+            width as f32,
+            status as i32,
+            height - status,
+            theme.chrome,
+        );
+    }
+
+    /// Левый верхний угол и ширина всплывающего списка строк `rows` (подпись и пояснение справа)
+    /// у точки `at` в области `area`: список целиком остаётся внутри области.
+    fn popup_place(
+        &mut self,
+        at: (f64, f64),
+        scale: f32,
+        rows: &[(&str, &str)],
+        area: Area,
+    ) -> (f32, i32, f32) {
+        let cell = self.cell_width(scale);
+        let longest = rows
+            .iter()
+            .map(|(label, hint)| label.chars().count() + hint.chars().count());
+        let width = (longest.max().unwrap_or(0) + 5) as f32 * cell;
+        let height = rows.len() * line_height(scale);
+        let left = (at.0 as f32).min(area.width as f32 - width).max(0.0);
+        let top = (at.1 as i32)
+            .min(text_height(area.height, scale) as i32 - height as i32)
+            .max(0);
+
+        (left, top, width)
+    }
+
+    /// Строка всплывающего списка, открытого у точки `at`, под точкой `point`.
+    pub fn popup_row(
+        &mut self,
+        point: (f64, f64),
+        at: (f64, f64),
+        scale: f32,
+        rows: &[(&str, &str)],
+        area: Area,
+    ) -> Option<usize> {
+        let (left, top, width) = self.popup_place(at, scale, rows, area);
+        let inside = point.0 >= f64::from(left)
+            && point.0 < f64::from(left + width)
+            && point.1 >= f64::from(top);
+        let row = ((point.1 - f64::from(top)) / line_height(scale) as f64) as usize;
+
+        (inside && row < rows.len()).then_some(row)
+    }
+
+    /// Рисует всплывающий список у точки `at`: строка `picked` выделена.
+    pub fn popup(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        at: (f64, f64),
+        rows: &[(&str, &str)],
+        picked: usize,
+    ) {
+        let theme = self.theme;
+        let (left, top, width) = self.popup_place(at, scale, rows, canvas.area);
+        let (line_height, cell) = (line_height(scale), self.cell_width(scale));
+        let height = rows.len() * line_height;
+        // Рамка в один пиксель вокруг списка.
+        canvas.fill(
+            left - 1.0,
+            left + width + 1.0,
+            top - 1,
+            height + 2,
+            theme.dim,
+        );
+        canvas.fill(left, left + width, top, height, theme.chrome);
+        for (row, (text, hint)) in rows.iter().enumerate() {
+            let y = top + (row * line_height) as i32;
+            if row == picked {
+                canvas.fill(left, left + width, y, line_height, theme.selection);
+            }
+            let laid = label(&mut self.labels, &mut self.fonts, *text, scale);
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                left + cell,
+                y,
+                theme.text,
+            );
+            let aside = left + width - (hint.chars().count() + 1) as f32 * cell;
+            let laid = label(&mut self.labels, &mut self.fonts, *hint, scale);
+            draw(
+                canvas,
+                &mut self.fonts,
+                &mut self.glyphs,
+                laid,
+                aside,
+                y,
+                theme.dim,
+            );
+        }
+    }
+
     /// Рисует в нижней строке панели файлов кнопку настроек: она лежит поверх дерева и списка.
     pub fn footer(&mut self, canvas: &mut Canvas, scale: f32) {
         let theme = self.theme;
@@ -511,7 +666,9 @@ mod tests {
 
     #[test]
     fn layout_splits_the_window_without_gaps() {
-        let Layout { panel, tabs, pane } = layout(1000, 500, 1.0, 260.0, 1);
+        let Layout {
+            panel, tabs, pane, ..
+        } = layout(1000, 500, 1.0, 260.0, 1, 0.0);
 
         assert_eq!((panel.width, panel.height), (260, 500));
         assert_eq!(
@@ -523,12 +680,14 @@ mod tests {
             (260, 30, 740, 470)
         );
         // Узкое и низкое окно: панель не шире половины, вкладки не выше окна.
-        let Layout { panel, tabs, pane } = layout(300, 20, 2.0, 260.0, 1);
+        let Layout {
+            panel, tabs, pane, ..
+        } = layout(300, 20, 2.0, 260.0, 1, 0.0);
         assert_eq!((panel.width, tabs.height, pane.height), (150, 20, 0));
-        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1);
+        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0);
         assert_eq!((pane.width, pane.height), (0, 0));
         // Спрятанная панель: редактор от левого края, границы для протяжки нет.
-        let Layout { panel, pane, .. } = layout(1000, 500, 1.0, 0.0, 3);
+        let Layout { panel, pane, .. } = layout(1000, 500, 1.0, 0.0, 3, 0.0);
         assert_eq!((panel.width, pane.left, pane.width), (0, 0, 1000));
         assert_eq!((pane.top, pane.height), (90, 410));
         assert!(!on_grip(1.0, 0, 1.0));

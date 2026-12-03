@@ -34,8 +34,9 @@ language.json = on
 # открыт первый файл языка. Своя команда сервера вместо встроенной:
 # server.php = программа аргументы
 
-# Подпись после строки с курсором: кто и когда менял её последним (git blame).
-blame = on
+# Колонка авторов строк слева от текста (git blame) при запуске; на ходу её включает
+# Ctrl+Alt+A и меню по правой кнопке.
+blame = off
 
 # Узел GitLab для отчёта о подключениях (Ctrl+Shift+запятая). Токен из переменной
 # окружения GITLAB_TOKEN отправляется только на этот узел.
@@ -74,7 +75,7 @@ impl Default for Settings {
             zoom: 1.0,
             languages: [true; Language::MODULES.len()],
             servers: Default::default(),
-            blame: true,
+            blame: false,
             gitlab: String::new(),
             claude: CLAUDE.to_owned(),
         }

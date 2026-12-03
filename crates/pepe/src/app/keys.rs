@@ -34,6 +34,9 @@ impl App {
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         self.clicked = None;
+        if self.menu.is_some() {
+            return self.menu_key(&event.logical_key);
+        }
         // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
         if event.logical_key != Key::Named(NamedKey::Delete) {
             self.doomed = None;
@@ -85,6 +88,7 @@ impl App {
                 'z' if shift => self.act(Command::Redo, Follow::Reveal),
                 'z' => self.act(Command::Undo, Follow::Reveal),
                 'y' => self.act(Command::Redo, Follow::Reveal),
+                'a' if self.modifiers.alt_key() => self.toggle_blame(),
                 'a' => self.act(Command::SelectAll, Follow::Stay),
                 'c' | 'x' | 'v' => self.exchange(letter),
                 'o' if !event.repeat => self.choose(),
@@ -180,7 +184,7 @@ impl App {
     }
 
     /// Ctrl+C, Ctrl+X и Ctrl+V.
-    fn exchange(&mut self, letter: char) {
+    pub(super) fn exchange(&mut self, letter: char) {
         let (Some(clipboard), Some(editor)) = (&self.clipboard, self.tabs.get(self.active)) else {
             return;
         };
