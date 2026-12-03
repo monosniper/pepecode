@@ -280,6 +280,8 @@ pub enum Event {
 }
 
 struct App {
+    /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
+    hint: info::Hint,
     /// Фоновая работа и знак её хода.
     busy: busy::Busy,
     painter: Painter,
@@ -409,14 +411,6 @@ struct App {
     check_at: Option<(Instant, PathBuf)>,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
     tip: Option<((f64, f64), String, bool)>,
-    /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
-    lingering: Option<info::Word>,
-    linger_id: u64,
-    /// Срок, когда спросить о слове под указателем.
-    linger_at: Option<Instant>,
-    info: Option<info::Info>,
-    /// Подсказки, уже полученные от сервера: файл, номер текста и слово.
-    infos: HashMap<(PathBuf, u64, info::Word), Vec<info::InfoLine>>,
     /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
     /// номеров строк.
     menu_at: Option<(f64, f64)>,
@@ -624,9 +618,9 @@ impl App {
         let heading = self.title();
         // Место подсказки о слове: под его началом.
         // Подсказка о слове и ошибка под указателем встают под начало слова.
-        let word = (self.info.as_ref())
+        let word = (self.hint.info.as_ref())
             .map(|info| info.word)
-            .or(self.lingering);
+            .or(self.hint.lingering);
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let question = self.question();
         let grepping = self.grepping();
@@ -865,7 +859,7 @@ impl App {
             }
         }
         let shown = editor.map(|editor| editor.buffer().path());
-        let info = (self.info.as_ref())
+        let info = (self.hint.info.as_ref())
             .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
         if let (Some(info), Some(at)) = (info, info_at) {
             let rows: Vec<_> = (info.lines.iter())
@@ -1101,8 +1095,8 @@ impl App {
     /// ближайший оставшийся: к нему цикл событий проснётся.
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
-        if self.linger_at.is_some_and(|at| at <= now) {
-            self.linger_at = None;
+        if self.hint.linger_at.is_some_and(|at| at <= now) {
+            self.hint.linger_at = None;
             self.lingered();
         }
         if self.check_at.as_ref().is_some_and(|(at, _)| *at <= now)
@@ -1112,7 +1106,7 @@ impl App {
         }
         let check = self.check_at.as_ref().map(|(at, _)| *at);
 
-        self.linger_at.into_iter().chain(check).min()
+        self.hint.linger_at.into_iter().chain(check).min()
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
@@ -2427,6 +2421,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let mut app = App {
+        hint: Default::default(),
         busy: Default::default(),
         painter: Painter::new(),
         clipboard: None,
@@ -2488,11 +2483,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         check_seen: HashMap::new(),
         check_at: None,
         tip: None,
-        lingering: None,
-        linger_id: 0,
-        linger_at: None,
-        info: None,
-        infos: HashMap::new(),
         menu_at: None,
         chats: HashMap::new(),
         permits: VecDeque::new(),

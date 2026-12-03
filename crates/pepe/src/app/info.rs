@@ -1,7 +1,12 @@
 //! Подсказка о том, что под указателем: докблок, сигнатура и выведенный тип от языкового
 //! сервера (`textDocument/hover`). Всплывает, когда указатель полсекунды стоит на имени.
 
-use std::{path::PathBuf, thread, time::Duration};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 use pepe_core::Cursor;
 use serde_json::Value;
@@ -63,12 +68,12 @@ impl App {
         let text =
             (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
-        if word == self.lingering {
+        if word == self.hint.lingering {
             return;
         }
-        self.lingering = word;
-        (self.linger_id, self.linger_at) = (self.linger_id + 1, None);
-        if self.info.take().is_some() {
+        self.hint.lingering = word;
+        (self.hint.linger_id, self.hint.linger_at) = (self.hint.linger_id + 1, None);
+        if self.hint.info.take().is_some() {
             self.redraw();
         }
         let Some(word) = word else {
@@ -76,9 +81,9 @@ impl App {
         };
         // О слове уже спрашивали, и текст с тех пор не правили: подсказка из кэша сразу.
         if let Some(key) = self.info_key(word)
-            && let Some(lines) = self.infos.get(&key)
+            && let Some(lines) = self.hint.infos.get(&key)
         {
-            self.info = Some(Info {
+            self.hint.info = Some(Info {
                 file: key.0,
                 word,
                 lines: lines.clone(),
@@ -86,12 +91,12 @@ impl App {
             return self.redraw();
         }
         // Наступит срок - о слове спросит цикл событий.
-        self.linger_at = Some(std::time::Instant::now() + REST);
+        self.hint.linger_at = Some(std::time::Instant::now() + REST);
     }
 
     /// Указатель простоял на слове: о нём спрашивается языковой сервер.
     pub(super) fn lingered(&mut self) {
-        if let Some((line, start, _)) = self.lingering {
+        if let Some((line, start, _)) = self.hint.lingering {
             self.ask_info(Cursor {
                 line,
                 column: start,
@@ -101,7 +106,7 @@ impl App {
 
     /// Ответ сервера о слове файла `file`: строки подсказки готовятся в фоновом потоке.
     pub(super) fn answered_info(&mut self, file: PathBuf, result: &Value) {
-        let Some(word) = self.lingering else {
+        let Some(word) = self.hint.lingering else {
             return;
         };
         let shown = self
@@ -115,7 +120,7 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
-        let (proxy, id) = (self.proxy.clone(), self.linger_id);
+        let (proxy, id) = (self.proxy.clone(), self.hint.linger_id);
         let language = Language::of(&file);
         thread::spawn(move || {
             let lines = lines(&text, language);
@@ -129,13 +134,13 @@ impl App {
     pub(super) fn informed(&mut self, id: u64, info: Info) {
         if let Some(key) = self.info_key(info.word) {
             // ponytail: кэш просто сбрасывается, когда разросся.
-            if self.infos.len() > 500 {
-                self.infos.clear();
+            if self.hint.infos.len() > 500 {
+                self.hint.infos.clear();
             }
-            self.infos.insert(key, info.lines.clone());
+            self.hint.infos.insert(key, info.lines.clone());
         }
-        if id == self.linger_id && self.lingering == Some(info.word) {
-            self.info = Some(info);
+        if id == self.hint.linger_id && self.hint.lingering == Some(info.word) {
+            self.hint.info = Some(info);
             self.redraw();
         }
     }
@@ -149,8 +154,12 @@ impl App {
 
     /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
     pub(super) fn hide_info(&mut self) {
-        (self.lingering, self.linger_id, self.linger_at) = (None, self.linger_id + 1, None);
-        if self.info.take().is_some() {
+        (
+            self.hint.lingering,
+            self.hint.linger_id,
+            self.hint.linger_at,
+        ) = (None, self.hint.linger_id + 1, None);
+        if self.hint.info.take().is_some() {
             self.redraw();
         }
     }
@@ -346,6 +355,19 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     }
 
     lines
+}
+
+/// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
+#[derive(Default)]
+pub(super) struct Hint {
+    /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
+    pub(super) lingering: Option<Word>,
+    pub(super) linger_id: u64,
+    /// Срок, когда спросить о слове под указателем.
+    pub(super) linger_at: Option<Instant>,
+    pub(super) info: Option<Info>,
+    /// Подсказки, уже полученные от сервера: файл, номер текста и слово.
+    pub(super) infos: HashMap<(PathBuf, u64, Word), Vec<InfoLine>>,
 }
 
 #[cfg(test)]
