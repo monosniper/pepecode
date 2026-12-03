@@ -157,11 +157,7 @@ impl App {
     /// Миниатюра под указателем.
     pub(super) fn thumb_under(&mut self) -> Option<usize> {
         let frame = self.pdf_frame()?;
-        // Окошки и списки поверх вкладки забирают указатель себе.
-        let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
-        if covered
-            || self.question().is_some()
-            || self.zone != super::Zone::Pane
+        if !self.pane_free()
             || self.pointer.x < frame.strip as f64
             || self.pointer.y >= frame.view as f64
         {

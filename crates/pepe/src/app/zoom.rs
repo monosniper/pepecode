@@ -1,7 +1,7 @@
 //! Масштаб и сдвиг картинки во вкладке: колесо - зум вокруг указателя, перетаскивание -
 //! сдвиг, кнопки и клавиши `+`, `-`, `0`.
 
-use super::{App, Zone};
+use super::App;
 use crate::paint::{self, Zoom, fit_zoom};
 
 /// Пределы масштаба и шаг кнопки.
@@ -126,8 +126,7 @@ impl App {
     pub(super) fn zoom_button_under(&mut self) -> Option<usize> {
         self.shown_picture()?;
         let (room, scale) = self.picture_room()?;
-        let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
-        if covered || self.question().is_some() || self.zone != Zone::Pane {
+        if !self.pane_free() {
             return None;
         }
         let point = (self.pointer.x, self.pointer.y);
@@ -140,13 +139,10 @@ impl App {
         let Some((room, _)) = self.picture_room() else {
             return false;
         };
-        let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
         let inside = self.pointer.y >= 0.0 && self.pointer.y < room.1 as f64;
 
         self.shown_picture().is_some()
-            && !covered
-            && self.question().is_none()
-            && self.zone == Zone::Pane
+            && self.pane_free()
             && inside
             && self.zoom_button_under().is_none()
             && !self.play_under()
@@ -160,13 +156,10 @@ impl App {
         let Some((room, scale)) = self.picture_room() else {
             return false;
         };
-        let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
         let point = (self.pointer.x, self.pointer.y);
 
         self.videos.contains_key(&path)
-            && !covered
-            && self.question().is_none()
-            && self.zone == Zone::Pane
+            && self.pane_free()
             && self.painter.play_at(point, scale, room)
     }
 

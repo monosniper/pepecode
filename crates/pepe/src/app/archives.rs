@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{App, Event, Zone};
+use super::{App, Event};
 use crate::{
     archive::{self, Format, Listing},
     paint,
@@ -128,10 +128,7 @@ impl App {
         let label = view.button();
 
         // Окошки и списки поверх вкладки забирают указатель себе.
-        let covered = self.grepping() || self.listing_modal() || self.menu.is_some();
-        let covered = covered || self.question().is_some();
-
-        self.zone == Zone::Pane && !covered && self.painter.archive_button(point, scale, &label)
+        self.pane_free() && self.painter.archive_button(point, scale, &label)
     }
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.

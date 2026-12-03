@@ -6,7 +6,7 @@ use std::{path::PathBuf, thread, time::Duration};
 use pepe_core::Cursor;
 use serde_json::Value;
 
-use super::{App, Event, Zone};
+use super::{App, Event};
 use crate::syntax::{Language, Span, preview_colors};
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
@@ -58,14 +58,8 @@ impl App {
     /// Указатель двинулся: если он встал на другое слово, прежняя подсказка гаснет, а о новом
     /// слове спросят, когда указатель на нём постоит.
     pub(super) fn linger(&mut self) {
-        let calm = self.zone == Zone::Pane
-            && !self.dragging
-            && !self.modifiers.control_key()
-            && self.menu.is_none()
-            && self.setup.is_none()
-            && !self.grepping()
-            && self.question().is_none()
-            && !self.hovered;
+        let calm =
+            self.pane_free() && !self.dragging && !self.modifiers.control_key() && !self.hovered;
         let text =
             (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);

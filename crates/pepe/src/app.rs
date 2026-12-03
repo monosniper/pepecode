@@ -1116,6 +1116,17 @@ impl App {
         picture.frame_at(since.elapsed())
     }
 
+    /// Указатель над самой вкладкой: в области редактора, и её не закрывают окошки поиска,
+    /// всплывающий список, вопрос о файле или настройки.
+    pub(super) fn pane_free(&self) -> bool {
+        self.zone == Zone::Pane
+            && !self.grepping()
+            && !self.listing_modal()
+            && self.menu.is_none()
+            && self.question().is_none()
+            && self.setup.is_none()
+    }
+
     /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
     pub(super) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
         let window = self.surface.as_ref()?.window();

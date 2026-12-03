@@ -155,7 +155,7 @@ impl App {
 
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
     pub(super) fn point_problem(&mut self) {
-        let over = self.zone == super::Zone::Pane && self.menu.is_none() && !self.grepping();
+        let over = self.pane_free();
         let tip = self
             .pointed(self.pointer.y)
             .filter(|_| over)
