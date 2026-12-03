@@ -299,6 +299,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn target_drops_the_archive_extension_in_any_case() {
+        let place = Path::new("/нет-такого-каталога");
+        assert_eq!(target(&place.join("Data.TAR.GZ")), place.join("Data"));
+        assert_eq!(target(&place.join("a.b.zip")), place.join("a.b"));
+        assert_eq!(target(&place.join("README")), place.join("README"));
+        assert_eq!(target(&place.join(".zip")), place.join("архив"));
+    }
+
+    #[test]
     fn sizes_read_like_a_file_manager() {
         assert_eq!(size(512), "512 Б");
         assert_eq!(size(1536), "1.5 КБ");

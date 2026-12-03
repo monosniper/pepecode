@@ -401,6 +401,10 @@ mod tests {
         let lines = colored(&block, None);
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["public const MAX = 10;"]);
+    }
+
+    #[test]
+    fn package_mark_is_spelled_out() {
         let package = lines_of("\u{1F4E6} symfony/validator");
         assert_eq!(package, ["пакет: symfony/validator"]);
     }

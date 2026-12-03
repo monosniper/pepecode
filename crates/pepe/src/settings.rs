@@ -366,6 +366,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn comment_starts_only_after_a_space() {
+        assert_eq!(uncommented("grep -c '#x' # счёт"), "grep -c '#x'");
+        assert_eq!(uncommented("a#b"), "a#b");
+        assert_eq!(uncommented("value\t# заметка"), "value");
+    }
+
+    #[test]
     fn home_is_expanded_only_at_word_starts_and_shortened_back() {
         let command = "sh ~/a/x~/b.sh '~/c' ~/d";
         assert_eq!(expand_home(command, "/h"), "sh /h/a/x~/b.sh '~/c' /h/d");

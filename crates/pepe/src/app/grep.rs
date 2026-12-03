@@ -922,6 +922,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn php_line_is_tinted_without_its_added_opening_tag() {
+        let mut lines = [found(
+            PathBuf::from("a.php"),
+            "a.php".into(),
+            0,
+            "$a = 1;",
+            0,
+            2,
+        )];
+        let mut enabled = [false; crate::syntax::Language::MODULES.len()];
+        enabled[crate::syntax::Language::Php.module()] = true;
+        tint(&mut lines, &enabled);
+        let variable = crate::syntax::Class::of("variable").unwrap();
+        assert!(
+            lines[0].colors.contains(&(0, 2, variable)),
+            "{:?}",
+            lines[0].colors
+        );
+        let mut off = [found(PathBuf::from("a.php"), "a.php".into(), 0, "$a", 0, 2)];
+        tint(&mut off, &[false; crate::syntax::Language::MODULES.len()]);
+        assert!(off[0].colors.is_empty());
+    }
+
+    #[test]
     fn long_line_keeps_a_window_around_the_match() {
         let source = format!("  {}needle{}", "а".repeat(500), "б".repeat(500));
         let line = found(PathBuf::from("a"), "a".into(), 0, &source, 502, 6);

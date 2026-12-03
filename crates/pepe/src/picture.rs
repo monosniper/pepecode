@@ -306,9 +306,16 @@ mod tests {
         assert_eq!(fit((400, 800), (400, 400)), (200, 400));
         assert_eq!(fit((10_000, 1), (100, 100)), (100, 1));
         assert_eq!(fit((5, 5), (0, 0)), (0, 1));
-        assert!(
-            check(20_000, 10).is_err() && check(8000, 8000).is_err() && check(6000, 4000).is_ok()
-        );
+    }
+
+    #[test]
+    fn too_large_pictures_are_refused() {
+        assert!(check(20_000, 10).is_err() && check(8000, 8000).is_err());
+        assert!(check(6000, 4000).is_ok());
+    }
+
+    #[test]
+    fn picture_is_known_by_the_extension() {
         assert!(is_picture(Path::new("a/B.PNG")) && is_picture(Path::new("x.jpeg")));
         assert!(is_picture(Path::new("x.gif")) && !is_picture(Path::new("png")));
     }

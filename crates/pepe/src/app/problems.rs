@@ -279,6 +279,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn problem_over_several_lines_is_underlined_on_each() {
+        let at = |line, column| Cursor { line, column };
+        let problem = Problem {
+            start: at(1, 4),
+            end: at(3, 2),
+            error: true,
+            message: String::new(),
+        };
+        let empty = Problem {
+            start: at(5, 7),
+            end: at(5, 7),
+            error: false,
+            message: String::new(),
+        };
+        let file = PathBuf::from("a.php");
+        let problems = HashMap::from([(file.clone(), vec![empty, problem])]);
+        assert_eq!(
+            *underlines(&problems, &file),
+            [
+                (1, 4, usize::MAX, true),
+                (2, 0, usize::MAX, true),
+                (3, 0, 2, true),
+                (5, 7, 8, false)
+            ]
+        );
+    }
+
+    #[test]
     fn errors_and_warnings_are_kept_hints_dropped() {
         let range = |line| json!({"start": {"line": line, "character": 8}, "end": {"line": line, "character": 13}});
         let params = json!({"uri": "file:///a.php", "diagnostics": [

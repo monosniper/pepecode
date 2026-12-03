@@ -402,11 +402,15 @@ mod tests {
     fn brief_is_one_short_line() {
         assert_eq!(brief(&json!({"other": 1})), "{\"other\":1}");
         assert_eq!(brief(&Value::Null), "");
-        let file = recorded(Path::new("/var/www/мой.проект"), "id").unwrap();
-        assert!(file.ends_with(".claude/projects/-var-www-----------/id.jsonl"));
         assert_eq!(
             brief(&json!("я".repeat(BRIEF + 5))).chars().count(),
             BRIEF + 1
         );
+    }
+
+    #[test]
+    fn recorded_session_lies_in_the_project_folder_of_claude() {
+        let file = recorded(Path::new("/var/www/мой.проект"), "id").unwrap();
+        assert!(file.ends_with(".claude/projects/-var-www-----------/id.jsonl"));
     }
 }

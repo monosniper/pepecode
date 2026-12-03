@@ -624,3 +624,20 @@ pub(super) struct Servers {
     /// Вопрос об определении, заданный, пока сервер языка готовился: метод и файл.
     pub(super) wish: Option<(&'static str, PathBuf)>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legend_is_taken_only_from_a_full_token_provider() {
+        let full = json!({"result": {"capabilities": {"semanticTokensProvider": {
+            "full": true, "legend": {"tokenTypes": ["class", "nothing-known"]}}}}});
+        let legend = legend(&full);
+        assert_eq!(legend.len(), 2);
+        assert_eq!(legend[0], crate::semantic::class("class"));
+        let ranged = json!({"result": {"capabilities": {"semanticTokensProvider": {
+            "range": true, "legend": {"tokenTypes": ["class"]}}}}});
+        assert!(super::legend(&ranged).is_empty());
+    }
+}

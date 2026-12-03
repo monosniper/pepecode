@@ -565,35 +565,9 @@ impl App {
             Ask::Branch => (true, &self.review.branch_names),
             _ => (false, &self.find.files),
         };
-        let query = fuzzy::Query::new(&prompt.field.text);
-        let scored = names
-            .iter()
-            .filter_map(|file| Some((query.path(file)?, file)));
-        let mut scored: Vec<_> = scored.collect();
-        // Буквы по порядку не нашлись нигде - набранное, возможно, с опечаткой: подходят имена
-        // файлов, близкие к нему (чем меньше правок, тем выше).
-        if scored.is_empty() && prompt.field.text.chars().count() >= 3 && !branch {
-            let close = names.iter().filter_map(|file| {
-                let name = file.rsplit('/').next().unwrap_or(file);
-                let distance = fuzzy::typo(&prompt.field.text, name)?;
-
-                Some((-(distance as i32), file))
-            });
-            scored = close.collect();
-        }
-        // Лучшие первыми; при равных - путь короче и раньше по алфавиту.
-        let order = |a: &(i32, &String), b: &(i32, &String)| {
-            (b.0.cmp(&a.0))
-                .then_with(|| a.1.len().cmp(&b.1.len()))
-                .then_with(|| a.1.cmp(b.1))
-        };
-        if scored.len() > FILES {
-            scored.select_nth_unstable_by(FILES, order);
-            scored.truncate(FILES);
-        }
-        scored.sort_by(order);
+        let scored = rank(names, &prompt.field.text, !branch, FILES);
         let root = self.tree.root();
-        let hits = scored.into_iter().map(|(_, file)| match branch {
+        let hits = scored.into_iter().map(|file| match branch {
             true => Hit {
                 label: file.clone(),
                 aim: Aim::Branch {
@@ -662,6 +636,38 @@ impl App {
         };
         self.go(path.clone(), *place);
     }
+}
+
+/// Не больше `limit` имён из `names`, подходящих к набранному `typed`, лучшие первыми; при
+/// равных - короче и раньше по алфавиту. Если буквы по порядку не нашлись нигде, а `typos`, -
+/// имена файлов, близкие к набранному: возможно, в нём опечатка.
+fn rank<'a>(names: &'a [String], typed: &str, typos: bool, limit: usize) -> Vec<&'a String> {
+    let query = fuzzy::Query::new(typed);
+    let scored = names
+        .iter()
+        .filter_map(|file| Some((query.path(file)?, file)));
+    let mut scored: Vec<_> = scored.collect();
+    if scored.is_empty() && typed.chars().count() >= 3 && typos {
+        let close = names.iter().filter_map(|file| {
+            let name = file.rsplit('/').next().unwrap_or(file);
+            let distance = fuzzy::typo(typed, name)?;
+
+            Some((-(distance as i32), file))
+        });
+        scored = close.collect();
+    }
+    let order = |a: &(i32, &String), b: &(i32, &String)| {
+        (b.0.cmp(&a.0))
+            .then_with(|| a.1.len().cmp(&b.1.len()))
+            .then_with(|| a.1.cmp(b.1))
+    };
+    if scored.len() > limit {
+        scored.select_nth_unstable_by(limit, order);
+        scored.truncate(limit);
+    }
+    scored.sort_by(order);
+
+    scored.into_iter().map(|(_, file)| file).collect()
 }
 
 /// Номер вхождения для курсора в месте `at` (строка, столбец): ближайшее не раньше него
@@ -802,6 +808,19 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_are_ranked_best_first_and_cut_to_the_limit() {
+        let names = ["src/b.rs", "src/a.rs", "lib/deep/a.rs", "readme.md"].map(String::from);
+        assert_eq!(
+            rank(&names, "a.rs", true, 10),
+            ["src/a.rs", "lib/deep/a.rs"]
+        );
+        assert_eq!(rank(&names, "rs", true, 2).len(), 2);
+        // Опечатка: близкое имя файла, но не у веток.
+        assert_eq!(rank(&names, "raedme", true, 10), ["readme.md"]);
+        assert!(rank(&names, "raedme", false, 10).is_empty());
+    }
 
     #[test]
     fn search_steps_over_matches_in_a_circle() {
