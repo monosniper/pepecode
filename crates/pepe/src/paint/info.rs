@@ -22,14 +22,14 @@ impl Painter {
         scale: f32,
         at: (f64, f64),
         rows: &[InfoRow],
-        error: Option<&str>,
+        error: Option<(&str, bool)>,
     ) {
         let theme = self.theme;
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let shown = rows.len().min(ROWS);
         let count = shown + usize::from(error.is_some());
         let widest = (rows.iter().take(shown).map(|row| row.text.chars().count()))
-            .chain(error.map(|error| error.chars().count()))
+            .chain(error.map(|(error, _)| error.chars().count()))
             .max()
             .unwrap_or(0);
         let width = ((widest + 2) as f32 * cell).min(canvas.area.width as f32);
@@ -51,7 +51,7 @@ impl Painter {
         );
         canvas.fill(left, left + width, top, height, theme.chrome);
         let (x, mut y) = (left + cell, top + (line / 4) as i32);
-        if let Some(error) = error {
+        if let Some((error, red)) = error {
             let laid = shape(&mut self.fonts, error, scale);
             draw(
                 canvas,
@@ -60,7 +60,11 @@ impl Painter {
                 &laid,
                 x,
                 y,
-                ERROR_COLOR,
+                if red {
+                    ERROR_COLOR
+                } else {
+                    super::WARNING_COLOR
+                },
             );
             y += line as i32;
         }

@@ -154,17 +154,21 @@ impl App {
                     (problem.start.line, problem.start.column) <= at && at < end
                 };
                 let file = self.problems.get(editor.buffer().path())?;
-                let found: Vec<&str> = file
+                let found: Vec<&Problem> = file.iter().filter(inside).collect();
+                let text: Vec<&str> = found
                     .iter()
-                    .filter(inside)
                     .map(|problem| problem.message.as_str())
                     .collect();
+                // Цвет текста - как у подчёркивания: красный, если среди них есть ошибка.
+                let error = found.iter().any(|problem| problem.error);
 
-                (!found.is_empty()).then(|| found.join(" · "))
+                (!found.is_empty()).then(|| (text.join(" · "), error))
             });
-        if tip.as_deref() != self.tip.as_ref().map(|(_, text)| text.as_str()) {
+        if tip.as_ref().map(|(text, _)| text.as_str())
+            != self.tip.as_ref().map(|(_, text, _)| text.as_str())
+        {
             let at = (self.pointer.x, self.pointer.y + 4.0);
-            self.tip = tip.map(|text| (at, text));
+            self.tip = tip.map(|(text, error)| (at, text, error));
             self.redraw();
         }
     }

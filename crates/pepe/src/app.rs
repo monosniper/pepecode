@@ -367,7 +367,7 @@ struct App {
     /// Номер ожидания проверки показанного файла после правки.
     check_due: u64,
     /// Текст ошибки под указателем и точка, у которой он всплывает.
-    tip: Option<((f64, f64), String)>,
+    tip: Option<((f64, f64), String, bool)>,
     /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
     lingering: Option<info::Word>,
     linger_id: u64,
@@ -780,9 +780,9 @@ impl App {
                     code: line.code,
                 })
                 .collect();
-            let error = self.tip.as_ref().map(|(_, text)| text.as_str());
+            let error = (self.tip.as_ref()).map(|(_, text, error)| (text.as_str(), *error));
             self.painter.info(&mut pane, scale, at, &rows, error);
-        } else if let Some((at, text)) = self
+        } else if let Some((at, text, error)) = self
             .tip
             .as_ref()
             .filter(|_| self.menu.is_none() && editor.is_some())
@@ -790,7 +790,7 @@ impl App {
             // Ошибка сразу в том же окошке и на том же месте, где к ней добавится подсказка.
             let at = info_at.unwrap_or(*at);
             self.painter
-                .info(&mut pane, scale, at, &[], Some(text.as_str()));
+                .info(&mut pane, scale, at, &[], Some((text.as_str(), *error)));
         }
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         self.painter.compact(modal);
