@@ -46,6 +46,8 @@ impl App {
     /// Ядро сообщило об изменениях путей `paths`; `lost` - часть событий потеряна, и всё
     /// сверяется заново.
     pub(super) fn disk_changed(&mut self, paths: Vec<PathBuf>, lost: bool) {
+        // Найденное поиском по проекту и его предпросмотр могли устареть.
+        self.grep.forget();
         if lost {
             return self.sync();
         }

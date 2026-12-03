@@ -29,12 +29,15 @@ pub(super) fn shown(grep: &Grep) -> Option<(&Line, &Preview)> {
     Some((line, grep.previews.get(&line.path)?))
 }
 
-/// Сколько прочитанных файлов держит кэш предпросмотра.
-const PREVIEWS: usize = 64;
+/// Сколько байтов файлов держит кэш предпросмотра и сколько прошлых поисков помнит кэш
+/// найденного: оба сбрасываются любым изменением на диске.
+const PREVIEW_BYTES: usize = 16 << 20;
+const SEARCHES: usize = 16;
 /// Файл крупнее этого не просматривается.
 const BIG: u64 = 2 << 20;
 
 /// Найденная строка.
+#[derive(Clone)]
 pub struct Line {
     pub(super) path: PathBuf,
     /// Путь от корня проекта.
@@ -66,6 +69,12 @@ pub(super) struct Grep {
     /// Прочитанные для предпросмотра файлы и те, что читаются сейчас.
     pub(super) previews: std::collections::HashMap<PathBuf, Preview>,
     loading: std::collections::HashSet<PathBuf>,
+    /// Список мог устареть: диск менялся после поиска.
+    stale: bool,
+    /// Сколько байтов текста в кэше предпросмотра.
+    preview_bytes: usize,
+    /// Найденное прошлыми поисками: искомое, строки и было ли их больше; последний - в конце.
+    searches: Vec<(String, Vec<Line>, bool)>,
     /// Первый видимый символ строк предпросмотра, заданный колесом вбок; `None` - строки
     /// сдвинуты сами так, чтобы найденное было видно.
     pub(super) left: Option<usize>,
@@ -88,6 +97,15 @@ pub struct Preview {
 const DOUBLE: Duration = Duration::from_millis(400);
 
 impl Grep {
+    /// Файлы на диске изменились: найденное и прочитанное для предпросмотра могло устареть.
+    pub(super) fn forget(&mut self) {
+        self.searches.clear();
+        self.previews.clear();
+        self.preview_bytes = 0;
+        // Показанный список остаётся, но то же искомое при следующем открытии ищется заново.
+        self.stale = true;
+    }
+
     /// Окошко закрыто: поиск в работе отменяется, а найденное и выбранная строка остаются -
     /// окошко, открытое снова без выделения, показывает их же.
     pub(super) fn reset(&mut self) {
@@ -167,7 +185,22 @@ impl App {
             return;
         };
         // Окошко открыто снова с прежним искомым: список уже есть, выбранная строка на месте.
-        if text == self.grep.query && !self.grep.busy {
+        if text == self.grep.query && !self.grep.busy && !self.grep.stale {
+            return self.redraw();
+        }
+        // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
+        if let Some(at) = (self.grep.searches.iter()).position(|(query, ..)| *query == text) {
+            self.grep.latest.fetch_add(1, Ordering::Relaxed);
+            let (query, lines, more) = self.grep.searches[at].clone();
+            (self.grep.lines, self.grep.more, self.grep.busy) = (lines, more, false);
+            (
+                self.grep.picked,
+                self.grep.top,
+                self.grep.shift,
+                self.grep.left,
+            ) = (0, 0, 0, None);
+            (self.grep.query, self.grep.stale) = (query, false);
+            self.preview();
             return self.redraw();
         }
         let id = self.grep.latest.fetch_add(1, Ordering::Relaxed) + 1;
@@ -216,9 +249,13 @@ impl App {
             self.grep.shift,
             self.grep.left,
         ) = (0, 0, 0, None);
-        // Файлы могли измениться с прошлого поиска.
-        self.grep.previews.clear();
         self.grep.query = std::mem::take(&mut self.grep.pending);
+        self.grep.stale = false;
+        let searches = &mut self.grep.searches;
+        if searches.len() >= SEARCHES {
+            searches.remove(0);
+        }
+        searches.push((self.grep.query.clone(), self.grep.lines.clone(), more));
         self.preview();
         self.redraw();
     }
@@ -306,9 +343,12 @@ impl App {
     pub(super) fn previewed(&mut self, preview: Preview) {
         self.grep.loading.remove(&preview.path);
         // ponytail: кэш просто сбрасывается, когда разросся; LRU, если начнёт мешать.
-        if self.grep.previews.len() >= PREVIEWS {
+        let bytes: usize = preview.lines.iter().map(|line| line.len() + 24).sum();
+        if self.grep.preview_bytes + bytes > PREVIEW_BYTES {
             self.grep.previews.clear();
+            self.grep.preview_bytes = 0;
         }
+        self.grep.preview_bytes += bytes;
         let picked = self.grep.lines.get(self.grep.picked);
         let shown = picked.is_some_and(|line| line.path == preview.path);
         self.grep.previews.insert(preview.path.clone(), preview);
