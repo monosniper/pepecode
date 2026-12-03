@@ -968,8 +968,9 @@ mod tests {
         let mut editor = Editor::new(buffer("pairs", "x"));
         place(&mut editor, 0, 1, false);
         let typed = |editor: &mut Editor, text: &str| {
-            text.chars()
-                .for_each(|sign| drop(editor.apply(Command::Type(sign.into()))))
+            text.chars().for_each(|sign| {
+                editor.apply(Command::Type(sign.into()));
+            })
         };
         typed(&mut editor, " f(");
         assert_eq!((text(&editor), editor.cursor().column), ("x f()".into(), 4));
