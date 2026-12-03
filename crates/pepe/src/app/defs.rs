@@ -15,8 +15,9 @@ use crate::{
 enum Asked {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
-    /// Мест определения или реализации для файла в этом состоянии текста.
-    Places(PathBuf, u64),
+    /// Мест определения, реализации или использования (метод запроса) для файла в этом
+    /// состоянии текста.
+    Places(PathBuf, u64, &'static str),
     /// Есть ли определение у слова под указателем: файл, состояние текста, строка и границы
     /// слова в символах.
     Hover(PathBuf, u64, (usize, usize, usize)),
@@ -338,7 +339,7 @@ impl App {
                 self.aim();
                 self.redraw();
             }
-            (Asked::Places(file, state), failure) => {
+            (Asked::Places(file, state, method), failure) => {
                 self.rest();
                 // Ответ о файле, с которого ушли или который с тех пор правили, отбрасывается.
                 let editor = self.tabs.get(self.active);
@@ -349,9 +350,19 @@ impl App {
                 }
                 match failure {
                     Some(failure) => self.say(failure),
-                    None => self.arrive(lsp::locations(
-                        message.get("result").unwrap_or(&Value::Null),
-                    )),
+                    None => {
+                        let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
+                        // Слово - само определение: переходить некуда, поэтому показываются
+                        // его использования.
+                        let cursor = self.tabs[self.active].cursor().line;
+                        let own = places
+                            .iter()
+                            .all(|(place, line, _)| *place == file && *line == cursor);
+                        match own && method == "textDocument/definition" {
+                            true => self.define("textDocument/references"),
+                            false => self.arrive(places),
+                        }
+                    }
                 }
             }
         }
@@ -526,7 +537,7 @@ fn send(service: &mut Service, question: Question) {
     let id = service.server.request(question.method, params);
     let asked = match question.hover {
         Some(word) => Asked::Hover(question.file, state, word),
-        None => Asked::Places(question.file, state),
+        None => Asked::Places(question.file, state, question.method),
     };
     service.asked.insert(id, asked);
 }
