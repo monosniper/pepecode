@@ -9,7 +9,7 @@ use std::{
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use super::{App, DEFINING, Event, Hit, INDEXING, PROVIDING, REFERENCING, Zone, menu::FEW};
+use super::{App, DEFINING, Event, INDEXING, PROVIDING, REFERENCING, Zone};
 use crate::{
     lsp::{self, Server},
     syntax::Language,
@@ -648,16 +648,13 @@ impl App {
     }
 
     /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
-    /// во всплывающем списке у курсора, а много мест встаёт списком в панель файлов.
+    /// во всплывающем списке у курсора; длинный список листается.
     // ponytail: позиция в строке от сервера - в единицах UTF-16, а берётся как число символов;
     // расходится, если левее на строке есть знаки вне основной плоскости (эмодзи).
     fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
         // Точка у знака нужна только всплывающему списку этого ответа.
-        let at = self
-            .menu_at
-            .take()
-            .filter(|_| places.len() > 1 && places.len() <= FEW);
+        let at = self.menu_at.take().filter(|_| places.len() > 1);
         self.menu_at = at;
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
@@ -667,7 +664,7 @@ impl App {
         match places.as_slice() {
             [] => self.say("ничего не найдено".into()),
             [(file, line, column)] => self.go(file.clone(), Some(cursor(*line, *column))),
-            few if few.len() <= FEW => {
+            _ => {
                 let root = self.tree.root().to_owned();
                 let named = places.into_iter().map(|(file, line, column)| {
                     let name = file.strip_prefix(&root).unwrap_or(&file).display();
@@ -676,22 +673,6 @@ impl App {
                 });
                 let named = named.collect();
                 self.choose_place(named);
-            }
-            _ => {
-                let root = self.tree.root().to_owned();
-                let hits = places.into_iter().map(|(file, line, column)| Hit {
-                    label: format!(
-                        "{}:{}",
-                        file.strip_prefix(&root).unwrap_or(&file).display(),
-                        line + 1
-                    ),
-                    place: Some(cursor(line, column)),
-                    path: file,
-                });
-                let hits = hits.collect();
-                self.dismiss();
-                self.offer(hits);
-                self.focus(true);
             }
         }
         self.redraw();

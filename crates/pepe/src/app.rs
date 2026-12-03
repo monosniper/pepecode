@@ -662,19 +662,12 @@ impl App {
                 .welcome(&mut pane, scale, &self.recent, self.picked);
         }
         if let Some(menu) = &self.menu {
-            let rows: Vec<_> = menu
-                .rows
-                .iter()
-                .map(|(label, hint)| (label.as_str(), hint.as_str()))
-                .collect();
-            self.painter.popup(
-                &mut pane,
-                scale,
-                menu.at,
-                &rows,
-                menu.picked,
-                !menu.places.is_empty(),
-            );
+            // Длинный список виден окном с `top`.
+            let rows = menu.shown();
+            let picked = menu.picked.wrapping_sub(menu.top);
+            let files = !menu.places.is_empty();
+            self.painter
+                .popup(&mut pane, scale, menu.at, &rows, picked, files);
         }
         let shown = editor.map(|editor| editor.buffer().path());
         let info = (self.info.as_ref())
@@ -1594,6 +1587,22 @@ impl ApplicationHandler<Event> for App {
                 };
                 let page = self.finder_page();
                 self.roll_lines(rows.round() as isize, page);
+            }
+            // Над длинным всплывающим списком колесо листает его.
+            WindowEvent::MouseWheel { delta, .. }
+                if self
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.rows.len() > menu::FEW) =>
+            {
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, along) => -along * WHEEL_LINES as f32,
+                    MouseScrollDelta::PixelDelta(at) => -(at.y / 20.0) as f32,
+                };
+                if let Some(menu) = &mut self.menu {
+                    menu.roll(rows.round() as isize);
+                }
+                self.redraw();
             }
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Panel => self.roll(delta),
             WindowEvent::MouseWheel { delta, .. } if self.zone == Zone::Tabs => {

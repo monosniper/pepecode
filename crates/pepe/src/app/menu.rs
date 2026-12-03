@@ -19,8 +19,8 @@ const ITEMS: [(&str, &str); 4] = [
     (COPY, "Ctrl+C"),
     (PASTE, "Ctrl+V"),
 ];
-/// Больше мест, чем это, встаёт списком в панель файлов, а не всплывает у курсора.
-pub(super) const FEW: usize = 12;
+/// Сколько строк всплывающего списка видно сразу: длинный список листается.
+pub(super) const FEW: usize = 15;
 
 /// Всплывающий список у точки редактора.
 pub(super) struct Menu {
@@ -36,6 +36,23 @@ pub(super) struct Menu {
     pub(super) chooser: bool,
     /// Это список дополнения.
     pub(super) completing: Option<Completing>,
+    /// Первая видимая строка длинного списка.
+    pub(super) top: usize,
+}
+
+impl Menu {
+    /// Видимые строки списка: подпись и пояснение.
+    pub(super) fn shown(&self) -> Vec<(&str, &str)> {
+        (self.rows.iter().skip(self.top).take(FEW))
+            .map(|(label, hint)| (label.as_str(), hint.as_str()))
+            .collect()
+    }
+
+    /// Листает длинный список на `rows` строк, не дальше его краёв.
+    pub(super) fn roll(&mut self, rows: isize) {
+        let last = self.rows.len().saturating_sub(FEW);
+        self.top = (self.top as isize + rows).clamp(0, last as isize) as usize;
+    }
 }
 
 impl App {
@@ -75,6 +92,7 @@ impl App {
             projects: Vec::new(),
             chooser: false,
             completing: None,
+            top: 0,
         });
         self.redraw();
     }
@@ -100,6 +118,7 @@ impl App {
             projects,
             chooser: true,
             completing: None,
+            top: 0,
         });
         self.redraw();
     }
@@ -111,15 +130,12 @@ impl App {
         };
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
-        let rows: Vec<_> = menu
-            .rows
-            .iter()
-            .map(|(label, hint)| (label.as_str(), hint.as_str()))
-            .collect();
+        let rows = menu.shown();
         let point = (self.pointer.x, self.pointer.y);
-        if let Some(row) =
-            self.painter
-                .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty())
+        let row = (self.painter)
+            .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty())
+            .map(|row| menu.top + row);
+        if let Some(row) = row
             && std::mem::replace(&mut menu.picked, row) != row
         {
             self.redraw();
@@ -148,6 +164,7 @@ impl App {
             projects: Vec::new(),
             chooser: false,
             completing: None,
+            top: 0,
         });
         self.redraw();
     }
@@ -176,9 +193,15 @@ impl App {
         match key {
             Key::Named(NamedKey::ArrowDown) => menu.picked = (menu.picked + 1) % count,
             Key::Named(NamedKey::ArrowUp) => menu.picked = (menu.picked + count - 1) % count,
+            Key::Named(NamedKey::PageDown) => menu.picked = (menu.picked + FEW).min(count - 1),
+            Key::Named(NamedKey::PageUp) => menu.picked = menu.picked.saturating_sub(FEW),
             Key::Named(NamedKey::Enter) => return self.choose_item(menu, None),
             _ => return self.redraw(),
         }
+        // Выбранная строка остаётся видимой.
+        menu.top = menu
+            .top
+            .clamp(menu.picked.saturating_sub(FEW - 1), menu.picked);
         self.menu = Some(menu);
         self.redraw();
     }
@@ -191,15 +214,11 @@ impl App {
         };
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
-        let rows: Vec<_> = menu
-            .rows
-            .iter()
-            .map(|(label, hint)| (label.as_str(), hint.as_str()))
-            .collect();
+        let rows = menu.shown();
         let point = (self.pointer.x, self.pointer.y);
-        let row =
-            self.painter
-                .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty());
+        let row = (self.painter)
+            .popup_row(point, menu.at, scale, &rows, area, !menu.places.is_empty())
+            .map(|row| menu.top + row);
         self.redraw();
         if row.is_some() {
             self.choose_item(menu, row);

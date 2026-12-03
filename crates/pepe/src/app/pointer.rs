@@ -186,9 +186,7 @@ impl App {
                     );
                 }
                 if let Some(menu) = &self.menu {
-                    let rows: Vec<_> = (menu.rows.iter())
-                        .map(|(label, hint)| (label.as_str(), hint.as_str()))
-                        .collect();
+                    let rows = menu.shown();
                     let row = self.painter.popup_row(
                         point,
                         menu.at,

@@ -294,6 +294,7 @@ impl Menu {
             projects: Vec::new(),
             chooser: false,
             completing: Some(completing),
+            top: 0,
         }
     }
 }
