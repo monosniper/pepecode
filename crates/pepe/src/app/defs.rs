@@ -467,7 +467,7 @@ impl App {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.completed(file, state, result);
             }
-            (Asked::Complete(..), Some(_)) => {}
+            (Asked::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let Some((target, ..)) = places.into_iter().next() else {
@@ -682,8 +682,12 @@ fn send(service: &mut Service, question: Question) {
     }
     let (line, character) = question.position;
     let position = json!({"line": line, "character": character});
-    // `context` читает только запрос использований: само определение в их список не входит.
-    let context = json!({"includeDeclaration": false});
+    // У запроса использований свой `context`: само определение в их список не входит.
+    // Дополнение с чужим `context` сервер отвергает, ему нужен вид вызова (1 - набор).
+    let context = match question.method {
+        "textDocument/completion" => json!({"triggerKind": 1}),
+        _ => json!({"includeDeclaration": false}),
+    };
     let params =
         json!({"textDocument": {"uri": address}, "position": position, "context": context});
     let id = service.server.request(question.method, params);
