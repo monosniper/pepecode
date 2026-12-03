@@ -616,10 +616,19 @@ fn colors(
     let tree = mark(language, &[], &mut classes)?;
     let mut found = Vec::new();
     folds(tree.as_ref(), &mut found);
+    // Интерфейсы и их реализации есть только в этих языках: в остальных обходы не нужны.
+    let interfaces = matches!(
+        language,
+        Language::Php | Language::TypeScript | Language::Tsx | Language::Rust
+    );
     let declared = tree
         .as_ref()
+        .filter(|_| interfaces)
         .map_or(Vec::new(), |tree| contracts(tree, text));
-    let heirs = tree.as_ref().map_or(Vec::new(), |tree| heirs(tree, text));
+    let heirs = tree
+        .as_ref()
+        .filter(|_| interfaces)
+        .map_or(Vec::new(), |tree| heirs(tree, text));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
     let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
         let tree = match ranges.is_empty() {
@@ -848,6 +857,17 @@ fn find(text: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|at| at + from)
 }
 
+/// Строка и символ в строке места `point` (строка и байт в ней), начинающегося с байта `at`:
+/// дерево считает столбец в байтах, редактор - в символах.
+fn place(text: &[u8], point: tree_sitter::Point, at: usize) -> (usize, usize) {
+    let start = at - point.column.min(at);
+
+    (
+        point.row,
+        String::from_utf8_lossy(&text[start..at]).chars().count(),
+    )
+}
+
 /// Места, где код можно свернуть: строка, которая останется видна, и последняя скрываемая.
 pub type Folds = Vec<(usize, usize)>;
 
@@ -868,28 +888,20 @@ pub type Contracts = Vec<(usize, usize, usize, usize)>;
 /// Имена интерфейсов (трейтов) и их методов в дереве разбора. У таких строк редактор
 /// показывает знак перехода к реализациям.
 fn contracts(tree: &Tree, text: &[u8]) -> Contracts {
-    // Позиция в строке - в символах, а дерево считает её в байтах.
-    let place = |name: tree_sitter::Node| {
-        let at = name.start_byte();
-        let start = text[..at]
-            .iter()
-            .rposition(|byte| matches!(byte, b'\n' | b'\r'))
-            .map_or(0, |end| end + 1);
-
-        (
-            name.start_position().row,
-            String::from_utf8_lossy(&text[start..at]).chars().count(),
-        )
-    };
+    let place = |name: tree_sitter::Node| place(text, name.start_position(), name.start_byte());
     let (mut found, mut cursor) = (Vec::new(), tree.walk());
     loop {
         let node = cursor.node();
-        let mut above = std::iter::successors(node.parent(), |above| above.parent()).take(4);
-        let owner = match CONTRACTS.contains(&node.kind()) {
-            true => Some(node),
-            false => above
-                .find(|above| CONTRACTS.contains(&above.kind()))
-                .filter(|_| METHODS.contains(&node.kind())),
+        // Предки ищутся только у методов: подъём к родителю в tree-sitter - спуск от корня.
+        let owner = match (
+            CONTRACTS.contains(&node.kind()),
+            METHODS.contains(&node.kind()),
+        ) {
+            (true, _) => Some(node),
+            (false, true) => std::iter::successors(node.parent(), |above| above.parent())
+                .take(4)
+                .find(|above| CONTRACTS.contains(&above.kind())),
+            (false, false) => None,
         };
         let names = node
             .child_by_field_name("name")
@@ -920,20 +932,7 @@ const CLAUSES: [&str; 2] = ["class_interface_clause", "implements_clause"];
 const DEFINED: [&str; 3] = ["method_declaration", "method_definition", "function_item"];
 
 fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
-    // Строка и символ в строке байта `at`: дерево считает позицию в байтах.
-    let place = |at: usize| {
-        let start = text[..at]
-            .iter()
-            .rposition(|byte| matches!(byte, b'\n' | b'\r'))
-            .map_or(0, |end| end + 1);
-        let row = text[..at].iter().filter(|&&byte| byte == b'\n').count();
-
-        (
-            row,
-            String::from_utf8_lossy(&text[start..at]).chars().count(),
-        )
-    };
-    // Имя без пространства имён и параметров типа и байт его начала.
+    // Имя без пространства имён и параметров типа, строка и символ его начала.
     let named = |node: tree_sitter::Node| {
         let whole = String::from_utf8_lossy(&text[node.byte_range()]).into_owned();
         let plain = whole.split('<').next().unwrap_or_default().trim_end();
@@ -942,8 +941,11 @@ fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
             .next()
             .unwrap_or_default()
             .to_owned();
+        let shift = plain.len() - last.len();
+        let mut point = node.start_position();
+        point.column += shift;
 
-        (node.start_byte() + plain.len() - last.len(), last)
+        (place(text, point, node.start_byte() + shift), last)
     };
     let (mut found, mut cursor) = (Vec::new(), tree.walk());
     loop {
@@ -982,10 +984,10 @@ fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
                 let Some(name) = method.child_by_field_name("name") else {
                     continue;
                 };
-                let (line, column) = place(name.start_byte());
+                let (line, column) = place(text, name.start_position(), name.start_byte());
                 let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
-                for (at, interface) in &interfaces {
-                    let (owner_line, owner_column) = place(*at);
+                for ((owner_line, owner_column), interface) in &interfaces {
+                    let (owner_line, owner_column) = (*owner_line, *owner_column);
                     found.push((
                         line,
                         column,
@@ -1057,7 +1059,7 @@ fn folds(tree: Option<&Tree>, found: &mut Folds) {
         let (start, end) = (node.start_position(), node.end_position());
         // Узел, кончающийся переводом строки, не занимает следующую строку.
         let last = end.row.saturating_sub(usize::from(end.column == 0));
-        if node.is_named() && node.parent().is_some() && last >= start.row + 2 {
+        if node.is_named() && cursor.depth() > 0 && last >= start.row + 2 {
             found.push((start.row, last - 1));
         }
         // Подряд идущие строки подключений сворачиваются вместе под первой из них.
@@ -1086,9 +1088,11 @@ fn parts(tree: &Tree, kind: &str, parent: Option<&str>) -> Vec<Range> {
     let (mut found, mut cursor) = (Vec::new(), tree.walk());
     loop {
         let node = cursor.node();
-        let inside =
-            parent.is_none_or(|parent| node.parent().is_some_and(|above| above.kind() == parent));
-        if node.kind() == kind && inside && !node.byte_range().is_empty() {
+        // Сначала вид узла: подъём к родителю в tree-sitter - спуск от корня.
+        let inside = || {
+            parent.is_none_or(|parent| node.parent().is_some_and(|above| above.kind() == parent))
+        };
+        if node.kind() == kind && !node.byte_range().is_empty() && inside() {
             found.push(node.range());
         }
         // Обход в глубину: вниз, иначе вправо, иначе вверх до первого правого соседа.
