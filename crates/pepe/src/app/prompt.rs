@@ -37,6 +37,8 @@ pub(super) enum Ask {
     Branch,
     /// Ветка, на которую переключается проект: локальная либо из origin.
     Checkout,
+    /// Класс, метод, свойство или константа проекта по части имени: у языкового сервера.
+    Symbol,
     /// Ссылка на merge request или pull request.
     Review,
     /// Сообщение Claude.
@@ -112,7 +114,10 @@ impl App {
         let Some(prompt) = &mut self.prompt else {
             return;
         };
-        let listed = matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
+        let listed = matches!(
+            prompt.ask,
+            Ask::File | Ask::Branch | Ask::Checkout | Ask::Symbol
+        );
         match (&event.logical_key, &event.text) {
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
@@ -157,6 +162,7 @@ impl App {
         match self.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.seek(),
             Some(Ask::File | Ask::Branch | Ask::Checkout) => self.filter(),
+            Some(Ask::Symbol) => self.ask_symbols(),
             Some(Ask::Grep) => self.grep(),
             _ => {}
         }
@@ -168,7 +174,7 @@ impl App {
         match self.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.jump(if back { -1 } else { 1 }),
             Some(Ask::Grep) => self.open_line(self.grep.picked),
-            Some(Ask::File) => {
+            Some(Ask::File | Ask::Symbol) => {
                 self.open_hit();
                 self.dismiss();
             }
@@ -220,7 +226,10 @@ impl App {
             }
             self.found = Arc::default();
             self.painter.mark(Arc::default());
-            self.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
+            self.listing &= !matches!(
+                prompt.ask,
+                Ask::File | Ask::Branch | Ask::Checkout | Ask::Symbol
+            );
             self.grepped += 1;
             // Ответ буфера обмена, запрошенный этой строкой, в следующую не попадёт.
             self.pasting_prompt = false;

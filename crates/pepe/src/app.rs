@@ -1076,6 +1076,7 @@ impl App {
                 Ask::Find => ("Найти", self.counter()),
                 Ask::Grep => ("Найти в проекте", String::new()),
                 Ask::File => ("Открыть файл", String::new()),
+                Ask::Symbol => ("Класс, метод, константа", String::new()),
                 Ask::Branch => ("Показать ветку", String::new()),
                 Ask::Checkout => ("Переключить ветку", String::new()),
                 Ask::Review => (

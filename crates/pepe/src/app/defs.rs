@@ -33,6 +33,8 @@ enum Asked {
     Info(PathBuf),
     /// Семантических токенов файла в этом состоянии текста.
     Tokens(PathBuf, u64),
+    /// Символов проекта по части имени.
+    Symbols(String),
 }
 
 /// Вопрос серверу: всё о файле и курсоре на момент нажатия.
@@ -142,6 +144,39 @@ impl App {
     /// событием `Served`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
     /// отвечает и во время полной индексации проекта, а она идёт минутами.
+    /// Спрашивает у языкового сервера символы проекта (`workspace/symbol`) по набранному
+    /// в строке ввода; ответ встаёт списком в панель. Сервер - языка показанного файла, а без
+    /// него - любой запущенный.
+    pub(super) fn ask_symbols(&mut self) {
+        let Some(query) = (self.prompt.as_ref()).map(|prompt| prompt.text.clone()) else {
+            return;
+        };
+        if query.chars().count() < 2 {
+            return self.offer(Vec::new());
+        }
+        let own = (0..self.tabs.len())
+            .contains(&self.active)
+            .then(|| self.language(self.active))
+            .flatten()
+            .and_then(|language| self.provided.get(&language.module()).cloned());
+        let command = own
+            .filter(|command| self.services.contains_key(command))
+            .or_else(|| self.services.keys().next().cloned());
+        let Some(service) = command.and_then(|command| self.services.get_mut(&command)) else {
+            return self.say("языковой сервер не запущен: откройте файл языка".into());
+        };
+        if !service.ready {
+            return;
+        }
+        service
+            .asked
+            .retain(|_, asked| !matches!(asked, Asked::Symbols(_)));
+        let id = service
+            .server
+            .request("workspace/symbol", json!({"query": query}));
+        service.asked.insert(id, Asked::Symbols(query));
+    }
+
     /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
     /// (`textDocument/hover`); ответ приходит событием `Served`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
@@ -603,6 +638,26 @@ impl App {
                 self.tokens_arrived(file, revision, tokens);
             }
             (Asked::Tokens(..), Some(failure)) => log!("семантическая подсветка: {failure}"),
+            (Asked::Symbols(query), None) => {
+                let asked = (self.prompt.as_ref()).is_some_and(|prompt| {
+                    prompt.ask == super::prompt::Ask::Symbol && prompt.text == query
+                });
+                if asked {
+                    let found = message.get("result").map(symbols).unwrap_or_default();
+                    let root = self.tree.root().to_owned();
+                    let hits = found.into_iter().map(|(name, path, place)| super::Hit {
+                        label: format!(
+                            "{name}   {}",
+                            path.strip_prefix(&root).unwrap_or(&path).display()
+                        ),
+                        place: Some(place),
+                        path,
+                    });
+                    self.offer(hits.collect());
+                    self.redraw();
+                }
+            }
+            (Asked::Symbols(_), Some(failure)) => self.say(failure),
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let Some((target, ..)) = places.into_iter().next() else {
@@ -748,6 +803,56 @@ impl App {
     }
 }
 
+/// Символы из ответа на `workspace/symbol`: короткое имя с владельцем и видом, файл и место.
+/// Сначала те, чьё короткое имя короче: точное совпадение выше длинных имён с той же частью.
+fn symbols(result: &Value) -> Vec<(String, PathBuf, Cursor)> {
+    let kind = |number: u64| match number {
+        5 => "класс",
+        6 => "метод",
+        7 => "свойство",
+        8 => "поле",
+        9 => "конструктор",
+        10 => "перечисление",
+        11 => "интерфейс",
+        12 => "функция",
+        13 => "переменная",
+        14 => "константа",
+        22 => "значение",
+        23 => "структура",
+        _ => "",
+    };
+    let list = result.as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut found: Vec<(String, PathBuf, Cursor)> = list
+        .iter()
+        .filter_map(|symbol| {
+            let name = symbol.get("name")?.as_str()?;
+            let place = lsp::locations(symbol.get("location")?).into_iter().next()?;
+            // Полное имя PHPantom - пространство имён, класс и член через `::`.
+            let short = name.rsplit(['\\', ':']).next().unwrap_or(name);
+            let owner = name
+                .rsplit_once("::")
+                .map(|(owner, _)| owner.rsplit('\\').next().unwrap_or(owner));
+            let what = kind(symbol.get("kind").and_then(Value::as_u64).unwrap_or(0));
+            let label = match owner {
+                Some(owner) => format!("{short}  {owner}  {what}"),
+                None => format!("{short}  {what}"),
+            };
+
+            Some((
+                label,
+                place.0,
+                Cursor {
+                    line: place.1,
+                    column: place.2,
+                },
+            ))
+        })
+        .collect();
+    found.sort_by_key(|(label, ..)| label.split_whitespace().next().map_or(0, str::len));
+
+    found
+}
+
 /// Классы цвета видов семантических токенов из ответа на `initialize`; пусто - сервер их
 /// не даёт или не умеет отдавать весь файл сразу.
 fn legend(message: &Value) -> Vec<Option<crate::syntax::Class>> {
@@ -850,4 +955,29 @@ fn send(service: &mut Service, question: Question) {
         (None, None) => Asked::Places(question.file, state, question.method),
     };
     service.asked.insert(id, asked);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_symbols_get_short_names_and_owners() {
+        let answer = json!([
+            {"name": "Crm\\Service\\BotsService::VALIDATION_ERRORS_TYPE", "kind": 14,
+             "location": {"uri": "file:///p/Bots.php", "range": {"start": {"line": 52, "character": 18}, "end": {"line": 52, "character": 18}}}},
+            {"name": "Crm\\Service\\BotsService", "kind": 5,
+             "location": {"uri": "file:///p/Bots.php", "range": {"start": {"line": 3, "character": 6}, "end": {"line": 3, "character": 6}}}},
+        ]);
+        let found = symbols(&answer);
+        assert_eq!(found[0].0, "BotsService  класс");
+        assert_eq!(found[1].0, "VALIDATION_ERRORS_TYPE  BotsService  константа");
+        assert_eq!(
+            found[1].2,
+            Cursor {
+                line: 52,
+                column: 18
+            }
+        );
+    }
 }
