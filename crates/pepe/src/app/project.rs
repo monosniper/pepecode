@@ -40,6 +40,24 @@ impl App {
         });
     }
 
+    /// Перечитывает каталоги `dirs` одним фоновым потоком, молча: каждый приходит событием
+    /// `Listed`.
+    pub(super) fn list_all(&mut self, dirs: Vec<PathBuf>) {
+        if dirs.is_empty() {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            for dir in dirs {
+                let listed = read(&dir).unwrap_or_default();
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                if proxy.send_event(Event::Listed(dir, Ok(listed))).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
     /// Показывает файл во вкладке: открытый - сразу, иначе читает его в фоновом потоке,
     /// текст приходит событием `Loaded`.
     pub(super) fn open_file(&mut self, path: PathBuf) {

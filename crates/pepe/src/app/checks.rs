@@ -303,7 +303,8 @@ fn inspect(
     let mut texts: HashMap<PathBuf, String> = HashMap::new();
     let mut files = Vec::new();
     for (index, target) in targets.into_iter().enumerate() {
-        if !wanted(&target.path) {
+        // Файл, удалённый с диска после события, не проверяется.
+        if !wanted(&target.path) || target.text.is_none() && !target.path.is_file() {
             continue;
         }
         let checked = match &target.text {

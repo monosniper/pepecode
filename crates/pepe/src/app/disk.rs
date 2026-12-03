@@ -1,7 +1,11 @@
 //! Изменения на диске: дерево и вкладки следуют за ними, а вкладке, файл которой изменили
 //! или удалили при несохранённых правках, редактор задаёт вопрос окошком.
 
-use std::{path::PathBuf, thread};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::{Path, PathBuf},
+    thread,
+};
 
 use pepe_core::Buffer;
 use winit::{
@@ -33,6 +37,23 @@ pub enum Read {
     Skipped,
     /// Не прочитался: текст ошибки.
     Failed(String),
+}
+
+/// Сверка файла `path` с отметкой `known`: `None` - не изменился или есть, но не читается
+/// (остаётся в редакторе как был). Текст читается, только если во вкладке нет правок.
+fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Outcome> {
+    let now = stamp(path);
+
+    Some(match now {
+        None if path.exists() => return None,
+        None => Outcome::Gone,
+        Some(_) if now == known => return None,
+        Some(_) if dirty => Outcome::Changed(Read::Skipped, now),
+        Some(_) => match Buffer::open(path) {
+            Ok(buffer) => Outcome::Changed(Read::Text(buffer), now),
+            Err(error) => Outcome::Changed(Read::Failed(error.to_string()), now),
+        },
+    })
 }
 
 /// Что делать с изменённым на диске файлом вкладки.
@@ -94,8 +115,9 @@ impl App {
         if !self.settings.checks.is_empty() {
             match self.settings.whole_project {
                 true => {
+                    // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
                     let targets = (paths.iter())
-                        .filter(|path| path.is_file() && self.tab_of(path).is_none())
+                        .filter(|path| self.tab_of(path).is_none())
                         .map(|path| super::checks::Target {
                             path: path.clone(),
                             text: None,
@@ -111,59 +133,63 @@ impl App {
         if lost {
             return self.sync();
         }
-        let root = self.tree.root().to_owned();
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        for path in &paths {
-            // Каталог в дереве, где лежит путь, если он показан: корень или раскрытый.
-            let shown = |dir: &std::path::Path| {
-                dir == root
-                    || (self.tree.nodes())
-                        .iter()
-                        .any(|node| node.open && node.path == dir)
-            };
-            if let Some(dir) = path.parent().filter(|dir| shown(dir))
-                && !dirs.iter().any(|known| known == dir)
-            {
-                dirs.push(dir.to_owned());
-            }
-            if let Some(index) = self.tab_of(path) {
-                self.recheck(index);
-            }
-        }
-        dirs.into_iter().for_each(|dir| self.list(dir, true));
+        // Показанные каталоги дерева: корень и раскрытые. Перечитывается каталог, где лежит
+        // путь, если он показан.
+        let shown: HashSet<&Path> = std::iter::once(self.tree.root())
+            .chain(
+                (self.tree.nodes().iter())
+                    .filter(|node| node.open)
+                    .map(|node| node.path.as_path()),
+            )
+            .collect();
+        let dirs: BTreeSet<PathBuf> = (paths.iter())
+            .filter_map(|path| path.parent())
+            .filter(|dir| shown.contains(dir))
+            .map(Path::to_owned)
+            .collect();
+        let tabs: Vec<usize> = paths.iter().filter_map(|path| self.tab_of(path)).collect();
+        self.recheck_all(&tabs);
+        self.list_all(dirs.into_iter().collect());
     }
 
     /// Сверяет файл вкладки `index` с диском в фоновом потоке; итог приходит событием
     /// `Rechecked`. Новый текст читается, только если во вкладке нет правок.
     pub(super) fn recheck(&self, index: usize) {
-        let editor = &self.tabs[index];
-        // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
-        let chatting = self.chats.contains_key(editor.buffer().path());
-        if !editor.buffer().is_supported() || chatting {
+        self.recheck_all(&[index]);
+    }
+
+    /// Сверяет файлы вкладок `indexes` с диском одним фоновым потоком.
+    pub(super) fn recheck_all(&self, indexes: &[usize]) {
+        let asked: Vec<(PathBuf, Option<Stamp>, u64, bool)> = (indexes.iter())
+            .map(|&index| &self.tabs[index])
+            // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
+            .filter(|editor| {
+                editor.buffer().is_supported() && !self.chats.contains_key(editor.buffer().path())
+            })
+            .map(|editor| {
+                let path = editor.buffer().path().to_owned();
+                let known = self.stamps.get(&path).copied();
+
+                (path, known, editor.state(), editor.is_dirty())
+            })
+            .collect();
+        if asked.is_empty() {
             return;
         }
-        let path = editor.buffer().path().to_owned();
-        let (known, state, dirty) = (
-            self.stamps.get(&path).copied(),
-            editor.state(),
-            editor.is_dirty(),
-        );
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let now = stamp(&path);
-            let outcome = match now {
-                // Файл, который есть, но не читается, остаётся в редакторе как был.
-                None if path.exists() => return,
-                None => Outcome::Gone,
-                Some(_) if now == known => return,
-                Some(_) if dirty => Outcome::Changed(Read::Skipped, now),
-                Some(_) => match Buffer::open(&path) {
-                    Ok(buffer) => Outcome::Changed(Read::Text(buffer), now),
-                    Err(error) => Outcome::Changed(Read::Failed(error.to_string()), now),
-                },
-            };
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Rechecked(path, state, outcome));
+            for (path, known, state, dirty) in asked {
+                let Some(outcome) = examine(&path, known, dirty) else {
+                    continue;
+                };
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                if proxy
+                    .send_event(Event::Rechecked(path, state, outcome))
+                    .is_err()
+                {
+                    return;
+                }
+            }
         });
     }
 

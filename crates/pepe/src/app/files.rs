@@ -30,11 +30,13 @@ impl App {
     pub(super) fn sync(&mut self) {
         if self.has_project() {
             let open = self.tree.nodes().iter().filter(|node| node.open);
-            let dirs: Vec<_> = open.map(|node| node.path.clone()).collect();
-            self.list(self.tree.root().to_owned(), true);
-            dirs.into_iter().for_each(|dir| self.list(dir, true));
+            let dirs = std::iter::once(self.tree.root().to_owned())
+                .chain(open.map(|node| node.path.clone()))
+                .collect();
+            self.list_all(dirs);
         }
-        (0..self.tabs.len()).for_each(|index| self.recheck(index));
+        let tabs: Vec<usize> = (0..self.tabs.len()).collect();
+        self.recheck_all(&tabs);
         self.heads();
     }
 
