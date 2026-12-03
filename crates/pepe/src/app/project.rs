@@ -330,6 +330,7 @@ impl App {
         self.mouse.hovered = self.over_bar();
         self.aim();
         self.painter.forget();
+        self.blame_shown();
         let shown = self
             .tabs
             .get(self.active)

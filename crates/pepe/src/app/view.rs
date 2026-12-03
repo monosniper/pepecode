@@ -48,7 +48,9 @@ pub(super) struct Parsed {
     /// Строки, изменённые от ревизии просмотра, по сведениям git.
     pub(super) changes: Arc<Vec<usize>>,
     /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
-    pub(super) blame: Option<Arc<Vec<Option<crate::git::Blame>>>>,
+    pub(super) blame: Option<Arc<crate::git::Blames>>,
+    /// Номер последнего вопроса git о строках файла: ответы на прежние отбрасываются.
+    pub(super) blame_asked: u64,
 }
 
 /// Вид вкладки вместо текста.

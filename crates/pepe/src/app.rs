@@ -23,7 +23,7 @@ use winit::{
 
 use crate::{
     clipboard::Clipboard,
-    git::Blame,
+    git::Blames,
     paint::{self, Area, Canvas, Painter},
     picture::Picture,
     preview::Preview,
@@ -231,7 +231,7 @@ pub enum Event {
     /// Строки файла, изменённые от ревизии просмотра.
     Changed(PathBuf, Vec<usize>),
     /// Кто менял строки файла, по записи на строку; у файла вне репозитория список пуст.
-    Blamed(PathBuf, Vec<Option<Blame>>),
+    Blamed(PathBuf, u64, Blames),
     /// Картинка из файла декодирована, либо текст ошибки.
     Pictured(PathBuf, Result<Picture, String>),
     /// PDF разобран, либо текст ошибки.
@@ -1600,7 +1600,7 @@ impl ApplicationHandler<Event> for App {
             Event::Checked(checked) => return self.checked(checked),
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(files) => return self.files(files),
-            Event::Blamed(path, lines) => return self.blamed(path, lines),
+            Event::Blamed(path, asked, lines) => return self.blamed(path, asked, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => return self.tuned(written),
             Event::Parented(file, interface, parent) => {

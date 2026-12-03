@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use pepe_core::{Command, Cursor};
@@ -17,7 +17,7 @@ use pepe_core::{Command, Cursor};
 use crate::process::call;
 
 use super::{App, Ask, Event, Follow, Hit, Work};
-use crate::git::{self, Blame, Review};
+use crate::git::{self, Review};
 
 /// Шаги подготовки просмотра, по порядку: их номера приходят событием `Step`.
 pub(super) const STEPS: [&str; 5] = [
@@ -33,6 +33,8 @@ const LOCAL: Duration = Duration::from_secs(20);
 const NETWORK: Duration = Duration::from_secs(120);
 /// Срок на проверку одного подключения в отчёте.
 const PROBE: Duration = Duration::from_secs(8);
+/// Рабочий каталог просмотра, к которому не обращались дольше этого, удаляется.
+const STALE_VIEW: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// Что показать в отдельном окне, не трогая рабочий каталог проекта.
 pub enum Target {
@@ -47,23 +49,51 @@ impl App {
     /// событием `Blamed`. Файл вне репозитория остаётся без подписей. В окне просмотра ветки
     /// подписей нет: репозиторий в кэше склонирован без файлов, и git тянул бы с сервера каждую
     /// прежнюю версию файла.
-    pub(super) fn blame(&self, index: usize) {
+    pub(super) fn blame(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         if !self.review.blaming || !buffer.is_supported() || self.review.base.is_some() {
             return;
         }
-        let (path, proxy) = (buffer.path().to_owned(), self.proxy.clone());
+        let path = buffer.path().to_owned();
+        self.review.blames += 1;
+        let (asked, proxy) = (self.review.blames, self.proxy.clone());
+        let parsed = self.parsed.entry(path.clone()).or_default();
+        parsed.blame_asked = asked;
+        // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
+        if index != self.active {
+            parsed.blame = None;
+            return;
+        }
         thread::spawn(move || {
             let blamed = about(&path, &["blame", "--porcelain", "--"], LOCAL).unwrap_or_default();
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Blamed(path, git::blame(&blamed)));
+            let _ = proxy.send_event(Event::Blamed(path, asked, git::blame(&blamed)));
         });
     }
 
-    /// Ответ git о строках файла `path`.
-    pub(super) fn blamed(&mut self, path: PathBuf, lines: Vec<Option<Blame>>) {
-        if self.tab_of(&path).is_some() {
-            self.parsed.entry(path).or_default().blame = Some(Arc::new(lines));
+    /// Показанная вкладка, у которой нет авторов строк, спрашивает их.
+    pub(super) fn blame_shown(&mut self) {
+        let shown = self
+            .tabs
+            .get(self.active)
+            .map(|editor| editor.buffer().path());
+        let known = shown
+            .and_then(|path| self.parsed.get(path))
+            .is_some_and(|parsed| parsed.blame.is_some());
+        if shown.is_some() && !known {
+            self.blame(self.active);
+        }
+    }
+
+    /// Ответ git о строках файла `path` на вопрос номер `asked`; ответ на прежний вопрос
+    /// отбрасывается.
+    pub(super) fn blamed(&mut self, path: PathBuf, asked: u64, lines: git::Blames) {
+        if self.tab_of(&path).is_none() {
+            return;
+        }
+        let parsed = self.parsed.entry(path).or_default();
+        if parsed.blame_asked == asked {
+            parsed.blame = Some(Arc::new(lines));
             self.redraw();
         }
     }
@@ -72,7 +102,7 @@ impl App {
     pub(super) fn toggle_blame(&mut self) {
         self.review.blaming = !self.review.blaming;
         match self.review.blaming {
-            true => (0..self.tabs.len()).for_each(|index| self.blame(index)),
+            true => self.blame_shown(),
             false => self
                 .parsed
                 .values_mut()
@@ -86,7 +116,7 @@ impl App {
 
     /// Авторы строк показанного файла. Их нет у файла с несохранёнными правками: номера строк
     /// в нём уже не те, что знает git.
-    pub(super) fn authors(&self) -> Option<Arc<Vec<Option<Blame>>>> {
+    pub(super) fn authors(&self) -> Option<Arc<git::Blames>> {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
@@ -492,7 +522,8 @@ pub(super) fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             let address = format!("https://{gitlab}/api/v4/user");
             let asked = ["-s", "--max-time", "5", "--header", "@-", &address];
             let said = call("curl", &asked, None, Some(&header), PROBE).ok()?;
-            let name = said.split_once("\"username\":\"")?.1.split('"').next()?;
+            let said: serde_json::Value = serde_json::from_str(&said).ok()?;
+            let name = said.get("username")?.as_str()?;
 
             Some(format!("пользователь {name}"))
         });
@@ -599,6 +630,7 @@ fn prepare(
         .join("worktrees")
         .join(slug(&repository.to_string_lossy()))
         .join(slug(&name));
+    prune(&repository, &place);
     if place.join(".git").exists() {
         git(&place, &["checkout", "--detach", &head], NETWORK)?;
     } else {
@@ -616,6 +648,10 @@ fn prepare(
             NETWORK,
         )?;
     }
+    // Время обращения - время каталога: по нему `prune` находит забытые.
+    if let Ok(folder) = fs::File::open(&place) {
+        let _ = folder.set_modified(SystemTime::now());
+    }
     step(4);
     let fork = main.and_then(|_| git(&repository, &["merge-base", &head, &base], LOCAL).ok());
     let fork = fork
@@ -623,6 +659,28 @@ fn prepare(
         .filter(|fork| *fork != head);
 
     Ok((place, fork, label))
+}
+
+/// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `place`, к которым не
+/// обращались дольше `STALE_VIEW`, вместе с их ссылками `refs/pepe/*`.
+fn prune(repository: &Path, place: &Path) {
+    let Some(folder) = place.parent() else {
+        return;
+    };
+    let old = |entry: &fs::DirEntry| {
+        let modified = entry.metadata().and_then(|meta| meta.modified());
+        modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > STALE_VIEW))
+    };
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    for entry in entries.filter(|entry| entry.path() != place && old(entry)) {
+        let (path, name) = (entry.path(), entry.file_name());
+        let path = path.to_string_lossy();
+        let reference = format!("refs/pepe/{}", name.to_string_lossy());
+        let removed = git(repository, &["worktree", "remove", "--force", &path], LOCAL);
+        if removed.is_ok() {
+            let _ = git(repository, &["update-ref", "-d", &reference], LOCAL);
+        }
+    }
 }
 
 /// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же
@@ -749,6 +807,8 @@ pub(super) struct Vcs {
     pub(super) listing_review: bool,
     /// Показывать ли подпись строки под курсором: из настроек.
     pub(super) blaming: bool,
+    /// Номер последнего вопроса git о строках файлов.
+    pub(super) blames: u64,
     /// Ветки origin для строки выбора ветки.
     pub(super) branch_names: Vec<String>,
     /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.

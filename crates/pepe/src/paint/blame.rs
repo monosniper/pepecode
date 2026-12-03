@@ -3,18 +3,12 @@
 use pepe_core::Editor;
 
 use super::{Area, Canvas, Painter, line_height, text_height};
-use crate::git::{Blame, date};
+use crate::git::{Blames, date};
 
 impl Painter {
     /// Рисует колонку авторов строк слева от редактора `editor`:
     /// у каждой строки - дата последней правки и автор. `blames` - по записи на строку файла.
-    pub fn authors(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        blames: &[Option<Blame>],
-        editor: &Editor,
-    ) {
+    pub fn authors(&mut self, canvas: &mut Canvas, scale: f32, blames: &Blames, editor: &Editor) {
         let top = editor.top();
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;

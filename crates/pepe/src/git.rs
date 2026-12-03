@@ -1,7 +1,7 @@
 //! Чтение git: чья строка (blame), ссылки на merge request и pull request, изменённые строки.
 //! Только разбор текста; команды `git` запускают фоновые потоки окна.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// Кто и когда последним менял строку.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,10 +12,14 @@ pub struct Blame {
     pub summary: String,
 }
 
-/// Разбирает вывод `git blame --porcelain`: по записи на каждую строку файла, `None` - строка
-/// ещё не записана в историю.
-pub fn blame(porcelain: &str) -> Vec<Option<Blame>> {
-    let mut commits: HashMap<&str, Blame> = HashMap::new();
+/// Записи о строках файла: по записи на строку, `None` - строка ещё не записана в историю.
+/// Строки одного коммита делят одну запись.
+pub type Blames = Vec<Option<Arc<Blame>>>;
+
+/// Разбирает вывод `git blame --porcelain`.
+pub fn blame(porcelain: &str) -> Blames {
+    // Запись о коммите заполняется его заголовком и делится, начиная с первой его строки.
+    let mut commits: HashMap<&str, (Blame, Option<Arc<Blame>>)> = HashMap::new();
     let mut lines = Vec::new();
     let mut current = "";
     for line in porcelain.lines() {
@@ -24,19 +28,23 @@ pub fn blame(porcelain: &str) -> Vec<Option<Blame>> {
             // Строка с текстом файла завершает запись о строке.
             (_, known) if line.starts_with('\t') => {
                 let committed = !current.bytes().all(|byte| byte == b'0');
-                lines.push(known.filter(|_| committed).map(|blame| blame.clone()));
+                let shared = known.filter(|_| committed).map(|(blame, shared)| {
+                    Arc::clone(shared.get_or_insert_with(|| Arc::new(blame.clone())))
+                });
+                lines.push(shared);
             }
-            ("author", Some(blame)) => blame.author = value.to_owned(),
-            ("author-time", Some(blame)) => blame.time = value.parse().unwrap_or(0),
-            ("summary", Some(blame)) => blame.summary = value.to_owned(),
+            ("author", Some((blame, _))) => blame.author = value.to_owned(),
+            ("author-time", Some((blame, _))) => blame.time = value.parse().unwrap_or(0),
+            ("summary", Some((blame, _))) => blame.summary = value.to_owned(),
             // Заголовок записи: хеш из 40 знаков и номера строк.
             (hash, _) if hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
                 current = hash;
-                commits.entry(hash).or_insert(Blame {
+                let empty = Blame {
                     author: String::new(),
                     time: 0,
                     summary: String::new(),
-                });
+                };
+                commits.entry(hash).or_insert((empty, None));
             }
             _ => {}
         }
@@ -190,6 +198,10 @@ mod tests {
 
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], lines[1]);
+        assert!(Arc::ptr_eq(
+            lines[0].as_ref().unwrap(),
+            lines[1].as_ref().unwrap()
+        ));
         let line = lines[0].as_ref().unwrap();
         assert_eq!(
             (line.author.as_str(), line.time, line.summary.as_str()),
