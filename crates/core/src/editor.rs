@@ -243,53 +243,13 @@ impl Editor {
         let (lines, state) = (self.buffer.line_count(), self.state());
         let touched = [self.cursor.line, self.anchor.line];
         let changed = match command {
-            // Прокрутка и отметка о записи не прерывают набор текста: шаг отмены остаётся тем же.
-            Command::Scroll(lines) => {
-                if !lines.is_finite() {
-                    return false;
-                }
-                let last = self.rows() - 1;
-                let top = (self.top + lines).max(0.0).min(last as f64);
-
-                return std::mem::replace(&mut self.top, top) != top;
-            }
-            Command::Shift(columns) => {
-                if !columns.is_finite() {
-                    return false;
-                }
-                let left = (self.left + columns).max(0.0);
-
-                return std::mem::replace(&mut self.left, left) != left;
-            }
+            // Вид и отметки, а не текст и курсор: набор не прерывают, хвост не нужен.
+            Command::Scroll(lines) => return self.scroll(lines),
+            Command::Shift(columns) => return self.shift(columns),
             // Состояние другого редактора (файл закрыли и открыли заново, пока он писался)
             // не помечает этот ни сохранённым, ни изменённым.
             Command::Reload(buffer) => {
                 self.reload(buffer);
-
-                return true;
-            }
-            Command::Fold(head, last) => {
-                let last = last.min(self.buffer.line_count() - 1);
-                let before = self.folds.len();
-                self.folds.retain(|fold| fold.0 != head);
-                if self.folds.len() == before && head < last {
-                    // Свёрнутое внутри нового и вокруг его границ уступает ему место.
-                    self.folds.retain(|fold| fold.1 < head || fold.0 > last);
-                    let at = self.folds.partition_point(|fold| fold.0 < head);
-                    self.folds.insert(at, (head, last));
-                    // Курсор со скрытой строки встаёт в конец строки, которая осталась видна.
-                    let hidden = |cursor: Cursor| head < cursor.line && cursor.line <= last;
-                    if hidden(self.cursor) || hidden(self.anchor) {
-                        let end = Cursor {
-                            line: head,
-                            column: self.len(head),
-                        };
-                        (self.cursor, self.anchor, self.goal) = (end, end, end.column);
-                    }
-                }
-                self.top = self.top.min((self.rows() - 1) as f64);
-                // Курсор мог переехать: следующая буква - новая правка, а не продолжение прежней.
-                self.typing = false;
 
                 return true;
             }
@@ -298,41 +258,18 @@ impl Editor {
 
                 return true;
             }
-            Command::Append(text) => {
-                let end = self.buffer.len_chars();
-                self.buffer.replace(end..end, &text);
-
-                return !text.is_empty();
-            }
+            Command::Append(text) => return self.append(&text),
             Command::Saved(state) if !self.knows(state) => return false,
             Command::Saved(state) => return std::mem::replace(&mut self.saved, state) != state,
+            // Дальше - всё, что меняет курсор или текст: оно проходит общий хвост ниже.
+            Command::Fold(head, last) => self.fold(head, last),
             Command::Move { motion, select } => {
                 let vertical = matches!(motion, Motion::Lines(_));
 
                 self.put(self.target(motion, select), select, vertical)
             }
             Command::Place { cursor, select } => self.put(self.clamp(cursor), select, false),
-            Command::SelectWord(cursor) => {
-                let Cursor { line, column } = self.clamp(cursor);
-                let content = self.buffer.content(line);
-                let kind = content
-                    .chars_at(column)
-                    .next()
-                    .or_else(|| content.chars_at(column).reversed().next())
-                    .map(Kind::of);
-                let run =
-                    |chars| kind.map_or(0, |kind| count(&mut Iterator::peekable(chars), kind));
-                let start = column - run(content.chars_at(column).reversed());
-                let end = column + run(content.chars_at(column));
-
-                self.select(
-                    Cursor {
-                        line,
-                        column: start,
-                    },
-                    Cursor { line, column: end },
-                )
-            }
+            Command::SelectWord(cursor) => self.select_word(cursor),
             Command::SelectAll => {
                 let end = self.buffer.cursor(self.buffer.text.len_chars());
 
@@ -351,115 +288,11 @@ impl Editor {
 
                 self.edit(range.clone(), &self.fit(&text, range), false)
             }
-            Command::NewLine if self.between_pair() => {
-                // Перевод строки между парными скобками раскрывает блок: курсор встаёт
-                // на новую строку с отступом, закрывающая скобка - строкой ниже.
-                let line = self.cursor.line;
-                let indent: String = self
-                    .buffer
-                    .content(line)
-                    .chars()
-                    .take_while(|sign| matches!(sign, ' ' | '\t'))
-                    .collect();
-                let step = if indent.contains('\t') { "\t" } else { "    " };
-                let lb = self.buffer.line_break;
-                let text = format!("{lb}{indent}{step}{lb}{indent}");
-                let range = self.selected();
-                let changed = self.edit(range.clone(), &self.fit(&text, range), false);
-                let inside = Cursor {
-                    line: line + 1,
-                    column: indent.chars().count() + step.len(),
-                };
-                (self.cursor, self.anchor, self.goal) = (inside, inside, inside.column);
-
-                changed
-            }
-            Command::NewLine => {
-                let start = self.selection().map_or(self.cursor, |(start, _)| start);
-                let before: String = (self.buffer.content(start.line).chars())
-                    .take(start.column)
-                    .collect();
-                let indent: String = (before.chars())
-                    .take_while(|ch| matches!(ch, ' ' | '\t'))
-                    .collect();
-                // После открывающей скобки строка ниже - на шаг правее.
-                let step = match before.trim_end().ends_with(['{', '(', '[']) {
-                    true if indent.contains('\t') => "\t",
-                    true => "    ",
-                    false => "",
-                };
-                let text = format!("{}{indent}{step}", self.buffer.line_break);
-
-                let range = self.selected();
-
-                self.edit(range.clone(), &self.fit(&text, range), false)
-            }
-            Command::Duplicate => {
-                let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
-                // Выделение до начала строки эту строку не захватывает.
-                let last = match end.line > start.line && end.column == 0 {
-                    true => end.line - 1,
-                    false => end.line,
-                };
-                let from = self.buffer.index(Cursor {
-                    line: start.line,
-                    column: 0,
-                });
-                let to = self.buffer.index(Cursor {
-                    line: last,
-                    column: self.buffer.line_len(last),
-                });
-                let lines = self.buffer.text.slice(from..to).to_string();
-                let text = format!("{}{lines}", self.buffer.line_break);
-                let (cursor, anchor) = (self.cursor, self.anchor);
-                if !self.edit(to..to, &text, false) {
-                    return false;
-                }
-                let down = |at: Cursor| Cursor {
-                    line: at.line + last - start.line + 1,
-                    ..at
-                };
-                (self.cursor, self.anchor) = (down(cursor), down(anchor));
-                self.goal = self.cursor.column;
-
-                true
-            }
-            Command::Delete(motion) => {
-                let mut range = self.selected();
-                // Backspace между пустыми парными скобками удаляет обе.
-                if range.is_empty() && matches!(motion, Motion::Left) && self.between_pair() {
-                    return self.edit(range.start - 1..range.start + 1, "", false);
-                }
-                if range.is_empty() {
-                    let target = self.buffer.index(self.target(motion, true));
-                    range = range.start.min(target)..range.start.max(target);
-                }
-
-                self.edit(range, "", false)
-            }
-            Command::Undo => match self.undo.pop() {
-                Some(edit) => {
-                    let end = edit.at + edit.inserted.chars().count();
-                    self.buffer.replace(edit.at..end, &edit.removed);
-                    (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
-                    self.goal = edit.cursor.column;
-                    self.redo.push(edit);
-
-                    true
-                }
-                None => false,
-            },
-            Command::Redo => match self.redo.pop() {
-                Some(edit) => {
-                    let end = edit.at + edit.removed.chars().count();
-                    self.buffer.replace(edit.at..end, &edit.inserted);
-                    self.settle(edit.at + edit.inserted.chars().count());
-                    self.undo.push(edit);
-
-                    true
-                }
-                None => false,
-            },
+            Command::NewLine => self.new_line(),
+            Command::Duplicate => self.duplicate(),
+            Command::Delete(motion) => self.delete(motion),
+            Command::Undo => self.undo(),
+            Command::Redo => self.redo(),
         };
         // После парного знака набор начинается заново: он правил не в конце прошлой правки.
         self.typing = typed && changed && !paired;
@@ -491,6 +324,197 @@ impl Editor {
         self.top = self.top.min((self.rows() - 1) as f64);
 
         changed
+    }
+
+    fn scroll(&mut self, lines: f64) -> bool {
+        if !lines.is_finite() {
+            return false;
+        }
+        let last = self.rows() - 1;
+        let top = (self.top + lines).max(0.0).min(last as f64);
+
+        std::mem::replace(&mut self.top, top) != top
+    }
+
+    fn shift(&mut self, columns: f64) -> bool {
+        if !columns.is_finite() {
+            return false;
+        }
+        let left = (self.left + columns).max(0.0);
+
+        std::mem::replace(&mut self.left, left) != left
+    }
+
+    fn append(&mut self, text: &str) -> bool {
+        let end = self.buffer.len_chars();
+        self.buffer.replace(end..end, text);
+
+        !text.is_empty()
+    }
+
+    /// Сворачивает строки после `head` по `last`, а свёрнутое в `head` разворачивает.
+    fn fold(&mut self, head: usize, last: usize) -> bool {
+        let last = last.min(self.buffer.line_count() - 1);
+        let before = self.folds.len();
+        self.folds.retain(|fold| fold.0 != head);
+        if self.folds.len() == before && head < last {
+            // Свёрнутое внутри нового и вокруг его границ уступает ему место.
+            self.folds.retain(|fold| fold.1 < head || fold.0 > last);
+            let at = self.folds.partition_point(|fold| fold.0 < head);
+            self.folds.insert(at, (head, last));
+            // Курсор со скрытой строки встаёт в конец строки, которая осталась видна.
+            let hidden = |cursor: Cursor| head < cursor.line && cursor.line <= last;
+            if hidden(self.cursor) || hidden(self.anchor) {
+                let end = Cursor {
+                    line: head,
+                    column: self.len(head),
+                };
+                (self.cursor, self.anchor, self.goal) = (end, end, end.column);
+            }
+        }
+
+        true
+    }
+
+    /// Выделяет слово, знаки или пробелы, в которые входит символ справа от места `cursor`
+    /// (в конце строки - слева).
+    fn select_word(&mut self, cursor: Cursor) -> bool {
+        let Cursor { line, column } = self.clamp(cursor);
+        let content = self.buffer.content(line);
+        let kind = content
+            .chars_at(column)
+            .next()
+            .or_else(|| content.chars_at(column).reversed().next())
+            .map(Kind::of);
+        let run = |chars| kind.map_or(0, |kind| count(&mut Iterator::peekable(chars), kind));
+        let start = column - run(content.chars_at(column).reversed());
+        let end = column + run(content.chars_at(column));
+
+        self.select(
+            Cursor {
+                line,
+                column: start,
+            },
+            Cursor { line, column: end },
+        )
+    }
+
+    /// Отступ строки `line` до символа `column` и шаг отступа файла: таб, если в отступе
+    /// таб, иначе четыре пробела.
+    fn indent(&self, line: usize, column: usize) -> (String, &'static str) {
+        let indent: String = (self.buffer.content(line).chars())
+            .take(column)
+            .take_while(|sign| matches!(sign, ' ' | '\t'))
+            .collect();
+        let step = if indent.contains('\t') { "\t" } else { "    " };
+
+        (indent, step)
+    }
+
+    /// Перевод строки вместо выделения, с отступом строки. Между парными скобками блок
+    /// раскрывается: курсор - на новой строке на шаг правее, закрывающая скобка - строкой
+    /// ниже. После открывающей скобки новая строка - на шаг правее.
+    fn new_line(&mut self) -> bool {
+        let lb = self.buffer.line_break;
+        if self.between_pair() {
+            let line = self.cursor.line;
+            let (indent, step) = self.indent(line, usize::MAX);
+            let text = format!("{lb}{indent}{step}{lb}{indent}");
+            let range = self.selected();
+            let changed = self.edit(range.clone(), &self.fit(&text, range), false);
+            let inside = Cursor {
+                line: line + 1,
+                column: indent.chars().count() + step.len(),
+            };
+            (self.cursor, self.anchor, self.goal) = (inside, inside, inside.column);
+
+            return changed;
+        }
+        let start = self.selection().map_or(self.cursor, |(start, _)| start);
+        let (indent, step) = self.indent(start.line, start.column);
+        let before: String = (self.buffer.content(start.line).chars())
+            .take(start.column)
+            .collect();
+        let step = match before.trim_end().ends_with(['{', '(', '[']) {
+            true => step,
+            false => "",
+        };
+        let text = format!("{lb}{indent}{step}");
+        let range = self.selected();
+
+        self.edit(range.clone(), &self.fit(&text, range), false)
+    }
+
+    /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
+    fn duplicate(&mut self) -> bool {
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        // Выделение до начала строки эту строку не захватывает.
+        let last = match end.line > start.line && end.column == 0 {
+            true => end.line - 1,
+            false => end.line,
+        };
+        let from = self.buffer.index(Cursor {
+            line: start.line,
+            column: 0,
+        });
+        let to = self.buffer.index(Cursor {
+            line: last,
+            column: self.buffer.line_len(last),
+        });
+        let lines = self.buffer.text.slice(from..to).to_string();
+        let text = format!("{}{lines}", self.buffer.line_break);
+        let (cursor, anchor) = (self.cursor, self.anchor);
+        if !self.edit(to..to, &text, false) {
+            return false;
+        }
+        let down = |at: Cursor| Cursor {
+            line: at.line + last - start.line + 1,
+            ..at
+        };
+        (self.cursor, self.anchor) = (down(cursor), down(anchor));
+        self.goal = self.cursor.column;
+
+        true
+    }
+
+    /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт `motion`.
+    fn delete(&mut self, motion: Motion) -> bool {
+        let mut range = self.selected();
+        // Backspace между пустыми парными скобками удаляет обе.
+        if range.is_empty() && matches!(motion, Motion::Left) && self.between_pair() {
+            return self.edit(range.start - 1..range.start + 1, "", false);
+        }
+        if range.is_empty() {
+            let target = self.buffer.index(self.target(motion, true));
+            range = range.start.min(target)..range.start.max(target);
+        }
+
+        self.edit(range, "", false)
+    }
+
+    fn undo(&mut self) -> bool {
+        let Some(edit) = self.undo.pop() else {
+            return false;
+        };
+        let end = edit.at + edit.inserted.chars().count();
+        self.buffer.replace(edit.at..end, &edit.removed);
+        (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
+        self.goal = edit.cursor.column;
+        self.redo.push(edit);
+
+        true
+    }
+
+    fn redo(&mut self) -> bool {
+        let Some(edit) = self.redo.pop() else {
+            return false;
+        };
+        let end = edit.at + edit.removed.chars().count();
+        self.buffer.replace(edit.at..end, &edit.inserted);
+        self.settle(edit.at + edit.inserted.chars().count());
+        self.undo.push(edit);
+
+        true
     }
 
     /// Выделяет текст от `start` до `end`, курсор в `end`. Возвращает, изменилось ли что-то.
