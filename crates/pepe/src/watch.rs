@@ -3,7 +3,6 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsStr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -41,20 +40,25 @@ impl Watcher {
                 let Ok(events) = inotify.read_events_blocking(&mut buffer) else {
                     return;
                 };
-                let mut take = |mask: EventMask, wd: &WatchDescriptor, name: Option<&OsStr>| {
+                let mut take = |events: inotify::Events<'_>| {
                     let mut watched = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-                    lost |= mask.contains(EventMask::Q_OVERFLOW);
-                    if mask.contains(EventMask::IGNORED) {
-                        watched.remove(wd);
-                    } else if let Some(dir) = watched.get(wd) {
-                        paths.push(name.map_or_else(|| dir.clone(), |name| dir.join(name)));
+                    for event in events {
+                        lost |= event.mask.contains(EventMask::Q_OVERFLOW);
+                        if event.mask.contains(EventMask::IGNORED) {
+                            watched.remove(&event.wd);
+                        } else if let Some(dir) = watched.get(&event.wd) {
+                            let path = event
+                                .name
+                                .map_or_else(|| dir.clone(), |name| dir.join(name));
+                            paths.push(path);
+                        }
                     }
                 };
-                events.for_each(|event| take(event.mask, &event.wd, event.name));
+                take(events);
                 // Хвост пачки: всё, что пришло за время ожидания.
                 thread::sleep(SETTLE);
                 if let Ok(events) = inotify.read_events(&mut buffer) {
-                    events.for_each(|event| take(event.mask, &event.wd, event.name));
+                    take(events);
                 }
                 paths.sort();
                 paths.dedup();
@@ -68,12 +72,10 @@ impl Watcher {
         Ok(Self { watches, watched })
     }
 
-    /// Подписывается на каталог `dir`, если ещё не подписан.
+    /// Подписывается на каталог `dir`. Повторная подписка на тот же каталог даёт ядру ту же
+    /// подписку: её путь обновляется.
     pub fn watch(&mut self, dir: &Path) {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
-        if watched.values().any(|known| known == dir) {
-            return;
-        }
         let mask = WatchMask::CREATE
             | WatchMask::DELETE
             | WatchMask::MOVED_FROM

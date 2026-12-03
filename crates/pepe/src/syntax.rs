@@ -221,35 +221,47 @@ macro_rules! helix {
 }
 
 impl Language {
-    /// Имена модулей языков в настройках, по порядку их номеров.
-    pub const MODULES: [&'static str; 26] = [
-        "php",
-        "javascript",
-        "typescript",
-        "rust",
-        "html",
-        "json",
-        "css",
-        "sql",
-        "markdown",
-        "yaml",
-        "shell",
-        "make",
-        "toml",
-        "xml",
-        "python",
-        "go",
-        "ini",
-        "java",
-        "c",
-        "cpp",
-        "lua",
-        "diff",
-        "graphql",
-        "ruby",
-        "twig",
-        "po",
+    /// Модули языков в настройках: номер модуля - место в таблице. TSX входит в модуль
+    /// TypeScript.
+    const TABLE: [(Self, &'static str); 26] = [
+        (Self::Php, "php"),
+        (Self::JavaScript, "javascript"),
+        (Self::TypeScript, "typescript"),
+        (Self::Rust, "rust"),
+        (Self::Html, "html"),
+        (Self::Json, "json"),
+        (Self::Css, "css"),
+        (Self::Sql, "sql"),
+        (Self::Markdown, "markdown"),
+        (Self::Yaml, "yaml"),
+        (Self::Shell, "shell"),
+        (Self::Make, "make"),
+        (Self::Toml, "toml"),
+        (Self::Xml, "xml"),
+        (Self::Python, "python"),
+        (Self::Go, "go"),
+        (Self::Ini, "ini"),
+        (Self::Java, "java"),
+        (Self::C, "c"),
+        (Self::Cpp, "cpp"),
+        (Self::Lua, "lua"),
+        (Self::Diff, "diff"),
+        (Self::Graphql, "graphql"),
+        (Self::Ruby, "ruby"),
+        (Self::Twig, "twig"),
+        (Self::Po, "po"),
     ];
+
+    /// Имена модулей языков в настройках, по порядку их номеров.
+    pub const MODULES: [&'static str; 26] = {
+        let mut names = [""; 26];
+        let mut index = 0;
+        while index < names.len() {
+            names[index] = Self::TABLE[index].1;
+            index += 1;
+        }
+        names
+    };
 
     /// Язык файла по имени и расширению.
     pub fn of(path: &Path) -> Option<Self> {
@@ -318,39 +330,18 @@ impl Language {
 
     /// Номер модуля языка в `MODULES`.
     pub fn module(self) -> usize {
-        match self {
-            Self::Php => 0,
-            Self::JavaScript => 1,
-            Self::TypeScript | Self::Tsx => 2,
-            Self::Rust => 3,
-            Self::Html => 4,
-            Self::Json => 5,
-            Self::Css => 6,
-            Self::Sql => 7,
-            Self::Markdown => 8,
-            Self::Yaml => 9,
-            Self::Shell => 10,
-            Self::Make => 11,
-            Self::Toml => 12,
-            Self::Xml => 13,
-            Self::Python => 14,
-            Self::Go => 15,
-            Self::Ini => 16,
-            Self::Java => 17,
-            Self::C => 18,
-            Self::Cpp => 19,
-            Self::Lua => 20,
-            Self::Diff => 21,
-            Self::Graphql => 22,
-            Self::Ruby => 23,
-            Self::Twig => 24,
-            Self::Po => 25,
-        }
+        let language = match self {
+            Self::Tsx => Self::TypeScript,
+            other => other,
+        };
+        let found = Self::TABLE.iter().position(|&(known, _)| known == language);
+
+        found.expect("каждый язык, кроме TSX, есть в таблице модулей")
     }
 
     /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
-    /// самой грамматики.
-    fn grammar(self) -> (tree_sitter::Language, [String; 2]) {
+    /// самой грамматики. У Markdown и переводов gettext свой разбор, грамматики нет.
+    fn grammar(self) -> Option<(tree_sitter::Language, [String; 2])> {
         fn pair(
             grammar: impl Into<tree_sitter::Language>,
             helix: &str,
@@ -365,7 +356,7 @@ impl Language {
                 tree_sitter_javascript::HIGHLIGHT_QUERY
             )
         };
-        match self {
+        Some(match self {
             // Запросы PHP не красят обращение через `::` к константе класса
             // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
             Self::Php => (
@@ -413,9 +404,6 @@ impl Language {
                 helix!("sql"),
                 tree_sitter_sequel::HIGHLIGHTS_QUERY,
             ),
-            // Markdown размечает `markdown::classes`, грамматика ему не нужна: пустой запрос
-            // ничего не красит.
-            Self::Markdown => pair(tree_sitter_json::LANGUAGE, "", ""),
             Self::Yaml => pair(
                 tree_sitter_yaml::LANGUAGE,
                 helix!("yaml"),
@@ -493,15 +481,14 @@ impl Language {
                 helix!("ruby"),
                 tree_sitter_ruby::HIGHLIGHTS_QUERY,
             ),
-            // У переводов gettext грамматики нет: их красит `po`, до грамматик дело не доходит.
-            Self::Po => pair(tree_sitter_ini::LANGUAGE, "", ""),
+            Self::Markdown | Self::Po => return None,
             // Twig - разметка HTML со вставками шаблона: вставки красит `twig`.
             Self::Twig => pair(
                 tree_sitter_html::LANGUAGE,
                 helix!("html"),
                 tree_sitter_html::HIGHLIGHTS_QUERY,
             ),
-        }
+        })
     }
 }
 
@@ -520,7 +507,7 @@ struct Grammar {
 
 impl Grammar {
     fn new(language: Language) -> Result<Self, String> {
-        let (grammar, sources) = language.grammar();
+        let (grammar, sources) = language.grammar().ok_or("у языка нет грамматики")?;
         let mut parser = Parser::new();
         parser
             .set_language(&grammar)
@@ -588,28 +575,20 @@ type Grammars = HashMap<Language, Result<Grammar, String>>;
 fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Parsed, String> {
     // Markdown размечается своим разборщиком: у его грамматики tree-sitter два вложенных
     // разбора, а подсветке хватает разметки CommonMark.
-    if language == Language::Markdown {
-        let classes = crate::markdown::classes(text);
-        let colors = lines(text).map(|line| spans(&classes[line])).collect();
-
+    let own = match language {
+        Language::Markdown => Some(crate::markdown::classes(text)),
+        Language::Po => Some(po(text)),
+        _ => None,
+    };
+    if let Some(classes) = own {
         return Ok(Parsed {
-            colors,
+            colors: lines(text).map(|line| spans(&classes[line])).collect(),
             folds: Vec::new(),
             contracts: Vec::new(),
             heirs: Vec::new(),
         });
     }
-    if language == Language::Po {
-        let classes = po(text);
-        let colors = lines(text).map(|line| spans(&classes[line])).collect();
-
-        return Ok(Parsed {
-            colors,
-            folds: Vec::new(),
-            contracts: Vec::new(),
-            heirs: Vec::new(),
-        });
-    }
+    let starts = Starts::new(text);
     let mut classes = vec![None; text.len()];
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
         let grammar = grammars
@@ -623,7 +602,7 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
     };
     let tree = mark(language, &[], &mut classes)?;
     let mut found = Vec::new();
-    folds(tree.as_ref(), &mut found);
+    folds(tree.as_ref(), &starts, &mut found);
     // Интерфейсы и их реализации есть только в этих языках: в остальных обходы не нужны.
     let interfaces = matches!(
         language,
@@ -632,18 +611,18 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
     let declared = tree
         .as_ref()
         .filter(|_| interfaces)
-        .map_or(Vec::new(), |tree| contracts(tree, text));
+        .map_or(Vec::new(), |tree| contracts(tree, text, &starts));
     let heirs = tree
         .as_ref()
         .filter(|_| interfaces)
-        .map_or(Vec::new(), |tree| heirs(tree, text));
+        .map_or(Vec::new(), |tree| heirs(tree, text, &starts));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
     let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
         let tree = match ranges.is_empty() {
             true => None,
             false => mark(language, &ranges, classes).ok().flatten(),
         };
-        folds(tree.as_ref(), &mut found);
+        folds(tree.as_ref(), &starts, &mut found);
 
         tree
     };
@@ -815,8 +794,8 @@ fn twig(text: &[u8], classes: &mut [Option<Class>]) {
         while index < inner_end {
             let sign = text[index];
             if sign == b'\'' || sign == b'"' {
-                let close = find(text, index + 1, &[sign]).map_or(inner_end, |close| close + 1);
-                let close = close.min(inner_end);
+                let inner = &text[..inner_end];
+                let close = find(inner, index + 1, &[sign]).map_or(inner_end, |close| close + 1);
                 classes[index..close].fill(Some(Class::String));
                 index = close;
                 continue;
@@ -865,15 +844,33 @@ fn find(text: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|at| at + from)
 }
 
-/// Строка и символ в строке места `point` (строка и байт в ней), начинающегося с байта `at`:
-/// дерево считает столбец в байтах, редактор - в символах.
-fn place(text: &[u8], point: tree_sitter::Point, at: usize) -> (usize, usize) {
-    let start = at - point.column.min(at);
+/// Начала строк текста в байтах. Строки делятся, как в `lines`: номера строк из дерева разбора
+/// считают только `\n` и не годятся.
+struct Starts(Vec<usize>);
 
-    (
-        point.row,
-        String::from_utf8_lossy(&text[start..at]).chars().count(),
-    )
+impl Starts {
+    fn new(text: &[u8]) -> Self {
+        Self(lines(text).map(|line| line.start).collect())
+    }
+
+    /// Строка, в которой лежит байт `at`.
+    fn line(&self, at: usize) -> usize {
+        self.0
+            .partition_point(|&start| start <= at)
+            .saturating_sub(1)
+    }
+
+    /// Место байта `at`: строка и символ в ней.
+    fn place(&self, text: &[u8], at: usize) -> Place {
+        let line = self.line(at);
+
+        Place {
+            line,
+            column: String::from_utf8_lossy(&text[self.0[line]..at])
+                .chars()
+                .count(),
+        }
+    }
 }
 
 /// Места, где код можно свернуть: строка, которая останется видна, и последняя скрываемая.
@@ -910,12 +907,7 @@ pub struct Parsed {
 
 /// Имена интерфейсов (трейтов) и их методов в дереве разбора. У таких строк редактор
 /// показывает знак перехода к реализациям.
-fn contracts(tree: &Tree, text: &[u8]) -> Contracts {
-    let place = |name: tree_sitter::Node| place(text, name.start_position(), name.start_byte());
-    let place = |name| {
-        let (line, column) = place(name);
-        Place { line, column }
-    };
+fn contracts(tree: &Tree, text: &[u8], starts: &Starts) -> Contracts {
     let (mut found, mut cursor) = (Vec::new(), tree.walk());
     loop {
         let node = cursor.node();
@@ -935,7 +927,7 @@ fn contracts(tree: &Tree, text: &[u8]) -> Contracts {
             .child_by_field_name("name")
             .zip(owner.and_then(|owner| owner.child_by_field_name("name")));
         if let Some((name, _)) = names {
-            found.push(place(name));
+            found.push(starts.place(text, name.start_byte()));
         }
         if cursor.goto_first_child() {
             continue;
@@ -966,8 +958,8 @@ const CLASSES: [&str; 2] = ["class_declaration", "impl_item"];
 const CLAUSES: [&str; 2] = ["class_interface_clause", "implements_clause"];
 const DEFINED: [&str; 3] = ["method_declaration", "method_definition", "function_item"];
 
-fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
-    // Имя без пространства имён и параметров типа, строка и символ его начала.
+fn heirs(tree: &Tree, text: &[u8], starts: &Starts) -> Heirs {
+    // Имя без пространства имён и параметров типа и место его начала.
     let named = |node: tree_sitter::Node| {
         let whole = String::from_utf8_lossy(&text[node.byte_range()]).into_owned();
         let plain = whole.split('<').next().unwrap_or_default().trim_end();
@@ -977,10 +969,8 @@ fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
             .unwrap_or_default()
             .to_owned();
         let shift = plain.len() - last.len();
-        let mut point = node.start_position();
-        point.column += shift;
 
-        (place(text, point, node.start_byte() + shift), last)
+        (starts.place(text, node.start_byte() + shift), last)
     };
     let (mut found, mut cursor) = (Vec::new(), tree.walk());
     loop {
@@ -1019,17 +1009,14 @@ fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
                 let Some(name) = method.child_by_field_name("name") else {
                     continue;
                 };
-                let (line, column) = place(text, name.start_position(), name.start_byte());
+                let method = starts.place(text, name.start_byte());
                 let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
-                for ((owner_line, owner_column), interface) in &interfaces {
+                for (interface, interface_name) in &interfaces {
                     found.push(Heir {
-                        method: Place { line, column },
+                        method,
                         method_name: word.clone(),
-                        interface: Place {
-                            line: *owner_line,
-                            column: *owner_column,
-                        },
-                        interface_name: interface.clone(),
+                        interface: *interface,
+                        interface_name: interface_name.clone(),
                     });
                 }
             }
@@ -1045,34 +1032,38 @@ fn heirs(tree: &Tree, text: &[u8]) -> Heirs {
     }
 }
 
-/// Объявления методов и функций в тексте: имя, строка и символ имени. По ним метод класса
-/// находит свой метод в файле интерфейса.
-pub fn declared(text: &str) -> Vec<(String, usize, usize)> {
-    let word = |from: &str| {
-        from.chars()
-            .take_while(|sign| sign.is_alphanumeric() || *sign == '_')
-            .collect::<String>()
+/// Объявления методов в тексте файла интерфейса на языке `language`: имя, строка и символ
+/// имени. По ним метод класса находит свой метод в файле интерфейса.
+pub fn declared(language: Language, text: &[u8]) -> Vec<(String, usize, usize)> {
+    let mut parser = Parser::new();
+    let tree = language
+        .grammar()
+        .filter(|(grammar, _)| parser.set_language(grammar).is_ok())
+        .and_then(|_| parser.parse(text, None));
+    let Some(tree) = tree else {
+        return Vec::new();
     };
-    let found = text.lines().enumerate().filter_map(|(row, line)| {
-        let keyword = ["function ", "fn "]
-            .iter()
-            .find_map(|keyword| Some(line.find(keyword)? + keyword.len()));
-        // Без ключевого слова метод объявлен именем перед скобкой, как в интерфейсе TypeScript.
-        let bare = || {
-            let indent = line.len() - line.trim_start().len();
-            let name = word(&line[indent..]);
-
-            line[indent + name.len()..]
-                .starts_with('(')
-                .then_some(indent)
-        };
-        let at = keyword.or_else(bare)?;
-        let name = word(&line[at..]);
-
-        (!name.is_empty()).then(|| (name, row, line[..at].chars().count()))
-    });
-
-    found.collect()
+    let starts = Starts::new(text);
+    let (mut found, mut cursor) = (Vec::new(), tree.walk());
+    loop {
+        let node = cursor.node();
+        let name = Some(node)
+            .filter(|node| METHODS.contains(&node.kind()))
+            .and_then(|node| node.child_by_field_name("name"));
+        if let Some(name) = name {
+            let place = starts.place(text, name.start_byte());
+            let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
+            found.push((word, place.line, place.column));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
+    }
 }
 
 /// Виды узлов подключений: `use` в PHP и Rust, `import` в JavaScript и TypeScript.
@@ -1084,27 +1075,26 @@ const IMPORTS: [&str; 3] = [
 
 /// Добавляет в `found` свёртки дерева разбора: узлы длиной от трёх строк, кроме корня. Последняя
 /// строка узла остаётся видна: на ней закрывающая скобка или тег.
-fn folds(tree: Option<&Tree>, found: &mut Folds) {
+fn folds(tree: Option<&Tree>, starts: &Starts, found: &mut Folds) {
     let Some(tree) = tree else {
         return;
     };
+    // Последняя строка узла: узел, кончающийся переводом строки, не занимает следующую.
+    let last = |node: &tree_sitter::Node| starts.line(node.end_byte().saturating_sub(1));
     let mut cursor = tree.walk();
     loop {
         let node = cursor.node();
-        let (start, end) = (node.start_position(), node.end_position());
-        // Узел, кончающийся переводом строки, не занимает следующую строку.
-        let last = end.row.saturating_sub(usize::from(end.column == 0));
-        if node.is_named() && cursor.depth() > 0 && last >= start.row + 2 {
-            found.push((start.row, last - 1));
+        let (start, end) = (starts.line(node.start_byte()), last(&node));
+        if node.is_named() && cursor.depth() > 0 && end >= start + 2 {
+            found.push((start, end - 1));
         }
         // Подряд идущие строки подключений сворачиваются вместе под первой из них.
         let import = |node: &tree_sitter::Node| IMPORTS.contains(&node.kind());
         if import(&node) && !node.prev_sibling().is_some_and(|before| import(&before)) {
             let run = std::iter::successors(Some(node), |node| node.next_sibling().filter(import));
-            let end = run.last().map_or(end, |last| last.end_position());
-            let last = end.row.saturating_sub(usize::from(end.column == 0));
-            if last > start.row {
-                found.push((start.row, last));
+            let end = run.last().map_or(end, |tail| last(&tail));
+            if end > start {
+                found.push((start, end));
             }
         }
         if cursor.goto_first_child() {
@@ -1223,6 +1213,8 @@ fn latest(requests: &Receiver<Request>) -> Option<HashMap<PathBuf, Request>> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     /// Текст участков строки `line` с их классами.
@@ -1246,45 +1238,38 @@ mod tests {
             .any(|(part, kind)| part == text && (*kind == class || base(*kind) == class.0))
     }
 
+    /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
+    const HELIX_UNFIT: [Language; 2] = [Language::Xml, Language::Cpp];
+
     #[test]
     fn every_language_has_a_working_query_and_helix_rules_fit() {
-        let all = [
-            Language::Php,
-            Language::JavaScript,
-            Language::TypeScript,
-            Language::Tsx,
-            Language::Rust,
-            Language::Html,
-            Language::Json,
-            Language::Css,
-            Language::Sql,
-            Language::Yaml,
-            Language::Shell,
-            Language::Make,
-            Language::Toml,
-            Language::Xml,
-            Language::Python,
-            Language::Go,
-            Language::Ini,
-            Language::Java,
-            Language::C,
-            Language::Cpp,
-            Language::Lua,
-            Language::Diff,
-            Language::Graphql,
-            Language::Ruby,
-        ];
+        let all = Language::TABLE.iter().map(|&(language, _)| language);
         let mut unfit = Vec::new();
-        for language in all {
+        for language in all.chain([Language::Tsx]) {
+            let Some((grammar, [helix, _])) = language.grammar() else {
+                assert!(matches!(language, Language::Markdown | Language::Po));
+                continue;
+            };
             assert!(Grammar::new(language).is_ok(), "{language:?}");
-            let (grammar, [helix, _]) = language.grammar();
-            if let Err(error) = Query::new(&grammar, &helix) {
-                unfit.push(format!("{language:?}: {error}"));
+            if Query::new(&grammar, &helix).is_err() {
+                unfit.push(language);
             }
         }
-        // Правила Helix, не подходящие к грамматике, видны здесь: для них подсветка берёт
-        // правила самой грамматики.
-        eprintln!("правила Helix не подошли: {unfit:#?}");
+        assert_eq!(unfit, HELIX_UNFIT);
+    }
+
+    #[test]
+    fn modules_and_languages_match_one_to_one() {
+        let names: HashSet<_> = Language::TABLE.iter().map(|&(_, name)| name).collect();
+        let languages: HashSet<_> = Language::TABLE
+            .iter()
+            .map(|&(language, _)| language)
+            .collect();
+        assert_eq!(names.len(), Language::TABLE.len());
+        assert_eq!(languages.len(), Language::TABLE.len());
+        for (index, &(language, name)) in Language::TABLE.iter().enumerate() {
+            assert_eq!((language.module(), Language::MODULES[index]), (index, name));
+        }
     }
 
     #[test]
@@ -1357,7 +1342,10 @@ mod tests {
             colored(Language::Php, page, 3),
         );
 
-        assert!(has(&first, "$a", Class::Constant) || !first.is_empty());
+        assert!(
+            has(&first, "$a", Class::of("variable").unwrap()),
+            "{first:?}"
+        );
         assert!(has(&markup, "div", Class::Tag) && has(&markup, "class", Class::Property));
         assert!(has(&script, "const", Class::Keyword) && has(&script, "script", Class::Tag));
         assert!(has(&style, "color", Class::Property) && has(&style, "style", Class::Tag));
@@ -1426,10 +1414,30 @@ mod tests {
             .heirs;
         let names: Vec<_> = heirs.iter().map(flat).collect();
         assert_eq!(names, [(1, 7, "a".to_owned(), 0, 5, "Tr".to_owned())]);
+    }
 
-        let found =
-            declared("interface I {\n    public function go(): void;\n    run(x): void;\n}\n");
-        assert_eq!(found, [("go".to_owned(), 1, 20), ("run".to_owned(), 2, 4)]);
+    #[test]
+    fn interface_methods_are_declared_by_the_tree_not_by_words() {
+        let php = "<?php\ninterface I\n{\n    // this function returns\n    public function go(): void;\n}\n";
+        assert_eq!(
+            declared(Language::Php, php.as_bytes()),
+            [("go".to_owned(), 4, 20)]
+        );
+        let ts = "interface I {\n    run(x: number): void;\n}\n";
+        assert_eq!(
+            declared(Language::TypeScript, ts.as_bytes()),
+            [("run".to_owned(), 1, 4)]
+        );
+        assert!(declared(Language::Markdown, b"fn a() {}").is_empty());
+    }
+
+    #[test]
+    fn lone_carriage_returns_split_lines_for_folds_and_marks() {
+        let rust = "trait T {\r    fn a(&self);\r    fn b(&self);\r}\r";
+        let parsed = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
+        let at = |line, column| Place { line, column };
+        assert_eq!(parsed.contracts, [at(0, 6), at(1, 7), at(2, 7)]);
+        assert_eq!(parsed.folds, [(0, 2)]);
     }
 
     #[test]
@@ -1437,14 +1445,6 @@ mod tests {
         let sql = colored(Language::Sql, "SELECT id FROM users WHERE name = 'a';\n", 0);
 
         assert!(has(&sql, "SELECT", Class::Keyword) && has(&sql, "'a'", Class::String));
-    }
-
-    #[test]
-    fn every_grammar_loads_its_query() {
-        use Language::*;
-        for language in [Php, JavaScript, TypeScript, Tsx, Rust, Html, Json, Css, Sql] {
-            assert!(Grammar::new(language).is_ok(), "{language:?}");
-        }
     }
 
     #[test]

@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use crate::buffer::Snapshot;
 
 /// Искомая строка. Регистр важен, только если в ней есть заглавная буква.
@@ -16,22 +14,45 @@ impl Query {
         Self { signs, exact }
     }
 
+    /// Важен ли регистр.
+    pub fn is_exact(&self) -> bool {
+        self.exact
+    }
+
     /// Вхождения в строку без перевода строки: столбцы начала и конца в символах.
     /// Вхождения не перекрываются; пустая искомая строка не находится нигде.
     pub fn matches(&self, line: &str) -> Vec<(usize, usize)> {
-        let line: Vec<char> = line.chars().map(|sign| fold(sign, self.exact)).collect();
+        let mut found = Vec::new();
+        self.scan(line.chars(), &mut Vec::new(), |start, end| {
+            found.push((start, end))
+        });
+
+        found
+    }
+
+    /// Отдаёт `found` вхождения в строку из знаков `line`; `signs` - буфер под знаки строки,
+    /// общий для всех строк одного прохода.
+    fn scan(
+        &self,
+        line: impl Iterator<Item = char>,
+        signs: &mut Vec<char>,
+        mut found: impl FnMut(usize, usize),
+    ) {
         let length = self.signs.len();
-        let (mut found, mut at) = (Vec::new(), 0);
-        while length > 0 && at + length <= line.len() {
-            if line[at..at + length] == self.signs[..] {
-                found.push((at, at + length));
+        let Some(&first) = self.signs.first() else {
+            return;
+        };
+        signs.clear();
+        signs.extend(line.map(|sign| fold(sign, self.exact)));
+        let mut at = 0;
+        while at + length <= signs.len() {
+            if signs[at] == first && signs[at..at + length] == self.signs[..] {
+                found(at, at + length);
                 at += length;
             } else {
                 at += 1;
             }
         }
-
-        found
     }
 }
 
@@ -47,17 +68,17 @@ fn fold(sign: char, exact: bool) -> char {
 impl Snapshot {
     /// Все вхождения в текст: строка и столбцы начала и конца, по порядку.
     pub fn find(&self, query: &Query) -> Vec<(usize, usize, usize)> {
-        let lines = self.text.lines().enumerate();
+        let (mut found, mut signs) = (Vec::new(), Vec::new());
+        for (index, line) in self.text.lines().enumerate() {
+            if line.len_chars() < query.signs.len() {
+                continue;
+            }
+            query.scan(line.chars(), &mut signs, |start, end| {
+                found.push((index, start, end))
+            });
+        }
 
-        lines
-            .flat_map(|(index, line)| {
-                let found = query.matches(&Cow::from(line));
-
-                found
-                    .into_iter()
-                    .map(move |(start, end)| (index, start, end))
-            })
-            .collect()
+        found
     }
 }
 

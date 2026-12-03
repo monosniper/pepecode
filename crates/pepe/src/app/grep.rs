@@ -650,7 +650,7 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
     let query = Query::new(text);
     // `git grep` идёт, пока перечисляются неотслеживаемые файлы.
     let (lines, untracked) = thread::scope(|scope| {
-        let grepping = scope.spawn(|| tracked(root, text, stale));
+        let grepping = scope.spawn(|| tracked(root, text, &query, stale));
         let untracked = Process::new("git")
             .arg("-C")
             .arg(root)
@@ -774,15 +774,15 @@ fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
     (lines, more)
 }
 
-/// Строки отслеживаемых файлов от `git grep`: без учёта регистра, если в искомом нет
-/// заглавных. Чтение останавливается на `LINES + 1` строке.
-fn tracked(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Vec<Line> {
+/// Строки отслеживаемых файлов от `git grep`, регистр - по правилу `query`. Чтение
+/// останавливается на `LINES + 1` строке.
+fn tracked(root: &Path, text: &str, query: &Query, stale: &dyn Fn() -> bool) -> Vec<Line> {
     let mut command = Process::new("git");
     command
         .arg("-C")
         .arg(root)
         .args(["grep", "-n", "-I", "--column", "-z", "-F", "--no-color"]);
-    if !text.chars().any(char::is_uppercase) {
+    if !query.is_exact() {
         command.arg("-i");
     }
     // Своя группа процессов: остановка чтения завершает и всё, что запустил git.
