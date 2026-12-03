@@ -233,6 +233,9 @@ pub enum Event {
     ArchiveOpened(PathBuf, crate::archive::Format),
     /// Содержимое архива прочитано, либо текст, почему предпросмотра нет.
     ArchiveListed(PathBuf, Result<crate::archive::Listing, String>, String),
+    /// Документ Markdown разобран для предпросмотра: файл и блоки. Поток разбирает просьбы
+    /// по порядку, так что пришедшее - не старее показанного.
+    Blocks(PathBuf, Arc<Vec<crate::markdown::Block>>),
     /// Видео: строка сведений о нём; кадр-превью приходит как `Pictured`.
     Video(PathBuf, String),
     /// Архив распакован: в эту папку или файл, либо текст ошибки.
@@ -345,6 +348,8 @@ struct App {
     resumed: Option<PathBuf>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     parsed: HashMap<PathBuf, view::Parsed>,
+    /// Очередь потока разбора Markdown для предпросмотра.
+    blocks_queue: Option<std::sync::mpsc::Sender<(PathBuf, pepe_core::Snapshot)>>,
     /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
     /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
     parents: HashMap<(PathBuf, String), Option<Parent>>,
@@ -1032,7 +1037,13 @@ impl App {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
             match paint::is_table(editor.buffer().path()) {
                 true => self.painter.table(&mut aside, scale, editor),
-                false => self.painter.markdown(&mut aside, scale, editor),
+                false => {
+                    let blocks = self.parsed.get(editor.buffer().path());
+                    let blocks = blocks
+                        .and_then(|parsed| parsed.blocks.clone())
+                        .unwrap_or_default();
+                    self.painter.markdown(&mut aside, scale, editor, &blocks);
+                }
             }
         }
         let mut title = Canvas::new(&mut frame, stride, layout.title);
@@ -1586,6 +1597,16 @@ impl App {
     /// Просит поток подсветки разобрать текст вкладки `index`; цвета приходят событием
     /// `Colored`. Файл выключенного языка и файл больше порога остаются без цветов.
     fn highlight(&mut self, index: usize) {
+        // Документ Markdown для предпросмотра разбирается в фоне по каждому новому тексту.
+        if Language::of(self.tabs[index].buffer().path()) == Some(Language::Markdown) {
+            let buffer = self.tabs[index].buffer();
+            let ask = (buffer.path().to_owned(), buffer.snapshot());
+            let proxy = self.proxy.clone();
+            let queue = self
+                .blocks_queue
+                .get_or_insert_with(|| crate::markdown::worker(proxy));
+            let _ = queue.send(ask);
+        }
         let buffer = self.tabs[index].buffer();
         let Some(language) = self.language(index) else {
             let colors =
@@ -1848,6 +1869,12 @@ impl ApplicationHandler<Event> for App {
                 return self.redraw();
             }
             Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
+            Event::Blocks(path, blocks) => {
+                if self.tab_of(&path).is_some() {
+                    self.parsed.entry(path).or_default().blocks = Some(blocks);
+                }
+                return self.redraw();
+            }
             Event::Video(path, info) => {
                 if let Some(view) = self.picture_view_mut(&path) {
                     view.video = Some(info);
@@ -2433,6 +2460,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         wish: None,
         link: None,
         parsed: HashMap::new(),
+        blocks_queue: None,
         parents: HashMap::new(),
         session_read: false,
         written: Vec::new(),

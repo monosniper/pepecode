@@ -1,12 +1,12 @@
 //! Предпросмотр Markdown справа от редактора: документ, отрисованный по мере набора.
 
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use pepe_core::Editor;
 
 use super::{Area, Canvas, Painter, draw, line_height, shape};
 use crate::{
-    markdown::{Block, Kind, Style, blocks},
+    markdown::{Block, Kind, Style},
     syntax::Class,
 };
 
@@ -29,37 +29,37 @@ struct Laid {
     top: f32,
 }
 
-/// Разложенный документ и то, для чего он разложен: файл, номер текста, ширина и масштаб.
+/// Разложенный документ и то, для чего он разложен: блоки (по адресу их общего списка),
+/// ширина и масштаб.
 #[derive(Default)]
 pub struct Document {
-    key: Option<(PathBuf, u64, usize, u32)>,
+    key: Option<(usize, usize, u32)>,
     lines: Vec<Laid>,
     height: f32,
 }
 
 impl Painter {
-    /// Рисует предпросмотр Markdown файла `editor` в области `canvas`: прокручен вместе
-    /// с текстом - доля прокрутки документа та же, что у редактора.
-    pub fn markdown(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor) {
+    /// Рисует предпросмотр Markdown файла `editor` по его блокам `found`, разобранным в фоне,
+    /// в области `canvas`: прокручен вместе с текстом - доля прокрутки документа та же, что
+    /// у редактора. Раскладка блоков по ширине повторяется, только когда сменились блоки,
+    /// ширина или масштаб.
+    pub fn markdown(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        editor: &Editor,
+        found: &Arc<Vec<Block>>,
+    ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
         // Черта между текстом и предпросмотром.
         canvas.fill(0.0, scale.max(1.0), 0, height, theme.shown);
         let (cell, line) = (self.cell_width(scale), line_height(scale) as f32);
-        let key = (
-            editor.buffer().path().to_owned(),
-            editor.buffer().revision(),
-            width,
-            scale.to_bits(),
-        );
-        if self.document.key.as_ref() != Some(&key) {
-            let mut text = Vec::new();
-            // Запись в память не отказывает.
-            let _ = editor.buffer().snapshot().write_to(&mut text);
-            let found = blocks(&String::from_utf8_lossy(&text));
+        let key = (Arc::as_ptr(found) as usize, width, scale.to_bits());
+        if self.document.key != Some(key) {
             let columns = ((width as f32 - 2.0 * MARGIN * cell) / cell).max(10.0);
-            let (lines, height) = lay(&found, columns, line);
+            let (lines, height) = lay(found, columns, line);
             self.document = Document {
                 key: Some(key),
                 lines,
@@ -250,7 +250,12 @@ mod tests {
         let mut painter = Painter::new();
         let mut pixels = vec![0; 600 * 400];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 600);
-        painter.markdown(&mut canvas, 1.0, &editor);
+        let found = Arc::new(crate::markdown::blocks(text));
+        painter.markdown(&mut canvas, 1.0, &editor, &found);
+        // Та же ширина и те же блоки - без новой раскладки; новые блоки - новая.
+        let key = painter.document.key;
+        painter.markdown(&mut canvas, 1.0, &editor, &found);
+        assert_eq!(painter.document.key, key);
         assert!(painter.document.height > 1000.0);
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
     }

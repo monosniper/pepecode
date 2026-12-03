@@ -79,6 +79,35 @@ pub struct Block {
 }
 
 /// Блоки предпросмотра текста `source` по порядку.
+/// Поток разбора документов для предпросмотра: просьба - файл и снимок текста, ответ -
+/// событие `Event::Blocks`. Из накопившихся просьб о файле разбирается последняя.
+pub fn worker(
+    proxy: winit::event_loop::EventLoopProxy<crate::app::Event>,
+) -> std::sync::mpsc::Sender<(std::path::PathBuf, pepe_core::Snapshot)> {
+    let (asks, queue) = std::sync::mpsc::channel::<(std::path::PathBuf, pepe_core::Snapshot)>();
+    std::thread::spawn(move || {
+        while let Ok(first) = queue.recv() {
+            let mut latest = std::collections::HashMap::new();
+            for (path, text) in std::iter::once(first).chain(queue.try_iter()) {
+                latest.insert(path, text);
+            }
+            for (path, text) in latest {
+                let mut bytes = Vec::new();
+                // Запись в память не отказывает.
+                let _ = text.write_to(&mut bytes);
+                let found = std::sync::Arc::new(blocks(&String::from_utf8_lossy(&bytes)));
+                let event = crate::app::Event::Blocks(path, found);
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                if proxy.send_event(event).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+
+    asks
+}
+
 pub fn blocks(source: &str) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut style = Style::default();

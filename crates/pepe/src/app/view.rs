@@ -28,6 +28,8 @@ pub(super) struct Parsed {
     pub(super) ups: Vec<(usize, std::path::PathBuf, pepe_core::Cursor)>,
     /// Строки этих знаков для отрисовки: считаются вместе с ними, а не на каждом кадре.
     pub(super) up_lines: Arc<Vec<usize>>,
+    /// Блоки документа Markdown для предпросмотра, разобранные в фоне.
+    pub(super) blocks: Option<Arc<Vec<crate::markdown::Block>>>,
 }
 
 /// Вид вкладки вместо текста.
