@@ -82,6 +82,8 @@ impl Parsed {
 /// Вид вкладки вместо текста.
 pub(super) enum View {
     Picture(PictureView),
+    /// Видео без кадра: кадр готовится (`None`) или не получен (текст ошибки).
+    Frame(Option<String>),
     /// В коробке: вид PDF в разы крупнее остальных.
     Pdf(Box<PdfView>),
     Archive(ArchiveView),
@@ -124,6 +126,15 @@ pub(super) fn picture_of<'a>(views: &'a Views, path: &Path) -> Option<&'a Pictur
 
 pub(super) fn pdf_of<'a>(views: &'a Views, path: &Path) -> Option<&'a PdfView> {
     views.get(path)?.as_pdf()
+}
+
+/// Надпись посреди вкладки `path` без текста и без картинки: ход или отказ кадра видео.
+pub(super) fn note_of<'a>(views: &'a Views, path: &Path) -> Option<&'a str> {
+    match views.get(path)? {
+        View::Frame(None) => Some("достаю кадр…"),
+        View::Frame(Some(error)) => Some(error),
+        _ => None,
+    }
 }
 
 pub(super) fn archive_of<'a>(views: &'a Views, path: &Path) -> Option<&'a ArchiveView> {
@@ -242,7 +253,10 @@ impl App {
                 self.views.insert(path, View::Picture(view));
                 self.redraw();
             }
-            Err(error) => self.say(format!("{}: {error}", path.display())),
+            Err(error) => {
+                self.say(format!("{}: {error}", path.display()));
+                self.views.insert(path, View::Frame(Some(error)));
+            }
         }
     }
 
@@ -305,6 +319,26 @@ mod tests {
         assert_eq!(
             app.picture_view(&open).unwrap().video.as_deref(),
             Some("1 с")
+        );
+    }
+
+    #[test]
+    fn video_tab_waits_for_its_frame_and_keeps_the_failure() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let path = std::env::temp_dir().join(format!("pepe-frame-{}.mp4", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        let buffer = ViewKind::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        app.show(buffer);
+        assert_eq!(note_of(&app.views, &path), Some("достаю кадр…"));
+        app.video(
+            path.clone(),
+            Err("нет ffprobe (пакет ffmpeg)".into()),
+            String::new(),
+        );
+        assert_eq!(
+            note_of(&app.views, &path),
+            Some("нет ffprobe (пакет ffmpeg)")
         );
     }
 

@@ -681,7 +681,12 @@ impl App {
         self.painter.pane(
             &mut pane,
             scale,
-            (behind, &behind_decor, shot),
+            (
+                behind,
+                &behind_decor,
+                shot,
+                behind.and_then(|editor| view::note_of(&self.views, editor.buffer().path())),
+            ),
             self.caret && !grepping,
             (&status, &aside),
         );
@@ -1219,6 +1224,7 @@ fn finished(event: &Event) -> Option<Work> {
         Event::Viewed(_) => Some(Work::Viewing),
         Event::Switched(_) => Some(Work::Switching),
         Event::Connected(_) => Some(Work::Connecting),
+        Event::Video(..) => Some(Work::Framing),
         Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
         _ => None,
     }

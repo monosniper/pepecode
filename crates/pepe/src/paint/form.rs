@@ -81,6 +81,14 @@ fn shift<A>(rows: &[Field<A>], picked: usize, lines: usize) -> usize {
     (top + tall).saturating_sub(lines)
 }
 
+/// С какой карточки начинается ряд в области шириной `columns` ячеек: выбранная `selected`
+/// видна, даже если весь ряд не помещается.
+fn first_card(columns: f64, selected: usize) -> usize {
+    let room = (columns - f64::from(ROWS_LEFT) + 1.0) / f64::from(SWATCH + 1.0);
+
+    selected.saturating_sub((room.floor() as usize).max(1) - 1)
+}
+
 impl Painter {
     /// Что стоит под точкой `point` экрана настроек с `sections` разделами и строками `rows`
     /// (выбрана `picked`).
@@ -115,8 +123,10 @@ impl Painter {
             .take_while(|&(_, top)| top <= at)
             .last()?;
         match &rows[index].control {
-            Control::Swatches(themes, _) if at < top + TALL - 1 => {
-                let card = ((column - f64::from(ROWS_LEFT)) / f64::from(SWATCH + 1.0)) as usize;
+            Control::Swatches(themes, selected) if at < top + TALL - 1 => {
+                let first = first_card(area.width as f64 / cell, *selected);
+                let card =
+                    first + ((column - f64::from(ROWS_LEFT)) / f64::from(SWATCH + 1.0)) as usize;
 
                 Some(Spot::Row(
                     index,
@@ -202,7 +212,9 @@ impl Painter {
                     if !fits(top + TALL - 2) {
                         continue;
                     }
-                    self.swatches(canvas, scale, y, themes, *selected);
+                    let first = first_card(f64::from(width as f32 / cell), *selected);
+                    let shown = themes.get(first..).unwrap_or_default();
+                    self.swatches(canvas, scale, y, shown, selected - first);
                     if chosen {
                         let below = (top + TALL - 1) * line;
                         canvas.fill(
@@ -343,5 +355,40 @@ mod tests {
         assert_eq!(shift(&rows, 9, lines), 0);
         assert_eq!(shift(&rows, 10, lines), 1);
         assert_eq!(shift(&rows, 29, lines), 20);
+    }
+
+    #[test]
+    fn picked_card_beyond_the_edge_slides_the_row() {
+        let cards = 13;
+        let card = Card {
+            name: String::new(),
+            background: 0,
+            text: 0,
+            sample: Vec::new(),
+        };
+        let rows = [Field {
+            act: (),
+            label: String::new(),
+            control: Control::Swatches(vec![card; cards], cards - 1),
+        }];
+        let mut painter = Painter::new();
+        let scale = 1.0;
+        let cell = f64::from(painter.cell_width(scale));
+        let line = line_height(scale) as f64;
+        // Ряд на три карточки: последняя стоит третьей.
+        let columns = f64::from(ROWS_LEFT + 3.0 * (SWATCH + 1.0));
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: (columns * cell) as usize,
+            height: 40 * line_height(scale),
+        };
+        let column = f64::from(ROWS_LEFT + 2.0 * (SWATCH + 1.0) + 1.0);
+        let point = (column * cell, (TOP as f64 + 0.5) * line);
+        assert_eq!(
+            painter.form_spot(point, scale, 0, (&rows, 0), area),
+            Some(Spot::Row(0, Some(cards - 1)))
+        );
+        assert_eq!(first_card(1000.0, cards - 1), 0);
     }
 }

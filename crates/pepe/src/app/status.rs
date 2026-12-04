@@ -26,6 +26,7 @@ pub(super) enum Work {
     Providing,
     Indexing,
     Referencing,
+    Framing,
 }
 
 impl Work {
@@ -46,6 +47,7 @@ impl Work {
             Work::Providing => "готовлю языковой сервер",
             Work::Indexing => "языковой сервер индексирует проект",
             Work::Referencing => "строится индекс использований",
+            Work::Framing => "достаю кадр видео",
         }
     }
 }

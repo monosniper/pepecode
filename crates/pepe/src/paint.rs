@@ -429,13 +429,13 @@ impl Painter {
         }
     }
 
-    /// Рисует редактор: текст файла (или картинку по `shot`) и под ним строку статуса;
-    /// `caret` - рисовать ли курсор.
+    /// Рисует редактор: текст файла (или картинку по `shot`, или надпись `note` посреди
+    /// вкладки не с текстом) и под ним строку статуса; `caret` - рисовать ли курсор.
     pub fn pane(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        (editor, decor, shot): (Option<&Editor>, &Decor, Option<Shot>),
+        (editor, decor, shot, note): (Option<&Editor>, &Decor, Option<Shot>, Option<&str>),
         caret: bool,
         (status, aside): (&str, &str),
     ) {
@@ -452,7 +452,8 @@ impl Painter {
                 self.image(canvas, scale, status_top as usize, shot);
             }
             Some(_) => {
-                let laid = labels::label(&mut self.labels, &mut self.fonts, UNSUPPORTED, scale);
+                let note = note.unwrap_or(UNSUPPORTED);
+                let laid = labels::label(&mut self.labels, &mut self.fonts, note, scale);
                 let left = ((width as f32 - laid.width) / 2.0).max(0.0);
                 let top = (status_top - line_height(scale) as i32) / 2;
                 draw(
@@ -1383,7 +1384,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, width),
             scale,
-            (Some(editor), decor, None),
+            (Some(editor), decor, None, None),
             caret,
             (" статус", ""),
         );
@@ -1548,7 +1549,7 @@ mod tests {
                 painter.pane(
                     &mut whole(&mut pixels, WIDTH),
                     1.0,
-                    (Some(editor), &Decor::default(), None),
+                    (Some(editor), &Decor::default(), None, None),
                     true,
                     (" статус", ""),
                 );
@@ -1588,7 +1589,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -1621,7 +1622,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut vec![0; WIDTH * ROW * 6], WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -1661,7 +1662,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -1732,7 +1733,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -1743,7 +1744,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -1882,7 +1883,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
                 1.0,
-                (Some(editor), &Decor::default(), None),
+                (Some(editor), &Decor::default(), None, None),
                 true,
                 (" статус", ""),
             );
@@ -1909,7 +1910,7 @@ mod tests {
             painter.pane(
                 &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
                 1.0,
-                (Some(editor), &Decor::default(), None),
+                (Some(editor), &Decor::default(), None, None),
                 true,
                 (" статус", ""),
             );
@@ -1956,7 +1957,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -1968,7 +1969,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -2020,7 +2021,7 @@ mod tests {
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -2054,7 +2055,7 @@ mod tests {
         painter.pane(
             &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -2097,7 +2098,7 @@ mod tests {
             Painter::new().pane(
                 &mut whole(&mut pixels, WIDTH),
                 scale,
-                (Some(&editor), &Decor::default(), None),
+                (Some(&editor), &Decor::default(), None, None),
                 true,
                 (" статус", ""),
             );
@@ -2116,7 +2117,7 @@ mod tests {
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None),
+            (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", ""),
         );
@@ -2346,7 +2347,7 @@ mod tests {
                         painter.pane(
                             &mut whole(&mut pixels, width),
                             1.0,
-                            (Some(&editor), &Decor::default(), None),
+                            (Some(&editor), &Decor::default(), None, None),
                             true,
                             (" статус", ""),
                         );
@@ -2373,7 +2374,7 @@ mod tests {
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,
-                        (Some(&editor), &Decor::default(), None),
+                        (Some(&editor), &Decor::default(), None, None),
                         true,
                         (" статус", ""),
                     );
@@ -2397,7 +2398,7 @@ mod tests {
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,
-                        (Some(&editor), &Decor::default(), None),
+                        (Some(&editor), &Decor::default(), None, None),
                         true,
                         (" статус", ""),
                     );
@@ -2431,7 +2432,7 @@ mod tests {
                         painter.pane(
                             &mut whole(&mut pixels, width),
                             1.0,
-                            (Some(&editor), &Decor::default(), None),
+                            (Some(&editor), &Decor::default(), None, None),
                             true,
                             (" статус", ""),
                         );

@@ -15,7 +15,10 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Ask, Event, Work, layout, reveal, scale, view::ViewKind};
+use super::{
+    App, Ask, Event, Work, layout, reveal, scale,
+    view::{View, ViewKind},
+};
 use crate::{paint, picture, save::stamp, settings};
 
 const TAB_UNSAVED: &str =
@@ -82,6 +85,10 @@ impl App {
             return self.activate(index);
         }
         self.begin(Work::Opening);
+        let video = ViewKind::of(&path) == ViewKind::Video;
+        if video {
+            self.begin(Work::Framing);
+        }
         let proxy = self.proxy.clone();
         thread::spawn(move || {
             let created = template.map_or(Ok(()), |template| create(&path, &template));
@@ -96,7 +103,8 @@ impl App {
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
             let _ = proxy.send_event(Event::Stamped(path.clone(), known));
-            let kind = loaded.is_ok().then(|| ViewKind::of(&path));
+            let read = loaded.is_ok();
+            let kind = read.then(|| ViewKind::of(&path));
             // Картинка приходит раньше вкладки: вкладка встаёт уже с ней.
             if kind == Some(ViewKind::Picture) {
                 let pictured = Event::Pictured(path.clone(), picture::open(&path));
@@ -111,22 +119,22 @@ impl App {
                     let _ = proxy.send_event(Event::ArchiveListed(path, listing, target));
                 });
             }
-            if kind == Some(ViewKind::Video) {
-                let (path, proxy) = (path.clone(), proxy.clone());
-                thread::spawn(move || {
-                    let (frame, info) = match crate::video::open(&path) {
-                        Ok((frame, info)) => (Ok(frame), info),
-                        Err(error) => (Err(error), String::new()),
-                    };
-                    let _ = proxy.send_event(Event::Video(path, frame, info));
-                });
-            }
             if kind == Some(ViewKind::Pdf) {
                 let opened = crate::pdf::open(&path, proxy.clone());
                 let _ = proxy.send_event(Event::PdfOpened(path.clone(), opened));
             }
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Loaded(loaded));
+            // Кадр приходит после вкладки: она ждёт его с `View::Frame`. Событие `Video` приходит
+            // на каждое открытие видео: оно закрывает работу `Framing`.
+            if video {
+                let (frame, info) = match read.then(|| crate::video::open(&path)) {
+                    Some(Ok((frame, info))) => (Ok(frame), info),
+                    Some(Err(error)) => (Err(error), String::new()),
+                    None => (Err(String::new()), String::new()),
+                };
+                let _ = proxy.send_event(Event::Video(path, frame, info));
+            }
         });
     }
 
@@ -175,6 +183,9 @@ impl App {
             self.diff(self.tabs.len() - 1);
             let path = self.tabs[self.tabs.len() - 1].buffer().path().to_owned();
             self.remerge(&path);
+            if ViewKind::of(&path) == ViewKind::Video {
+                self.views.insert(path, View::Frame(None));
+            }
 
             self.tabs.len() - 1
         });
