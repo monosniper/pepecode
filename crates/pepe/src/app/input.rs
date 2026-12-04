@@ -208,15 +208,10 @@ impl Field {
     /// Выделяет слово у символа `at`; не у слова - только ставит курсор.
     pub(super) fn select_word(&mut self, at: usize) {
         let at = at.min(self.len());
-        let signs: Vec<char> = self.text.chars().collect();
-        let part = |sign: &&char| is_word(**sign);
-        let from = at
-            - signs[..at]
-                .iter()
-                .rev()
-                .take_while(|sign| part(sign))
-                .count();
-        let to = at + signs[at..].iter().take_while(|sign| part(sign)).count();
+        let split = byte(&self.text, at);
+        let (head, tail) = self.text.split_at(split);
+        let from = at - head.chars().rev().take_while(|&sign| is_word(sign)).count();
+        let to = at + tail.chars().take_while(|&sign| is_word(sign)).count();
         (self.anchor, self.caret) = ((from < to).then_some(from), to);
     }
 
@@ -227,26 +222,23 @@ impl Field {
     /// Граница слова от символа `at`: вправо (`forward`) - за концом следующего слова, влево -
     /// у начала предыдущего.
     fn word(&self, at: usize, forward: bool) -> usize {
-        let signs: Vec<char> = self.text.chars().collect();
-        let part = is_word;
-        let mut at = at;
-        if forward {
-            while at < signs.len() && !part(signs[at]) {
-                at += 1;
+        let (head, tail) = self.text.split_at(byte(&self.text, at));
+        let span = |signs: &mut dyn Iterator<Item = char>| {
+            let mut signs = signs.peekable();
+            let mut count = 0;
+            while signs.next_if(|&sign| !is_word(sign)).is_some() {
+                count += 1;
             }
-            while at < signs.len() && part(signs[at]) {
-                at += 1;
+            while signs.next_if(|&sign| is_word(sign)).is_some() {
+                count += 1;
             }
-        } else {
-            while at > 0 && !part(signs[at - 1]) {
-                at -= 1;
-            }
-            while at > 0 && part(signs[at - 1]) {
-                at -= 1;
-            }
-        }
 
-        at
+            count
+        };
+        match forward {
+            true => at + span(&mut tail.chars()),
+            false => at - span(&mut head.chars().rev()),
+        }
     }
 
     /// Стирает выделенное; `false` - выделения не было.

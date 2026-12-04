@@ -68,8 +68,11 @@ pub fn blame(porcelain: &str) -> Blames {
             ("author", Some((blame, _))) => blame.author = value.to_owned(),
             ("author-time", Some((blame, _))) => blame.time = value.parse().unwrap_or(0),
             ("summary", Some((blame, _))) => blame.summary = value.to_owned(),
-            // Заголовок записи: хеш из 40 знаков и номера строк.
-            (hash, _) if hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            // Заголовок записи: хеш (SHA-1 или SHA-256) и номера строк.
+            (hash, _)
+                if matches!(hash.len(), 40 | 64)
+                    && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+            {
                 current = hash;
                 let empty = Blame {
                     author: String::new(),
@@ -271,6 +274,9 @@ mod tests {
         );
         assert_eq!(lines[2], None);
         assert_eq!(blame(""), []);
+        // Репозиторий на SHA-256.
+        let long = format!("{} 1 1 1\nauthor A\nsummary s\n\tx\n", "b".repeat(64));
+        assert!(blame(&long)[0].is_some());
     }
 
     #[test]

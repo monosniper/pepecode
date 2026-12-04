@@ -257,8 +257,9 @@ impl App {
         if editor.buffer().path() != completing.file || cursor.line != completing.line {
             return;
         }
-        // Позиции сервера - в единицах UTF-16. Правки выше строки курсора (импорт класса) идут
-        // с конца файла к началу: место каждой следующей ими не сдвигается.
+        // Позиции сервера - в единицах UTF-16. Правки в других местах (импорт класса) идут
+        // с конца файла к началу: место каждой следующей ими не сдвигается, а заменяемое слово
+        // сдвигается правками перед ним.
         let chars = |at: Cursor| lsp::cursor(editor.buffer(), at.line, at.column);
         let from = (item.from).map(|units| {
             chars(Cursor {
@@ -271,14 +272,30 @@ impl App {
             .map(|(start, end, text)| (chars(*start), chars(*end), text.clone()))
             .collect();
         edits.sort_by_key(|(start, ..)| std::cmp::Reverse((start.line, start.column)));
-        let mut line = cursor.line;
-        for (start, end, text) in edits.iter().filter(|(_, end, _)| end.line < cursor.line) {
-            self.act(place(*start, false), Follow::Stay);
-            self.act(place(*end, true), Follow::Stay);
-            self.act(Command::Insert(text.clone()), Follow::Stay);
-            line = (line + text.matches('\n').count()).saturating_sub(end.line - start.line);
+        let mut word = Cursor {
+            line: cursor.line,
+            column: from.unwrap_or(completing.start).min(cursor.column),
+        };
+        let mut end = cursor;
+        let at = |cursor: Cursor| (cursor.line, cursor.column);
+        let touches = |(start, stop, _): &(Cursor, Cursor, String)| {
+            at(*start) < at(end) && at(*stop) > at(word)
+        };
+        if edits.iter().any(touches) {
+            return self
+                .say("дополнение не вставлено: правка сервера задевает набранное слово".into());
         }
-        let mut start = from.unwrap_or(completing.start).min(cursor.column);
+        for edit in &edits {
+            let (start, stop, text) = edit;
+            self.act(place(*start, false), Follow::Stay);
+            self.act(place(*stop, true), Follow::Stay);
+            self.act(Command::Insert(text.clone()), Follow::Stay);
+            // Правка за курсором слово не сдвигает, даже вставка прямо у курсора.
+            if at(*stop) <= at(word) {
+                (word, end) = (moved(word, edit), moved(end, edit));
+            }
+        }
+        let (line, mut start) = (word.line, word.column);
         // Переменная PHP вставляется со знаком `$`, который уже набран перед словом.
         let typed = self.tabs[self.active].buffer().line(line, 0..start);
         if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
@@ -298,16 +315,7 @@ impl App {
             ),
             Follow::Stay,
         );
-        self.act(
-            place(
-                Cursor {
-                    line,
-                    column: cursor.column,
-                },
-                true,
-            ),
-            Follow::Stay,
-        );
+        self.act(place(end, true), Follow::Stay);
         self.act(Command::Insert(text.clone()), Follow::Reveal);
         if let Some((from, to)) = item.caret {
             let at = |offset| {
@@ -746,6 +754,25 @@ fn snippet(source: &str) -> (String, Option<(usize, usize)>) {
     (text, caret)
 }
 
+/// Место `at` после правки `edit` (начало, конец и новый текст), которая кончается не позже
+/// него; правка после места его не сдвигает.
+fn moved(at: Cursor, (start, end, text): &(Cursor, Cursor, String)) -> Cursor {
+    if (at.line, at.column) < (end.line, end.column) {
+        return at;
+    }
+    let after = shifted(*start, text);
+    match at.line == end.line {
+        true => Cursor {
+            line: after.line,
+            column: after.column + at.column - end.column,
+        },
+        false => Cursor {
+            line: at.line + after.line - end.line,
+            column: at.column,
+        },
+    }
+}
+
 /// Место после вставки текста `text` в место `at`.
 fn shifted(at: Cursor, text: &str) -> Cursor {
     match text.rsplit_once('\n') {
@@ -783,6 +810,24 @@ mod tests {
         assert!(matches("CollectionsService", "colser"));
         assert!(!matches("ReturnTag", "tag"));
         assert!(matches("anything", ""));
+    }
+
+    #[test]
+    fn edits_before_the_word_move_it_and_edits_after_do_not() {
+        let at = |line, column| Cursor { line, column };
+        let edit = |start, end, text: &str| (start, end, text.to_owned());
+        let word = at(5, 8);
+        // Импорт строкой выше: слово уходит на строку ниже.
+        assert_eq!(moved(word, &edit(at(2, 0), at(2, 0), "use A;\n")), at(6, 8));
+        // Удалены две строки выше.
+        assert_eq!(moved(word, &edit(at(1, 0), at(3, 0), "")), at(3, 8));
+        // Вставка в той же строке перед словом.
+        assert_eq!(moved(word, &edit(at(5, 0), at(5, 2), "abcd")), at(5, 10));
+        // Вставка прямо перед словом.
+        assert_eq!(moved(word, &edit(at(5, 8), at(5, 8), "$")), at(5, 9));
+        // Правка после слова.
+        assert_eq!(moved(word, &edit(at(5, 9), at(5, 9), "()")), word);
+        assert_eq!(moved(word, &edit(at(7, 0), at(7, 0), "x\n")), word);
     }
 
     #[test]

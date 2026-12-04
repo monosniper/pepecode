@@ -14,9 +14,6 @@ use crate::{
     scroll::{List, Wheel},
 };
 
-/// Строк списка архива на нажатие PageUp и PageDown.
-const PAGE: f64 = 20.0;
-
 /// Открытый архив: формат, содержимое (`None` - ещё читается), прокрутка списка и идёт ли
 /// распаковка.
 pub(super) struct ArchiveView {
@@ -119,7 +116,7 @@ impl App {
             }
             return true;
         }
-        let Some(lines) = scroll_lines(key, 1.0, PAGE) else {
+        let Some(lines) = scroll_lines(key, 1.0, self.archive_page() as f64) else {
             return false;
         };
         if self.archive_wheel(Wheel::Push(lines)) {
