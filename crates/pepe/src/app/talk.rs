@@ -57,28 +57,53 @@ impl App {
         self.dial(script, &root, &text);
     }
 
-    /// Отдаёт сообщение `text` чату стенограммы `script`, запуская его в каталоге `root`, если
-    /// он не работает.
+    /// Отдаёт сообщение `text` чату стенограммы `script`. Неработающий чат готовится к запуску
+    /// в каталоге `root` в фоновом потоке (запуск приходит событием `Launched`), сообщения ждут
+    /// его.
     fn dial(&mut self, script: PathBuf, root: &Path, text: &str) {
-        if !self.talk.chats.contains_key(&script) {
-            let session = script.file_stem().unwrap_or_default().to_string_lossy();
-            match Chat::start(
-                &self.settings.claude,
-                root,
-                script.clone(),
-                &session,
-                self.proxy.map(|(script, told)| Event::Chat(script, told)),
-            ) {
-                Ok(chat) => self.talk.chats.insert(script.clone(), (chat, 0)),
-                Err(error) => return self.say(error),
-            };
-            log!("чат Claude в {}: {}", root.display(), script.display());
-        }
         if let Some((chat, turns)) = self.talk.chats.get_mut(&script) {
             chat.say(text.trim());
             *turns += 1;
+            return self.toil();
         }
-        self.toil();
+        let (_, texts) = (self.talk.dialing.entry(script.clone()))
+            .or_insert_with(|| (root.to_owned(), Vec::new()));
+        texts.push(text.to_owned());
+        if texts.len() > 1 {
+            return;
+        }
+        let session = script
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let (command, root) = (self.settings.claude.clone(), root.to_owned());
+        self.proxy
+            .clone()
+            .spawn(move || Event::Launched(script, chat::prepare(&command, &root, &session)));
+    }
+
+    /// Запуск чата стенограммы `script` готов: чат запускается, если его вкладка ещё открыта,
+    /// и получает ждавшие сообщения.
+    pub(super) fn launched(&mut self, script: PathBuf, launch: Result<chat::Launch, String>) {
+        let Some((root, texts)) = self.talk.dialing.remove(&script) else {
+            return;
+        };
+        if self.tab_of(&script).is_none() {
+            return;
+        }
+        let session = script.file_stem().unwrap_or_default().to_string_lossy();
+        let proxy = self.proxy.map(|(script, told)| Event::Chat(script, told));
+        let started =
+            launch.and_then(|launch| Chat::start(launch, &root, script.clone(), &session, proxy));
+        match started {
+            Ok(chat) => self.talk.chats.insert(script.clone(), (chat, 0)),
+            Err(error) => return self.say(error),
+        };
+        log!("чат Claude в {}: {}", root.display(), script.display());
+        for text in texts {
+            self.dial(script.clone(), &root, &text);
+        }
     }
 
     /// Вкладка стенограммы `script` открылась: чат, ждавший её, запускается.
@@ -241,6 +266,8 @@ pub(super) struct Talk {
     pub(super) chats: HashMap<PathBuf, (Chat, usize)>,
     /// Новые чаты, ждущие вкладки своей стенограммы: каталог и первое сообщение.
     pub(super) waiting: HashMap<PathBuf, (PathBuf, String)>,
+    /// Чаты, запуск которых готовится: каталог и ждущие сообщения.
+    pub(super) dialing: HashMap<PathBuf, (PathBuf, Vec<String>)>,
     pub(super) permits: VecDeque<Permit>,
     /// Стенограммы, дописанные после их последней подсветки, и когда их подсветить.
     pub(super) written: HashSet<PathBuf>,
@@ -268,7 +295,7 @@ mod tests {
 
     #[test]
     fn new_chat_starts_only_after_its_script_is_shown() {
-        let (mut app, _events) = headless();
+        let (mut app, events) = headless();
         app.settings.claude = "/nonexistent/claude".into();
         let script = std::env::temp_dir().join(format!("pepe-talk-{}.md", std::process::id()));
         fs::write(&script, "# чат\n").unwrap();
@@ -277,6 +304,18 @@ mod tests {
         (app.talk.waiting).insert(script.clone(), ("/".into(), "привет".into()));
         app.show(buffer);
         assert!(app.talk.waiting.is_empty());
+        // Второе сообщение до готовности запуска ждёт его.
+        app.dial(script.clone(), Path::new("/"), "ещё");
+        assert_eq!(app.talk.dialing[&script].1, ["привет", "ещё"]);
+        let launch = loop {
+            match events.recv_timeout(Duration::from_secs(10)) {
+                Ok(Event::Launched(launched, launch)) if launched == script => break launch,
+                Ok(_) => {}
+                Err(error) => panic!("{error}"),
+            }
+        };
+        app.launched(script, launch);
+        assert!(app.talk.dialing.is_empty() && app.talk.chats.is_empty());
         // Чат запускался: команды нет, и ошибка запуска видна в строке статуса.
         assert!(
             app.notice

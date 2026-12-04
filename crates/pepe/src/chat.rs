@@ -3,6 +3,7 @@
 //! во вкладке.
 
 use std::{
+    ffi::OsString,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
     os::unix::process::CommandExt,
@@ -47,19 +48,46 @@ pub struct Chat {
     input: Sender<String>,
 }
 
+/// Готовый запуск чата: команда из настроек, её слова с полным путём программы и продолжается
+/// ли записанная сессия.
+pub struct Launch {
+    command: String,
+    words: Vec<OsString>,
+    resume: bool,
+}
+
+/// Готовит запуск `claude` командой `command` (`process::command`) в каталоге `root`
+/// для сессии `session`: ищет программу и запись сессии на диске, поэтому вызывается из фонового
+/// потока.
+pub fn prepare(command: &str, root: &Path, session: &str) -> Result<Launch, String> {
+    let home = crate::dirs::home().ok_or("не задан HOME")?;
+    let words = crate::process::command(command, &home)?;
+    let resume = recorded(root, session).is_some_and(|file| file.exists());
+
+    Ok(Launch {
+        command: command.to_owned(),
+        words,
+        resume,
+    })
+}
+
 impl Chat {
-    /// Запускает `claude` командой `command` (`process::command`) в каталоге
-    /// `root`. Сессия `session` продолжается, если Claude Code её уже записал, иначе начинается.
-    /// События чата приходят с путём стенограммы `script`.
+    /// Запускает готовый `launch` в каталоге `root`. Сессия `session` продолжается, если
+    /// Claude Code её уже записал, иначе начинается. События чата приходят с путём стенограммы
+    /// `script`.
     pub fn start(
-        command: &str,
+        launch: Launch,
         root: &Path,
         script: PathBuf,
         session: &str,
         proxy: Proxy<(PathBuf, Told)>,
     ) -> Result<Self, String> {
-        let home = crate::dirs::home().ok_or("не задан HOME")?;
-        let mut words = crate::process::command(command, &home)?.into_iter();
+        let Launch {
+            command,
+            words,
+            resume,
+        } = launch;
+        let mut words = words.into_iter();
         let program = words.next().ok_or("команда claude пуста")?;
         let stream = [
             "--input-format",
@@ -72,7 +100,6 @@ impl Chat {
             "--include-hook-events",
             "--replay-user-messages",
         ];
-        let resume = recorded(root, session).is_some_and(|file| file.exists());
         let mut process = Command::new(program)
             .args(words)
             .args(["-p", "--verbose", "--permission-prompt-tool", "stdio"])

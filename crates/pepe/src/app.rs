@@ -239,6 +239,8 @@ pub enum Event {
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
     Chat(PathBuf, crate::chat::Told),
+    /// Запуск чата Claude со стенограммой по этому пути готов либо текст ошибки.
+    Launched(PathBuf, Result<crate::chat::Launch, String>),
     /// Команда языкового сервера модуля языка с этим номером готова; `None` - сервера нет.
     Provided(usize, Result<Option<crate::lsp::Program>, String>),
     /// Ответ языкового сервера с этим номером запуска.
@@ -926,8 +928,8 @@ impl App {
         Ok(())
     }
 
-    /// Срабатывают наступившие сроки (проверка после набора, подсказка о слове); возвращает
-    /// ближайший оставшийся: к нему цикл событий проснётся.
+    /// Срабатывают наступившие сроки (проверка после набора, правка языковому серверу, подсказка
+    /// о слове); возвращает ближайший оставшийся: к нему цикл событий проснётся.
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
         if self.hint.linger_at.is_some_and(|at| at <= now) {
@@ -945,9 +947,11 @@ impl App {
         if self.talk.retext_at.is_some_and(|at| at <= now) {
             self.retext();
         }
+        let told = self.settle_servers(now);
 
         (self.hint.linger_at.into_iter())
             .chain(check)
+            .chain(told)
             .chain(self.find.grep.due)
             .chain(self.talk.retext_at)
             .min()
@@ -1294,6 +1298,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Chats(chats) => return self.listed(chats),
             Event::Chat(script, told) => return self.chatted(&script, told),
+            Event::Launched(script, launch) => return self.launched(script, launch),
             Event::Provided(module, command) => return self.provided(module, command),
             Event::Served(id, message) => return self.served(id, message),
             Event::Stopped(id) => return self.stopped(id),

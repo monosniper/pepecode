@@ -89,6 +89,8 @@ pub(super) struct Service {
 
 /// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
 const SHORT_LIFE: Duration = Duration::from_secs(60);
+/// Пауза набора, после которой правка уходит языковому серверу.
+const TYPING: Duration = Duration::from_millis(300);
 
 /// Работы сервера (индексация проекта) по его уведомлениям `$/progress` и
 /// `indexingStarted`/`indexingEnded`.
@@ -211,7 +213,8 @@ impl App {
     }
 
     /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
-    /// сервер присылает ошибки файла.
+    /// сервер присылает ошибки файла. Новый файл уходит сразу, правка открытого - после паузы
+    /// набора (`Servers::due`), вместе с вопросом о семантических токенах.
     pub(super) fn tell_server(&mut self, index: usize) {
         let Some(language) = self.language(index) else {
             return;
@@ -223,33 +226,64 @@ impl App {
         if !editor.buffer().is_supported() {
             return;
         }
-        let file = editor.buffer().path();
-        if service
-            .opened
-            .get(file)
-            .is_some_and(|(known, _)| *known == editor.buffer().revision())
-        {
+        let (file, revision) = (editor.buffer().path(), editor.buffer().revision());
+        match service.opened.get(file) {
+            Some(&(known, _)) if known == revision => {}
+            Some(_) => {
+                let file = file.to_owned();
+                self.lsp.due.insert(file, Instant::now() + TYPING);
+            }
+            None => {
+                tell(
+                    service,
+                    file.to_owned(),
+                    language,
+                    revision,
+                    editor.buffer().snapshot(),
+                );
+                ask_tokens(service, file, revision);
+            }
+        }
+    }
+
+    /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
+    /// и вопрос о семантических токенах.
+    fn tell_settled(&mut self, path: &Path) {
+        let Some(index) = self.tab_of(path) else {
             return;
-        }
+        };
+        let Some(language) = self.language(index) else {
+            return;
+        };
+        let editor = &self.tabs[index];
+        let Some(service) = self.lsp.ready(language, false) else {
+            return;
+        };
         let revision = editor.buffer().revision();
-        tell(
-            service,
-            file.to_owned(),
-            language,
-            revision,
-            editor.buffer().snapshot(),
-        );
-        // Семантические токены нового текста: прежний вопрос о файле забывается.
-        if !service.legend.is_empty() {
-            let file = file.to_owned();
-            // Прежний вопрос о токенах файла отменяется и у сервера: ответ устарел бы.
-            service.cancel(|asked| matches!(asked, Asked::Tokens(known, _) if *known == file));
-            let document = json!({"textDocument": {"uri": lsp::uri(&file)}});
-            let id = service
-                .server
-                .request("textDocument/semanticTokens/full", document);
-            service.asked.insert(id, Asked::Tokens(file, revision));
+        if service.opened.get(path).map(|&(known, _)| known) != Some(revision) {
+            tell(
+                service,
+                path.to_owned(),
+                language,
+                revision,
+                editor.buffer().snapshot(),
+            );
         }
+        ask_tokens(service, path, revision);
+    }
+
+    /// Срабатывают наступившие паузы набора; возвращает ближайший оставшийся срок.
+    pub(super) fn settle_servers(&mut self, now: Instant) -> Option<Instant> {
+        let ripe: Vec<PathBuf> = (self.lsp.due.iter())
+            .filter(|&(_, &at)| at <= now)
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in ripe {
+            self.lsp.due.remove(&path);
+            self.tell_settled(&path);
+        }
+
+        self.lsp.due.values().min().copied()
     }
 
     /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
@@ -675,6 +709,20 @@ pub(super) fn tell(
     }
 }
 
+/// Спрашивает семантические токены текста `revision` файла `file`; прежний вопрос о них
+/// отменяется и у сервера: ответ устарел бы.
+fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
+    if service.legend.is_empty() {
+        return;
+    }
+    service.cancel(|asked| matches!(asked, Asked::Tokens(known, _) if known == file));
+    let document = json!({"textDocument": {"uri": lsp::uri(file)}});
+    let id = (service.server).request("textDocument/semanticTokens/full", document);
+    service
+        .asked
+        .insert(id, Asked::Tokens(file.to_owned(), revision));
+}
+
 /// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
 pub(super) fn send(service: &mut Service, question: Question) {
     let (address, revision) = (lsp::uri(&question.file), question.revision);
@@ -728,6 +776,8 @@ pub(super) struct Servers {
     pub(super) indexed: Option<u64>,
     /// Вопрос о местах, заданный, пока сервер языка готовился, точка списка и файл.
     pub(super) wish: Option<(Places, Spot, PathBuf)>,
+    /// Файлы с правкой, которая уйдёт серверу после паузы набора, и срок паузы.
+    pub(super) due: HashMap<PathBuf, Instant>,
 }
 
 impl Servers {
@@ -766,6 +816,19 @@ mod tests {
         assert!(app.lsp.services.is_empty());
         app.define(Places::Definition, None);
         assert!(app.lsp.services.contains_key(&command));
+    }
+
+    #[test]
+    fn edit_reaches_the_server_after_the_typing_pause() {
+        let (mut app, _events) = crate::app::tests::with_tab("typed.php", "<?php\n");
+        let (typed, other) = (PathBuf::from("/p/typed.php"), PathBuf::from("/p/other.php"));
+        let now = Instant::now();
+        app.lsp.due.insert(typed.clone(), now);
+        app.lsp.due.insert(other.clone(), now + TYPING);
+        assert_eq!(app.settle_servers(now), Some(now + TYPING));
+        assert!(!app.lsp.due.contains_key(&typed) && app.lsp.due.contains_key(&other));
+        assert_eq!(app.settle_servers(now + TYPING), None);
+        assert!(app.lsp.due.is_empty());
     }
 
     #[test]
