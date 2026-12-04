@@ -19,7 +19,7 @@ use std::{
 
 use pepe_core::Snapshot;
 
-use super::{App, Event, problems::Problem};
+use super::{App, Event, Proxy, problems::Problem};
 use crate::{
     process::{self, LOCAL},
     settings::Check,
@@ -211,7 +211,7 @@ fn coalesce(jobs: impl Iterator<Item = Job>) -> (Option<Job>, Option<Job>) {
 }
 
 /// Рабочий поток проверок: задания, накопившиеся за прогон прошлого, сливаются (`coalesce`).
-fn worker(proxy: winit::event_loop::EventLoopProxy<Event>) -> Sender<Job> {
+fn worker(proxy: Proxy) -> Sender<Job> {
     let (jobs, queue) = mpsc::channel::<Job>();
     thread::spawn(move || {
         while let Ok(first) = queue.recv() {

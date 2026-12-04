@@ -18,7 +18,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     platform::wayland::WindowAttributesExtWayland,
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
     window::{CursorIcon, ResizeDirection, Window, WindowId},
@@ -184,6 +184,7 @@ enum Zone {
 }
 
 /// Что делать с областью просмотра после команды.
+#[derive(Clone, Copy)]
 enum Follow {
     /// Не трогать.
     Stay,
@@ -191,6 +192,24 @@ enum Follow {
     Reveal,
     /// Проехать доездом столько строк вместе с курсором.
     Glide(f64),
+}
+
+/// Отправка событий фоновых потоков в цикл событий.
+#[derive(Clone)]
+pub struct Proxy(Arc<dyn Fn(Event) -> Result<(), Closed> + Send + Sync>);
+
+/// Цикл событий завершён: событие некому принять.
+#[derive(Debug)]
+pub struct Closed;
+
+impl Proxy {
+    pub fn new(send: impl Fn(Event) -> Result<(), Closed> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(send))
+    }
+
+    pub fn send_event(&self, event: Event) -> Result<(), Closed> {
+        (self.0)(event)
+    }
 }
 
 /// Результат работы фонового потока.
@@ -216,8 +235,8 @@ pub enum Event {
     Checked(checks::Checked),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
     Informed(u64, info::Info),
-    /// Файлы проекта, пути от его корня: для быстрого открытия.
-    Files(Vec<String>),
+    /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия.
+    Files(PathBuf, Vec<String>),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(PathBuf, Result<syntax::Parsed, String>),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
@@ -385,11 +404,77 @@ struct App {
     guard: Guard,
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
-    proxy: EventLoopProxy<Event>,
+    proxy: Proxy,
     error: Option<Box<dyn Error>>,
 }
 
 impl App {
+    fn new(settings: settings::Settings, proxy: Proxy) -> Self {
+        let mut app = App {
+            history: Default::default(),
+            talk: Default::default(),
+            defs: Default::default(),
+            find: Default::default(),
+            mouse: Default::default(),
+            lsp: Default::default(),
+            file_ops: Default::default(),
+            session: Default::default(),
+            review: Default::default(),
+            checks: Default::default(),
+            hint: Default::default(),
+            phrasing: Default::default(),
+            style_cards: Default::default(),
+            busy: Default::default(),
+            painter: Painter::new(),
+            clipboard: None,
+            pasting: None,
+            notice: None,
+            syntax: Some(syntax::start(proxy.clone())),
+            views: HashMap::new(),
+            shown_frame: None,
+            parsed: HashMap::new(),
+            preview_queue: None,
+            settings: settings.clone(),
+            setup: None,
+            tune_pending: Vec::new(),
+            report: Vec::new(),
+            menu: None,
+            watcher: None,
+            preview_shown: true,
+            surface: None,
+            tabs: Vec::new(),
+            active: 0,
+            tree: Tree::new(PathBuf::new()),
+            split: Split {
+                panel: 0.0,
+                tab_rows: 1,
+                zoom: settings.zoom,
+                blame: 0.0,
+                preview: false,
+                share: 0.5,
+            },
+            kept: PANEL_WIDTH,
+            browsing: false,
+            tab_top: 0,
+            tabs_drag: 0.0,
+            scroller: Scroller::new(Instant::now()),
+            sideways: Scroller::new(Instant::now()),
+            tree_glide: Scroller::new(Instant::now()),
+            shown: 0.0,
+            scrolled: None,
+            focused: false,
+            blinked: Instant::now(),
+            caret: true,
+            guard: Guard::default(),
+            saver: None,
+            proxy,
+            error: None,
+        };
+        app.painter.set_theme(app.settings.theme);
+
+        app
+    }
+
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
         let attributes = Window::default_attributes()
             .with_title(self.title())
@@ -972,10 +1057,16 @@ impl App {
     /// Применяет команду и ведёт область просмотра за курсором. Начатое движение прерывается,
     /// предупреждение в строке статуса гаснет.
     fn act(&mut self, command: Command, follow: Follow) {
+        // Экран настроек стоит на месте редактора: скрытый текст не правится и не движется.
+        if self.setup.is_some() {
+            return;
+        }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
         let view = self.peek_view();
         let asking = self.question().is_some();
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
+        // Без окна (в тестах) команда применяется без следования области просмотра.
+        let window = self.surface.as_ref().map(Surface::window);
+        let Some(editor) = self.tabs.get_mut(self.active) else {
             return;
         };
         let edits = command.changes_text();
@@ -998,42 +1089,46 @@ impl App {
         let before = editor.state();
         let changed = editor.apply(command);
         let edited = editor.state() != before;
-        let shift = |glide| {
+        let shift = |window, glide| {
             follow_cursor(
                 editor.row_of(editor.cursor().line) as f64,
                 editor.top(),
                 (editor.rows() - 1) as f64,
-                view.map_or_else(|| rows(surface.window(), self.split), |view| view.0) as f64,
+                view.map_or_else(|| rows(window, self.split), |view| view.0) as f64,
                 glide,
             )
         };
-        let scrolled = match follow {
-            Follow::Stay => false,
-            Follow::Reveal => {
-                let shift = shift(0.0);
+        let scrolled = match (follow, window) {
+            (Follow::Stay, _) | (_, None) => false,
+            (Follow::Reveal, Some(window)) => {
+                let shift = shift(window, 0.0);
 
                 editor.apply(Command::Scroll(shift))
             }
-            Follow::Glide(lines) => {
-                let shift = shift(lines);
+            (Follow::Glide(lines), Some(window)) => {
+                let shift = shift(window, lines);
                 self.scroller.push(shift, Instant::now());
 
                 shift != 0.0
             }
         };
         // По горизонтали область просмотра встаёт к курсору сразу.
-        let slid = !matches!(follow, Follow::Stay) && {
-            let window = surface.window();
-            let scale = scale(window, self.split);
-            let width = view.map_or(pane(window, self.split).width, |view| view.1);
-            let columns = self.painter.text_columns(width, scale, editor);
-            let column = paint::cursor_column(editor);
-            let shift = reveal(column, column + 1.0, editor.left(), columns);
+        let slid = match window {
+            Some(window) if !matches!(follow, Follow::Stay) => {
+                let scale = scale(window, self.split);
+                let width = view.map_or(pane(window, self.split).width, |view| view.1);
+                let columns = self.painter.text_columns(width, scale, editor);
+                let column = paint::cursor_column(editor);
+                let shift = reveal(column, column + 1.0, editor.left(), columns);
 
-            editor.apply(Command::Shift(shift))
+                editor.apply(Command::Shift(shift))
+            }
+            _ => false,
         };
-        if changed || scrolled || slid || noticed {
-            surface.window().request_redraw();
+        if let Some(window) = window
+            && (changed || scrolled || slid || noticed)
+        {
+            window.request_redraw();
         }
         if edited {
             self.text_changed(self.active);
@@ -1315,7 +1410,7 @@ impl ApplicationHandler<Event> for App {
             Event::Viewed(_) => Some(Work::Viewing),
             Event::Switched(_) => Some(Work::Switching),
             Event::Connected(_) => Some(Work::Connecting),
-            Event::Found(..) | Event::Files(_) | Event::Chats(_) => Some(Work::Searching),
+            Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
             _ => None,
         };
         if done.is_some_and(|done| self.busy.finish(done)) {
@@ -1352,7 +1447,7 @@ impl ApplicationHandler<Event> for App {
 
             Event::Checked(checked) => return self.checked(checked),
             Event::Informed(id, info) => return self.informed(id, info),
-            Event::Files(files) => return self.files(files),
+            Event::Files(root, files) => return self.files(&root, files),
             Event::Blamed(path, asked, lines) => return self.blamed(path, asked, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => return self.tuned(written),
@@ -1799,72 +1894,13 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     }
     let event_loop = EventLoop::<Event>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
-    let mut app = App {
-        history: Default::default(),
-        talk: Default::default(),
-        defs: Default::default(),
-        find: Default::default(),
-        mouse: Default::default(),
-        lsp: Default::default(),
-        file_ops: Default::default(),
-        session: Default::default(),
-        review: vcs::Vcs {
-            base,
-            label,
-            ..Default::default()
-        },
-        checks: Default::default(),
-        hint: Default::default(),
-        phrasing: Default::default(),
-        style_cards: Default::default(),
-        busy: Default::default(),
-        painter: Painter::new(),
-        clipboard: None,
-        pasting: None,
-        notice: problems.into_iter().next(),
-        syntax: Some(syntax::start(proxy.clone())),
-        views: HashMap::new(),
-        shown_frame: None,
-        parsed: HashMap::new(),
-        preview_queue: None,
-        settings: settings.clone(),
-        setup: None,
-        tune_pending: Vec::new(),
-        report: Vec::new(),
-        menu: None,
-        watcher: None,
-        preview_shown: true,
-
-        surface: None,
-        tabs: Vec::new(),
-        active: 0,
-        tree: Tree::new(PathBuf::new()),
-        split: Split {
-            panel: 0.0,
-            tab_rows: 1,
-            zoom: settings.zoom,
-            blame: 0.0,
-            preview: false,
-            share: 0.5,
-        },
-        kept: PANEL_WIDTH,
-        browsing: false,
-        tab_top: 0,
-        tabs_drag: 0.0,
-        scroller: Scroller::new(Instant::now()),
-        sideways: Scroller::new(Instant::now()),
-        tree_glide: Scroller::new(Instant::now()),
-        shown: 0.0,
-        scrolled: None,
-        focused: false,
-        blinked: Instant::now(),
-        caret: true,
-        guard: Guard::default(),
-        saver: None,
-        proxy,
-        error: None,
-    };
-    app.painter.set_theme(settings.theme);
+    let mut app = App::new(
+        settings,
+        Proxy::new(move |event| proxy.send_event(event).map_err(|_| Closed)),
+    );
+    app.review.base = base;
+    app.review.label = label;
+    app.notice = problems.into_iter().next();
     if let Some(root) = root {
         app.open_project(root);
         app.review(false);
@@ -1937,6 +1973,57 @@ fn paint_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
+    pub(super) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
+        let (sender, events) = std::sync::mpsc::channel();
+        let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| Closed));
+
+        (App::new(settings::Settings::default(), proxy), events)
+    }
+
+    /// Окно без дисплея с вкладкой файла `name` с текстом `text`.
+    pub(super) fn with_tab(name: &str, text: &str) -> (App, std::sync::mpsc::Receiver<Event>) {
+        let path = std::env::temp_dir().join(format!("pepe-app-{}-{name}", std::process::id()));
+        fs::write(&path, text).unwrap();
+        let buffer = Buffer::open(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let (mut app, events) = headless();
+        app.tabs.push(Editor::new(buffer));
+
+        (app, events)
+    }
+
+    pub(super) fn text(app: &App) -> String {
+        let buffer = app.tabs[app.active].buffer();
+        (0..buffer.line_count())
+            .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn project_switch_forgets_search_and_files() {
+        let (mut app, _events) = headless();
+        let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
+        app.tree = Tree::new(old.clone());
+        app.files(&old, vec!["a.php".into()]);
+        assert_eq!(app.find.files.len(), 1);
+        app.find.listing = true;
+        let start = Cursor { line: 0, column: 0 };
+        app.find.peek_at = Some((old.join("a.php"), start, start));
+        let ranked = app.find.ranked;
+        app.find.forget_project();
+        app.tree = Tree::new(new.clone());
+        assert!(app.find.files.is_empty() && app.find.hits.is_empty());
+        assert!(!app.find.listing && app.find.peek_at.is_none());
+        assert!(app.find.ranked > ranked);
+        // Список прежнего проекта, дочитанный после смены, отбрасывается.
+        app.files(&old, vec!["a.php".into()]);
+        assert!(app.find.files.is_empty());
+        app.files(&new, vec!["b.php".into()]);
+        assert_eq!(*app.find.files, ["b.php"]);
+    }
 
     #[test]
     fn status_tail_tells_what_runs_in_the_background() {

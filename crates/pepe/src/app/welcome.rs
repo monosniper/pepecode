@@ -72,6 +72,7 @@ impl App {
         }
         self.checks.checked.clear();
         self.checks.seen.clear();
+        self.find.forget_project();
         self.tree = Tree::new(root.clone());
         self.tree_glide.stop();
         self.split.panel = self.kept;

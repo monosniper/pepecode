@@ -13,9 +13,8 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use winit::event_loop::EventLoopProxy;
 
-use crate::app::Event;
+use crate::app::{Event, Proxy};
 
 /// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
 pub type Stamp = (Option<SystemTime>, u64);
@@ -36,7 +35,7 @@ pub struct Job {
 
 /// Пишет файлы `jobs` в фоновом потоке: отметку каждого записанного или отвергнутого файла
 /// присылает событием `Stamped`, итог всех - событием `Saved`.
-pub fn spawn(jobs: Vec<Job>, proxy: EventLoopProxy<Event>) -> JoinHandle<()> {
+pub fn spawn(jobs: Vec<Job>, proxy: Proxy) -> JoinHandle<()> {
     thread::spawn(move || {
         let saved = (jobs.into_iter())
             .map(|job| {

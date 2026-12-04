@@ -14,9 +14,8 @@ use std::{
 
 use pepe_core::Snapshot;
 use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
-use winit::event_loop::EventLoopProxy;
 
-use crate::app::Event;
+use crate::app::{Event, Proxy};
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
@@ -1176,7 +1175,7 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
 
 /// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
 /// событием `Colored`; грамматика языка готовится при первом его файле.
-pub fn start(proxy: EventLoopProxy<Event>) -> Sender<Request> {
+pub fn start(proxy: Proxy) -> Sender<Request> {
     let (sender, requests) = mpsc::channel();
     thread::spawn(move || {
         let mut grammars = HashMap::new();

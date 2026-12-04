@@ -16,9 +16,11 @@ use hayro::{
     PixmapSettings, RenderCache, RenderSettings, hayro_syntax::Pdf,
     vello_cpu::color::palette::css::WHITE,
 };
-use winit::event_loop::EventLoopProxy;
 
-use crate::{app::Event, picture::Picture};
+use crate::{
+    app::{Event, Proxy},
+    picture::Picture,
+};
 
 /// Файл крупнее этого не открывается.
 const MAX_FILE: u64 = 256 << 20;
@@ -70,7 +72,7 @@ pub fn is_pdf(path: &Path) -> bool {
 
 /// Разбирает файл и запускает его поток отрисовки: вызывать не из UI-потока. Поток живёт,
 /// пока жив `Document`.
-pub fn open(path: &Path, proxy: EventLoopProxy<Event>) -> Result<Document, String> {
+pub fn open(path: &Path, proxy: Proxy) -> Result<Document, String> {
     let size = std::fs::metadata(path)
         .map_err(|error| error.to_string())?
         .len();
@@ -125,7 +127,7 @@ fn render<'a>(
     cache: &RenderCache<'a>,
     job: Job,
     path: &Path,
-    proxy: &EventLoopProxy<Event>,
+    proxy: &Proxy,
 ) -> Result<(), ()> {
     let Some(picture) = draw(pdf, cache, job.page, job.width) else {
         return Ok(());

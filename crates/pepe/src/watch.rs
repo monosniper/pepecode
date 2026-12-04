@@ -10,9 +10,8 @@ use std::{
 };
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
-use winit::event_loop::EventLoopProxy;
 
-use crate::app::Event;
+use crate::app::{Event, Proxy};
 
 /// Сколько поток ждёт продолжения пачки событий: `git checkout` и запись через временный
 /// файл дают их очередью, и редактор получает её одним событием.
@@ -38,7 +37,7 @@ impl Watcher {
     /// Запускает поток слежки; изменения приходят событием `Disk`: пути, которых они
     /// коснулись, по одному на путь, и `true`, если очередь ядра переполнилась и часть событий
     /// потеряна.
-    pub fn start(proxy: EventLoopProxy<Event>) -> std::io::Result<Self> {
+    pub fn start(proxy: Proxy) -> std::io::Result<Self> {
         let mut inotify = Inotify::init()?;
         let watched: Watched = Arc::default();
         let (watches, shared) = (inotify.watches(), watched.clone());

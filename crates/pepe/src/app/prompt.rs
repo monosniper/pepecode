@@ -581,12 +581,16 @@ impl App {
                 .map(|file| file.to_string_lossy().into_owned())
                 .collect();
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Files(files));
+            let _ = proxy.send_event(Event::Files(root, files));
         });
     }
 
-    /// Список файлов проекта прочитан.
-    pub(super) fn files(&mut self, files: Vec<String>) {
+    /// Список файлов проекта `root` прочитан; список проекта, сменённого за время чтения,
+    /// отбрасывается.
+    pub(super) fn files(&mut self, root: &Path, files: Vec<String>) {
+        if root != self.tree.root() {
+            return;
+        }
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
         let changed = *self.find.files != files;
         self.find.files = Arc::new(files);
@@ -831,6 +835,19 @@ pub(super) struct Finder {
 }
 
 impl Finder {
+    /// Проект сменился: найденное и файлы прежнего проекта забываются, ответы на запросы
+    /// о нём отбрасываются.
+    pub(super) fn forget_project(&mut self) {
+        self.grep.clear();
+        self.files = Arc::default();
+        self.hits.clear();
+        self.hit = 0;
+        self.hits_scroll.reset();
+        self.listing = false;
+        self.peek_at = None;
+        self.ranked += 1;
+    }
+
     /// Строка `index` окошка поиска файла и символа: имя, где лежит, куски набранного.
     pub(super) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FoundRow<'a> {
         let hit = &self.hits[index];

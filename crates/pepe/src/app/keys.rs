@@ -101,57 +101,15 @@ impl App {
             return self.open_setup(if shift { setup::CONNECTIONS } else { 0 });
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
-            match letter {
-                // Предпросмотр Markdown справа от текста включается и выключается.
-                'v' if shift => {
-                    self.preview_shown = !self.preview_shown;
-                    self.redraw();
-                }
-                // Колонка авторов - вид, а не правка: переключается и из панели файлов.
-                'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
-                // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую, а пока
-                // открывается файл - в прежний.
-                'z' | 'y' | 'a' | 'x' | 'v' | 'd' if self.browsing || self.opening() => {}
-                // Удержание клавиши не ставит запись в очередь повторно.
-                's' if !event.repeat && !self.tabs.is_empty() => {
-                    // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
-                    // начинается с него заново, а ошибка записи видна в строке статуса.
-                    self.notice = None;
-                    let next = self.guard.save(None);
-                    self.follow(next, event_loop);
-                }
-                'd' => self.act(Command::Duplicate, Follow::Reveal),
-                'z' if shift => self.act(Command::Redo, Follow::Reveal),
-                'z' => self.act(Command::Undo, Follow::Reveal),
-                'y' => self.act(Command::Redo, Follow::Reveal),
-                'a' => self.act(Command::SelectAll, Follow::Stay),
-                'c' | 'x' | 'v' => self.exchange(letter),
-                'o' if !event.repeat => self.choose(),
-                'f' if shift => self.ask(Ask::Grep),
-                'f' => self.ask(Ask::Find),
-                // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
-                'p' => self.ask(Ask::File),
-                'n' if shift => self.ask(Ask::File),
-                // Ctrl+N - класс, метод или константа по части имени, как в IDEA.
-                'n' => self.ask(Ask::Symbol),
-                'l' if shift => {
-                    if self.has_project() {
-                        self.list_chats();
-                    }
-                }
-                'l' => self.ask(Ask::Chat),
-                'b' if shift => self.ask(Ask::Branch),
-                'g' if shift => self.ask(Ask::Checkout),
-                'b' if event.repeat || self.opening() => {}
-                'b' if self.mouse.modifiers.alt_key() => self.define(Places::Implementation),
-                'b' => self.define(Places::Definition),
-                // В окне просмотра сочетание возвращает список изменённых файлов.
-                'm' if shift && self.review.base.is_some() => self.review(true),
-                'm' if shift => self.ask(Ask::Review),
-                // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
-                // предупреждение.
-                'w' if !event.repeat => self.close(self.active),
-                _ => {}
+            // Удержание клавиши не ставит запись в очередь повторно.
+            if letter == 's' && !event.repeat && !self.tabs.is_empty() {
+                // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
+                // начинается с него заново, а ошибка записи видна в строке статуса.
+                self.notice = None;
+                let next = self.guard.save(None);
+                self.follow(next, event_loop);
+            } else {
+                self.chord(letter, shift, event.repeat);
             }
 
             return;
@@ -240,6 +198,57 @@ impl App {
                     self.complete(Some(&text));
                 }
             }
+        }
+    }
+
+    /// Сочетание Ctrl с буквой `letter`, кроме записи по Ctrl+S.
+    fn chord(&mut self, letter: char, shift: bool, repeat: bool) {
+        match letter {
+            // Предпросмотр Markdown справа от текста включается и выключается.
+            'v' if shift => {
+                self.preview_shown = !self.preview_shown;
+                self.redraw();
+            }
+            // Колонка авторов - вид, а не правка: переключается и из панели файлов.
+            'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
+            // Правка текста, пока клавиши принимает панель файлов или стоит экран настроек,
+            // шла бы вслепую, а пока открывается файл - в прежний.
+            'z' | 'y' | 'a' | 'x' | 'v' | 'd'
+                if self.browsing || self.opening() || self.setup.is_some() => {}
+            // Закрытие вкладки, переход и поиск в файле - о тексте, скрытом экраном настроек.
+            'w' | 'b' | 'f' if !shift && self.setup.is_some() => {}
+            'd' => self.act(Command::Duplicate, Follow::Reveal),
+            'z' if shift => self.act(Command::Redo, Follow::Reveal),
+            'z' => self.act(Command::Undo, Follow::Reveal),
+            'y' => self.act(Command::Redo, Follow::Reveal),
+            'a' => self.act(Command::SelectAll, Follow::Stay),
+            'c' | 'x' | 'v' => self.exchange(letter),
+            'o' if !repeat => self.choose(),
+            'f' if shift => self.ask(Ask::Grep),
+            'f' => self.ask(Ask::Find),
+            // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
+            'p' => self.ask(Ask::File),
+            'n' if shift => self.ask(Ask::File),
+            // Ctrl+N - класс, метод или константа по части имени, как в IDEA.
+            'n' => self.ask(Ask::Symbol),
+            'l' if shift => {
+                if self.has_project() {
+                    self.list_chats();
+                }
+            }
+            'l' => self.ask(Ask::Chat),
+            'b' if shift => self.ask(Ask::Branch),
+            'g' if shift => self.ask(Ask::Checkout),
+            'b' if repeat || self.opening() => {}
+            'b' if self.mouse.modifiers.alt_key() => self.define(Places::Implementation),
+            'b' => self.define(Places::Definition),
+            // В окне просмотра сочетание возвращает список изменённых файлов.
+            'm' if shift && self.review.base.is_some() => self.review(true),
+            'm' if shift => self.ask(Ask::Review),
+            // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
+            // предупреждение.
+            'w' if !repeat => self.close(self.active),
+            _ => {}
         }
     }
 
@@ -443,6 +452,39 @@ fn route(keys: Keys) -> Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tests::{text, with_tab};
+
+    #[test]
+    fn hidden_tab_is_not_edited_under_setup() {
+        let (mut app, _events) = with_tab("setup.txt", "abc");
+        app.act(Command::Type("x".into()), Follow::Reveal);
+        assert_eq!(text(&app), "xabc");
+        app.setup = Some((0, 0));
+        for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
+            app.chord(letter, false, false);
+        }
+        app.act(Command::Type("y".into()), Follow::Reveal);
+        assert_eq!(text(&app), "xabc");
+        assert_eq!(app.tabs.len(), 1);
+        app.chord('w', false, false);
+        assert_eq!(app.tabs.len(), 1);
+        app.setup = None;
+        app.chord('z', false, false);
+        assert_eq!(text(&app), "abc");
+    }
+
+    #[test]
+    fn paste_after_edit_is_dropped() {
+        let (mut app, _events) = with_tab("paste.txt", "abc");
+        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasted(Ok(Some("P".into())));
+        assert_eq!(text(&app), "Pabc");
+        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.act(Command::Type("x".into()), Follow::Reveal);
+        app.pasted(Ok(Some("Q".into())));
+        assert_eq!(text(&app), "Pxabc");
+        assert_eq!(app.notice.as_deref(), Some(PASTE_DROPPED));
+    }
 
     #[test]
     fn key_goes_to_whoever_waits_for_it_first() {

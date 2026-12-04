@@ -7,9 +7,7 @@ use std::{
     time::Duration,
 };
 
-use winit::event_loop::EventLoopProxy;
-
-use crate::app::Event;
+use crate::app::{Event, Proxy};
 
 /// Время, которое при выходе даётся потоку буфера обмена на завершение.
 const STOP: Duration = Duration::from_millis(500);
@@ -35,7 +33,7 @@ impl Clipboard {
     ///
     /// `display` - указатель на `wl_display`, который остаётся действительным, пока `stop`
     /// не вернёт `true`. Если поток не остановился, `drop` обрывает процесс.
-    pub unsafe fn new(display: *mut c_void, proxy: EventLoopProxy<Event>) -> Self {
+    pub unsafe fn new(display: *mut c_void, proxy: Proxy) -> Self {
         // SAFETY: требование к `display` передано вызывающему.
         let clipboard = unsafe { smithay_clipboard::Clipboard::new(display) };
         let (requests, queue) = mpsc::channel();

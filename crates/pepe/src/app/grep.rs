@@ -146,6 +146,17 @@ impl Grep {
         self.stale = true;
     }
 
+    /// Проект сменился: найденное и прошлые поиски забываются, поиск в работе отменяется.
+    pub(super) fn clear(&mut self) {
+        self.reset();
+        let (latest, peek) = (Arc::clone(&self.latest), self.peek.take());
+        *self = Self {
+            latest,
+            peek,
+            ..Self::default()
+        };
+    }
+
     /// Поиск в работе отменяется, а найденное и выбранная строка остаются - окошко, открытое
     /// снова без выделения, показывает их же.
     pub(super) fn reset(&mut self) {

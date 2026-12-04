@@ -17,9 +17,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use winit::event_loop::EventLoopProxy;
 
-use crate::app::Event;
+use crate::app::{Event, Proxy};
 
 /// Начало первой строки стенограммы: за ним каталог, в котором работает чат.
 pub const TITLE: &str = "# Claude: ";
@@ -58,7 +57,7 @@ impl Chat {
         root: &Path,
         script: PathBuf,
         session: &str,
-        proxy: EventLoopProxy<Event>,
+        proxy: Proxy,
     ) -> Result<Self, String> {
         let mut words = command.split_whitespace();
         let program = words.next().ok_or("команда claude пуста")?;

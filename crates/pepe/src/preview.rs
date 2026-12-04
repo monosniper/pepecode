@@ -12,10 +12,9 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use winit::event_loop::EventLoopProxy;
 
 use crate::{
-    app::Event,
+    app::{Event, Proxy},
     markdown::{self, Block},
 };
 
@@ -33,7 +32,7 @@ pub fn has(path: &Path) -> bool {
 
 /// Поток разбора: просьба - снимок текста файла, ответ - событие `Event::Preview`. Из
 /// накопившихся просьб о файле разбирается последняя.
-pub fn worker(proxy: EventLoopProxy<Event>) -> Sender<Snapshot> {
+pub fn worker(proxy: Proxy) -> Sender<Snapshot> {
     let (asks, queue) = mpsc::channel::<Snapshot>();
     thread::spawn(move || {
         while let Ok(first) = queue.recv() {

@@ -19,9 +19,12 @@ use std::{
 
 use pepe_core::{Buffer, Cursor, Snapshot};
 use serde_json::{Value, json};
-use winit::event_loop::EventLoopProxy;
 
-use crate::{app::Event, process::call, syntax::Language};
+use crate::{
+    app::{Event, Proxy},
+    process::call,
+    syntax::Language,
+};
 
 /// Готовая сборка языкового сервера PHP (PHPantom): версия закреплена, чтобы установка
 /// давала один и тот же сервер, а архив сверяется с его SHA-256.
@@ -59,11 +62,7 @@ pub struct Server {
 impl Server {
     /// Запускает сервер командой `command` в каталоге проекта `root`. Его ответы приходят
     /// событием `Served`, конец работы - событием `Stopped`.
-    pub fn start(
-        command: &[OsString],
-        root: &Path,
-        proxy: EventLoopProxy<Event>,
-    ) -> Result<Self, String> {
+    pub fn start(command: &[OsString], root: &Path, proxy: Proxy) -> Result<Self, String> {
         if command.is_empty() {
             return Err("команда сервера пуста".into());
         }
