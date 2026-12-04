@@ -2116,6 +2116,23 @@ mod tests {
     }
 
     #[test]
+    fn preview_is_parsed_only_when_shown() {
+        let (mut app, _events) = with_tab("shown.md", "# a");
+        let path = app.tabs[0].buffer().path().to_owned();
+        app.preview_shown = false;
+        app.text_changed(0);
+        assert!(
+            app.parsed
+                .get(&path)
+                .is_none_or(|parsed| parsed.preview_asked.is_none())
+        );
+        app.preview_shown = true;
+        app.ask_preview();
+        let revision = app.tabs[0].buffer().revision();
+        assert_eq!(app.parsed[&path].preview_asked, Some(revision));
+    }
+
+    #[test]
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(app.caret_drawn());

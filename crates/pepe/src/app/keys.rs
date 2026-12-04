@@ -208,6 +208,7 @@ impl App {
             // Предпросмотр Markdown справа от текста включается и выключается.
             'v' if shift => {
                 self.preview_shown = !self.preview_shown;
+                self.ask_preview();
                 self.redraw();
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.

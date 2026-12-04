@@ -52,6 +52,8 @@ pub(super) struct Parsed {
     pub(super) up_lines: Arc<Vec<usize>>,
     /// Готовое для предпросмотра справа (Markdown, таблица), разобранное в фоне.
     pub(super) preview: Option<crate::preview::Preview>,
+    /// Номер текста, разбор которого для предпросмотра уже спрошен.
+    pub(super) preview_asked: Option<u64>,
     /// Строки, изменённые от ревизии просмотра, по сведениям git.
     pub(super) changes: Arc<Vec<usize>>,
     /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
@@ -69,17 +71,9 @@ impl Parsed {
             || !self.foldable.is_empty()
             || !self.contracts.is_empty()
             || !self.up_lines.is_empty();
-        let preview = self.preview.take();
-        let changes = std::mem::take(&mut self.changes);
-        let blame = self.blame.take();
-        let blame_asked = self.blame_asked;
-        *self = Self {
-            preview,
-            changes,
-            blame,
-            blame_asked,
-            ..Self::default()
-        };
+        (self.colors, self.plain, self.tokens) = (None, None, None);
+        (self.foldable, self.contracts) = Default::default();
+        (self.heirs, self.ups, self.up_lines) = Default::default();
 
         had
     }

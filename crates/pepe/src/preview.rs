@@ -2,8 +2,7 @@
 //! CSV и TSV - в разметку таблицы. Отрисовка берёт готовое.
 
 use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         mpsc::{self, Sender},
@@ -31,16 +30,13 @@ pub fn has(path: &Path) -> bool {
 }
 
 /// Поток разбора: просьба - снимок текста файла, ответ - событие `Event::Preview`. Из
-/// накопившихся просьб о файле разбирается последняя.
+/// накопившихся просьб о файле разбирается последняя, от пришедшей позже всех.
 pub fn worker(proxy: Proxy) -> Sender<Snapshot> {
     let (asks, queue) = mpsc::channel::<Snapshot>();
     thread::spawn(move || {
         while let Ok(first) = queue.recv() {
-            let latest: HashMap<PathBuf, Snapshot> = (std::iter::once(first)
-                .chain(queue.try_iter()))
-            .map(|text| (text.path().to_owned(), text))
-            .collect();
-            for (path, text) in latest {
+            let all = std::iter::once(first).chain(queue.try_iter());
+            for (path, text) in crate::syntax::newest_first(all, Snapshot::path) {
                 let mut bytes = Vec::new();
                 // Запись в память не отказывает.
                 let _ = text.write_to(&mut bytes);
@@ -133,7 +129,6 @@ pub fn cells(line: &str, separator: char) -> Vec<String> {
             }
             '"' => quoted = !quoted,
             _ if sign == separator && !quoted => cells.push(String::new()),
-            '\r' if signs.peek().is_none() => {}
             _ => cell.push(sign),
         }
     }
@@ -151,7 +146,6 @@ mod tests {
             cells("a,\"b,c\",\"d \"\"e\"\"\"", ','),
             ["a", "b,c", "d \"e\""]
         );
-        assert_eq!(cells("a;b\r", ';'), ["a", "b"]);
         assert_eq!(separator("id;name;\"x,y\""), ';');
         assert_eq!(separator("a\tb\tc"), '\t');
         assert_eq!(separator("одно"), ',');
@@ -161,5 +155,7 @@ mod tests {
     fn lone_carriage_return_ends_a_row() {
         let shape = measure("a,b\rcccccccc,dddddddd");
         assert_eq!(shape.widths, [8, 8]);
+        let shape = measure("aaaa,b\r\nc,dddd\r\n");
+        assert_eq!(shape.widths, [4, 4]);
     }
 }

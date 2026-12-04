@@ -37,10 +37,11 @@ impl ArchiveView {
         }
     }
 
-    /// Подпись кнопки распаковки.
+    /// Подпись кнопки распаковки; пока список читается, имя места распаковки неизвестно.
     pub(super) fn button(&self) -> String {
         match (self.unpacking, &self.target, self.format) {
-            (true, ..) | (_, None, _) => "Распаковка…".into(),
+            (true, ..) => "Распаковка…".into(),
+            (_, None, _) => "Распаковать".into(),
             (_, Some(name), Format::Gz) => format!("Распаковать в файл {name}"),
             (_, Some(name), _) => format!("Распаковать в папку {name}/"),
         }

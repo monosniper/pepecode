@@ -313,6 +313,7 @@ impl App {
         self.aim();
         self.painter.forget();
         self.blame_shown();
+        self.ask_preview();
 
         self.slide_tabs(0, true);
         self.blinked = Instant::now();

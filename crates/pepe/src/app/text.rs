@@ -20,17 +20,32 @@ impl App {
         if !ViewKind::of(self.tabs[index].buffer().path()).edits_text() {
             return;
         }
-        // Предпросмотр справа (Markdown, таблица) разбирается в фоне по каждому новому тексту.
-        if crate::preview::has(self.tabs[index].buffer().path()) {
-            let proxy = self.proxy.clone();
-            let queue = self
-                .preview_queue
-                .get_or_insert_with(|| crate::preview::worker(proxy));
-            let _ = queue.send(self.tabs[index].buffer().snapshot());
-        }
+        self.ask_preview();
         self.highlight(index);
         self.tell_server(index);
         self.check_soon(index);
+    }
+
+    /// Предпросмотр справа (Markdown, таблица) показанной вкладки разбирается в фоне, если он
+    /// включён и для нынешнего текста ещё не спрошен. Скрытые вкладки ждут показа.
+    pub(super) fn ask_preview(&mut self) {
+        let Some(buffer) = (self.tabs.get(self.active)).map(pepe_core::Editor::buffer) else {
+            return;
+        };
+        let path = buffer.path();
+        if !self.preview_shown || !crate::preview::has(path) || !ViewKind::of(path).edits_text() {
+            return;
+        }
+        let parsed = self.parsed.entry(path.to_owned()).or_default();
+        if parsed.preview_asked == Some(buffer.revision()) {
+            return;
+        }
+        parsed.preview_asked = Some(buffer.revision());
+        let proxy = self.proxy.clone();
+        let queue = self
+            .preview_queue
+            .get_or_insert_with(|| crate::preview::worker(proxy));
+        let _ = queue.send(buffer.snapshot());
     }
 
     /// Предпросмотр файла `path` разобран.

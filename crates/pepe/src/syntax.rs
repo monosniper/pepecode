@@ -1206,14 +1206,28 @@ pub fn preview_colors(language: Language, text: &[u8]) -> Option<Colors> {
 
 /// Ждёт просьбу и забирает все накопившиеся: для каждого файла остаётся последняя.
 /// `None` - очередь закрыта.
-fn latest(requests: &Receiver<Request>) -> Option<HashMap<PathBuf, Request>> {
+fn latest(requests: &Receiver<Request>) -> Option<Vec<(PathBuf, Request)>> {
     let first = requests.recv().ok()?;
-    let mut pending = HashMap::new();
-    for request in std::iter::once(first).chain(requests.try_iter()) {
-        pending.insert(request.text.path().to_owned(), request);
-    }
+    let all = std::iter::once(first).chain(requests.try_iter());
 
-    Some(pending)
+    Some(newest_first(all, |request| request.text.path()))
+}
+
+/// Последняя просьба о каждом файле, от пришедшей позже всех: это почти всегда показанная
+/// вкладка, её текст меняется последним.
+pub fn newest_first<T>(
+    asks: impl IntoIterator<Item = T>,
+    path: impl Fn(&T) -> &Path,
+) -> Vec<(PathBuf, T)> {
+    let mut pending: Vec<(PathBuf, T)> = Vec::new();
+    for ask in asks {
+        let file = path(&ask).to_owned();
+        pending.retain(|(known, _)| *known != file);
+        pending.push((file, ask));
+    }
+    pending.reverse();
+
+    pending
 }
 
 #[cfg(test)]
@@ -1241,6 +1255,14 @@ mod tests {
 
         (colored.iter())
             .any(|(part, kind)| part == text && (*kind == class || base(*kind) == class.0))
+    }
+
+    #[test]
+    fn newest_ask_goes_first_once_per_file() {
+        let asks = [("a", 1), ("b", 2), ("a", 3), ("c", 4)];
+        let order = newest_first(asks, |(file, _)| Path::new(file));
+        let order: Vec<_> = order.into_iter().map(|(_, (_, number))| number).collect();
+        assert_eq!(order, [4, 3, 2]);
     }
 
     /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
