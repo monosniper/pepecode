@@ -42,6 +42,8 @@ pub struct Tree {
     top: f64,
     /// Строка, выбранная клавиатурой или щелчком; хранится путём, чтобы пережить вставку строк.
     selected: Option<PathBuf>,
+    /// Номер строки `selected`, пересчитанный при каждой смене строк или выбора.
+    row: Option<usize>,
 }
 
 impl Tree {
@@ -51,6 +53,7 @@ impl Tree {
             nodes: Vec::new(),
             top: 0.0,
             selected: None,
+            row: None,
         }
     }
 
@@ -68,9 +71,12 @@ impl Tree {
 
     /// Номер выбранной строки.
     pub fn selected(&self) -> Option<usize> {
-        let selected = self.selected.as_deref()?;
+        self.row
+    }
 
-        self.nodes.iter().position(|node| node.path == selected)
+    fn find_selected(&mut self) {
+        let selected = self.selected.as_deref();
+        self.row = selected.and_then(|path| self.nodes.iter().position(|node| node.path == path));
     }
 
     /// Выбирает строку `index`; номер за концом дерева - последнюю.
@@ -80,12 +86,14 @@ impl Tree {
             .nodes
             .get(index.min(last))
             .map(|node| node.path.clone());
+        self.find_selected();
     }
 
     /// Выбирает строку с путём `path`; её может ещё не быть в дереве: выбор встанет на неё,
     /// когда её каталог будет прочитан.
     pub fn choose(&mut self, path: PathBuf) {
         self.selected = Some(path);
+        self.find_selected();
     }
 
     /// Двигает выбор на `rows` строк; без выбранной строки выбирает первую.
@@ -161,6 +169,7 @@ impl Tree {
             fresh.extend(under.iter().take_while(|node| node.depth > depth).cloned());
         }
         self.nodes.splice(at..at, fresh);
+        self.find_selected();
 
         true
     }
@@ -180,6 +189,7 @@ impl Tree {
                 self.select(index);
             }
             self.nodes.drain(index + 1..end);
+            self.find_selected();
 
             return None;
         }

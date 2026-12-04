@@ -39,18 +39,24 @@ impl Problem {
 }
 
 impl App {
-    /// Ошибки файла `file` для показа: от языкового сервера и от своих проверок.
+    /// Ошибки файла `file` для показа: от языкового сервера и от своих проверок. Позиции
+    /// сервера хранятся в единицах UTF-16 и у открытого файла переводятся в символы по его
+    /// тексту; закрытому нужны только строки - для отметок в дереве.
     pub(super) fn remerge(&mut self, file: &Path) {
-        let served = self
-            .checks
-            .served
-            .values()
-            .filter_map(|files| files.get(file));
-        let all: Vec<Problem> = served
+        let buffer = self.tab_of(file).map(|index| self.tabs[index].buffer());
+        let served = (self.checks.served.values())
+            .filter_map(|files| files.get(file))
             .flatten()
-            .chain(self.checks.checked.get(file).into_iter().flatten())
-            .cloned()
-            .collect();
+            .map(|problem| match buffer {
+                Some(buffer) => Problem {
+                    start: lsp::cursor(buffer, problem.start.line, problem.start.column),
+                    end: lsp::cursor(buffer, problem.end.line, problem.end.column),
+                    ..problem.clone()
+                },
+                None => problem.clone(),
+            });
+        let own = self.checks.checked.get(file).into_iter().flatten().cloned();
+        let all: Vec<Problem> = served.chain(own).collect();
         let was_broken = self
             .checks
             .problems
@@ -105,17 +111,7 @@ impl App {
         else {
             return;
         };
-        let mut problems = problems(params);
-        // Позиции сервера - в единицах UTF-16: у открытого файла они переводятся в символы по
-        // его тексту. Закрытому файлу нужны только строки - для отметок в дереве.
-        if let Some(index) = self.tab_of(&file) {
-            let buffer = self.tabs[index].buffer();
-            for problem in &mut problems {
-                for point in [&mut problem.start, &mut problem.end] {
-                    *point = lsp::cursor(buffer, point.line, point.column);
-                }
-            }
-        }
+        let problems = problems(params);
         let served = self.checks.served.entry(server).or_default();
         if problems.is_empty() {
             served.remove(&file);
@@ -128,7 +124,16 @@ impl App {
     /// Нажатие у правого края на отметку строки с ошибкой: курсор встаёт к первой ошибке этой
     /// строки, строка - в середину экрана. `false` - отметки под указателем нет.
     pub(super) fn mark_click(&mut self) -> bool {
-        let Some((file, start)) = self.mark_under() else {
+        let Some(line) = self.mark_under() else {
+            return false;
+        };
+        let editor = &self.tabs[self.active];
+        let last = editor.buffer().line_count().saturating_sub(1);
+        let file = editor.buffer().path().to_owned();
+        let first = (self.checks.problems.get(&file).into_iter().flatten())
+            .filter(|problem| problem.start.line.min(last) == line)
+            .min_by_key(|problem| (!problem.error, problem.start.column));
+        let Some(start) = first.map(|problem| problem.start) else {
             return false;
         };
         self.go(file, Some(start));
@@ -136,8 +141,9 @@ impl App {
         true
     }
 
-    /// Отметка ошибки у правого края под указателем: файл и начало ошибки.
-    pub(super) fn mark_under(&self) -> Option<(PathBuf, Cursor)> {
+    /// Строка отметки ошибки у правого края под указателем: ошибки раньше предупреждений,
+    /// затем ближняя к указателю.
+    pub(super) fn mark_under(&self) -> Option<usize> {
         let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
         let window = surface.window();
         let (area, scale) = (
@@ -147,28 +153,18 @@ impl App {
         if self.mouse.at.x < crate::paint::bar_left(area.width, scale) as f64 {
             return None;
         }
-        let file = editor.buffer().path().to_owned();
+        let (_, starts) = self.checks.underlined.get(editor.buffer().path())?;
         let reach = f64::from(3.0 * scale);
-        let near = self.checks.problems.get(&file).and_then(|list| {
-            let top = |problem: &Problem| {
-                f64::from(crate::paint::mark_top(
-                    problem.start.line,
-                    area.height,
-                    scale,
-                    editor,
-                ))
-            };
-            // Ошибки раньше предупреждений, затем ближняя к указателю.
-            let hit = (list.iter())
-                .map(|problem| (problem, (top(problem) - self.mouse.at.y).abs()))
-                .filter(|&(_, distance)| distance <= reach);
+        let top = |line| f64::from(crate::paint::mark_top(line, area.height, scale, editor));
+        let y = self.mouse.at.y;
+        // Отметки идут по строкам, их высота с номером строки не убывает.
+        let first = starts.partition_point(|&(line, _)| top(line) < y - reach);
+        let hit = (starts[first..].iter())
+            .map(|&(line, error)| (line, error, (top(line) - y).abs()))
+            .take_while(|&(line, ..)| top(line) <= y + reach);
 
-            hit.min_by(|(a, near), (b, far)| (b.error.cmp(&a.error)).then(near.total_cmp(far)))
-                .map(|(problem, _)| problem)
-        });
-        let start = near.map(|problem| problem.start)?;
-
-        Some((file, start))
+        hit.min_by(|(_, a, near), (_, b, far)| (b.cmp(a)).then(near.total_cmp(far)))
+            .map(|(line, ..)| line)
     }
 
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.

@@ -160,7 +160,7 @@ impl App {
             self.blame(self.tabs.len() - 1);
             self.diff(self.tabs.len() - 1);
             let path = self.tabs[self.tabs.len() - 1].buffer().path().to_owned();
-            self.underline(&path);
+            self.remerge(&path);
 
             self.tabs.len() - 1
         });
@@ -258,6 +258,9 @@ impl App {
         let path = closed.buffer().path();
         self.hang_up(path);
         self.forget_path(path);
+        if let Some(dir) = path.parent() {
+            self.unwatch(&[dir.to_owned()]);
+        }
     }
 
     /// Забывает всё, что помнилось о тексте файла `path`, которого больше нет во вкладке под
@@ -372,9 +375,20 @@ impl App {
     fn enter(&mut self, row: usize) {
         match self.tree.nodes().get(row) {
             Some(node) if node.dir => {
+                // Сворачиваемый каталог и раскрытые под ним уходят из дерева вместе с подписками.
+                let nodes = &self.tree.nodes()[row..];
+                let folded: Vec<PathBuf> = match node.open {
+                    true => (nodes.iter())
+                        .take_while(|under| under.depth > node.depth || under.path == node.path)
+                        .filter(|under| under.open)
+                        .map(|under| under.path.clone())
+                        .collect(),
+                    false => Vec::new(),
+                };
                 if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
                     self.list(dir, false);
                 }
+                self.unwatch(&folded);
                 // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
                 self.tree_glide.stop();
                 self.tree.scroll(0.0, self.tree_page());

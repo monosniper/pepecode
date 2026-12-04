@@ -68,7 +68,10 @@ impl App {
         }
         let parsed = self.parsed.entry(path).or_default();
         if parsed.blame_asked == asked {
-            parsed.blame = Some(Arc::new(lines));
+            // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
+            // в каждом кадре без прохода по строкам.
+            let recorded = lines.iter().any(Option::is_some);
+            parsed.blame = Some(Arc::new(if recorded { lines } else { Vec::new() }));
             self.redraw();
         }
     }
@@ -101,7 +104,7 @@ impl App {
         // У файла вне репозитория авторов нет: колонка для него не нужна.
         let blames = self.parsed.get(editor.buffer().path())?.blame.as_ref()?;
 
-        blames.iter().any(Option::is_some).then(|| blames.clone())
+        (!blames.is_empty()).then(|| blames.clone())
     }
 
     /// Подпись строки под курсором: кто и когда менял её последним. Её нет у файла

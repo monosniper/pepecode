@@ -145,6 +145,22 @@ impl App {
         }
     }
 
+    /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
+    /// открытых вкладок.
+    pub(super) fn unwatch(&mut self, dirs: &[PathBuf]) {
+        let Some(watcher) = &mut self.watcher else {
+            return;
+        };
+        let shown = |dir: &Path| {
+            dir == self.tree.root()
+                || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
+                || (self.tabs.iter()).any(|editor| editor.buffer().path().parent() == Some(dir))
+        };
+        for dir in dirs.iter().filter(|dir| !shown(dir)) {
+            watcher.unwatch(dir);
+        }
+    }
+
     /// Ядро сообщило об изменениях путей `changes`; `lost` - часть событий потеряна, и всё
     /// сверяется заново.
     pub(super) fn disk_changed(&mut self, changes: Vec<Change>, lost: bool) {

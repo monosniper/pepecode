@@ -101,6 +101,17 @@ impl Watcher {
         }
     }
 
+    /// Снимает подписку на каталог `dir`.
+    pub fn unwatch(&mut self, dir: &Path) {
+        let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
+        let found = watched.iter().find(|(_, known)| *known == dir);
+        if let Some(wd) = found.map(|(wd, _)| wd.clone()) {
+            watched.remove(&wd);
+            // Каталог мог пропасть: подписка снята ядром.
+            let _ = self.watches.remove(wd);
+        }
+    }
+
     /// Снимает все подписки: открыт другой проект.
     pub fn clear(&mut self) {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
