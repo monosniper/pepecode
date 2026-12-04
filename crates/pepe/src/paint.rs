@@ -35,11 +35,12 @@ mod welcome;
 
 pub use archive::archive_rows;
 pub use chrome::{Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row};
-pub use finder::Row as FoundRow;
+pub use finder::{FinderView, Row as FoundRow};
 pub use form::{Card, Control, Field, Spot};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::{InfoRow, wrap};
-pub use popup::{POPUP_ROWS, widest};
+pub use pdf::{PdfPages, PdfStrip};
+pub use popup::{POPUP_ROWS, PopupView, widest};
 pub use title::{Button, title_button, title_height};
 pub use welcome::{welcome_fit, welcome_row};
 

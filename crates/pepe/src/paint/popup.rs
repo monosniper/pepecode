@@ -13,6 +13,24 @@ pub fn widest<L: AsRef<str>, H: AsRef<str>>(rows: &[(L, H)]) -> usize {
         .unwrap_or(0)
 }
 
+/// Всплывающий список для отрисовки.
+pub struct PopupView<'a, L, H> {
+    /// Точка, у которой стоит список.
+    pub at: (f64, f64),
+    /// Прокрутка в строках, дробная.
+    pub scrolled: f64,
+    /// Подпись и пояснение строк.
+    pub rows: &'a [(L, H)],
+    /// Ширина самой широкой строки в знаках.
+    pub widest: usize,
+    /// Выделенная строка.
+    pub picked: usize,
+    /// Строки - файлы: со значком типа.
+    pub files: bool,
+    /// Подсвеченные знаки строк.
+    pub marks: &'a [Vec<usize>],
+}
+
 impl Painter {
     /// Левый верхний угол и ширина всплывающего списка строк `rows` (подпись и пояснение справа)
     /// у точки `at` в области `area`: список целиком остаётся внутри области.
@@ -58,20 +76,22 @@ impl Painter {
         (place.contains(point) && row < size.0).then_some(row)
     }
 
-    /// Рисует всплывающий список `rows` с шириной `widest` знаков (`widest`) у точки `at`,
-    /// прокрученный до `scrolled` (дробно): строка `picked` выделена. Видно не больше
-    /// `POPUP_ROWS` строк.
-    #[allow(clippy::too_many_arguments)]
+    /// Рисует всплывающий список `view`. Видно не больше `POPUP_ROWS` строк.
     pub fn popup<L: AsRef<str>, H: AsRef<str>>(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        (at, scrolled): ((f64, f64), f64),
-        (rows, widest): (&[(L, H)], usize),
-        picked: usize,
-        files: bool,
-        marks: &[Vec<usize>],
+        view: PopupView<L, H>,
     ) {
+        let PopupView {
+            at,
+            scrolled,
+            rows,
+            widest,
+            picked,
+            files,
+            marks,
+        } = view;
         let theme = self.theme;
         let Rect {
             left, top, width, ..

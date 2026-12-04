@@ -44,9 +44,13 @@ pub fn start() {
         let mut file = open();
         for message in lines {
             match (message, &mut file) {
-                (Message::Line(line), Some(file)) => {
+                (Message::Line(line), Some((log, size))) => {
                     // Лог, который не удалось дописать, работе редактора не мешает.
-                    let _ = writeln!(file, "{line}");
+                    let _ = writeln!(log, "{line}");
+                    *size += line.len() as u64 + 1;
+                    if *size > LIMIT {
+                        file = open();
+                    }
                 }
                 (Message::Flush(done), _) => {
                     let _ = done.send(());
@@ -92,7 +96,8 @@ macro_rules! log {
     };
 }
 
-fn open() -> Option<File> {
+/// Открывает лог на дописывание, отложив переполненный; второе - размер файла.
+fn open() -> Option<(File, u64)> {
     let path = state()?.join("pepe.log");
     fs::create_dir_all(path.parent()?).ok()?;
     if fs::metadata(&path).is_ok_and(|file| file.len() > LIMIT) {
@@ -100,7 +105,16 @@ fn open() -> Option<File> {
         let _ = fs::rename(&path, path.with_extension("log.old"));
     }
 
-    OpenOptions::new().create(true).append(true).open(path).ok()
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()?;
+    // Не отложенный переполненный лог считается заново: без попытки на каждую строку.
+    let size = (file.metadata()).map_or(0, |metadata| metadata.len());
+    let size = if size > LIMIT { 0 } else { size };
+
+    Some((file, size))
 }
 
 /// Время `seconds` от начала 1970 года по UTC в виде "2026-12-03 00:41:07.123".

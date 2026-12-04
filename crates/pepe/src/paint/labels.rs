@@ -16,6 +16,8 @@ const LABELS: usize = 2048;
 pub struct Labels {
     scale: f32,
     frame: u64,
+    /// Кадр последней чистки: чистка - не чаще раза в кадр.
+    swept: u64,
     laid: HashMap<String, (Laid, u64)>,
 }
 
@@ -37,7 +39,8 @@ pub(super) fn label<'a>(
     if labels.scale != scale {
         (labels.scale, labels.laid) = (scale, HashMap::new());
     }
-    if labels.laid.len() > LABELS {
+    if labels.laid.len() > LABELS && labels.swept != labels.frame {
+        labels.swept = labels.frame;
         let recent = labels.frame.saturating_sub(1);
         labels.laid.retain(|_, (_, used)| *used >= recent);
     }

@@ -5,20 +5,44 @@ use std::{collections::HashMap, sync::Arc};
 use super::{Canvas, Hover, Painter, blend, line_height, text_height};
 use crate::picture::Picture;
 
+/// Страницы PDF для отрисовки.
+pub struct PdfPages<'a> {
+    /// Верх и высота каждой страницы в пикселях.
+    pub placed: &'a [(usize, usize)],
+    /// Нарисованные страницы: ширина, в которую нарисована, и картинка.
+    pub drawn: &'a HashMap<usize, (usize, Arc<Picture>)>,
+    /// Левый край и ширина страниц.
+    pub left: usize,
+    pub width: usize,
+    /// Прокрутка в пикселях.
+    pub top: f64,
+}
+
+/// Полоса миниатюр PDF для отрисовки.
+pub struct PdfStrip<'a> {
+    /// Верх и высота каждой миниатюры в пикселях.
+    pub placed: &'a [(usize, usize)],
+    pub thumbs: &'a HashMap<usize, Arc<Picture>>,
+    /// Левый край полосы, ширина миниатюр и отступ до них.
+    pub left: usize,
+    pub width: usize,
+    pub pad: usize,
+    /// Прокрутка в пикселях.
+    pub top: f64,
+    pub current: usize,
+}
+
 impl Painter {
-    /// Рисует страницы `placed` (верх и высота каждой, пиксели) шириной `width` от левого края
-    /// `left`, прокрученные на `top` пикселей. Страница без картинки нужной ширины - белый лист
-    /// с номером, пока она рисуется.
-    #[allow(clippy::too_many_arguments)]
-    pub fn pdf(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        placed: &[(usize, usize)],
-        drawn: &HashMap<usize, (usize, Arc<Picture>)>,
-        (left, width): (usize, usize),
-        top: f64,
-    ) {
+    /// Рисует страницы `pages`. Страница без картинки нужной ширины - белый лист с номером,
+    /// пока она рисуется.
+    pub fn pdf(&mut self, canvas: &mut Canvas, scale: f32, pages: PdfPages) {
+        let PdfPages {
+            placed,
+            drawn,
+            left,
+            width,
+            top,
+        } = pages;
         let theme = self.theme;
         let height = text_height(canvas.area.height, scale);
         canvas.fill(0.0, canvas.area.width as f32, 0, height, theme.background);
@@ -44,20 +68,18 @@ impl Painter {
         }
     }
 
-    /// Рисует полосу миниатюр от левого края `left` до правого края области: миниатюры
-    /// `placed` шириной `width` с отступом `pad`, прокрученные на `top` пикселей; страница
-    /// `current` в рамке, под указателем - подсвечена.
-    #[allow(clippy::too_many_arguments)]
-    pub fn pdf_strip(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        placed: &[(usize, usize)],
-        thumbs: &HashMap<usize, Arc<Picture>>,
-        (left, width, pad): (usize, usize, usize),
-        top: f64,
-        current: usize,
-    ) {
+    /// Рисует полосу миниатюр `strip` до правого края области: текущая страница в рамке,
+    /// под указателем - подсвечена.
+    pub fn pdf_strip(&mut self, canvas: &mut Canvas, scale: f32, strip: PdfStrip) {
+        let PdfStrip {
+            placed,
+            thumbs,
+            left,
+            width,
+            pad,
+            top,
+            current,
+        } = strip;
         let theme = self.theme;
         let height = text_height(canvas.area.height, scale);
         let line = line_height(scale);

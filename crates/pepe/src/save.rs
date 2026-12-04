@@ -7,6 +7,7 @@ use std::{
     io::{self, BufWriter, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
+    sync::atomic::{AtomicU64, Ordering},
     thread::{self, JoinHandle},
     time::SystemTime,
 };
@@ -69,6 +70,9 @@ fn save(job: &Job) -> Result<u64, String> {
         .map_err(|error| format!("не удалось сохранить {}: {error}", path.display()))
 }
 
+/// Номер записи в имени временного файла.
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
 /// Конец имени временного файла записи.
 const TEMPORARY: &str = ".pepe-save";
 
@@ -78,8 +82,7 @@ pub fn is_temporary(name: &OsStr) -> bool {
 }
 
 /// Пишет снимок во временный файл рядом с исходным и переименовывает его поверх исходного:
-/// при сбое посреди записи исходный файл остаётся целым. Одновременно вызывать нельзя:
-/// имя временного файла у процесса одно.
+/// при сбое посреди записи исходный файл остаётся целым.
 pub fn write(snapshot: &Snapshot) -> io::Result<()> {
     replace(snapshot.path(), |writer| snapshot.write_to(writer))
 }
@@ -91,7 +94,9 @@ pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>)
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let mut name = OsString::from(".");
     name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    name.push(format!(".{}{TEMPORARY}", std::process::id()));
+    // Своё имя у каждой записи: одновременные записи одного файла не делят временный файл.
+    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+    name.push(format!(".{}.{serial}{TEMPORARY}", std::process::id()));
     let temporary = path.with_file_name(name);
     // Чужой файл с таким именем не затирается; до установки прав исходного текст доступен
     // только владельцу.
@@ -219,23 +224,33 @@ mod tests {
     }
 
     #[test]
-    fn foreign_temporary_file_is_named_and_left_alone() {
+    fn writes_of_one_file_do_not_share_a_temporary_file() {
         let directory = directory("foreign");
         let path = directory.join("файл.txt");
         let temporary = directory.join(format!(".файл.txt.{}.pepe-save", std::process::id()));
         fs::write(&path, "текст").unwrap();
         fs::write(&temporary, "чужое").unwrap();
-        let error = write(&edited(&path)).unwrap_err().to_string();
+        let writers: Vec<_> = (0..4)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    (0..20).all(|_| replace(&path, |writer| writer.write_all(b"new")).is_ok())
+                })
+            })
+            .collect();
+        let written = writers.into_iter().all(|writer| writer.join().unwrap());
         let kept = (
             fs::read_to_string(&path).unwrap(),
             fs::read_to_string(&temporary).unwrap(),
         );
+        let left = fs::read_dir(&directory).unwrap().count();
         fs::remove_dir_all(&directory).unwrap();
 
-        assert!(error.contains(".pepe-save"), "{error}");
+        assert!(written);
         assert!(is_temporary(temporary.file_name().unwrap()));
         assert!(!is_temporary(path.file_name().unwrap()));
-        assert_eq!(kept, ("текст".to_owned(), "чужое".to_owned()));
+        assert_eq!(kept, ("new".to_owned(), "чужое".to_owned()));
+        assert_eq!(left, 2);
     }
 
     #[test]

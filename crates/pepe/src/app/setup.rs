@@ -406,9 +406,10 @@ impl App {
     }
 
     /// Записывает несколько значений в файл настроек одной записью.
-    fn store_all(&mut self, values: Vec<(String, String)>) {
-        // Прошлая запись ещё идёт: новая прочла бы файл без неё. Значения ждут её конца.
-        if self.busy.has(Work::Tuning) {
+    pub(super) fn store_all(&mut self, values: Vec<(String, String)>) {
+        // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
+        // или затёрла бы записанное вкладкой. Значения ждут её конца.
+        if self.busy.has(Work::Tuning) || self.busy.has(Work::Saving) {
             return self.tune_pending.extend(values);
         }
         let Some(path) = settings::path() else {

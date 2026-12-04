@@ -35,6 +35,22 @@ pub struct Frame {
     pub preview: usize,
 }
 
+/// Окошко поиска для отрисовки.
+pub struct FinderView<'a, 'r> {
+    /// Заголовок и состояние поиска справа от него.
+    pub title: &'a str,
+    pub status: &'a str,
+    pub input: super::Input<'a>,
+    /// Строк в списке; строку по номеру даёт `row_at`, спрашиваются только видимые.
+    pub count: usize,
+    pub row_at: &'a dyn Fn(usize) -> Row<'r>,
+    /// Верх списка в строках, дробный: список едет плавно.
+    pub top: f64,
+    pub picked: usize,
+    /// Без предпросмотра файла выбранной строки.
+    pub compact: bool,
+}
+
 impl Painter {
     /// Место окошка в редакторе `area`; `compact` - окошко без предпросмотра (поиск файла и
     /// символа).
@@ -140,20 +156,18 @@ impl Painter {
         Some((row >= HEAD && row < HEAD + frame.rows).then(|| (list / line + scrolled) as usize))
     }
 
-    /// Рисует окошко: `title` и `status` в заголовке, набранное `text`, `count` строк (строку по
-    /// номеру даёт `row_at`, спрашиваются только видимые) с верхом списка `top` (дробным: список
-    /// едет плавно), выбранная `picked`, и предпросмотр её файла, если окошко не `compact`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn finder<'r>(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (title, status): (&str, &str),
-        input: super::Input,
-        (count, row_at): (usize, &dyn Fn(usize) -> Row<'r>),
-        (top, picked): (f64, usize),
-        compact: bool,
-    ) {
+    /// Рисует окошко `view`.
+    pub fn finder(&mut self, canvas: &mut Canvas, scale: f32, view: FinderView) {
+        let FinderView {
+            title,
+            status,
+            input,
+            count,
+            row_at,
+            top,
+            picked,
+            compact,
+        } = view;
         let theme = self.theme;
         let frame = self.finder_frame(scale, canvas.area, compact);
         let (cell, line) = (self.cell_width(scale), line_height(scale));

@@ -645,21 +645,25 @@ impl App {
         let pdf = behind.and_then(|editor| view::pdf_of(&self.views, editor.buffer().path()));
         if let (Some(view), Some(frame)) = (pdf, pdf_frame) {
             let placed = view.pages(frame);
-            let top = view.scroll.top() * frame.line as f64;
-            let place = (frame.left, frame.width);
-            (self.painter).pdf(&mut pane, scale, &placed, &view.drawn, place, top);
+            let pages = paint::PdfPages {
+                placed: &placed,
+                drawn: &view.drawn,
+                left: frame.left,
+                width: frame.width,
+                top: view.scroll.top() * frame.line as f64,
+            };
+            self.painter.pdf(&mut pane, scale, pages);
             let thumbs = view.thumbs_placed(frame);
-            let strip = (frame.strip, frame.thumb, frame.pad);
-            let top = view.strip.top() * frame.line as f64;
-            (self.painter).pdf_strip(
-                &mut pane,
-                scale,
-                &thumbs,
-                &view.thumbs,
-                strip,
-                top,
-                view.current,
-            );
+            let strip = paint::PdfStrip {
+                placed: &thumbs,
+                thumbs: &view.thumbs,
+                left: frame.strip,
+                width: frame.thumb,
+                pad: frame.pad,
+                top: view.strip.top() * frame.line as f64,
+                current: view.current,
+            };
+            self.painter.pdf_strip(&mut pane, scale, strip);
         }
         // Архив - карточка с кнопкой распаковки и список файлов.
         let archive = behind.and_then(|editor| {
@@ -717,17 +721,17 @@ impl App {
                 .prompt
                 .as_ref()
                 .map_or(EMPTY, |prompt| prompt.field.input());
-            let (top, picked) = (self.find.hits_scroll.top(), self.find.hit);
-            let count = self.find.hits.len();
-            self.painter.finder(
-                &mut pane,
-                scale,
-                (title, &status),
+            let view = paint::FinderView {
+                title,
+                status: &status,
                 input,
-                (count, &row),
-                (top, picked),
-                true,
-            );
+                count: self.find.hits.len(),
+                row_at: &row,
+                top: self.find.hits_scroll.top(),
+                picked: self.find.hit,
+                compact: true,
+            };
+            self.painter.finder(&mut pane, scale, view);
         }
         if grepping {
             let row = |index| self.find.grep.row(index);
@@ -739,17 +743,17 @@ impl App {
                 .prompt
                 .as_ref()
                 .map_or(EMPTY, |prompt| prompt.field.input());
-            let (top, picked) = (self.find.grep.scroll.top(), self.find.grep.picked);
-            let count = self.find.grep.lines.len();
-            self.painter.finder(
-                &mut pane,
-                scale,
-                ("Найти в проекте", &status),
+            let view = paint::FinderView {
+                title: "Найти в проекте",
+                status: &status,
                 input,
-                (count, &row),
-                (top, picked),
-                false,
-            );
+                count: self.find.grep.lines.len(),
+                row_at: &row,
+                top: self.find.grep.scroll.top(),
+                picked: self.find.grep.picked,
+                compact: false,
+            };
+            self.painter.finder(&mut pane, scale, view);
             // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.
             let picked = self
                 .find
@@ -783,9 +787,16 @@ impl App {
                 layout.pane.width as f64 * 0.25,
                 layout.pane.height as f64 * 0.3,
             );
-            let list = (rows.as_slice(), paint::widest(&rows));
-            self.painter
-                .popup(&mut pane, scale, (at, 0.0), list, *step, false, &[]);
+            let view = paint::PopupView {
+                at,
+                scrolled: 0.0,
+                rows: &rows,
+                widest: paint::widest(&rows),
+                picked: *step,
+                files: false,
+                marks: &[],
+            };
+            self.painter.popup(&mut pane, scale, view);
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
@@ -1305,6 +1316,10 @@ impl ApplicationHandler<Event> for App {
         };
         if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
+        }
+        if done == Some(Work::Saving) && !self.tune_pending.is_empty() {
+            let pending = std::mem::take(&mut self.tune_pending);
+            self.store_all(pending);
         }
         match event {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
@@ -1863,30 +1878,31 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
 fn paint_menu(painter: &mut Painter, pane: &mut Canvas, scale: f32, menu: &menu::Menu) {
     // Длинный список виден окном с `top`.
     let files = menu.files();
-    let place = (menu.at, menu.scroll.top());
-    painter.popup(
-        pane,
-        scale,
-        place,
-        (menu.rows.as_slice(), menu.widest),
-        menu.picked,
+    let view = paint::PopupView {
+        at: menu.at,
+        scrolled: menu.scroll.top(),
+        rows: &menu.rows,
+        widest: menu.widest,
+        picked: menu.picked,
         files,
-        &menu.marks,
-    );
+        marks: &menu.marks,
+    };
+    painter.popup(pane, scale, view);
     // Набранное для быстрого поиска - строкой над списком.
     if !menu.filter.is_empty() {
         let line = paint::line_height(scale) as f64;
         let found = format!("поиск: {}▏  ({})", menu.filter, menu.rows.len());
         let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
-        painter.popup(
-            pane,
-            scale,
-            (above, 0.0),
-            (&[(found.as_str(), "")], found.chars().count()),
-            usize::MAX,
-            false,
-            &[],
-        );
+        let view = paint::PopupView {
+            at: above,
+            scrolled: 0.0,
+            rows: &[(found.as_str(), "")],
+            widest: found.chars().count(),
+            picked: usize::MAX,
+            files: false,
+            marks: &[],
+        };
+        painter.popup(pane, scale, view);
     }
 }
 
