@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{App, prompt::Ask};
+use super::{
+    App,
+    prompt::{Ask, Prompt},
+};
 
 /// Фоновая работа: пока она идёт, её подпись - в строке статуса.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,7 +131,11 @@ impl App {
     }
 
     /// Правая часть строки статуса: сколько выделено символов и строк.
+    /// При строке ввода - подпись фоновой работы.
     pub(super) fn aside(&self) -> String {
+        if self.status_prompt().is_some() {
+            return self.work().replacen(" · ", "", 1);
+        }
         let Some(editor) = self
             .tabs
             .get(self.active)
@@ -149,34 +156,37 @@ impl App {
         format!("выделено: {}{lines}", editor.selected_len())
     }
 
-    pub(super) fn status(&self) -> String {
-        let failure =
-            (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
+    /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
+    /// файлов и символов.
+    pub(super) fn status_prompt(&self) -> Option<&Prompt> {
+        self.find
+            .prompt
+            .as_ref()
+            .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol))
+    }
+
+    /// Подпись идущей фоновой работы для строки статуса: " · знак подпись…" или пусто.
+    fn work(&self) -> String {
         let shown = self.busy.shown();
-        let work = working(Working {
+
+        working(Working {
             work: shown.map(|(work, _)| work),
             spent: shown.map_or(0, |(_, spent)| spent),
             frame: self.spin().map_or(0, |(frame, _)| frame),
             indexed: self.lsp.indexed,
             permit: (self.talk.permits.front()).map(|permit| permit.about.as_str()),
-        });
-        let tail = format!("{failure}{work}");
-        // Строки ввода поиска в файле, по проекту, файлов и символов - в своих окошках.
-        if let Some(prompt) =
-            self.find.prompt.as_ref().filter(|prompt| {
-                !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol)
-            })
-        {
-            let label = prompt.ask.label();
+        })
+    }
 
-            // Курсор строки ввода - черта между знаками.
-            let (before, after): (String, String) = (
-                prompt.field.text.chars().take(prompt.field.caret).collect(),
-                prompt.field.text.chars().skip(prompt.field.caret).collect(),
-            );
-
-            return format!(" {label}: {before}▏{after}{work}");
+    /// Левая часть строки статуса. При строке ввода - только её подпись: поле рисуется следом.
+    pub(super) fn status(&self) -> String {
+        if let Some(prompt) = self.status_prompt() {
+            return format!(" {}: ", prompt.ask.label());
         }
+        let failure =
+            (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
+        let work = self.work();
+        let tail = format!("{failure}{work}");
         let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
             self.tabs.get(self.active),

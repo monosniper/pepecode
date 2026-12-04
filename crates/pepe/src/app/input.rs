@@ -34,17 +34,18 @@ impl super::App {
                 self.painter
                     .finder_input(point, scale, (area, compact), input)
             }
-            // Остальные строки ввода - в строке статуса: " подпись: текст".
-            ask => {
+            // Остальные строки ввода - в строке статуса, следом за подписью.
+            _ => {
                 let line = crate::paint::line_height(scale) as f64;
                 let top = crate::paint::text_height(area.height, scale) as f64;
                 if point.1 < top || point.1 >= top + line {
                     return None;
                 }
+                let (status, aside) = (self.status(), self.aside());
+                let (left, room) = (self.painter).status_field(area.width, scale, &status, &aside);
                 let cell = self.painter.cell_width(scale);
-                let prefix = (ask.label().chars().count() + 3) as f32 * cell;
 
-                Some(status_input_at(input, point.0, prefix, cell))
+                Some(crate::paint::input_at(input, point.0, left, room, cell))
             }
         }
     }
@@ -84,17 +85,6 @@ impl super::App {
             prompt.field.place(at, true);
             self.redraw();
         }
-    }
-}
-
-/// Символ строки ввода на месте строки статуса под точкой `x`: курсор там - знак `▏` в своей
-/// ячейке, символы правее него сдвинуты на ячейку.
-fn status_input_at(input: crate::paint::Input, x: f64, left: f32, cell: f32) -> usize {
-    let room = usize::MAX / 2;
-    let at = crate::paint::input_at(input, x, left, room, cell);
-    match at > input.caret {
-        true => crate::paint::input_at(input, x, left + cell, room, cell).max(input.caret),
-        false => at,
     }
 }
 
@@ -251,20 +241,6 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn status_line_click_skips_the_caret_cell() {
-        let input = crate::paint::Input {
-            text: "abcd",
-            caret: 1,
-            selection: None,
-        };
-        let at = |x| status_input_at(input, x, 0.0, 10.0);
-        assert_eq!(
-            [at(3.0), at(14.0), at(17.0), at(33.0), at(48.0)],
-            [0, 1, 1, 2, 4]
-        );
-    }
 
     #[test]
     fn step_aside_from_a_selection_lands_on_its_edge() {

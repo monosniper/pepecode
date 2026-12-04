@@ -592,6 +592,7 @@ impl App {
         let bar = self.bar(now);
         let (status, welcome) = (self.status(), self.is_welcome());
         let aside = self.aside();
+        let status_input = self.status_prompt().is_some();
         let setup =
             (self.setup.shown).map(|(section, row)| (section, row, self.setup_rows(section)));
         let steps = self.review.viewing.map(|step| (step, self.steps(step)));
@@ -688,7 +689,13 @@ impl App {
                 behind.and_then(|editor| view::note_of(&self.views, editor.buffer().path())),
             ),
             self.caret && !grepping,
-            (&status, &aside),
+            (
+                &status,
+                &aside,
+                (self.find.prompt.as_ref())
+                    .filter(|_| status_input)
+                    .map(|prompt| prompt.field.input()),
+            ),
         );
         // PDF - страницы на месте текста.
         let pdf = behind.and_then(|editor| view::pdf_of(&self.views, editor.buffer().path()));

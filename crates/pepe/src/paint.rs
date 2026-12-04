@@ -430,14 +430,15 @@ impl Painter {
     }
 
     /// Рисует редактор: текст файла (или картинку по `shot`, или надпись `note` посреди
-    /// вкладки не с текстом) и под ним строку статуса; `caret` - рисовать ли курсор.
+    /// вкладки не с текстом) и под ним строку статуса: слева `status` и следом поле `input`,
+    /// справа `aside`; `caret` - рисовать ли курсор.
     pub fn pane(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (editor, decor, shot, note): (Option<&Editor>, &Decor, Option<Shot>, Option<&str>),
         caret: bool,
-        (status, aside): (&str, &str),
+        (status, aside, input): (&str, &str, Option<Input>),
     ) {
         self.labels.next_frame();
         let theme = self.theme;
@@ -479,6 +480,26 @@ impl Painter {
         // Справа - то, что относится к выделению.
         let right = width as f32 - self.measure(aside, scale) - self.cell_width(scale);
         self.write(canvas, scale, aside, (right, status_top), theme.dim);
+        if let Some(input) = input {
+            let (left, room) = self.status_field(width, scale, status, aside);
+            self.input(canvas, scale, (left, status_top), room, input);
+        }
+    }
+
+    /// Поле ввода в строке статуса шириной `width` после подписи `status`: его левый край и
+    /// сколько символов в нём помещается до правой части `aside`.
+    pub fn status_field(
+        &mut self,
+        width: usize,
+        scale: f32,
+        status: &str,
+        aside: &str,
+    ) -> (f32, usize) {
+        let cell = self.cell_width(scale);
+        let left = status.chars().count() as f32 * cell;
+        let right = width as f32 - self.measure(aside, scale) - 2.0 * cell;
+
+        (left, ((right - left) / cell).max(1.0) as usize)
     }
 
     fn text(
@@ -1386,10 +1407,46 @@ mod tests {
             scale,
             (Some(editor), decor, None, None),
             caret,
-            (" статус", ""),
+            (" статус", "", None),
         );
 
         pixels
+    }
+
+    #[test]
+    fn status_line_field_shows_the_selection_and_follows_the_caret() {
+        let mut painter = Painter::new();
+        let text = "a".repeat(200);
+        let input = Input {
+            text: &text,
+            caret: 200,
+            selection: Some((190, 200)),
+        };
+        let mut pixels = vec![0; WIDTH * ROW * 4];
+        painter.pane(
+            &mut whole(&mut pixels, WIDTH),
+            1.0,
+            (None, &Decor::default(), None, None),
+            false,
+            (" Имя: ", "ищу…", Some(input)),
+        );
+        let top = text_height(ROW * 4, 1.0);
+        let status = &pixels[top * WIDTH..(top + ROW) * WIDTH];
+        let columns = |color| {
+            let mut columns: Vec<usize> = (status.iter().enumerate())
+                .filter(|&(_, &pixel)| pixel == color)
+                .map(|(at, _)| at % WIDTH)
+                .collect();
+            columns.sort_unstable();
+            columns.dedup();
+            columns
+        };
+        let (left, room) = painter.status_field(WIDTH, 1.0, " Имя: ", "ищу…");
+        let cell = painter.cell_width(1.0);
+        let caret = columns(painter.theme.cursor);
+        assert_eq!(caret, [(left + (room - 1) as f32 * cell) as usize]);
+        assert!(*caret.last().unwrap() < WIDTH - painter.measure("ищу…", 1.0) as usize);
+        assert!(!columns(painter.theme.selection).is_empty());
     }
 
     fn frame(name: &str, content: &str, rows: usize) -> Vec<u32> {
@@ -1551,7 +1608,7 @@ mod tests {
                     1.0,
                     (Some(editor), &Decor::default(), None, None),
                     true,
-                    (" статус", ""),
+                    (" статус", "", None),
                 );
                 let row = &pixels[line * ROW * WIDTH..][..WIDTH];
                 let x = row.iter().position(|&pixel| pixel == CURSOR).unwrap();
@@ -1591,7 +1648,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         let ink = (plain[0] - 4..WIDTH)
             .find(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
@@ -1624,7 +1681,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         // Строка 3 при прокрутке на 2.5 строки занимает пиксели с 11 по 32.
         let locate = |x: f64| painter.locate(x, 20.0, ROW * 6, 1.0, &editor).unwrap();
@@ -1664,7 +1721,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         // Колонки кадра, закрашенные выделением в верхнем ряду пикселей строки `line`.
         let selected = |line: usize| -> Vec<usize> {
@@ -1735,7 +1792,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         assert_eq!(line(&painter, &editor), Some(4));
 
@@ -1746,7 +1803,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         assert_eq!(line(&painter, &editor), Some(11));
     }
@@ -1885,7 +1942,7 @@ mod tests {
                 1.0,
                 (Some(editor), &Decor::default(), None, None),
                 true,
-                (" статус", ""),
+                (" статус", "", None),
             );
         };
         editor.apply(Command::Shift(100.0));
@@ -1912,7 +1969,7 @@ mod tests {
                 1.0,
                 (Some(editor), &Decor::default(), None, None),
                 true,
-                (" статус", ""),
+                (" статус", "", None),
             );
         };
         editor.apply(Command::Shift(72.0));
@@ -1959,7 +2016,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         let row = &pixels[..WIDTH];
 
@@ -1971,7 +2028,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         let row = &pixels[..WIDTH];
         assert!(!row.contains(&SELECTION) && !row.contains(&CURSOR));
@@ -2023,7 +2080,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
 
         assert!(!pixels.contains(&CURSOR));
@@ -2057,7 +2114,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
         let locate = |x, y| painter.locate(x, y, ROW * 4, 1.0, &editor);
 
@@ -2100,7 +2157,7 @@ mod tests {
                 scale,
                 (Some(&editor), &Decor::default(), None, None),
                 true,
-                (" статус", ""),
+                (" статус", "", None),
             );
             let mut edge = pixels[..WIDTH * 20]
                 .chunks(WIDTH)
@@ -2119,7 +2176,7 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", ""),
+            (" статус", "", None),
         );
 
         assert!(pixels.iter().all(|&pixel| pixel != BACKGROUND));
@@ -2349,7 +2406,7 @@ mod tests {
                             1.0,
                             (Some(&editor), &Decor::default(), None, None),
                             true,
-                            (" статус", ""),
+                            (" статус", "", None),
                         );
 
                         started.elapsed().as_secs_f64() * 1e3
@@ -2376,7 +2433,7 @@ mod tests {
                         1.0,
                         (Some(&editor), &Decor::default(), None, None),
                         true,
-                        (" статус", ""),
+                        (" статус", "", None),
                     );
 
                     started.elapsed().as_secs_f64() * 1e3
@@ -2400,7 +2457,7 @@ mod tests {
                         1.0,
                         (Some(&editor), &Decor::default(), None, None),
                         true,
-                        (" статус", ""),
+                        (" статус", "", None),
                     );
 
                     started.elapsed().as_secs_f64() * 1e3
@@ -2434,7 +2491,7 @@ mod tests {
                             1.0,
                             (Some(&editor), &Decor::default(), None, None),
                             true,
-                            (" статус", ""),
+                            (" статус", "", None),
                         );
 
                         started.elapsed().as_secs_f64() * 1e3
