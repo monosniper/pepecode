@@ -857,7 +857,43 @@ fn tracked(root: &Path, text: &str, query: &Query, stale: &(dyn Fn() -> bool + S
         }
     });
 
-    lines
+    renumber(root, lines, query, stale)
+}
+
+/// Одиночный `\r` git переводом строки не считает, а редактор считает: строки файлов с ним
+/// ищутся заново по тексту файла, на месте строк git.
+fn renumber(
+    root: &Path,
+    lines: Vec<Line>,
+    query: &Query,
+    stale: &(dyn Fn() -> bool + Sync),
+) -> Vec<Line> {
+    let mut checked: Vec<(PathBuf, bool)> = Vec::new();
+    let mut renumbered = Vec::with_capacity(lines.len());
+    for line in lines {
+        if stale() {
+            break;
+        }
+        let known = checked.iter().find(|(path, _)| *path == line.path);
+        if let Some((_, lone)) = known {
+            if !lone {
+                renumbered.push(line);
+            }
+            continue;
+        }
+        let small = fs::metadata(&line.path).is_ok_and(|meta| meta.len() <= BIG);
+        let lone = small
+            && fs::read(&line.path).is_ok_and(|bytes| {
+                (bytes.windows(2)).any(|pair| pair[0] == b'\r' && pair[1] != b'\n')
+            });
+        checked.push((line.path.clone(), lone));
+        match lone {
+            true => renumbered.extend(look(root, Path::new(&line.name), query)),
+            false => renumbered.push(line),
+        }
+    }
+
+    renumbered
 }
 
 /// Запускает `command` в своей группе процессов и отдаёт его stdout в `read`. Пока `read`
@@ -1147,6 +1183,34 @@ mod tests {
                 ("src/deep/b.rs", 0, 0, "needle", (0, 6)),
             ]
         );
+    }
+
+    #[test]
+    fn tracked_file_with_a_lone_carriage_return_gets_the_editor_line() {
+        let root = std::env::temp_dir().join(format!("pepe-cr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("mac.txt"), "a\rneedle\n").unwrap();
+        fs::write(root.join("unix.txt"), "a\nb\nneedle\n").unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success());
+        };
+        git(&["init", "-q"]);
+        git(&["add", "mac.txt", "unix.txt"]);
+        let found = tracked(&root, "needle", &Query::new("needle"), &|| false);
+        fs::remove_dir_all(&root).unwrap();
+
+        let places: Vec<_> = (found.iter())
+            .map(|line| (line.name.as_str(), line.line))
+            .collect();
+        assert_eq!(places, [("mac.txt", 1), ("unix.txt", 2)]);
     }
 
     #[test]

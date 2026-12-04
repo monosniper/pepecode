@@ -30,6 +30,12 @@ type PhraseKey = (PathBuf, u64, usize, String);
 /// Фразы строк текста: фраза, отступ строки и сколько раз она так встретилась.
 type Table = HashMap<String, HashMap<usize, usize>>;
 
+/// Строки вокруг курсора активной вкладки без строки курсора: файл, строка курсора и число
+/// строк файла. Пока набор идёт в одной строке, они не меняются, и их фразы и слова
+/// не пересобираются на каждую букву. Правка другой строки без смены их числа и строки курсора
+/// (замена всех, правка Claude) оставляет прежние фразы и слова до ухода со строки.
+type NearKey = (PathBuf, usize, usize);
+
 /// Кэш фраз дополнения.
 #[derive(Default)]
 pub(super) struct Phrasing {
@@ -37,6 +43,10 @@ pub(super) struct Phrasing {
     last: Option<(PhraseKey, Vec<Item>)>,
     /// Фразы показанных не активными вкладок по пути: для ревизии текста.
     tables: HashMap<PathBuf, (u64, Arc<Table>)>,
+    /// Фразы строк вокруг курсора активной вкладки.
+    near: Option<(NearKey, Arc<Table>)>,
+    /// Слова строк вокруг курсора активной вкладки, без повторов.
+    words: Option<(NearKey, Arc<Vec<String>>)>,
 }
 
 /// Вариант дополнения.
@@ -107,7 +117,7 @@ impl App {
             _ => Vec::new(),
         };
         if !asked {
-            items = words(&self.tabs[self.active], prefix);
+            items = words(&self.tabs[self.active], prefix, &mut self.phrasing.words);
         }
         self.show_completion(file, items, typing);
     }
@@ -154,7 +164,7 @@ impl App {
                 let found = phrases(
                     &self.tabs,
                     self.active,
-                    &mut self.phrasing.tables,
+                    &mut self.phrasing,
                     &before,
                     &prefix,
                 );
@@ -447,11 +457,12 @@ fn matches(filter: &str, prefix: &str) -> bool {
 /// сокращения. Фразы - подряд идущие слова из строчных букв в начале строк открытых файлов;
 /// чаще встречающиеся идут выше, строки с тем же отступом, что у курсора, весят втрое.
 /// Только в начале строки: `before` - текст строки до курсора. Фразы неактивных вкладок
-/// берутся из `tables` и считаются заново, только когда их текст изменился.
+/// берутся из `phrasing` и считаются заново, только когда их текст изменился, фразы активной -
+/// когда курсор ушёл на другую строку или число строк изменилось.
 fn phrases(
     tabs: &[Editor],
     active: usize,
-    tables: &mut HashMap<PathBuf, (u64, Arc<Table>)>,
+    phrasing: &mut Phrasing,
     before: &str,
     prefix: &str,
 ) -> Vec<Item> {
@@ -470,14 +481,24 @@ fn phrases(
 
         table
     };
+    let tables = &mut phrasing.tables;
     tables.retain(|path, _| tabs.iter().any(|editor| editor.buffer().path() == path));
     let mut all = Vec::with_capacity(tabs.len());
     for (index, editor) in tabs.iter().enumerate() {
         let buffer = editor.buffer();
         if index == active {
-            let middle = editor.cursor().line;
-            let lines = middle.saturating_sub(NEAR)..(middle + NEAR).min(buffer.line_count());
-            all.push(Arc::new(table(editor, lines, Some(middle))));
+            let key = near(editor);
+            let found = match &phrasing.near {
+                Some((known, found)) if *known == key => Arc::clone(found),
+                _ => {
+                    let middle = key.1;
+                    let lines = middle.saturating_sub(NEAR)..(middle + NEAR).min(key.2);
+                    let found = Arc::new(table(editor, lines, Some(middle)));
+                    phrasing.near = Some((key, Arc::clone(&found)));
+                    found
+                }
+            };
+            all.push(found);
             continue;
         }
         let revision = buffer.revision();
@@ -560,33 +581,66 @@ fn abbreviates(abbreviation: &str, words: &[&str]) -> bool {
         .any(|take| abbreviates(&abbreviation[take..], rest))
 }
 
+/// Строки вокруг курсора вкладки `editor`.
+fn near(editor: &Editor) -> NearKey {
+    let buffer = editor.buffer();
+
+    (
+        buffer.path().to_owned(),
+        editor.cursor().line,
+        buffer.line_count(),
+    )
+}
+
 /// Варианты без языкового сервера: слова файла рядом с курсором, начинающиеся с набранного.
-fn words(editor: &Editor, prefix: &str) -> Vec<Item> {
+/// Слова строк вокруг строки курсора берутся из `cache`, строки курсора - заново.
+fn words(
+    editor: &Editor,
+    prefix: &str,
+    cache: &mut Option<(NearKey, Arc<Vec<String>>)>,
+) -> Vec<Item> {
     if prefix.chars().count() < 2 {
         return Vec::new();
     }
     let buffer = editor.buffer();
-    let line = editor.cursor().line;
-    let lines = line.saturating_sub(NEAR)..(line + NEAR).min(buffer.line_count());
+    let key = near(editor);
+    let line = key.1;
+    let around = match cache {
+        Some((known, around)) if *known == key => Arc::clone(around),
+        _ => {
+            let lines = line.saturating_sub(NEAR)..(line + NEAR).min(key.2);
+            let mut seen = HashSet::new();
+            for index in lines.filter(|&index| index != line) {
+                let text = buffer.line(index, 0..buffer.line_len(index));
+                for word in text.split(|sign: char| !is_word(sign)) {
+                    if !word.is_empty() && !seen.contains(word) {
+                        seen.insert(word.to_owned());
+                    }
+                }
+            }
+            let around = Arc::new(seen.into_iter().collect::<Vec<_>>());
+            *cache = Some((key, Arc::clone(&around)));
+            around
+        }
+    };
     let wanted: Vec<char> = prefix.chars().flat_map(char::to_lowercase).collect();
     // Начинается ли слово с набранного без учёта регистра - без строк на каждое слово.
     let starts = |word: &str| {
         let mut letters = word.chars().flat_map(char::to_lowercase);
         wanted.iter().all(|sign| letters.next() == Some(*sign))
     };
+    let own = buffer.line(line, 0..buffer.line_len(line));
+    let own = own.split(|sign: char| !is_word(sign));
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for index in lines {
-        let text = buffer.line(index, 0..buffer.line_len(index));
-        let split = text.split(|sign: char| !is_word(sign));
-        for word in split {
-            if word.len() > prefix.len() && starts(word) && seen.insert(word.to_owned()) {
-                found.push(word.to_owned());
-            }
+    for word in (around.iter().map(String::as_str)).chain(own) {
+        if word.len() > prefix.len() && starts(word) && seen.insert(word) {
+            found.push(word.to_owned());
         }
     }
     // Сначала совпавшие с регистром набранного, затем короткие.
-    found.sort_by_key(|word| (!word.starts_with(prefix), word.len()));
+    let rank = |word: &String| (!word.starts_with(prefix), word.len());
+    found.sort_by(|one, other| rank(one).cmp(&rank(other)).then_with(|| one.cmp(other)));
 
     found
         .into_iter()
@@ -779,6 +833,67 @@ mod tests {
 
     use super::*;
 
+    /// Время фраз и слов на букву в UI-потоке:
+    /// `PEPE_COMPLETE_FILE=<файл> cargo test --release -- --ignored --nocapture phrase_`.
+    #[test]
+    #[ignore = "нужен файл на диске"]
+    fn phrase_and_word_time_per_letter() {
+        let Ok(file) = std::env::var("PEPE_COMPLETE_FILE") else {
+            return;
+        };
+        let mut editor = Editor::new(pepe_core::Buffer::open(std::path::Path::new(&file)).unwrap());
+        let middle = editor.buffer().line_count() / 2;
+        let cursor = Cursor {
+            line: middle,
+            column: 0,
+        };
+        editor.apply(pepe_core::Command::Place {
+            cursor,
+            select: false,
+        });
+        let tabs = [editor];
+        let measure = |name: &str, work: &dyn Fn(&str)| {
+            let mut times: Vec<f64> = ["pu", "pub", "publ", "pf", "prf", "re"]
+                .iter()
+                .flat_map(|prefix| std::iter::repeat_n(prefix, 50))
+                .map(|prefix| {
+                    let started = std::time::Instant::now();
+                    work(prefix);
+                    started.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
+            println!("{name}: медиана {median:.3} мс, p99 {p99:.3} мс");
+        };
+        let phrase = |phrasing: &mut Phrasing, prefix: &str| {
+            let before = format!("    {prefix}");
+            std::hint::black_box(phrases(&tabs, 0, phrasing, &before, prefix));
+        };
+        measure(
+            "фразы, первая буква в строке",
+            &|prefix| {
+                phrase(&mut Phrasing::default(), prefix);
+            },
+        );
+        let warm = std::cell::RefCell::new(Phrasing::default());
+        phrase(&mut warm.borrow_mut(), "pu");
+        measure("фразы, следующие буквы", &|prefix| {
+            phrase(&mut warm.borrow_mut(), prefix);
+        });
+        measure(
+            "слова, первая буква в строке",
+            &|prefix| {
+                std::hint::black_box(words(&tabs[0], prefix, &mut None));
+            },
+        );
+        let warm = std::cell::RefCell::new(None);
+        words(&tabs[0], "pu", &mut warm.borrow_mut());
+        measure("слова, следующие буквы", &|prefix| {
+            std::hint::black_box(words(&tabs[0], prefix, &mut warm.borrow_mut()));
+        });
+    }
+
     #[test]
     fn snippet_marks_become_text_and_a_caret() {
         assert_eq!(snippet("getAccountId()$0"), ("getAccountId()".into(), None));
@@ -912,17 +1027,22 @@ mod tests {
         .unwrap();
         let open = |path| Editor::new(pepe_core::Buffer::open(path).unwrap());
         let tabs = [open(&one), open(&two)];
-        let mut tables = HashMap::new();
-        let labels = |tables: &mut _| {
-            let found = phrases(&tabs, 0, tables, "    pf", "pf");
+        let mut phrasing = Phrasing::default();
+        let labels = |phrasing: &mut _| {
+            let found = phrases(&tabs, 0, phrasing, "    pf", "pf");
             found.into_iter().map(|item| item.label).collect::<Vec<_>>()
         };
         // Строка с отступом курсора весит втрое: "public function" (3 + 1) выше "private" (2).
-        assert_eq!(labels(&mut tables), ["public function", "private function"]);
-        let cached = Arc::clone(&tables[&two].1);
-        labels(&mut tables);
-        assert!(Arc::ptr_eq(&cached, &tables[&two].1));
-        assert!(!tables.contains_key(&one));
+        assert_eq!(
+            labels(&mut phrasing),
+            ["public function", "private function"]
+        );
+        let cached = Arc::clone(&phrasing.tables[&two].1);
+        let near = Arc::clone(&phrasing.near.as_ref().unwrap().1);
+        labels(&mut phrasing);
+        assert!(Arc::ptr_eq(&cached, &phrasing.tables[&two].1));
+        assert!(Arc::ptr_eq(&near, &phrasing.near.as_ref().unwrap().1));
+        assert!(!phrasing.tables.contains_key(&one));
         std::fs::remove_dir_all(&place).unwrap();
     }
 

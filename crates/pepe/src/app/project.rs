@@ -104,37 +104,31 @@ impl App {
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
             let _ = proxy.send_event(Event::Stamped(path.clone(), known));
             let read = loaded.is_ok();
-            let kind = read.then(|| ViewKind::of(&path));
-            // Картинка приходит раньше вкладки: вкладка встаёт уже с ней.
-            if kind == Some(ViewKind::Picture) {
-                let pictured = Event::Pictured(path.clone(), picture::open(&path));
-                let _ = proxy.send_event(pictured);
-            }
-            if let Some(ViewKind::Archive(format)) = kind {
-                let _ = proxy.send_event(Event::ArchiveOpened(path.clone(), format));
-                let (path, proxy) = (path.clone(), proxy.clone());
-                thread::spawn(move || {
-                    let listing = crate::archive::list(&path, format);
-                    let target = crate::archive::target_name(&path);
-                    let _ = proxy.send_event(Event::ArchiveListed(path, listing, target));
-                });
-            }
-            if kind == Some(ViewKind::Pdf) {
-                let pages = proxy.map(|(path, job, page)| Event::PdfPage(path, job, page));
-                let opened = crate::pdf::open(&path, pages);
-                let _ = proxy.send_event(Event::PdfOpened(path.clone(), opened));
+            if read {
+                read_view(&path, &proxy);
             }
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Loaded(loaded));
-            // Кадр приходит после вкладки: она ждёт его с `View::Frame`. Событие `Video` приходит
-            // на каждое открытие видео: оно закрывает работу `Framing`.
+            // Кадр приходит после вкладки: она ждёт его с `View::Frame`.
             if video {
-                let (frame, info) = match read.then(|| crate::video::open(&path)) {
-                    Some(Ok((frame, info))) => (Ok(frame), info),
-                    Some(Err(error)) => (Err(error), String::new()),
-                    None => (Err(String::new()), String::new()),
-                };
-                let _ = proxy.send_event(Event::Video(path, frame, info));
+                read_frame(path, read, &proxy);
+            }
+        });
+    }
+
+    /// Файл вкладки картинки, видео, PDF или архива `path` изменился на диске: вид читается
+    /// заново тем же путём, что при открытии.
+    pub(super) fn reread_view(&mut self, path: PathBuf) {
+        let video = ViewKind::of(&path) == ViewKind::Video;
+        if video {
+            self.begin(Work::Framing);
+        }
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let _ = proxy.send_event(Event::Stamped(path.clone(), stamp(&path)));
+            read_view(&path, &proxy);
+            if video {
+                read_frame(path, true, &proxy);
             }
         });
     }
@@ -617,6 +611,42 @@ impl App {
 
 /// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
 /// та же, что была, а после закрытия показанной - её правая соседка или последняя.
+/// Вид файла `path` вместо текста: картинка приходит раньше вкладки (вкладка встаёт уже с ней),
+/// у архива - список содержимого, у PDF - документ.
+fn read_view(path: &Path, proxy: &super::Proxy) {
+    match ViewKind::of(path) {
+        ViewKind::Picture => {
+            let _ = proxy.send_event(Event::Pictured(path.to_owned(), picture::open(path)));
+        }
+        ViewKind::Archive(format) => {
+            let _ = proxy.send_event(Event::ArchiveOpened(path.to_owned(), format));
+            let (path, proxy) = (path.to_owned(), proxy.clone());
+            thread::spawn(move || {
+                let listing = crate::archive::list(&path, format);
+                let target = crate::archive::target_name(&path);
+                let _ = proxy.send_event(Event::ArchiveListed(path, listing, target));
+            });
+        }
+        ViewKind::Pdf => {
+            let pages = proxy.map(|(path, job, page)| Event::PdfPage(path, job, page));
+            let opened = crate::pdf::open(path, pages);
+            let _ = proxy.send_event(Event::PdfOpened(path.to_owned(), opened));
+        }
+        ViewKind::Video | ViewKind::Text => {}
+    }
+}
+
+/// Кадр-превью и сведения о видео `path`; `read` - файл прочитался. Событие `Video` приходит
+/// на каждое чтение видео: оно закрывает работу `Framing`.
+fn read_frame(path: PathBuf, read: bool, proxy: &super::Proxy) {
+    let (frame, info) = match read.then(|| crate::video::open(&path)) {
+        Some(Ok((frame, info))) => (Ok(frame), info),
+        Some(Err(error)) => (Err(error), String::new()),
+        None => (Err(String::new()), String::new()),
+    };
+    let _ = proxy.send_event(Event::Video(path, frame, info));
+}
+
 /// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
 /// сеанса, стоящей в нём дальше неё; остальные - в конец.
 fn slot<'a>(order: &[PathBuf], tabs: impl Iterator<Item = &'a Path>, path: &Path) -> usize {

@@ -45,7 +45,8 @@ pub enum Read {
 }
 
 /// Сверка файла `path` с отметкой `known`: `None` - не изменился или есть, но не читается
-/// (остаётся в редакторе как был). Текст читается, только если во вкладке нет правок.
+/// (остаётся в редакторе как был). Текст читается, только если во вкладке нет правок; вид
+/// картинки, PDF и архива читает уже окно.
 fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Recheck> {
     let now = stamp(path);
 
@@ -53,7 +54,9 @@ fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Recheck> {
         None if path.exists() => return None,
         None => Recheck::Gone,
         Some(_) if now == known => return None,
-        Some(_) if dirty => Recheck::Changed(Read::Skipped, now),
+        Some(_) if dirty || !ViewKind::of(path).edits_text() => {
+            Recheck::Changed(Read::Skipped, now)
+        }
         Some(_) => match ViewKind::read(path) {
             Ok(buffer) => Recheck::Changed(Read::Text(buffer), now),
             Err(error) => Recheck::Changed(Read::Failed(error.to_string()), now),
@@ -239,9 +242,11 @@ impl App {
         let asked: Vec<(PathBuf, Option<Stamp>, u64, bool)> = (indexes.iter())
             .map(|&index| &self.tabs[index])
             // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
+            // Файл не в UTF-8 не перечитывается; картинка, PDF и архив сверяются.
             .filter(|editor| {
-                editor.buffer().is_supported()
-                    && !self.talk.chats.contains_key(editor.buffer().path())
+                let path = editor.buffer().path();
+                (editor.buffer().is_supported() || !ViewKind::of(path).edits_text())
+                    && !self.talk.chats.contains_key(path)
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();
@@ -280,6 +285,9 @@ impl App {
             Recheck::Gone => {
                 self.file_ops.disk.insert(path, Disk::Deleted);
                 return self.redraw();
+            }
+            Recheck::Changed(..) if !ViewKind::of(&path).edits_text() => {
+                return self.reread_view(path);
             }
             Recheck::Changed(read, stamp) => (read, stamp),
         };
@@ -484,6 +492,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn changed_picture_on_disk_is_read_again() {
+        let (mut app, events) = crate::app::tests::headless();
+        let path = std::env::temp_dir().join(format!("pepe-redraw-{}.png", std::process::id()));
+        std::fs::write(&path, "не картинка").unwrap();
+        app.tabs
+            .push(pepe_core::Editor::new(ViewKind::read(&path).unwrap()));
+        app.recheck(0);
+        let rechecked = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Event::Rechecked(checked, state, outcome) = rechecked else {
+            panic!("ждали Rechecked");
+        };
+        app.rechecked(checked, state, outcome);
+        let stamped = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        let pictured = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(matches!(stamped, Event::Stamped(ref at, Some(_)) if *at == path));
+        assert!(matches!(pictured, Event::Pictured(ref at, Err(_)) if *at == path));
     }
 
     #[test]
