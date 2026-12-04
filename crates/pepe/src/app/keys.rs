@@ -52,17 +52,19 @@ impl App {
         self.mouse.clicks.reset();
         self.checks.tip = None;
         self.hide_info();
-        // Список дополнения забирает только свои клавиши; с остальными он закрывается.
-        let completing = self.menu.as_ref().is_some_and(|menu| menu.completing());
-        if completing && self.completion_key(&event.logical_key) {
-            return;
-        }
         let (ctrl, shift) = (
             self.mouse.modifiers.control_key(),
             self.mouse.modifiers.shift_key(),
         );
+        let plain = !ctrl && !self.mouse.modifiers.alt_key() && !self.mouse.modifiers.super_key();
+        // Список дополнения забирает только свои клавиши; правка слова его сужает, остальные
+        // клавиши его закрывают.
+        let completing = self.menu.as_ref().is_some_and(|menu| menu.completing());
+        if completing && self.completion_key(&event.logical_key, plain) {
+            return;
+        }
         let route = route(Keys {
-            menu: self.menu.is_some(),
+            menu: self.menu.as_ref().is_some_and(|menu| !menu.completing()),
             asking: self.question().is_some() && !self.browsing && self.find.prompt.is_none(),
             ctrl,
             // Место клавиши, а не её символ: сочетание не зависит от раскладки.
@@ -232,10 +234,8 @@ impl App {
                 self.act(Command::Delete(motion), Follow::Reveal);
             }
             _ => {
-                let modified =
-                    ctrl || self.mouse.modifiers.alt_key() || self.mouse.modifiers.super_key();
                 if let Some(text) = event.text
-                    && !modified
+                    && plain
                     && !text.chars().any(char::is_control)
                 {
                     self.act(Command::Type(text.as_str().into()), Follow::Reveal);

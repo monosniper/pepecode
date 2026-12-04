@@ -86,11 +86,10 @@ impl App {
             return self.close_completion();
         };
         let cursor = editor.cursor();
-        let before = editor.buffer().line(cursor.line, 0..cursor.column);
-        let start = cursor.column - word_before(&before);
-        let prefix: String = before.chars().skip(start).collect();
+        let typing = Typing::of(editor);
+        let (before, prefix) = (&typing.before, &typing.prefix);
         let dot = self.language(self.active) != Some(crate::syntax::Language::Php);
-        let triggered = typed.is_some_and(|typed| trigger(&before, typed, dot));
+        let triggered = typed.is_some_and(|typed| trigger(before, typed, dot));
         // Ввод без слова перед курсором и без знака обращения к члену список закрывает.
         if prefix.is_empty() && !triggered || typed.is_none() && !open {
             return self.close_completion();
@@ -107,9 +106,9 @@ impl App {
             _ => Vec::new(),
         };
         if !asked {
-            items = words(&self.tabs[self.active], &prefix);
+            items = words(&self.tabs[self.active], prefix);
         }
-        self.show_completion(file, items);
+        self.show_completion(file, items, typing);
     }
 
     /// Ответ языкового сервера о вариантах для файла `file` в состоянии текста `state`.
@@ -125,22 +124,21 @@ impl App {
         if self.menu.as_ref().is_some_and(|menu| !menu.completing()) {
             return;
         }
-        self.show_completion(file, items(result));
+        let typing = Typing::of(editor);
+        self.show_completion(file, items(result), typing);
     }
 
     /// Показывает варианты `items`, подходящие к слову перед курсором, а перед ними - фразы
     /// кода, которые сокращает это слово.
-    fn show_completion(&mut self, file: PathBuf, mut items: Vec<Item>) {
+    fn show_completion(&mut self, file: PathBuf, mut items: Vec<Item>, typing: Typing) {
         let editor = &self.tabs[self.active];
         let cursor = editor.cursor();
-        let before = editor.buffer().line(cursor.line, 0..cursor.column);
-        let start = cursor.column - word_before(&before);
-        let prefix: String = before.chars().skip(start).collect();
-        items.retain(|item| {
-            item.hint != PHRASE
-                && matches(&item.filter, &prefix)
-                && item.filter.trim_start_matches('$') != prefix
-        });
+        let Typing {
+            before,
+            start,
+            prefix,
+        } = typing;
+        narrow(&mut items, &prefix);
         // Фразы зависят от текста, строки и набранного: ответ сервера на тот же набор их не
         // пересчитывает.
         let key = (
@@ -196,9 +194,10 @@ impl App {
         self.redraw();
     }
 
-    /// Клавиша при открытом списке дополнения. `false` - клавиша не для списка: он закрыт,
-    /// и клавиша идёт в текст как обычно.
-    pub(super) fn completion_key(&mut self, key: &Key) -> bool {
+    /// Клавиша при открытом списке дополнения; `plain` - без Ctrl, Alt и Super. `false` -
+    /// клавиша идёт в текст как обычно: буква слова и Backspace оставляют список открытым,
+    /// и он сужается по набранному, остальные его закрывают.
+    pub(super) fn completion_key(&mut self, key: &Key, plain: bool) -> bool {
         let Some(mut menu) = self.menu.take() else {
             return false;
         };
@@ -208,26 +207,29 @@ impl App {
             return false;
         };
         let (count, picked) = (completing.items.len(), menu.picked);
-        menu.picked = match key {
-            Key::Named(NamedKey::ArrowDown) => (picked + 1) % count,
-            Key::Named(NamedKey::ArrowUp) => (picked + count - 1) % count,
-            Key::Named(NamedKey::Enter | NamedKey::Tab) => {
+        menu.picked = match pick(key, plain) {
+            Pick::Step(step) => (picked + count).wrapping_add_signed(step) % count,
+            Pick::Insert => {
                 self.insert_completion(menu, None);
 
                 return true;
             }
-            // Модификатор, нажатый перед буквой, список не закрывает.
-            Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super) => {
+            Pick::Keep => {
                 self.menu = Some(menu);
 
                 return true;
             }
-            Key::Named(NamedKey::Escape) => {
+            Pick::Narrow => {
+                self.menu = Some(menu);
+
+                return false;
+            }
+            Pick::Drop => {
                 self.drop_completion();
 
                 return true;
             }
-            _ => {
+            Pick::Close => {
                 self.drop_completion();
 
                 return false;
@@ -332,6 +334,79 @@ impl Menu {
 
         Self::new(at, rows, Kind::Completion(completing))
     }
+}
+
+/// Строка до курсора, колонка начала набираемого слова и набранное начало слова.
+struct Typing {
+    before: String,
+    start: usize,
+    prefix: String,
+}
+
+impl Typing {
+    fn of(editor: &Editor) -> Self {
+        let cursor = editor.cursor();
+        let before = editor
+            .buffer()
+            .line(cursor.line, 0..cursor.column)
+            .into_owned();
+        let start = cursor.column - word_before(&before);
+        let prefix = before.chars().skip(start).collect();
+
+        Self {
+            before,
+            start,
+            prefix,
+        }
+    }
+}
+
+/// Что делает клавиша с открытым списком дополнения.
+#[derive(Debug, PartialEq)]
+enum Pick {
+    /// Выбор сдвигается на столько строк.
+    Step(isize),
+    Insert,
+    /// Модификатор, нажатый перед буквой: список остаётся как есть.
+    Keep,
+    /// Клавиша правит слово, список сужается по нему.
+    Narrow,
+    /// Esc: список закрывается, клавиша дальше не идёт.
+    Drop,
+    /// Список закрывается, клавиша идёт дальше.
+    Close,
+}
+
+/// `plain` - клавиша нажата без Ctrl, Alt и Super.
+fn pick(key: &Key, plain: bool) -> Pick {
+    let word = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|sign| sign.is_alphanumeric() || sign == '_' || sign == '$')
+    };
+    match key {
+        Key::Named(NamedKey::ArrowDown) => Pick::Step(1),
+        Key::Named(NamedKey::ArrowUp) => Pick::Step(-1),
+        Key::Named(NamedKey::Enter | NamedKey::Tab) => Pick::Insert,
+        Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super) => {
+            Pick::Keep
+        }
+        Key::Named(NamedKey::Escape) => Pick::Drop,
+        Key::Named(NamedKey::Backspace) => Pick::Narrow,
+        Key::Character(text) if plain && word(text) => Pick::Narrow,
+        _ => Pick::Close,
+    }
+}
+
+/// Оставляет варианты, подходящие к набранному `prefix`, кроме уже набранного целиком
+/// и фраз: фразы ищутся заново.
+fn narrow(items: &mut Vec<Item>, prefix: &str) {
+    items.retain(|item| {
+        item.hint != PHRASE
+            && matches(&item.filter, prefix)
+            && item.filter.trim_start_matches('$') != prefix
+    });
 }
 
 fn place(cursor: Cursor, select: bool) -> Command {
@@ -708,6 +783,48 @@ mod tests {
         assert!(matches("CollectionsService", "colser"));
         assert!(!matches("ReturnTag", "tag"));
         assert!(matches("anything", ""));
+    }
+
+    #[test]
+    fn word_keys_narrow_the_list_and_others_close_it() {
+        let letter = |text: &str| Key::Character(text.into());
+        assert_eq!(pick(&letter("a"), true), Pick::Narrow);
+        assert_eq!(pick(&letter("_"), true), Pick::Narrow);
+        assert_eq!(pick(&letter("$"), true), Pick::Narrow);
+        assert_eq!(pick(&Key::Named(NamedKey::Backspace), true), Pick::Narrow);
+        assert_eq!(pick(&letter("a"), false), Pick::Close);
+        assert_eq!(pick(&letter("("), true), Pick::Close);
+        assert_eq!(pick(&Key::Named(NamedKey::ArrowLeft), true), Pick::Close);
+        assert_eq!(pick(&Key::Named(NamedKey::Escape), true), Pick::Drop);
+        assert_eq!(pick(&Key::Named(NamedKey::ArrowUp), true), Pick::Step(-1));
+        assert_eq!(pick(&Key::Named(NamedKey::Tab), true), Pick::Insert);
+        assert_eq!(pick(&Key::Named(NamedKey::Shift), true), Pick::Keep);
+    }
+
+    #[test]
+    fn open_list_narrows_by_the_typed_word() {
+        let mut found = words_of(&["getAccount", "getAccountId", "setName", "get"]);
+        narrow(&mut found, "getAcc");
+        let labels: Vec<&str> = found.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, ["getAccount", "getAccountId"]);
+        narrow(&mut found, "getAccount");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].label, "getAccountId");
+    }
+
+    fn words_of(labels: &[&str]) -> Vec<Item> {
+        (labels.iter())
+            .map(|label| Item {
+                label: label.to_string(),
+                hint: String::new(),
+                filter: label.to_string(),
+                text: label.to_string(),
+                caret: None,
+                from: None,
+                keyword: false,
+                edits: Vec::new(),
+            })
+            .collect()
     }
 
     #[test]

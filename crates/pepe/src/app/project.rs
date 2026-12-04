@@ -89,7 +89,7 @@ impl App {
                 false => Err(io::Error::other("не обычный файл")),
             });
             let loaded = regular
-                .and_then(|()| Buffer::open(&path))
+                .and_then(|()| ViewKind::read(&path))
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
             let _ = proxy.send_event(Event::Stamped(path.clone(), known));

@@ -14,7 +14,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event};
+use super::{App, Event, view::ViewKind};
 use crate::{
     save::{self, Stamp, stamp},
     watch::Change,
@@ -54,7 +54,7 @@ fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Recheck> {
         None => Recheck::Gone,
         Some(_) if now == known => return None,
         Some(_) if dirty => Recheck::Changed(Read::Skipped, now),
-        Some(_) => match Buffer::open(path) {
+        Some(_) => match ViewKind::read(path) {
             Ok(buffer) => Recheck::Changed(Read::Text(buffer), now),
             Err(error) => Recheck::Changed(Read::Failed(error.to_string()), now),
         },
@@ -321,8 +321,8 @@ impl App {
             Reply::Reload => {
                 let (state, proxy) = (editor.state(), self.proxy.clone());
                 thread::spawn(move || {
-                    let read =
-                        Buffer::open(&path).map_err(|error| format!("{}: {error}", path.display()));
+                    let read = ViewKind::read(&path)
+                        .map_err(|error| format!("{}: {error}", path.display()));
                     // Ошибка отправки означает, что цикл событий уже завершён.
                     let _ = proxy.send_event(Event::Restored(read, state, stamp(&path)));
                 });

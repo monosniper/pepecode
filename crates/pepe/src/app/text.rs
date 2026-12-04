@@ -6,7 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use super::{App, view};
+use super::{
+    App,
+    view::{self, ViewKind},
+};
 use crate::syntax::{self, Request};
 
 impl App {
@@ -14,6 +17,9 @@ impl App {
     /// потоку подсветки (цвета приходят событием `Colored`; файл выключенного языка и файл
     /// больше порога остаются без цветов), языковому серверу и на проверку.
     pub(super) fn text_changed(&mut self, index: usize) {
+        if !ViewKind::of(self.tabs[index].buffer().path()).edits_text() {
+            return;
+        }
         // Предпросмотр справа (Markdown, таблица) разбирается в фоне по каждому новому тексту.
         if crate::preview::has(self.tabs[index].buffer().path()) {
             let proxy = self.proxy.clone();

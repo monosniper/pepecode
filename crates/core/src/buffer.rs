@@ -52,6 +52,18 @@ impl Buffer {
         })
     }
 
+    /// Файл, текст которого не читается: его показывает не редактор (картинка, PDF, архив).
+    pub fn opaque(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            text: Rope::new(),
+            line_break: "\n",
+            supported: false,
+            longest: 0,
+            revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
     /// Тот же ли текст у `other`: знаки и перевод строки.
     pub fn same_text(&self, other: &Buffer) -> bool {
         (self.supported, self.line_break) == (other.supported, other.line_break)

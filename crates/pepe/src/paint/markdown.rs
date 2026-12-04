@@ -33,8 +33,8 @@ pub struct Document {
     /// не занял новый разбор.
     key: Option<(Arc<Vec<Block>>, usize, u32)>,
     lines: Vec<Line>,
-    /// Куски каждой строки, разложенные шейпером один раз вместе с документом.
-    shaped: Vec<Vec<super::Laid>>,
+    /// Куски строк, разложенные шейпером, когда строка впервые попала в окно.
+    shaped: Vec<Option<Vec<super::Laid>>>,
     height: f32,
 }
 
@@ -42,7 +42,7 @@ impl Painter {
     /// Рисует предпросмотр Markdown файла `editor` по его блокам `found`, разобранным в фоне,
     /// в области `canvas`: прокручен вместе с текстом - доля прокрутки документа та же, что
     /// у редактора. Раскладка блоков по ширине повторяется, только когда сменились блоки,
-    /// ширина или масштаб.
+    /// ширина или масштаб; шейпер раскладывает только строки, попавшие в окно.
     pub fn markdown(
         &mut self,
         canvas: &mut Canvas,
@@ -65,13 +65,7 @@ impl Painter {
             let (lines, height) = lay(found, columns, line);
             self.document = Document {
                 key: Some(key),
-                shaped: (lines.iter())
-                    .map(|laid| {
-                        (laid.runs.iter())
-                            .map(|(text, _)| shape(&mut self.fonts, text, scale * laid.size))
-                            .collect()
-                    })
-                    .collect(),
+                shaped: (0..lines.len()).map(|_| None).collect(),
                 lines,
                 height,
             };
@@ -88,7 +82,7 @@ impl Painter {
         let shift = share * (document.height - view).max(0.0);
         let left = MARGIN * cell;
         let color = |class: Class| theme.syntax[class.index()];
-        for (laid, shaped) in document.lines.iter().zip(&document.shaped) {
+        for (laid, shaped) in document.lines.iter().zip(&mut document.shaped) {
             let top = (laid.top - shift + line / 2.0) as i32;
             let tall = (line * laid.size) as usize;
             if top + tall as i32 <= 0 {
@@ -121,6 +115,11 @@ impl Painter {
                 );
                 continue;
             }
+            let shaped = shaped.get_or_insert_with(|| {
+                (laid.runs.iter())
+                    .map(|(text, _)| shape(fonts, text, scale * laid.size))
+                    .collect()
+            });
             let mut at = x;
             let heading = matches!(laid.kind, Kind::Heading(_));
             let header = laid.kind == Kind::Row(true);

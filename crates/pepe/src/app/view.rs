@@ -178,6 +178,14 @@ impl ViewKind {
         }
     }
 
+    /// Читает файл `path` для вкладки: текст - только у текстового вида.
+    pub(super) fn read(path: &Path) -> std::io::Result<pepe_core::Buffer> {
+        match Self::of(path) {
+            Self::Text => pepe_core::Buffer::open(path),
+            _ => Ok(pepe_core::Buffer::opaque(path)),
+        }
+    }
+
     /// Текст вкладки показан и правится: у PDF и архива на его месте страницы и список,
     /// у картинки и видео текста нет.
     pub(super) fn edits_text(self) -> bool {

@@ -588,44 +588,67 @@ impl App {
     /// Список файлов проекта прочитан.
     pub(super) fn files(&mut self, files: Vec<String>) {
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
-        let changed = self.find.files != files;
-        self.find.files = files;
+        let changed = *self.find.files != files;
+        self.find.files = Arc::new(files);
         if changed && (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
             self.filter();
             self.redraw();
         }
     }
 
-    /// Файлы проекта или ветки, подходящие под текст строки ввода, лучшие первыми.
-    // ponytail: оценка всех путей на каждую букву в UI-потоке; в фоновый поток с номером
-    // запроса, когда проект в сотни тысяч файлов выйдет за бюджет кадра.
+    /// Файлы проекта или ветки, подходящие под текст строки ввода, лучшие первыми. Файлы
+    /// проекта ранжируются в фоновом потоке и приходят событием `Ranked`: на 50 тыс. путей это
+    /// десятки миллисекунд (замер в `rank_fits_the_frame_budget`); веток - сотни, они сразу.
     fn filter(&mut self) {
         let Some(prompt) = &self.find.prompt else {
             return;
         };
-        if prompt.ask == Ask::Checkout {
-            return self.offer_branches();
+        match prompt.ask {
+            Ask::Checkout => self.offer_branches(),
+            Ask::Branch => {
+                let names = rank(&self.review.branch_names, &prompt.field.text, false, FILES);
+                let hits = (names.into_iter())
+                    .map(|name| Hit {
+                        label: name.clone(),
+                        shown: None,
+                        pieces: Vec::new(),
+                        aim: Aim::Branch {
+                            name: name.clone(),
+                            remote: false,
+                        },
+                    })
+                    .collect();
+                self.offer(hits);
+            }
+            _ => {
+                self.find.ranked += 1;
+                let (id, files) = (self.find.ranked, self.find.files.clone());
+                let (typed, proxy) = (prompt.field.text.clone(), self.proxy.clone());
+                thread::spawn(move || {
+                    let found = rank(&files, &typed, true, FILES).into_iter().cloned();
+                    // Ошибка отправки означает, что цикл событий уже завершён.
+                    let _ = proxy.send_event(Event::Ranked(id, found.collect()));
+                });
+            }
         }
-        let (branch, names) = match prompt.ask {
-            Ask::Branch => (true, &self.review.branch_names),
-            _ => (false, &self.find.files),
-        };
-        let scored = rank(names, &prompt.field.text, !branch, FILES);
+    }
+
+    /// Файлы проекта по запросу `id`, лучшие первыми. Ответ на устаревший запрос и ответ после
+    /// закрытия строки ввода отбрасываются.
+    pub(super) fn ranked(&mut self, id: u64, files: Vec<String>) {
+        let asking = (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File);
+        if id != self.find.ranked || !asking {
+            return;
+        }
         let root = self.tree.root();
-        let hits = scored.into_iter().map(|file| match branch {
-            true => Hit {
-                label: file.clone(),
-                shown: None,
-                pieces: Vec::new(),
-                aim: Aim::Branch {
-                    name: file.clone(),
-                    remote: false,
-                },
-            },
-            false => Hit::file(file.clone(), root.join(file), None),
-        });
-        let hits = hits.collect();
+        let hits = (files.into_iter())
+            .map(|file| {
+                let path = root.join(&file);
+                Hit::file(file, path, None)
+            })
+            .collect();
         self.offer(hits);
+        self.redraw();
     }
 
     /// Двигает выбор в списке на `rows` строк и прокручивает список за ним.
@@ -799,7 +822,9 @@ pub(super) struct Finder {
     /// Окошко поиска по проекту: найденное и выбранное.
     pub(super) grep: super::grep::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
-    pub(super) files: Vec<String>,
+    pub(super) files: Arc<Vec<String>>,
+    /// Номер последнего запроса быстрого открытия файла: ответы на прежние отбрасываются.
+    pub(super) ranked: u64,
     /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
     /// и конец найденного.
     pub(super) peek_at: Option<(PathBuf, Cursor, Cursor)>,
@@ -855,6 +880,47 @@ mod tests {
         // Опечатка: близкое имя файла, но не у веток.
         assert_eq!(rank(&names, "raedme", true, 10), ["readme.md"]);
         assert!(rank(&names, "raedme", false, 10).is_empty());
+    }
+
+    /// Бюджет кадра для `rank` на файлах проекта `PEPE_RANK_PROJECT` (git ls-files):
+    /// `PEPE_RANK_PROJECT=<каталог> cargo test --release -- --ignored --nocapture rank_`.
+    #[test]
+    #[ignore = "нужен проект на диске"]
+    fn rank_fits_the_frame_budget() {
+        let Ok(root) = std::env::var("PEPE_RANK_PROJECT") else {
+            return;
+        };
+        let listed = std::process::Command::new("git")
+            .args(["-C", &root, "ls-files"])
+            .output()
+            .unwrap();
+        let names: Vec<String> = (String::from_utf8_lossy(&listed.stdout).lines())
+            .map(String::from)
+            .collect();
+        // Набор по буквам, как в строке ввода; последние два - без совпадений и с опечаткой.
+        for typed in [
+            "AccountService",
+            "acsrv",
+            "controller.php",
+            "qqzzxxw",
+            "Acountsrevice",
+        ] {
+            let mut times: Vec<f64> = (1..=typed.chars().count())
+                .flat_map(|count| std::iter::repeat_n(count, 20))
+                .map(|count| {
+                    let part: String = typed.chars().take(count).collect();
+                    let started = std::time::Instant::now();
+                    std::hint::black_box(rank(&names, &part, true, FILES));
+                    started.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
+            println!(
+                "{} файлов, {typed}: медиана {median:.2} мс, p99 {p99:.2} мс",
+                names.len()
+            );
+        }
     }
 
     #[test]

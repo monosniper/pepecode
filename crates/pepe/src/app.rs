@@ -207,6 +207,8 @@ pub enum Event {
     Chosen(Result<Option<PathBuf>, String>),
     /// Вхождения поиска в показанном файле: номер запроса, строка и столбцы начала и конца.
     Found(u64, Vec<(usize, usize, usize)>),
+    /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
+    Ranked(u64, Vec<String>),
     /// Строки, найденные поиском по проекту: номер запроса, строки, есть ли их больше и
     /// близкое имя из проекта, если не нашлось ничего.
     Grepped(u64, Vec<grep::Line>, bool, Option<String>),
@@ -1363,6 +1365,7 @@ impl ApplicationHandler<Event> for App {
             Event::Recent(recent) => self.session.recent = recent,
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
+            Event::Ranked(id, files) => return self.ranked(id, files),
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
 
             Event::Checked(checked) => return self.checked(checked),

@@ -51,12 +51,12 @@ pub fn find(typed: &str, text: &str) -> Option<Match> {
 
 fn find_prepared(query: &Query, text: &str) -> Option<Match> {
     let wanted = &query.wanted;
-    let letters = lower(text);
     // Дешёвый отсев: буквы набранного должны идти в строке по порядку - иначе ни одна ступень
     // не подойдёт.
-    if !subsequence(wanted, &letters) {
+    if !subsequence(wanted, text) {
         return None;
     }
+    let letters = lower(text);
     let short = -(letters.len() as i32);
     let exact = match query.upper && text.contains(query.typed) {
         true => 500,
@@ -86,13 +86,17 @@ fn find_prepared(query: &Query, text: &str) -> Option<Match> {
     found(3000 + letters_score, marks)
 }
 
-/// Идут ли знаки `wanted` в `letters` по порядку: без выделения памяти.
-fn subsequence(wanted: &[char], letters: &[char]) -> bool {
-    let mut letters = letters.iter();
+/// Идут ли знаки `wanted` в `text` строчными по порядку: без выделения памяти.
+fn subsequence(wanted: &[char], text: &str) -> bool {
+    let mut letters = text.chars().map(lowercase);
 
     wanted
         .iter()
-        .all(|sign| letters.any(|letter| letter == sign))
+        .all(|sign| letters.any(|letter| letter == *sign))
+}
+
+fn lowercase(sign: char) -> char {
+    sign.to_lowercase().next().unwrap_or(sign)
 }
 
 /// Байт, с которого начинается символ номер `index` строки `text`; за концом - её длина.
@@ -149,9 +153,7 @@ pub fn distance(a: &[char], b: &[char]) -> usize {
 
 /// Знаки строки строчными, по одному на знак: номера знаков совпадают с исходной строкой.
 pub fn lower(text: &str) -> Vec<char> {
-    text.chars()
-        .map(|sign| sign.to_lowercase().next().unwrap_or(sign))
-        .collect()
+    text.chars().map(lowercase).collect()
 }
 
 /// Куски `wanted` (строчными) в `text`, каждый новый - с начала слова: горб CamelCase, после
