@@ -204,8 +204,6 @@ impl App {
 
     /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
     /// сервер присылает ошибки файла.
-    // ponytail: на каждую правку уходит весь текст файла; частичные правки, если большие
-    // файлы начнут тормозить.
     pub(super) fn tell_server(&mut self, index: usize) {
         let Some(language) = self.language(index) else {
             return;

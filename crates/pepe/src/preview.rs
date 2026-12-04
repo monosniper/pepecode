@@ -121,7 +121,6 @@ fn separator(line: &str) -> char {
 }
 
 /// Ячейки строки: кавычки вокруг ячейки снимаются, `""` внутри - одна кавычка.
-// ponytail: строка файла - строка таблицы; ячейка в кавычках с переводом строки разорвётся.
 pub fn cells(line: &str, separator: char) -> Vec<String> {
     let mut cells = vec![String::new()];
     let (mut quoted, mut signs) = (false, line.chars().peekable());

@@ -411,20 +411,22 @@ impl App {
         let (Some(prompt), Some(editor)) = (&self.find.prompt, self.tabs.get(self.active)) else {
             return;
         };
-        self.find.searched += 1;
+        let id = self.find.searched.fetch_add(1, Ordering::Relaxed) + 1;
         if prompt.field.text.is_empty() {
             self.find.found = Arc::default();
             return;
         }
         let snapshot = editor.buffer().snapshot();
-        let (id, query) = (self.find.searched, Query::new(&prompt.field.text));
-        let proxy = self.proxy.clone();
+        let query = Query::new(&prompt.field.text);
+        let (proxy, searched) = (self.proxy.clone(), Arc::clone(&self.find.searched));
         self.begin(Work::Searching);
-        // ponytail: поток на каждую букву, без отмены прежних; общий поток с очередью,
-        // если быстрый набор на огромном файле займёт все ядра.
+        // Поток на каждую букву; поиск, сменённый следующей буквой, бросается, но отвечает:
+        // ответ снимает подпись поиска.
         thread::spawn(move || {
+            let wanted = || searched.load(Ordering::Relaxed) == id;
+            let found = snapshot.find(&query, wanted).unwrap_or_default();
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Found(id, snapshot.find(&query)));
+            let _ = proxy.send_event(Event::Found(id, found));
         });
     }
 
@@ -436,7 +438,7 @@ impl App {
             .prompt
             .as_ref()
             .is_some_and(|prompt| prompt.ask == Ask::Find);
-        if id == self.find.searched && finding {
+        if id == self.find.searched.load(Ordering::Relaxed) && finding {
             self.find.found = Arc::new(found);
             self.jump(0);
             self.redraw();
@@ -822,7 +824,7 @@ pub(super) struct Finder {
     /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
     pub(super) found: Arc<Vec<(usize, usize, usize)>>,
     /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
-    pub(super) searched: u64,
+    pub(super) searched: Arc<AtomicU64>,
     /// Окошко поиска по проекту: найденное и выбранное.
     pub(super) grep: super::grep::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.

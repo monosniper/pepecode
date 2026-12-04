@@ -133,6 +133,7 @@ impl App {
     /// которого это была, без вкладки не работает.
     pub(super) fn not_loaded(&mut self, path: &Path, message: String) {
         self.history.landing = None;
+        self.talk.waiting.remove(path);
         if self.talk.chats.contains_key(path) {
             self.hang_up(path);
         }
@@ -172,6 +173,8 @@ impl App {
         self.land();
         // Файл открыт ради предпросмотра поиска: встаёт на найденное.
         self.place_peek();
+        let path = self.tabs[index].buffer().path().to_owned();
+        self.script_shown(&path);
         // Вкладки прошлого сеанса открываются в произвольном порядке: показанной остаётся та,
         // что была показана.
         if let Some(shown) = self

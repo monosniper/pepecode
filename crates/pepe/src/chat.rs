@@ -105,7 +105,8 @@ impl Chat {
             let sent = |line: String| writeln!(pipe, "{line}").and_then(|()| pipe.flush()).is_ok();
             lines.into_iter().all(sent);
         });
-        // Дописывает текст в файл стенограммы (его создаёт окно, открывая вкладку) и отдаёт окну.
+        // Дописывает текст в файл стенограммы (окно создаёт и читает его до запуска чата) и отдаёт
+        // окну.
         let scribe = move || {
             let (script, proxy) = (script.clone(), proxy.clone());
 

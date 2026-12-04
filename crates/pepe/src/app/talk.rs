@@ -19,7 +19,8 @@ const RETEXT: Duration = Duration::from_millis(250);
 impl App {
     /// Enter в строке сообщения. В показанную стенограмму сообщение уходит её чату: работающему
     /// либо запущенному заново с той же сессией. Из любой другой вкладки начинается новый чат
-    /// в каталоге проекта; его стенограмма открывается вкладкой.
+    /// в каталоге проекта: его стенограмма создаётся и открывается вкладкой, и только потом
+    /// чат запускается - всё, что он напишет, дописывается к уже прочитанному тексту.
     pub(super) fn tell(&mut self) {
         let text = self
             .find
@@ -42,16 +43,28 @@ impl App {
                     root.unwrap_or_else(|| self.tree.root().to_owned()),
                 )
             }
-            None => match chat::session() {
-                Ok(id) => (home.join(format!("{id}.md")), self.tree.root().to_owned()),
-                Err(error) => return self.say(error),
-            },
+            None => {
+                let (script, root) = match chat::session() {
+                    Ok(id) => (home.join(format!("{id}.md")), self.tree.root().to_owned()),
+                    Err(error) => return self.say(error),
+                };
+                let title = format!("{}{}\n", chat::TITLE, root.display());
+                self.talk.waiting.insert(script.clone(), (root, text));
+
+                return self.load(script, Some(title));
+            }
         };
+        self.dial(script, &root, &text);
+    }
+
+    /// Отдаёт сообщение `text` чату стенограммы `script`, запуская его в каталоге `root`, если
+    /// он не работает.
+    fn dial(&mut self, script: PathBuf, root: &Path, text: &str) {
         if !self.talk.chats.contains_key(&script) {
             let session = script.file_stem().unwrap_or_default().to_string_lossy();
             match Chat::start(
                 &self.settings.claude,
-                &root,
+                root,
                 script.clone(),
                 &session,
                 self.proxy.clone(),
@@ -60,16 +73,19 @@ impl App {
                 Err(error) => return self.say(error),
             };
             log!("чат Claude в {}: {}", root.display(), script.display());
-            self.load(
-                script.clone(),
-                Some(format!("{}{}\n", chat::TITLE, root.display())),
-            );
         }
         if let Some((chat, turns)) = self.talk.chats.get_mut(&script) {
             chat.say(text.trim());
             *turns += 1;
         }
         self.toil();
+    }
+
+    /// Вкладка стенограммы `script` открылась: чат, ждавший её, запускается.
+    pub(super) fn script_shown(&mut self, script: &Path) {
+        if let Some((root, text)) = self.talk.waiting.remove(script) {
+            self.dial(script.to_owned(), &root, &text);
+        }
     }
 
     /// Событие чата со стенограммой `script`.
@@ -113,8 +129,6 @@ impl App {
 
     /// Дописывает текст во вкладку стенограммы. Вид, в котором был виден её конец, идёт
     /// за текстом; курсор и выделение остаются на местах.
-    // ponytail: текст, пришедший раньше, чем вкладка прочитала файл, во вкладку может не попасть
-    // или попасть дважды; в файле стенограммы он один раз.
     fn transcribe(&mut self, script: &Path, text: String) {
         let Some(index) = self.tab_of(script) else {
             return;
@@ -194,8 +208,6 @@ impl App {
                 .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
                 .collect();
             chats.sort_by(|one, other| other.cmp(one));
-            // ponytail: каждая стенограмма читается целиком ради первой реплики; читать начало
-            // файла, если чатов станут тысячи.
             let hits = chats.into_iter().filter_map(|(_, path)| {
                 let text = fs::read_to_string(&path).ok()?;
                 let label = text
@@ -229,6 +241,8 @@ impl App {
 pub(super) struct Talk {
     /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
     pub(super) chats: HashMap<PathBuf, (Chat, usize)>,
+    /// Новые чаты, ждущие вкладки своей стенограммы: каталог и первое сообщение.
+    pub(super) waiting: HashMap<PathBuf, (PathBuf, String)>,
     pub(super) permits: VecDeque<Permit>,
     /// Стенограммы, дописанные после их последней подсветки, и когда их подсветить.
     pub(super) written: HashSet<PathBuf>,
@@ -245,4 +259,31 @@ pub(super) struct Permit {
     pub(super) about: String,
     /// Входные данные вызова.
     pub(super) input: serde_json::Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use pepe_core::Buffer;
+
+    use super::*;
+    use crate::app::tests::headless;
+
+    #[test]
+    fn new_chat_starts_only_after_its_script_is_shown() {
+        let (mut app, _events) = headless();
+        app.settings.claude = "/nonexistent/claude".into();
+        let script = std::env::temp_dir().join(format!("pepe-talk-{}.md", std::process::id()));
+        fs::write(&script, "# чат\n").unwrap();
+        let buffer = Buffer::open(&script).unwrap();
+        fs::remove_file(&script).unwrap();
+        (app.talk.waiting).insert(script.clone(), ("/".into(), "привет".into()));
+        app.show(buffer);
+        assert!(app.talk.waiting.is_empty());
+        // Чат запускался: команды нет, и ошибка запуска видна в строке статуса.
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("claude"))
+        );
+    }
 }

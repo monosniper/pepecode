@@ -127,7 +127,7 @@ impl App {
 
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     pub(super) fn informed(&mut self, id: u64, info: Info) {
-        // ponytail: кэш просто сбрасывается, когда разросся.
+        // Разросшийся кэш сбрасывается целиком.
         if self.hint.infos.len() > 500 {
             self.hint.infos.clear();
         }

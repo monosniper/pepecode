@@ -68,10 +68,18 @@ fn fold(sign: char, exact: bool) -> char {
 }
 
 impl Snapshot {
-    /// Все вхождения в текст: строка и столбцы начала и конца, по порядку.
-    pub fn find(&self, query: &Query) -> Vec<(usize, usize, usize)> {
+    /// Все вхождения в текст: строка и столбцы начала и конца, по порядку. Поиск бросается
+    /// с `None`, как только `wanted` перестаёт его ждать; спрашивает раз на 1024 строки.
+    pub fn find(
+        &self,
+        query: &Query,
+        wanted: impl Fn() -> bool,
+    ) -> Option<Vec<(usize, usize, usize)>> {
         let (mut found, mut signs) = (Vec::new(), Vec::new());
         for (index, line) in self.text.lines().enumerate() {
+            if index % 1024 == 0 && !wanted() {
+                return None;
+            }
             if line.len_chars() < query.signs.len() {
                 continue;
             }
@@ -80,7 +88,7 @@ impl Snapshot {
             });
         }
 
-        found
+        Some(found)
     }
 }
 
@@ -103,9 +111,12 @@ mod tests {
     #[test]
     fn snapshot_is_searched_line_by_line() {
         let mut editor = Editor::new(buffer("find", "let a = 1;\r\nпусто\nlet b = a;"));
-        let found = editor.snapshot().find(&Query::new("a"));
+        let found = editor.snapshot().find(&Query::new("a"), || true);
 
-        assert_eq!(found, [(0, 4, 5), (2, 8, 9)]);
-        assert_eq!(editor.snapshot().find(&Query::new("a;\nlet")), []);
+        assert_eq!(found.unwrap(), [(0, 4, 5), (2, 8, 9)]);
+        let found = editor.snapshot().find(&Query::new("a;\nlet"), || true);
+        assert_eq!(found.unwrap(), []);
+        // Поиск, которого больше не ждут, бросается.
+        assert_eq!(editor.snapshot().find(&Query::new("a"), || false), None);
     }
 }
