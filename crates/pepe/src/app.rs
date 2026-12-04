@@ -87,6 +87,9 @@ const PANEL_WIDTH: f32 = 260.0;
 const PANEL_MIN: f32 = 120.0;
 /// Ширина колонки авторов строк в пикселях до масштабирования.
 const BLAME: f32 = 190.0;
+/// Пределы ширины колонки авторов, которую тянут мышью.
+const BLAME_MIN: f32 = 80.0;
+const BLAME_MAX: f32 = 600.0;
 
 type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
@@ -112,6 +115,8 @@ struct Split {
     zoom: f32,
     /// Ширина колонки авторов строк в пикселях до масштабирования; ноль - колонки нет.
     blame: f32,
+    /// Ширина, которую колонка авторов получает, когда она есть; её меняют, таская границу.
+    blame_width: f32,
     /// Справа от редактора - предпросмотр Markdown.
     preview: bool,
     /// Доля места редактора под предпросмотром Markdown; её меняют, таская границу.
@@ -125,6 +130,8 @@ enum Zone {
     Aside,
     /// Граница между текстом и предпросмотром Markdown, за которую её тянут.
     AsideGrip,
+    /// Правая граница колонки авторов строк.
+    BlameGrip,
     /// Край окна, за который меняют его размер.
     Edge(ResizeDirection),
     /// Заголовок окна; кнопка окна под указателем, если она есть.
@@ -388,6 +395,7 @@ impl App {
                 tab_rows: 1,
                 zoom: settings.zoom,
                 blame: 0.0,
+                blame_width: BLAME,
                 preview: false,
                 share: 0.5,
             },
@@ -537,7 +545,7 @@ impl App {
         self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
         self.busy.spun = self.spin().map(|(frame, _)| frame);
         let blamed = self.authors().is_some();
-        self.split.blame = if blamed { BLAME } else { 0.0 };
+        self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
         let previewed = (self.tabs.get(self.active))
             .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
@@ -1475,6 +1483,13 @@ impl ApplicationHandler<Event> for App {
                     let scale = f64::from(scale(window, self.split));
                     let half = (f64::from(window.inner_size().width) / scale / 2.0) as f32;
                     self.split.panel = ((position.x / scale) as f32).min(half).max(PANEL_MIN);
+                    window.request_redraw();
+                }
+                if self.mouse.blame_sizing {
+                    let scale = f64::from(scale(window, self.split));
+                    let left = layout(window, self.split).blame.left as f64;
+                    let width = (((position.x - left) / scale) as f32).clamp(BLAME_MIN, BLAME_MAX);
+                    (self.split.blame_width, self.split.blame) = (width, width);
                     window.request_redraw();
                 }
                 // Граница предпросмотра Markdown идёт за указателем: от 15 до 85% места.

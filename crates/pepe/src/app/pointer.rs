@@ -228,6 +228,7 @@ impl App {
             // Предпросмотр нажатий не принимает: его правят в тексте слева.
             Zone::Aside => return,
             Zone::AsideGrip => return self.mouse.sizing = true,
+            Zone::BlameGrip => return self.mouse.blame_sizing = true,
             Zone::Title(button) => return self.title_press(button, event_loop),
             Zone::Grip => return self.mouse.resizing = true,
             Zone::Panel => return self.pick(),
@@ -265,6 +266,7 @@ impl App {
         self.mouse.input_drag = false;
         self.peek_release();
         (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
+        self.mouse.blame_sizing = false;
         if self.mouse.grabbed.take().is_some() {
             self.hover(self.over_bar());
             self.aim();
@@ -358,6 +360,10 @@ impl App {
             Zone::Panel
         } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
             Zone::Tabs
+        } else if layout.blame.width > 0
+            && paint::on_grip(at.x - layout.blame.left as f64, layout.blame.width, scale)
+        {
+            Zone::BlameGrip
         } else if paint::on_grip(at.x - layout.pane.left as f64, layout.pane.width, scale)
             && layout.preview.width > 0
         {
@@ -506,6 +512,7 @@ impl App {
             || self.mouse.grabbed.is_some()
             || self.mouse.resizing
             || self.mouse.sizing
+            || self.mouse.blame_sizing
         {
             return;
         }
@@ -535,7 +542,7 @@ impl App {
         let picture = self.over_picture();
         let icon = match self.mouse.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
-            Zone::Grip | Zone::AsideGrip => CursorIcon::EwResize,
+            Zone::Grip | Zone::AsideGrip | Zone::BlameGrip => CursorIcon::EwResize,
             _ if self.mouse.pointing => CursorIcon::Pointer,
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             Zone::Pane if self.mouse.panning.is_some() => CursorIcon::Grabbing,
@@ -857,6 +864,8 @@ pub(super) struct Mouse {
     pub(super) resizing: bool,
     /// Тянут границу предпросмотра Markdown.
     pub(super) sizing: bool,
+    /// Тянут границу колонки авторов строк.
+    pub(super) blame_sizing: bool,
     /// Картинку тянут мышью: прошлое место указателя.
     pub(super) panning: Option<(f64, f64)>,
     /// Нажатия подряд в одно место текста.
@@ -885,6 +894,7 @@ impl Default for Mouse {
             hovered: false,
             resizing: false,
             sizing: false,
+            blame_sizing: false,
             panning: None,
             clicks: Clicks::default(),
             title_clicks: Clicks::default(),

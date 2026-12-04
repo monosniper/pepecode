@@ -21,12 +21,11 @@ use crate::{
 
 impl App {
     /// Спрашивает у git в фоновом потоке, кто менял строки файла вкладки `index`; ответ приходит
-    /// событием `Blamed`. Файл вне репозитория остаётся без подписей. В окне просмотра ветки
-    /// подписей нет: репозиторий в кэше склонирован без файлов, и git тянул бы с сервера каждую
-    /// прежнюю версию файла.
+    /// событием `Blamed`. Подпись строки под курсором видна всегда, колонка авторов - когда
+    /// включена. Файл вне репозитория остаётся без подписей.
     pub(super) fn blame(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
-        if !self.review.blaming || !buffer.is_supported() {
+        if !buffer.is_supported() {
             return;
         }
         let path = buffer.path().to_owned();
@@ -78,13 +77,7 @@ impl App {
     /// Ctrl+Alt+A и строка меню: показывает или прячет колонку авторов строк.
     pub(super) fn toggle_blame(&mut self) {
         self.review.blaming = !self.review.blaming;
-        match self.review.blaming {
-            true => self.blame_shown(),
-            false => self
-                .known
-                .values_mut()
-                .for_each(|parsed| parsed.blame = None),
-        }
+        self.blame_shown();
         self.redraw();
     }
 
