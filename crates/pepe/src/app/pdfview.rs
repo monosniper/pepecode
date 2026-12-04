@@ -63,6 +63,22 @@ fn placed(laid: &Laid, pages: &[(f32, f32)], key: (usize, usize)) -> Arc<Vec<(us
 }
 
 impl PdfView {
+    pub(super) fn new(document: Document) -> Self {
+        Self {
+            document,
+            scroll: List::default(),
+            drawn: HashMap::new(),
+            asked: HashSet::new(),
+            current: 0,
+            thumbs: HashMap::new(),
+            thumb_width: 0,
+            strip: List::default(),
+            followed: None,
+            pages_laid: Laid::default(),
+            thumbs_laid: Laid::default(),
+        }
+    }
+
     /// Шаг доезда страниц и страница посередине; что из страниц нужно экрану. `true` - едет.
     fn step_pages(&mut self, frame: Frame, now: Instant) -> (bool, HashSet<Job>) {
         let (count, page) = pdf_size(self, frame);
@@ -175,22 +191,6 @@ impl PdfView {
     pub(super) fn forget_requests(&mut self) {
         self.asked.clear();
         self.thumbs.clear();
-    }
-
-    pub(super) fn new(document: Document) -> Self {
-        Self {
-            document,
-            scroll: List::default(),
-            drawn: HashMap::new(),
-            asked: HashSet::new(),
-            current: 0,
-            thumbs: HashMap::new(),
-            thumb_width: 0,
-            strip: List::default(),
-            followed: None,
-            pages_laid: Laid::default(),
-            thumbs_laid: Laid::default(),
-        }
     }
 }
 

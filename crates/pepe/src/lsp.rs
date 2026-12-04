@@ -547,6 +547,7 @@ pub fn progress(message: &Value) -> Option<Progress> {
         _ => None,
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

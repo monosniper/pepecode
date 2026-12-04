@@ -18,6 +18,17 @@ use crate::{
     settings,
 };
 
+/// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
+pub(super) fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(old).ok()?;
+
+    // Путь самого файла совпадает с прежним целиком: остатка нет.
+    Some(match rest.as_os_str().is_empty() {
+        true => new.to_owned(),
+        false => new.join(rest),
+    })
+}
+
 /// Что сделано с файлом или каталогом на диске.
 pub enum Filed {
     /// Создан файл или каталог (`true`).
@@ -267,16 +278,11 @@ impl App {
             }
             Filed::Moved(old, new) => {
                 log!("переименован {} в {}", old.display(), new.display());
+                self.history.moved(&old, &new);
                 for index in 0..self.tabs.len() {
                     let path = self.tabs[index].buffer().path().to_owned();
-                    let Ok(rest) = path.strip_prefix(&old) else {
+                    let Some(moved) = moved(&path, &old, &new) else {
                         continue;
-                    };
-                    // Путь самого файла совпадает с прежним целиком: остатка нет.
-                    let moved = if rest.as_os_str().is_empty() {
-                        new.clone()
-                    } else {
-                        new.join(rest)
                     };
                     // Вид и отметка диска переезжают на новый путь, остальное о прежнем
                     // забывается и для нового считается заново.
@@ -325,9 +331,7 @@ impl App {
         }
         self.redraw();
     }
-}
 
-impl App {
     /// Отметка диска файла `path` прочитана; `None` - файла нет.
     pub(super) fn stamped(&mut self, path: PathBuf, stamp: Option<Stamp>) {
         match stamp {
@@ -413,5 +417,37 @@ mod tests {
         assert_eq!(name("a//b", true), None);
         assert_eq!(name("/etc/passwd", true), None);
         assert_eq!(name(".", false), None);
+    }
+
+    #[test]
+    fn moved_directory_takes_its_tabs_along() {
+        let (mut app, _events) = crate::app::tests::with_tab("moved.rs", "fn a() {}\n");
+        let path = app.tabs[0].buffer().path().to_owned();
+        let old = path.parent().unwrap().to_owned();
+        let new = PathBuf::from("/pepe-renamed");
+        app.file_ops.stamps.insert(path.clone(), (None, 7));
+        app.parsed.entry(path.clone()).or_default();
+        app.filed(Filed::Moved(old, new.clone()));
+        let moved = new.join(path.file_name().unwrap());
+        assert_eq!(app.tabs[0].buffer().path(), moved);
+        assert_eq!(app.file_ops.stamps.get(&moved), Some(&(None, 7)));
+        assert!(!app.file_ops.stamps.contains_key(&path));
+        assert!(!app.parsed.contains_key(&path));
+    }
+
+    #[test]
+    fn gone_directory_closes_only_clean_tabs() {
+        let (mut app, _events) = crate::app::tests::with_tab("gone.rs", "a\n");
+        let dir = app.tabs[0].buffer().path().parent().unwrap().to_owned();
+        let other = dir.join(format!("pepe-files-{}-edited.rs", std::process::id()));
+        fs::write(&other, "a\n").unwrap();
+        let mut edited = Editor::new(Buffer::open(&other).unwrap());
+        fs::remove_file(&other).unwrap();
+        edited.apply(Command::Insert("b".into()));
+        assert!(edited.is_dirty());
+        app.tabs.push(edited);
+        app.filed(Filed::Gone(dir));
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[0].buffer().path(), other);
     }
 }

@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -209,11 +210,10 @@ impl App {
                 .collect();
             chats.sort_by(|one, other| other.cmp(one));
             let hits = chats.into_iter().filter_map(|(_, path)| {
-                let text = fs::read_to_string(&path).ok()?;
-                let label = text
-                    .lines()
-                    .find_map(|line| line.strip_prefix("> "))?
-                    .to_owned();
+                // Стенограмма читается только до первой реплики.
+                let lines = BufReader::new(fs::File::open(&path).ok()?).lines();
+                let label = (lines.map_while(Result::ok))
+                    .find_map(|line| line.strip_prefix("> ").map(str::to_owned))?;
 
                 Some(Hit::file(label, path, None))
             });

@@ -793,7 +793,9 @@ fn guess(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Option<String> {
             )
         })
         .filter(|&(distance, _)| distance <= limit)
-        .min_by(|a, b| (a.0, a.1.len()).cmp(&(b.0, b.1.len())))
+        // Из равных по расстоянию и длине - первое по алфавиту: подсказка не меняется от
+        // поиска к поиску.
+        .min_by(|a, b| (a.0, a.1.len(), &a.1).cmp(&(b.0, b.1.len(), &b.1)))
         .map(|(_, word)| word)
 }
 
@@ -1013,7 +1015,8 @@ mod tests {
             assert!(done.status.success(), "{arguments:?}");
         };
         git(&["init", "-q"]);
-        std::fs::write(root.join("tracked.txt"), "a needle here\n").unwrap();
+        // "noddle" равен "needle" по расстоянию и длине: подсказка - первый по алфавиту.
+        std::fs::write(root.join("tracked.txt"), "a needle here\nnoddle\n").unwrap();
         git(&["add", "tracked.txt"]);
         std::fs::write(root.join("new.txt"), "another needle\n").unwrap();
         let (fresh, _) = search(&root, "needle", &|| false);

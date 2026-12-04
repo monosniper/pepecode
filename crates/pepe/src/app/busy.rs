@@ -69,13 +69,12 @@ mod tests {
         busy.set(Work::Indexing, true);
         busy.start(Work::Saving);
         assert_eq!(busy.spent(Work::Indexing), 300);
-        // Индексация уходит в конец и возвращается со своим временем.
+        // Снятая и начатая заново индексация встаёт в конец с новым временем начала.
         busy.set(Work::Indexing, false);
         busy.start(Work::Indexing);
-        busy.work[1].1 -= std::time::Duration::from_secs(300);
         assert_eq!(busy.shown(), Some((Work::Saving, 0)));
         assert!(busy.finish(Work::Saving));
         assert!(!busy.finish(Work::Saving));
-        assert_eq!(busy.shown(), Some((Work::Indexing, 300)));
+        assert_eq!(busy.shown(), Some((Work::Indexing, 0)));
     }
 }

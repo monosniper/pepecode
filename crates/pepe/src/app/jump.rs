@@ -1,7 +1,9 @@
 //! Переходы к месту: показ файла с курсором на нужном месте и история переходов.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use pepe_core::{Command, Cursor};
 
@@ -65,6 +67,15 @@ impl History {
         to.extend(here);
 
         Some(place)
+    }
+
+    /// Файл или каталог `old` переименован в `new`: места в нём ведут по новому пути.
+    pub(super) fn moved(&mut self, old: &Path, new: &Path) {
+        for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
+            if let Some(moved) = super::files::moved(path, old, new) {
+                *path = moved;
+            }
+        }
     }
 
     pub(super) fn clear(&mut self) {
@@ -193,6 +204,19 @@ mod tests {
         fs::remove_file(&path).unwrap();
 
         buffer
+    }
+
+    #[test]
+    fn renamed_directory_moves_places_in_history() {
+        let mut history = History::default();
+        history.record(place("/p/dir/a.rs", 3));
+        history.record(place("/p/other.rs", 1));
+        history.moved(Path::new("/p/dir"), Path::new("/p/renamed"));
+        assert_eq!(history.step(true, None), Some(place("/p/other.rs", 1)));
+        assert_eq!(history.step(true, None), Some(place("/p/renamed/a.rs", 3)));
+        history.record(place("/p/one.rs", 0));
+        history.moved(Path::new("/p/one.rs"), Path::new("/p/two.rs"));
+        assert_eq!(history.step(true, None), Some(place("/p/two.rs", 0)));
     }
 
     #[test]
