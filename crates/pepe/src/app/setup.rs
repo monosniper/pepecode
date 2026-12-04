@@ -73,6 +73,8 @@ pub(super) struct Setup {
     pub(super) report: Vec<String>,
     /// Поток, пишущий файл настроек.
     pub(super) tuner: Option<JoinHandle<()>>,
+    /// Текст файла настроек, применённый последним: тот же текст второй раз не применяется.
+    pub(super) applied: String,
 }
 
 impl App {
@@ -488,6 +490,7 @@ impl App {
             Ok(text) => {
                 let (settings, problems) = settings::parse(&text);
                 self.adopt(settings, problems);
+                self.setup.applied = text;
                 let tab = settings::path().and_then(|path| self.tab_of(&path));
                 if let Some(index) = tab {
                     self.recheck(index);
@@ -515,8 +518,12 @@ impl App {
     /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
     pub(super) fn configure(&mut self, index: usize) {
         let text = self.tabs[index].buffer().snapshot().text();
+        if text == self.setup.applied {
+            return;
+        }
         let (settings, problems) = settings::parse(&text);
         self.adopt(settings, problems);
+        self.setup.applied = text;
     }
 
     /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
@@ -677,6 +684,20 @@ mod tests {
         app.adopt(settings, Vec::new());
         assert!(app.lsp.provided.contains_key(&php));
         assert!(!app.lsp.provided.contains_key(&rust));
+    }
+
+    #[test]
+    fn same_settings_text_is_applied_once() {
+        let text = "theme = нет-такой\n";
+        let (mut app, _events) = crate::app::tests::with_tab("settings.conf", text);
+        app.tuned(Ok(text.into()));
+        assert!(app.notice.is_some());
+        app.notice = None;
+        app.configure(0);
+        assert_eq!(app.notice, None);
+        app.setup.applied.clear();
+        app.configure(0);
+        assert!(app.notice.is_some());
     }
 
     #[test]

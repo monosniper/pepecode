@@ -428,12 +428,13 @@ impl App {
                 self.reask_symbols();
             }
             (Asked::Start, Some(failure)) => {
-                // Сервер, который не начал работу, останавливается: следующий вопрос
-                // запустит его заново.
+                // Сервер, который не начал работу, останавливается и ждёт Ctrl+B, как упавший
+                // сразу после запуска.
                 let command = command.clone();
                 self.lsp.services.remove(&command);
+                self.hold(&command);
                 self.rest();
-                self.say(failure);
+                self.say(format!("{failure}: Ctrl+B запустит его заново"));
             }
             (Asked::Hover(file, revision, word), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
@@ -503,13 +504,18 @@ impl App {
                 self.say("языковой сервер остановился и запущен заново".into());
             }
             false => {
-                let modules = (self.lsp.provided.iter())
-                    .filter(|(_, provided)| **provided == command)
-                    .map(|(&module, _)| module);
-                self.lsp.held.extend(modules.collect::<Vec<_>>());
+                self.hold(&command);
                 self.say("языковой сервер остановился: Ctrl+B запустит его заново".into());
             }
         }
+    }
+
+    /// Модули языков сервера `command` ждут Ctrl+B: открытие файла его не запускает.
+    fn hold(&mut self, command: &lsp::Program) {
+        let modules = (self.lsp.provided.iter())
+            .filter(|(_, provided)| *provided == command)
+            .map(|(&module, _)| module);
+        self.lsp.held.extend(modules.collect::<Vec<_>>());
     }
 
     /// Запускает серверы языков открытых вкладок, которые ещё не запущены.
@@ -756,6 +762,24 @@ mod tests {
         {
         }
         app.stopped(id);
+        app.warm(Language::Php);
+        assert!(app.lsp.services.is_empty());
+        app.define(Places::Definition, None);
+        assert!(app.lsp.services.contains_key(&command));
+    }
+
+    #[test]
+    fn server_refusing_to_start_waits_for_ctrl_b() {
+        let (mut app, _events) = crate::app::tests::with_tab("refuses.php", "<?php\n");
+        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        let php = Language::Php.module();
+        let command: lsp::Program = vec!["cat".into()];
+        app.lsp.provided.insert(php, command.clone());
+        app.warm(Language::Php);
+        let service = &app.lsp.services[&command];
+        let (id, &asked) = (service.server.id, service.asked.keys().next().unwrap());
+        app.served(id, json!({"id": asked, "error": {"message": "нет"}}));
+        assert!(app.lsp.held.contains(&php));
         app.warm(Language::Php);
         assert!(app.lsp.services.is_empty());
         app.define(Places::Definition, None);

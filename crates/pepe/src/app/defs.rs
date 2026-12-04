@@ -3,7 +3,7 @@
 //! на них. Сами серверы ведёт `servers`.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -355,18 +355,24 @@ impl App {
         });
     }
 
-    /// Файл `path` изменился: методы, прочитанные из него как из файла интерфейса, забываются,
-    /// а классы, ссылавшиеся на них, спрашивают о своих интерфейсах заново.
-    pub(super) fn forget_declared(&mut self, path: &Path) {
-        self.defs.declared.remove(path);
-        let mut files = Vec::new();
+    /// Файлы `paths` изменились: методы, прочитанные из них как из файлов интерфейсов,
+    /// забываются, а классы, ссылавшиеся на них, спрашивают о своих интерфейсах заново.
+    pub(super) fn forget_declared<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
+        let stale: HashSet<&Path> = (paths.into_iter())
+            .filter(|path| self.defs.declared.remove(*path).is_some())
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        let mut files = HashSet::new();
         self.defs.parents.retain(|(file, _), parent| {
-            let stale = parent.as_ref().is_some_and(|(target, _)| target == path);
-            if stale && !files.contains(file) {
-                files.push(file.clone());
+            let gone =
+                (parent.as_ref()).is_some_and(|(target, _)| stale.contains(target.as_path()));
+            if gone {
+                files.insert(file.clone());
             }
 
-            !stale
+            !gone
         });
         for file in files {
             self.resolve(&file);
@@ -562,9 +568,9 @@ mod tests {
         let methods = Arc::new(vec![("run".to_owned(), 7, 4)]);
         app.parented(file.clone(), "Contract".into(), (contract.clone(), methods));
         assert_eq!(app.known[&file].ups.len(), 1);
-        app.forget_declared(Path::new("/p/Other.php"));
+        app.forget_declared([Path::new("/p/Other.php")]);
         assert_eq!(app.known[&file].ups.len(), 1);
-        app.forget_declared(&contract);
+        app.forget_declared([contract.as_path()]);
         assert!(app.known[&file].ups.is_empty() && app.defs.declared.is_empty());
         assert!(app.defs.parents.is_empty());
     }

@@ -174,8 +174,9 @@ pub enum Event {
     Checked(checks::Checked),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
     Informed(u64, info::Info),
-    /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия.
-    Files(PathBuf, Vec<String>),
+    /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
+    /// обхода без git.
+    Files(PathBuf, Vec<String>, bool),
     /// Цвета подсветки синтаксиса файла либо текст ошибки.
     Colored(PathBuf, Result<syntax::Parsed, String>),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
@@ -1278,7 +1279,7 @@ impl ApplicationHandler<Event> for App {
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
             Event::Checked(checked) => return self.checked(checked),
             Event::Informed(id, info) => return self.informed(id, info),
-            Event::Files(root, files) => return self.files(&root, files),
+            Event::Files(root, files, cut) => return self.files(&root, files, cut),
             Event::Blamed(path, asked, lines) => return self.blamed(path, asked, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
             Event::Tuned(written) => {
@@ -1744,7 +1745,7 @@ mod tests {
         let (mut app, _events) = headless();
         let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
         app.tree = Tree::new(old.clone());
-        app.files(&old, vec!["a.php".into()]);
+        app.files(&old, vec!["a.php".into()], false);
         assert_eq!(app.find.files.len(), 1);
         app.find.listing = true;
         let start = Cursor { line: 0, column: 0 };
@@ -1756,9 +1757,9 @@ mod tests {
         assert!(!app.find.listing && app.find.peek_at.is_none());
         assert!(app.find.ranked > ranked);
         // Список прежнего проекта, дочитанный после смены, отбрасывается.
-        app.files(&old, vec!["a.php".into()]);
+        app.files(&old, vec!["a.php".into()], false);
         assert!(app.find.files.is_empty());
-        app.files(&new, vec!["b.php".into()]);
+        app.files(&new, vec!["b.php".into()], false);
         assert_eq!(*app.find.files, ["b.php"]);
     }
 

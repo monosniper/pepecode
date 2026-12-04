@@ -29,6 +29,8 @@ use crate::{fuzzy, git, paint, process::LOCAL, review::Target, scroll::List};
 const FILES: usize = 200;
 /// Каталоги, в которые не заходит обход проекта без git.
 const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
+/// Больше стольких файлов обход проекта без git не собирает.
+pub(super) const WALKED: usize = 200_000;
 
 /// О чём спрашивает строка ввода.
 #[derive(Clone, Copy, PartialEq)]
@@ -577,19 +579,24 @@ impl App {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(Work::Searching);
         proxy.spawn(move || {
-            let files = files(&root).into_iter();
-            let files = files
+            let (files, cut) = files(&root);
+            let files = (files.into_iter())
                 .map(|file| file.to_string_lossy().into_owned())
                 .collect();
-            Event::Files(root, files)
+            Event::Files(root, files, cut)
         });
     }
 
     /// Список файлов проекта `root` прочитан; список проекта, сменённого за время чтения,
     /// отбрасывается.
-    pub(super) fn files(&mut self, root: &Path, files: Vec<String>) {
+    pub(super) fn files(&mut self, root: &Path, files: Vec<String>, cut: bool) {
         if root != self.tree.root() {
             return;
+        }
+        if cut {
+            self.say(format!(
+                "в проекте без git больше {WALKED} файлов: ищутся только первые"
+            ));
         }
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
         let changed = *self.find.files != files;
@@ -767,39 +774,43 @@ fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usi
 
 /// Файлы проекта, пути от его корня: по git, если это репозиторий (с учётом `.gitignore`),
 /// иначе обходом каталогов.
-fn files(root: &Path) -> Vec<PathBuf> {
+fn files(root: &Path) -> (Vec<PathBuf>, bool) {
     let listed = ["ls-files", "-co", "--exclude-standard", "-z"];
     match git::output(root, &listed, LOCAL) {
         Ok(listed) => {
             let paths = listed.split(|&byte| byte == 0);
             let paths = paths.filter(|path| !path.is_empty());
 
-            paths
-                .map(|path| PathBuf::from(OsStr::from_bytes(path)))
-                .collect()
+            let paths = paths.map(|path| PathBuf::from(OsStr::from_bytes(path)));
+
+            (paths.collect(), false)
         }
         _ => {
             let mut files = Vec::new();
-            walk(root, Path::new(""), &mut files);
+            walk(root, Path::new(""), &mut files, &|| false);
+            let cut = files.len() >= WALKED;
 
-            files
+            (files, cut)
         }
     }
 }
 
 /// Собирает файлы каталога `dir` (путь от корня `root`) и его подкаталогов, кроме скрытых
-/// и каталогов из `SKIPPED`.
-pub(super) fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) {
+/// и каталогов из `SKIPPED`, но не больше `WALKED`; `stale` - обход больше не нужен.
+pub(super) fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dyn Fn() -> bool) {
     let Ok(entries) = fs::read_dir(root.join(dir)) else {
         return;
     };
     for entry in entries.flatten() {
+        if files.len() >= WALKED || stale() {
+            return;
+        }
         let name = entry.file_name();
         let known = name
             .to_str()
             .is_some_and(|name| !name.starts_with('.') && !SKIPPED.contains(&name));
         match entry.file_type() {
-            Ok(kind) if kind.is_dir() && known => walk(root, &dir.join(name), files),
+            Ok(kind) if kind.is_dir() && known => walk(root, &dir.join(name), files, stale),
             Ok(kind) if kind.is_file() => files.push(dir.join(name)),
             _ => {}
         }

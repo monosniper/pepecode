@@ -707,7 +707,7 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
     });
     let Some(untracked) = untracked else {
         let mut files = Vec::new();
-        super::prompt::walk(root, Path::new(""), &mut files);
+        super::prompt::walk(root, Path::new(""), &mut files, stale);
 
         return limit(look_all(root, &files, &query, LINES + 1, stale));
     };
@@ -1154,7 +1154,7 @@ mod tests {
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();
         fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
         let mut listed = Vec::new();
-        super::super::prompt::walk(&root, Path::new(""), &mut listed);
+        super::super::prompt::walk(&root, Path::new(""), &mut listed, &|| false);
         listed.sort();
         let query = Query::new("needle");
         let hits: Vec<_> = listed

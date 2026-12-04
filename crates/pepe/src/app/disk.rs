@@ -177,9 +177,7 @@ impl App {
             true => self.defs.declared.keys().cloned().collect(),
             false => sorted.tabs.clone(),
         };
-        for path in &declared {
-            self.forget_declared(path);
-        }
+        self.forget_declared(declared.iter().map(PathBuf::as_path));
         if !lost {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.
