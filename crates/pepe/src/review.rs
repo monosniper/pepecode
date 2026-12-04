@@ -124,6 +124,10 @@ pub fn prepare(
             NETWORK,
         )?;
     }
+    // Клон в кэше зависимостей не ставил; у проекта они есть - языковому серверу нужны те же.
+    if !repository.starts_with(&cache) {
+        link_dependencies(&repository, &place);
+    }
     // Время обращения - время каталога: по нему `prune` находит забытые.
     if let Ok(folder) = fs::File::open(&place) {
         let _ = folder.set_modified(SystemTime::now());
@@ -135,6 +139,48 @@ pub fn prepare(
         .filter(|fork| *fork != head);
 
     Ok((place, fork, label))
+}
+
+/// Каталоги зависимостей, которых нет в git: их ссылки кладутся в рабочий каталог просмотра.
+const DEPENDENCIES: [&str; 2] = ["vendor", "node_modules"];
+/// Глубина, до которой они ищутся в проекте.
+const DEPENDENCY_DEPTH: usize = 3;
+
+/// Кладёт в рабочий каталог просмотра `place` ссылки на каталоги зависимостей проекта
+/// `repository` (`vendor`, `node_modules`), которые git игнорирует и которых в `place` нет.
+fn link_dependencies(repository: &Path, place: &Path) {
+    let mut found = Vec::new();
+    find_dependencies(repository, Path::new(""), 0, &mut found);
+    for relative in found {
+        let (source, target) = (repository.join(&relative), place.join(&relative));
+        let relative = relative.to_string_lossy();
+        let ignored = git::run(repository, &["check-ignore", "-q", &relative], LOCAL).is_ok();
+        if ignored && !target.exists() && target.parent().is_some_and(Path::is_dir) {
+            let _ = std::os::unix::fs::symlink(&source, &target);
+        }
+    }
+}
+
+/// Пути от корня `root` к каталогам зависимостей не глубже `DEPENDENCY_DEPTH`.
+fn find_dependencies(root: &Path, relative: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(root.join(relative)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let path = relative.join(&name);
+        // Ссылки не обходятся: зависимости в проекте - обычные каталоги.
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || name == ".git" {
+            continue;
+        }
+        match DEPENDENCIES.iter().any(|dependency| name == *dependency) {
+            true => found.push(path),
+            false if depth + 1 < DEPENDENCY_DEPTH => {
+                find_dependencies(root, &path, depth + 1, found)
+            }
+            false => {}
+        }
+    }
 }
 
 /// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `place`, к которым не
@@ -214,6 +260,34 @@ fn slug(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignored_dependencies_are_linked_into_the_review() {
+        let root = std::env::temp_dir().join(format!("pepe-review-deps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (project, view) = (root.join("project"), root.join("view"));
+        for dir in [
+            "app/vendor/psr",
+            "frontend/node_modules/x",
+            "app/src/vendor_like",
+            "lib",
+        ] {
+            fs::create_dir_all(project.join(dir)).unwrap();
+        }
+        fs::write(project.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
+        git::run(&project, &["init", "-q"], LOCAL).unwrap();
+        fs::create_dir_all(view.join("app")).unwrap();
+        link_dependencies(&project, &view);
+        assert!(view.join("app/vendor/psr").is_dir());
+        assert!(
+            fs::symlink_metadata(view.join("app/vendor"))
+                .unwrap()
+                .is_symlink()
+        );
+        // Родителя `frontend` в просмотре нет - ссылка не кладётся.
+        assert!(!view.join("frontend").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn slug_is_a_single_name_and_differs_for_different_sources() {
