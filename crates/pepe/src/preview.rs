@@ -24,6 +24,17 @@ pub enum Preview {
     Table(Arc<Shape>),
 }
 
+/// Файл крупнее не разбирается для предпросмотра: блоки раскладываются по ширине в потоке
+/// окна, на 1 МБ Markdown это 12 мс.
+pub const LIMIT: usize = 256 << 10;
+
+/// Надпись вместо предпросмотра файла крупнее `LIMIT`.
+pub fn too_large() -> Preview {
+    let note = format!("Файл больше {} КБ: предпросмотр не строится.", LIMIT >> 10);
+
+    Preview::Markdown(Arc::new(markdown::blocks(&note)))
+}
+
 /// Есть ли у файла предпросмотр справа: Markdown или таблица.
 pub fn has(path: &Path) -> bool {
     crate::syntax::Language::of(path) == Some(crate::syntax::Language::Markdown) || is_table(path)

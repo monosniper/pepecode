@@ -97,8 +97,12 @@ pub fn write(snapshot: &Snapshot) -> io::Result<()> {
 /// Заменяет файл `path` текстом, который пишет `fill`, так же, как `write`: через временный
 /// файл рядом и переименование.
 pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    // Через символическую ссылку пишется сам файл, а не подменяется ссылка.
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    // Через символическую ссылку пишется сам файл, а не подменяется ссылка; у висячей ссылки
+    // создаётся её цель.
+    let path = fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
+        Ok(target) => path.parent().unwrap_or(Path::new("")).join(target),
+        Err(_) => path.to_owned(),
+    });
     let mut name = OsString::from(".");
     name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
     // Своё имя у каждой записи: одновременные записи одного файла не делят временный файл.
@@ -228,6 +232,19 @@ mod tests {
 
         assert_eq!((through.as_str(), linked), ("!текст", true));
         assert_eq!(recreated, "!!текст");
+    }
+
+    #[test]
+    fn dangling_symlink_gets_its_target_written() {
+        let directory = directory("dangling");
+        let link = directory.join("ссылка.txt");
+        std::os::unix::fs::symlink("цель.txt", &link).unwrap();
+        replace(&link, |output| output.write_all("текст".as_bytes())).unwrap();
+        let target = fs::read_to_string(directory.join("цель.txt")).unwrap();
+        let linked = fs::symlink_metadata(&link).unwrap().is_symlink();
+        fs::remove_dir_all(&directory).unwrap();
+
+        assert_eq!((target.as_str(), linked), ("текст", true));
     }
 
     #[test]

@@ -52,11 +52,12 @@ impl Watcher {
         let (watches, shared) = (inotify.watches(), watched.clone());
         thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
-            loop {
+            // Прежние пути переименований по cookie и номер пачки: пара `MOVED_FROM` и
+            // `MOVED_TO` переносит подписки каталогов внутри переименованного. Пара может
+            // разойтись по двум пачкам; непарный прежний путь живёт до конца следующей.
+            let mut from = HashMap::<u32, (PathBuf, u64)>::new();
+            for batch in 0u64.. {
                 let (mut paths, mut lost) = (BTreeMap::<PathBuf, bool>::new(), false);
-                // Прежние пути переименований по cookie: пара `MOVED_FROM` и `MOVED_TO`
-                // переносит подписки каталогов внутри переименованного.
-                let mut from = HashMap::<u32, PathBuf>::new();
                 let events = match inotify.read_events_blocking(&mut buffer) {
                     Ok(events) => events,
                     Err(error) => {
@@ -82,9 +83,9 @@ impl Watcher {
                             let presence = !(event.mask & !EventMask::CLOSE_WRITE).is_empty();
                             *paths.entry(path.clone()).or_default() |= presence;
                             if event.mask.contains(EventMask::MOVED_FROM) {
-                                from.insert(event.cookie, path);
+                                from.insert(event.cookie, (path, batch));
                             } else if event.mask.contains(EventMask::MOVED_TO)
-                                && let Some(old) = from.remove(&event.cookie)
+                                && let Some((old, _)) = from.remove(&event.cookie)
                             {
                                 retarget(&mut watched, &old, &path);
                             }
@@ -97,6 +98,7 @@ impl Watcher {
                 if let Ok(events) = inotify.read_events(&mut buffer) {
                     take(events);
                 }
+                from.retain(|_, (_, at)| *at == batch);
                 let paths = (paths.into_iter())
                     .map(|(path, presence)| Change { path, presence })
                     .collect();

@@ -81,7 +81,7 @@ impl App {
 
     /// Спрашивает у языкового сервера символы проекта (`workspace/symbol`) по набранному
     /// в строке ввода; ответ встаёт списком в панель. Сервер - языка показанного файла, а без
-    /// него - любой запущенный.
+    /// него - первый запущенный по вкладкам и порядку модулей.
     pub(super) fn ask_symbols(&mut self) {
         let Some(query) = (self.find.prompt.as_ref()).map(|prompt| prompt.field.text.clone())
         else {
@@ -90,13 +90,17 @@ impl App {
         if query.chars().count() < 2 {
             return self.offer(Vec::new());
         }
-        let own = (self.tabs.get(self.active)).and_then(|_| self.language(self.active));
-        let own = own.filter(|&language| self.lsp.of(language).is_some());
-        let service = match own {
-            Some(language) => self.lsp.of(language),
-            None => self.lsp.services.values_mut().next(),
-        };
-        let Some(service) = service else {
+        // Языки показанной вкладки, затем остальных вкладок по порядку, затем все по порядку
+        // модулей: сервер выбирается одинаково от вопроса к вопросу.
+        let tabs = std::iter::once(self.active).chain(0..self.tabs.len());
+        let open = (tabs.filter(|&index| index < self.tabs.len()))
+            .filter_map(|index| self.language(index))
+            .map(Language::module);
+        let command = (open.chain(0..Language::MODULES.len()))
+            .filter_map(|module| self.lsp.provided.get(&module))
+            .find(|command| self.lsp.services.contains_key(*command))
+            .cloned();
+        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(&command)) else {
             return self.say("языковой сервер не запущен: откройте файл языка".into());
         };
         if !service.ready {

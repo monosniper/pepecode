@@ -24,7 +24,8 @@ impl App {
     }
 
     /// Предпросмотр справа (Markdown, таблица) показанной вкладки разбирается в фоне, если он
-    /// включён и для нынешнего текста ещё не спрошен. Скрытые вкладки ждут показа.
+    /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
+    /// Скрытые вкладки ждут показа.
     pub(super) fn ask_preview(&mut self) {
         let Some(buffer) = (self.tabs.get(self.active)).map(pepe_core::Editor::buffer) else {
             return;
@@ -38,6 +39,10 @@ impl App {
             return;
         }
         parsed.preview_asked = Some(buffer.revision());
+        if buffer.len_bytes() > crate::preview::LIMIT {
+            parsed.preview = Some(crate::preview::too_large());
+            return self.redraw();
+        }
         let proxy = self.proxy.map(|(path, ready)| Event::Preview(path, ready));
         let queue = self
             .preview_queue
@@ -128,5 +133,18 @@ impl App {
         if index == self.active {
             self.redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn large_file_gets_a_note_instead_of_a_preview() {
+        let text = "слово ".repeat(crate::preview::LIMIT / 10);
+        let (mut app, _events) = crate::app::tests::with_tab("large.md", &text);
+        app.preview_shown = true;
+        app.ask_preview();
+        let path = app.tabs[0].buffer().path();
+        assert!(app.parsed[path].preview.is_some() && app.preview_queue.is_none());
     }
 }

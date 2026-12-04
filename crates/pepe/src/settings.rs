@@ -149,11 +149,13 @@ pub fn path() -> Option<PathBuf> {
 /// Читает файл настроек. Файла нет - настройки исходные; файл не читается или он не в UTF-8 -
 /// исходные и строка о причине во втором элементе ответа.
 pub fn load() -> (Settings, Vec<String>) {
-    let read = path().map(fs::read).unwrap_or(Ok(Vec::new()));
-    match read.map(String::from_utf8) {
-        Ok(Ok(text)) => parse(&text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => parse(""),
-        Ok(Err(error)) => (Settings::default(), vec![format!("настройки: {error}")]),
+    let read = match path().map(fs::read).unwrap_or(Ok(Vec::new())) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => (read.map_err(|error| error.to_string()))
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),
+    };
+    match read {
+        Ok(text) => parse(&text),
         Err(error) => (Settings::default(), vec![format!("настройки: {error}")]),
     }
 }

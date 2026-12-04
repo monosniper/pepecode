@@ -134,7 +134,7 @@ impl App {
     /// При строке ввода - подпись фоновой работы.
     pub(super) fn aside(&self) -> String {
         if self.status_prompt().is_some() {
-            return self.work().replacen(" · ", "", 1);
+            return self.work();
         }
         let Some(editor) = self
             .tabs
@@ -165,7 +165,7 @@ impl App {
             .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol))
     }
 
-    /// Подпись идущей фоновой работы для строки статуса: " · знак подпись…" или пусто.
+    /// Подпись идущей фоновой работы для строки статуса: "знак подпись…" или пусто.
     fn work(&self) -> String {
         let shown = self.busy.shown();
 
@@ -183,17 +183,24 @@ impl App {
         if let Some(prompt) = self.status_prompt() {
             return format!(" {}: ", prompt.ask.label());
         }
-        let failure =
-            (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
         let work = self.work();
-        let tail = format!("{failure}{work}");
+        let work = Some(work.as_str()).filter(|work| !work.is_empty());
+        let parts: Vec<&str> = (self.guard.failure.as_deref())
+            .into_iter()
+            .chain(work)
+            .collect();
+        let tail: String = parts.iter().map(|part| format!(" · {part}")).collect();
         let editor = match (
             self.guard.notice().or(self.notice.as_deref()),
             self.tabs.get(self.active),
         ) {
-            (Some(notice), _) => return format!(" {notice}{work}"),
+            (Some(notice), _) => {
+                let work = work.map_or(String::new(), |work| format!(" · {work}"));
+                return format!(" {notice}{work}");
+            }
             (None, Some(editor)) => editor,
-            (None, None) => return tail.replacen(" ·", "", 1),
+            (None, None) if parts.is_empty() => return String::new(),
+            (None, None) => return format!(" {}", parts.join(" · ")),
         };
         let path = editor.buffer().path();
         let path = path
@@ -247,9 +254,10 @@ struct Working<'a> {
     permit: Option<&'a str>,
 }
 
-/// Хвост строки статуса о фоновой работе: виден при любом её содержимом. Знак вращается, а
-/// после первых секунд рядом идёт счёт времени: видно, что работа жива. Индексация показывает
-/// ещё и полосу сделанного; запрос разрешения Claude стоит первым.
+/// Подпись фоновой работы без разделителя (пусто - работы нет): видна при любом содержимом
+/// строки статуса, разделитель ставит тот, кто её вставляет. Знак вращается, а после первых
+/// секунд рядом идёт счёт времени: видно, что работа жива. Индексация показывает ещё и полосу
+/// сделанного; запрос разрешения Claude стоит первым.
 fn working(state: Working) -> String {
     let spent = match state.spent {
         0 | 1 => String::new(),
@@ -262,16 +270,16 @@ fn working(state: Working) -> String {
 
         format!(" {}{} {done}%", "█".repeat(filled), "░".repeat(10 - filled))
     });
-    let work = (state.work).map_or(String::new(), |work| {
-        format!(" · {sign} {}…{done}{spent}", work.label())
+    let work = (state.work).map(|work| format!("{sign} {}…{done}{spent}", work.label()));
+    let permit = (state.permit).map(|about| {
+        format!("Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}")
     });
 
-    match state.permit {
-        Some(about) => format!(
-            " · Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}{work}"
-        ),
-        None => work,
-    }
+    permit
+        .into_iter()
+        .chain(work)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
@@ -320,13 +328,13 @@ mod tests {
             spent: 1,
             ..idle
         };
-        assert_eq!(working(saving), format!(" · {sign} {label}…"));
+        assert_eq!(working(saving), format!("{sign} {label}…"));
         let long = Working {
             work: Some(Work::Saving),
             spent: 5,
             ..idle
         };
-        assert_eq!(working(long), format!(" · {sign} {label}… 5 с"));
+        assert_eq!(working(long), format!("{sign} {label}… 5 с"));
         let indexing = working(Working {
             work: Some(Work::Indexing),
             ..idle
@@ -336,7 +344,19 @@ mod tests {
             permit: Some("запись"),
             ..idle
         });
-        assert!(asking.ends_with("просит разрешения на запись"), "{asking}");
+        assert!(
+            asking.starts_with("Ctrl+Enter") && asking.ends_with("на запись"),
+            "{asking}"
+        );
+        let both = working(Working {
+            work: Some(Work::Saving),
+            permit: Some("запись"),
+            ..idle
+        });
+        assert!(
+            both.ends_with(&format!("на запись · {sign} {label}…")),
+            "{both}"
+        );
     }
 
     #[test]
