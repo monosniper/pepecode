@@ -7,12 +7,15 @@ use std::{
     time::Duration,
 };
 
-use crate::app::{Event, Proxy};
+use crate::proxy::Proxy;
 
 /// Время, которое при выходе даётся потоку буфера обмена на завершение.
 const STOP: Duration = Duration::from_millis(500);
 /// Ответы библиотеки, означающие "вставлять нечего", а не поломку.
 const NOTHING: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
+
+/// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
+pub type Pasted = Result<Option<String>, String>;
 
 enum Request {
     Copy(String),
@@ -33,7 +36,7 @@ impl Clipboard {
     ///
     /// `display` - указатель на `wl_display`, который остаётся действительным, пока `stop`
     /// не вернёт `true`. Если поток не остановился, `drop` обрывает процесс.
-    pub unsafe fn new(display: *mut c_void, proxy: Proxy) -> Self {
+    pub unsafe fn new(display: *mut c_void, proxy: Proxy<Pasted>) -> Self {
         // SAFETY: требование к `display` передано вызывающему.
         let clipboard = unsafe { smithay_clipboard::Clipboard::new(display) };
         let (requests, queue) = mpsc::channel();
@@ -48,7 +51,7 @@ impl Clipboard {
                             Err(error) if NOTHING.contains(&error.to_string().as_str()) => Ok(None),
                             Err(error) => Err(error.to_string()),
                         };
-                        let _ = proxy.send_event(Event::Pasted(pasted));
+                        let _ = proxy.send_event(pasted);
                     }
                 }
             }

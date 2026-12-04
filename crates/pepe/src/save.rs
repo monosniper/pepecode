@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     thread::{self, JoinHandle},
     time::SystemTime,
@@ -14,7 +14,7 @@ use std::{
 
 use pepe_core::Snapshot;
 
-use crate::app::{Event, Proxy};
+use crate::proxy::Proxy;
 
 /// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
 pub type Stamp = (Option<SystemTime>, u64);
@@ -33,21 +33,29 @@ pub struct Job {
     pub known: Option<Stamp>,
 }
 
+/// Что присылает поток записи.
+pub enum Written {
+    /// Отметка записанного или отвергнутого файла.
+    Stamped(PathBuf, Option<Stamp>),
+    /// По каждому файлу: состояние редактора, попавшее на диск, либо текст ошибки.
+    Saved(Vec<(PathBuf, Result<u64, String>)>),
+}
+
 /// Пишет файлы `jobs` в фоновом потоке: отметку каждого записанного или отвергнутого файла
-/// присылает событием `Stamped`, итог всех - событием `Saved`.
-pub fn spawn(jobs: Vec<Job>, proxy: Proxy) -> JoinHandle<()> {
+/// присылает `Stamped`, итог всех - `Saved`.
+pub fn spawn(jobs: Vec<Job>, proxy: Proxy<Written>) -> JoinHandle<()> {
     thread::spawn(move || {
         let saved = (jobs.into_iter())
             .map(|job| {
                 let path = job.snapshot.path().to_owned();
                 let saved = save(&job);
-                let _ = proxy.send_event(Event::Stamped(path.clone(), stamp(&path)));
+                let _ = proxy.send_event(Written::Stamped(path.clone(), stamp(&path)));
 
                 (path, saved)
             })
             .collect();
         // Ошибка отправки означает, что цикл событий уже завершён.
-        let _ = proxy.send_event(Event::Saved(saved));
+        let _ = proxy.send_event(Written::Saved(saved));
     })
 }
 

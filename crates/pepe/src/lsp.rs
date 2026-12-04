@@ -22,11 +22,7 @@ use std::{
 use pepe_core::{Buffer, Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use crate::{
-    app::{Event, Proxy},
-    process::call,
-    syntax::Language,
-};
+use crate::{process::call, proxy::Proxy, syntax::Language};
 
 /// Готовая сборка языкового сервера PHP (PHPantom): версия закреплена, чтобы установка
 /// давала один и тот же сервер, а архив сверяется с его SHA-256.
@@ -60,9 +56,13 @@ pub struct Server {
 }
 
 impl Server {
-    /// Запускает сервер командой `command` в каталоге проекта `root`. Его ответы приходят
-    /// событием `Served`, конец работы - событием `Stopped`.
-    pub fn start(command: &[OsString], root: &Path, proxy: Proxy) -> Result<Self, String> {
+    /// Запускает сервер командой `command` в каталоге проекта `root`. Его ответы приходят с
+    /// номером запуска, конец работы - номером и `None`.
+    pub fn start(
+        command: &[OsString],
+        root: &Path,
+        proxy: Proxy<(u64, Option<Value>)>,
+    ) -> Result<Self, String> {
         if command.is_empty() {
             return Err("команда сервера пуста".into());
         }
@@ -112,12 +112,12 @@ impl Server {
 
                         replies.send((reply, None)).is_ok()
                     }
-                    (Some(_), None) => proxy.send_event(Event::Served(id, message)).is_ok(),
+                    (Some(_), None) => proxy.send_event((id, Some(message))).is_ok(),
                     // О ходе своей работы (индексация проекта) сервер сообщает уведомлениями.
                     (None, Some(method))
                         if progress(&message).is_some() || method == DIAGNOSTICS =>
                     {
-                        proxy.send_event(Event::Served(id, message)).is_ok()
+                        proxy.send_event((id, Some(message))).is_ok()
                     }
                     // Остальные уведомления сервера редактору не нужны.
                     _ => true,
@@ -127,7 +127,7 @@ impl Server {
                 }
             }
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Stopped(id));
+            let _ = proxy.send_event((id, None));
         });
 
         Ok(Self {

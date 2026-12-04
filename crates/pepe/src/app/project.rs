@@ -120,7 +120,8 @@ impl App {
                 });
             }
             if kind == Some(ViewKind::Pdf) {
-                let opened = crate::pdf::open(&path, proxy.clone());
+                let pages = proxy.map(|(path, job, page)| Event::PdfPage(path, job, page));
+                let opened = crate::pdf::open(&path, pages);
                 let _ = proxy.send_event(Event::PdfOpened(path.clone(), opened));
             }
             // Ошибка отправки означает, что цикл событий уже завершён.

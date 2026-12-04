@@ -11,7 +11,7 @@ use std::{
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
-use crate::app::{Event, Proxy};
+use crate::proxy::Proxy;
 
 /// Сколько поток ждёт продолжения пачки событий: `git checkout` и запись через временный
 /// файл дают их очередью, и редактор получает её одним событием.
@@ -43,10 +43,10 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    /// Запускает поток слежки; изменения приходят событием `Disk`: пути, которых они
-    /// коснулись, по одному на путь, и `true`, если очередь ядра переполнилась и часть событий
-    /// потеряна.
-    pub fn start(proxy: Proxy) -> std::io::Result<Self> {
+    /// Запускает поток слежки; изменения приходят пачками: пути, которых они коснулись,
+    /// по одному на путь, и `true`, если очередь ядра переполнилась и часть событий потеряна.
+    /// Остановка слежки приходит текстом ошибки.
+    pub fn start(proxy: Proxy<Result<(Vec<Change>, bool), String>>) -> std::io::Result<Self> {
         let mut inotify = Inotify::init()?;
         let watched: Watched = Arc::default();
         let (watches, shared) = (inotify.watches(), watched.clone());
@@ -65,7 +65,7 @@ impl Watcher {
                             "слежка за диском остановлена: {error}; изменения на диске видны \
                              при возврате в окно"
                         );
-                        let _ = proxy.send_event(Event::Failed(failed));
+                        let _ = proxy.send_event(Err(failed));
                         return;
                     }
                 };
@@ -101,7 +101,7 @@ impl Watcher {
                     .map(|(path, presence)| Change { path, presence })
                     .collect();
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy.send_event(Event::Disk(paths, lost)).is_err() {
+                if proxy.send_event(Ok((paths, lost))).is_err() {
                     return;
                 }
             }
@@ -165,7 +165,7 @@ mod tests {
         let (old, new) = (root.join("a"), root.join("b"));
         std::fs::create_dir_all(&old).unwrap();
         let (sender, events) = std::sync::mpsc::channel();
-        let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| crate::app::Closed));
+        let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| crate::proxy::Closed));
         let mut watcher = Watcher::start(proxy).unwrap();
         watcher.watch(&old);
         std::fs::rename(&old, &new).unwrap();
@@ -173,7 +173,7 @@ mod tests {
         std::fs::write(new.join("x"), "x").unwrap();
         let wanted = new.join("x");
         let seen = (0..20).any(|_| match events.recv_timeout(Duration::from_secs(1)) {
-            Ok(Event::Disk(changes, _)) => changes.iter().any(|change| change.path == wanted),
+            Ok(Ok((changes, _))) => changes.iter().any(|change| change.path == wanted),
             _ => false,
         });
         assert!(seen);

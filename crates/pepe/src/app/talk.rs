@@ -67,7 +67,7 @@ impl App {
                 root,
                 script.clone(),
                 &session,
-                self.proxy.clone(),
+                self.proxy.map(|(script, told)| Event::Chat(script, told)),
             ) {
                 Ok(chat) => self.talk.chats.insert(script.clone(), (chat, 0)),
                 Err(error) => return self.say(error),

@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    App,
+    App, Event,
     view::{self, ViewKind},
 };
 use crate::syntax::{self, Request};
@@ -41,7 +41,7 @@ impl App {
             return;
         }
         parsed.preview_asked = Some(buffer.revision());
-        let proxy = self.proxy.clone();
+        let proxy = self.proxy.map(|(path, ready)| Event::Preview(path, ready));
         let queue = self
             .preview_queue
             .get_or_insert_with(|| crate::preview::worker(proxy));

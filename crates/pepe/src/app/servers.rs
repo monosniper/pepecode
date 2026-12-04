@@ -329,7 +329,11 @@ impl App {
             _ => Value::Null,
         };
         log!("запуск языкового сервера: {}", lsp::shown(command));
-        match Server::start(command, root, self.proxy.clone()) {
+        let proxy = self.proxy.map(|(id, message)| match message {
+            Some(message) => Event::Served(id, message),
+            None => Event::Stopped(id),
+        });
+        match Server::start(command, root, proxy) {
             Ok(mut server) => {
                 let id = server.request("initialize", lsp::initialize(root, options));
                 let service = Service {

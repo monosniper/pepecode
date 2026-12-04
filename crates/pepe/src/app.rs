@@ -30,6 +30,7 @@ use crate::{
     paint::{self, Area, Canvas, Painter},
     picture::Picture,
     preview::Preview,
+    proxy::Closed,
     save::{self, Stamp},
     scroll::{Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
@@ -146,31 +147,8 @@ enum Follow {
     Glide(f64),
 }
 
-/// Отправка событий фоновых потоков в цикл событий.
-#[derive(Clone)]
-pub struct Proxy(Arc<dyn Fn(Event) -> Result<(), Closed> + Send + Sync>);
-
-/// Цикл событий завершён: событие некому принять.
-#[derive(Debug)]
-pub struct Closed;
-
-impl Proxy {
-    pub fn new(send: impl Fn(Event) -> Result<(), Closed> + Send + Sync + 'static) -> Self {
-        Self(Arc::new(send))
-    }
-
-    pub fn send_event(&self, event: Event) -> Result<(), Closed> {
-        (self.0)(event)
-    }
-
-    /// Делает `work` в фоновом потоке и отправляет её итог.
-    pub fn spawn(self, work: impl FnOnce() -> Event + Send + 'static) {
-        thread::spawn(move || {
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = self.send_event(work());
-        });
-    }
-}
+/// Отправка событий фоновых потоков в цикл событий окна.
+pub type Proxy = crate::proxy::Proxy<Event>;
 
 /// Результат работы фонового потока.
 pub enum Event {
@@ -384,7 +362,9 @@ impl App {
             clipboard: None,
             pasting: None,
             notice: None,
-            syntax: Some(syntax::start(proxy.clone())),
+            syntax: Some(syntax::start(
+                proxy.map(|(path, colored)| Event::Colored(path, colored)),
+            )),
             views: HashMap::new(),
             shown_frame: None,
             parsed: HashMap::new(),
@@ -454,7 +434,11 @@ impl App {
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
         // Файлы меняют и другие программы: ядро сообщает об изменениях каталогов проекта.
-        match crate::watch::Watcher::start(self.proxy.clone()) {
+        let proxy = self.proxy.map(|changed| match changed {
+            Ok((paths, lost)) => Event::Disk(paths, lost),
+            Err(failed) => Event::Failed(failed),
+        });
+        match crate::watch::Watcher::start(proxy) {
             Ok(mut watcher) => {
                 watcher.watch(self.tree.root());
                 self.watcher = Some(watcher);
@@ -483,8 +467,9 @@ impl App {
         // SAFETY: соединение с дисплеем живёт до конца цикла событий. Поток буфера обмена
         // останавливается раньше, в `exiting`; если он не остановился, процесс завершается там же,
         // не закрывая дисплей. При панике то же делает `drop` поля `clipboard`, стоящего до окна.
-        self.clipboard =
-            Some(unsafe { Clipboard::new(display.display.as_ptr(), self.proxy.clone()) });
+        self.clipboard = Some(unsafe {
+            Clipboard::new(display.display.as_ptr(), self.proxy.map(Event::Pasted))
+        });
 
         Ok(())
     }
@@ -1173,7 +1158,11 @@ impl App {
                     let path = job.snapshot.path().to_owned();
                     self.file_ops.writing.insert(path, now);
                 }
-                self.saver = Some(save::spawn(jobs, self.proxy.clone()));
+                let proxy = self.proxy.map(|written| match written {
+                    save::Written::Stamped(path, stamp) => Event::Stamped(path, stamp),
+                    save::Written::Saved(saved) => Event::Saved(saved),
+                });
+                self.saver = Some(save::spawn(jobs, proxy));
             }
             Next::Exit => {
                 self.keep(welcome::Keep::Exit);

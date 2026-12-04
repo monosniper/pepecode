@@ -15,7 +15,7 @@ use std::{
 use pepe_core::Snapshot;
 use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree, TreeCursor};
 
-use crate::app::{Event, Proxy};
+use crate::proxy::Proxy;
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
@@ -1154,8 +1154,8 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
 }
 
 /// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
-/// событием `Colored`; грамматика языка готовится при первом его файле.
-pub fn start(proxy: Proxy) -> Sender<Request> {
+/// путём и цветами; грамматика языка готовится при первом его файле.
+pub fn start(proxy: Proxy<(PathBuf, Result<Parsed, String>)>) -> Sender<Request> {
     let (sender, requests) = mpsc::channel();
     thread::spawn(move || {
         let mut grammars = HashMap::new();
@@ -1164,7 +1164,7 @@ pub fn start(proxy: Proxy) -> Sender<Request> {
                 let text = request.text.text();
                 let colored = colors(&mut grammars, request.language, text.as_bytes());
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Colored(path, colored));
+                let _ = proxy.send_event((path, colored));
             }
         }
     });

@@ -17,10 +17,10 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 
-use crate::{
-    app::{Event, Proxy},
-    picture::Picture,
-};
+use crate::{picture::Picture, proxy::Proxy};
+
+/// Нарисованная страница или миниатюра: файл, что просили нарисовать, и картинка.
+pub type Page = (PathBuf, Job, Arc<Picture>);
 
 /// Файл крупнее этого не открывается.
 const MAX_FILE: u64 = 256 << 20;
@@ -72,7 +72,7 @@ pub fn is_pdf(path: &Path) -> bool {
 
 /// Разбирает файл и запускает его поток отрисовки: вызывать не из UI-потока. Поток живёт,
 /// пока жив `Document`.
-pub fn open(path: &Path, proxy: Proxy) -> Result<Document, String> {
+pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
     let size = std::fs::metadata(path)
         .map_err(|error| error.to_string())?
         .len();
@@ -127,14 +127,14 @@ fn render<'a>(
     cache: &RenderCache<'a>,
     job: Job,
     path: &Path,
-    proxy: &Proxy,
+    proxy: &Proxy<Page>,
 ) -> Result<(), ()> {
     let Some(picture) = draw(pdf, cache, job.page, job.width) else {
         return Ok(());
     };
-    let event = Event::PdfPage(PathBuf::from(path), job, Arc::new(picture));
+    let page = (PathBuf::from(path), job, Arc::new(picture));
 
-    proxy.send_event(event).map_err(|_| ())
+    proxy.send_event(page).map_err(|_| ())
 }
 
 /// Страница `page` шириной `width` пикселей; `None` - страницы нет или hayro на ней упал.

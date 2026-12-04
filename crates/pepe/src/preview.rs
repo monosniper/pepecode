@@ -2,7 +2,7 @@
 //! CSV и TSV - в разметку таблицы. Отрисовка берёт готовое.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         mpsc::{self, Sender},
@@ -13,8 +13,8 @@ use std::{
 use pepe_core::Snapshot;
 
 use crate::{
-    app::{Event, Proxy},
     markdown::{self, Block},
+    proxy::Proxy,
 };
 
 /// Готовое для предпросмотра.
@@ -29,9 +29,9 @@ pub fn has(path: &Path) -> bool {
     crate::syntax::Language::of(path) == Some(crate::syntax::Language::Markdown) || is_table(path)
 }
 
-/// Поток разбора: просьба - снимок текста файла, ответ - событие `Event::Preview`. Из
+/// Поток разбора: просьба - снимок текста файла, ответ - путь и разобранное. Из
 /// накопившихся просьб о файле разбирается последняя, от пришедшей позже всех.
-pub fn worker(proxy: Proxy) -> Sender<Snapshot> {
+pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
     let (asks, queue) = mpsc::channel::<Snapshot>();
     thread::spawn(move || {
         while let Ok(first) = queue.recv() {
@@ -43,7 +43,7 @@ pub fn worker(proxy: Proxy) -> Sender<Snapshot> {
                     false => Preview::Markdown(Arc::new(markdown::blocks(&text))),
                 };
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy.send_event(Event::Preview(path, ready)).is_err() {
+                if proxy.send_event((path, ready)).is_err() {
                     return;
                 }
             }
