@@ -236,7 +236,7 @@ pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
 /// Команда из настроек: слова через пробел, `~/` в начале слова - домашний каталог `home`.
 /// Программа по имени ищется как `tool` и встаёт полным путём; нет её - ошибка.
 pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
-    let expanded = crate::settings::expand_home(text, home);
+    let expanded = crate::dirs::expand_home(text, home);
     let mut words = expanded.split_whitespace();
     let program = words.next().ok_or("команда пуста")?;
     let found = match program.contains('/') {

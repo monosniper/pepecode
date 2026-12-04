@@ -420,11 +420,7 @@ impl App {
             }
             Zone::Pane => {
                 let (pane, point) = (layout.pane, (self.mouse.at.x, self.mouse.at.y));
-                if self
-                    .find
-                    .prompt
-                    .as_ref()
-                    .is_some_and(|prompt| prompt.ask == super::prompt::Ask::Find)
+                if self.find.asking(&[super::Ask::Find])
                     && let Some(button) = self.painter.findbar_at(point, scale, pane)
                 {
                     return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());

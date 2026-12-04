@@ -51,7 +51,7 @@ impl App {
             let home = crate::dirs::home().unwrap_or_default();
             let recent = recent().into_iter().filter(|path| path.is_dir());
             let recent = recent.map(|path| {
-                let label = crate::settings::shorten_home(&path, &home);
+                let label = crate::dirs::shorten_home(&path, &home);
 
                 (path, label)
             });
@@ -142,14 +142,16 @@ impl App {
     /// Запоминает, развёрнуто ли окно и какого оно размера, и сеанс проекта, если они изменились:
     /// следующий запуск начнёт с них. Пишет фоновый поток; в работе - не чаще раза в две
     /// секунды, при смене проекта - сразу, при выходе - сразу и с ожиданием записи: иначе
-    /// процесс завершился бы раньше потока.
+    /// процесс завершился бы раньше потока. Без событий с прошлой проверки (мигание курсора)
+    /// отложенная проверка не ставится.
     pub(super) fn keep(&mut self, when: Keep) {
         let now = when != Keep::Later;
-        self.session.keep_due = !now && self.session.kept_at.elapsed() < KEEP;
-        if self.session.keep_due {
+        self.session.keep_due =
+            !now && self.session.touched && self.session.kept_at.elapsed() < KEEP;
+        if self.session.keep_due || (!now && !self.session.touched) {
             return;
         }
-        self.session.kept_at = Instant::now();
+        (self.session.kept_at, self.session.touched) = (Instant::now(), false);
         let window = self
             .surface
             .as_ref()
@@ -442,6 +444,8 @@ pub(super) struct Session {
     pub(super) kept_at: Instant,
     /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
     pub(super) keep_due: bool,
+    /// С прошлой проверки были события, кроме кадра: окно или сеанс могли измениться.
+    pub(super) touched: bool,
     /// Каталоги, которые дерево раскроет, как только они появятся в нём: из прошлого сеанса.
     pub(super) unfold: HashSet<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
@@ -466,6 +470,7 @@ impl Default for Session {
             written: Vec::new(),
             kept_at: Instant::now(),
             keep_due: false,
+            touched: false,
             unfold: HashSet::new(),
             resumed: None,
             order: Vec::new(),
@@ -481,6 +486,20 @@ impl Default for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_window_sets_no_delayed_session_check() {
+        let (mut app, _events) = crate::app::tests::headless();
+        app.session.kept_at = Instant::now();
+        app.keep(Keep::Later);
+        assert!(!app.session.keep_due);
+        app.session.touched = true;
+        app.keep(Keep::Later);
+        assert!(app.session.keep_due && app.session.touched);
+        app.session.kept_at -= KEEP;
+        app.keep(Keep::Later);
+        assert!(!app.session.keep_due && !app.session.touched);
+    }
 
     #[test]
     fn session_name_keeps_short_paths_and_hashes_long_ones() {

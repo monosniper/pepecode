@@ -172,10 +172,7 @@ impl Grep {
 impl App {
     /// Открыто окошко поиска по проекту.
     pub(super) fn grepping(&self) -> bool {
-        self.find
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.ask == Ask::Grep)
+        self.find.asking(&[Ask::Grep])
     }
 
     /// Клавиши у редактора предпросмотра.

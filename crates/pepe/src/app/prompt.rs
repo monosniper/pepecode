@@ -435,11 +435,7 @@ impl App {
     /// Вхождения поиска `id` в показанном файле. Ответ на устаревший запрос и ответ, пришедший
     /// после закрытия строки поиска, отбрасываются.
     pub(super) fn found(&mut self, id: u64, found: Vec<(usize, usize, usize)>) {
-        let finding = self
-            .find
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.ask == Ask::Find);
+        let finding = self.find.asking(&[Ask::Find]);
         if id == self.find.searched.load(Ordering::Relaxed) && finding {
             self.find.found = Arc::new(found);
             self.jump(0);
@@ -467,11 +463,7 @@ impl App {
     /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
     /// и закрывают окошко. `true` - нажатие досталось окошку.
     pub(super) fn findbar_click(&mut self) -> bool {
-        let finding = self
-            .find
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.ask == Ask::Find);
+        let finding = self.find.asking(&[Ask::Find]);
         let Some(surface) = self
             .surface
             .as_ref()
@@ -533,10 +525,7 @@ impl App {
 
     /// Открыт поиск файла по имени или символа: его список - в окошке посреди редактора.
     pub(super) fn listing_modal(&self) -> bool {
-        self.find
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| matches!(prompt.ask, Ask::File | Ask::Symbol))
+        self.find.asking(&[Ask::File, Ask::Symbol])
     }
 
     /// Нажатие при открытом окошке поиска файла или символа: строка открывается, нажатие мимо
@@ -597,7 +586,7 @@ impl App {
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
         let changed = *self.find.files != files;
         self.find.files = Arc::new(files);
-        if changed && (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
+        if changed && self.find.asking(&[Ask::File]) {
             self.filter();
             self.redraw();
         }
@@ -642,7 +631,7 @@ impl App {
     /// Файлы проекта по запросу `id`, лучшие первыми. Ответ на устаревший запрос и ответ после
     /// закрытия строки ввода отбрасываются.
     pub(super) fn ranked(&mut self, id: u64, files: Vec<String>) {
-        let asking = (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File);
+        let asking = self.find.asking(&[Ask::File]);
         if id != self.find.ranked || !asking {
             return;
         }
@@ -694,12 +683,11 @@ impl App {
         if row < self.find.hits.len() {
             self.find.hit = row;
             // У списка веток строка - не файл: щелчок выбирает ветку, как Enter.
-            let branch = |prompt: &Prompt| matches!(prompt.ask, Ask::Branch | Ask::Checkout);
-            if self.find.prompt.as_ref().is_some_and(branch) {
+            if self.find.asking(&[Ask::Branch, Ask::Checkout]) {
                 return self.submit(false);
             }
             self.open_hit();
-            if (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::File) {
+            if self.find.asking(&[Ask::File]) {
                 self.dismiss();
             }
         }
@@ -838,6 +826,11 @@ pub(super) struct Finder {
 }
 
 impl Finder {
+    /// Открыта строка ввода одного из видов `asks`.
+    pub(super) fn asking(&self, asks: &[Ask]) -> bool {
+        (self.prompt.as_ref()).is_some_and(|prompt| asks.contains(&prompt.ask))
+    }
+
     /// Проект сменился: найденное и файлы прежнего проекта забываются, ответы на запросы
     /// о нём отбрасываются.
     pub(super) fn forget_project(&mut self) {

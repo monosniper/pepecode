@@ -785,14 +785,16 @@ fn twig(text: &[u8], classes: &mut [Option<Class>]) {
                 continue;
             }
         };
-        let end = find(text, open + 2, close).map_or(text.len(), |end| end + 2);
+        // Незакрытая вставка тянется до конца текста, закрывающих скобок у неё нет.
+        let closed = find(text, open + 2, close);
+        let end = closed.map_or(text.len(), |end| end + 2);
         if kind == b'#' {
             classes[open..end].fill(Some(Class::Comment));
             at = end;
             continue;
         }
         classes[open..open + 2].fill(Some(Class::Tag));
-        let inner_end = end.saturating_sub(2).max(open + 2);
+        let inner_end = closed.unwrap_or(end);
         classes[inner_end..end].fill(Some(Class::Tag));
         let mut index = open + 2;
         let mut first = kind == b'%';
@@ -1288,6 +1290,15 @@ mod tests {
         let line = colored(Language::Twig, text, 1);
         assert!(has(&line, "if", Class::Keyword), "{line:?}");
         assert!(has(&line, "{# заметка #}", Class::Comment), "{line:?}");
+    }
+
+    #[test]
+    fn unclosed_twig_insert_has_no_closing_brackets() {
+        let text = b"{{ ab";
+        let mut classes = vec![None; text.len()];
+        twig(text, &mut classes);
+        assert_eq!(classes[..2], [Some(Class::Tag); 2]);
+        assert!(classes[2..].iter().all(|class| *class != Some(Class::Tag)));
     }
 
     #[test]

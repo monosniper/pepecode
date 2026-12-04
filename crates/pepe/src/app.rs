@@ -1035,7 +1035,13 @@ impl App {
 
     /// Строк на страницу: в предпросмотре поиска по проекту - его высота, иначе - редактора.
     fn page_rows(&mut self) -> Option<usize> {
-        self.peek_view().map(|view| view.0).or_else(|| {
+        let view = self.peek_view();
+        self.page_rows_in(view)
+    }
+
+    /// Строк на страницу при уже найденной области предпросмотра `view`.
+    fn page_rows_in(&self, view: Option<(usize, usize)>) -> Option<usize> {
+        view.map(|view| view.0).or_else(|| {
             let window = self.surface.as_ref()?.window();
             Some(rows(window, self.split))
         })
@@ -1052,7 +1058,7 @@ impl App {
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
         let view = self.peek_view();
-        let page = self.page_rows().unwrap_or(1);
+        let page = self.page_rows_in(view).unwrap_or(1);
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
         let Some(editor) = self.tabs.get_mut(self.active) else {
@@ -1237,6 +1243,7 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        self.session.touched = true;
         let done = finished(&event);
         if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
@@ -1362,7 +1369,7 @@ impl ApplicationHandler<Event> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.keep(welcome::Keep::Later);
-        // Отложенная запись состояния будит цикл один раз, когда выйдет её срок.
+        // Отложенная проверка состояния будит цикл один раз, когда выйдет её срок.
         let due = self
             .session
             .keep_due
@@ -1410,6 +1417,7 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.session.touched |= event != WindowEvent::RedrawRequested;
         match event {
             WindowEvent::CloseRequested => {
                 let next = self.guard.close(self.is_dirty());

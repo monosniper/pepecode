@@ -437,7 +437,7 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
         .collect();
     let files = quoted.join(" ");
     let home = crate::dirs::home().unwrap_or_default();
-    let command = crate::settings::expand_home(&check.command, &home);
+    let command = crate::dirs::expand_home(&check.command, &home);
     let command = match command.contains("{files}") {
         true => command.replace("{files}", &files),
         false => format!("{command} {files}"),

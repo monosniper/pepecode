@@ -38,7 +38,7 @@ pub fn class(kind: &str) -> Option<Class> {
 /// Токены из сжатого ответа сервера: по пять чисел - сдвиг строки, сдвиг начала (от прошлого
 /// токена в той же строке), длина, вид и модификаторы. Виды без класса цвета пропускаются.
 pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
-    let (mut line, mut start) = (0, 0);
+    let (mut line, mut start) = (0usize, 0usize);
     let mut tokens = Vec::with_capacity(data.len() / 5);
     for &[shift, step, length, kind, _] in data.as_chunks::<5>().0 {
         let (shift, step, length, kind) = (
@@ -48,9 +48,9 @@ pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
             kind as usize,
         );
         if shift > 0 {
-            (line, start) = (line + shift, step);
+            (line, start) = (line.saturating_add(shift), step);
         } else {
-            start += step;
+            start = start.saturating_add(step);
         }
         if let Some(Some(class)) = legend.get(kind) {
             tokens.push(Token {
@@ -88,7 +88,7 @@ pub fn overlay(spans: &[Span], run: &[Token], text: &str) -> Vec<Span> {
         .map(|token| {
             (
                 byte(token.start),
-                byte(token.start + token.length),
+                byte(token.start.saturating_add(token.length)),
                 token.class,
             )
         })
@@ -160,6 +160,17 @@ mod tests {
                 token(2, 10, 5, Class::Function)
             ]
         );
+    }
+
+    #[test]
+    fn huge_numbers_from_the_server_do_not_overflow() {
+        let legend = [Some(Class::Type)];
+        let data = [u64::MAX, u64::MAX, u64::MAX, 0, 0, 0, u64::MAX, 1, 0, 0];
+        let tokens = decode(&data, &legend);
+        assert_eq!(tokens.len(), 2);
+        assert_eq!((tokens[1].line, tokens[1].start), (usize::MAX, usize::MAX));
+        let painted = overlay(&[(0, 3, Class::Keyword)], &tokens[1..], "abc");
+        assert_eq!(painted, [(0, 3, Class::Keyword)]);
     }
 
     #[test]

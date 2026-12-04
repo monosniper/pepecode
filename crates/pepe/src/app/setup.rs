@@ -378,7 +378,10 @@ impl App {
                 return match script(&now.checks[number].command) {
                     Some(path) => {
                         // Проверка запускается в каталоге проекта: относительный путь - от него.
-                        let path = self.tree.root().join(settings::expand_home(&path, &home));
+                        let path = self
+                            .tree
+                            .root()
+                            .join(crate::dirs::expand_home(&path, &home));
                         self.setup.shown = None;
                         self.load(path, None);
                     }
@@ -405,7 +408,7 @@ impl App {
         };
         let script = folder.join(format!("{name}.sh"));
         let home = crate::dirs::home().unwrap_or_default();
-        let shown = settings::shorten_home(&script, &home);
+        let shown = crate::dirs::shorten_home(&script, &home);
         self.store_all(vec![
             (format!("check.{name}"), format!("sh {shown} {{files}}")),
             (format!("check.{name}.files"), "php".into()),

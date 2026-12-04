@@ -74,7 +74,7 @@ impl App {
     /// Набранное в открытой строке поиска символа, о котором сервер не мог ответить, пока не
     /// был готов, спрашивается снова.
     pub(super) fn reask_symbols(&mut self) {
-        if (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == super::Ask::Symbol) {
+        if self.find.asking(&[super::Ask::Symbol]) {
             self.ask_symbols();
         }
     }

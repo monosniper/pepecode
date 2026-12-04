@@ -30,8 +30,8 @@ impl App {
             return;
         }
         let path = buffer.path().to_owned();
-        self.review.blames += 1;
-        let (asked, proxy) = (self.review.blames, self.proxy.clone());
+        self.review.blame_question += 1;
+        let (asked, proxy) = (self.review.blame_question, self.proxy.clone());
         let parsed = self.known.entry(path.clone()).or_default();
         parsed.blame_asked = asked;
         // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
@@ -133,7 +133,7 @@ impl App {
     /// Пришли текущая ветка и локальные ветки; открытый выбор ветки показывает их.
     pub(super) fn headed(&mut self, head: String, locals: Vec<String>) {
         (self.review.head, self.review.local_names) = (head, locals);
-        let asking = (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::Checkout);
+        let asking = self.find.asking(&[Ask::Checkout]);
         if asking {
             self.refresh();
         }
@@ -310,8 +310,7 @@ impl App {
             self.busy.set(Work::Branching, false);
             return self.redraw();
         };
-        let asking = (self.find.prompt.as_ref())
-            .is_some_and(|prompt| matches!(prompt.ask, Ask::Branch | Ask::Checkout));
+        let asking = self.find.asking(&[Ask::Branch, Ask::Checkout]);
         if std::mem::replace(&mut self.review.branch_names, names.clone()) != names && asking {
             let picked = self
                 .find
@@ -515,7 +514,7 @@ pub(super) struct Vcs {
     /// Колонка авторов строк включена: Ctrl+Alt+A.
     pub(super) blaming: bool,
     /// Номер последнего вопроса git о строках файлов.
-    pub(super) blames: u64,
+    pub(super) blame_question: u64,
     /// Ветки origin для строки выбора ветки.
     pub(super) branch_names: Vec<String>,
     /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.

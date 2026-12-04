@@ -91,12 +91,7 @@ impl App {
         }
         if index == self.active {
             // Вхождения поиска относились к прежнему тексту.
-            if self
-                .find
-                .prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.ask == Ask::Find)
-            {
+            if self.find.asking(&[Ask::Find]) {
                 self.dismiss();
             }
             self.painter.forget_rows();

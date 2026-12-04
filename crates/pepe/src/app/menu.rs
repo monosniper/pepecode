@@ -129,9 +129,9 @@ impl Menu {
         self.scroll.reset();
     }
 
-    /// Номер строки `row` видимого списка среди всех строк.
-    fn original(&self, row: usize) -> usize {
-        self.origin.get(row).copied().unwrap_or(row)
+    /// Номер строки `row` видимого списка среди всех строк; `None` - такой строки нет.
+    fn original(&self, row: usize) -> Option<usize> {
+        self.origin.get(row).copied()
     }
 
     /// Число строк и ширина списка: по ним считается его место.
@@ -337,7 +337,9 @@ impl App {
 
     /// Выполняет строку `row` списка, а без неё - выбранную клавишами.
     fn choose_item(&mut self, menu: Menu, row: Option<usize>) {
-        let item = menu.original(row.unwrap_or(menu.picked));
+        let Some(item) = menu.original(row.unwrap_or(menu.picked)) else {
+            return;
+        };
         self.redraw();
         match menu.kind {
             Kind::Completion(_) => self.insert_completion(menu, row),
@@ -415,6 +417,7 @@ mod tests {
         menu.filter = "bar".into();
         menu.refilter();
         assert_eq!(menu.rows(), [("b/Bar.php:2", "")]);
-        assert_eq!(menu.original(0), 1);
+        assert_eq!(menu.original(0), Some(1));
+        assert_eq!(menu.original(1), None);
     }
 }

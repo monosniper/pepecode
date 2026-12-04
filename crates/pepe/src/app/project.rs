@@ -329,12 +329,7 @@ impl App {
         self.mouse.clicks.reset();
         self.file_ops.doomed = None;
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
-        if self
-            .find
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.ask == Ask::Find)
-        {
+        if self.find.asking(&[Ask::Find]) {
             self.dismiss();
         }
         // Гаснет только предупреждение о закрытии прежней вкладки: остальные сообщения ждут

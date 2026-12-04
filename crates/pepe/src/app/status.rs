@@ -159,10 +159,11 @@ impl App {
     /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
     /// файлов и символов.
     pub(super) fn status_prompt(&self) -> Option<&Prompt> {
-        self.find
-            .prompt
-            .as_ref()
-            .filter(|prompt| !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol))
+        let modal = self
+            .find
+            .asking(&[Ask::Grep, Ask::Find, Ask::File, Ask::Symbol]);
+
+        self.find.prompt.as_ref().filter(|_| !modal)
     }
 
     /// Подпись идущей фоновой работы для строки статуса: "знак подпись…" или пусто.
