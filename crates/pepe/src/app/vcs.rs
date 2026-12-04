@@ -26,7 +26,7 @@ impl App {
     /// прежнюю версию файла.
     pub(super) fn blame(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
-        if !self.review.blaming || !buffer.is_supported() || self.review.base.is_some() {
+        if !self.review.blaming || !buffer.is_supported() {
             return;
         }
         let path = buffer.path().to_owned();
@@ -84,9 +84,6 @@ impl App {
                 .known
                 .values_mut()
                 .for_each(|parsed| parsed.blame = None),
-        }
-        if self.review.blaming && self.review.base.is_some() {
-            self.say("в окне просмотра ветки авторы строк не показываются".into());
         }
         self.redraw();
     }
