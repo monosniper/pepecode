@@ -7,7 +7,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, Pasting, Place, rows, servers::Places, setup};
+use super::{App, Ask, Follow, Pasting, Place, servers::Places, setup};
 
 pub(super) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
 const PASTE_DROPPED: &str = "вставка отменена: текст или курсор изменились, пока она шла";
@@ -37,8 +37,8 @@ impl App {
 
     /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
     fn turn_page(&mut self, sign: isize) {
-        if let Some(surface) = &self.surface {
-            let lines = sign * rows(surface.window(), self.split) as isize;
+        if let Some(page) = self.page_rows() {
+            let lines = sign * page as isize;
             let select = self.mouse.modifiers.shift_key();
             let motion = Motion::Lines(lines);
             self.apply_silently(

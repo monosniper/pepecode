@@ -11,10 +11,11 @@ use std::{
     io::{BufRead, BufReader},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command as Process, Stdio},
+    process::{ChildStdout, Command as Process, Stdio},
     sync::{
         Arc,
         atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     thread,
     time::{Duration, Instant},
@@ -770,7 +771,7 @@ fn look_all(
 /// начинающихся с тех же двух букв, - отличающееся не больше чем на одну правку на четыре
 /// знака. Искомое не одним словом подсказки не получает. Слова читаются потоком, не больше
 /// `WORDS` разных; `stale` - поиск устарел: `git grep` убивается.
-fn guess(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Option<String> {
+fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> Option<String> {
     let word = pepe_core::is_word;
     let length = text.chars().count();
     if length < 4 || !text.chars().all(word) {
@@ -782,13 +783,10 @@ fn guess(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Option<String> {
     command
         .arg("-C")
         .arg(root)
-        .args(["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = command.process_group(0).spawn().ok()?;
+        .args(["grep", "-h", "-o", "-I", "-i", "-E", "-e", &pattern]);
     let limit = (length / 4).max(1);
     let mut words = HashSet::new();
-    if let Some(output) = child.stdout.take() {
+    read_while_fresh(&mut command, stale, |output| {
         for word in BufReader::new(output).split(b'\n').map_while(Result::ok) {
             if stale() || words.len() >= WORDS {
                 break;
@@ -800,8 +798,7 @@ fn guess(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Option<String> {
                 words.insert(word);
             }
         }
-    }
-    crate::process::end(child);
+    })?;
     let wanted = crate::fuzzy::lower(text);
 
     words
@@ -831,7 +828,7 @@ fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
 
 /// Строки отслеживаемых файлов от `git grep`, регистр - по правилу `query`. Чтение
 /// останавливается на `LINES + 1` строке.
-fn tracked(root: &Path, text: &str, query: &Query, stale: &dyn Fn() -> bool) -> Vec<Line> {
+fn tracked(root: &Path, text: &str, query: &Query, stale: &(dyn Fn() -> bool + Sync)) -> Vec<Line> {
     let mut command = Process::new("git");
     command
         .arg("-C")
@@ -840,19 +837,9 @@ fn tracked(root: &Path, text: &str, query: &Query, stale: &dyn Fn() -> bool) -> 
     if !query.is_exact() {
         command.arg("-i");
     }
-    // Своя группа процессов: остановка чтения завершает и всё, что запустил git.
-    let child = command
-        .process_group(0)
-        .arg("-e")
-        .arg(text)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return Vec::new();
-    };
+    command.arg("-e").arg(text);
     let mut lines = Vec::new();
-    if let Some(output) = child.stdout.take() {
+    read_while_fresh(&mut command, stale, |output| {
         for row in BufReader::new(output).split(b'\n').map_while(Result::ok) {
             if stale() {
                 break;
@@ -862,11 +849,47 @@ fn tracked(root: &Path, text: &str, query: &Query, stale: &dyn Fn() -> bool) -> 
                 break;
             }
         }
-    }
-    crate::process::end(child);
+    });
 
     lines
 }
+
+/// Запускает `command` в своей группе процессов и отдаёт его stdout в `read`. Пока `read`
+/// читает, раз в `WATCH` проверяется `stale`: устаревший поиск убивает группу, даже если
+/// программа ничего не печатает. По концу чтения группа завершается. `None` - не запустилась.
+fn read_while_fresh(
+    command: &mut Process,
+    stale: &(dyn Fn() -> bool + Sync),
+    read: impl FnOnce(ChildStdout),
+) -> Option<()> {
+    let mut child = (command.process_group(0))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let group = child.id();
+    if let Some(output) = child.stdout.take() {
+        let (done, over) = mpsc::channel::<()>();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                while over.recv_timeout(WATCH) == Err(RecvTimeoutError::Timeout) {
+                    if stale() {
+                        let _ = crate::process::kill_group(group).map(|mut killer| killer.wait());
+                        break;
+                    }
+                }
+            });
+            read(output);
+            drop(done);
+        });
+    }
+    crate::process::end(child);
+
+    Some(())
+}
+
+/// Как часто чтение вывода `git grep` проверяет, не устарел ли поиск.
+const WATCH: Duration = Duration::from_millis(50);
 
 /// Строка вывода `git grep -n --column -z`: путь, номер строки, столбец в байтах и текст через
 /// нулевые байты; `length` - длина искомого в символах.
@@ -1045,6 +1068,22 @@ mod tests {
         assert!(stale.is_empty());
         assert_eq!(guess(&root, "neddle", &|| false), Some("needle".into()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stale_search_ends_a_silent_program() {
+        let started = Instant::now();
+        let mut command = Process::new("sh");
+        command.args(["-c", "sleep 30"]);
+        let mut read = Vec::new();
+        assert!(
+            read_while_fresh(&mut command, &|| true, |mut output| {
+                let _ = std::io::Read::read_to_end(&mut output, &mut read);
+            })
+            .is_some()
+        );
+        assert!(read.is_empty());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

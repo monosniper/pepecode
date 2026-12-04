@@ -402,6 +402,9 @@ impl App {
     /// Изменённые строки файла `path`. В окне просмотра курсор только что открытого файла
     /// встаёт на первую из них.
     pub(super) fn marked(&mut self, path: PathBuf, lines: Vec<usize>) {
+        if self.tab_of(&path).is_none() {
+            return;
+        }
         let first = lines.first().copied();
         let fresh = self.tabs.get(self.active).is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }

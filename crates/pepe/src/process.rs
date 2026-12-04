@@ -6,7 +6,7 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -27,7 +27,7 @@ pub fn end(mut process: Child) {
 }
 
 /// Шлёт KILL группе процессов `group`; группа жива, пока в ней есть хоть один процесс.
-fn kill_group(group: u32) -> std::io::Result<Child> {
+pub fn kill_group(group: u32) -> std::io::Result<Child> {
     // Группа, которая уже завершилась сама, - не повод писать в терминал редактора.
     Command::new("kill")
         .args(["-KILL", "--", &format!("-{group}")])
@@ -114,12 +114,15 @@ fn launch(
     let mut child = command
         .spawn()
         .map_err(|error| format!("не удалось запустить {}: {error}", program.display()))?;
+    // Конец программы и конец каждого канала вывода приходят в один канал событий.
+    let (done, ends) = mpsc::channel();
     // Вывод читают отдельные потоки: заполненный канал остановил бы программу. Прочитанное
     // копится в общем буфере: его забирают, не дожидаясь конца канала.
     let read = |mut pipe: Box<dyn Read + Send>| {
         let got = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&got);
-        let reader = thread::spawn(move || {
+        let done = done.clone();
+        thread::spawn(move || {
             let mut chunk = [0; 8192];
             loop {
                 match pipe.read(&mut chunk) {
@@ -129,9 +132,10 @@ fn launch(
                     Err(_) => break,
                 }
             }
+            let _ = done.send(None);
         });
 
-        (got, reader)
+        got
     };
     let said = child.stdout.take().map(|pipe| read(Box::new(pipe)));
     let failed = child.stderr.take().map(|pipe| read(Box::new(pipe)));
@@ -140,36 +144,26 @@ fn launch(
         // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
         thread::spawn(move || stdin.write_all(input.as_bytes()));
     }
+    let group = child.id();
+    thread::spawn(move || {
+        let _ = done.send(Some(child.wait()));
+    });
     let started = Instant::now();
-    let read_all = || {
-        [&said, &failed]
-            .into_iter()
-            .flatten()
-            .all(|(_, reader)| reader.is_finished())
-    };
+    let mut reading = usize::from(said.is_some()) + usize::from(failed.is_some());
     let mut status = None;
-    loop {
-        if status.is_none() {
-            match child.try_wait() {
-                Ok(exited) => status = exited,
-                Err(_) => break,
-            }
+    while status.is_none() || reading > 0 {
+        match ends.recv_timeout(limit.saturating_sub(started.elapsed())) {
+            Ok(Some(Ok(exited))) => status = Some(exited),
+            Ok(None) => reading -= 1,
+            Ok(Some(Err(_))) | Err(_) => break,
         }
-        if status.is_some() && read_all() || started.elapsed() >= limit {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
     }
-    match status {
-        None => end(child),
-        // Программа вышла, а канал вывода держит её потомок.
-        Some(_) if !read_all() => {
-            let _ = kill_group(child.id()).map(|mut killer| killer.wait());
-        }
-        Some(_) => {}
+    // Не уложилась в срок или вышла, а канал вывода держит её потомок.
+    if status.is_none() || reading > 0 {
+        let _ = kill_group(group).map(|mut killer| killer.wait());
     }
-    let take = |reader: Option<(Arc<Mutex<Vec<u8>>>, _)>| {
-        reader.map_or_else(Vec::new, |(got, _)| std::mem::take(&mut *lock(&got)))
+    let take = |got: Option<Arc<Mutex<Vec<u8>>>>| {
+        got.map_or_else(Vec::new, |got| std::mem::take(&mut *lock(&got)))
     };
     let (said, failed) = (take(said), take(failed));
     let status = status.ok_or_else(|| format!("нет ответа за {} с", limit.as_secs()))?;

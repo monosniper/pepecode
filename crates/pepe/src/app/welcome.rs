@@ -164,21 +164,28 @@ impl App {
             });
         let files: Vec<(PathBuf, Vec<u8>)> =
             window.into_iter().chain(self.session_state()).collect();
-        if files == self.session.written {
-            return;
+        if files != self.session.written {
+            self.session.written.clone_from(&files);
+            // Записи идут друг за другом: каждая ждёт прежнюю.
+            let previous = self.session.writer.take();
+            self.session.writer = Some(thread::spawn(move || {
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+                for (file, text) in files {
+                    // Ошибка записи работе не мешает: окно и проект откроются как впервые.
+                    let _ = file
+                        .parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| {
+                            crate::save::replace(&file, |writer| writer.write_all(&text))
+                        });
+                }
+            }));
         }
-        self.session.written.clone_from(&files);
-        let write = move || {
-            for (file, text) in files {
-                // Ошибка записи работе не мешает: окно и проект откроются как впервые.
-                let _ = file
-                    .parent()
-                    .map_or(Ok(()), fs::create_dir_all)
-                    .and_then(|()| fs::write(file, text));
-            }
-        };
-        let writer = thread::spawn(write);
-        if when == Keep::Exit {
+        if when == Keep::Exit
+            && let Some(writer) = self.session.writer.take()
+        {
             let _ = writer.join();
         }
     }
@@ -385,16 +392,7 @@ fn remember(root: &Path) -> io::Result<()> {
         fs::create_dir_all(directory)?;
     }
 
-    // Запись через временный файл: второе окно не прочтёт список обрезанным.
-    let draft = store.with_extension(std::process::id().to_string());
-    let written =
-        fs::write(&draft, promote(root, &listed)).and_then(|()| fs::rename(&draft, store));
-    if written.is_err() {
-        // Недописанный файл не остаётся рядом со списком.
-        let _ = fs::remove_file(draft);
-    }
-
-    written
+    crate::save::replace(&store, |writer| writer.write_all(&promote(root, &listed)))
 }
 
 /// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Длинное имя укорачивается и
@@ -453,6 +451,8 @@ pub(super) struct Session {
     pub(super) chooser: Chooser,
     /// Показан диалог выбора папки: второй не открывается.
     pub(super) choosing: bool,
+    /// Поток последней записи окна и сеанса.
+    pub(super) writer: Option<thread::JoinHandle<()>>,
 }
 
 impl Default for Session {
@@ -468,6 +468,7 @@ impl Default for Session {
             picked: 0,
             chooser: Chooser::default(),
             choosing: false,
+            writer: None,
         }
     }
 }

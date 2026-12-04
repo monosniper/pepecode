@@ -1032,6 +1032,14 @@ impl App {
             && view::ViewKind::of(path).edits_text()
     }
 
+    /// Строк на страницу: в предпросмотре поиска по проекту - его высота, иначе - редактора.
+    fn page_rows(&mut self) -> Option<usize> {
+        self.peek_view().map(|view| view.0).or_else(|| {
+            let window = self.surface.as_ref()?.window();
+            Some(rows(window, self.split))
+        })
+    }
+
     /// Применяет команду к показанной вкладке и ведёт область просмотра за курсором. Начатое
     /// движение прерывается, предупреждение в строке статуса гаснет. Возвращает, изменился
     /// ли текст.
@@ -1043,6 +1051,7 @@ impl App {
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
         let view = self.peek_view();
+        let page = self.page_rows().unwrap_or(1);
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
         let Some(editor) = self.tabs.get_mut(self.active) else {
@@ -1059,24 +1068,24 @@ impl App {
         let before = editor.state();
         let changed = editor.apply(command);
         let edited = editor.state() != before;
-        let shift = |window, glide| {
+        let shift = |glide| {
             follow_cursor(
                 editor.row_of(editor.cursor().line) as f64,
                 editor.top(),
                 (editor.rows() - 1) as f64,
-                view.map_or_else(|| rows(window, self.split), |view| view.0) as f64,
+                page as f64,
                 glide,
             )
         };
         let scrolled = match (follow, window) {
             (Follow::Stay, _) | (_, None) => false,
-            (Follow::Reveal, Some(window)) => {
-                let shift = shift(window, 0.0);
+            (Follow::Reveal, Some(_)) => {
+                let shift = shift(0.0);
 
                 editor.apply(Command::Scroll(shift))
             }
-            (Follow::Glide(lines), Some(window)) => {
-                let shift = shift(window, lines);
+            (Follow::Glide(lines), Some(_)) => {
+                let shift = shift(lines);
                 self.scroller.push(shift, Instant::now());
 
                 shift != 0.0
