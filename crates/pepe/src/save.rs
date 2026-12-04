@@ -97,6 +97,16 @@ pub fn write(snapshot: &Snapshot) -> io::Result<()> {
 /// Заменяет файл `path` текстом, который пишет `fill`, так же, как `write`: через временный
 /// файл рядом и переименование.
 pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    // Своё имя у каждой записи: одновременные записи одного файла не делят временный файл.
+    replace_numbered(path, SERIAL.fetch_add(1, Ordering::Relaxed), fill)
+}
+
+/// `replace` с номером записи `serial` в имени временного файла.
+fn replace_numbered(
+    path: &Path,
+    serial: u64,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
     // Через символическую ссылку пишется сам файл, а не подменяется ссылка; у висячей ссылки
     // создаётся её цель.
     let path = fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
@@ -105,8 +115,6 @@ pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>)
     });
     let mut name = OsString::from(".");
     name.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    // Своё имя у каждой записи: одновременные записи одного файла не делят временный файл.
-    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     name.push(format!(".{}.{serial}{TEMPORARY}", std::process::id()));
     let temporary = path.with_file_name(name);
     // Чужой файл с таким именем не затирается; до установки прав исходного текст доступен
@@ -248,12 +256,32 @@ mod tests {
     }
 
     #[test]
-    fn writes_of_one_file_do_not_share_a_temporary_file() {
+    fn foreign_temporary_file_is_not_overwritten() {
         let directory = directory("foreign");
         let path = directory.join("файл.txt");
-        let temporary = directory.join(format!(".файл.txt.{}.pepe-save", std::process::id()));
+        let temporary = directory.join(format!(".файл.txt.{}.7.pepe-save", std::process::id()));
         fs::write(&path, "текст").unwrap();
         fs::write(&temporary, "чужое").unwrap();
+        let refused = replace_numbered(&path, 7, |writer| writer.write_all(b"new"));
+        let kept = (
+            fs::read_to_string(&path).unwrap(),
+            fs::read_to_string(&temporary).unwrap(),
+        );
+        fs::remove_dir_all(&directory).unwrap();
+
+        assert_eq!(
+            refused.map_err(|error| error.kind()),
+            Err(io::ErrorKind::AlreadyExists)
+        );
+        assert!(is_temporary(temporary.file_name().unwrap()));
+        assert_eq!(kept, ("текст".to_owned(), "чужое".to_owned()));
+    }
+
+    #[test]
+    fn writes_of_one_file_do_not_share_a_temporary_file() {
+        let directory = directory("shared");
+        let path = directory.join("файл.txt");
+        fs::write(&path, "текст").unwrap();
         let writers: Vec<_> = (0..4)
             .map(|_| {
                 let path = path.clone();
@@ -263,18 +291,14 @@ mod tests {
             })
             .collect();
         let written = writers.into_iter().all(|writer| writer.join().unwrap());
-        let kept = (
-            fs::read_to_string(&path).unwrap(),
-            fs::read_to_string(&temporary).unwrap(),
-        );
+        let kept = fs::read_to_string(&path).unwrap();
         let left = fs::read_dir(&directory).unwrap().count();
         fs::remove_dir_all(&directory).unwrap();
 
         assert!(written);
-        assert!(is_temporary(temporary.file_name().unwrap()));
         assert!(!is_temporary(path.file_name().unwrap()));
-        assert_eq!(kept, ("new".to_owned(), "чужое".to_owned()));
-        assert_eq!(left, 2);
+        assert_eq!(kept, "new");
+        assert_eq!(left, 1);
     }
 
     #[test]

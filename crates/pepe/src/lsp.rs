@@ -6,7 +6,7 @@ use std::{
     ffi::{OsStr, OsString},
     fmt::Write as _,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -38,6 +38,8 @@ const INSTALL: Duration = Duration::from_secs(600);
 pub const DIAGNOSTICS: &str = "textDocument/publishDiagnostics";
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
+/// Строка заголовка длиннее этого - не сообщение: поток чтения на ней останавливается.
+const HEADER: u64 = 8 << 10;
 static SERVERS: AtomicU64 = AtomicU64::new(1);
 
 /// Текст файла и указатель JSON на место в сообщении, куда его подставляет поток записи:
@@ -341,7 +343,8 @@ fn read(input: &mut impl BufRead) -> Option<Value> {
     let mut length = None;
     loop {
         let mut header = String::new();
-        if input.read_line(&mut header).ok()? == 0 {
+        let read = input.take(HEADER).read_line(&mut header).ok()?;
+        if read == 0 || !header.ends_with('\n') {
             return None;
         }
         let header = header.trim();
@@ -571,6 +574,10 @@ mod tests {
         assert_eq!(read(&mut input), None);
         let huge = format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX);
         assert_eq!(read(&mut BufReader::new(huge.as_bytes())), None);
+        // Вывод без перевода строки читается не дальше предела заголовка.
+        let mut noise = std::io::Cursor::new(vec![b'x'; 1 << 20]);
+        assert_eq!(read(&mut noise), None);
+        assert_eq!(noise.position(), HEADER);
         assert_eq!(
             read(&mut BufReader::new(&b"Content-Length: 9\r\n\r\n{}"[..])),
             None

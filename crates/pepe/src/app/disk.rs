@@ -51,8 +51,9 @@ fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Recheck> {
     let now = stamp(path);
 
     Some(match now {
-        None if path.exists() => return None,
-        None => Recheck::Gone,
+        // Ошибка, кроме "нет файла" (нет прав на каталог, петля ссылок), - файл есть.
+        None if path.try_exists().is_ok_and(|exists| !exists) => Recheck::Gone,
+        None => return None,
         Some(_) if now == known => return None,
         Some(_) if dirty || !ViewKind::of(path).edits_text() => {
             Recheck::Changed(Read::Skipped, now)
@@ -422,7 +423,29 @@ fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
     use super::*;
+
+    #[test]
+    fn unreadable_file_is_not_gone() {
+        let directory = std::env::temp_dir().join(format!("pepe-locked-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("файл.txt");
+        fs::write(&path, "текст").unwrap();
+        let known = stamp(&path);
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o000)).unwrap();
+        // Суперпользователь читает и закрытый каталог: тогда проверять нечего.
+        let locked = fs::metadata(&path).is_err();
+        let unreadable = examine(&path, known, false);
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_file(&path).unwrap();
+        let gone = examine(&path, known, false);
+        fs::remove_dir(&directory).unwrap();
+
+        assert!(!locked || unreadable.is_none());
+        assert!(matches!(gone, Some(Recheck::Gone)));
+    }
 
     #[test]
     fn disk_events_are_sorted_by_who_changed_what() {

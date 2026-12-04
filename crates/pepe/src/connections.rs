@@ -1,6 +1,6 @@
 //! Отчёт о подключениях для экрана настроек: git, GitHub, GitLab, ключи SSH.
 
-use std::{env, fs, path::Path, time::Duration};
+use std::{env, fs, path::Path, thread, time::Duration};
 
 use crate::{
     git,
@@ -46,53 +46,54 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
     let origin = root.and_then(|root| git::run(root, &["remote", "get-url", "origin"], LOCAL).ok());
     let origin = origin.as_deref().and_then(git::origin);
     let origin = origin.map_or("нет".into(), |(host, path)| format!("{host}: {path}"));
+    let token = env::var("GITLAB_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty());
+    let user = || {
+        // Заголовок с токеном идёт через stdin: в списке процессов его не видно.
+        let header = format!("PRIVATE-TOKEN: {}", token.as_ref()?);
+        let address = format!("https://{gitlab}/api/v4/user");
+        let asked = ["-s", "--max-time", "5", "--header", "@-", &address];
+        let said = call("curl", &asked, None, Some(&header), PROBE).ok()?;
+        let said: serde_json::Value = serde_json::from_str(&said).ok()?;
+        let name = said.get("username")?.as_str()?;
+
+        Some(format!("пользователь {name}"))
+    };
+    // Узлы спрашиваются одновременно: без сети отчёт ждёт один срок, а не сумму.
+    let (version, name, email, gh, github, lab) = thread::scope(|scope| {
+        let gh = scope.spawn(|| told("gh", &["api", "user", "--jq", ".login"]));
+        let github = scope.spawn(|| ssh("github.com"));
+        let lab = (!gitlab.is_empty()).then(|| (scope.spawn(user), scope.spawn(|| ssh(gitlab))));
+        let version = told("git", &["--version"]);
+        let name = told("git", &["config", "--global", "user.name"]);
+        let email = told("git", &["config", "--global", "user.email"]);
+        let lab =
+            lab.map(|(user, ssh)| (user.join().ok().flatten(), ssh.join().unwrap_or_default()));
+
+        (
+            version,
+            name,
+            email,
+            gh.join().ok().flatten(),
+            github.join().unwrap_or_default(),
+            lab,
+        )
+    });
     let mut report = vec![
-        format!("git: {}", or(told("git", &["--version"]), "не установлен")),
-        format!(
-            "  имя: {}",
-            or(
-                told("git", &["config", "--global", "user.name"]),
-                "не задано"
-            )
-        ),
-        format!(
-            "  почта: {}",
-            or(
-                told("git", &["config", "--global", "user.email"]),
-                "не задана"
-            )
-        ),
+        format!("git: {}", or(version, "не установлен")),
+        format!("  имя: {}", or(name, "не задано")),
+        format!("  почта: {}", or(email, "не задана")),
         format!("  origin проекта: {origin}"),
         String::new(),
         "GitHub".to_owned(),
-        format!(
-            "  gh: {}",
-            or(
-                told("gh", &["api", "user", "--jq", ".login"]),
-                "не установлен или не вошёл"
-            )
-        ),
-        format!("  SSH: {}", ssh("github.com")),
+        format!("  gh: {}", or(gh, "не установлен или не вошёл")),
+        format!("  SSH: {github}"),
         String::new(),
     ];
-    if gitlab.is_empty() {
-        report.push("GitLab: узел не задан".into());
-    } else {
-        let token = env::var("GITLAB_TOKEN")
-            .ok()
-            .filter(|token| !token.is_empty());
-        let user = token.as_ref().and_then(|token| {
-            // Заголовок с токеном идёт через stdin: в списке процессов его не видно.
-            let header = format!("PRIVATE-TOKEN: {token}");
-            let address = format!("https://{gitlab}/api/v4/user");
-            let asked = ["-s", "--max-time", "5", "--header", "@-", &address];
-            let said = call("curl", &asked, None, Some(&header), PROBE).ok()?;
-            let said: serde_json::Value = serde_json::from_str(&said).ok()?;
-            let name = said.get("username")?.as_str()?;
-
-            Some(format!("пользователь {name}"))
-        });
-        report.extend([
+    match lab {
+        None => report.push("GitLab: узел не задан".into()),
+        Some((user, ssh)) => report.extend([
             format!("GitLab ({gitlab})"),
             format!(
                 "  токен GITLAB_TOKEN: {}",
@@ -106,8 +107,8 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
                 "  API: {}",
                 user.unwrap_or("не отвечает или токен не принят".into())
             ),
-            format!("  SSH: {}", ssh(gitlab)),
-        ]);
+            format!("  SSH: {ssh}"),
+        ]),
     }
     let keys = crate::dirs::home().and_then(|home| fs::read_dir(home.join(".ssh")).ok());
     let keys = keys.into_iter().flatten().flatten();

@@ -82,8 +82,15 @@ impl App {
         self.heads();
         // Свои проверки проходят по области из настроек.
         self.check_scope();
-        // Ошибка записи списка недавних проектов работе не мешает.
-        thread::spawn(move || remember(&root));
+        // Запись недавних встаёт в цепочку записей сеанса: две смены проекта подряд не читают
+        // один и тот же прежний список. Ошибка записи работе не мешает.
+        let previous = self.session.writer.take();
+        self.session.writer = Some(thread::spawn(move || {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            let _ = remember(&root);
+        }));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.title());
         }
@@ -459,7 +466,7 @@ pub(super) struct Session {
     pub(super) chooser: Chooser,
     /// Показан диалог выбора папки: второй не открывается.
     pub(super) choosing: bool,
-    /// Поток последней записи окна и сеанса.
+    /// Поток последней записи окна, сеанса и недавних проектов.
     pub(super) writer: Option<thread::JoinHandle<()>>,
 }
 
