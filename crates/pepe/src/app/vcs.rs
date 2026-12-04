@@ -96,7 +96,7 @@ impl App {
     /// из репозитория. Их нет у файла с несохранёнными правками: номера строк в нём уже не те,
     /// что знает git.
     pub(super) fn authors(&self) -> Option<Arc<git::Blames>> {
-        if !self.review.blaming || self.setup.is_some() {
+        if !self.review.blaming || self.setup.shown.is_some() {
             return None;
         }
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
@@ -520,6 +520,23 @@ pub(super) struct Vcs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branches_arriving_later_select_the_first_branch_not_the_title() {
+        let (mut app, _events) = crate::app::tests::headless();
+        app.find.prompt = Some(super::super::prompt::Prompt::new(
+            Ask::Checkout,
+            String::new(),
+        ));
+        app.refresh();
+        assert!(app.find.hits.is_empty());
+        app.branched(Some(vec!["main".into(), "dev".into()]));
+        assert!(matches!(
+            app.find.hits[0].aim,
+            super::super::prompt::Aim::Title
+        ));
+        assert_eq!(app.find.hit, 1);
+    }
 
     #[test]
     fn next_change_jumps_between_starts_of_changed_runs_in_a_circle() {

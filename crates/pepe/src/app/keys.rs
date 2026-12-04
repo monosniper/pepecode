@@ -117,7 +117,7 @@ impl App {
         if ctrl && event.logical_key == Key::Named(NamedKey::Tab) {
             return self.cycle(if shift { -1 } else { 1 });
         }
-        if self.setup.is_some() {
+        if self.setup.shown.is_some() {
             return self.setup_key(&event.logical_key);
         }
         if self.is_welcome() {
@@ -216,9 +216,9 @@ impl App {
             // Правка текста, пока клавиши принимает панель файлов или стоит экран настроек,
             // шла бы вслепую, а пока открывается файл - в прежний.
             'z' | 'y' | 'a' | 'x' | 'v' | 'd'
-                if self.browsing || self.opening() || self.setup.is_some() => {}
+                if self.browsing || self.opening() || self.setup.shown.is_some() => {}
             // Закрытие вкладки, переход и поиск в файле - о тексте, скрытом экраном настроек.
-            'w' | 'b' | 'f' if !shift && self.setup.is_some() => {}
+            'w' | 'b' | 'f' if !shift && self.setup.shown.is_some() => {}
             'd' => self.apply_silently(Command::Duplicate, Follow::Reveal),
             'z' if shift => self.apply_silently(Command::Redo, Follow::Reveal),
             'z' => self.apply_silently(Command::Undo, Follow::Reveal),
@@ -260,6 +260,9 @@ impl App {
             return;
         };
         match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
+            Exchange::Paste if !self.editable() => {
+                self.say("вставить нельзя: текст этой вкладки сейчас не правится".into());
+            }
             Exchange::Paste => {
                 self.pasting = Some(Pasting::Editor(place(editor)));
                 clipboard.paste();
@@ -472,7 +475,7 @@ mod tests {
         ));
         assert_eq!(text(&app), "xabc");
         assert!(app.editable());
-        app.setup = Some((0, 0));
+        app.setup.shown = Some((0, 0));
         assert!(!app.editable());
         assert!(!app.apply(Command::Type("y".into()), Follow::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
@@ -483,7 +486,7 @@ mod tests {
         assert_eq!(app.tabs.len(), 1);
         app.chord('w', false, false);
         assert_eq!(app.tabs.len(), 1);
-        app.setup = None;
+        app.setup.shown = None;
         app.chord('z', false, false);
         assert_eq!(text(&app), "abc");
     }

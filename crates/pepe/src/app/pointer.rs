@@ -91,7 +91,7 @@ impl App {
             _ if self.listing_modal() && pane => WheelTarget::Finder,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
-            _ if self.setup.is_some() || self.is_welcome() => WheelTarget::Nothing,
+            _ if self.setup.shown.is_some() || self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if self.shown_picture().is_some() => WheelTarget::Picture,
             Zone::Pane if self.shown_archive().is_some() => WheelTarget::Archive,
             Zone::Pane if self.shown_pdf().is_some() => WheelTarget::Pdf,
@@ -231,7 +231,7 @@ impl App {
             Zone::Grip => return self.mouse.resizing = true,
             Zone::Panel => return self.pick(),
             Zone::Tabs => return self.tab(),
-            Zone::Pane if self.setup.is_some() => return self.setup_click(),
+            Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
             // Пока на экране вопрос о файле, текст под ним не нажимается.
             Zone::Pane if question => {
@@ -476,7 +476,7 @@ impl App {
 
                     return (Hover::Nothing, row.is_some());
                 }
-                if let Some((section, picked)) = self.setup {
+                if let Some((section, picked)) = self.setup.shown {
                     let rows = self.setup_rows(section);
                     let sections = setup::SECTIONS.len();
                     let spot =
@@ -540,13 +540,13 @@ impl App {
             Zone::Pane if self.mouse.panning.is_some() => CursorIcon::Grabbing,
             Zone::Pane if picture => CursorIcon::Grab,
             Zone::Pane if peek => CursorIcon::Text,
-            Zone::Pane if folding && self.setup.is_none() => CursorIcon::Pointer,
+            Zone::Pane if folding && self.setup.shown.is_none() => CursorIcon::Pointer,
             // Над словом-ссылкой указатель - рука.
             Zone::Pane if self.defs.link.is_some() && !self.mouse.hovered => CursorIcon::Pointer,
             // Над картинкой и файлом без текста выделять нечего.
             Zone::Pane
                 if !self.mouse.hovered
-                    && self.setup.is_none()
+                    && self.setup.shown.is_none()
                     && !self.grepping()
                     && self.tabs.get(self.active).is_some_and(|editor| {
                         editor.buffer().is_supported()

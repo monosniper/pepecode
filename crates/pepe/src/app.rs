@@ -170,8 +170,9 @@ pub enum Event {
     Loaded(Result<Buffer, (PathBuf, String)>),
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
     Pasted(Result<Option<String>, String>),
-    /// Содержимое каталога для дерева файлов либо текст ошибки.
-    Listed(PathBuf, Result<Vec<Entry>, String>),
+    /// Содержимое каталога для дерева файлов либо текст ошибки; `true` - чтение начинало
+    /// работу `Listing` (не молчаливое).
+    Listed(PathBuf, Result<Vec<Entry>, String>, bool),
     /// Недавние проекты для стартового экрана: каталог и его подпись.
     Recent(Vec<(PathBuf, String)>),
     /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
@@ -225,8 +226,8 @@ pub enum Event {
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
     Preview(PathBuf, crate::preview::Preview),
-    /// Видео: строка сведений о нём; кадр-превью приходит как `Pictured`.
-    Video(PathBuf, String),
+    /// Видео: кадр-превью и строка сведений о нём.
+    Video(PathBuf, Result<Picture, String>, String),
     /// Архив распакован: в эту папку или файл, либо текст ошибки; имя для следующей распаковки.
     Unpacked(PathBuf, Result<PathBuf, String>, String),
     /// Значок приложения для заголовка окна прочитан.
@@ -307,22 +308,17 @@ struct App {
     preview_queue: Option<Sender<pepe_core::Snapshot>>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
-    /// Карточки стилей подсветки экрана настроек и тема, для которой они собраны.
-    style_cards: Option<(String, Vec<paint::Card>)>,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
     /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
     preview_shown: bool,
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
-    /// Выбранные раздел и строка экрана настроек, пока он показан.
-    setup: Option<(usize, usize)>,
-    /// Значения настроек, ждущие конца идущей записи файла настроек.
-    tune_pending: Vec<(String, String)>,
-    /// Строки последнего отчёта о подключениях.
-    report: Vec<String>,
+    /// Экран настроек и запись файла настроек.
+    setup: setup::Setup,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
     views: view::Views,
+    /// Нарисованный кадр анимации картинки.
     shown_frame: Option<usize>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного.
@@ -356,8 +352,6 @@ struct App {
     guard: Guard,
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
-    /// Поток, пишущий файл настроек.
-    tuner: Option<JoinHandle<()>>,
     proxy: Proxy,
     error: Option<Box<dyn Error>>,
 }
@@ -377,7 +371,6 @@ impl App {
             checks: Default::default(),
             hint: Default::default(),
             phrasing: Default::default(),
-            style_cards: Default::default(),
             busy: Default::default(),
             painter: Painter::new(),
             clipboard: None,
@@ -389,9 +382,7 @@ impl App {
             parsed: HashMap::new(),
             preview_queue: None,
             settings: settings.clone(),
-            setup: None,
-            tune_pending: Vec::new(),
-            report: Vec::new(),
+            setup: setup::Setup::default(),
             menu: None,
             watcher: None,
             preview_shown: true,
@@ -421,7 +412,6 @@ impl App {
             caret: true,
             guard: Guard::default(),
             saver: None,
-            tuner: None,
             proxy,
             error: None,
         };
@@ -538,7 +528,7 @@ impl App {
         let text =
             (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
 
-        text && !self.browsing && self.setup.is_none() && (!self.grepping() || self.peeking())
+        text && !self.browsing && self.setup.shown.is_none() && (!self.grepping() || self.peeking())
     }
 
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
@@ -552,7 +542,7 @@ impl App {
         let previewed = (self.tabs.get(self.active))
             .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
         self.split.preview =
-            self.preview_shown && previewed && self.setup.is_none() && !self.grepping();
+            self.preview_shown && previewed && self.setup.shown.is_none() && !self.grepping();
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -594,9 +584,8 @@ impl App {
         let bar = self.bar(now);
         let (status, welcome) = (self.status(), self.is_welcome());
         let aside = self.aside();
-        let setup = self
-            .setup
-            .map(|(section, row)| (section, row, self.setup_rows(section)));
+        let setup =
+            (self.setup.shown).map(|(section, row)| (section, row, self.setup_rows(section)));
         let steps = self.review.viewing.map(|step| (step, self.steps(step)));
         let head = self.head();
         let authors = self.authors();
@@ -653,7 +642,10 @@ impl App {
         let mut frame = surface.buffer_mut()?;
         let stride = size.width as usize;
         // Экран настроек стоит на месте редактора.
-        let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
+        let editor = self
+            .tabs
+            .get(self.active)
+            .filter(|_| self.setup.shown.is_none());
         // Под окошком поиска по проекту - вкладка, показанная до него: показанная сейчас
         // вкладка - файл предпросмотра в окошке.
         let behind = match from {
@@ -966,7 +958,7 @@ impl App {
             && !self.listing_modal()
             && self.menu.is_none()
             && self.question().is_none()
-            && self.setup.is_none()
+            && self.setup.shown.is_none()
     }
 
     /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
@@ -1026,7 +1018,7 @@ impl App {
         };
         let path = editor.buffer().path();
 
-        self.setup.is_none()
+        self.setup.shown.is_none()
             && self.question().is_none()
             && !Self::is_script(path)
             && view::ViewKind::of(path).edits_text()
@@ -1038,7 +1030,7 @@ impl App {
     #[must_use]
     fn apply(&mut self, command: Command, follow: Follow) -> bool {
         // Экран настроек стоит на месте редактора: скрытый текст не правится и не движется.
-        if self.setup.is_some() || (command.changes_text() && !self.editable()) {
+        if self.setup.shown.is_some() || (command.changes_text() && !self.editable()) {
             return false;
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
@@ -1129,6 +1121,9 @@ impl App {
     /// или закрывает окно.
     fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
         match next {
+            // Идущая запись настроек и запись вкладок затёрли бы одна другую в файле настроек:
+            // вкладки ждут события `Tuned`.
+            Next::Save(only) if self.busy.has(Work::Tuning) => self.setup.save_after = Some(only),
             Next::Save(only) => {
                 self.begin(Work::Saving);
                 let chosen = |editor: &Editor| {
@@ -1195,6 +1190,23 @@ impl App {
     }
 }
 
+/// Работа, которую закрывает событие `event`. У поиска одна подпись на три вида запросов,
+/// и каждый начатый получает ровно один ответ: число идущих поисков сходится.
+fn finished(event: &Event) -> Option<Work> {
+    match event {
+        Event::Loaded(_) => Some(Work::Opening),
+        Event::Tuned(_) => Some(Work::Tuning),
+        Event::Listed(.., true) => Some(Work::Listing),
+        Event::Saved(_) => Some(Work::Saving),
+        Event::Chosen(_) => Some(Work::Choosing),
+        Event::Viewed(_) => Some(Work::Viewing),
+        Event::Switched(_) => Some(Work::Switching),
+        Event::Connected(_) => Some(Work::Connecting),
+        Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
+        _ => None,
+    }
+}
+
 impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let result = self.open(event_loop);
@@ -1202,28 +1214,17 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
-        let done = match &event {
-            Event::Loaded(_) => Some(Work::Opening),
-            Event::Tuned(_) => Some(Work::Tuning),
-            Event::Listed(..) => Some(Work::Listing),
-            Event::Saved(_) => Some(Work::Saving),
-            Event::Chosen(_) => Some(Work::Choosing),
-            Event::Viewed(_) => Some(Work::Viewing),
-            Event::Switched(_) => Some(Work::Switching),
-            Event::Connected(_) => Some(Work::Connecting),
-            Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
-            _ => None,
-        };
+        let done = finished(&event);
         if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
         }
-        if done == Some(Work::Saving) && !self.tune_pending.is_empty() {
-            let pending = std::mem::take(&mut self.tune_pending);
+        if done == Some(Work::Saving) && !self.setup.pending.is_empty() {
+            let pending = std::mem::take(&mut self.setup.pending);
             self.store_all(pending);
         }
         match event {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
-            Event::Listed(dir, Ok(entries)) => {
+            Event::Listed(dir, Ok(entries), _) => {
                 // Каталог свернули, пока он читался: дерево не изменилось.
                 if !self.tree.list(&dir, entries) {
                     return;
@@ -1236,7 +1237,7 @@ impl ApplicationHandler<Event> for App {
                 self.tree.scroll(0.0, self.tree_page());
             }
             Event::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
-            Event::Listed(_, Err(message)) | Event::Failed(message) => {
+            Event::Listed(_, Err(message), _) | Event::Failed(message) => {
                 return self.say(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
@@ -1250,7 +1251,13 @@ impl ApplicationHandler<Event> for App {
             Event::Files(root, files) => return self.files(&root, files),
             Event::Blamed(path, asked, lines) => return self.blamed(path, asked, lines),
             Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
-            Event::Tuned(written) => return self.tuned(written),
+            Event::Tuned(written) => {
+                self.tuned(written);
+                if let Some(only) = self.setup.save_after.take() {
+                    self.follow(Next::Save(only), event_loop);
+                }
+                return;
+            }
             Event::Parented(file, interface, parent) => {
                 return self.parented(file, interface, parent);
             }
@@ -1272,7 +1279,9 @@ impl ApplicationHandler<Event> for App {
                 self.review.viewing = None;
                 return self.say(error);
             }
-            Event::Connected(report) => self.report = report.lines().map(str::to_owned).collect(),
+            Event::Connected(report) => {
+                self.setup.report = report.lines().map(str::to_owned).collect()
+            }
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => return self.stamped(path, stamp),
@@ -1285,7 +1294,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
             Event::Preview(path, ready) => return self.previewed(path, ready),
-            Event::Video(path, info) => return self.video(&path, info),
+            Event::Video(path, frame, info) => return self.video(path, frame, info),
             Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
             Event::Rechecked(path, state, outcome) => return self.rechecked(path, state, outcome),
             Event::Restored(Ok(buffer), state, stamp) => {
@@ -1476,7 +1485,7 @@ impl ApplicationHandler<Event> for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.mouse.zone == Zone::Pane && self.setup.is_none() => self.open_menu(),
+            } if self.mouse.zone == Zone::Pane && self.setup.shown.is_none() => self.open_menu(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
@@ -1688,6 +1697,18 @@ mod tests {
     }
 
     #[test]
+    fn quiet_listing_leaves_started_listing_alone() {
+        let mut busy = busy::Busy::default();
+        busy.start(Work::Listing);
+        let quiet = Event::Listed(PathBuf::from("/a"), Ok(Vec::new()), false);
+        assert!(finished(&quiet).is_none_or(|work| !busy.finish(work)));
+        assert!(busy.has(Work::Listing));
+        let loud = Event::Listed(PathBuf::from("/a"), Ok(Vec::new()), true);
+        assert!(finished(&loud).is_some_and(|work| busy.finish(work)));
+        assert!(busy.is_empty());
+    }
+
+    #[test]
     fn project_switch_forgets_search_and_files() {
         let (mut app, _events) = headless();
         let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
@@ -1743,9 +1764,9 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(app.caret_drawn());
-        app.setup = Some((0, 0));
+        app.setup.shown = Some((0, 0));
         assert!(!app.caret_drawn());
-        app.setup = None;
+        app.setup.shown = None;
         app.find.prompt = Some(Prompt::new(Ask::Grep, String::new()));
         assert!(app.grepping() && !app.caret_drawn());
         let now = Instant::now();

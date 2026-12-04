@@ -216,8 +216,8 @@ impl ViewKind {
 pub(super) type Views = std::collections::HashMap<PathBuf, View>;
 
 impl App {
-    /// Картинка файла `path` декодирована. Вкладка этого файла встаёт следом: картинку ей
-    /// отдаёт `settle`.
+    /// Картинка файла `path` декодирована. Она приходит раньше вкладки и лежит в `views`
+    /// по пути; отрисовка находит её по пути показанной вкладки.
     pub(super) fn pictured(&mut self, path: PathBuf, pictured: Result<Picture, String>) {
         match pictured {
             Ok(picture) => {
@@ -229,20 +229,25 @@ impl App {
         }
     }
 
-    /// Строка сведений о видео `path`; кадр-превью уже в его виде картинки.
-    pub(super) fn video(&mut self, path: &Path, info: String) {
-        if let Some(view) = self.picture_view_mut(path) {
-            view.video = Some(info);
+    /// Кадр-превью и строка сведений о видео `path`. Приходит после вкладки: у закрытой
+    /// за это время вкладки кадр отбрасывается.
+    pub(super) fn video(&mut self, path: PathBuf, frame: Result<Picture, String>, info: String) {
+        if self.tab_of(&path).is_none() {
+            return;
         }
-        self.redraw();
+        match frame {
+            Ok(frame) => {
+                let mut view = PictureView::new(frame);
+                view.video = Some(info);
+                self.views.insert(path, View::Picture(view));
+                self.redraw();
+            }
+            Err(error) => self.say(format!("{}: {error}", path.display())),
+        }
     }
 
     pub(super) fn picture_view(&self, path: &Path) -> Option<&PictureView> {
         picture_of(&self.views, path)
-    }
-
-    pub(super) fn picture_view_mut(&mut self, path: &Path) -> Option<&mut PictureView> {
-        self.views.get_mut(path)?.as_picture_mut()
     }
 
     pub(super) fn pdf(&self, path: &Path) -> Option<&PdfView> {
@@ -280,6 +285,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_frame_of_a_closed_tab_is_dropped() {
+        let (mut app, _events) = crate::app::tests::with_tab("clip.mp4", "");
+        let frame = || {
+            let pixels = vec![0];
+            Ok(Picture {
+                width: 1,
+                height: 1,
+                pixels,
+                frames: Vec::new(),
+            })
+        };
+        let open = app.tabs[0].buffer().path().to_owned();
+        app.video(PathBuf::from("/closed.mp4"), frame(), String::new());
+        assert!(app.views.is_empty());
+        app.video(open.clone(), frame(), "1 с".into());
+        assert_eq!(
+            app.picture_view(&open).unwrap().video.as_deref(),
+            Some("1 с")
+        );
+    }
 
     #[test]
     fn kind_of_file_by_name() {

@@ -165,7 +165,7 @@ impl App {
         let editor = self
             .tabs
             .get(self.active)
-            .filter(|_| held && self.setup.is_none());
+            .filter(|_| held && self.setup.shown.is_none());
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at.y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;

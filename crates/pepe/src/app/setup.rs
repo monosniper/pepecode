@@ -1,7 +1,11 @@
 //! Экран настроек на месте редактора: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
-use std::{fs, io, path::Path, thread};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    thread::{self, JoinHandle},
+};
 
 use winit::keyboard::{Key, NamedKey};
 
@@ -54,6 +58,23 @@ pub(super) enum Act {
     Nothing,
 }
 
+/// Экран настроек и запись файла настроек.
+#[derive(Default)]
+pub(super) struct Setup {
+    /// Выбранные раздел и строка экрана настроек, пока он показан.
+    pub(super) shown: Option<(usize, usize)>,
+    /// Карточки стилей подсветки и тема, для которой они собраны.
+    pub(super) style_cards: Option<(String, Vec<paint::Card>)>,
+    /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
+    pub(super) pending: Vec<(String, String)>,
+    /// Запись вкладок (всех либо одной), ждущая конца идущей записи файла настроек.
+    pub(super) save_after: Option<Option<PathBuf>>,
+    /// Строки последнего отчёта о подключениях.
+    pub(super) report: Vec<String>,
+    /// Поток, пишущий файл настроек.
+    pub(super) tuner: Option<JoinHandle<()>>,
+}
+
 impl App {
     /// Показывает экран настроек на разделе `section`.
     pub(super) fn open_setup(&mut self, section: usize) {
@@ -64,10 +85,10 @@ impl App {
             Some(Act::Nothing) => pickable(&acts, 0, 1),
             _ => 0,
         };
-        self.setup = Some((section, first));
+        self.setup.shown = Some((section, first));
         self.card_styles();
         self.focus(false);
-        if section == CONNECTIONS && self.report.is_empty() {
+        if section == CONNECTIONS && self.setup.report.is_empty() {
             self.connectors();
         }
         self.redraw();
@@ -77,13 +98,9 @@ impl App {
     /// Собираются на смену темы, а не на каждый кадр экрана.
     fn card_styles(&mut self) {
         let now = &self.settings;
-        if self
-            .style_cards
-            .as_ref()
-            .is_none_or(|(theme, _)| *theme != now.theme_name)
-        {
+        if (self.setup.style_cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
             let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-            self.style_cards = Some((now.theme_name.clone(), cards));
+            self.setup.style_cards = Some((now.theme_name.clone(), cards));
         }
     }
 
@@ -110,7 +127,7 @@ impl App {
                 });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
-                let palettes = (self.style_cards.as_ref())
+                let palettes = (self.setup.style_cards.as_ref())
                     .filter(|(theme, _)| *theme == now.theme_name)
                     .map_or_else(Vec::new, |(_, cards)| cards.clone());
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
@@ -178,7 +195,7 @@ impl App {
                     ),
                     info(""),
                 ];
-                rows.extend(self.report.iter().map(|line| info(line)));
+                rows.extend(self.setup.report.iter().map(|line| info(line)));
 
                 rows
             }
@@ -248,18 +265,20 @@ impl App {
     /// Клавиша на экране настроек: вверх и вниз - строки, Tab и Shift+Tab - разделы, влево
     /// и вправо меняют значение, Enter и пробел переключают или открывают, Escape закрывает.
     pub(super) fn setup_key(&mut self, key: &Key) {
-        let Some((section, row)) = self.setup else {
+        let Some((section, row)) = self.setup.shown else {
             return;
         };
         let acts: Vec<Act> = (self.setup_rows(section).iter())
             .map(|field| field.act)
             .collect();
         match key {
-            Key::Named(NamedKey::Escape) => self.setup = None,
+            Key::Named(NamedKey::Escape) => self.setup.shown = None,
             Key::Named(NamedKey::ArrowDown) => {
-                self.setup = Some((section, pickable(&acts, row, 1)))
+                self.setup.shown = Some((section, pickable(&acts, row, 1)))
             }
-            Key::Named(NamedKey::ArrowUp) => self.setup = Some((section, pickable(&acts, row, -1))),
+            Key::Named(NamedKey::ArrowUp) => {
+                self.setup.shown = Some((section, pickable(&acts, row, -1)))
+            }
             Key::Named(NamedKey::Tab) => {
                 let step = if self.mouse.modifiers.shift_key() {
                     SECTIONS.len() - 1
@@ -280,7 +299,7 @@ impl App {
 
     /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.
     pub(super) fn setup_click(&mut self) {
-        let (Some((section, picked)), Some(surface)) = (self.setup, &self.surface) else {
+        let (Some((section, picked)), Some(surface)) = (self.setup.shown, &self.surface) else {
             return;
         };
         let window = surface.window();
@@ -293,7 +312,7 @@ impl App {
         {
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, card)) => {
-                self.setup = Some((section, row));
+                self.setup.shown = Some((section, row));
                 self.tune(section, row, 1, card);
                 self.redraw();
             }
@@ -359,7 +378,7 @@ impl App {
                 return match script(&now.checks[number].command) {
                     Some(path) => {
                         let path = std::path::PathBuf::from(settings::expand_home(&path, &home));
-                        self.setup = None;
+                        self.setup.shown = None;
                         self.load(path, None);
                     }
                     None => self.open_settings(),
@@ -391,7 +410,7 @@ impl App {
             (format!("check.{name}.files"), "php".into()),
         ]);
         // Каталог проверок создаёт поток, который пишет образец.
-        self.setup = None;
+        self.setup.shown = None;
         self.load(script, Some(CHECK_TEMPLATE.into()));
     }
 
@@ -413,7 +432,7 @@ impl App {
         };
         self.store(key.into(), prompt.field.text.trim().to_owned());
         // Отчёт о подключениях относился к прежнему узлу.
-        self.report.clear();
+        self.setup.report.clear();
         self.redraw();
     }
 
@@ -428,14 +447,14 @@ impl App {
         // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
         // или затёрла бы записанное вкладкой. Значения ждут её конца.
         if self.busy.has(Work::Tuning) || self.busy.has(Work::Saving) {
-            return self.tune_pending.extend(values);
+            return self.setup.pending.extend(values);
         }
         let Some(path) = settings::path() else {
             return self.say("не найден каталог настроек: не задан HOME".into());
         };
         let proxy = self.proxy.clone();
         self.begin(Work::Tuning);
-        self.tuner = Some(thread::spawn(move || {
+        self.setup.tuner = Some(thread::spawn(move || {
             let written = write_settings(&path, &values);
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Tuned(written));
@@ -444,10 +463,10 @@ impl App {
 
     /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.
     pub(super) fn finish_tuning(&mut self) {
-        if let Some(tuner) = self.tuner.take() {
+        if let Some(tuner) = self.setup.tuner.take() {
             let _ = tuner.join();
         }
-        let pending = std::mem::take(&mut self.tune_pending);
+        let pending = std::mem::take(&mut self.setup.pending);
         if let (false, Some(path)) = (pending.is_empty(), settings::path())
             && let Err(error) = write_settings(&path, &pending)
         {
@@ -457,7 +476,7 @@ impl App {
 
     /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
     pub(super) fn tuned(&mut self, written: Result<String, String>) {
-        let pending = std::mem::take(&mut self.tune_pending);
+        let pending = std::mem::take(&mut self.setup.pending);
         if !pending.is_empty() {
             self.store_all(pending);
         }
@@ -488,6 +507,62 @@ impl App {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Connected(report));
         });
+    }
+
+    /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
+    pub(super) fn configure(&mut self, index: usize) {
+        let mut text = Vec::new();
+        // Запись в память не отказывает.
+        let _ = self.tabs[index].buffer().snapshot().write_to(&mut text);
+        let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
+        self.adopt(settings, problems);
+    }
+
+    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
+    /// показывается в строке статуса.
+    pub(super) fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
+        let checks = (self.settings.checks.clone(), self.settings.whole_project);
+        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
+        let languages = self.settings.languages;
+        // Проверки или их область сменились: замечания собираются заново.
+        if checks != (settings.checks.clone(), settings.whole_project) {
+            self.checks.checked.clear();
+            self.remerge_all();
+            self.check_scope();
+        }
+        self.painter.set_theme(settings.theme);
+        if self.setup.shown.is_some() {
+            self.card_styles();
+        }
+        self.split.zoom = settings.zoom;
+        // Модуль со сменённой командой сервера готовит её заново.
+        let forgotten = servers != settings.servers;
+        (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
+        let retired = self.retire(&settings.languages);
+        if languages != settings.languages {
+            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
+            (0..self.tabs.len()).for_each(|index| self.text_changed(index));
+        }
+        if forgotten || retired || languages != settings.languages {
+            self.warm_open();
+        }
+        for problem in problems.iter().skip(1) {
+            log!("{problem}");
+        }
+        match problems.into_iter().next() {
+            Some(problem) => self.say(problem),
+            None => self.redraw(),
+        }
+    }
+
+    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
+    /// порога.
+    pub(super) fn language(&self, index: usize) -> Option<Language> {
+        let buffer = self.tabs[index].buffer();
+        let language = Language::of(buffer.path())
+            .filter(|language| self.settings.languages[language.module()]);
+
+        language.filter(|language| buffer.len_bytes() <= language.limit())
     }
 }
 
@@ -560,64 +635,6 @@ fn style_cards(base: Theme) -> Vec<paint::Card> {
     cards.collect()
 }
 
-impl App {
-    /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
-    pub(super) fn configure(&mut self, index: usize) {
-        let mut text = Vec::new();
-        // Запись в память не отказывает.
-        let _ = self.tabs[index].buffer().snapshot().write_to(&mut text);
-        let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
-        self.adopt(settings, problems);
-    }
-
-    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
-    /// показывается в строке статуса.
-    pub(super) fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
-        let checks = (self.settings.checks.clone(), self.settings.whole_project);
-        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
-        let languages = self.settings.languages;
-        // Проверки или их область сменились: замечания собираются заново.
-        if checks != (settings.checks.clone(), settings.whole_project) {
-            self.checks.checked.clear();
-            self.remerge_all();
-            self.check_scope();
-        }
-        self.painter.set_theme(settings.theme);
-        if self.setup.is_some() {
-            self.card_styles();
-        }
-        self.split.zoom = settings.zoom;
-        // Модуль со сменённой командой сервера готовит её заново.
-        let forgotten = servers != settings.servers;
-        (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
-        let retired = self.retire(&settings.languages);
-        if languages != settings.languages {
-            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
-            (0..self.tabs.len()).for_each(|index| self.text_changed(index));
-        }
-        if forgotten || retired || languages != settings.languages {
-            self.warm_open();
-        }
-        for problem in problems.iter().skip(1) {
-            log!("{problem}");
-        }
-        match problems.into_iter().next() {
-            Some(problem) => self.say(problem),
-            None => self.redraw(),
-        }
-    }
-
-    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
-    /// порога.
-    pub(super) fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.tabs[index].buffer();
-        let language = Language::of(buffer.path())
-            .filter(|language| self.settings.languages[language.module()]);
-
-        language.filter(|language| buffer.len_bytes() <= language.limit())
-    }
-}
-
 /// Строка, на которую встаёт выбор со строки `row` шагом `step`: строки без действия
 /// пропускаются; дальше такой нет - выбор остаётся.
 fn pickable(acts: &[Act], row: usize, step: isize) -> usize {
@@ -631,6 +648,7 @@ fn pickable(acts: &[Act], row: usize, step: isize) -> usize {
 
     row
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -665,12 +665,13 @@ impl App {
     pub(super) fn step(&mut self, rows: isize) {
         let last = self.find.hits.len().saturating_sub(1);
         let mut hit = self.find.hit.saturating_add_signed(rows).min(last);
-        // Заголовок группы не выбирается: выбор переступает его в ту же сторону.
+        // Заголовок группы не выбирается: выбор переступает его в ту же сторону,
+        // а при `rows == 0` - вниз.
         while matches!(
             self.find.hits.get(hit).map(|hit| &hit.aim),
             Some(Aim::Title)
         ) {
-            match (rows > 0 && hit < last, rows < 0 && hit > 0) {
+            match (rows >= 0 && hit < last, rows < 0 && hit > 0) {
                 (true, _) => hit += 1,
                 (_, true) => hit -= 1,
                 _ => break,

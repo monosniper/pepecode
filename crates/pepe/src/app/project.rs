@@ -36,7 +36,7 @@ impl App {
                 listed => listed.map_err(|error| format!("{}: {error}", dir.display())),
             };
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Listed(dir, listed));
+            let _ = proxy.send_event(Event::Listed(dir, listed, !quiet));
         });
     }
 
@@ -51,7 +51,10 @@ impl App {
             for dir in dirs {
                 let listed = read(&dir).unwrap_or_default();
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy.send_event(Event::Listed(dir, Ok(listed))).is_err() {
+                if proxy
+                    .send_event(Event::Listed(dir, Ok(listed), false))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -111,13 +114,11 @@ impl App {
             if kind == Some(ViewKind::Video) {
                 let (path, proxy) = (path.clone(), proxy.clone());
                 thread::spawn(move || {
-                    let (picture, info) = match crate::video::open(&path) {
-                        Ok((picture, info)) => (Ok(picture), info),
+                    let (frame, info) = match crate::video::open(&path) {
+                        Ok((frame, info)) => (Ok(frame), info),
                         Err(error) => (Err(error), String::new()),
                     };
-                    // Сведения ложатся в вид картинки: кадр приходит первым.
-                    let _ = proxy.send_event(Event::Pictured(path.clone(), picture));
-                    let _ = proxy.send_event(Event::Video(path, info));
+                    let _ = proxy.send_event(Event::Video(path, frame, info));
                 });
             }
             if kind == Some(ViewKind::Pdf) {
@@ -216,7 +217,7 @@ impl App {
     pub(super) fn show_tab(&mut self, index: usize) {
         self.active = index;
         // Показанный файл сменяет экран настроек.
-        self.setup = None;
+        self.setup.shown = None;
         self.settle();
     }
 
@@ -233,7 +234,7 @@ impl App {
             self.remove_tab(0);
         }
         self.active = 0;
-        (self.find.listing, self.setup) = (false, None);
+        (self.find.listing, self.setup.shown) = (false, None);
         self.history.clear();
         self.painter.forget_rows();
         self.open_project(root);
@@ -488,9 +489,7 @@ impl App {
         self.surface.as_ref().map_or(0.0, |surface| {
             let window = surface.window();
             let height = layout(window, self.split).panel.height;
-
             let scale = scale(window, self.split);
-
             // Сверху панели - шапка просмотра, внизу - кнопка настроек.
             let taken = (self.head_rows() + 1) * paint::line_height(scale);
 
