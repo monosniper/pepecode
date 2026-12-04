@@ -83,7 +83,7 @@ impl App {
     /// редактор, как обычно: показанная вкладка - это и есть предпросмотр.
     fn wheel_target(&mut self) -> WheelTarget {
         let pane = self.mouse.zone == Zone::Pane;
-        let long_menu = (self.menu.as_ref()).is_some_and(|menu| menu.rows.len() > super::menu::FEW);
+        let long_menu = (self.menu.as_ref()).is_some_and(|menu| menu.count() > super::menu::FEW);
         let zone = self.mouse.zone;
         match zone {
             _ if self.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
@@ -119,7 +119,7 @@ impl App {
                 if let Some(menu) = &mut self.menu
                     && menu
                         .scroll
-                        .wheel(wheel, Instant::now(), menu.rows.len(), super::menu::FEW)
+                        .wheel(wheel, Instant::now(), menu.count(), super::menu::FEW)
                 {
                     self.redraw();
                 }

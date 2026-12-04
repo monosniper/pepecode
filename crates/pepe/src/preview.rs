@@ -78,8 +78,10 @@ pub struct Shape {
 /// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
 /// `SAMPLE` строкам. Вызывать не из UI-потока.
 pub fn measure(text: &str) -> Shape {
-    let mut lines = text.lines();
-    let separator = separator(lines.clone().next().unwrap_or_default());
+    let mut lines = (crate::syntax::lines(text.as_bytes()))
+        .map(|range| &text[range])
+        .peekable();
+    let separator = separator(lines.peek().copied().unwrap_or_default());
     let mut widths: Vec<usize> = Vec::new();
     for line in lines.by_ref().take(SAMPLE) {
         for (column, cell) in cells(line, separator).iter().enumerate() {
@@ -155,5 +157,11 @@ mod tests {
         assert_eq!(separator("id;name;\"x,y\""), ';');
         assert_eq!(separator("a\tb\tc"), '\t');
         assert_eq!(separator("одно"), ',');
+    }
+
+    #[test]
+    fn lone_carriage_return_ends_a_row() {
+        let shape = measure("a,b\rcccccccc,dddddddd");
+        assert_eq!(shape.widths, [8, 8]);
     }
 }

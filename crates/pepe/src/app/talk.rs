@@ -1,16 +1,20 @@
 //! Чаты с Claude Code: сообщения из строки ввода, стенограмма во вкладке, запросы разрешений.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     thread,
+    time::{Duration, Instant},
 };
 
 use pepe_core::Command;
 
 use super::{App, Event, Hit, Work, rows};
 use crate::chat::{self, Chat, Told};
+
+/// Дописанная стенограмма уходит в подсветку и предпросмотр не чаще раза за столько.
+const RETEXT: Duration = Duration::from_millis(250);
 
 impl App {
     /// Enter в строке сообщения. В показанную стенограмму сообщение уходит её чату: работающему
@@ -93,6 +97,7 @@ impl App {
                 self.redraw();
             }
             Told::Done => {
+                self.retext();
                 if let Some((_, turns)) = self.talk.chats.get_mut(script) {
                     *turns = turns.saturating_sub(1);
                 }
@@ -125,7 +130,18 @@ impl App {
             }
             self.redraw();
         }
-        self.text_changed(index);
+        self.talk.written.insert(script.to_owned());
+        self.talk.retext_at.get_or_insert(Instant::now() + RETEXT);
+    }
+
+    /// Дописанные стенограммы уходят в подсветку, предпросмотр и проверку.
+    pub(super) fn retext(&mut self) {
+        self.talk.retext_at = None;
+        for script in std::mem::take(&mut self.talk.written) {
+            if let Some(index) = self.tab_of(&script) {
+                self.text_changed(index);
+            }
+        }
     }
 
     /// Ответ на первый в очереди запрос разрешения.
@@ -214,6 +230,9 @@ pub(super) struct Talk {
     /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
     pub(super) chats: HashMap<PathBuf, (Chat, usize)>,
     pub(super) permits: VecDeque<Permit>,
+    /// Стенограммы, дописанные после их последней подсветки, и когда их подсветить.
+    pub(super) written: HashSet<PathBuf>,
+    pub(super) retext_at: Option<Instant>,
 }
 
 /// Запрос разрешения от чата.

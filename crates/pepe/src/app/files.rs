@@ -239,16 +239,19 @@ impl App {
         self.redraw();
     }
 
-    /// Читает заново каталоги дерева, в которых лежит `path`: после создания, переименования
-    /// или удаления.
+    /// Читает заново ближайший показанный в дереве каталог над `path`: после создания,
+    /// переименования или удаления. Новые промежуточные каталоги лежат под ним.
     fn relist(&mut self, path: &Path) {
-        let root = self.tree.root().to_owned();
-        let above = path
-            .ancestors()
-            .skip(1)
-            .take_while(|dir| dir.starts_with(&root));
-        let above: Vec<_> = above.map(Path::to_owned).collect();
-        above.into_iter().for_each(|dir| self.list(dir, true));
+        let root = self.tree.root();
+        let shown = |dir: &Path| {
+            dir == root || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
+        };
+        let nearest = (path.ancestors().skip(1))
+            .take_while(|dir| dir.starts_with(root))
+            .find(|dir| shown(dir));
+        if let Some(dir) = nearest.map(Path::to_owned) {
+            self.list_all(vec![dir]);
+        }
     }
 
     /// Работа с диском завершена: дерево и вкладки приводятся к новому состоянию диска.

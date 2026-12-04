@@ -530,7 +530,7 @@ impl App {
     pub(super) fn configure(&mut self, index: usize) {
         let mut text = Vec::new();
         // Запись в память не отказывает.
-        let _ = self.tabs[index].snapshot().write_to(&mut text);
+        let _ = self.tabs[index].buffer().snapshot().write_to(&mut text);
         let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
         self.adopt(settings, problems);
     }

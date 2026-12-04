@@ -896,10 +896,14 @@ impl App {
             self.find.grep.due = None;
             self.grep_due();
         }
+        if self.talk.retext_at.is_some_and(|at| at <= now) {
+            self.retext();
+        }
 
         (self.hint.linger_at.into_iter())
             .chain(check)
             .chain(self.find.grep.due)
+            .chain(self.talk.retext_at)
             .min()
     }
 
@@ -955,7 +959,7 @@ impl App {
             .scroll
             .step(self.find.grep.lines.len(), page, now);
         if let Some(menu) = &mut self.menu {
-            gliding |= menu.scroll.step(menu.rows.len(), menu::FEW, now);
+            gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
         let tree = &mut self.tree;
 
@@ -1881,7 +1885,7 @@ fn paint_menu(painter: &mut Painter, pane: &mut Canvas, scale: f32, menu: &menu:
     let view = paint::PopupView {
         at: menu.at,
         scrolled: menu.scroll.top(),
-        rows: &menu.rows,
+        rows: &menu.rows(),
         widest: menu.widest,
         picked: menu.picked,
         files,
@@ -1891,7 +1895,7 @@ fn paint_menu(painter: &mut Painter, pane: &mut Canvas, scale: f32, menu: &menu:
     // Набранное для быстрого поиска - строкой над списком.
     if !menu.filter.is_empty() {
         let line = paint::line_height(scale) as f64;
-        let found = format!("поиск: {}▏  ({})", menu.filter, menu.rows.len());
+        let found = format!("поиск: {}▏  ({})", menu.filter, menu.count());
         let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
         let view = paint::PopupView {
             at: above,

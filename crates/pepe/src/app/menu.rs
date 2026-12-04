@@ -63,19 +63,17 @@ fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
 pub(super) struct Menu {
     pub(super) at: (f64, f64),
     pub(super) picked: usize,
-    /// Подпись строки и пояснение справа.
-    pub(super) rows: Vec<(String, String)>,
     /// Что за список.
     pub(super) kind: Kind,
     /// Прокрутка длинного списка.
     pub(super) scroll: crate::scroll::List,
-    /// Набранное для быстрого поиска по строкам, все строки до него, номер каждой строки
-    /// `rows` среди них и совпавшие буквы каждой строки `rows`.
+    /// Набранное для быстрого поиска по строкам, все строки (подпись и пояснение справа),
+    /// номера видимых строк среди всех и совпавшие буквы каждой видимой строки.
     pub(super) filter: String,
     pub(super) all: Vec<(String, String)>,
     pub(super) origin: Vec<usize>,
     pub(super) marks: Vec<Vec<usize>>,
-    /// Ширина списка в знаках по строкам `rows`.
+    /// Ширина списка в знаках по видимым строкам.
     pub(super) widest: usize,
 }
 
@@ -88,8 +86,7 @@ impl Menu {
             origin: (0..rows.len()).collect(),
             marks: vec![Vec::new(); rows.len()],
             widest: paint::widest(&rows),
-            all: rows.clone(),
-            rows,
+            all: rows,
             kind,
             scroll: crate::scroll::List::default(),
             filter: String::new(),
@@ -101,6 +98,18 @@ impl Menu {
         matches!(self.kind, Kind::Places(_))
     }
 
+    /// Число видимых строк.
+    pub(super) fn count(&self) -> usize {
+        self.origin.len()
+    }
+
+    /// Видимые строки: подпись и пояснение.
+    pub(super) fn rows(&self) -> Vec<(&str, &str)> {
+        (self.origin.iter())
+            .map(|&index| (self.all[index].0.as_str(), self.all[index].1.as_str()))
+            .collect()
+    }
+
     pub(super) fn completing(&self) -> bool {
         matches!(self.kind, Kind::Completion(_))
     }
@@ -108,15 +117,14 @@ impl Menu {
     /// Набранное для быстрого поиска изменилось: остаются подходящие строки (общий нечёткий
     /// поиск), их порядок прежний; совпавшие буквы запоминаются.
     fn refilter(&mut self) {
-        (self.rows, self.origin, self.marks) = (Vec::new(), Vec::new(), Vec::new());
+        (self.origin, self.marks) = (Vec::new(), Vec::new());
         for (index, row) in self.all.iter().enumerate() {
             if let Some(marks) = letters(&row.0, &self.filter) {
-                self.rows.push(row.clone());
                 self.origin.push(index);
                 self.marks.push(marks);
             }
         }
-        self.widest = paint::widest(&self.rows);
+        self.widest = paint::widest(&self.rows());
         self.picked = 0;
         self.scroll.reset();
     }
@@ -128,7 +136,7 @@ impl Menu {
 
     /// Число строк и ширина списка: по ним считается его место.
     pub(super) fn size(&self) -> (usize, usize) {
-        (self.rows.len(), self.widest)
+        (self.count(), self.widest)
     }
 }
 
@@ -281,7 +289,7 @@ impl App {
             }
             _ => {}
         }
-        let count = menu.rows.len();
+        let count = menu.count();
         let enter = matches!(key, Key::Named(NamedKey::Enter));
         match key {
             // Пустой после фильтра список остальные клавиши не трогают: правят набранное или Esc.
@@ -366,7 +374,7 @@ mod tests {
         let mut menu = Menu::new((0.0, 0.0), rows, Kind::Places(Vec::new()));
         menu.filter = "bar".into();
         menu.refilter();
-        assert_eq!(menu.rows.len(), 1);
+        assert_eq!(menu.rows(), [("b/Bar.php:2", "")]);
         assert_eq!(menu.original(0), 1);
     }
 }

@@ -223,8 +223,18 @@ pub fn target_name(path: &Path) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
-/// Распаковывает архив в `target`: вызывать не из UI-потока.
+/// Распаковывает архив в `target`: вызывать не из UI-потока. Папка, оставшаяся пустой после
+/// отказа, удаляется: следующая попытка распакует в то же имя.
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String> {
+    let unpacked = unpack(path, format, target);
+    if unpacked.is_err() && format != Format::Gz {
+        let _ = fs::remove_dir(target);
+    }
+
+    unpacked
+}
+
+fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
     let text = |error: std::io::Error| error.to_string();
     let run = |program: &str, args: &[&std::ffi::OsStr]| {
         let done = process::run(program, args, None, None, UNPACK)?;
@@ -292,6 +302,21 @@ pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_unpack_leaves_no_empty_folder() {
+        let place = std::env::temp_dir().join(format!("pepe-unpack-{}", std::process::id()));
+        fs::create_dir_all(&place).unwrap();
+        let broken = place.join("broken.zip");
+        fs::write(&broken, "не архив").unwrap();
+        let target = place.join("broken");
+        let failed = extract(&broken, Format::Zip, &target).is_err();
+        let left = target.exists();
+        fs::remove_dir_all(&place).unwrap();
+
+        assert!(failed);
+        assert!(!left);
+    }
 
     #[test]
     fn target_drops_the_archive_extension_in_any_case() {
