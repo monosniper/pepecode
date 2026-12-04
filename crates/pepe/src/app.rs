@@ -577,10 +577,19 @@ impl App {
         decor
     }
 
+    /// Рисуется ли курсор текста: показана вкладка с текстом, клавиши не у панели файлов, нет
+    /// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
+    fn caret_drawn(&self) -> bool {
+        let text =
+            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+
+        text && !self.browsing && self.setup.is_none() && (!self.grepping() || self.peeking())
+    }
+
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     fn tick(&mut self, now: Instant) -> bool {
-        self.caret = !self.browsing && caret(self.focused, now - self.blinked);
+        self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
         self.busy.spun = self.spin().map(|(frame, _)| frame);
         let blamed = self.authors().is_some();
         self.split.blame = if blamed { BLAME } else { 0.0 };
@@ -1563,39 +1572,22 @@ impl ApplicationHandler<Event> for App {
         }
         let animation = frame.map(|(_, left)| Instant::now() + left);
         let spin = spin.into_iter().chain(animation).min();
-        let text = (self.tabs.get(self.active)).filter(|editor| editor.buffer().is_supported());
-        let (Some(surface), Some(_)) = (&self.surface, text) else {
-            // Без текста на экране мигать нечему: прошлое время пробуждения крутило бы цикл.
-            return event_loop.set_control_flow(
-                spin.into_iter()
-                    .chain(due)
-                    .min()
-                    .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
-            );
-        };
         let now = Instant::now();
-        let elapsed = now - self.blinked;
-        // Время, с которого полоса прокрутки гаснет, если её не держит указатель.
-        let fade = self
-            .scrolled
+        // Время, с которого полоса прокрутки текста гаснет, если её не держит указатель.
+        let text =
+            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+        let fade = (self.scrolled.filter(|_| text))
             .filter(|_| !self.mouse.hovered && self.mouse.grabbed.is_none())
             .map(|at| at + BAR_HOLD);
-        // Пока клавиши у панели файлов, курсор не рисуется и не мигает.
-        let blinking = self.focused && !self.browsing;
-        let shown = !self.browsing && caret(self.focused, elapsed);
-        if shown != self.caret || fade.is_some_and(|at| at <= now) {
+        let drawn = self.caret_drawn();
+        let shown = drawn && caret(self.focused, now - self.blinked);
+        if let Some(surface) = &self.surface
+            && (shown != self.caret || fade.is_some_and(|at| at <= now))
+        {
             surface.window().request_redraw();
         }
-        // Пробуждение к следующей смене фазы мигания и к началу угасания полосы прокрутки.
-        // Наступившее время не ставится: если кадры не идут, цикл крутился бы без остановки.
-        let phases = elapsed.as_millis() / BLINK.as_millis() + 1;
-        let blink = blinking.then(|| self.blinked + BLINK * phases as u32);
-        let wake = blink
-            .into_iter()
-            .chain(fade.filter(|&at| at > now))
-            .chain(spin)
-            .chain(due)
-            .min();
+        let blinked = (drawn && self.focused).then_some(self.blinked);
+        let wake = wake(now, blinked, fade, spin.into_iter().chain(due).min());
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -1803,6 +1795,28 @@ fn tally(saved: Vec<(PathBuf, Result<u64, String>)>) -> (Vec<(PathBuf, u64)>, Op
 /// слева - начало строк, справа - `room`. Область, уже стоящая правее `room`, назад не дёргается.
 fn slide(columns: f64, left: f64, room: f64) -> f64 {
     (left + columns).clamp(0.0, room.max(left)) - left
+}
+
+/// Время пробуждения цикла: следующая смена фазы мигания курсора, мигающего с `blinked`,
+/// начало угасания полосы прокрутки `fade` и ближайший срок `other`. Наступившее время
+/// мигания и угасания не ставится: если кадры не идут, цикл крутился бы без остановки.
+fn wake(
+    now: Instant,
+    blinked: Option<Instant>,
+    fade: Option<Instant>,
+    other: Option<Instant>,
+) -> Option<Instant> {
+    let blink = blinked.map(|blinked| {
+        let phases = (now - blinked).as_millis() / BLINK.as_millis() + 1;
+
+        blinked + BLINK * phases as u32
+    });
+
+    blink
+        .into_iter()
+        .chain(fade.filter(|&at| at > now))
+        .chain(other)
+        .min()
 }
 
 /// Виден ли курсор спустя `elapsed` после последнего действия с ним:
@@ -2093,6 +2107,22 @@ mod tests {
         assert_eq!(reveal(30.0, 10.0), 1.0);
         assert_eq!(reveal(10.0, 10.5), -0.5);
         assert_eq!(reveal(30.0, 10.5), 0.5);
+    }
+
+    #[test]
+    fn caret_blinks_only_where_it_is_drawn() {
+        let (mut app, _events) = with_tab("blink.txt", "x");
+        assert!(app.caret_drawn());
+        app.setup = Some((0, 0));
+        assert!(!app.caret_drawn());
+        app.setup = None;
+        app.find.prompt = Some(Prompt::new(Ask::Grep, String::new()));
+        assert!(app.grepping() && !app.caret_drawn());
+        let now = Instant::now();
+        let later = now + Duration::from_secs(5);
+        assert_eq!(wake(now, None, None, Some(later)), Some(later));
+        assert_eq!(wake(now, None, Some(now), None), None);
+        assert_eq!(wake(now, Some(now), None, Some(later)), Some(now + BLINK));
     }
 
     #[test]

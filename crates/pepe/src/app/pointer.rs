@@ -652,8 +652,8 @@ impl App {
                     },
                     Follow::Stay,
                 );
-                self.define(Places::Implementation);
-                self.defs.menu_at = Some((at.0, at.1 + paint::line_height(scale) as f64 / 2.0));
+                let spot = (at.0, at.1 + paint::line_height(scale) as f64 / 2.0);
+                self.define(Places::Implementation, Some(spot));
 
                 return false;
             }
@@ -682,7 +682,7 @@ impl App {
         }
         // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
         if self.mouse.modifiers.control_key() && !double && !self.opening() {
-            self.define(Places::Definition);
+            self.define(Places::Definition, None);
 
             return false;
         }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use pepe_core::{Command, Cursor};
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Follow, complete::Completing, pane, scale};
+use super::{App, Follow, complete::Completing, pane, scale, servers::Spot};
 use crate::paint;
 
 /// Действие меню по правой кнопке.
@@ -231,8 +231,9 @@ impl App {
         }
     }
 
-    /// Несколько мест определения: список под курсором, выбранное открывается.
-    pub(super) fn choose_place(&mut self, places: Vec<(String, PathBuf, Cursor)>) {
+    /// Несколько мест определения: список у точки `at`, без неё - под курсором; выбранное
+    /// открывается.
+    pub(super) fn choose_place(&mut self, places: Vec<(String, PathBuf, Cursor)>, at: Spot) {
         let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) else {
             return;
         };
@@ -243,8 +244,7 @@ impl App {
             .into_iter()
             .map(|(label, file, place)| ((label, String::new()), (file, place)))
             .unzip();
-        // Список, открытый щелчком по знаку в колонке номеров, встаёт у знака.
-        let (x, y) = self.defs.menu_at.take().unwrap_or((x, y));
+        let (x, y) = at.unwrap_or((x, y));
         self.menu = Some(Menu::new(
             (x.max(0.0), y.max(0.0)),
             rows,

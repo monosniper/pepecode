@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::{
     App, Event, Zone,
-    servers::{Asked, Kind, Places, Question, ask, send},
+    servers::{Asked, Kind, Places, Question, Spot, ask, send},
 };
 use crate::{lsp, syntax::Language};
 
@@ -26,10 +26,8 @@ pub type Methods = Arc<Vec<(String, usize, usize)>>;
 impl App {
     /// Спрашивает у языкового сервера место определения, реализации или использования того,
     /// что стоит под курсором; ответ приходит событием `Served`. Новый вопрос отменяет прежний,
-    /// на который ответа ещё нет.
-    pub(super) fn define(&mut self, method: Places) {
-        // Точка списка относится к одному вопросу: её ставят после `define`.
-        self.defs.menu_at = None;
+    /// на который ответа ещё нет. Список нескольких мест встаёт у точки `at`, без неё - у курсора.
+    pub(super) fn define(&mut self, method: Places, at: Spot) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
@@ -49,12 +47,12 @@ impl App {
             None => {
                 // Сервер ещё находится или ставится: вопрос запоминается и задаётся сам, когда
                 // сервер будет готов. Подпись о подготовке уже в строке статуса.
-                self.lsp.wish = Some((method, editor.buffer().path().to_owned()));
+                self.lsp.wish = Some((method, at, editor.buffer().path().to_owned()));
 
                 return self.warm(language);
             }
         };
-        let question = Question::at(editor, language, Kind::Places(method), editor.cursor());
+        let question = Question::at(editor, language, Kind::Places(method, at), editor.cursor());
         // Сервер, который остановился, запускается заново.
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
@@ -364,12 +362,13 @@ impl App {
     }
 
     /// Ответ о местах определения, реализации или использования для файла `file`
-    /// в состоянии `state`. Ответ о файле, с которого ушли или который правили, отбрасывается.
+    /// в состоянии `state`, список - у точки `at`. Ответ о файле, с которого ушли или который
+    /// правили, отбрасывается.
     pub(super) fn answered_places(
         &mut self,
-        file: PathBuf,
-        state: u64,
+        (file, state): (PathBuf, u64),
         method: Places,
+        at: Spot,
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
         self.rest();
@@ -383,23 +382,17 @@ impl App {
             Ok(places) => places,
             Err(failure) => return self.say(failure),
         };
-        // Слово - само определение: переходить некуда, поэтому показываются его использования.
         let cursor = self.tabs[self.active].cursor().line;
-        let own = (places.iter()).all(|(place, line, _)| *place == file && *line == cursor);
-        match own && method == Places::Definition {
-            true => self.define(Places::References),
-            false => self.arrive(places),
+        match is_own_definition(&places, (&file, cursor), method) {
+            true => self.define(Places::References, at),
+            false => self.arrive(places, at),
         }
     }
 
     /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
     /// во всплывающем списке у курсора; длинный список листается.
-    fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
+    fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>, at: Spot) {
         let cursor = |line, column| Cursor { line, column };
-        // Точка у знака нужна только всплывающему списку этого ответа.
-        if places.len() <= 1 {
-            self.defs.menu_at = None;
-        }
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
         if self.tabs.get(self.active).is_some_and(constructs) {
@@ -416,11 +409,24 @@ impl App {
                     (format!("{name}:{}", line + 1), file, cursor(line, column))
                 });
                 let named = named.collect();
-                self.choose_place(named);
+                self.choose_place(named, at);
             }
         }
         self.redraw();
     }
+}
+
+/// Ответ на вопрос об определении называет только строку `line` файла `file` под курсором:
+/// слово - само определение, переходить некуда, и спрашиваются его использования. Пустой
+/// ответ - не определение: он даёт "ничего не найдено".
+fn is_own_definition(
+    places: &[(PathBuf, usize, usize)],
+    (file, line): (&Path, usize),
+    method: Places,
+) -> bool {
+    method == Places::Definition
+        && !places.is_empty()
+        && (places.iter()).all(|(place, at, _)| place == file && *at == line)
 }
 
 /// Символы из ответа на `workspace/symbol`: короткое имя с владельцем и видом, файл и место.
@@ -500,14 +506,22 @@ pub(super) struct Defs {
     pub(super) link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
     pub(super) hovering: Option<(usize, usize)>,
-    /// Точка редактора, у которой встанет список мест, спрошенный щелчком по знаку в колонке
-    /// номеров строк.
-    pub(super) menu_at: Option<(f64, f64)>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_definition_naming_its_own_line_turns_to_references() {
+        let file = Path::new("/a.php");
+        let own = vec![(file.to_owned(), 3, 0)];
+        let at = (file, 3);
+        assert!(is_own_definition(&own, at, Places::Definition));
+        assert!(!is_own_definition(&[], at, Places::Definition));
+        assert!(!is_own_definition(&own, at, Places::Implementation));
+        assert!(!is_own_definition(&own, (file, 4), Places::Definition));
+    }
 
     #[test]
     fn class_after_new_is_told_apart_from_words_ending_in_new() {

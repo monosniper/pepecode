@@ -456,7 +456,7 @@ impl Editor {
     /// ниже. После открывающей скобки новая строка - на шаг правее.
     fn new_line(&mut self) -> bool {
         let lb = self.buffer.line_break;
-        if self.between_pair() {
+        if self.between_pair(false) {
             let line = self.cursor.line;
             let (indent, step) = self.indent(line, usize::MAX);
             let text = format!("{lb}{indent}{step}{lb}{indent}");
@@ -521,7 +521,7 @@ impl Editor {
     fn delete(&mut self, motion: Motion) -> bool {
         let mut range = self.selected();
         // Backspace между пустыми парными скобками удаляет обе.
-        if range.is_empty() && matches!(motion, Motion::Left) && self.between_pair() {
+        if range.is_empty() && matches!(motion, Motion::Left) && self.between_pair(true) {
             return self.edit(range.start - 1..range.start + 1, "", false);
         }
         if range.is_empty() {
@@ -726,8 +726,9 @@ impl Editor {
         Some(true)
     }
 
-    /// Стоит ли курсор без выделения между открывающим и закрывающим знаком одной пары.
-    fn between_pair(&self) -> bool {
+    /// Стоит ли курсор без выделения между открывающим и закрывающим знаком одной пары
+    /// скобок, а при `quotes` - и между двумя одинаковыми кавычками.
+    fn between_pair(&self, quotes: bool) -> bool {
         let (at, rope) = (self.buffer.index(self.cursor), &self.buffer.text);
         let (Some(before), true) = (
             at.checked_sub(1),
@@ -737,7 +738,7 @@ impl Editor {
         };
         let (open, close) = (rope.char(before), rope.char(at));
 
-        PAIRS.contains(&(open, close)) || (QUOTES.contains(&open) && open == close)
+        PAIRS.contains(&(open, close)) || (quotes && QUOTES.contains(&open) && open == close)
     }
 
     /// Курсор без выделения на символ с номером `index`.
@@ -1162,6 +1163,12 @@ mod tests {
         block.apply(Command::Undo);
         block.apply(Command::Undo);
         assert_eq!(text(&block), "  if x ");
+        // Между кавычками перевод строки обычный.
+        typed(&mut block, "\"");
+        block.apply(Command::NewLine);
+        assert_eq!(text(&block), "  if x \"\n  \"");
+        block.apply(Command::Undo);
+        block.apply(Command::Undo);
         typed(&mut block, "[");
         block.apply(Command::Delete(Motion::Left));
         assert_eq!(text(&block), "  if x ");

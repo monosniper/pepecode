@@ -20,8 +20,9 @@ use crate::{
 pub(super) enum Asked {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
-    /// Мест определения, реализации или использования для файла в этом состоянии текста.
-    Places(PathBuf, u64, Places),
+    /// Мест определения, реализации или использования для файла в этом состоянии текста
+    /// и точка, у которой встанет список мест.
+    Places(PathBuf, u64, Places, Spot),
     /// Определения интерфейса, названного в файле: файл и имя интерфейса.
     Parent(PathBuf, String),
     /// Есть ли определение у слова под указателем: файл, состояние текста, строка и границы
@@ -150,6 +151,9 @@ impl Service {
     }
 }
 
+/// Точка редактора, у которой встанет список мест; `None` - у курсора.
+pub(super) type Spot = Option<(f64, f64)>;
+
 /// Какие места кода спрашиваются у сервера.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Places {
@@ -170,8 +174,8 @@ impl Places {
 
 /// Что спрашивают о месте в тексте.
 pub(super) enum Kind {
-    /// Мест определения, реализации или использования.
-    Places(Places),
+    /// Мест определения, реализации или использования и точка их списка.
+    Places(Places, Spot),
     /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
     Hover((usize, usize, usize)),
     /// Определения интерфейса, названного в файле: ради знаков у методов класса.
@@ -185,7 +189,7 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) fn method(&self) -> &'static str {
         match self {
-            Kind::Places(places) => places.method(),
+            Kind::Places(places, _) => places.method(),
             Kind::Hover(_) | Kind::Parent(_) => "textDocument/definition",
             Kind::Complete => "textDocument/completion",
             Kind::Info(_) => "textDocument/hover",
@@ -287,12 +291,12 @@ impl App {
                     .tabs
                     .get(self.active)
                     .map(|editor| editor.buffer().path());
-                if let Some((method, _)) = self
+                if let Some((method, at, _)) = self
                     .lsp
                     .wish
-                    .take_if(|(_, file)| shown == Some(file.as_path()))
+                    .take_if(|(_, _, file)| shown == Some(file.as_path()))
                 {
-                    self.define(method);
+                    self.define(method, at);
                 }
                 self.redraw();
             }
@@ -458,13 +462,13 @@ impl App {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_parent(file, interface, places);
             }
-            (Asked::Places(file, state, method), failure) => {
+            (Asked::Places(file, state, method, at), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let answer = match failure {
                     Some(failure) => Err(failure),
                     None => Ok(places),
                 };
-                self.answered_places(file, state, method, answer);
+                self.answered_places((file, state), method, at, answer);
             }
         }
     }
@@ -647,7 +651,7 @@ pub(super) fn send(service: &mut Service, question: Question) {
     // `context` - только у использований (само определение в их список не входит) и у
     // дополнения (вид вызова: 1 - набор).
     match question.kind {
-        Kind::Places(Places::References) => {
+        Kind::Places(Places::References, _) => {
             params["context"] = json!({"includeDeclaration": false});
         }
         Kind::Complete => params["context"] = json!({"triggerKind": 1}),
@@ -656,7 +660,7 @@ pub(super) fn send(service: &mut Service, question: Question) {
     let id = service.server.request(question.kind.method(), params);
     let file = question.file;
     let asked = match question.kind {
-        Kind::Places(method) => Asked::Places(file, state, method),
+        Kind::Places(method, at) => Asked::Places(file, state, method, at),
         Kind::Hover(word) => Asked::Hover(file, state, word),
         Kind::Parent(interface) => Asked::Parent(file, interface),
         Kind::Complete => Asked::Complete(file, state),
@@ -676,8 +680,8 @@ pub(super) struct Servers {
     pub(super) providing: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     pub(super) indexed: Option<u64>,
-    /// Вопрос о местах, заданный, пока сервер языка готовился, и файл.
-    pub(super) wish: Option<(Places, PathBuf)>,
+    /// Вопрос о местах, заданный, пока сервер языка готовился, точка списка и файл.
+    pub(super) wish: Option<(Places, Spot, PathBuf)>,
 }
 
 impl Servers {
