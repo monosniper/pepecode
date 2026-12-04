@@ -1299,7 +1299,7 @@ impl App {
                 }));
             }
             Next::Exit => {
-                self.keep(true);
+                self.keep(welcome::Keep::Exit);
                 event_loop.exit();
             }
             Next::Stay => {}
@@ -1568,7 +1568,7 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.keep(false);
+        self.keep(welcome::Keep::Later);
         // Отложенная запись состояния будит цикл один раз, когда выйдет её срок.
         let due = self
             .session

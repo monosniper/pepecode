@@ -204,7 +204,7 @@ impl App {
                 "есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой проекта".into(),
             );
         }
-        self.keep(true);
+        self.keep(super::welcome::Keep::Now);
         while !self.tabs.is_empty() {
             self.forget(0);
         }

@@ -172,46 +172,48 @@ impl App {
     }
 }
 
-/// Рабочий поток проверок: задания, накопившиеся за прогон прошлого, сливаются - последняя
-/// проверка области заменяет прежние, проверки файлов объединяются по пути (свежий текст).
+/// Сливает задания по порядку прихода, отдельно проверки области и проверки файлов: цели
+/// объединяются по пути (текст - из свежего задания), прочее берётся из последнего задания.
+/// Итог - проверка области и проверка файлов.
+fn coalesce(jobs: impl Iterator<Item = Job>) -> (Option<Job>, Option<Job>) {
+    let (mut scope, mut files): (Option<Job>, Option<Job>) = (None, None);
+    for job in jobs {
+        let slot = if job.whole { &mut scope } else { &mut files };
+        let Some(known) = slot.take() else {
+            *slot = Some(job);
+            continue;
+        };
+        let mut merged: HashMap<PathBuf, Target> = (known.targets.into_iter())
+            .map(|target| (target.path.clone(), target))
+            .collect();
+        let Job {
+            root,
+            checks,
+            targets,
+            whole,
+            lines_only,
+            generation,
+        } = job;
+        merged.extend((targets.into_iter()).map(|target| (target.path.clone(), target)));
+        *slot = Some(Job {
+            root,
+            checks,
+            targets: merged.into_values().collect(),
+            whole,
+            lines_only,
+            generation,
+        });
+    }
+
+    (scope, files)
+}
+
+/// Рабочий поток проверок: задания, накопившиеся за прогон прошлого, сливаются (`coalesce`).
 fn worker(proxy: winit::event_loop::EventLoopProxy<Event>) -> Sender<Job> {
     let (jobs, queue) = mpsc::channel::<Job>();
     thread::spawn(move || {
         while let Ok(first) = queue.recv() {
-            let mut scope: Option<Job> = None;
-            let mut files: Option<Job> = None;
-            for job in std::iter::once(first).chain(queue.try_iter()) {
-                let slot = if job.whole { &mut scope } else { &mut files };
-                match slot {
-                    Some(known) => {
-                        let mut merged: HashMap<PathBuf, Target> = (known.targets.drain(..))
-                            .map(|target| (target.path.clone(), target))
-                            .collect();
-                        let Job {
-                            root,
-                            checks,
-                            targets,
-                            whole,
-                            lines_only,
-                            generation,
-                        } = job;
-                        merged.extend(
-                            targets
-                                .into_iter()
-                                .map(|target| (target.path.clone(), target)),
-                        );
-                        *known = Job {
-                            root,
-                            checks,
-                            targets: merged.into_values().collect(),
-                            whole,
-                            lines_only,
-                            generation,
-                        };
-                    }
-                    None => *slot = Some(job),
-                }
-            }
+            let (scope, files) = coalesce(std::iter::once(first).chain(queue.try_iter()));
             for job in scope.into_iter().chain(files) {
                 let checked = inspect_job(job);
                 // Ошибка отправки означает, что цикл событий уже завершён.
@@ -509,6 +511,50 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    #[test]
+    fn queued_jobs_merge_by_kind_and_path() {
+        let job = |whole, generation, paths: &[&str]| Job {
+            root: PathBuf::from("/p"),
+            checks: Vec::new(),
+            targets: (paths.iter())
+                .map(|path| Target {
+                    path: PathBuf::from(path),
+                    text: None,
+                })
+                .collect(),
+            whole,
+            lines_only: false,
+            generation,
+        };
+        let jobs = [
+            job(false, 1, &["/p/a", "/p/b"]),
+            job(true, 2, &["/p/a"]),
+            job(false, 3, &["/p/b", "/p/c"]),
+            job(true, 4, &["/p/c"]),
+        ];
+        let (scope, files) = coalesce(jobs.into_iter());
+        let (scope, files) = (scope.unwrap(), files.unwrap());
+        let paths = |job: &Job| {
+            let mut paths: Vec<_> = job
+                .targets
+                .iter()
+                .map(|target| target.path.clone())
+                .collect();
+            paths.sort();
+            paths
+        };
+        assert_eq!((scope.generation, files.generation), (4, 3));
+        assert_eq!(
+            paths(&scope),
+            [PathBuf::from("/p/a"), PathBuf::from("/p/c")]
+        );
+        assert_eq!(paths(&files).len(), 3);
+        assert_eq!(
+            coalesce(std::iter::empty()).0.map(|job| job.generation),
+            None
+        );
+    }
 
     #[test]
     fn ignored_file_has_no_changed_lines_and_new_file_is_whole() {

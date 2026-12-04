@@ -80,20 +80,60 @@ pub(super) struct Service {
     pub(super) opened: HashMap<PathBuf, (u64, i64)>,
     /// Вопрос, заданный до готовности сервера.
     pub(super) wanted: Option<Question>,
-    /// Сколько работ (индексация проекта) сервер начал и не закончил.
-    pub(super) working: usize,
+    pub(super) indexing: Indexing,
     /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
     pub(super) legend: Vec<Option<crate::syntax::Class>>,
+}
+
+/// Работы сервера (индексация проекта) по его уведомлениям `$/progress` и
+/// `indexingStarted`/`indexingEnded`.
+#[derive(Default)]
+pub(super) struct Indexing {
+    /// Сколько работ сервер начал и не закончил.
+    working: usize,
     /// Первая работа сервера закончена. Вопросы ждут только её: это быстрый скан классов,
     /// без которого ответ был бы по неполному индексу. Следующая работа PHPantom - полная
     /// индексация ради поиска использований - идёт минутами, и вопросы её не ждут.
-    pub(super) scanned: bool,
+    scanned: bool,
+}
+
+/// Что уведомление сделало с работами сервера.
+#[derive(Debug, PartialEq)]
+enum Note {
+    /// Работа началась или закончилась.
+    Changed,
+    /// Ход работы: меняется только доля сделанного.
+    Report,
+    /// Уведомление не о работе.
+    Other,
+}
+
+impl Indexing {
+    /// Сервер занят работой.
+    pub(super) fn busy(&self) -> bool {
+        self.working > 0
+    }
+
+    /// Уведомление `method` с видом работы `kind` (`begin`, `report`, `end` у `$/progress`).
+    fn note(&mut self, method: &str, kind: Option<&str>) -> Note {
+        match (method, kind) {
+            ("indexingStarted", _) | (_, Some("begin")) => self.working += 1,
+            ("indexingEnded", _) | (_, Some("end")) => {
+                self.working = self.working.saturating_sub(1);
+                self.scanned = true;
+            }
+            (_, Some("report")) => return Note::Report,
+            _ => return Note::Other,
+        }
+
+        Note::Changed
+    }
 }
 
 impl Service {
     /// Вопросы к серверу пока придержаны: он ещё не закончил первый скан проекта.
     pub(super) fn scanning(&self) -> bool {
-        self.working > 0 && !self.scanned
+        self.indexing.busy() && !self.indexing.scanned
     }
 
     /// Забывает ожидаемые ответы, для которых `stale` верно, и просит сервер не отвечать на них.
@@ -295,9 +335,8 @@ impl App {
                     asked: HashMap::from([(id, Asked::Start)]),
                     opened: HashMap::new(),
                     wanted: None,
-                    working: 0,
+                    indexing: Indexing::default(),
                     legend: Vec::new(),
-                    scanned: false,
                 };
                 self.lsp.services.insert(command.to_vec(), service);
             }
@@ -326,25 +365,21 @@ impl App {
                 .pointer("/params/value/percentage")
                 .and_then(Value::as_u64);
             let scanning = service.scanning();
-            match (method, kind) {
-                ("indexingStarted", _) | (_, Some("begin")) => service.working += 1,
-                ("indexingEnded", _) | (_, Some("end")) => {
-                    service.working = service.working.saturating_sub(1);
-                    service.scanned = true;
-                }
+            match service.indexing.note(method, kind) {
                 // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
-                (_, Some("report")) => {
-                    let busy = service.working > 0;
+                Note::Report => {
+                    let busy = service.indexing.busy();
                     let indexed = done.or(self.lsp.indexed).filter(|_| busy);
                     if std::mem::replace(&mut self.lsp.indexed, indexed) != indexed {
                         self.redraw();
                     }
                     return;
                 }
-                _ => return,
+                Note::Other => return,
+                Note::Changed => {}
             }
             // Доля сделанного, если сервер её сообщает, идёт в подпись индексации.
-            let busy = service.working > 0;
+            let busy = service.indexing.busy();
             self.lsp.indexed = done.or(self.lsp.indexed).filter(|_| busy);
             ask(service);
             // Знаки интерфейсов всех вкладок пересчитываются один раз - когда первый скан
@@ -524,7 +559,7 @@ impl App {
             .lsp
             .services
             .values()
-            .any(|service| service.working > 0)
+            .any(|service| service.indexing.busy())
         {
             self.busy.work.push(Work::Referencing);
         }
@@ -667,6 +702,24 @@ impl Servers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_finished_work_ends_the_scan_later_works_only_keep_busy() {
+        let mut indexing = Indexing::default();
+        let scanning = |indexing: &Indexing| indexing.busy() && !indexing.scanned;
+        assert_eq!(indexing.note("$/progress", Some("begin")), Note::Changed);
+        assert!(scanning(&indexing));
+        assert_eq!(indexing.note("$/progress", Some("report")), Note::Report);
+        assert_eq!(indexing.note("window/logMessage", None), Note::Other);
+        assert_eq!(indexing.note("$/progress", Some("end")), Note::Changed);
+        assert!(!indexing.busy() && indexing.scanned);
+        // Полная индексация после скана: сервер занят, но вопросы не ждут.
+        indexing.note("indexingStarted", None);
+        assert!(indexing.busy() && !scanning(&indexing));
+        indexing.note("indexingEnded", None);
+        indexing.note("indexingEnded", None);
+        assert!(!indexing.busy());
+    }
 
     #[test]
     fn legend_is_taken_only_from_a_full_token_provider() {

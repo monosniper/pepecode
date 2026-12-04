@@ -20,6 +20,17 @@ use crate::{dialog::Chooser, log, paint};
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
 pub(super) const KEEP: Duration = Duration::from_secs(2);
+
+/// Когда записать окно и сеанс.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Keep {
+    /// Не чаще раза в `KEEP`.
+    Later,
+    /// Сразу: сменился проект.
+    Now,
+    /// Сразу и дождаться записи: выход.
+    Exit,
+}
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
 
@@ -128,9 +139,11 @@ impl App {
     }
 
     /// Запоминает, развёрнуто ли окно и какого оно размера, и сеанс проекта, если они изменились:
-    /// следующий запуск начнёт с них. В работе - не чаще раза в две секунды и в фоновом потоке;
-    /// при выходе и смене проекта (`now`) - сразу и на месте: поток мог бы не успеть.
-    pub(super) fn keep(&mut self, now: bool) {
+    /// следующий запуск начнёт с них. Пишет фоновый поток; в работе - не чаще раза в две
+    /// секунды, при смене проекта - сразу, при выходе - сразу и с ожиданием записи: иначе
+    /// процесс завершился бы раньше потока.
+    pub(super) fn keep(&mut self, when: Keep) {
+        let now = when != Keep::Later;
         self.session.keep_due = !now && self.session.kept_at.elapsed() < KEEP;
         if self.session.keep_due {
             return;
@@ -164,9 +177,9 @@ impl App {
                     .and_then(|()| fs::write(file, text));
             }
         };
-        match now {
-            true => write(),
-            false => drop(thread::spawn(write)),
+        let writer = thread::spawn(write);
+        if when == Keep::Exit {
+            let _ = writer.join();
         }
     }
 

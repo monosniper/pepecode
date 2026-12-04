@@ -1421,6 +1421,25 @@ mod tests {
     }
 
     #[test]
+    fn folds_follow_deleted_lines_unfold_when_edited_and_on_undo() {
+        let mut editor = Editor::new(buffer("fold-edit", "0\n1\n2\n3\n4\n5\n6\n7"));
+        editor.apply(Command::Fold(3, 4));
+        editor.apply(Command::Fold(6, 7));
+        // Удалённая строка выше сдвигает свёрнутое вверх.
+        place(&mut editor, 1, 0, false);
+        place(&mut editor, 2, 0, true);
+        editor.apply(Command::Delete(Motion::Left));
+        assert_eq!(editor.folds(), [(2, 3), (5, 6)]);
+        // Правка в первой строке свёрнутого разворачивает его, остальное остаётся.
+        place(&mut editor, 2, 0, false);
+        editor.apply(Command::Type("x".into()));
+        assert_eq!(editor.folds(), [(5, 6)]);
+        // Шаг отмены может править где угодно: разворачивается всё.
+        editor.apply(Command::Undo);
+        assert!(editor.folds().is_empty());
+    }
+
+    #[test]
     fn edit_keeps_the_view_inside_the_file() {
         let mut editor = Editor::new(buffer("shrink", "а\nб\nв\nг"));
         editor.apply(Command::Scroll(3.0));
