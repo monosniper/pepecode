@@ -715,6 +715,7 @@ impl App {
             paint::text_height(layout.pane.height, scale),
         );
         let shot = shown_picture.map(|view| paint::Shot {
+            picture: &view.picture,
             zoom: view.zoom_in(room),
             frame: animation.unwrap_or(0),
             video: view.video.is_some(),
@@ -1054,12 +1055,17 @@ impl App {
                 .glide(now, |lines| tree.scroll(lines, tree_page))
     }
 
-    /// Применяет команду и ведёт область просмотра за курсором. Начатое движение прерывается,
-    /// предупреждение в строке статуса гаснет.
+    /// Применяет команду к показанной вкладке и ведёт область просмотра за курсором. Начатое
+    /// движение прерывается, предупреждение в строке статуса гаснет.
     fn act(&mut self, command: Command, follow: Follow) {
+        self.apply(command, follow);
+    }
+
+    /// То же, что `act`; возвращает, изменился ли текст.
+    fn apply(&mut self, command: Command, follow: Follow) -> bool {
         // Экран настроек стоит на месте редактора: скрытый текст не правится и не движется.
         if self.setup.is_some() {
-            return;
+            return false;
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
         let view = self.peek_view();
@@ -1067,16 +1073,16 @@ impl App {
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
         let Some(editor) = self.tabs.get_mut(self.active) else {
-            return;
+            return false;
         };
         let edits = command.changes_text();
         // Под вопросом о файле текст не правится, пока не выбран ответ: ответ - о нынешнем тексте.
         if edits && asking {
-            return;
+            return false;
         }
         let path = editor.buffer().path();
         if edits && (Self::is_script(path) || !view::ViewKind::of(path).edits_text()) {
-            return;
+            return false;
         }
         let noticed = self.guard.acted() | self.notice.take().is_some();
         self.file_ops.closing = None;
@@ -1133,6 +1139,8 @@ impl App {
         if edited {
             self.text_changed(self.active);
         }
+
+        edited
     }
 
     /// Сдвигает область просмотра по горизонтали на `columns` символов: не левее начала строк

@@ -267,16 +267,21 @@ impl App {
             })
             .column
         });
+        let at = |cursor: Cursor| (cursor.line, cursor.column);
         let mut edits: Vec<(Cursor, Cursor, String)> = (item.edits.iter())
             .map(|(start, end, text)| (chars(*start), chars(*end), text.clone()))
             .collect();
-        edits.sort_by_key(|(start, ..)| std::cmp::Reverse((start.line, start.column)));
+        edits.sort_by_key(|(start, stop, _)| std::cmp::Reverse((at(*start), at(*stop))));
         let mut word = Cursor {
             line: cursor.line,
             column: from.unwrap_or(completing.start).min(cursor.column),
         };
-        let mut end = cursor;
-        let at = |cursor: Cursor| (cursor.line, cursor.column);
+        // Переменная PHP вставляется со знаком `$`, который уже набран перед словом.
+        let typed = editor.buffer().line(word.line, 0..word.column);
+        if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
+            word.column -= 1;
+        }
+        let end = cursor;
         let touches = |(start, stop, _): &(Cursor, Cursor, String)| {
             at(*start) < at(end) && at(*stop) > at(word)
         };
@@ -284,52 +289,26 @@ impl App {
             return self
                 .say("дополнение не вставлено: правка сервера задевает набранное слово".into());
         }
-        for edit in &edits {
-            let (start, stop, text) = edit;
-            self.act(place(*start, false), Follow::Stay);
-            self.act(place(*stop, true), Follow::Stay);
-            self.act(Command::Insert(text.clone()), Follow::Stay);
-            // Правка за курсором слово не сдвигает, даже вставка прямо у курсора.
-            if at(*stop) <= at(word) {
-                (word, end) = (moved(word, edit), moved(end, edit));
-            }
-        }
-        let (line, mut start) = (word.line, word.column);
-        // Переменная PHP вставляется со знаком `$`, который уже набран перед словом.
-        let typed = self.tabs[self.active].buffer().line(line, 0..start);
-        if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
-            start -= 1;
-        }
         let text = match item.keyword {
             true => format!("{} ", item.text),
             false => item.text.clone(),
         };
-        self.act(
-            place(
-                Cursor {
-                    line,
-                    column: start,
-                },
-                false,
-            ),
-            Follow::Stay,
-        );
-        self.act(place(end, true), Follow::Stay);
-        self.act(Command::Insert(text.clone()), Follow::Reveal);
-        if let Some((from, to)) = item.caret {
-            let at = |offset| {
-                shifted(
-                    Cursor {
-                        line,
-                        column: start,
-                    },
-                    &text[..crate::fuzzy::byte(&text, offset)],
-                )
-            };
-            self.act(place(at(from), false), Follow::Stay);
-            if to > from {
-                self.act(place(at(to), true), Follow::Stay);
+        let mut all = edits.clone();
+        all.push((word, end, text.clone()));
+        all.sort_by_key(|(start, stop, _)| std::cmp::Reverse((at(*start), at(*stop))));
+        // Слово сдвигают правки перед ним; правка за курсором его не сдвигает, даже вставка
+        // прямо у курсора.
+        for edit in &edits {
+            if at(edit.1) <= at(word) {
+                word = moved(word, edit);
             }
+        }
+        self.act(Command::Replace(all), Follow::Stay);
+        let at = |offset| shifted(word, &text[..crate::fuzzy::byte(&text, offset)]);
+        let (from, to) = item.caret.unwrap_or((text.chars().count(), 0));
+        self.act(place(at(from), false), Follow::Reveal);
+        if to > from {
+            self.act(place(at(to), true), Follow::Stay);
         }
         self.redraw();
     }

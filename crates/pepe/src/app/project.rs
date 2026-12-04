@@ -313,12 +313,6 @@ impl App {
         self.aim();
         self.painter.forget();
         self.blame_shown();
-        let shown = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path());
-        let picture = shown.and_then(|path| self.picture_view(path));
-        (self.painter).picture(picture.map(|view| std::sync::Arc::clone(&view.picture)));
 
         self.slide_tabs(0, true);
         self.blinked = Instant::now();

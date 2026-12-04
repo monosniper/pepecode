@@ -65,6 +65,10 @@ pub enum Command {
     Type(String),
     /// Вставленный текст вместо выделения, с переводами строк файла; отменяется отдельным шагом.
     Insert(String),
+    /// Тексты на места от начала до конца, с переводами строк файла, одним шагом отмены. Места
+    /// не пересекаются и идут с конца текста к началу: правка не сдвигает места следующих.
+    /// Курсор - в конце последней правки.
+    Replace(Vec<(Cursor, Cursor, String)>),
     /// Перевод строки вместо выделения, с отступом текущей строки.
     NewLine,
     /// Шаг отступа файла вместо выделения: таб, если в отступе строки курсора таб, иначе
@@ -87,6 +91,7 @@ impl Command {
             self,
             Command::Type(_)
                 | Command::Insert(_)
+                | Command::Replace(_)
                 | Command::NewLine
                 | Command::Indent
                 | Command::Delete(_)
@@ -110,6 +115,8 @@ struct Edit {
     /// Курсор и якорь до правки.
     cursor: Cursor,
     anchor: Cursor,
+    /// Отменяется и возвращается вместе с правкой под ней в стопке.
+    joined: bool,
 }
 
 pub struct Editor {
@@ -259,7 +266,8 @@ impl Editor {
         }
         let typed = matches!(command, Command::Type(_));
         let mut paired = false;
-        let stepped = matches!(command, Command::Undo | Command::Redo);
+        // Шаг отмены и набор правок могут править где угодно.
+        let stepped = matches!(command, Command::Undo | Command::Redo | Command::Replace(_));
         let (lines, state) = (self.buffer.line_count(), self.state());
         let touched = [self.cursor.line, self.anchor.line];
         let changed = match command {
@@ -308,6 +316,7 @@ impl Editor {
 
                 self.edit(range.clone(), &self.fit(&text, range), false)
             }
+            Command::Replace(edits) => self.replace(edits),
             Command::NewLine => self.new_line(),
             Command::Indent => {
                 let (_, step) = self.indent(self.cursor.line, self.cursor.column);
@@ -523,29 +532,52 @@ impl Editor {
         self.edit(range, "", false)
     }
 
-    fn undo(&mut self) -> bool {
-        let Some(edit) = self.undo.pop() else {
-            return false;
-        };
-        let end = edit.at + edit.inserted.chars().count();
-        self.buffer.replace(edit.at..end, &edit.removed);
-        (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
-        self.goal = edit.cursor.column;
-        self.redo.push(edit);
+    /// Правки `edits` одним шагом отмены, см. `Command::Replace`.
+    fn replace(&mut self, edits: Vec<(Cursor, Cursor, String)>) -> bool {
+        let mut changed = false;
+        for (start, end, text) in edits {
+            let start = self.buffer.index(self.clamp(start));
+            let range = start..self.buffer.index(self.clamp(end)).max(start);
+            if self.edit(range.clone(), &self.fit(&text, range), false) {
+                if let Some(last) = self.undo.last_mut() {
+                    last.joined = changed;
+                }
+                changed = true;
+            }
+        }
 
-        true
+        changed
+    }
+
+    fn undo(&mut self) -> bool {
+        let mut undone = false;
+        while let Some(edit) = self.undo.pop() {
+            let end = edit.at + edit.inserted.chars().count();
+            self.buffer.replace(edit.at..end, &edit.removed);
+            (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
+            self.goal = edit.cursor.column;
+            let joined = edit.joined;
+            self.redo.push(edit);
+            undone = true;
+            if !joined {
+                break;
+            }
+        }
+
+        undone
     }
 
     fn redo(&mut self) -> bool {
-        let Some(edit) = self.redo.pop() else {
-            return false;
-        };
-        let end = edit.at + edit.removed.chars().count();
-        self.buffer.replace(edit.at..end, &edit.inserted);
-        self.settle(edit.at + edit.inserted.chars().count());
-        self.undo.push(edit);
+        let mut redone = false;
+        while let Some(edit) = self.redo.pop_if(|edit| !redone || edit.joined) {
+            let end = edit.at + edit.removed.chars().count();
+            self.buffer.replace(edit.at..end, &edit.inserted);
+            self.settle(edit.at + edit.inserted.chars().count());
+            self.undo.push(edit);
+            redone = true;
+        }
 
-        true
+        redone
     }
 
     /// Выделяет текст от `start` до `end`, курсор в `end`. Возвращает, изменилось ли что-то.
@@ -623,6 +655,7 @@ impl Editor {
                 inserted: text.to_owned(),
                 cursor: self.cursor,
                 anchor: self.anchor,
+                joined: false,
             }),
         }
         self.redo.clear();
@@ -1296,6 +1329,26 @@ mod tests {
         assert_eq!(text(&editor), "а\r\rX\nб");
         editor.apply(Command::Redo);
         assert_eq!(text(&editor), "а\r\r\nб");
+    }
+
+    #[test]
+    fn replace_is_one_undo_step() {
+        let mut editor = Editor::new(buffer("replace", "<?php\nnew Fo"));
+        editor.apply(Command::Type("x".into()));
+        let at = |line, column| Cursor { line, column };
+        let edits = vec![
+            (at(1, 4), at(1, 6), "Foo".to_owned()),
+            (at(0, 6), at(0, 6), "\nuse A\\Foo;".to_owned()),
+        ];
+        assert!(editor.apply(Command::Replace(edits)));
+        assert_eq!(text(&editor), "x<?php\nuse A\\Foo;\nnew Foo");
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "x<?php\nnew Fo");
+        editor.apply(Command::Redo);
+        assert_eq!(text(&editor), "x<?php\nuse A\\Foo;\nnew Foo");
+        editor.apply(Command::Undo);
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "<?php\nnew Fo");
     }
 
     #[test]

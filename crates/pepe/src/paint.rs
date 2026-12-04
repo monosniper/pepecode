@@ -213,8 +213,6 @@ pub struct Painter {
     hover: Hover,
     /// Разложенный документ предпросмотра Markdown.
     document: markdown::Document,
-    /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
-    picture: Option<Arc<Picture>>,
     /// Нарисованная область картинки.
     scaled: image::Scaled,
 }
@@ -233,8 +231,8 @@ struct Row {
     limit: usize,
     /// Ячейка, с которой начинается символ `from`.
     from_cell: usize,
-    /// Состояние текста, при котором окно разложено.
-    state: u64,
+    /// Номер текста (`Buffer::revision`), при котором окно разложено.
+    revision: u64,
 }
 
 impl Row {
@@ -245,7 +243,7 @@ impl Row {
         let reaches = buffer.line_len(index) <= window.end || self.from_cell + self.limit >= end;
         // Окно не с начала строки зависит от всего текста левее него: от него отсчитаны и номер
         // первого символа, и его ячейка. Такое окно годится только для того же текста.
-        let anchored = self.from == 0 || self.state == editor.state();
+        let anchored = self.from == 0 || self.revision == buffer.revision();
 
         self.from_cell <= start
             && reaches
@@ -427,7 +425,6 @@ impl Painter {
             favicon_scaled: None,
             hover: Hover::Nothing,
             document: markdown::Document::default(),
-            picture: None,
             scaled: image::Scaled::default(),
         }
     }
@@ -451,7 +448,7 @@ impl Painter {
             Some(editor) if editor.buffer().is_supported() => {
                 self.text(canvas, scale, editor, decor, caret);
             }
-            Some(_) if let Some(shot) = shot.filter(|_| self.picture.is_some()) => {
+            Some(_) if let Some(shot) = shot => {
                 self.image(canvas, scale, status_top as usize, shot);
             }
             Some(_) => {
@@ -748,12 +745,6 @@ impl Painter {
         left..left + f64::from(MARK * cell)
     }
 
-    /// Задаёт картинку, которая рисуется на месте текста показанного файла.
-    pub fn picture(&mut self, picture: Option<Arc<Picture>>) {
-        self.picture = picture;
-        self.scaled.reset();
-    }
-
     /// Меняет цвета интерфейса.
     pub fn set_theme(&mut self, theme: Theme) {
         // Прозрачные места картинки смешаны с фоном прежней темы.
@@ -1032,7 +1023,7 @@ fn lay_row(
     let row = Row {
         number,
         text,
-        state: editor.state(),
+        revision: buffer.revision(),
         source,
         from,
         limit,

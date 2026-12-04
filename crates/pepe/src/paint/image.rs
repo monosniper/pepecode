@@ -1,6 +1,9 @@
 //! Картинка во вкладке: масштаб, сдвиг и кнопки масштаба внизу справа.
 
+use std::sync::Arc;
+
 use super::{Canvas, Hover, Painter, Rect, blend, line_height};
+use crate::picture::Picture;
 
 /// Кнопки масштаба по порядку: мельче, вписать или 100%, крупнее.
 pub const ZOOM_BUTTONS: usize = 3;
@@ -22,6 +25,8 @@ type ColumnsKey = (usize, usize, u32, u64);
 /// кадра перерисовывает пиксели в тот же буфер.
 #[derive(Default)]
 pub(super) struct Scaled {
+    /// Картинка, нарисованная в `pixels`.
+    of: Option<Arc<Picture>>,
     key: Option<Key>,
     pixels: Vec<u32>,
     /// Колонка картинки для каждой колонки области.
@@ -42,9 +47,10 @@ pub fn fit_zoom(size: (usize, usize), room: (usize, usize)) -> f32 {
     fitted as f32 / size.0.max(1) as f32
 }
 
-/// Как рисуется показанная картинка в этом кадре.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shot {
+/// Какая картинка и как рисуется в этом кадре.
+#[derive(Clone, Copy)]
+pub struct Shot<'a> {
+    pub picture: &'a Arc<Picture>,
     pub zoom: Zoom,
     /// Кадр анимации.
     pub frame: usize,
@@ -100,9 +106,11 @@ impl Painter {
     /// Рисует картинку в области высотой `height` по `shot` ближайшим пикселем, и кнопки
     /// масштаба.
     pub(super) fn image(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: Shot) {
-        let Some(picture) = self.picture.clone() else {
-            return;
-        };
+        let picture = shot.picture;
+        if !(self.scaled.of.as_ref()).is_some_and(|drawn| Arc::ptr_eq(drawn, picture)) {
+            self.scaled.reset();
+            self.scaled.of = Some(Arc::clone(picture));
+        }
         let theme = self.theme;
         let room = (canvas.area.width, height);
         let size = (picture.width, picture.height);
@@ -261,9 +269,10 @@ mod tests {
             pixels: vec![0xffff_0000, 0x8000_00ff],
             frames: Vec::new(),
         };
-        painter.picture(Some(Arc::new(picture)));
+        let picture = Arc::new(picture);
         // Масштаб 100: в области 400x200 картинка 200x100 по центру, кнопки - внизу справа.
         let shot = Shot {
+            picture: &picture,
             zoom: Zoom {
                 scale: 100.0,
                 center: (1.0, 0.5),
@@ -278,6 +287,24 @@ mod tests {
         assert_eq!(pixels[100 * 400 + 150], 0xff0000);
         assert_eq!(pixels[100 * 400 + 250], blend(background, 0x0000ff, 0x80));
         assert_eq!(pixels[100 * 400 + 20], background);
+        // Другая картинка с тем же видом рисуется заново.
+        let green = Arc::new(crate::picture::Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_ff00; 2],
+            frames: Vec::new(),
+        });
+        let mut canvas = crate::paint::tests::whole(&mut pixels, 400);
+        painter.image(
+            &mut canvas,
+            1.0,
+            200,
+            Shot {
+                picture: &green,
+                ..shot
+            },
+        );
+        assert_eq!(pixels[100 * 400 + 150], 0x00ff00);
         assert_eq!(fit_zoom((200, 100), (100, 100)), 0.5);
         assert_eq!(fit_zoom((20, 10), (100, 100)), 1.0);
     }

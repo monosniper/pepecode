@@ -175,9 +175,8 @@ impl App {
             Key::Named(NamedKey::Tab) => self.act(Command::Indent, Follow::Reveal),
             Key::Named(NamedKey::Backspace) => {
                 let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
-                self.act(Command::Delete(motion), Follow::Reveal);
                 // Открытый список дополнения сужается обратно по стёртому.
-                if completing {
+                if self.apply(Command::Delete(motion), Follow::Reveal) && completing {
                     self.complete(None);
                 }
             }
@@ -193,8 +192,8 @@ impl App {
                 if let Some(text) = event.text
                     && plain
                     && !text.chars().any(char::is_control)
+                    && self.apply(Command::Type(text.as_str().into()), Follow::Reveal)
                 {
-                    self.act(Command::Type(text.as_str().into()), Follow::Reveal);
                     self.complete(Some(&text));
                 }
             }
@@ -457,9 +456,17 @@ mod tests {
     #[test]
     fn hidden_tab_is_not_edited_under_setup() {
         let (mut app, _events) = with_tab("setup.txt", "abc");
-        app.act(Command::Type("x".into()), Follow::Reveal);
+        assert!(app.apply(Command::Type("x".into()), Follow::Reveal));
+        assert!(!app.apply(
+            Command::Move {
+                motion: Motion::Right,
+                select: false
+            },
+            Follow::Reveal
+        ));
         assert_eq!(text(&app), "xabc");
         app.setup = Some((0, 0));
+        assert!(!app.apply(Command::Type("y".into()), Follow::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
             app.chord(letter, false, false);
         }
