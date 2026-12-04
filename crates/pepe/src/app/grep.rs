@@ -491,12 +491,15 @@ impl App {
         // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
         if let Some(at) = (self.find.grep.searches.iter()).position(|found| found.query == text) {
             self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
+            // Взятый из кэша поиск - снова последний: вытесняется давно не нужный.
+            let searched = self.find.grep.searches.remove(at);
+            self.find.grep.searches.push(searched.clone());
             let Searched {
                 query,
                 lines,
                 more,
                 guess,
-            } = self.find.grep.searches[at].clone();
+            } = searched;
             (
                 self.find.grep.lines,
                 self.find.grep.more,
@@ -728,8 +731,8 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
 }
 
 /// Строки файлов `files` проекта `root`, где есть искомое: файлы делятся между потоками по
-/// числу ядер, порядок файлов сохраняется. Потоки бросают чтение, когда вместе нашли `wanted`
-/// строк.
+/// числу ядер, порядок файлов сохраняется. Поток бросает чтение, когда его кусок вместе с
+/// предыдущими нашёл `wanted` строк: первые `wanted` строк по порядку файлов найдены целиком.
 fn look_all(
     root: &Path,
     files: &[PathBuf],
@@ -739,19 +742,25 @@ fn look_all(
 ) -> Vec<Line> {
     let threads = thread::available_parallelism().map_or(1, |count| count.get());
     let chunk = files.len().div_ceil(threads).max(1);
-    let found = AtomicUsize::new(0);
+    let found: Vec<AtomicUsize> = (0..threads).map(|_| AtomicUsize::new(0)).collect();
     let found = &found;
 
     thread::scope(|scope| {
         let workers: Vec<_> = files
             .chunks(chunk)
-            .map(|part| {
+            .enumerate()
+            .map(|(place, part)| {
+                let before = move || -> usize {
+                    (found[..=place].iter())
+                        .map(|count| count.load(Ordering::Relaxed))
+                        .sum()
+                };
                 scope.spawn(move || {
                     part.iter()
-                        .take_while(|_| !stale() && found.load(Ordering::Relaxed) < wanted)
+                        .take_while(|_| !stale() && before() < wanted)
                         .flat_map(|file| {
                             let lines = look(root, file, query);
-                            found.fetch_add(lines.len(), Ordering::Relaxed);
+                            found[place].fetch_add(lines.len(), Ordering::Relaxed);
 
                             lines
                         })
@@ -1157,9 +1166,16 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         let threads = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
-            found.len() >= 5 && found.len() < 5 + threads,
+            found.len() >= 5 && found.len() <= 5 * threads,
             "{}",
             found.len()
+        );
+        // Первые найденные - первые файлы по порядку, без пропусков.
+        let first: Vec<&Path> = found[..5].iter().map(|line| line.path.as_path()).collect();
+        let files: Vec<PathBuf> = files[..5].iter().map(|file| root.join(file)).collect();
+        assert_eq!(
+            first,
+            files.iter().map(PathBuf::as_path).collect::<Vec<_>>()
         );
     }
 

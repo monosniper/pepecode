@@ -1,10 +1,12 @@
 //! Дочерние процессы: запуск со сроком и завершение вместе с группой.
 
 use std::{
-    ffi::OsStr,
+    env,
+    ffi::{OsStr, OsString},
+    fs,
     io::{ErrorKind, Read, Write},
     os::unix::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -198,11 +200,86 @@ pub fn call(
     Err(failed.trim().to_owned())
 }
 
+/// Программа `name`: из PATH, из `~/.cargo/bin` либо из самой новой версии node под nvm.
+/// Редактор, запущенный из меню приложений, каталогов nvm и cargo в PATH не получает.
+pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    let listed = env::split_paths(&path).chain([home.join(".cargo/bin")]);
+    let version = |bin: &PathBuf| {
+        let name = bin
+            .parent()?
+            .file_name()?
+            .to_str()?
+            .trim_start_matches('v')
+            .to_owned();
+
+        Some(
+            name.split('.')
+                .map(|part| part.parse().unwrap_or(0))
+                .collect::<Vec<u32>>(),
+        )
+    };
+    let mut nvm: Vec<PathBuf> = fs::read_dir(home.join(".nvm/versions/node"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|version| version.path().join("bin"))
+        .collect();
+    nvm.sort_by_key(|bin| std::cmp::Reverse(version(bin)));
+
+    listed
+        .chain(nvm)
+        .map(|directory| directory.join(name))
+        .find(|file| file.is_file())
+}
+
+/// Команда из настроек: слова через пробел, `~/` в начале слова - домашний каталог `home`.
+/// Программа по имени ищется как `tool` и встаёт полным путём; нет её - ошибка.
+pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
+    let expanded = crate::settings::expand_home(text, home);
+    let mut words = expanded.split_whitespace();
+    let program = words.next().ok_or("команда пуста")?;
+    let found = match program.contains('/') {
+        true => Some(PathBuf::from(program)).filter(|path| path.is_relative() || path.is_file()),
+        false => tool(program, home),
+    };
+    let found = found.ok_or_else(|| format!("нет программы {program}"))?;
+
+    Ok([found.into()]
+        .into_iter()
+        .chain(words.map(OsString::from))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const PROBE: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn command_finds_its_program_and_expands_home() {
+        let home = env::temp_dir().join(format!("pepe-command-{}", std::process::id()));
+        fs::create_dir_all(home.join(".cargo/bin")).unwrap();
+        fs::write(home.join(".cargo/bin/own-server"), "").unwrap();
+        let words = |text| command(text, &home);
+        let own = home.join(".cargo/bin/own-server");
+        assert_eq!(
+            words("own-server --stdio ~/conf").unwrap(),
+            [
+                own.as_os_str(),
+                "--stdio".as_ref(),
+                home.join("conf").as_os_str()
+            ]
+        );
+        assert_eq!(words("~/.cargo/bin/own-server").unwrap(), [own.as_os_str()]);
+        assert_eq!(
+            words("no-such-program-x").unwrap_err(),
+            "нет программы no-such-program-x"
+        );
+        assert!(words("~/.cargo/bin/missing").is_err());
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn call_returns_the_output_the_error_or_gives_up_in_time() {

@@ -22,7 +22,11 @@ use std::{
 use pepe_core::{Buffer, Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use crate::{process::call, proxy::Proxy, syntax::Language};
+use crate::{
+    process::{call, tool},
+    proxy::Proxy,
+    syntax::Language,
+};
 
 /// Готовая сборка языкового сервера PHP (PHPantom): версия закреплена, чтобы установка
 /// давала один и тот же сервер, а архив сверяется с его SHA-256.
@@ -159,7 +163,7 @@ impl Server {
     }
 
     fn send(&self, message: Value, text: Text) {
-        // Ошибка означает, что сервер завершился: об этом сообщит событие `Stopped`.
+        // Ошибка означает, что сервер завершился: конец работы придёт итогом с `None`.
         let _ = self.input.send((message, text));
     }
 }
@@ -202,19 +206,17 @@ pub fn has_server(module: usize) -> bool {
 
 /// Команда запуска языкового сервера модуля языка `module`; `None` - у языка сервера нет.
 /// Сервер, которого на машине нет, ставится в каталог данных редактора: вызывать из фонового
-/// потока. `custom` - команда из настроек, слова через пробел: она берётся как есть.
+/// потока. `custom` - команда из настроек (`process::command`).
 pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
+    let home = crate::dirs::home().ok_or("не задан HOME")?;
     if !custom.is_empty() {
-        return Ok(Some(
-            custom.split_whitespace().map(OsString::from).collect(),
-        ));
+        return crate::process::command(custom, &home).map(Some);
     }
     let Some((_, provider)) =
         (PROVIDERS.iter()).find(|(name, _)| *name == Language::MODULES[module])
     else {
         return Ok(None);
     };
-    let home = crate::dirs::home().ok_or("не задан HOME")?;
     let data = crate::dirs::data().ok_or("не задан HOME")?;
 
     provider(&home, &data.join("servers")).map(Some)
@@ -323,39 +325,6 @@ fn rust_analyzer(home: &Path, _: &Path) -> Result<Program, String> {
     }
 
     Ok(vec![rustup.with_file_name("rust-analyzer").into()])
-}
-
-/// Программа `name`: из PATH, из `~/.cargo/bin` либо из самой новой версии node под nvm.
-/// Редактор, запущенный из меню приложений, каталогов nvm и cargo в PATH не получает.
-fn tool(name: &str, home: &Path) -> Option<PathBuf> {
-    let path = env::var_os("PATH").unwrap_or_default();
-    let listed = env::split_paths(&path).chain([home.join(".cargo/bin")]);
-    let version = |bin: &PathBuf| {
-        let name = bin
-            .parent()?
-            .file_name()?
-            .to_str()?
-            .trim_start_matches('v')
-            .to_owned();
-
-        Some(
-            name.split('.')
-                .map(|part| part.parse().unwrap_or(0))
-                .collect::<Vec<u32>>(),
-        )
-    };
-    let mut nvm: Vec<PathBuf> = fs::read_dir(home.join(".nvm/versions/node"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|version| version.path().join("bin"))
-        .collect();
-    nvm.sort_by_key(|bin| std::cmp::Reverse(version(bin)));
-
-    listed
-        .chain(nvm)
-        .map(|directory| directory.join(name))
-        .find(|file| file.is_file())
 }
 
 /// Пишет сообщение с заголовком длины.
@@ -577,10 +546,10 @@ mod tests {
     #[test]
     fn custom_command_is_split_and_servers_come_from_one_table() {
         let php = Language::Php.module();
-        let custom = provide(php, "node  /a b/x.js --stdio").unwrap().unwrap();
+        let custom = provide(php, "/bin/sh  /a b/x.js --stdio").unwrap().unwrap();
         assert_eq!(
             custom,
-            ["node", "/a", "b/x.js", "--stdio"].map(OsString::from)
+            ["/bin/sh", "/a", "b/x.js", "--stdio"].map(OsString::from)
         );
         assert!(has_server(php) && has_server(Language::Tsx.module()));
         assert!(!has_server(Language::Json.module()));

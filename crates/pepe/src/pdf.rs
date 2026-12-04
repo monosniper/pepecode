@@ -45,7 +45,7 @@ pub struct Document {
 }
 
 impl Document {
-    /// Просит нарисовать страницу: придёт `Event::PdfPage`, если к тому времени она ещё нужна
+    /// Просит нарисовать страницу: придёт нарисованная страница `Page`, если к тому времени она ещё нужна
     /// (`want`).
     pub fn ask(&self, job: Job) {
         let _ = self.jobs.send(job);

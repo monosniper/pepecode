@@ -332,6 +332,9 @@ impl App {
         let Some((target, ..)) = places.into_iter().next() else {
             return;
         };
+        if self.tab_of(&file).is_none() {
+            return;
+        }
         // Файл интерфейса, уже разобранный для другого класса, с диска не читается.
         if let Some(methods) = self.defs.declared.get(&target) {
             let parent = (target, Arc::clone(methods));
@@ -351,6 +354,10 @@ impl App {
     /// Методы интерфейса `interface`, названного в файле `file`, прочитаны.
     pub(super) fn parented(&mut self, file: PathBuf, interface: String, parent: Parent) {
         (self.defs.declared).insert(parent.0.clone(), Arc::clone(&parent.1));
+        // Вкладку закрыли, пока файл интерфейса читался.
+        if self.tab_of(&file).is_none() {
+            return;
+        }
         self.defs
             .parents
             .insert((file.clone(), interface), Some(parent));
@@ -507,6 +514,16 @@ pub(super) struct Defs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interface_of_a_closed_tab_is_only_cached() {
+        let (mut app, _events) = crate::app::tests::with_tab("open.php", "<?php\n");
+        let closed = PathBuf::from("/p/closed.php");
+        let parent = (PathBuf::from("/p/Contract.php"), Arc::new(Vec::new()));
+        app.parented(closed.clone(), "Contract".into(), parent);
+        assert!(app.defs.declared.contains_key(Path::new("/p/Contract.php")));
+        assert!(app.defs.parents.is_empty() && !app.parsed.contains_key(&closed));
+    }
 
     #[test]
     fn only_a_definition_naming_its_own_line_turns_to_references() {

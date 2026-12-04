@@ -48,7 +48,7 @@ pub struct Chat {
 }
 
 impl Chat {
-    /// Запускает `claude` командой `command` (программа и аргументы через пробел) в каталоге
+    /// Запускает `claude` командой `command` (`process::command`) в каталоге
     /// `root`. Сессия `session` продолжается, если Claude Code её уже записал, иначе начинается.
     /// События чата приходят с путём стенограммы `script`.
     pub fn start(
@@ -58,7 +58,8 @@ impl Chat {
         session: &str,
         proxy: Proxy<(PathBuf, Told)>,
     ) -> Result<Self, String> {
-        let mut words = command.split_whitespace();
+        let home = crate::dirs::home().ok_or("не задан HOME")?;
+        let mut words = crate::process::command(command, &home)?.into_iter();
         let program = words.next().ok_or("команда claude пуста")?;
         let stream = [
             "--input-format",

@@ -106,11 +106,6 @@ pub fn byte(text: &str, index: usize) -> usize {
         .map_or(text.len(), |(at, _)| at)
 }
 
-#[cfg(test)]
-pub fn path(typed: &str, path: &str) -> Option<i32> {
-    Query::new(typed).path(path)
-}
-
 /// Сколько правок (вставка, удаление, замена, перестановка соседних знаков) отделяет `typed`
 /// от начала `name`; `None` - больше допустимого: одна правка на каждые четыре знака, не
 /// меньше одной.
@@ -251,6 +246,10 @@ fn in_order(wanted: &[char], text: &[char]) -> Option<(i32, Vec<(usize, usize)>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn path(typed: &str, path: &str) -> Option<i32> {
+        Query::new(typed).path(path)
+    }
 
     #[test]
     fn steps_go_from_prefix_to_scattered_letters() {
