@@ -1,3 +1,5 @@
+//! Раскладка окна на части, отрисовка панели файлов и вкладок.
+
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},

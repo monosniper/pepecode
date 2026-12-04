@@ -138,9 +138,7 @@ impl Grep {
             (_, count, false) => format!("найдено строк: {count}"),
         }
     }
-}
 
-impl Grep {
     /// Файлы на диске изменились: найденное могло устареть.
     pub(super) fn forget(&mut self) {
         self.searches.clear();

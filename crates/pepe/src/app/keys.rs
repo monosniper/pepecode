@@ -1,3 +1,5 @@
+//! Клавиатура: сочетания, ввод текста, буфер обмена по Ctrl+C/X/V.
+
 use pepe_core::{Command, Editor, Motion};
 use winit::{
     event::KeyEvent,

@@ -16,8 +16,7 @@ use winit::{
 };
 
 use super::{App, Ask, Event, Work, layout, reveal, scale, view::ViewKind};
-use crate::save::stamp;
-use crate::{paint, picture, settings};
+use crate::{paint, picture, save::stamp, settings};
 
 const TAB_UNSAVED: &str =
     "в файле несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - закрыть без сохранения";

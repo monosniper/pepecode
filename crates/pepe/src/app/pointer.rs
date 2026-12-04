@@ -1,3 +1,5 @@
+//! Мышь: клик, протяжка выделения с автопрокруткой, полоса прокрутки, края окна.
+
 use std::time::{Duration, Instant};
 
 use pepe_core::{Command, Cursor};

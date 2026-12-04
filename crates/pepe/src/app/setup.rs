@@ -533,6 +533,7 @@ impl App {
         let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
         self.adopt(settings, problems);
     }
+
     /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
     /// показывается в строке статуса.
     pub(super) fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
@@ -568,6 +569,7 @@ impl App {
             None => self.redraw(),
         }
     }
+
     /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
     /// порога.
     pub(super) fn language(&self, index: usize) -> Option<Language> {

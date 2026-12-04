@@ -1,3 +1,5 @@
+//! Буфер обмена Wayland в отдельном потоке.
+
 use std::{
     ffi::c_void,
     sync::mpsc::{self, Receiver, Sender},
