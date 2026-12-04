@@ -180,8 +180,8 @@ impl Painter {
         }
         // Строки - в части окошка под строкой ввода: сдвинутая на долю строки за её края
         // не выходит.
-        let offset = (top * line as f64).round() as usize;
-        let (first, hidden) = (offset / line, (offset % line) as i32);
+        let (first, hidden) = super::rows_from(top, line);
+        let hidden = hidden as i32;
         {
             let mut list = canvas.part(
                 0,

@@ -893,10 +893,15 @@ fn seek(chars: impl Iterator<Item = char>, cell: usize) -> (usize, usize) {
 /// Позиция области просмотра в целых пикселях:
 /// первая видимая строка и её часть, ушедшая за верхний край.
 fn origin(editor: &Editor, scale: f32) -> (usize, usize) {
-    let line_height = line_height(scale);
-    let offset = (editor.top() * line_height as f64).round() as usize;
+    rows_from(editor.top(), line_height(scale))
+}
 
-    (offset / line_height, offset % line_height)
+/// Первая видимая строка списка с дробным верхом `top` (в строках высотой `line` пикселей) и
+/// её часть в пикселях, ушедшая за верхний край.
+fn rows_from(top: f64, line: usize) -> (usize, usize) {
+    let offset = (top * line as f64).round() as usize;
+
+    (offset / line, offset % line)
 }
 
 fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {

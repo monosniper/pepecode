@@ -65,7 +65,7 @@ fn placed(laid: &Laid, pages: &[(f32, f32)], key: (usize, usize)) -> Arc<Vec<(us
 impl PdfView {
     /// Шаг доезда страниц и страница посередине; что из страниц нужно экрану. `true` - едет.
     fn step_pages(&mut self, frame: Frame, now: Instant) -> (bool, HashSet<Job>) {
-        let (count, page) = App::pdf_size(self, frame);
+        let (count, page) = pdf_size(self, frame);
         let gliding = self.scroll.step(count, page, now);
         let placed = self.pages(frame);
         let top = self.scroll.top() * frame.line as f64;
@@ -170,6 +170,7 @@ impl PdfView {
             placed: thumbs,
         };
     }
+
     /// Забывает, какие страницы и миниатюры просили нарисовать, и нарисованные миниатюры.
     pub(super) fn forget(&mut self) {
         self.asked.clear();
@@ -242,19 +243,6 @@ impl App {
         })
     }
 
-    /// Высота документа и видимой части в строках при расположении `frame`.
-    fn pdf_size(view: &PdfView, frame: Frame) -> (usize, usize) {
-        let placed = view.pages(frame);
-        let bottom = placed
-            .last()
-            .map_or(0, |(top, height)| top + height + frame.gap);
-
-        (
-            bottom.div_ceil(frame.line),
-            (frame.view / frame.line).max(1),
-        )
-    }
-
     /// Высота видимой части PDF в строках: шаг PgUp и PgDn.
     pub(super) fn pdf_page_lines(&mut self) -> f64 {
         self.pdf_frame()
@@ -292,7 +280,7 @@ impl App {
 
             return view.strip.wheel(wheel, Instant::now(), count, page);
         }
-        let (count, page) = Self::pdf_size(view, frame);
+        let (count, page) = pdf_size(view, frame);
 
         view.scroll.wheel(wheel, Instant::now(), count, page)
     }
@@ -324,7 +312,7 @@ impl App {
             return false;
         };
         let placed = view.pages(frame);
-        let (count, rows) = Self::pdf_size(view, frame);
+        let (count, rows) = pdf_size(view, frame);
         let top = placed[page].0.saturating_sub(frame.gap) as f64 / frame.line as f64;
         view.scroll.jump(top, count, rows);
         self.redraw();
@@ -365,6 +353,19 @@ impl App {
             self.redraw();
         }
     }
+}
+
+/// Высота документа и видимой части в строках при расположении `frame`.
+fn pdf_size(view: &PdfView, frame: Frame) -> (usize, usize) {
+    let placed = view.pages(frame);
+    let bottom = placed
+        .last()
+        .map_or(0, |(top, height)| top + height + frame.gap);
+
+    (
+        bottom.div_ceil(frame.line),
+        (frame.view / frame.line).max(1),
+    )
 }
 
 /// Высота полосы миниатюр и её видимой части в строках.

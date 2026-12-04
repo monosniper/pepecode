@@ -339,6 +339,8 @@ fn inspect(
     let checked: HashSet<PathBuf> = files.iter().map(|(_, real)| real.clone()).collect();
     let mut found: HashMap<PathBuf, Vec<Problem>> = HashMap::new();
     let mut changed: HashMap<PathBuf, Option<HashSet<usize>>> = HashMap::new();
+    // Отступ каждой строки файла в символах: считается раз на файл, а не на замечание.
+    let mut indents: HashMap<PathBuf, Vec<usize>> = HashMap::new();
     for check in checks.iter().filter(|check| check.enabled) {
         let mine: Vec<&(PathBuf, PathBuf)> =
             files.iter().filter(|(_, real)| fits(check, real)).collect();
@@ -360,12 +362,15 @@ fn inspect(
                         continue;
                     }
                 }
-                let from = text.lines().nth(line).map_or(0, |source| {
-                    source
-                        .chars()
-                        .take_while(|sign| sign.is_whitespace())
-                        .count()
+                let indents = indents.entry(file.clone()).or_insert_with(|| {
+                    let indent = |source: &str| {
+                        (source.chars())
+                            .take_while(|sign| sign.is_whitespace())
+                            .count()
+                    };
+                    text.lines().map(indent).collect()
                 });
+                let from = indents.get(line).copied().unwrap_or(0);
                 let problem = Problem::noted(&check.name, line, from, &message);
                 found.entry(file).or_default().push(problem);
             }

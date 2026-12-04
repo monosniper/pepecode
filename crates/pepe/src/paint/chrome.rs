@@ -261,8 +261,7 @@ impl Painter {
         let line_height = line_height(scale);
         let left = self.cell_width(scale);
         // Верх дробный: список едет плавно, как дерево.
-        let offset = (top * line_height as f64).round() as usize;
-        let (first, hidden) = (offset / line_height, offset % line_height);
+        let (first, hidden) = super::rows_from(top, line_height);
         let count = (height + hidden).div_ceil(line_height);
         for (row, (text, path)) in rows.enumerate().skip(first).take(count) {
             let y = ((row - first) * line_height) as i32 - hidden as i32;
@@ -305,8 +304,7 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let line_height = line_height(scale);
-        let offset = (tree.top() * line_height as f64).round() as usize;
-        let (first, hidden) = (offset / line_height, offset % line_height);
+        let (first, hidden) = super::rows_from(tree.top(), line_height);
         let count = (height + hidden).div_ceil(line_height);
         let selected = focused.then(|| tree.selected()).flatten();
         let cell = self.cell_width(scale);

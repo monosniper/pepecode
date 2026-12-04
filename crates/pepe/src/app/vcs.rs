@@ -3,9 +3,8 @@
 //! отведённого срока.
 
 use std::{
-    collections::{HashSet, hash_map::DefaultHasher},
+    collections::HashSet,
     env, fs,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -767,10 +766,9 @@ fn slug(name: &str) -> String {
         .chars()
         .map(|sign| if keep(sign) { sign } else { '_' })
         .collect();
-    let mut hasher = DefaultHasher::new();
-    name.hash(&mut hasher);
+    let hash = crate::save::stable_hash(name.as_bytes()) as u32;
 
-    format!("{}-{:08x}", plain.trim_matches('_'), hasher.finish() as u32)
+    format!("{}-{hash:08x}", plain.trim_matches('_'))
 }
 
 /// Запускает `git` в каталоге `directory`, без хуков репозитория: служебные вызовы редактора

@@ -14,8 +14,7 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
-        let offset = (top * line_height as f64).round() as usize;
-        let (first, hidden) = (offset / line_height, offset % line_height);
+        let (first, hidden) = super::rows_from(top, line_height);
         let rows = (text_height(height, scale) + hidden).div_ceil(line_height);
         let fit = ((width as f32 / cell) as usize).saturating_sub(2);
         let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));

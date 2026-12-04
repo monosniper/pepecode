@@ -51,6 +51,7 @@ impl<T: PartialEq> Clicks<T> {
         self.last = None;
     }
 }
+
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
 
@@ -650,10 +651,7 @@ impl App {
                     Follow::Stay,
                 );
                 self.define(Places::Implementation);
-                self.defs.menu_at = Some((
-                    at.0,
-                    at.1 + f64::from(paint::line_height(scale) as u32) / 2.0,
-                ));
+                self.defs.menu_at = Some((at.0, at.1 + paint::line_height(scale) as f64 / 2.0));
 
                 return false;
             }

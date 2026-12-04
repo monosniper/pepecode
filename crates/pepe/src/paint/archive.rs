@@ -83,8 +83,7 @@ impl Painter {
         let from = LIST * line;
         let rows = height.saturating_sub(from);
         let mut part = canvas.part(0, from, width, rows);
-        let offset = (top * line as f64).round() as usize;
-        let (first, hidden) = (offset / line, offset % line);
+        let (first, hidden) = super::rows_from(top, line);
         for (row, (path, shown)) in entries.iter().enumerate().skip(first).take(rows / line + 2) {
             let y = ((row - first) * line) as i32 - hidden as i32;
             let text_width = self.measure(shown, scale);

@@ -998,6 +998,7 @@ impl App {
             Command::Type(_)
                 | Command::Insert(_)
                 | Command::NewLine
+                | Command::Indent
                 | Command::Delete(_)
                 | Command::Duplicate
                 | Command::Undo

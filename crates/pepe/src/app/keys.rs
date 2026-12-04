@@ -7,8 +7,6 @@ use winit::{
 
 use super::{App, Ask, Follow, Pasting, Place, rows, servers::Places, setup};
 
-/// Текст, который вставляет клавиша Tab.
-const INDENT: &str = "    ";
 pub(super) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
 const PASTE_DROPPED: &str = "вставка отменена: текст или курсор изменились, пока она шла";
 /// Сдвиг в строках, который заведомо доводит список до края.
@@ -105,6 +103,8 @@ impl App {
                     self.preview_shown = !self.preview_shown;
                     self.redraw();
                 }
+                // Колонка авторов - вид, а не правка: переключается и из панели файлов.
+                'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
                 // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую, а пока
                 // открывается файл - в прежний.
                 'z' | 'y' | 'a' | 'x' | 'v' if self.browsing || self.opening() => {}
@@ -122,7 +122,6 @@ impl App {
                 'z' if shift => self.act(Command::Redo, Follow::Reveal),
                 'z' => self.act(Command::Undo, Follow::Reveal),
                 'y' => self.act(Command::Redo, Follow::Reveal),
-                'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
                 'a' => self.act(Command::SelectAll, Follow::Stay),
                 'c' | 'x' | 'v' => self.exchange(letter),
                 'o' if !event.repeat => self.choose(),
@@ -133,7 +132,7 @@ impl App {
                 'n' if shift => self.ask(Ask::File),
                 // Ctrl+N - класс, метод или константа по части имени, как в IDEA.
                 'n' => self.ask(Ask::Symbol),
-                'l' if shift && self.has_project() => self.saved(),
+                'l' if shift && self.has_project() => self.list_chats(),
                 'l' => self.ask(Ask::Chat),
                 'b' if shift => self.ask(Ask::Branch),
                 'g' if shift => self.ask(Ask::Checkout),
@@ -209,7 +208,7 @@ impl App {
             Key::Named(NamedKey::Enter) => self.act(Command::NewLine, Follow::Reveal),
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}
-            Key::Named(NamedKey::Tab) => self.act(Command::Insert(INDENT.into()), Follow::Reveal),
+            Key::Named(NamedKey::Tab) => self.act(Command::Indent, Follow::Reveal),
             Key::Named(NamedKey::Backspace) => {
                 let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
                 self.act(Command::Delete(motion), Follow::Reveal);

@@ -80,8 +80,8 @@ impl Painter {
         let height = rows.len().min(POPUP_ROWS) * line_height;
         canvas.framed((left, left + width), top, height, theme.dim, theme.chrome);
         // Строки - в части под рамкой: сдвинутая на долю строки за её края не выходит.
-        let offset = (scrolled * line_height as f64).round() as usize;
-        let (first, hidden) = (offset / line_height, (offset % line_height) as i32);
+        let (first, hidden) = super::rows_from(scrolled, line_height);
+        let hidden = hidden as i32;
         let mut part = canvas.part(0, top.max(0) as usize, canvas.area.width, height);
         let canvas = &mut part;
         let shown = rows.iter().enumerate().skip(first).take(POPUP_ROWS + 1);

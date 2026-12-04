@@ -198,6 +198,8 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -218,7 +220,6 @@ mod tests {
         assert!(Painter::play_at((420.0, 250.0), 1.0, room));
         assert!(!Painter::play_at((440.0, 280.0), 1.0, room));
     }
-    use std::sync::Arc;
 
     #[test]
     fn picture_is_drawn_at_its_zoom_around_the_center() {

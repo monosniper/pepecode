@@ -163,7 +163,7 @@ impl App {
 
     /// Ctrl+Shift+L: сохранённые чаты списком в панели файлов, свежие сверху; список приходит
     /// событием `Chats`.
-    pub(super) fn saved(&mut self) {
+    pub(super) fn list_chats(&mut self) {
         let Some(home) = chat::home() else {
             return;
         };

@@ -1,12 +1,10 @@
 //! Проект: открытие и смена, недавние проекты, стартовый экран, сеанс проекта и окна.
 
 use std::{
-    collections::{HashSet, hash_map::DefaultHasher},
+    collections::HashSet,
     env,
     ffi::{OsStr, OsString},
-    fs,
-    hash::{Hash, Hasher},
-    io,
+    fs, io,
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     process::Command,
@@ -402,10 +400,9 @@ fn session_name(root: &Path) -> OsString {
     if bytes.len() <= 200 {
         return OsString::from_vec(bytes);
     }
-    let mut hasher = DefaultHasher::new();
-    root.hash(&mut hasher);
+    let hash = crate::save::stable_hash(root.as_os_str().as_bytes());
     let mut name = bytes[bytes.len() - 180..].to_vec();
-    name.extend(format!("-{:016x}", hasher.finish()).into_bytes());
+    name.extend(format!("-{hash:016x}").into_bytes());
 
     OsString::from_vec(name)
 }

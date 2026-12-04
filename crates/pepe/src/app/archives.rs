@@ -68,7 +68,7 @@ impl App {
     }
 
     /// Строк списка архива на экране.
-    fn archive_page(&mut self) -> usize {
+    fn archive_page(&self) -> usize {
         let Some((area, scale)) = self.pane_frame() else {
             return 1;
         };

@@ -64,6 +64,9 @@ pub enum Command {
     Insert(String),
     /// Перевод строки вместо выделения, с отступом текущей строки.
     NewLine,
+    /// Шаг отступа файла вместо выделения: таб, если в отступе строки курсора таб, иначе
+    /// четыре пробела.
+    Indent,
     /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт движение.
     Delete(Motion),
     /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
@@ -230,6 +233,7 @@ impl Editor {
             Command::Type(_)
                 | Command::Insert(_)
                 | Command::NewLine
+                | Command::Indent
                 | Command::Delete(_)
                 | Command::Duplicate
         );
@@ -289,6 +293,11 @@ impl Editor {
                 self.edit(range.clone(), &self.fit(&text, range), false)
             }
             Command::NewLine => self.new_line(),
+            Command::Indent => {
+                let (_, step) = self.indent(self.cursor.line, self.cursor.column);
+
+                self.edit(self.selected(), step, false)
+            }
             Command::Duplicate => self.duplicate(),
             Command::Delete(motion) => self.delete(motion),
             Command::Undo => self.undo(),
@@ -1183,6 +1192,17 @@ mod tests {
             editor.apply(Command::Undo);
         }
         assert_eq!(text(&editor), "первая\nвторая строка\nтретья");
+    }
+
+    #[test]
+    fn indent_steps_by_the_indent_of_the_line() {
+        let mut editor = Editor::new(buffer("indent", "\tа\n  б\n"));
+        place(&mut editor, 0, 1, false);
+        editor.apply(Command::Indent);
+        place(&mut editor, 1, 2, false);
+        editor.apply(Command::Indent);
+        assert_eq!(text(&editor), "\t\tа\n      б\n");
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 6 });
     }
 
     #[test]
