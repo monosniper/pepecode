@@ -1,7 +1,31 @@
-//! Чтение git: чья строка (blame), ссылки на merge request и pull request, изменённые строки.
-//! Только разбор текста; команды `git` запускают фоновые потоки окна.
+//! Git: запуск служебных команд без хуков репозитория и разбор их вывода - чья строка
+//! (blame), ссылки на merge request и pull request, изменённые строки. Команды запускают
+//! фоновые потоки окна.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+
+use crate::process;
+
+/// Отключает хуки репозитория: служебные вызовы редактора их скриптов не запускают. Хуки
+/// работают только при переключении ветки пользователем (`App::checkout`).
+const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
+
+/// Аргументы `arguments` после отключения хуков.
+fn quiet<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
+    NO_HOOKS.iter().chain(arguments).copied().collect()
+}
+
+/// Вывод `git` с аргументами `arguments` в каталоге `directory` текстом, со сроком `limit`.
+pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+    let said = process::call("git", &quiet(arguments), Some(directory), None, limit);
+
+    said.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
+}
+
+/// Вывод `git` байтами, как `run`.
+pub fn output(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+    process::output("git", &quiet(arguments), Some(directory), limit)
+}
 
 /// Кто и когда последним менял строку.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,6 +217,35 @@ pub fn changed(diff: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_git_calls_skip_repository_hooks() {
+        let root = std::env::temp_dir().join(format!("pepe-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |arguments: &[&str]| run(&root, arguments, process::LOCAL).unwrap();
+        run(&["init", "-q"]);
+        run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ]);
+        let hook = root.join(".git/hooks/post-checkout");
+        let marker = root.join("hooked");
+        std::fs::write(&hook, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+        let mut permissions = std::fs::metadata(&hook).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&hook, permissions).unwrap();
+        run(&["checkout", "-q", "--detach", "HEAD"]);
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn blame_follows_repeated_commits_and_skips_uncommitted_lines() {

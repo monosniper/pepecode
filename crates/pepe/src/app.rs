@@ -1130,7 +1130,7 @@ impl App {
     fn steps(&self, step: usize) -> Vec<(String, String)> {
         let spent = self.busy.since.map_or(0, |since| since.elapsed().as_secs());
         let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        let rows = vcs::STEPS
+        let rows = crate::review::STEPS
             .iter()
             .enumerate()
             .map(|(index, text)| match index.cmp(&step) {

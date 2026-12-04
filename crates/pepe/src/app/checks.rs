@@ -269,9 +269,8 @@ fn fits(check: &Check, path: &Path) -> bool {
 /// Файлы области проверки: изменённые и новые в git либо все отслеживаемые и новые (`whole`).
 /// Без git - пусто: тогда проверяются только правленые вкладки.
 fn scope(root: &Path, whole: bool) -> Vec<PathBuf> {
-    let output = |arguments: &[&str]| {
-        process::output("git", arguments, Some(root), LOCAL).unwrap_or_default()
-    };
+    let output =
+        |arguments: &[&str]| crate::git::output(root, arguments, LOCAL).unwrap_or_default();
     let listed = match whole {
         true => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
         false => {
@@ -398,7 +397,7 @@ fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<HashSet<usize>>
     let relative = relative.to_string_lossy();
     // `./` - путь от каталога проекта, а не от корня репозитория.
     let show = ["show", &format!("HEAD:./{relative}")];
-    let Ok(head) = process::output("git", &show, Some(root), LOCAL) else {
+    let Ok(head) = crate::git::output(root, &show, LOCAL) else {
         let ignore = ["check-ignore", "-q", "--", &relative];
         let ignored =
             process::run("git", &ignore, Some(root), None, LOCAL).is_ok_and(|ran| ran.success);

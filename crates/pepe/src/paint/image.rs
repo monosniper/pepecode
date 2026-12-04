@@ -13,7 +13,27 @@ pub struct Zoom {
 }
 
 /// Ключ нарисованной области: её размер, масштаб, середина и кадр анимации.
-pub type Key = ((usize, usize), u32, (u64, u64), usize);
+type Key = ((usize, usize), u32, (u64, u64), usize);
+
+/// Ключ таблицы колонок: ширина области и картинки, масштаб и середина по горизонтали.
+type ColumnsKey = (usize, usize, u32, u64);
+
+/// Нарисованная область картинки. Буфер и таблица колонок живут между кадрами анимации: смена
+/// кадра перерисовывает пиксели в тот же буфер.
+#[derive(Default)]
+pub(super) struct Scaled {
+    key: Option<Key>,
+    pixels: Vec<u32>,
+    /// Колонка картинки для каждой колонки области.
+    columns: Option<(ColumnsKey, Vec<Option<usize>>)>,
+}
+
+impl Scaled {
+    /// Картинка сменилась: область рисуется заново.
+    pub(super) fn reset(&mut self) {
+        (self.key, self.columns) = (None, None);
+    }
+}
 
 /// Масштаб, при котором картинка `size` вписана в область `room` целиком, не крупнее 100%.
 pub fn fit_zoom(size: (usize, usize), room: (usize, usize)) -> f32 {
@@ -97,36 +117,46 @@ impl Painter {
         };
         let center = (zoom.center.0.to_bits(), zoom.center.1.to_bits());
         let key = (room, zoom.scale.to_bits(), center, frame);
-        if self.scaled.as_ref().is_none_or(|(known, _)| *known != key) {
-            let mut pixels = vec![theme.background; room.0 * room.1];
+        let scaled = &mut self.scaled;
+        if scaled.key != Some(key) {
+            scaled.key = Some(key);
+            let pixels = &mut scaled.pixels;
+            pixels.clear();
+            pixels.resize(room.0 * room.1, theme.background);
             let step = 1.0 / f64::from(zoom.scale);
             let left = zoom.center.0 - room.0 as f64 / 2.0 * step;
             let top = zoom.center.1 - room.1 as f64 / 2.0 * step;
-            // Колонки картинки для каждой колонки области: один раз на кадр.
-            let columns: Vec<Option<usize>> = (0..room.0)
-                .map(|x| {
+            let wanted = (room.0, size.0, zoom.scale.to_bits(), center.0);
+            if scaled
+                .columns
+                .as_ref()
+                .is_none_or(|(known, _)| *known != wanted)
+            {
+                let columns = (0..room.0).map(|x| {
                     let source = left + (x as f64 + 0.5) * step;
                     (source >= 0.0 && source < size.0 as f64).then_some(source as usize)
-                })
-                .collect();
+                });
+                scaled.columns = Some((wanted, columns.collect()));
+            }
+            let columns = scaled
+                .columns
+                .as_ref()
+                .map_or(&[][..], |(_, columns)| columns);
             for (y, row) in pixels.chunks_exact_mut(room.0).enumerate() {
                 let source = top + (y as f64 + 0.5) * step;
                 if source < 0.0 || source >= size.1 as f64 {
                     continue;
                 }
                 let line = &shown[source as usize * size.0..][..size.0];
-                for (target, column) in row.iter_mut().zip(&columns) {
+                for (target, column) in row.iter_mut().zip(columns) {
                     if let Some(column) = column {
                         let pixel = line[*column];
                         *target = blend(theme.background, pixel & 0xff_ffff, pixel >> 24);
                     }
                 }
             }
-            self.scaled = Some((key, pixels));
         }
-        if let Some((_, pixels)) = &self.scaled {
-            canvas.blit((pixels, room.0), room.1, 0, 0);
-        }
+        canvas.blit((&self.scaled.pixels, room.0), room.1, 0, 0);
         // Кнопка проигрывания видео: круг с треугольником посередине.
         if shot.video {
             let ((x, y), radius) = Self::play_place(scale, room);

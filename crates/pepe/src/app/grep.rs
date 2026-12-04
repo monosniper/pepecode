@@ -24,7 +24,7 @@ use pepe_core::{Command, Cursor, Query};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Event, Follow, pointer::Clicks, prompt::Ask};
-use crate::process::{self, LOCAL};
+use crate::process::LOCAL;
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
@@ -684,7 +684,7 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
     let (lines, untracked) = thread::scope(|scope| {
         let grepping = scope.spawn(|| tracked(root, text, &query, stale));
         let listed = ["ls-files", "-o", "--exclude-standard", "-z"];
-        let untracked = process::output("git", &listed, Some(root), LOCAL).ok();
+        let untracked = crate::git::output(root, &listed, LOCAL).ok();
 
         (grepping.join().unwrap_or_default(), untracked)
     });

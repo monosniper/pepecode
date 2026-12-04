@@ -405,7 +405,7 @@ fn session_name(root: &Path) -> OsString {
     if bytes.len() <= 200 {
         return OsString::from_vec(bytes);
     }
-    let hash = crate::save::stable_hash(root.as_os_str().as_bytes());
+    let hash = crate::review::stable_hash(root.as_os_str().as_bytes());
     let mut name = bytes[bytes.len() - 180..].to_vec();
     name.extend(format!("-{hash:016x}").into_bytes());
 

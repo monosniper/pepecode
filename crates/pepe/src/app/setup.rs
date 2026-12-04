@@ -5,7 +5,7 @@ use std::{fs, io, thread};
 
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Ask, Event, Prompt, Work, pane, scale, vcs};
+use super::{App, Ask, Event, Prompt, Work, pane, scale};
 use crate::{
     paint::{self, Control, Field, Spot},
     settings,
@@ -467,7 +467,7 @@ impl App {
         let (gitlab, proxy) = (self.settings.gitlab.clone(), self.proxy.clone());
         self.begin(Work::Connecting);
         thread::spawn(move || {
-            let report = vcs::connectors(root.as_deref(), &gitlab);
+            let report = crate::connections::connectors(root.as_deref(), &gitlab);
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Connected(report));
         });

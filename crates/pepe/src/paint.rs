@@ -211,8 +211,8 @@ pub struct Painter {
     document: markdown::Document,
     /// Картинка, показанная вместо текста, и она же в размере области с этим размером.
     picture: Option<Arc<Picture>>,
-    /// Нарисованная область картинки: размер области, масштаб и середина - и её пиксели.
-    scaled: Option<(image::Key, Vec<u32>)>,
+    /// Нарисованная область картинки.
+    scaled: image::Scaled,
 }
 
 /// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
@@ -424,7 +424,7 @@ impl Painter {
             hover: Hover::Nothing,
             document: markdown::Document::default(),
             picture: None,
-            scaled: None,
+            scaled: image::Scaled::default(),
         }
     }
 
@@ -746,13 +746,14 @@ impl Painter {
 
     /// Задаёт картинку, которая рисуется на месте текста показанного файла.
     pub fn picture(&mut self, picture: Option<Arc<Picture>>) {
-        (self.picture, self.scaled) = (picture, None);
+        self.picture = picture;
+        self.scaled.reset();
     }
 
     /// Меняет цвета интерфейса.
     pub fn set_theme(&mut self, theme: Theme) {
         // Прозрачные места картинки смешаны с фоном прежней темы.
-        self.scaled = None;
+        self.scaled.reset();
         self.theme = theme;
     }
 

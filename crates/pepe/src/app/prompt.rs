@@ -23,13 +23,8 @@ use super::{
     App, Event, Follow, Work,
     input::{Field, Step},
     keys::shortcut,
-    vcs::Target,
 };
-use crate::{
-    fuzzy, git, paint,
-    process::{self, LOCAL},
-    scroll::List,
-};
+use crate::{fuzzy, git, paint, process::LOCAL, review::Target, scroll::List};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 const FILES: usize = 200;
@@ -748,7 +743,7 @@ fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usi
 /// иначе обходом каталогов.
 fn files(root: &Path) -> Vec<PathBuf> {
     let listed = ["ls-files", "-co", "--exclude-standard", "-z"];
-    match process::output("git", &listed, Some(root), LOCAL) {
+    match git::output(root, &listed, LOCAL) {
         Ok(listed) => {
             let paths = listed.split(|&byte| byte == 0);
             let paths = paths.filter(|path| !path.is_empty());

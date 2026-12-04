@@ -118,14 +118,6 @@ pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>)
     written
 }
 
-/// Хеш FNV-1a: один и тот же при любой версии компилятора, поэтому им дополняются имена
-/// файлов и каталогов на диске.
-pub fn stable_hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -184,12 +176,6 @@ mod tests {
         assert_eq!(unchanged, Ok(7));
         assert!(refused.unwrap_err().contains("изменён на диске"));
         assert_eq!(text, "чужое, длиннее");
-    }
-
-    #[test]
-    fn stable_hash_is_fnv_1a() {
-        assert_eq!(stable_hash(b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(stable_hash(b"a"), 0xaf63_dc4c_8601_ec8c);
     }
 
     #[test]
