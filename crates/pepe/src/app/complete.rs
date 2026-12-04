@@ -293,7 +293,14 @@ impl App {
         if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
             word.column -= 1;
         }
-        let end = cursor;
+        // Вариант заменяет слово целиком: и набранное начало, и хвост справа от курсора.
+        let line = editor
+            .buffer()
+            .line(cursor.line, 0..editor.buffer().line_len(cursor.line));
+        let end = Cursor {
+            line: cursor.line,
+            column: word_end(&line, cursor.column),
+        };
         let touches = |(start, stop, _): &(Cursor, Cursor, String)| {
             at(*start) < at(end) && at(*stop) > at(word)
         };
@@ -335,6 +342,16 @@ impl Menu {
 
         Self::new(at, rows, Kind::Completion(completing))
     }
+}
+
+/// Колонка конца слова, в котором стоит колонка `column` строки `line`.
+fn word_end(line: &str, column: usize) -> usize {
+    column
+        + line
+            .chars()
+            .skip(column)
+            .take_while(|&sign| is_word(sign))
+            .count()
 }
 
 /// Строка до курсора, колонка начала набираемого слова и набранное начало слова.
@@ -385,7 +402,8 @@ fn pick(key: &Key, plain: bool) -> Pick {
     match key {
         Key::Named(NamedKey::ArrowDown) => Pick::Step(1),
         Key::Named(NamedKey::ArrowUp) => Pick::Step(-1),
-        Key::Named(NamedKey::Enter | NamedKey::Tab) => Pick::Insert,
+        // Вариант принимает только Tab; Enter закрывает список и переводит строку.
+        Key::Named(NamedKey::Tab) => Pick::Insert,
         Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super) => {
             Pick::Keep
         }
@@ -944,6 +962,10 @@ mod tests {
         assert_eq!(pick(&Key::Named(NamedKey::Escape), true), Pick::Drop);
         assert_eq!(pick(&Key::Named(NamedKey::ArrowUp), true), Pick::Step(-1));
         assert_eq!(pick(&Key::Named(NamedKey::Tab), true), Pick::Insert);
+        assert_eq!(pick(&Key::Named(NamedKey::Enter), true), Pick::Close);
+        assert_eq!(word_end("$this->rev", 10), 10);
+        assert_eq!(word_end("$this->revoked();", 10), 14);
+        assert_eq!(word_end("строка", 2), 6);
         assert_eq!(pick(&Key::Named(NamedKey::Shift), true), Pick::Keep);
     }
 
