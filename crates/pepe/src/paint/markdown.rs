@@ -82,12 +82,15 @@ impl Painter {
         let shift = share * (document.height - view).max(0.0);
         let left = MARGIN * cell;
         let color = |class: Class| theme.syntax[class.index()];
-        for (laid, shaped) in document.lines.iter().zip(&mut document.shaped) {
-            let top = (laid.top - shift + line / 2.0) as i32;
+        let top_of = |laid: &Line| (laid.top - shift + line / 2.0) as i32;
+        let above = |laid: &Line| top_of(laid) + (line * laid.size) as usize as i32 <= 0;
+        let start = document.lines.partition_point(above);
+        for (laid, shaped) in document.lines[start..]
+            .iter()
+            .zip(&mut document.shaped[start..])
+        {
+            let top = top_of(laid);
             let tall = (line * laid.size) as usize;
-            if top + tall as i32 <= 0 {
-                continue;
-            }
             if top >= height as i32 {
                 break;
             }

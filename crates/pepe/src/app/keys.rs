@@ -217,8 +217,9 @@ impl App {
             // шла бы вслепую, а пока открывается файл - в прежний.
             'z' | 'y' | 'a' | 'x' | 'v' | 'd'
                 if self.browsing || self.opening() || self.setup.shown.is_some() => {}
-            // Закрытие вкладки, переход и поиск в файле - о тексте, скрытом экраном настроек.
-            'w' | 'b' | 'f' if !shift && self.setup.shown.is_some() => {}
+            // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
+            // настроек.
+            'w' | 'b' | 'f' | 'c' if !shift && self.setup.shown.is_some() => {}
             'd' => self.apply_silently(Command::Duplicate, Follow::Reveal),
             'z' if shift => self.apply_silently(Command::Redo, Follow::Reveal),
             'z' => self.apply_silently(Command::Undo, Follow::Reveal),
@@ -381,7 +382,7 @@ pub(super) fn shortcut(logical: &Key, physical: PhysicalKey) -> Option<char> {
 
 /// Что делать по Ctrl+C, Ctrl+X или Ctrl+V.
 #[derive(Debug, PartialEq)]
-enum Exchange {
+pub(super) enum Exchange {
     Paste,
     /// Скопировать выделение; `cut` - затем удалить его.
     Copy {
@@ -394,7 +395,7 @@ enum Exchange {
 
 /// Пока на запрос вставки нет ответа (`busy`), поток буфера обмена занят: копирование встало бы
 /// в очередь за ним, и вырезание удалило бы текст, не скопировав его.
-fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
+pub(super) fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
     match (letter, busy, selected) {
         ('v', false, _) => Exchange::Paste,
         ('v', true, _) | (_, true, true) => Exchange::Busy,

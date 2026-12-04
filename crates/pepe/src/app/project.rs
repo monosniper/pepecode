@@ -609,8 +609,6 @@ impl App {
     }
 }
 
-/// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
-/// та же, что была, а после закрытия показанной - её правая соседка или последняя.
 /// Вид файла `path` вместо текста: картинка приходит раньше вкладки (вкладка встаёт уже с ней),
 /// у архива - список содержимого, у PDF - документ.
 fn read_view(path: &Path, proxy: &super::Proxy) {
@@ -663,6 +661,8 @@ fn slot<'a>(order: &[PathBuf], tabs: impl Iterator<Item = &'a Path>, path: &Path
     count
 }
 
+/// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
+/// та же, что была, а после закрытия показанной - её правая соседка или последняя.
 fn after_close(active: usize, closed: usize, left: usize) -> usize {
     if closed < active || active == left {
         active.saturating_sub(1)

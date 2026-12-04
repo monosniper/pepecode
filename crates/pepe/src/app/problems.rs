@@ -192,18 +192,7 @@ impl App {
                 if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {
                     return None;
                 }
-                let inside = |problem: &&Problem| {
-                    let at = (cursor.line, cursor.column);
-                    let end = (
-                        problem.end.line,
-                        problem
-                            .end
-                            .column
-                            .max(problem.start.column.saturating_add(1)),
-                    );
-
-                    (problem.start.line, problem.start.column) <= at && at < end
-                };
+                let inside = |problem: &&Problem| covers(problem, cursor);
                 let file = self.problems.merged.get(editor.buffer().path())?;
                 let found: Vec<&Problem> = file.iter().filter(inside).collect();
                 let text: Vec<&str> = found
@@ -272,6 +261,20 @@ pub(super) fn starts(problems: &[Problem], last: usize) -> Starts {
 /// Места ошибок `problems` файла для отрисовки: строка, начало и конец в символах и
 /// ошибка ли это; по порядку строк. Сервер может указать конец "до конца файла" огромным
 /// числом: строки берутся не дальше последней `last`.
+/// Ячейка `at` под подчёркиванием места: то же правило, что в `underlines`.
+fn covers(problem: &Problem, at: Cursor) -> bool {
+    let (start, end) = (problem.start, problem.end);
+    let from = if at.line == start.line {
+        start.column
+    } else {
+        0
+    };
+    let to = end.column.max(from.saturating_add(1));
+
+    (start.line, start.column) <= (at.line, at.column)
+        && (at.line < end.line || (at.line == end.line && at.column < to))
+}
+
 pub(super) fn underlines(problems: &[Problem], last: usize) -> Underlines {
     let mut lines = Vec::new();
     for problem in problems {
@@ -365,6 +368,30 @@ mod tests {
         app.checks.checked.remove(&a);
         app.remerge(&a);
         assert_eq!(*app.problems.broken, vec![b]);
+    }
+
+    #[test]
+    fn tip_covers_only_the_underlined_cells() {
+        let at = |line, column| Cursor { line, column };
+        let problem = |start, end| Problem {
+            start,
+            end,
+            error: true,
+            message: String::new(),
+        };
+        let wide = problem(at(1, 40), at(3, 2));
+        assert!(covers(&wide, at(1, 40)));
+        assert!(!covers(&wide, at(1, 39)));
+        assert!(covers(&wide, at(2, 0)));
+        assert!(covers(&wide, at(3, 1)));
+        assert!(!covers(&wide, at(3, 2)));
+        assert!(!covers(&wide, at(3, 40)));
+        let empty = problem(at(0, 5), at(0, 5));
+        assert!(covers(&empty, at(0, 5)));
+        assert!(!covers(&empty, at(0, 6)));
+        let to_start = problem(at(0, 5), at(1, 0));
+        assert!(covers(&to_start, at(1, 0)));
+        assert!(!covers(&to_start, at(1, 1)));
     }
 
     #[test]

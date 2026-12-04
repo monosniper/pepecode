@@ -168,7 +168,7 @@ fn launch(
         got.map_or_else(Vec::new, |got| std::mem::take(&mut *lock(&got)))
     };
     let (said, failed) = (take(said), take(failed));
-    let status = status.ok_or_else(|| format!("нет ответа за {} с", limit.as_secs()))?;
+    let status = status.ok_or_else(|| format!("нет ответа за {} с", limit.as_secs_f64()))?;
 
     Ok((status.success(), said, failed))
 }
@@ -304,7 +304,7 @@ mod tests {
         assert!(call("нет-такой-программы", &[] as &[&str], None, None, PROBE).is_err());
         let started = Instant::now();
         let slow = call("sleep", &["30"], None, None, Duration::from_millis(200));
-        assert_eq!(slow, Err("нет ответа за 0 с".into()));
+        assert_eq!(slow, Err("нет ответа за 0.2 с".into()));
         assert!(started.elapsed() < Duration::from_secs(5));
         // Потомок, державший канал вывода, убивается вместе с группой: ответ - вовремя.
         let started = Instant::now();

@@ -187,11 +187,16 @@ pub fn origin(address: &str) -> Option<(&str, &str)> {
     (!host.is_empty() && !path.is_empty()).then_some((host, path))
 }
 
-/// Изменённые файлы по выводу `git diff --name-status -z`: статус и путь от корня репозитория.
+/// Изменённые файлы по выводу `git diff --name-status -z`: статус и путь от корня репозитория;
+/// у переименования и копии - новый путь.
 pub fn statuses(listed: &str) -> Vec<(&str, &str)> {
     let mut parts = listed.split('\0').filter(|part| !part.is_empty());
     let mut files = Vec::new();
-    while let (Some(status), Some(file)) = (parts.next(), parts.next()) {
+    while let (Some(status), Some(mut file)) = (parts.next(), parts.next()) {
+        if status.starts_with(['R', 'C']) {
+            let Some(new) = parts.next() else { break };
+            file = new;
+        }
         files.push((status, file));
     }
 
@@ -375,6 +380,10 @@ mod tests {
         assert_eq!(
             statuses("M\0src/a.rs\0A\0доки/файл с пробелом.md\0"),
             [("M", "src/a.rs"), ("A", "доки/файл с пробелом.md")]
+        );
+        assert_eq!(
+            statuses("R100\0old.rs\0new.rs\0M\0b.rs\0"),
+            [("R100", "new.rs"), ("M", "b.rs")]
         );
         assert_eq!(statuses(""), []);
     }

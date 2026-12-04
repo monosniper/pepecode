@@ -293,20 +293,39 @@ fn switch(what: &str, value: &str) -> Result<bool, String> {
 }
 
 /// Текст файла настроек, в котором ключу `key` задано значение `value`: меняется первая строка
-/// с этим ключом, а без неё строка дописывается в конец. Остальные строки и комментарии остаются.
+/// с этим ключом, а без неё строка дописывается в конец. Остальные строки и комментарии, BOM
+/// и переводы строк файла остаются.
 pub fn set(text: &str, key: &str, value: &str) -> String {
     let named = |line: &str| {
         line.split_once('=')
             .is_some_and(|(name, _)| name.trim() == key)
     };
+    let (mut out, body) = match text.strip_prefix('\u{feff}') {
+        Some(body) => (String::from('\u{feff}'), body),
+        None => (String::new(), text),
+    };
+    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
     let line = format!("{key} = {value}");
-    let mut lines: Vec<&str> = text.lines().collect();
-    match lines.iter().position(|line| named(line)) {
-        Some(at) => lines[at] = &line,
-        None => lines.push(&line),
+    let mut found = false;
+    for piece in body.split_inclusive('\n') {
+        let content = piece.trim_end_matches(['\n', '\r']);
+        if !found && named(content) {
+            found = true;
+            out += &line;
+            out += &piece[content.len()..];
+        } else {
+            out += piece;
+        }
+    }
+    if !found {
+        if !body.is_empty() && !body.ends_with('\n') {
+            out += newline;
+        }
+        out += &line;
+        out += newline;
     }
 
-    lines.join("\n") + "\n"
+    out
 }
 
 /// Значение без комментария: комментарий начинается с решётки после пробела или таба;
@@ -405,6 +424,15 @@ mod tests {
             set(text, "font_size", "16"),
             format!("{text}font_size = 16\n")
         );
+        assert_eq!(
+            set("\u{feff}theme = dark\r\nfont_size = 9\r\n", "theme", "sand"),
+            "\u{feff}theme = sand\r\nfont_size = 9\r\n"
+        );
+        assert_eq!(
+            set("theme = dark\r\n# x", "font_size", "16"),
+            "theme = dark\r\n# x\r\nfont_size = 16\r\n"
+        );
+        assert_eq!(set("", "theme", "sand"), "theme = sand\n");
         assert!(!parse(&set(TEMPLATE, "language.php", "off")).0.languages[0]);
         assert_eq!(
             parse(&set(TEMPLATE, "theme", "forest")).0.theme_name,

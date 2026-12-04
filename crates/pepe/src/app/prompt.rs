@@ -285,14 +285,22 @@ impl App {
                         return self.redraw();
                     }
                     Some(letter @ ('c' | 'x')) => {
-                        if let (Some(text), Some(clipboard)) =
-                            (prompt.field.selected_text(), &self.clipboard)
+                        let text = prompt.field.selected_text();
+                        match super::keys::exchange(letter, self.pasting.is_some(), text.is_some())
                         {
-                            clipboard.copy(text);
-                            if letter == 'x' {
-                                prompt.field.erase(true, false);
-                                self.refresh();
+                            super::keys::Exchange::Busy => {
+                                return self.say(super::keys::CLIPBOARD_BUSY.into());
                             }
+                            super::keys::Exchange::Copy { cut } => {
+                                if let (Some(text), Some(clipboard)) = (text, &self.clipboard) {
+                                    clipboard.copy(text);
+                                    if cut {
+                                        prompt.field.erase(true, false);
+                                        self.refresh();
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                         return self.redraw();
                     }
