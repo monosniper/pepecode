@@ -288,6 +288,27 @@ impl App {
         self.settle();
     }
 
+    /// Закрывает вкладки, номера которых подходят под `closes`. Вкладки с несохранёнными
+    /// правками остаются, о них - строка статуса.
+    pub(super) fn close_tabs(&mut self, closes: impl Fn(usize) -> bool) {
+        let doomed: Vec<usize> = (0..self.tabs.len())
+            .filter(|&index| closes(index))
+            .collect();
+        let mut kept = 0;
+        for &index in doomed.iter().rev() {
+            match self.tabs[index].is_dirty() {
+                true => kept += 1,
+                false => self.remove_tab(index),
+            }
+        }
+        self.settle();
+        if kept > 0 {
+            self.say(format!(
+                "не закрыто вкладок с несохранёнными правками: {kept}; Ctrl+S - сохранить"
+            ));
+        }
+    }
+
     /// Убирает вкладку `index` и всё, что помнилось о её файле, без вопроса о правках:
     /// вызывающий проверил. Номер показанной вкладки пересчитывается.
     pub(super) fn remove_tab(&mut self, index: usize) {
@@ -544,6 +565,20 @@ impl App {
     }
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
+    /// Вкладка под указателем.
+    pub(super) fn tab_under(&mut self) -> Option<usize> {
+        let surface = self.surface.as_ref()?;
+        let scale = scale(surface.window(), self.split);
+        let tabs = layout(surface.window(), self.split).tabs;
+        let point = (
+            self.mouse.window.x - tabs.left as f64,
+            self.mouse.window.y - tabs.top as f64,
+        );
+        let hit = (self.painter).tab_at(point, scale, &self.tabs, tabs.width, self.tab_top);
+
+        hit.map(|(index, _)| index)
+    }
+
     pub(super) fn tab(&mut self) {
         let Some(surface) = &self.surface else {
             return;

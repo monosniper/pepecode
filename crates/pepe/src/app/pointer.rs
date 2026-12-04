@@ -389,6 +389,10 @@ impl App {
     fn under(&mut self, layout: &paint::Layout, scale: f32) -> (paint::Hover, bool) {
         use paint::Hover;
         let (at, line) = (self.mouse.window, paint::line_height(scale) as f64);
+        // Меню поверх окна забирает указатель над своими строками где угодно.
+        if self.menu.as_ref().is_some_and(|menu| menu.window) && self.menu_row().is_some() {
+            return (Hover::Nothing, true);
+        }
         match self.mouse.zone {
             Zone::Title(button) => (Hover::Nothing, button.is_some()),
             Zone::Panel => {

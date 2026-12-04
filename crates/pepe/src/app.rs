@@ -750,7 +750,7 @@ impl App {
         if let Some((input, counter)) = finding {
             self.painter.findbar(&mut pane, scale, input, counter);
         }
-        if let Some(menu) = &self.menu {
+        if let Some(menu) = self.menu.as_ref().filter(|menu| !menu.window) {
             menu::paint_menu(&mut self.painter, &mut pane, scale, menu);
         }
         let shown = editor.map(|editor| editor.buffer().path());
@@ -918,6 +918,17 @@ impl App {
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         self.painter.header(&mut panel, scale, &head);
         self.painter.footer(&mut panel, scale);
+        // Меню над панелью и вкладками - поверх всего окна.
+        if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
+            let whole = paint::Area {
+                left: 0,
+                top: 0,
+                width: stride,
+                height: size.height as usize,
+            };
+            let mut whole = Canvas::new(&mut frame, stride, whole);
+            menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
+        }
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         let moving = self.scroller.is_gliding() || self.sideways.is_gliding() || gliding;
@@ -1523,6 +1534,11 @@ impl ApplicationHandler<Event> for App {
                 button: MouseButton::Right,
                 ..
             } if self.mouse.zone == Zone::Pane && self.setup.shown.is_none() => self.open_menu(),
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.mouse.zone == Zone::Tabs => self.tab_menu(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,

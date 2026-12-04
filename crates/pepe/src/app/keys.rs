@@ -250,6 +250,7 @@ impl App {
             'm' if shift => self.ask(Ask::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.
+            'w' if shift && !repeat => self.close_tabs(|_| true),
             'w' if !repeat => self.close(self.active),
             _ => {}
         }
