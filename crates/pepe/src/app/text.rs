@@ -41,13 +41,13 @@ impl App {
         self.redraw();
     }
 
-    /// Текст вкладки `index` уходит потоку подсветки; без языка цвета снимаются.
+    /// Текст вкладки `index` уходит потоку подсветки; без языка снимается всё полученное
+    /// разбором.
     fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         let Some(language) = self.language(index) else {
-            let colors =
-                (self.parsed.get_mut(buffer.path())).and_then(|parsed| parsed.colors.take());
-            if colors.is_some() && index == self.active {
+            let had = (self.parsed.get_mut(buffer.path())).is_some_and(view::Parsed::forget_syntax);
+            if had && index == self.active {
                 self.redraw();
             }
             return;
@@ -56,11 +56,11 @@ impl App {
         let sent = (self.syntax.as_ref()).map(|syntax| syntax.send(Request { language, text }));
         if sent.is_some_and(|sent| sent.is_err()) {
             // Поток завершён паникой: она уже в логе. Новые просьбы не шлются, а прежние цвета
-            // гаснут: без него они разошлись бы с текстом.
+            // и знаки снимаются: без него они разошлись бы с текстом.
             self.syntax = None;
-            self.parsed
-                .values_mut()
-                .for_each(|parsed| parsed.colors = None);
+            self.parsed.values_mut().for_each(|parsed| {
+                parsed.forget_syntax();
+            });
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
     }
@@ -101,7 +101,8 @@ impl App {
         revision: u64,
         tokens: Vec<crate::semantic::Token>,
     ) {
-        let Some(index) = self.tab_of(&file) else {
+        let Some(index) = (self.tab_of(&file)).filter(|&index| self.language(index).is_some())
+        else {
             return;
         };
         let lines = self.tabs[index].buffer().line_count();

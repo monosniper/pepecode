@@ -458,8 +458,8 @@ impl App {
             cursor: Cursor { line, column },
             select,
         };
-        self.act(place(start, false), Follow::Stay);
-        self.act(place(end, true), Follow::Reveal);
+        self.apply_silently(place(start, false), Follow::Stay);
+        self.apply_silently(place(end, true), Follow::Reveal);
     }
 
     /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному

@@ -1062,35 +1062,41 @@ impl App {
                 .glide(now, |lines| tree.scroll(lines, tree_page))
     }
 
-    /// Применяет команду к показанной вкладке и ведёт область просмотра за курсором. Начатое
-    /// движение прерывается, предупреждение в строке статуса гаснет.
-    fn act(&mut self, command: Command, follow: Follow) {
-        self.apply(command, follow);
+    /// `apply` там, где итог не нужен: движения курсора и клавиши правки, отказ которых молчит.
+    fn apply_silently(&mut self, command: Command, follow: Follow) {
+        let _ = self.apply(command, follow);
     }
 
-    /// То же, что `act`; возвращает, изменился ли текст.
+    /// Правится ли текст показанной вкладки: есть вкладка текста (не стенограмма чата), нет
+    /// экрана настроек и вопроса о файле - ответ на него о нынешнем тексте.
+    fn editable(&self) -> bool {
+        let Some(editor) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let path = editor.buffer().path();
+
+        self.setup.is_none()
+            && self.question().is_none()
+            && !Self::is_script(path)
+            && view::ViewKind::of(path).edits_text()
+    }
+
+    /// Применяет команду к показанной вкладке и ведёт область просмотра за курсором. Начатое
+    /// движение прерывается, предупреждение в строке статуса гаснет. Возвращает, изменился
+    /// ли текст.
+    #[must_use]
     fn apply(&mut self, command: Command, follow: Follow) -> bool {
         // Экран настроек стоит на месте редактора: скрытый текст не правится и не движется.
-        if self.setup.is_some() {
+        if self.setup.is_some() || (command.changes_text() && !self.editable()) {
             return false;
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
         let view = self.peek_view();
-        let asking = self.question().is_some();
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
         let Some(editor) = self.tabs.get_mut(self.active) else {
             return false;
         };
-        let edits = command.changes_text();
-        // Под вопросом о файле текст не правится, пока не выбран ответ: ответ - о нынешнем тексте.
-        if edits && asking {
-            return false;
-        }
-        let path = editor.buffer().path();
-        if edits && (Self::is_script(path) || !view::ViewKind::of(path).edits_text()) {
-            return false;
-        }
         let noticed = self.guard.acted() | self.notice.take().is_some();
         self.file_ops.closing = None;
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,

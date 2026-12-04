@@ -303,12 +303,15 @@ impl App {
                 word = moved(word, edit);
             }
         }
-        self.act(Command::Replace(all), Follow::Stay);
+        // Отвергнутая правка (вопрос о файле, экран настроек) курсор не двигает.
+        if !self.apply(Command::Replace(all), Follow::Stay) {
+            return;
+        }
         let at = |offset| shifted(word, &text[..crate::fuzzy::byte(&text, offset)]);
         let (from, to) = item.caret.unwrap_or((text.chars().count(), 0));
-        self.act(place(at(from), false), Follow::Reveal);
+        self.apply_silently(place(at(from), false), Follow::Reveal);
         if to > from {
-            self.act(place(at(to), true), Follow::Stay);
+            self.apply_silently(place(at(to), true), Follow::Stay);
         }
         self.redraw();
     }

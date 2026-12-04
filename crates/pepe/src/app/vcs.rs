@@ -154,10 +154,10 @@ impl App {
     /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
     /// событием `Heads`. У каталога без git ветки нет.
     pub(super) fn heads(&self) {
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         if !self.has_project() || self.review.base.is_some() {
             return;
         }
+        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         thread::spawn(move || {
             let head = git::run(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL)
                 .unwrap_or_default();
@@ -404,7 +404,7 @@ impl App {
         });
         self.parsed.entry(path.clone()).or_default().changes = Arc::new(lines);
         match first.filter(|_| fresh && self.review.base.is_some()) {
-            Some(line) => self.act(
+            Some(line) => self.apply_silently(
                 Command::Place {
                     cursor: Cursor { line, column: 0 },
                     select: false,
@@ -423,7 +423,7 @@ impl App {
         };
         let next = next_change(&changed, editor.cursor().line, step);
         match next {
-            Some(line) => self.act(
+            Some(line) => self.apply_silently(
                 Command::Place {
                     cursor: Cursor { line, column: 0 },
                     select: false,

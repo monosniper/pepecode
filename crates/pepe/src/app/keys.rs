@@ -32,7 +32,7 @@ impl App {
     /// Движение курсора с клавиатуры; с Shift тянет выделение.
     fn press(&mut self, motion: Motion) {
         let select = self.mouse.modifiers.shift_key();
-        self.act(Command::Move { motion, select }, Follow::Reveal);
+        self.apply_silently(Command::Move { motion, select }, Follow::Reveal);
     }
 
     /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
@@ -41,7 +41,7 @@ impl App {
             let lines = sign * rows(surface.window(), self.split) as isize;
             let select = self.mouse.modifiers.shift_key();
             let motion = Motion::Lines(lines);
-            self.act(
+            self.apply_silently(
                 Command::Move { motion, select },
                 Follow::Glide(lines as f64),
             );
@@ -171,10 +171,10 @@ impl App {
             Key::Named(NamedKey::End) => self.press(Motion::LineEnd),
             Key::Named(NamedKey::PageUp) => self.turn_page(-1),
             Key::Named(NamedKey::PageDown) => self.turn_page(1),
-            Key::Named(NamedKey::Enter) => self.act(Command::NewLine, Follow::Reveal),
+            Key::Named(NamedKey::Enter) => self.apply_silently(Command::NewLine, Follow::Reveal),
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}
-            Key::Named(NamedKey::Tab) => self.act(Command::Indent, Follow::Reveal),
+            Key::Named(NamedKey::Tab) => self.apply_silently(Command::Indent, Follow::Reveal),
             Key::Named(NamedKey::Backspace) => {
                 let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
                 // Открытый список дополнения сужается обратно по стёртому.
@@ -188,7 +188,7 @@ impl App {
                 } else {
                     Motion::Right
                 };
-                self.act(Command::Delete(motion), Follow::Reveal);
+                self.apply_silently(Command::Delete(motion), Follow::Reveal);
             }
             _ => {
                 if let Some(text) = event.text
@@ -218,11 +218,11 @@ impl App {
                 if self.browsing || self.opening() || self.setup.is_some() => {}
             // Закрытие вкладки, переход и поиск в файле - о тексте, скрытом экраном настроек.
             'w' | 'b' | 'f' if !shift && self.setup.is_some() => {}
-            'd' => self.act(Command::Duplicate, Follow::Reveal),
-            'z' if shift => self.act(Command::Redo, Follow::Reveal),
-            'z' => self.act(Command::Undo, Follow::Reveal),
-            'y' => self.act(Command::Redo, Follow::Reveal),
-            'a' => self.act(Command::SelectAll, Follow::Stay),
+            'd' => self.apply_silently(Command::Duplicate, Follow::Reveal),
+            'z' if shift => self.apply_silently(Command::Redo, Follow::Reveal),
+            'z' => self.apply_silently(Command::Undo, Follow::Reveal),
+            'y' => self.apply_silently(Command::Redo, Follow::Reveal),
+            'a' => self.apply_silently(Command::SelectAll, Follow::Stay),
             'c' | 'x' | 'v' => self.exchange(letter),
             'o' if !repeat => self.choose(),
             'f' if shift => self.ask(Ask::Grep),
@@ -263,12 +263,15 @@ impl App {
                 self.pasting = Some(Pasting::Editor(place(editor)));
                 clipboard.paste();
             }
+            Exchange::Copy { cut: true } if !self.editable() => {
+                self.say("вырезать нельзя: текст этой вкладки сейчас не правится".into());
+            }
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
                     clipboard.copy(text);
                 }
                 if cut {
-                    self.act(Command::Delete(Motion::Left), Follow::Reveal);
+                    self.apply_silently(Command::Delete(Motion::Left), Follow::Reveal);
                 }
             }
             Exchange::Busy => self.say(CLIPBOARD_BUSY.into()),
@@ -306,7 +309,7 @@ impl App {
                     && !self.browsing
                     && (self.find.prompt.is_none() || self.peeking()) =>
             {
-                self.act(Command::Insert(text), Follow::Reveal);
+                self.apply_silently(Command::Insert(text), Follow::Reveal);
             }
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
             Ok(None) => {}
@@ -467,12 +470,14 @@ mod tests {
             Follow::Reveal
         ));
         assert_eq!(text(&app), "xabc");
+        assert!(app.editable());
         app.setup = Some((0, 0));
+        assert!(!app.editable());
         assert!(!app.apply(Command::Type("y".into()), Follow::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
             app.chord(letter, false, false);
         }
-        app.act(Command::Type("y".into()), Follow::Reveal);
+        app.apply_silently(Command::Type("y".into()), Follow::Reveal);
         assert_eq!(text(&app), "xabc");
         assert_eq!(app.tabs.len(), 1);
         app.chord('w', false, false);
@@ -489,7 +494,7 @@ mod tests {
         app.pasted(Ok(Some("P".into())));
         assert_eq!(text(&app), "Pabc");
         app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
-        app.act(Command::Type("x".into()), Follow::Reveal);
+        app.apply_silently(Command::Type("x".into()), Follow::Reveal);
         app.pasted(Ok(Some("Q".into())));
         assert_eq!(text(&app), "Pxabc");
         assert_eq!(app.notice.as_deref(), Some(PASTE_DROPPED));

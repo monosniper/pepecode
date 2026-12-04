@@ -76,7 +76,7 @@ impl App {
             false => landing.cursor,
         };
         let select = false;
-        self.act(Command::Place { cursor, select }, Follow::Reveal);
+        self.apply_silently(Command::Place { cursor, select }, Follow::Reveal);
         // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:
         // у самого края его не видно в окружении.
         if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) {

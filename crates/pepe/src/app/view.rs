@@ -60,6 +60,31 @@ pub(super) struct Parsed {
     pub(super) blame_asked: u64,
 }
 
+impl Parsed {
+    /// Снимает всё, что получено разбором текста и ответами сервера о нём: цвета, токены,
+    /// свёртки и знаки интерфейсов. `true` - что-то было.
+    pub(super) fn forget_syntax(&mut self) -> bool {
+        let had = self.plain.is_some()
+            || self.colors.is_some()
+            || !self.foldable.is_empty()
+            || !self.contracts.is_empty()
+            || !self.up_lines.is_empty();
+        let preview = self.preview.take();
+        let changes = std::mem::take(&mut self.changes);
+        let blame = self.blame.take();
+        let blame_asked = self.blame_asked;
+        *self = Self {
+            preview,
+            changes,
+            blame,
+            blame_asked,
+            ..Self::default()
+        };
+
+        had
+    }
+}
+
 /// Вид вкладки вместо текста.
 pub(super) enum View {
     Picture(PictureView),
@@ -274,5 +299,21 @@ mod tests {
         assert_eq!(kind("a.png"), ViewKind::Picture);
         assert_eq!(kind("a.php"), ViewKind::Text);
         assert!(kind("a.php").edits_text() && !kind("a.zip").edits_text());
+    }
+
+    #[test]
+    fn forgotten_syntax_leaves_no_signs_and_no_colors() {
+        let (mut app, _events) = crate::app::tests::with_tab("forget.php", "<?php\n");
+        let path = app.tabs[0].buffer().path().to_owned();
+        let parsed = app.parsed.entry(path.clone()).or_default();
+        parsed.plain = Some(Arc::new(vec![Arc::from([])]));
+        parsed.foldable = Arc::new(vec![(0, 1)]);
+        parsed.up_lines = Arc::new(vec![0]);
+        parsed.changes = Arc::new(vec![1]);
+        assert!(parsed.forget_syntax() && !parsed.forget_syntax());
+        app.retint(&path, 0);
+        let signs = app.signs(&app.tabs[0]);
+        assert!(signs.foldable.is_empty() && signs.contracts.is_empty() && signs.ups.is_empty());
+        assert!(app.parsed[&path].colors.is_none() && !app.parsed[&path].changes.is_empty());
     }
 }

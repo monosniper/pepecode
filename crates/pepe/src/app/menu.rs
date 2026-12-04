@@ -153,7 +153,7 @@ impl App {
             return;
         };
         if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at.y)) {
-            self.act(
+            self.apply_silently(
                 Command::Place {
                     cursor,
                     select: false,
@@ -162,13 +162,16 @@ impl App {
             );
         }
         self.focus(false);
-        // Без выделения вырезать и копировать нечего: этих строк в меню нет.
+        // Без выделения вырезать и копировать нечего, в неправимой вкладке нечего вырезать
+        // и некуда вставить: этих строк в меню нет.
         let selected = self
             .tabs
             .get(self.active)
             .is_some_and(|editor| editor.selection().is_some());
+        let editable = self.editable();
         let actions: Vec<Action> = (Action::ALL.into_iter())
             .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
+            .filter(|action| editable || ![Action::Cut, Action::Paste].contains(action))
             .collect();
         let rows = (actions.iter())
             .map(|action| {

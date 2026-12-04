@@ -645,7 +645,7 @@ impl App {
             {
                 self.mouse.clicks.reset();
                 let cursor = Cursor { line, column };
-                self.act(
+                self.apply_silently(
                     Command::Place {
                         cursor,
                         select: false,
@@ -659,7 +659,7 @@ impl App {
             }
             if let Some((head, last)) = self.painter.fold_at(at, height, scale, editor, &decor) {
                 self.mouse.clicks.reset();
-                self.act(Command::Fold(head, last), Follow::Stay);
+                self.apply_silently(Command::Fold(head, last), Follow::Stay);
 
                 return false;
             }
@@ -675,10 +675,12 @@ impl App {
         let select = self.mouse.modifiers.shift_key();
         match (double, self.under_pointer()) {
             (true, _) if clicks >= 3 => self.select_line(cursor.line),
-            (true, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Reveal),
+            (true, Some(letter)) => {
+                self.apply_silently(Command::SelectWord(letter), Follow::Reveal)
+            }
             // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
             // тут же выделила бы соседний символ.
-            _ => self.act(Command::Place { cursor, select }, Follow::Stay),
+            _ => self.apply_silently(Command::Place { cursor, select }, Follow::Stay),
         }
         // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
         if self.mouse.modifiers.control_key() && !double && !self.opening() {
@@ -700,14 +702,14 @@ impl App {
             column: editor.buffer().line_len(line),
         };
         let start = Cursor { line, column: 0 };
-        self.act(
+        self.apply_silently(
             Command::Place {
                 cursor: start,
                 select: false,
             },
             Follow::Stay,
         );
-        self.act(
+        self.apply_silently(
             Command::Place {
                 cursor: end,
                 select: true,

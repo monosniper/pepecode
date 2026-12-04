@@ -276,14 +276,14 @@ impl App {
         else {
             return;
         };
-        self.act(
+        self.apply_silently(
             Command::Place {
                 cursor: start,
                 select: false,
             },
             Follow::Stay,
         );
-        self.act(
+        self.apply_silently(
             Command::Place {
                 cursor: end,
                 select: true,
@@ -424,10 +424,10 @@ impl App {
         (peek.focused, peek.dragging) = (true, clicks == 1);
         match (clicks, letter) {
             (3.., _) => self.select_line(cursor.line),
-            (2, Some(letter)) => self.act(Command::SelectWord(letter), Follow::Stay),
+            (2, Some(letter)) => self.apply_silently(Command::SelectWord(letter), Follow::Stay),
             _ => {
                 let select = self.mouse.modifiers.shift_key();
-                self.act(Command::Place { cursor, select }, Follow::Stay);
+                self.apply_silently(Command::Place { cursor, select }, Follow::Stay);
             }
         }
         self.redraw();
@@ -447,7 +447,7 @@ impl App {
             return;
         }
         if let (Some(cursor), _) = self.peek_spot() {
-            self.act(
+            self.apply_silently(
                 Command::Place {
                     cursor,
                     select: true,

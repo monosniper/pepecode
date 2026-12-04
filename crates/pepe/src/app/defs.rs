@@ -90,10 +90,7 @@ impl App {
         if query.chars().count() < 2 {
             return self.offer(Vec::new());
         }
-        let own = (0..self.tabs.len())
-            .contains(&self.active)
-            .then(|| self.language(self.active))
-            .flatten();
+        let own = (self.tabs.get(self.active)).and_then(|_| self.language(self.active));
         let own = own.filter(|&language| self.lsp.of(language).is_some());
         let service = match own {
             Some(language) => self.lsp.of(language),
