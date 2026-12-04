@@ -175,9 +175,7 @@ impl App {
             };
             touched.push(path);
         }
-        for path in touched {
-            self.remerge(&path);
-        }
+        self.remerge_many(touched.iter().map(PathBuf::as_path));
     }
 }
 

@@ -133,6 +133,7 @@ impl App {
     /// которого это была, без вкладки не работает.
     pub(super) fn not_loaded(&mut self, path: &Path, message: String) {
         self.history.landing = None;
+        self.history.untraced.remove(path);
         self.talk.waiting.remove(path);
         if self.talk.chats.contains_key(path) {
             self.hang_up(path);
@@ -169,7 +170,15 @@ impl App {
         if let Some(language) = self.language(index) {
             self.warm(language);
         }
-        self.activate(index);
+        // Переход по истории и вкладки сеанса в историю не пишутся.
+        match self
+            .history
+            .untraced
+            .remove(self.tabs[index].buffer().path())
+        {
+            true => self.show_tab(index),
+            false => self.activate(index),
+        }
         self.land();
         // Файл открыт ради предпросмотра поиска: встаёт на найденное.
         self.place_peek();
@@ -183,9 +192,7 @@ impl App {
             .as_ref()
             .and_then(|shown| self.tab_of(shown))
         {
-            self.history.traveling = true;
-            self.activate(shown);
-            self.history.traveling = false;
+            self.show_tab(shown);
         }
         if !self.opening() {
             self.session.resumed = None;
@@ -202,6 +209,11 @@ impl App {
         if index != self.active {
             self.trace();
         }
+        self.show_tab(index);
+    }
+
+    /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов.
+    pub(super) fn show_tab(&mut self, index: usize) {
         self.active = index;
         // Показанный файл сменяет экран настроек.
         self.setup = None;
@@ -222,8 +234,7 @@ impl App {
         }
         self.active = 0;
         (self.find.listing, self.setup) = (false, None);
-        self.history.back.clear();
-        self.history.forward.clear();
+        self.history.clear();
         self.painter.forget_rows();
         self.open_project(root);
     }

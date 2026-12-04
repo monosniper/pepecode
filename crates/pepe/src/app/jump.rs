@@ -1,5 +1,6 @@
 //! Переходы к месту: показ файла с курсором на нужном месте и история переходов.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use pepe_core::{Command, Cursor};
@@ -15,8 +16,9 @@ pub(super) struct History {
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
     pub(super) back: Vec<(PathBuf, Cursor)>,
     pub(super) forward: Vec<(PathBuf, Cursor)>,
-    /// Идёт переход по истории: он сам в неё не записывается.
-    pub(super) traveling: bool,
+    /// Файлы, которые открываются переходом по истории или из сеанса: их показ в историю
+    /// не записывается.
+    pub(super) untraced: HashSet<PathBuf>,
     /// Место, на которое курсор встанет после открытия файла.
     pub(super) landing: Option<Landing>,
 }
@@ -26,6 +28,50 @@ pub(super) struct Landing {
     path: PathBuf,
     cursor: Cursor,
     utf16: bool,
+}
+
+/// Место в файле.
+type Place = (PathBuf, Cursor);
+
+impl History {
+    /// Запоминает место `place`, с которого ушли; путь "вперёд" после этого забывается.
+    pub(super) fn record(&mut self, place: Place) {
+        if self.back.last() == Some(&place) {
+            return;
+        }
+        self.back.push(place);
+        self.forward.clear();
+        // История не растёт без конца: самое давнее место забывается.
+        if self.back.len() > HISTORY {
+            self.back.remove(0);
+        }
+    }
+
+    /// Шаг назад (`backward`) или вперёд от места `here`: место, к которому идти; `here`
+    /// встаёт в обратный путь.
+    pub(super) fn step(&mut self, backward: bool, here: Option<Place>) -> Option<Place> {
+        let (from, to) = match backward {
+            true => (&mut self.back, &mut self.forward),
+            false => (&mut self.forward, &mut self.back),
+        };
+        // Место, на котором и так стоит курсор, пропускается.
+        while from
+            .last()
+            .is_some_and(|place| Some(place) == here.as_ref())
+        {
+            from.pop();
+        }
+        let place = from.pop()?;
+        to.extend(here);
+
+        Some(place)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.back.clear();
+        self.forward.clear();
+        self.untraced.clear();
+    }
 }
 
 impl App {
@@ -48,11 +94,6 @@ impl App {
             utf16,
         });
         self.focus(false);
-        self.show_at(path);
-    }
-
-    /// Показывает файл `path`: открытый - сразу с курсором на месте перехода, иначе читает.
-    fn show_at(&mut self, path: PathBuf) {
         match self.tab_of(&path) {
             Some(index) => {
                 self.activate(index);
@@ -93,18 +134,12 @@ impl App {
     /// Запоминает показанное место, чтобы к нему можно было вернуться.
     pub(super) fn trace(&mut self) {
         // Переходы предпросмотра поиска по проекту в историю не попадают.
-        let quiet = self.history.traveling || self.grepping();
-        let Some(editor) = self.tabs.get(self.active).filter(|_| !quiet) else {
+        if self.grepping() {
             return;
-        };
-        let place = (editor.buffer().path().to_owned(), editor.cursor());
-        if self.history.back.last() != Some(&place) {
-            self.history.back.push(place);
-            self.history.forward.clear();
-            // История не растёт без конца: самое давнее место забывается.
-            if self.history.back.len() > HISTORY {
-                self.history.back.remove(0);
-            }
+        }
+        if let Some(editor) = self.tabs.get(self.active) {
+            let place = (editor.buffer().path().to_owned(), editor.cursor());
+            self.history.record(place);
         }
     }
 
@@ -115,29 +150,98 @@ impl App {
             .tabs
             .get(self.active)
             .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
-        let (from, to) = match backward {
-            true => (&mut self.history.back, &mut self.history.forward),
-            false => (&mut self.history.forward, &mut self.history.back),
-        };
-        // Место, на котором и так стоит курсор, пропускается.
-        while from
-            .last()
-            .is_some_and(|place| Some(place) == here.as_ref())
-        {
-            from.pop();
-        }
-        let Some((path, cursor)) = from.pop() else {
+        let Some((path, cursor)) = self.history.step(backward, here) else {
             return;
         };
-        to.extend(here);
         self.history.landing = Some(Landing {
             path: path.clone(),
             cursor,
             utf16: false,
         });
         self.focus(false);
-        self.history.traveling = true;
-        self.show_at(path);
-        self.history.traveling = false;
+        match self.tab_of(&path) {
+            Some(index) => {
+                self.show_tab(index);
+                self.land();
+            }
+            None => {
+                self.history.untraced.insert(path.clone());
+                self.open_file(path);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use pepe_core::Buffer;
+
+    use super::*;
+    use crate::app::tests::{headless, with_tab};
+
+    fn place(name: &str, line: usize) -> Place {
+        (PathBuf::from(name), Cursor { line, column: 0 })
+    }
+
+    /// Буфер файла `name` во временном каталоге, как его прислал бы поток чтения.
+    fn read(name: &str) -> Buffer {
+        let path = std::env::temp_dir().join(format!("pepe-jump-{}-{name}", std::process::id()));
+        fs::write(&path, "a\nb\nc\n").unwrap();
+        let buffer = Buffer::open(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+
+        buffer
+    }
+
+    #[test]
+    fn history_forgets_oldest_place_past_limit() {
+        let mut history = History::default();
+        for line in 0..=HISTORY {
+            history.record(place("a", line));
+        }
+        assert_eq!(history.back.len(), HISTORY);
+        assert_eq!(history.back[0], place("a", 1));
+    }
+
+    #[test]
+    fn step_skips_current_place_and_keeps_way_back() {
+        let mut history = History::default();
+        history.record(place("a", 1));
+        history.record(place("b", 2));
+        assert_eq!(history.step(true, Some(place("b", 2))), Some(place("a", 1)));
+        assert_eq!(history.forward, vec![place("b", 2)]);
+        history.record(place("c", 3));
+        assert!(history.forward.is_empty());
+    }
+
+    #[test]
+    fn travel_to_closed_file_and_back() {
+        let (mut app, _events) = with_tab("here.txt", "x\n");
+        let here = (app.tabs[0].buffer().path().to_owned(), app.tabs[0].cursor());
+        let far = read("far.txt");
+        let there = (far.path().to_owned(), Cursor { line: 1, column: 0 });
+        app.history.back.push(there.clone());
+        app.travel(true);
+        app.show(far);
+        assert_eq!(app.history.forward, vec![here.clone()]);
+        assert!(app.history.back.is_empty());
+        app.travel(false);
+        assert_eq!(app.active, 0);
+        assert_eq!(app.history.back, vec![there]);
+        assert!(app.history.forward.is_empty());
+    }
+
+    #[test]
+    fn resumed_session_is_not_traced() {
+        let (mut app, _events) = headless();
+        let (a, b) = (read("one.txt"), read("two.txt"));
+        let paths = vec![a.path().to_owned(), b.path().to_owned()];
+        app.resume(Vec::new(), paths.clone(), Some(paths[0].clone()));
+        app.show(a);
+        app.show(b);
+        assert_eq!(app.active, 0);
+        assert!(app.history.back.is_empty());
     }
 }

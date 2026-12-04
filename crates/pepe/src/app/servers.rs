@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     thread,
+    time::{Duration, Instant},
 };
 
 use pepe_core::{Cursor, Snapshot};
@@ -84,7 +85,11 @@ pub(super) struct Service {
     pub(super) indexing: Indexing,
     /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
     pub(super) legend: Vec<Option<crate::syntax::Class>>,
+    pub(super) started: Instant,
 }
+
+/// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
+const SHORT_LIFE: Duration = Duration::from_secs(60);
 
 /// Работы сервера (индексация проекта) по его уведомлениям `$/progress` и
 /// `indexingStarted`/`indexingEnded`.
@@ -339,6 +344,7 @@ impl App {
                     wanted: None,
                     indexing: Indexing::default(),
                     legend: Vec::new(),
+                    started: Instant::now(),
                 };
                 self.lsp.services.insert(command.to_vec(), service);
             }
@@ -473,22 +479,40 @@ impl App {
         }
     }
 
-    /// Языковой сервер с номером запуска `id` завершился: следующий вопрос запустит его заново.
+    /// Языковой сервер с номером запуска `id` завершился: проработавший долго запускается
+    /// заново, упавший сразу ждёт вопроса о местах (Ctrl+B).
     pub(super) fn stopped(&mut self, id: u64) {
-        let before = self.lsp.services.len();
-        self.lsp
-            .services
-            .retain(|_, service| service.server.id != id);
-        if self.lsp.services.len() != before {
-            // Ошибки остановленного сервера уже никто не обновит.
-            self.unserve(id);
-            self.rest();
-            self.say("языковой сервер остановился".into());
+        let Some(command) = (self.lsp.services.iter())
+            .find(|(_, service)| service.server.id == id)
+            .map(|(command, _)| command.clone())
+        else {
+            return;
+        };
+        let service = self.lsp.services.remove(&command);
+        let lived = service.is_some_and(|service| service.started.elapsed() >= SHORT_LIFE);
+        // Ошибки остановленного сервера уже никто не обновит.
+        self.unserve(id);
+        self.rest();
+        match lived {
+            true => {
+                self.warm_open();
+                self.say("языковой сервер остановился и запущен заново".into());
+            }
+            false => self.say("языковой сервер остановился: Ctrl+B запустит его заново".into()),
         }
     }
 
-    /// Останавливает серверы, которые не нужны ни одному из включённых языков `languages`.
-    pub(super) fn retire(&mut self, languages: &[bool]) {
+    /// Запускает серверы языков открытых вкладок, которые ещё не запущены.
+    pub(super) fn warm_open(&mut self) {
+        let open: HashSet<_> = (0..self.tabs.len())
+            .filter_map(|index| self.language(index))
+            .collect();
+        open.into_iter().for_each(|language| self.warm(language));
+    }
+
+    /// Останавливает серверы, которые не нужны ни одному из включённых языков `languages`;
+    /// `true` - что-то остановлено.
+    pub(super) fn retire(&mut self, languages: &[bool]) -> bool {
         let provided = &self.lsp.provided;
         let mut retired = Vec::new();
         self.lsp.services.retain(|command, service| {
@@ -500,8 +524,11 @@ impl App {
 
             kept
         });
+        let any = !retired.is_empty();
         retired.into_iter().for_each(|id| self.unserve(id));
         self.rest();
+
+        any
     }
 
     /// Забывает ошибки сервера с номером запуска `id` и вопросы об интерфейсах без ответа:
@@ -509,7 +536,7 @@ impl App {
     fn unserve(&mut self, id: u64) {
         self.defs.parents.retain(|_, parent| parent.is_some());
         let files = self.checks.served.remove(&id).unwrap_or_default();
-        files.keys().for_each(|file| self.remerge(file));
+        self.remerge_many(files.keys().map(PathBuf::as_path));
     }
 
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.

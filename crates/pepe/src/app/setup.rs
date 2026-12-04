@@ -576,18 +576,16 @@ impl App {
             self.card_styles();
         }
         self.split.zoom = settings.zoom;
-        if servers != settings.servers {
-            // Команды из настроек сменились: серверы готовятся заново.
-            self.lsp.provided.clear();
-        }
-        self.retire(&settings.languages);
+        // Модуль со сменённой командой сервера готовит её заново.
+        let forgotten = servers != settings.servers;
+        (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
+        let retired = self.retire(&settings.languages);
         if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
             (0..self.tabs.len()).for_each(|index| self.text_changed(index));
-            let open: Vec<_> = (0..self.tabs.len())
-                .filter_map(|index| self.language(index))
-                .collect();
-            open.into_iter().for_each(|language| self.warm(language));
+        }
+        if forgotten || retired || languages != settings.languages {
+            self.warm_open();
         }
         for problem in problems.iter().skip(1) {
             log!("{problem}");
@@ -632,6 +630,19 @@ mod tests {
         );
         assert_eq!(script("./lint.sh"), Some("./lint.sh".into()));
         assert_eq!(script("phpcs --standard=x"), None);
+    }
+
+    #[test]
+    fn changed_server_command_keeps_other_languages() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let (php, rust) = (Language::Php.module(), Language::Rust.module());
+        app.lsp.provided.insert(php, vec!["phpantom".into()]);
+        app.lsp.provided.insert(rust, vec!["rust-analyzer".into()]);
+        let mut settings = app.settings.clone();
+        settings.servers[rust] = "ra-custom".into();
+        app.adopt(settings, Vec::new());
+        assert!(app.lsp.provided.contains_key(&php));
+        assert!(!app.lsp.provided.contains_key(&rust));
     }
 
     #[test]

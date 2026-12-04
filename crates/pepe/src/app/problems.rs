@@ -43,6 +43,24 @@ impl App {
     /// сервера хранятся в единицах UTF-16 и у открытого файла переводятся в символы по его
     /// тексту; закрытому нужны только строки - для отметок в дереве.
     pub(super) fn remerge(&mut self, file: &Path) {
+        self.remerge_many([file]);
+    }
+
+    /// Сводит ошибки файлов `files`; список файлов с ошибками пересобирается один раз, если
+    /// хоть один файл в него вошёл или из него вышел.
+    pub(super) fn remerge_many<'a>(&mut self, files: impl IntoIterator<Item = &'a Path>) {
+        let mut changed = false;
+        for file in files {
+            changed |= self.merge(file);
+        }
+        if changed {
+            self.checks.broken = Arc::new(self::broken(&self.checks.problems));
+        }
+        self.redraw();
+    }
+
+    /// Сводит ошибки файла `file`; `true` - файл вошёл в список файлов с ошибками или вышел.
+    fn merge(&mut self, file: &Path) -> bool {
         let buffer = self.tab_of(file).map(|index| self.tabs[index].buffer());
         let served = (self.checks.served.values())
             .filter_map(|files| files.get(file))
@@ -69,11 +87,8 @@ impl App {
             self.checks.problems.insert(file.to_owned(), all);
         }
         self.underline(file);
-        // Список файлов с ошибками меняется, только когда файл в него входит или выходит.
-        if was_broken != broken {
-            self.checks.broken = Arc::new(self::broken(&self.checks.problems));
-        }
-        self.redraw();
+
+        was_broken != broken
     }
 
     /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
@@ -98,7 +113,7 @@ impl App {
             .chain(self.checks.checked.keys())
             .cloned()
             .collect();
-        files.iter().for_each(|file| self.remerge(file));
+        self.remerge_many(files.iter().map(PathBuf::as_path));
     }
 
     /// Уведомление `textDocument/publishDiagnostics` сервера с номером запуска `server`: ошибки
@@ -308,6 +323,25 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn broken_files_follow_merged_problems() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let error = Problem {
+            start: Cursor { line: 0, column: 0 },
+            end: Cursor { line: 0, column: 1 },
+            error: true,
+            message: String::new(),
+        };
+        let (a, b) = (PathBuf::from("/p/a.php"), PathBuf::from("/p/b.php"));
+        app.checks.checked.insert(b.clone(), vec![error.clone()]);
+        app.checks.checked.insert(a.clone(), vec![error]);
+        app.remerge_many([b.as_path(), a.as_path()]);
+        assert_eq!(*app.checks.broken, vec![a.clone(), b.clone()]);
+        app.checks.checked.remove(&a);
+        app.remerge(&a);
+        assert_eq!(*app.checks.broken, vec![b]);
+    }
 
     #[test]
     fn problem_over_several_lines_is_underlined_on_each() {

@@ -222,7 +222,12 @@ impl App {
         self.session.unfold = dirs.into_iter().collect();
         self.unfold();
         self.session.resumed = shown.filter(|_| self.tabs.is_empty() && !self.opening());
-        tabs.into_iter().for_each(|path| self.open_file(path));
+        for path in tabs {
+            if self.tab_of(&path).is_none() {
+                self.history.untraced.insert(path.clone());
+            }
+            self.open_file(path);
+        }
     }
 
     /// Раскрывает каталоги прошлого сеанса, которые уже есть в дереве.
