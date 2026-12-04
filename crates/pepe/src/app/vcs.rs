@@ -32,7 +32,7 @@ impl App {
         let path = buffer.path().to_owned();
         self.review.blames += 1;
         let (asked, proxy) = (self.review.blames, self.proxy.clone());
-        let parsed = self.parsed.entry(path.clone()).or_default();
+        let parsed = self.known.entry(path.clone()).or_default();
         parsed.blame_asked = asked;
         // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
         if index != self.active {
@@ -52,7 +52,7 @@ impl App {
             .get(self.active)
             .map(|editor| editor.buffer().path());
         let known = shown
-            .and_then(|path| self.parsed.get(path))
+            .and_then(|path| self.known.get(path))
             .is_some_and(|parsed| parsed.blame.is_some());
         if shown.is_some() && !known {
             self.blame(self.active);
@@ -65,7 +65,7 @@ impl App {
         if self.tab_of(&path).is_none() {
             return;
         }
-        let parsed = self.parsed.entry(path).or_default();
+        let parsed = self.known.entry(path).or_default();
         if parsed.blame_asked == asked {
             // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
             // в каждом кадре без прохода по строкам.
@@ -81,7 +81,7 @@ impl App {
         match self.review.blaming {
             true => self.blame_shown(),
             false => self
-                .parsed
+                .known
                 .values_mut()
                 .for_each(|parsed| parsed.blame = None),
         }
@@ -101,7 +101,7 @@ impl App {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
-        let blames = self.parsed.get(editor.buffer().path())?.blame.as_ref()?;
+        let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
 
         (!blames.is_empty()).then(|| blames.clone())
     }
@@ -111,7 +111,7 @@ impl App {
     pub(super) fn note(&self) -> Option<(usize, String)> {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
         let line = editor.cursor().line;
-        let blames = self.parsed.get(editor.buffer().path())?.blame.as_ref()?;
+        let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
         let blame = blames.get(line)?.as_ref()?;
         let date = git::date(blame.time);
 
@@ -125,7 +125,7 @@ impl App {
     /// правками их нет: номера строк уже не те.
     pub(super) fn changed(&self) -> Arc<Vec<usize>> {
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty());
-        let parsed = editor.and_then(|editor| self.parsed.get(editor.buffer().path()));
+        let parsed = editor.and_then(|editor| self.known.get(editor.buffer().path()));
 
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
     }
@@ -409,7 +409,7 @@ impl App {
         let fresh = self.tabs.get(self.active).is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
-        self.parsed.entry(path.clone()).or_default().changes = Arc::new(lines);
+        self.known.entry(path.clone()).or_default().changes = Arc::new(lines);
         match first.filter(|_| fresh && self.review.base.is_some()) {
             Some(line) => self.apply_silently(
                 Command::Place {

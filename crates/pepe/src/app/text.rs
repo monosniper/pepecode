@@ -1,15 +1,25 @@
-//! Текст вкладки после изменения: разбор для предпросмотра и подсветки, языковой сервер,
-//! проверка, и сведение цветов грамматики и семантических токенов.
+//! Текст вкладки: язык, что о тексте известно (подсветка, токены сервера, свёртки, знаки
+//! интерфейсов, предпросмотр, git), и разбор, сервер и проверка после его изменения.
 
 use std::{path::PathBuf, sync::Arc};
 
-use super::{
-    App, Event,
-    view::{self, ViewKind},
+use super::{App, Event, view::ViewKind};
+use crate::{
+    semantic::Token,
+    syntax::{self, Colors, Contracts, Heirs, Language, Request},
 };
-use crate::syntax::{self, Request};
 
 impl App {
+    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
+    /// порога.
+    pub(super) fn language(&self, index: usize) -> Option<Language> {
+        let buffer = self.tabs[index].buffer();
+        let language = Language::of(buffer.path())
+            .filter(|language| self.settings.languages[language.module()]);
+
+        language.filter(|language| buffer.len_bytes() <= language.limit())
+    }
+
     /// Текст вкладки `index` новый (открыт, изменён, перечитан): он уходит в предпросмотр,
     /// потоку подсветки (цвета приходят событием `Colored`; файл выключенного языка и файл
     /// больше порога остаются без цветов), языковому серверу и на проверку.
@@ -34,7 +44,7 @@ impl App {
         if !self.preview_shown || !crate::preview::has(path) || !ViewKind::of(path).edits_text() {
             return;
         }
-        let parsed = self.parsed.entry(path.to_owned()).or_default();
+        let parsed = self.known.entry(path.to_owned()).or_default();
         if parsed.preview_asked == Some(buffer.revision()) {
             return;
         }
@@ -53,7 +63,7 @@ impl App {
     /// Предпросмотр файла `path` разобран.
     pub(super) fn previewed(&mut self, path: PathBuf, ready: crate::preview::Preview) {
         if self.tab_of(&path).is_some() {
-            self.parsed.entry(path).or_default().preview = Some(ready);
+            self.known.entry(path).or_default().preview = Some(ready);
         }
         self.redraw();
     }
@@ -63,7 +73,7 @@ impl App {
     fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         let Some(language) = self.language(index) else {
-            let had = (self.parsed.get_mut(buffer.path())).is_some_and(view::Parsed::forget_syntax);
+            let had = (self.known.get_mut(buffer.path())).is_some_and(Known::forget_syntax);
             if had && index == self.active {
                 self.redraw();
             }
@@ -75,7 +85,7 @@ impl App {
             // Поток завершён паникой: она уже в логе. Новые просьбы не шлются, а прежние цвета
             // и знаки снимаются: без него они разошлись бы с текстом.
             self.syntax = None;
-            self.parsed.values_mut().for_each(|parsed| {
+            self.known.values_mut().for_each(|parsed| {
                 parsed.forget_syntax();
             });
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
@@ -99,7 +109,7 @@ impl App {
                 contracts,
                 heirs,
             }) => {
-                let parsed = self.parsed.entry(path.clone()).or_default();
+                let parsed = self.known.entry(path.clone()).or_default();
                 parsed.heirs = heirs;
                 parsed.foldable = Arc::new(folds);
                 parsed.contracts = Arc::new(contracts);
@@ -113,7 +123,7 @@ impl App {
         }
     }
 
-    /// Семантические токены файла `file` в состоянии текста `revision` пришли от сервера.
+    /// Семантические токены файла `file` с номером текста `revision` пришли от сервера.
     pub(super) fn tokens_arrived(
         &mut self,
         file: PathBuf,
@@ -125,7 +135,7 @@ impl App {
             return;
         };
         let lines = self.tabs[index].buffer().line_count();
-        self.parsed.entry(file.clone()).or_default().tokens = Some(view::Tokens {
+        self.known.entry(file.clone()).or_default().tokens = Some(Tokens {
             revision,
             lines,
             tokens: tokens.into(),
@@ -136,8 +146,80 @@ impl App {
     }
 }
 
+/// Семантические токены сервера и текст, к которому они относятся: его номер и число строк.
+pub(super) struct Tokens {
+    pub(super) revision: u64,
+    pub(super) lines: usize,
+    pub(super) tokens: Arc<[Token]>,
+}
+
+impl Tokens {
+    /// Годятся ли токены для текста `buffer`: пока ответ о новом тексте не пришёл, остаются
+    /// прежние токены, если строк столько же, иначе цвета сервера мигали бы на каждую букву.
+    pub(super) fn fit(&self, buffer: &pepe_core::Buffer) -> bool {
+        self.revision == buffer.revision() || self.lines == buffer.line_count()
+    }
+}
+
+/// Знак у метода, реализующего метод интерфейса: строка метода, файл и место метода
+/// интерфейса.
+#[derive(Clone)]
+pub(super) struct Up {
+    pub(super) line: usize,
+    pub(super) file: PathBuf,
+    pub(super) at: pepe_core::Cursor,
+}
+
+/// Что известно о тексте файла вкладки из подсветки, сервера и git.
+#[derive(Default)]
+pub(super) struct Known {
+    /// Подсветка грамматики: токены сервера накладываются на неё при отрисовке строки.
+    pub(super) plain: Option<Arc<Colors>>,
+    pub(super) tokens: Option<Tokens>,
+    /// Места свёртки: первая и последняя строка.
+    pub(super) foldable: Arc<Vec<(usize, usize)>>,
+    /// Имена интерфейсов и их методов: у них знак реализаций.
+    pub(super) contracts: Arc<Contracts>,
+    /// Методы классов, реализующих интерфейс.
+    pub(super) heirs: Heirs,
+    /// Знаки перехода к методу интерфейса.
+    pub(super) ups: Vec<Up>,
+    /// Строки этих знаков для отрисовки: считаются вместе с ними, а не на каждом кадре.
+    pub(super) up_lines: Arc<Vec<usize>>,
+    /// Готовое для предпросмотра справа (Markdown, таблица), разобранное в фоне.
+    pub(super) preview: Option<crate::preview::Preview>,
+    /// Номер текста, разбор которого для предпросмотра уже спрошен.
+    pub(super) preview_asked: Option<u64>,
+    /// Строки, изменённые от ревизии просмотра, по сведениям git.
+    pub(super) changes: Arc<Vec<usize>>,
+    /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
+    pub(super) blame: Option<Arc<crate::git::Blames>>,
+    /// Номер последнего вопроса git о строках файла: ответы на прежние отбрасываются.
+    pub(super) blame_asked: u64,
+}
+
+impl Known {
+    /// Снимает всё, что получено разбором текста и ответами сервера о нём: цвета, токены,
+    /// свёртки и знаки интерфейсов. `true` - что-то было.
+    pub(super) fn forget_syntax(&mut self) -> bool {
+        let had = self.plain.is_some()
+            || !self.foldable.is_empty()
+            || !self.contracts.is_empty()
+            || !self.up_lines.is_empty();
+        (self.plain, self.tokens) = (None, None);
+        (self.foldable, self.contracts) = Default::default();
+        (self.heirs, self.ups, self.up_lines) = Default::default();
+
+        had
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
     #[test]
     fn large_file_gets_a_note_instead_of_a_preview() {
         let text = "слово ".repeat(crate::preview::LIMIT / 10);
@@ -145,6 +227,41 @@ mod tests {
         app.preview_shown = true;
         app.ask_preview();
         let path = app.tabs[0].buffer().path();
-        assert!(app.parsed[path].preview.is_some() && app.preview_queue.is_none());
+        assert!(app.known[path].preview.is_some() && app.preview_queue.is_none());
+    }
+
+    #[test]
+    fn forgotten_syntax_leaves_no_signs_and_no_colors() {
+        let (mut app, _events) = crate::app::tests::with_tab("forget.php", "<?php\n");
+        let path = app.tabs[0].buffer().path().to_owned();
+        let known = app.known.entry(path.clone()).or_default();
+        known.plain = Some(Arc::new(vec![Arc::from([])]));
+        known.foldable = Arc::new(vec![(0, 1)]);
+        known.up_lines = Arc::new(vec![0]);
+        known.changes = Arc::new(vec![1]);
+        assert!(known.forget_syntax() && !known.forget_syntax());
+        let decor = app.decor(&app.tabs[0]);
+        assert!(decor.foldable.is_empty() && decor.contracts.is_empty() && decor.ups.is_empty());
+        assert!(decor.tints.is_none() && !app.known[&path].changes.is_empty());
+    }
+
+    #[test]
+    fn tokens_of_an_older_text_stay_while_the_line_count_holds() {
+        let (mut app, _events) = crate::app::tests::with_tab("tokens.php", "<?php\n$a;\n");
+        let path = app.tabs[0].buffer().path().to_owned();
+        let known = app.known.entry(path).or_default();
+        known.plain = Some(Arc::new(vec![Arc::from([]); 3]));
+        let buffer = app.tabs[0].buffer();
+        known.tokens = Some(Tokens {
+            revision: buffer.revision(),
+            lines: buffer.line_count(),
+            tokens: Arc::from([]),
+        });
+        let tokens = |app: &App| app.decor(&app.tabs[0]).tokens.is_some();
+        assert!(tokens(&app));
+        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
+        assert!(tokens(&app));
+        app.tabs[0].apply(pepe_core::Command::Insert("\n".into()));
+        assert!(!tokens(&app));
     }
 }

@@ -169,6 +169,13 @@ impl App {
         writing.retain(|_, &mut at| now.duration_since(at) < OWN);
         let mut sorted = sort_out(changes, |path| writing.contains_key(path));
         sorted.scope |= lost;
+        let declared: Vec<PathBuf> = match lost {
+            true => self.defs.declared.keys().cloned().collect(),
+            false => sorted.tabs.clone(),
+        };
+        for path in &declared {
+            self.forget_declared(path);
+        }
         if !lost {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.

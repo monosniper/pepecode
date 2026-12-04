@@ -1,4 +1,5 @@
-//! Мышь: клик, протяжка выделения с автопрокруткой, полоса прокрутки, края окна.
+//! Мышь: клик, протяжка выделения с автопрокруткой, колесо и тачпад, полоса прокрутки, края
+//! окна.
 
 use std::time::{Duration, Instant};
 
@@ -630,7 +631,7 @@ impl App {
             let decor = self.signs(editor);
             // Щелчок по знаку у метода, реализующего метод интерфейса, ведёт к этому методу.
             if let Some(line) = self.painter.up_at(at, height, scale, editor, &decor) {
-                let parsed = self.parsed.get(editor.buffer().path());
+                let parsed = self.known.get(editor.buffer().path());
                 let target =
                     parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.line == line).cloned());
                 self.mouse.clicks.reset();

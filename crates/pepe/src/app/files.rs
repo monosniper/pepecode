@@ -415,13 +415,13 @@ mod tests {
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.file_ops.stamps.insert(path.clone(), (None, 7));
-        app.parsed.entry(path.clone()).or_default();
+        app.known.entry(path.clone()).or_default();
         app.filed(Filed::Moved(old, new.clone()));
         let moved = new.join(path.file_name().unwrap());
         assert_eq!(app.tabs[0].buffer().path(), moved);
         assert_eq!(app.file_ops.stamps.get(&moved), Some(&(None, 7)));
         assert!(!app.file_ops.stamps.contains_key(&path));
-        assert!(!app.parsed.contains_key(&path));
+        assert!(!app.known.contains_key(&path));
     }
 
     #[test]

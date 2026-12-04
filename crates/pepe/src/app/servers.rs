@@ -20,19 +20,19 @@ use crate::{
 pub(super) enum Asked {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
-    /// Мест определения, реализации или использования для файла в этом состоянии текста
+    /// Мест определения, реализации или использования для файла с этим номером текста
     /// и точка, у которой встанет список мест.
     Places(PathBuf, u64, Places, Spot),
     /// Определения интерфейса, названного в файле: файл и имя интерфейса.
     Parent(PathBuf, String),
-    /// Есть ли определение у слова под указателем: файл, состояние текста, строка и границы
+    /// Есть ли определение у слова под указателем: файл, номер текста, строка и границы
     /// слова в символах.
     Hover(PathBuf, u64, (usize, usize, usize)),
-    /// Вариантов дополнения для файла в этом состоянии текста.
+    /// Вариантов дополнения для файла с этим номером текста.
     Complete(PathBuf, u64),
-    /// Подсказки о слове под указателем: файл, состояние его текста и слово.
+    /// Подсказки о слове под указателем: файл, номер его текста и слово.
     Info(PathBuf, u64, super::info::Word),
-    /// Семантических токенов файла в этом состоянии текста.
+    /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
     /// Символов проекта по части имени.
     Symbols(String),
@@ -43,7 +43,7 @@ pub(super) struct Question {
     pub(super) kind: Kind,
     pub(super) language: Language,
     pub(super) file: PathBuf,
-    pub(super) state: u64,
+    pub(super) revision: u64,
     pub(super) text: Snapshot,
     /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
     pub(super) position: (usize, usize),
@@ -64,7 +64,7 @@ impl Question {
             kind,
             language,
             file: buffer.path().to_owned(),
-            state: buffer.revision(),
+            revision: buffer.revision(),
             text: buffer.snapshot(),
             position: (at.line, before.encode_utf16().count()),
         }
@@ -77,7 +77,7 @@ pub(super) struct Service {
     /// Сервер ответил на `initialize`.
     pub(super) ready: bool,
     pub(super) asked: HashMap<u64, Asked>,
-    /// Файлы, открытые у сервера: состояние текста, которое он знает, и номер версии.
+    /// Файлы, открытые у сервера: номер текста, который он знает, и номер версии.
     pub(super) opened: HashMap<PathBuf, (u64, i64)>,
     /// Вопрос, заданный до готовности сервера.
     pub(super) wanted: Option<Question>,
@@ -435,13 +435,18 @@ impl App {
                 self.rest();
                 self.say(failure);
             }
-            (Asked::Hover(file, state, word), failure) => {
+            (Asked::Hover(file, revision, word), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
-                self.answered_hover(file, state, word, failure.is_none() && !places.is_empty());
+                self.answered_hover(
+                    file,
+                    revision,
+                    word,
+                    failure.is_none() && !places.is_empty(),
+                );
             }
-            (Asked::Complete(file, state), None) => {
+            (Asked::Complete(file, revision), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
-                self.completed(file, state, result);
+                self.completed(file, revision, result);
             }
             (Asked::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
             (Asked::Info(file, revision, word), None) => {
@@ -467,13 +472,13 @@ impl App {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_parent(file, interface, places);
             }
-            (Asked::Places(file, state, method, at), failure) => {
+            (Asked::Places(file, revision, method, at), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let answer = match failure {
                     Some(failure) => Err(failure),
                     None => Ok(places),
                 };
-                self.answered_places((file, state), method, at, answer);
+                self.answered_places((file, revision), method, at, answer);
             }
         }
     }
@@ -630,19 +635,19 @@ pub(super) fn ask(service: &mut Service) {
     }
 }
 
-/// Отправляет серверу текст файла `file` в состоянии `state`: открывает файл у сервера или
+/// Отправляет серверу текст файла `file` с номером текста `revision`: открывает файл у сервера или
 /// заменяет его текст.
 pub(super) fn tell(
     service: &mut Service,
     file: PathBuf,
     language: Language,
-    state: u64,
+    revision: u64,
     text: Snapshot,
 ) {
     let address = lsp::uri(&file);
     match service.opened.get(&file).copied() {
         Some((_, version)) => {
-            service.opened.insert(file, (state, version + 1));
+            service.opened.insert(file, (revision, version + 1));
             let document = json!({"uri": address, "version": version + 1});
             let params = json!({"textDocument": document, "contentChanges": [{"text": ""}]});
             let text = Some((text, "/params/contentChanges/0/text"));
@@ -651,7 +656,7 @@ pub(super) fn tell(
                 .notify("textDocument/didChange", params, text);
         }
         None => {
-            service.opened.insert(file, (state, 1));
+            service.opened.insert(file, (revision, 1));
             let document =
                 json!({"uri": address, "languageId": language.id(), "version": 1, "text": ""});
             let text = Some((text, "/params/textDocument/text"));
@@ -666,14 +671,14 @@ pub(super) fn tell(
 
 /// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
 pub(super) fn send(service: &mut Service, question: Question) {
-    let (address, state) = (lsp::uri(&question.file), question.state);
+    let (address, revision) = (lsp::uri(&question.file), question.revision);
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
-    if known != Some(state) {
+    if known != Some(revision) {
         tell(
             service,
             question.file.clone(),
             question.language,
-            state,
+            revision,
             question.text,
         );
     }
@@ -692,11 +697,11 @@ pub(super) fn send(service: &mut Service, question: Question) {
     let id = service.server.request(question.kind.method(), params);
     let file = question.file;
     let asked = match question.kind {
-        Kind::Places(method, at) => Asked::Places(file, state, method, at),
-        Kind::Hover(word) => Asked::Hover(file, state, word),
+        Kind::Places(method, at) => Asked::Places(file, revision, method, at),
+        Kind::Hover(word) => Asked::Hover(file, revision, word),
         Kind::Parent(interface) => Asked::Parent(file, interface),
-        Kind::Complete => Asked::Complete(file, state),
-        Kind::Info(word) => Asked::Info(file, state, word),
+        Kind::Complete => Asked::Complete(file, revision),
+        Kind::Info(word) => Asked::Info(file, revision, word),
     };
     service.asked.insert(id, asked);
 }

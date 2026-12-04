@@ -228,6 +228,7 @@ impl App {
         self.session.unfold = dirs.into_iter().collect();
         self.unfold();
         self.session.resumed = shown.filter(|_| self.tabs.is_empty() && !self.opening());
+        self.session.order = tabs.clone();
         for path in tabs {
             if self.tab_of(&path).is_none() {
                 self.history.untraced.insert(path.clone());
@@ -445,6 +446,8 @@ pub(super) struct Session {
     pub(super) unfold: HashSet<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
     pub(super) resumed: Option<PathBuf>,
+    /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
+    pub(super) order: Vec<PathBuf>,
     /// Недавние проекты на стартовом экране: каталог и его подпись.
     pub(super) recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
@@ -465,6 +468,7 @@ impl Default for Session {
             keep_due: false,
             unfold: HashSet::new(),
             resumed: None,
+            order: Vec::new(),
             recent: Vec::new(),
             picked: 0,
             chooser: Chooser::default(),

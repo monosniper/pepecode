@@ -9,80 +9,7 @@ use std::{
 };
 
 use super::{App, archives::ArchiveView, pdfview::PdfView};
-use crate::{
-    paint::Zoom,
-    picture::Picture,
-    semantic::Token,
-    syntax::{Colors, Contracts, Heirs},
-};
-
-/// Семантические токены сервера и текст, к которому они относятся: его состояние и число строк.
-pub(super) struct Tokens {
-    pub(super) revision: u64,
-    pub(super) lines: usize,
-    pub(super) tokens: Arc<[Token]>,
-}
-
-impl Tokens {
-    /// Годятся ли токены для текста `buffer`: пока ответ о новом тексте не пришёл, остаются
-    /// прежние токены, если строк столько же, иначе цвета сервера мигали бы на каждую букву.
-    pub(super) fn fit(&self, buffer: &pepe_core::Buffer) -> bool {
-        self.revision == buffer.revision() || self.lines == buffer.line_count()
-    }
-}
-
-/// Знак у метода, реализующего метод интерфейса: строка метода, файл и место метода
-/// интерфейса.
-#[derive(Clone)]
-pub(super) struct Up {
-    pub(super) line: usize,
-    pub(super) file: PathBuf,
-    pub(super) at: pepe_core::Cursor,
-}
-
-/// Что известно о тексте файла вкладки из подсветки, сервера и git.
-#[derive(Default)]
-pub(super) struct Parsed {
-    /// Подсветка грамматики: токены сервера накладываются на неё при отрисовке строки.
-    pub(super) plain: Option<Arc<Colors>>,
-    pub(super) tokens: Option<Tokens>,
-    /// Места свёртки: первая и последняя строка.
-    pub(super) foldable: Arc<Vec<(usize, usize)>>,
-    /// Имена интерфейсов и их методов: у них знак реализаций.
-    pub(super) contracts: Arc<Contracts>,
-    /// Методы классов, реализующих интерфейс.
-    pub(super) heirs: Heirs,
-    /// Знаки перехода к методу интерфейса.
-    pub(super) ups: Vec<Up>,
-    /// Строки этих знаков для отрисовки: считаются вместе с ними, а не на каждом кадре.
-    pub(super) up_lines: Arc<Vec<usize>>,
-    /// Готовое для предпросмотра справа (Markdown, таблица), разобранное в фоне.
-    pub(super) preview: Option<crate::preview::Preview>,
-    /// Номер текста, разбор которого для предпросмотра уже спрошен.
-    pub(super) preview_asked: Option<u64>,
-    /// Строки, изменённые от ревизии просмотра, по сведениям git.
-    pub(super) changes: Arc<Vec<usize>>,
-    /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
-    pub(super) blame: Option<Arc<crate::git::Blames>>,
-    /// Номер последнего вопроса git о строках файла: ответы на прежние отбрасываются.
-    pub(super) blame_asked: u64,
-}
-
-impl Parsed {
-    /// Снимает всё, что получено разбором текста и ответами сервера о нём: цвета, токены,
-    /// свёртки и знаки интерфейсов. `true` - что-то было.
-    pub(super) fn forget_syntax(&mut self) -> bool {
-        let had = self.plain.is_some()
-            || !self.foldable.is_empty()
-            || !self.contracts.is_empty()
-            || !self.up_lines.is_empty();
-        (self.plain, self.tokens) = (None, None);
-        (self.foldable, self.contracts) = Default::default();
-        (self.heirs, self.ups, self.up_lines) = Default::default();
-
-        had
-    }
-}
+use crate::{paint::Zoom, picture::Picture};
 
 /// Вид вкладки вместо текста.
 pub(super) enum View {
@@ -359,40 +286,5 @@ mod tests {
         assert_eq!(kind("a.png"), ViewKind::Picture);
         assert_eq!(kind("a.php"), ViewKind::Text);
         assert!(kind("a.php").edits_text() && !kind("a.zip").edits_text());
-    }
-
-    #[test]
-    fn forgotten_syntax_leaves_no_signs_and_no_colors() {
-        let (mut app, _events) = crate::app::tests::with_tab("forget.php", "<?php\n");
-        let path = app.tabs[0].buffer().path().to_owned();
-        let parsed = app.parsed.entry(path.clone()).or_default();
-        parsed.plain = Some(Arc::new(vec![Arc::from([])]));
-        parsed.foldable = Arc::new(vec![(0, 1)]);
-        parsed.up_lines = Arc::new(vec![0]);
-        parsed.changes = Arc::new(vec![1]);
-        assert!(parsed.forget_syntax() && !parsed.forget_syntax());
-        let decor = app.decor(&app.tabs[0]);
-        assert!(decor.foldable.is_empty() && decor.contracts.is_empty() && decor.ups.is_empty());
-        assert!(decor.tints.is_none() && !app.parsed[&path].changes.is_empty());
-    }
-
-    #[test]
-    fn tokens_of_an_older_text_stay_while_the_line_count_holds() {
-        let (mut app, _events) = crate::app::tests::with_tab("tokens.php", "<?php\n$a;\n");
-        let path = app.tabs[0].buffer().path().to_owned();
-        let parsed = app.parsed.entry(path).or_default();
-        parsed.plain = Some(Arc::new(vec![Arc::from([]); 3]));
-        let buffer = app.tabs[0].buffer();
-        parsed.tokens = Some(Tokens {
-            revision: buffer.revision(),
-            lines: buffer.line_count(),
-            tokens: Arc::from([]),
-        });
-        let tokens = |app: &App| app.decor(&app.tabs[0]).tokens.is_some();
-        assert!(tokens(&app));
-        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
-        assert!(tokens(&app));
-        app.tabs[0].apply(pepe_core::Command::Insert("\n".into()));
-        assert!(!tokens(&app));
     }
 }

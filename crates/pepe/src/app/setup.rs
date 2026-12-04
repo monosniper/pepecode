@@ -553,16 +553,6 @@ impl App {
             None => self.redraw(),
         }
     }
-
-    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
-    /// порога.
-    pub(super) fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.tabs[index].buffer();
-        let language = Language::of(buffer.path())
-            .filter(|language| self.settings.languages[language.module()]);
-
-        language.filter(|language| buffer.len_bytes() <= language.limit())
-    }
 }
 
 /// Подпись строки языка `module` на экране настроек: включён ли он (`on`) и что с его

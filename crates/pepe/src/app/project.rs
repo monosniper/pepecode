@@ -178,17 +178,22 @@ impl App {
             self.watch(&dir);
         }
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
-            self.tabs.push(Editor::new(buffer));
-            self.text_changed(self.tabs.len() - 1);
-            self.blame(self.tabs.len() - 1);
-            self.diff(self.tabs.len() - 1);
-            let path = self.tabs[self.tabs.len() - 1].buffer().path().to_owned();
+            let paths = self.tabs.iter().map(|editor| editor.buffer().path());
+            let at = slot(&self.session.order, paths, buffer.path());
+            self.tabs.insert(at, Editor::new(buffer));
+            if at <= self.active && self.tabs.len() > 1 {
+                self.active += 1;
+            }
+            self.text_changed(at);
+            self.blame(at);
+            self.diff(at);
+            let path = self.tabs[at].buffer().path().to_owned();
             self.remerge(&path);
             if ViewKind::of(&path) == ViewKind::Video {
                 self.views.insert(path, View::Frame(None));
             }
 
-            self.tabs.len() - 1
+            at
         });
         // Первый открытый файл языка запускает его языковой сервер.
         if let Some(language) = self.language(index) {
@@ -208,8 +213,8 @@ impl App {
         self.place_peek();
         let path = self.tabs[index].buffer().path().to_owned();
         self.script_shown(&path);
-        // Вкладки прошлого сеанса открываются в произвольном порядке: показанной остаётся та,
-        // что была показана.
+        // Вкладки прошлого сеанса читаются в произвольном порядке: показанной остаётся та, что
+        // была показана.
         if let Some(shown) = self
             .session
             .resumed
@@ -220,6 +225,7 @@ impl App {
         }
         if !self.opening() {
             self.session.resumed = None;
+            self.session.order.clear();
         }
     }
 
@@ -307,7 +313,7 @@ impl App {
     pub(super) fn forget_path(&mut self, path: &Path) {
         self.file_ops.disk.remove(path);
         self.shut(path);
-        self.parsed.remove(path);
+        self.known.remove(path);
         self.defs.parents.retain(|(file, _), _| file != path);
         self.views.remove(path);
         self.file_ops.stamps.remove(path);
@@ -616,6 +622,22 @@ impl App {
 
 /// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
 /// та же, что была, а после закрытия показанной - её правая соседка или последняя.
+/// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
+/// сеанса, стоящей в нём дальше неё; остальные - в конец.
+fn slot<'a>(order: &[PathBuf], tabs: impl Iterator<Item = &'a Path>, path: &Path) -> usize {
+    let rank = |path: &Path| order.iter().position(|known| known == path);
+    let own = rank(path);
+    let mut count = 0;
+    for tab in tabs {
+        if own.is_some_and(|own| rank(tab).is_some_and(|other| other > own)) {
+            return count;
+        }
+        count += 1;
+    }
+
+    count
+}
+
 fn after_close(active: usize, closed: usize, left: usize) -> usize {
     if closed < active || active == left {
         active.saturating_sub(1)
@@ -674,6 +696,19 @@ mod tests {
         assert_eq!(after_close(1, 1, 3), 1);
         assert_eq!(after_close(3, 3, 3), 2);
         assert_eq!(after_close(0, 0, 0), 0);
+    }
+
+    #[test]
+    fn session_tabs_take_their_places_whatever_order_they_are_read_in() {
+        let order: Vec<PathBuf> = ["/a", "/b", "/c"].map(PathBuf::from).into();
+        let at =
+            |tabs: &[&str], path: &str| slot(&order, tabs.iter().map(Path::new), Path::new(path));
+        assert_eq!(at(&[], "/c"), 0);
+        assert_eq!(at(&["/c"], "/a"), 0);
+        assert_eq!(at(&["/a", "/c"], "/b"), 1);
+        // Файл не из сеанса встаёт в конец, вкладки не из сеанса не мешают.
+        assert_eq!(at(&["/a", "/c"], "/x"), 2);
+        assert_eq!(at(&["/x", "/c"], "/b"), 1);
     }
 
     #[test]

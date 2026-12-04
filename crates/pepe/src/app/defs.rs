@@ -210,7 +210,7 @@ impl App {
     /// интерфейсе спрашивается один раз; сервер, который не готов, спросят позже.
     pub(super) fn resolve(&mut self, path: &Path) {
         self.raise(path);
-        let heirs = self.parsed.get(path).map(|parsed| &parsed.heirs);
+        let heirs = self.known.get(path).map(|parsed| &parsed.heirs);
         let (Some(index), Some(heirs)) = (self.tab_of(path), heirs) else {
             return;
         };
@@ -251,7 +251,7 @@ impl App {
     /// Пересчитывает знаки перехода к методу интерфейса у методов файла `path` по тому, что
     /// известно об интерфейсах его классов.
     pub(super) fn raise(&mut self, path: &Path) {
-        let heirs = (self.parsed.get(path))
+        let heirs = (self.known.get(path))
             .map(|parsed| parsed.heirs.as_slice())
             .unwrap_or_default();
         let ups = heirs.iter().filter_map(|heir| {
@@ -264,7 +264,7 @@ impl App {
                 .as_ref()?;
             let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
 
-            Some(super::view::Up {
+            Some(super::text::Up {
                 line: *line,
                 file: target.clone(),
                 at: Cursor {
@@ -274,7 +274,7 @@ impl App {
             })
         });
         let ups: Vec<_> = ups.collect();
-        let parsed = self.parsed.entry(path.to_owned()).or_default();
+        let parsed = self.known.entry(path.to_owned()).or_default();
         let mut lines: Vec<usize> = ups.iter().map(|up| up.line).collect();
         lines.sort_unstable();
         parsed.up_lines = std::sync::Arc::new(lines);
@@ -287,13 +287,13 @@ impl App {
     pub(super) fn answered_hover(
         &mut self,
         file: PathBuf,
-        state: u64,
+        revision: u64,
         word: (usize, usize, usize),
         found: bool,
     ) {
         let editor = self.tabs.get(self.active);
         let same = editor.is_some_and(|editor| {
-            editor.buffer().path() == file && editor.buffer().revision() == state
+            editor.buffer().path() == file && editor.buffer().revision() == revision
         });
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
         let pointed =
@@ -355,6 +355,24 @@ impl App {
         });
     }
 
+    /// Файл `path` изменился: методы, прочитанные из него как из файла интерфейса, забываются,
+    /// а классы, ссылавшиеся на них, спрашивают о своих интерфейсах заново.
+    pub(super) fn forget_declared(&mut self, path: &Path) {
+        self.defs.declared.remove(path);
+        let mut files = Vec::new();
+        self.defs.parents.retain(|(file, _), parent| {
+            let stale = parent.as_ref().is_some_and(|(target, _)| target == path);
+            if stale && !files.contains(file) {
+                files.push(file.clone());
+            }
+
+            !stale
+        });
+        for file in files {
+            self.resolve(&file);
+        }
+    }
+
     /// Методы интерфейса `interface`, названного в файле `file`, прочитаны.
     pub(super) fn parented(&mut self, file: PathBuf, interface: String, parent: Parent) {
         (self.defs.declared).insert(parent.0.clone(), Arc::clone(&parent.1));
@@ -368,12 +386,12 @@ impl App {
         self.raise(&file);
     }
 
-    /// Ответ о местах определения, реализации или использования для файла `file`
-    /// в состоянии `state`, список - у точки `at`. Ответ о файле, с которого ушли или который
+    /// Ответ о местах определения, реализации или использования для файла `file` с номером
+    /// текста `revision`, список - у точки `at`. Ответ о файле, с которого ушли или который
     /// правили, отбрасывается.
     pub(super) fn answered_places(
         &mut self,
-        (file, state): (PathBuf, u64),
+        (file, revision): (PathBuf, u64),
         method: Places,
         at: Spot,
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
@@ -381,7 +399,7 @@ impl App {
         self.rest();
         let editor = self.tabs.get(self.active);
         if editor.is_none_or(|editor| {
-            editor.buffer().path() != file || editor.buffer().revision() != state
+            editor.buffer().path() != file || editor.buffer().revision() != revision
         }) {
             return;
         }
@@ -526,7 +544,29 @@ mod tests {
         let parent = (PathBuf::from("/p/Contract.php"), Arc::new(Vec::new()));
         app.parented(closed.clone(), "Contract".into(), parent);
         assert!(app.defs.declared.contains_key(Path::new("/p/Contract.php")));
-        assert!(app.defs.parents.is_empty() && !app.parsed.contains_key(&closed));
+        assert!(app.defs.parents.is_empty() && !app.known.contains_key(&closed));
+    }
+
+    #[test]
+    fn changed_interface_file_takes_its_methods_away() {
+        let (mut app, _events) = crate::app::tests::with_tab("class.php", "<?php\n");
+        let file = app.tabs[0].buffer().path().to_owned();
+        let place = |line| crate::syntax::Place { line, column: 0 };
+        app.known.entry(file.clone()).or_default().heirs = vec![crate::syntax::Heir {
+            method: place(3),
+            method_name: "run".into(),
+            interface: place(1),
+            interface_name: "Contract".into(),
+        }];
+        let contract = PathBuf::from("/p/Contract.php");
+        let methods = Arc::new(vec![("run".to_owned(), 7, 4)]);
+        app.parented(file.clone(), "Contract".into(), (contract.clone(), methods));
+        assert_eq!(app.known[&file].ups.len(), 1);
+        app.forget_declared(Path::new("/p/Other.php"));
+        assert_eq!(app.known[&file].ups.len(), 1);
+        app.forget_declared(&contract);
+        assert!(app.known[&file].ups.is_empty() && app.defs.declared.is_empty());
+        assert!(app.defs.parents.is_empty());
     }
 
     #[test]

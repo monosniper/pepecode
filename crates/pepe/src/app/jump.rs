@@ -268,4 +268,22 @@ mod tests {
         assert_eq!(app.active, 0);
         assert!(app.history.back.is_empty());
     }
+
+    #[test]
+    fn resumed_tabs_keep_the_session_order() {
+        let (mut app, _events) = headless();
+        let (a, b, c) = (read("first.txt"), read("second.txt"), read("third.txt"));
+        let paths = vec![
+            a.path().to_owned(),
+            b.path().to_owned(),
+            c.path().to_owned(),
+        ];
+        app.resume(Vec::new(), paths.clone(), Some(paths[1].clone()));
+        app.show(c);
+        app.show(b);
+        app.show(a);
+        let tabs: Vec<_> = app.tabs.iter().map(|tab| tab.buffer().path()).collect();
+        assert_eq!(tabs, paths);
+        assert_eq!(app.active, 1);
+    }
 }

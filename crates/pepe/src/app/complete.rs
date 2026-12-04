@@ -112,13 +112,13 @@ impl App {
         self.show_completion(file, items, typing);
     }
 
-    /// Ответ языкового сервера о вариантах для файла `file` в состоянии текста `state`.
-    pub(super) fn completed(&mut self, file: PathBuf, state: u64, result: &Value) {
+    /// Ответ языкового сервера о вариантах для файла `file` с номером текста `revision`.
+    pub(super) fn completed(&mut self, file: PathBuf, revision: u64, result: &Value) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
-        if editor.buffer().path() != file || editor.buffer().revision() != state {
+        if editor.buffer().path() != file || editor.buffer().revision() != revision {
             return;
         }
         // Открытое за это время меню другого вида ответ не затирает.

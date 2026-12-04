@@ -1,5 +1,5 @@
-//! Окно и цикл событий: кадр, применение команд, прокрутка колесом и тачпадом, маршрутизация
-//! событий фоновых потоков по модулям.
+//! Окно и цикл событий: кадр, применение команд, маршрутизация событий фоновых потоков по
+//! модулям.
 
 use std::{
     collections::HashMap,
@@ -290,7 +290,7 @@ struct App {
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
-    parsed: HashMap<PathBuf, view::Parsed>,
+    known: HashMap<PathBuf, text::Known>,
     /// Очередь потока разбора для предпросмотра справа.
     preview_queue: Option<Sender<pepe_core::Snapshot>>,
     /// Настройки, которые сейчас действуют.
@@ -369,7 +369,7 @@ impl App {
             )),
             views: HashMap::new(),
             shown_frame: None,
-            parsed: HashMap::new(),
+            known: HashMap::new(),
             preview_queue: None,
             settings: settings.clone(),
             setup: setup::Setup::default(),
@@ -479,7 +479,7 @@ impl App {
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
     /// интерфейсу. Их хватает проверке попадания указателя.
     fn signs(&self, editor: &Editor) -> paint::Decor {
-        let parsed = self.parsed.get(editor.buffer().path());
+        let parsed = self.known.get(editor.buffer().path());
 
         parsed.map_or_else(Default::default, |parsed| paint::Decor {
             foldable: Arc::clone(&parsed.foldable),
@@ -494,7 +494,7 @@ impl App {
     fn decor(&self, editor: &Editor) -> paint::Decor {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        if let Some(parsed) = self.parsed.get(path) {
+        if let Some(parsed) = self.known.get(path) {
             decor.tints = parsed.plain.clone();
             decor.tokens = (parsed.tokens.as_ref())
                 .filter(|known| known.fit(editor.buffer()))
@@ -845,7 +845,7 @@ impl App {
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
-            let ready = self.parsed.get(editor.buffer().path());
+            let ready = self.known.get(editor.buffer().path());
             match ready.and_then(|parsed| parsed.preview.clone()) {
                 Some(Preview::Table(shape)) => {
                     self.painter.table(&mut aside, scale, editor, &shape)
@@ -1773,14 +1773,14 @@ mod tests {
         app.preview_shown = false;
         app.text_changed(0);
         assert!(
-            app.parsed
+            app.known
                 .get(&path)
                 .is_none_or(|parsed| parsed.preview_asked.is_none())
         );
         app.preview_shown = true;
         app.ask_preview();
         let revision = app.tabs[0].buffer().revision();
-        assert_eq!(app.parsed[&path].preview_asked, Some(revision));
+        assert_eq!(app.known[&path].preview_asked, Some(revision));
     }
 
     #[test]
