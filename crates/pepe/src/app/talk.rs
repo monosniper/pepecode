@@ -159,10 +159,8 @@ impl App {
 
     /// Подпись в строке статуса, пока хоть один чат занят ходом.
     fn toil(&mut self) {
-        self.busy.work.retain(|&work| work != Work::Chatting);
-        if self.talk.chats.values().any(|(_, turns)| *turns > 0) {
-            self.busy.work.push(Work::Chatting);
-        }
+        let chatting = self.talk.chats.values().any(|(_, turns)| *turns > 0);
+        self.busy.set(Work::Chatting, chatting);
         self.redraw();
     }
 

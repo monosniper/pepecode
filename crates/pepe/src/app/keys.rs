@@ -111,7 +111,7 @@ impl App {
                 'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
                 // Правка текста, пока клавиши принимает панель файлов, шла бы вслепую, а пока
                 // открывается файл - в прежний.
-                'z' | 'y' | 'a' | 'x' | 'v' if self.browsing || self.opening() => {}
+                'z' | 'y' | 'a' | 'x' | 'v' | 'd' if self.browsing || self.opening() => {}
                 // Удержание клавиши не ставит запись в очередь повторно.
                 's' if !event.repeat && !self.tabs.is_empty() => {
                     // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
@@ -120,9 +120,7 @@ impl App {
                     let next = self.guard.save(None);
                     self.follow(next, event_loop);
                 }
-                'd' if !self.browsing && !self.opening() => {
-                    self.act(Command::Duplicate, Follow::Reveal);
-                }
+                'd' => self.act(Command::Duplicate, Follow::Reveal),
                 'z' if shift => self.act(Command::Redo, Follow::Reveal),
                 'z' => self.act(Command::Undo, Follow::Reveal),
                 'y' => self.act(Command::Redo, Follow::Reveal),

@@ -219,7 +219,7 @@ impl App {
         }
     }
 
-    /// Нужен ли кадр для `paint::Hover`: подсветка кнопки распаковки.
+    /// Подсветка кнопки распаковки под указателем.
     pub(super) fn archive_hover(&mut self) -> Option<paint::Hover> {
         self.over_unpack().then_some(paint::Hover::Unpack)
     }

@@ -277,7 +277,7 @@ impl App {
     ) {
         self.lsp.providing.remove(&module);
         if self.lsp.providing.is_empty() {
-            self.busy.work.retain(|&work| work != Work::Providing);
+            self.busy.set(Work::Providing, false);
         }
         match command {
             Ok(command) => {
@@ -548,20 +548,18 @@ impl App {
 
             service.wanted.is_some() || service.asked.values().any(places)
         };
-        self.busy
-            .work
-            .retain(|&work| ![Work::Defining, Work::Indexing, Work::Referencing].contains(&work));
-        if self.lsp.services.values().any(Service::scanning) {
-            self.busy.work.push(Work::Indexing);
-        } else if self.lsp.services.values().any(waiting) {
-            self.busy.work.push(Work::Defining);
-        } else if self
-            .lsp
-            .services
-            .values()
-            .any(|service| service.indexing.busy())
-        {
-            self.busy.work.push(Work::Referencing);
+        let services = || self.lsp.services.values();
+        let now = if services().any(Service::scanning) {
+            Some(Work::Indexing)
+        } else if services().any(waiting) {
+            Some(Work::Defining)
+        } else if services().any(|service| service.indexing.busy()) {
+            Some(Work::Referencing)
+        } else {
+            None
+        };
+        for work in [Work::Defining, Work::Indexing, Work::Referencing] {
+            self.busy.set(work, now == Some(work));
         }
         self.redraw();
     }

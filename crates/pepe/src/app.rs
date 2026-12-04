@@ -511,23 +511,14 @@ impl App {
         self.point();
         self.aim();
         let gliding = self.glide_lists(now) | self.pdf_step(now) | self.archive_step(now);
-        if self.sideways.is_gliding() {
-            let columns = self.sideways.step(now);
-            // Доезд упёрся в край строк.
-            if columns != 0.0 && !self.slide(columns) {
-                self.sideways.stop();
-            }
-        }
-        if self.scroller.is_gliding() {
-            let lines = self.scroller.step(now);
-            // Доезд упёрся в край файла.
-            if let Some(editor) = self.tabs.get_mut(self.active)
-                && lines != 0.0
-                && !editor.apply(Command::Scroll(lines))
-            {
-                self.scroller.stop();
-            }
-        }
+        // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
+        let mut sideways = std::mem::replace(&mut self.sideways, Scroller::new(now));
+        sideways.glide(now, |columns| self.slide(columns));
+        self.sideways = sideways;
+        let mut editor = self.tabs.get_mut(self.active);
+        (self.scroller).glide(now, |lines| {
+            (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
+        });
         if let Some(editor) = self.tabs.get(self.active)
             && std::mem::replace(&mut self.shown, editor.top()) != editor.top()
         {
@@ -607,6 +598,7 @@ impl App {
         let maximized = surface.window().is_maximized();
         let size = surface.window().inner_size();
         let scale = scale(surface.window(), self.split);
+        let layout = layout(surface.window(), self.split);
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
         else {
@@ -617,24 +609,6 @@ impl App {
         surface.window().pre_present_notify();
         let mut frame = surface.buffer_mut()?;
         let stride = size.width as usize;
-        let Split {
-            panel,
-            tab_rows,
-            blame,
-            preview,
-            share,
-            ..
-        } = self.split;
-        let preview = if preview { share } else { 0.0 };
-        let layout = paint::layout(
-            stride,
-            size.height as usize,
-            scale,
-            panel,
-            tab_rows,
-            blame,
-            preview,
-        );
         // Экран настроек стоит на месте редактора.
         let editor = self.tabs.get(self.active).filter(|_| self.setup.is_none());
         // Под окошком поиска по проекту - вкладка, показанная до него: показанная сейчас
@@ -989,17 +963,7 @@ impl App {
         let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
             return;
         };
-        let edits = matches!(
-            command,
-            Command::Type(_)
-                | Command::Insert(_)
-                | Command::NewLine
-                | Command::Indent
-                | Command::Delete(_)
-                | Command::Duplicate
-                | Command::Undo
-                | Command::Redo
-        );
+        let edits = command.changes_text();
         // Под вопросом о файле текст не правится, пока не выбран ответ: ответ - о нынешнем тексте.
         if edits && asking {
             return;
@@ -1133,7 +1097,7 @@ impl App {
 
     /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
     fn steps(&self, step: usize) -> Vec<(String, String)> {
-        let spent = self.busy.since.map_or(0, |since| since.elapsed().as_secs());
+        let spent = self.busy.spent(Work::Viewing);
         let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
         let rows = crate::review::STEPS
             .iter()
@@ -1149,7 +1113,7 @@ impl App {
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
     fn spin(&self) -> Option<(usize, Instant)> {
-        let since = self.busy.since.filter(|_| !self.busy.work.is_empty())?;
+        let since = self.busy.since.filter(|_| !self.busy.is_empty())?;
         let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
 
         Some((frame as usize, since + SPIN * (frame + 1)))
@@ -1180,9 +1144,10 @@ impl App {
     fn status(&self) -> String {
         let failure =
             (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
+        let shown = self.busy.shown();
         let work = working(Working {
-            work: self.busy.work.first().copied(),
-            spent: self.busy.since.map_or(0, |since| since.elapsed().as_secs()),
+            work: shown.map(|(work, _)| work),
+            spent: shown.map_or(0, |(_, spent)| spent),
             frame: self.spin().map_or(0, |(frame, _)| frame),
             indexed: self.lsp.indexed,
             permit: (self.talk.permits.front()).map(|permit| permit.about.as_str()),
@@ -1286,11 +1251,11 @@ impl App {
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
     /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
     pub(super) fn opening(&self) -> bool {
-        self.busy.work.contains(&Work::Opening)
+        self.busy.has(Work::Opening)
     }
 
     fn begin(&mut self, work: Work) {
-        self.busy.work.push(work);
+        self.busy.start(work);
         self.redraw();
     }
 
@@ -1338,9 +1303,7 @@ impl ApplicationHandler<Event> for App {
             Event::Found(..) | Event::Files(_) | Event::Chats(_) => Some(Work::Searching),
             _ => None,
         };
-        if let Some(at) = done.and_then(|done| self.busy.work.iter().position(|&work| work == done))
-        {
-            self.busy.work.remove(at);
+        if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
         }
         match event {
@@ -1460,7 +1423,7 @@ impl ApplicationHandler<Event> for App {
             .then(|| self.session.kept_at + welcome::KEEP);
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
-        self.busy.since = match self.busy.work.is_empty() {
+        self.busy.since = match self.busy.is_empty() {
             true => None,
             false => self.busy.since.or(Some(Instant::now())),
         };

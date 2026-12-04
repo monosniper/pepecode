@@ -80,6 +80,26 @@ pub enum Command {
     Saved(u64),
 }
 
+impl Command {
+    /// Делает ли команда новую правку текста.
+    pub fn edits_text(&self) -> bool {
+        matches!(
+            self,
+            Command::Type(_)
+                | Command::Insert(_)
+                | Command::NewLine
+                | Command::Indent
+                | Command::Delete(_)
+                | Command::Duplicate
+        )
+    }
+
+    /// Меняет ли команда текст: новая правка, отмена или возврат.
+    pub fn changes_text(&self) -> bool {
+        self.edits_text() || matches!(self, Command::Undo | Command::Redo)
+    }
+}
+
 /// Правка текста и то, что нужно для её отмены.
 struct Edit {
     id: u64,
@@ -231,17 +251,10 @@ impl Editor {
     /// Возвращает, изменилось ли что-либо из видимого: текст, курсор, выделение,
     /// область просмотра, признак несохранённых правок.
     pub fn apply(&mut self, command: Command) -> bool {
-        let edits = matches!(
-            command,
-            Command::Type(_)
-                | Command::Insert(_)
-                | Command::NewLine
-                | Command::Indent
-                | Command::Delete(_)
-                | Command::Duplicate
-        );
         // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск.
-        if edits && !self.buffer.supported {
+        // Проверка здесь, а не только в `edit`: парные скобки и цель курсора у правящих команд
+        // двигают курсор и без `edit`.
+        if command.edits_text() && !self.buffer.supported {
             return false;
         }
         let typed = matches!(command, Command::Type(_));
@@ -589,7 +602,6 @@ impl Editor {
 
     /// Заменяет символы `range` на `text` и ставит курсор после вставленного.
     fn edit(&mut self, range: Range<usize>, text: &str, typed: bool) -> bool {
-        // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск.
         if (range.is_empty() && text.is_empty()) || !self.buffer.supported {
             return false;
         }
@@ -1066,7 +1078,6 @@ mod tests {
         }));
     }
 
-    /// Текст буфера с переводами строк, как он был бы записан на диск.
     #[test]
     fn every_typed_letter_changes_the_revision() {
         let mut editor = Editor::new(buffer("revision", "x"));

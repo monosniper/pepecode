@@ -303,7 +303,7 @@ impl App {
     /// на той же ветке.
     pub(super) fn branched(&mut self, names: Option<Vec<String>>) {
         let Some(names) = names else {
-            self.busy.work.retain(|&work| work != Work::Branching);
+            self.busy.set(Work::Branching, false);
             return self.redraw();
         };
         let asking = (self.find.prompt.as_ref())
