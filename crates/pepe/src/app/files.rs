@@ -16,18 +16,8 @@ use super::{App, Ask, Event, Prompt, Stamp};
 use crate::{
     process::{self, LOCAL},
     settings,
+    util::moved,
 };
-
-/// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
-pub(super) fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
-    let rest = path.strip_prefix(old).ok()?;
-
-    // Путь самого файла совпадает с прежним целиком: остатка нет.
-    Some(match rest.as_os_str().is_empty() {
-        true => new.to_owned(),
-        false => new.join(rest),
-    })
-}
 
 /// Что сделано с файлом или каталогом на диске.
 pub enum Filed {
@@ -279,6 +269,9 @@ impl App {
             Filed::Moved(old, new) => {
                 log!("переименован {} в {}", old.display(), new.display());
                 self.history.moved(&old, &new);
+                if let Some(watcher) = &mut self.watcher {
+                    watcher.moved(&old, &new);
+                }
                 for index in 0..self.tabs.len() {
                     let path = self.tabs[index].buffer().path().to_owned();
                     let Some(moved) = moved(&path, &old, &new) else {

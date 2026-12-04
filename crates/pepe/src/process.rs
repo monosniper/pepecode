@@ -2,10 +2,11 @@
 
 use std::{
     ffi::OsStr,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::unix::process::CommandExt,
     path::Path,
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -16,18 +17,22 @@ pub const LOCAL: Duration = Duration::from_secs(20);
 /// Убивает процесс вместе с его группой: с обёрткой запуска и потомками. Сигналы уходят сразу,
 /// а конца процессов ждёт фоновый поток.
 pub fn end(mut process: Child) {
-    let group = format!("-{}", process.id());
-    // Группа, которая уже завершилась сама, - не повод писать в терминал редактора.
-    let killer = Command::new("kill")
-        .args(["-KILL", "--", &group])
-        .stderr(Stdio::null())
-        .spawn();
+    let killer = kill_group(process.id());
     // Ошибка означает, что процесс уже завершился сам.
     let _ = process.kill();
     thread::spawn(move || {
         let _ = killer.map(|mut killer| killer.wait());
         let _ = process.wait();
     });
+}
+
+/// Шлёт KILL группе процессов `group`; группа жива, пока в ней есть хоть один процесс.
+fn kill_group(group: u32) -> std::io::Result<Child> {
+    // Группа, которая уже завершилась сама, - не повод писать в терминал редактора.
+    Command::new("kill")
+        .args(["-KILL", "--", &format!("-{group}")])
+        .stderr(Stdio::null())
+        .spawn()
 }
 
 /// Что сказала завершившаяся программа: успешно ли, её stdout и stderr.
@@ -37,8 +42,10 @@ pub struct Ran {
     pub failed: String,
 }
 
-/// Запускает программу в своей группе процессов и ждёт её не дольше `limit`: дольше - группа
-/// убивается целиком, с потомками (`ssh`, `git-remote-https`), державшими каналы вывода.
+/// Запускает программу в своей группе процессов и ждёт её и её вывода не дольше `limit`: дольше -
+/// группа убивается целиком, с потомками (`ssh`, `git-remote-https`, фоновый процесс),
+/// державшими каналы вывода. Программа, вышедшая в срок, - успех или отказ по её коду выхода,
+/// с выводом, прочитанным к сроку.
 /// Ввода с экрана она не ждёт: пароль не спрашивается ни в терминале, ни окном. `input` уходит
 /// в её stdin. `Err` - не запустилась или не уложилась в срок.
 pub fn run(
@@ -107,14 +114,24 @@ fn launch(
     let mut child = command
         .spawn()
         .map_err(|error| format!("не удалось запустить {}: {error}", program.display()))?;
-    // Вывод читают отдельные потоки: заполненный канал остановил бы программу.
+    // Вывод читают отдельные потоки: заполненный канал остановил бы программу. Прочитанное
+    // копится в общем буфере: его забирают, не дожидаясь конца канала.
     let read = |mut pipe: Box<dyn Read + Send>| {
-        thread::spawn(move || {
-            let mut said = Vec::new();
-            let _ = pipe.read_to_end(&mut said);
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&got);
+        let reader = thread::spawn(move || {
+            let mut chunk = [0; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(size) => lock(&sink).extend_from_slice(&chunk[..size]),
+                    Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
 
-            said
-        })
+        (got, reader)
     };
     let said = child.stdout.take().map(|pipe| read(Box::new(pipe)));
     let failed = child.stderr.take().map(|pipe| read(Box::new(pipe)));
@@ -124,25 +141,46 @@ fn launch(
         thread::spawn(move || stdin.write_all(input.as_bytes()));
     }
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < limit => thread::sleep(Duration::from_millis(20)),
-            _ => {
-                end(child);
-                break None;
+    let read_all = || {
+        [&said, &failed]
+            .into_iter()
+            .flatten()
+            .all(|(_, reader)| reader.is_finished())
+    };
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(exited) => status = exited,
+                Err(_) => break,
             }
         }
+        if status.is_some() && read_all() || started.elapsed() >= limit {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    match status {
+        None => end(child),
+        // Программа вышла, а канал вывода держит её потомок.
+        Some(_) if !read_all() => {
+            let _ = kill_group(child.id()).map(|mut killer| killer.wait());
+        }
+        Some(_) => {}
+    }
+    let take = |reader: Option<(Arc<Mutex<Vec<u8>>>, _)>| {
+        reader.map_or_else(Vec::new, |(got, _)| std::mem::take(&mut *lock(&got)))
     };
-    let join = |reader: Option<thread::JoinHandle<Vec<u8>>>| {
-        reader
-            .and_then(|reader| reader.join().ok())
-            .unwrap_or_default()
-    };
-    let (said, failed) = (join(said), join(failed));
+    let (said, failed) = (take(said), take(failed));
     let status = status.ok_or_else(|| format!("нет ответа за {} с", limit.as_secs()))?;
 
     Ok((status.success(), said, failed))
+}
+
+fn lock(bytes: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
+    bytes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Как `run`, но успех - это вывод программы, а отказ - её сообщение об ошибке.
@@ -208,5 +246,16 @@ mod tests {
         );
         assert!(held.is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
+        // Программа вышла, а фоновый потомок держит канал: срок тот же, вывод - прочитанный.
+        let started = Instant::now();
+        let left = call(
+            "sh",
+            &["-c", "echo готово; sleep 30 &"],
+            None,
+            None,
+            Duration::from_millis(200),
+        );
+        assert_eq!(left, Ok("готово\n".into()));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

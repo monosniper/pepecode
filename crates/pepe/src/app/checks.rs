@@ -279,7 +279,7 @@ fn scope(root: &Path, whole: bool) -> Vec<PathBuf> {
     let listed = match whole {
         true => output(&["ls-files", "-co", "--exclude-standard", "-z"]),
         false => {
-            let mut changed = output(&["diff", "--name-only", "-z", "HEAD"]);
+            let mut changed = output(&["diff", "--relative", "--name-only", "-z", "HEAD"]);
             changed.extend(output(&["ls-files", "-o", "--exclude-standard", "-z"]));
             changed
         }
@@ -651,6 +651,34 @@ mod tests {
         );
         assert_eq!(changed_lines(&root, &root.join("new.php"), "a\n"), None);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn changed_scope_of_a_subfolder_project_is_its_own_files() {
+        let repo = std::env::temp_dir().join(format!("pepe-scope-{}", std::process::id()));
+        let (project, other) = (repo.join("sub"), repo.join("other"));
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let git = |args: &[&str]| {
+            let done = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c"])
+                .arg("commit.gpgsign=false")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        fs::write(project.join("a.php"), "a\n").unwrap();
+        fs::write(other.join("a.php"), "a\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "a"]);
+        fs::write(project.join("a.php"), "b\n").unwrap();
+        fs::write(other.join("a.php"), "b\n").unwrap();
+        assert_eq!(scope(&project, false), [project.join("a.php")]);
+        let _ = fs::remove_dir_all(&repo);
     }
 
     #[test]

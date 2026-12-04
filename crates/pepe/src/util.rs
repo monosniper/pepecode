@@ -1,4 +1,6 @@
-//! Общие помощники: календарь и защита от паники разборщика чужих данных.
+//! Общие помощники: календарь, защита от паники разборщика чужих данных, путь после переезда.
+
+use std::path::{Path, PathBuf};
 
 /// Год, месяц и день (UTC) по числу секунд с начала 1970 года.
 pub fn date(seconds: u64) -> (u64, u64, u64) {
@@ -25,6 +27,17 @@ pub fn guarded<T>(failure: &str, work: impl FnOnce() -> Result<T, String>) -> Re
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
 
     done.unwrap_or_else(|_| Err(failure.to_owned()))
+}
+
+/// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
+pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(old).ok()?;
+
+    // Путь самого файла совпадает с прежним целиком: остатка нет.
+    Some(match rest.as_os_str().is_empty() {
+        true => new.to_owned(),
+        false => new.join(rest),
+    })
 }
 
 #[cfg(test)]

@@ -19,6 +19,15 @@ const SETTLE: Duration = Duration::from_millis(50);
 
 type Watched = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
 
+/// Переносит пути подписок внутри `old` в `new`.
+fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &Path) {
+    for dir in watched.values_mut() {
+        if let Some(moved) = crate::util::moved(dir, old, new) {
+            *dir = moved;
+        }
+    }
+}
+
 /// Путь, которого коснулось изменение.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
@@ -45,8 +54,20 @@ impl Watcher {
             let mut buffer = [0; 16 * 1024];
             loop {
                 let (mut paths, mut lost) = (BTreeMap::<PathBuf, bool>::new(), false);
-                let Ok(events) = inotify.read_events_blocking(&mut buffer) else {
-                    return;
+                // Прежние пути переименований по cookie: пара `MOVED_FROM` и `MOVED_TO`
+                // переносит подписки каталогов внутри переименованного.
+                let mut from = HashMap::<u32, PathBuf>::new();
+                let events = match inotify.read_events_blocking(&mut buffer) {
+                    Ok(events) => events,
+                    Err(error) => {
+                        log!("слежка за диском остановлена: {error}");
+                        let failed = format!(
+                            "слежка за диском остановлена: {error}; изменения на диске видны \
+                             при возврате в окно"
+                        );
+                        let _ = proxy.send_event(Event::Failed(failed));
+                        return;
+                    }
                 };
                 let mut take = |events: inotify::Events<'_>| {
                     let mut watched = shared.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -59,7 +80,14 @@ impl Watcher {
                                 .name
                                 .map_or_else(|| dir.clone(), |name| dir.join(name));
                             let presence = !(event.mask & !EventMask::CLOSE_WRITE).is_empty();
-                            *paths.entry(path).or_default() |= presence;
+                            *paths.entry(path.clone()).or_default() |= presence;
+                            if event.mask.contains(EventMask::MOVED_FROM) {
+                                from.insert(event.cookie, path);
+                            } else if event.mask.contains(EventMask::MOVED_TO)
+                                && let Some(old) = from.remove(&event.cookie)
+                            {
+                                retarget(&mut watched, &old, &path);
+                            }
                         }
                     }
                 };
@@ -100,6 +128,12 @@ impl Watcher {
         }
     }
 
+    /// Каталог `old` переименован в `new`: подписки внутри него получают новые пути.
+    pub fn moved(&mut self, old: &Path, new: &Path) {
+        let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
+        retarget(&mut watched, old, new);
+    }
+
     /// Снимает подписку на каталог `dir`.
     pub fn unwatch(&mut self, dir: &Path) {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
@@ -118,5 +152,31 @@ impl Watcher {
             // Каталог мог пропасть: подписка снята ядром.
             let _ = self.watches.remove(wd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moved_folder_reports_paths_under_its_new_name() {
+        let root = std::env::temp_dir().join(format!("pepe-watch-{}", std::process::id()));
+        let (old, new) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&old).unwrap();
+        let (sender, events) = std::sync::mpsc::channel();
+        let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| crate::app::Closed));
+        let mut watcher = Watcher::start(proxy).unwrap();
+        watcher.watch(&old);
+        std::fs::rename(&old, &new).unwrap();
+        watcher.moved(&old, &new);
+        std::fs::write(new.join("x"), "x").unwrap();
+        let wanted = new.join("x");
+        let seen = (0..20).any(|_| match events.recv_timeout(Duration::from_secs(1)) {
+            Ok(Event::Disk(changes, _)) => changes.iter().any(|change| change.path == wanted),
+            _ => false,
+        });
+        assert!(seen);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

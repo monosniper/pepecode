@@ -78,6 +78,7 @@ impl App {
     /// Показывает файл во вкладке, читая его в фоновом потоке; несуществующий файл сначала
     /// создаётся с текстом `template`.
     pub(super) fn load(&mut self, path: PathBuf, template: Option<String>) {
+        self.find.grep.loading.remove(&path);
         if let Some(index) = self.tab_of(&path) {
             return self.activate(index);
         }
@@ -143,7 +144,18 @@ impl App {
     }
 
     /// Прочитанный файл встаёт новой вкладкой; файл, уже открытый за время чтения, не дублируется.
+    /// Файл, с которого предпросмотр поиска ушёл за время чтения, отбрасывается.
     pub(super) fn show(&mut self, buffer: Buffer) {
+        let path = buffer.path();
+        let peeked = (self.find.grep.peek.as_ref()).and_then(|peek| peek.temporary.as_deref());
+        if self.find.grep.loading.remove(path)
+            && peeked != Some(path)
+            && self.tab_of(path).is_none()
+        {
+            let path = path.to_owned();
+            self.forget_path(&path);
+            return;
+        }
         log!(
             "открыт {}{}",
             buffer.path().display(),

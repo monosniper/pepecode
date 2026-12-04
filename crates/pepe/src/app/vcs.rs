@@ -358,7 +358,15 @@ impl App {
         self.review.listing_review = list;
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         thread::spawn(move || {
-            let range = ["diff", "--name-status", "--no-renames", "-z", &base, "HEAD"];
+            let range = [
+                "diff",
+                "--relative",
+                "--name-status",
+                "--no-renames",
+                "-z",
+                &base,
+                "HEAD",
+            ];
             let listed = git::run(&root, &range, LOCAL).unwrap_or_default();
             let hits = git::statuses(&listed).into_iter().map(|(status, file)| {
                 Hit::file(format!("{status}  {file}"), root.join(file), None)

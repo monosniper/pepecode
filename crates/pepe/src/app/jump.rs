@@ -72,7 +72,7 @@ impl History {
     /// Файл или каталог `old` переименован в `new`: места в нём ведут по новому пути.
     pub(super) fn moved(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
-            if let Some(moved) = super::files::moved(path, old, new) {
+            if let Some(moved) = crate::util::moved(path, old, new) {
                 *path = moved;
             }
         }

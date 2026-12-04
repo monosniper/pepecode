@@ -105,6 +105,9 @@ pub(super) struct Grep {
     pub(super) due: Option<Instant>,
     /// Предпросмотр, пока окошко открыто.
     pub(super) peek: Option<Peek>,
+    /// Файлы, открытые предпросмотром и ещё читающиеся: вкладкой встанет только тот, что к
+    /// приходу ещё показан предпросмотром.
+    pub(super) loading: HashSet<PathBuf>,
     /// Ничего не нашлось, а в проекте есть близкое имя: возможно, искали его.
     pub(super) guess: Option<String>,
 }
@@ -207,6 +210,9 @@ impl App {
         let Some(peek) = self.find.grep.peek.take() else {
             return;
         };
+        if keep && let Some(path) = &peek.temporary {
+            self.find.grep.loading.remove(path);
+        }
         if let Some(index) = (peek.temporary.as_ref())
             .filter(|_| !keep)
             .and_then(|path| self.tab_of(path))
@@ -260,7 +266,8 @@ impl App {
                 if let Some(peek) = &mut self.find.grep.peek {
                     peek.temporary = Some(path.clone());
                 }
-                self.open_file(path);
+                self.open_file(path.clone());
+                self.find.grep.loading.insert(path);
             }
         }
         self.redraw();
@@ -1082,5 +1089,35 @@ mod tests {
                 ("src/deep/b.rs", 0, 0, "needle", (0, 6)),
             ]
         );
+    }
+
+    #[test]
+    fn peek_shows_only_the_file_it_still_points_at() {
+        let dir = std::env::temp_dir().join(format!("pepe-peek-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        fs::write(&a, "a\n").unwrap();
+        fs::write(&b, "b\n").unwrap();
+        let (mut app, _events) = crate::app::tests::headless();
+        app.find.grep.lines = vec![
+            found(a.clone(), "a.txt".into(), 0, "a", 0, 1),
+            found(b.clone(), "b.txt".into(), 0, "b", 0, 1),
+        ]
+        .into();
+        app.start_peek();
+        app.peek_line();
+        app.find.grep.picked = 1;
+        app.peek_line();
+        app.show(pepe_core::Buffer::open(&b).unwrap());
+        app.show(pepe_core::Buffer::open(&a).unwrap());
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs[app.active].buffer().path(), b);
+        app.find.grep.picked = 0;
+        app.peek_line();
+        assert!(app.tabs.is_empty());
+        app.end_peek(false);
+        app.show(pepe_core::Buffer::open(&a).unwrap());
+        assert!(app.tabs.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
