@@ -224,7 +224,7 @@ pub fn target_name(path: &Path) -> String {
 }
 
 /// Распаковывает архив в `target`: вызывать не из UI-потока. Папка, оставшаяся пустой после
-/// отказа, удаляется: следующая попытка распакует в то же имя.
+/// отказа, и недописанный файл `.gz` удаляются: следующая попытка распакует в то же имя.
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String> {
     let unpacked = unpack(path, format, target);
     if unpacked.is_err() && format != Format::Gz {
@@ -273,9 +273,11 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
         Format::Gz => {
             let file = BufReader::new(File::open(path).map_err(text)?);
             let mut out = File::create(target).map_err(text)?;
-            std::io::copy(&mut flate2::read::GzDecoder::new(file), &mut out)
-                .map(|_| ())
-                .map_err(text)
+            let copied = std::io::copy(&mut flate2::read::GzDecoder::new(file), &mut out);
+            if copied.is_err() {
+                let _ = fs::remove_file(target);
+            }
+            copied.map(|_| ()).map_err(text)
         }
         Format::SevenZ => {
             let out = format!("-o{}", target.display());
@@ -311,6 +313,21 @@ mod tests {
         fs::write(&broken, "не архив").unwrap();
         let target = place.join("broken");
         let failed = extract(&broken, Format::Zip, &target).is_err();
+        let left = target.exists();
+        fs::remove_dir_all(&place).unwrap();
+
+        assert!(failed);
+        assert!(!left);
+    }
+
+    #[test]
+    fn failed_gz_leaves_no_cut_file() {
+        let place = std::env::temp_dir().join(format!("pepe-gunzip-{}", std::process::id()));
+        fs::create_dir_all(&place).unwrap();
+        let broken = place.join("broken.txt.gz");
+        fs::write(&broken, "не gzip").unwrap();
+        let target = place.join("broken.txt");
+        let failed = extract(&broken, Format::Gz, &target).is_err();
         let left = target.exists();
         fs::remove_dir_all(&place).unwrap();
 

@@ -4,6 +4,7 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
+    fmt::Write as _,
     fs,
     io::{BufRead, BufReader, Write},
     os::unix::{ffi::OsStringExt, process::CommandExt},
@@ -80,6 +81,7 @@ impl Server {
             .map_err(|error| format!("не удалось запустить \"{}\": {error}", shown(command)))?;
         let (pipe, output) = (process.stdin.take(), process.stdout.take());
         let (Some(mut pipe), Some(output)) = (pipe, output) else {
+            crate::process::end(process);
             return Err("у сервера нет каналов ввода и вывода".into());
         };
         let id = SERVERS.fetch_add(1, Ordering::Relaxed);
@@ -397,7 +399,8 @@ pub fn uri(path: &Path) -> String {
         if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
             uri.push(byte as char);
         } else {
-            uri.push_str(&format!("%{byte:02X}"));
+            // Запись в строку не отказывает.
+            let _ = write!(uri, "%{byte:02X}");
         }
     }
 

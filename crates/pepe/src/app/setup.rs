@@ -377,7 +377,8 @@ impl App {
                 let home = crate::dirs::home().unwrap_or_default();
                 return match script(&now.checks[number].command) {
                     Some(path) => {
-                        let path = std::path::PathBuf::from(settings::expand_home(&path, &home));
+                        // Проверка запускается в каталоге проекта: относительный путь - от него.
+                        let path = self.tree.root().join(settings::expand_home(&path, &home));
                         self.setup.shown = None;
                         self.load(path, None);
                     }

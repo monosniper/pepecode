@@ -1,6 +1,6 @@
 //! Картинка во вкладке: масштаб, сдвиг и кнопки масштаба внизу справа.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use super::{Canvas, Hover, Painter, Rect, blend, line_height};
 use crate::picture::Picture;
@@ -25,8 +25,8 @@ type ColumnsKey = (usize, usize, u32, u64);
 /// кадра перерисовывает пиксели в тот же буфер.
 #[derive(Default)]
 pub(super) struct Scaled {
-    /// Картинка, нарисованная в `pixels`.
-    of: Option<Arc<Picture>>,
+    /// Картинка, нарисованная в `pixels`; закрытая вкладка её отпускает.
+    of: Weak<Picture>,
     key: Option<Key>,
     pixels: Vec<u32>,
     /// Колонка картинки для каждой колонки области.
@@ -107,9 +107,10 @@ impl Painter {
     /// масштаба.
     pub(super) fn image(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: Shot) {
         let picture = shot.picture;
-        if !(self.scaled.of.as_ref()).is_some_and(|drawn| Arc::ptr_eq(drawn, picture)) {
+        let drawn = Arc::downgrade(picture);
+        if !self.scaled.of.ptr_eq(&drawn) {
             self.scaled.reset();
-            self.scaled.of = Some(Arc::clone(picture));
+            self.scaled.of = drawn;
         }
         let theme = self.theme;
         let room = (canvas.area.width, height);
