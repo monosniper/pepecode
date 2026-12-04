@@ -53,15 +53,7 @@ pub fn is_picture(path: &Path) -> bool {
 /// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
-    guarded("декодер картинки остановился с ошибкой", || decode(path))
-}
-
-/// Выполняет разбор чужого файла: паника разборщика становится ошибкой `failure`, а поток,
-/// открывающий файл, доходит до конца.
-pub fn guarded<T>(failure: &str, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-
-    done.unwrap_or_else(|_| Err(failure.to_owned()))
+    crate::util::guarded("декодер картинки остановился с ошибкой", || decode(path))
 }
 
 fn decode(path: &Path) -> Result<Picture, String> {

@@ -91,7 +91,7 @@ pub fn blame(porcelain: &str) -> Blames {
 
 /// Дата правки в виде `ДД.ММ.ГГГГ` (UTC) по числу секунд с начала 1970 года.
 pub fn date(time: u64) -> String {
-    let (year, month, day) = crate::log::date(time);
+    let (year, month, day) = crate::util::date(time);
 
     format!("{day:02}.{month:02}.{year}")
 }

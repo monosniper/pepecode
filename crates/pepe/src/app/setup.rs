@@ -344,7 +344,7 @@ impl App {
                 )
             }
             Act::CheckCode(number) => {
-                let home = std::env::var("HOME").unwrap_or_default();
+                let home = crate::dirs::home().unwrap_or_default();
                 return match script(&now.checks[number].command) {
                     Some(path) => {
                         let path = std::path::PathBuf::from(settings::expand_home(&path, &home));
@@ -373,7 +373,7 @@ impl App {
             return;
         };
         let script = folder.join(format!("{name}.sh"));
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = crate::dirs::home().unwrap_or_default();
         let shown = settings::shorten_home(&script, &home);
         self.store_all(vec![
             (format!("check.{name}"), format!("sh {shown} {{files}}")),

@@ -1,11 +1,9 @@
-//! Лог в файл через фоновый поток и каталог состояния редактора.
+//! Лог в файл через фоновый поток.
 
 use std::{
-    env,
     fmt::Arguments,
     fs::{self, File, OpenOptions},
     io::Write,
-    path::PathBuf,
     sync::{
         OnceLock,
         mpsc::{self, Sender},
@@ -24,14 +22,6 @@ enum Message {
 }
 
 static WRITER: OnceLock<Sender<Message>> = OnceLock::new();
-
-/// Каталог состояния редактора: `$XDG_STATE_HOME/pepe`, по умолчанию `~/.local/state/pepe`.
-pub fn state() -> Option<PathBuf> {
-    let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-    let state = state.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/state")))?;
-
-    Some(state.join("pepe"))
-}
 
 /// Запускает поток, пишущий лог в файл `pepe.log` каталога состояния: UI-поток диска не ждёт.
 /// Паника попадает в лог до завершения процесса.
@@ -98,7 +88,7 @@ macro_rules! log {
 
 /// Открывает лог на дописывание, отложив переполненный; второе - размер файла.
 fn open() -> Option<(File, u64)> {
-    let path = state()?.join("pepe.log");
+    let path = crate::dirs::state()?.join("pepe.log");
     fs::create_dir_all(path.parent()?).ok()?;
     if fs::metadata(&path).is_ok_and(|file| file.len() > LIMIT) {
         // Не удалось отложить старый лог - новый допишется в его конец.
@@ -119,7 +109,7 @@ fn open() -> Option<(File, u64)> {
 
 /// Время `seconds` от начала 1970 года по UTC в виде "2026-12-03 00:41:07.123".
 fn stamp(seconds: u64, millis: u32) -> String {
-    let (year, month, day) = date(seconds);
+    let (year, month, day) = crate::util::date(seconds);
     let time = seconds % 86400;
 
     format!(
@@ -128,25 +118,6 @@ fn stamp(seconds: u64, millis: u32) -> String {
         time / 60 % 60,
         time % 60
     )
-}
-
-/// Год, месяц и день (UTC) по числу секунд с начала 1970 года.
-pub fn date(seconds: u64) -> (u64, u64, u64) {
-    // Дата по числу дней: счёт от 1 марта 0000 года, в эрах по 400 лет.
-    let shifted = seconds / 86400 + 719_468;
-    let (era, day_of_era) = (shifted / 146_097, shifted % 146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month + 2) / 5 + 1;
-    let (month, carry) = if month < 10 {
-        (month + 3, 0)
-    } else {
-        (month - 9, 1)
-    };
-
-    (year_of_era + era * 400 + carry, month, day)
 }
 
 #[cfg(test)]

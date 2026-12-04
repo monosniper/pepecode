@@ -1,10 +1,6 @@
 //! Отчёт о подключениях для экрана настроек: git, GitHub, GitLab, ключи SSH.
 
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{env, fs, path::Path, time::Duration};
 
 use crate::{
     git,
@@ -113,8 +109,7 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             format!("  SSH: {}", ssh(gitlab)),
         ]);
     }
-    let keys =
-        env::var_os("HOME").and_then(|home| fs::read_dir(PathBuf::from(home).join(".ssh")).ok());
+    let keys = crate::dirs::home().and_then(|home| fs::read_dir(home.join(".ssh")).ok());
     let keys = keys.into_iter().flatten().flatten();
     let keys = keys.map(|entry| entry.file_name().to_string_lossy().into_owned());
     let mut keys: Vec<_> = keys.filter(|name| name.ends_with(".pub")).collect();

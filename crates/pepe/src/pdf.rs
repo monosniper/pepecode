@@ -81,7 +81,7 @@ pub fn open(path: &Path, proxy: Proxy) -> Result<Document, String> {
     }
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
-    let parsed = crate::picture::guarded("PDF не разобран", || {
+    let parsed = crate::util::guarded("PDF не разобран", || {
         let pdf = Pdf::new(bytes).map_err(|error| format!("PDF не разобран: {error:?}"))?;
         let pages = (pdf.pages().iter())
             .map(|page| page.render_dimensions())

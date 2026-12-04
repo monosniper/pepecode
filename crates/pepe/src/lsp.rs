@@ -220,12 +220,10 @@ pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
     else {
         return Ok(None);
     };
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or("не задан HOME")?;
-    let data = env::var_os("XDG_DATA_HOME").map_or(home.join(".local/share"), PathBuf::from);
+    let home = crate::dirs::home().ok_or("не задан HOME")?;
+    let data = crate::dirs::data().ok_or("не задан HOME")?;
 
-    provider(&home, &data.join("pepe/servers")).map(Some)
+    provider(&home, &data.join("servers")).map(Some)
 }
 
 /// PHPantom: из PATH либо готовая сборка с его страницы выпусков (архив с одним файлом).

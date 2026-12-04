@@ -2,7 +2,7 @@
 //! служебные ссылки, рабочий каталог в кэше редактора, ревизия сравнения; имена на диске.
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -45,7 +45,7 @@ pub fn prepare(
     target: &Target,
     step: &dyn Fn(usize),
 ) -> Result<(PathBuf, Option<String>, String), String> {
-    let cache = cache().ok_or("не найден каталог кэша: не задан HOME")?;
+    let cache = crate::dirs::cache().ok_or("не найден каталог кэша: не задан HOME")?;
     step(0);
     let (repository, reference, name) = match target {
         Target::Branch(branch) => {
@@ -198,14 +198,6 @@ fn repository(root: Option<&Path>, review: &Review, cache: &Path) -> Result<Path
     Ok(clone)
 }
 
-/// Каталог кэша редактора: `$XDG_CACHE_HOME/pepe`, по умолчанию `~/.cache/pepe`.
-fn cache() -> Option<PathBuf> {
-    let cache = env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
-    let cache = cache.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".cache")))?;
-
-    Some(cache.join("pepe"))
-}
-
 /// Имя каталога или ссылки git из произвольной строки: всё, кроме латинских букв, цифр и
 /// дефиса, становится `_`; хвост из хеша строки отличает строки, давшие одно имя.
 fn slug(name: &str) -> String {
@@ -214,28 +206,14 @@ fn slug(name: &str) -> String {
         .chars()
         .map(|sign| if keep(sign) { sign } else { '_' })
         .collect();
-    let hash = stable_hash(name.as_bytes()) as u32;
+    let hash = crate::dirs::stable_hash(name.as_bytes()) as u32;
 
     format!("{}-{hash:08x}", plain.trim_matches('_'))
-}
-
-/// Хеш FNV-1a: один и тот же при любой версии компилятора, поэтому им дополняются имена
-/// файлов и каталогов на диске.
-pub fn stable_hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn stable_hash_is_fnv_1a() {
-        assert_eq!(stable_hash(b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(stable_hash(b"a"), 0xaf63_dc4c_8601_ec8c);
-    }
 
     #[test]
     fn slug_is_a_single_name_and_differs_for_different_sources() {

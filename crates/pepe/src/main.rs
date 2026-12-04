@@ -10,6 +10,7 @@ mod chat;
 mod clipboard;
 mod connections;
 mod dialog;
+mod dirs;
 mod fuzzy;
 mod git;
 mod lsp;
@@ -26,6 +27,7 @@ mod semantic;
 mod settings;
 mod syntax;
 mod theme;
+mod util;
 mod video;
 mod watch;
 

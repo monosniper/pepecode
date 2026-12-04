@@ -3,7 +3,6 @@
 //! во вкладке.
 
 use std::{
-    env,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
     os::unix::process::CommandExt,
@@ -200,9 +199,7 @@ fn recorded(root: &Path, session: &str) -> Option<PathBuf> {
     let project = root
         .to_string_lossy()
         .replace(|sign: char| !sign.is_ascii_alphanumeric(), "-");
-    let sessions = PathBuf::from(env::var_os("HOME")?)
-        .join(".claude/projects")
-        .join(project);
+    let sessions = crate::dirs::home()?.join(".claude/projects").join(project);
 
     Some(sessions.join(format!("{session}.jsonl")))
 }
@@ -219,7 +216,7 @@ pub fn session() -> Result<String, String> {
 pub fn home() -> Option<&'static Path> {
     static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
 
-    HOME.get_or_init(|| Some(crate::log::state()?.join("chats")))
+    HOME.get_or_init(|| Some(crate::dirs::state()?.join("chats")))
         .as_deref()
 }
 

@@ -16,7 +16,7 @@ use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Event, Work, pane, scale};
-use crate::{dialog::Chooser, log, paint};
+use crate::{dialog::Chooser, paint};
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
 pub(super) const KEEP: Duration = Duration::from_secs(2);
@@ -48,7 +48,7 @@ impl App {
     pub(super) fn recall(&self) {
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let home = env::var("HOME").unwrap_or_default();
+            let home = crate::dirs::home().unwrap_or_default();
             let recent = recent().into_iter().filter(|path| path.is_dir());
             let recent = recent.map(|path| {
                 let label = crate::settings::shorten_home(&path, &home);
@@ -95,7 +95,7 @@ impl App {
     /// Файл прошлого сеанса проекта в каталоге состояния: по файлу на корень проекта.
     fn session(&self) -> Option<PathBuf> {
         Some(
-            log::state()?
+            crate::dirs::state()?
                 .join("sessions")
                 .join(session_name(self.tree.root())),
         )
@@ -153,7 +153,7 @@ impl App {
         let window = self
             .surface
             .as_ref()
-            .zip(log::state())
+            .zip(crate::dirs::state())
             .map(|(surface, state)| {
                 let (window, size) = (surface.window(), surface.window().inner_size());
                 let kept = match window.is_maximized() {
@@ -356,7 +356,7 @@ impl App {
 
 /// Файл со списком недавних проектов: по пути в строке, последний открытый первым.
 fn store() -> Option<PathBuf> {
-    Some(log::state()?.join("recent"))
+    Some(crate::dirs::state()?.join("recent"))
 }
 
 /// Проект, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
@@ -411,7 +411,7 @@ fn session_name(root: &Path) -> OsString {
     if bytes.len() <= 200 {
         return OsString::from_vec(bytes);
     }
-    let hash = crate::review::stable_hash(root.as_os_str().as_bytes());
+    let hash = crate::dirs::stable_hash(root.as_os_str().as_bytes());
     let mut name = bytes[bytes.len() - 180..].to_vec();
     name.extend(format!("-{hash:016x}").into_bytes());
 

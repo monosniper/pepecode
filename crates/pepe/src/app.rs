@@ -482,7 +482,7 @@ impl App {
             .with_decorations(false);
         // Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
         let kept =
-            crate::log::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
+            crate::dirs::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
         let size = kept.as_deref().and_then(|kept| {
             let (width, height) = kept.trim().split_once(' ')?;
 
@@ -512,12 +512,10 @@ impl App {
             if window.scale_factor() > 1.5 { 128 } else { 64 },
         );
         thread::spawn(move || {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            let path = format!(".local/share/icons/hicolor/{size}x{size}/apps/pepe.png");
+            let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
+            let path = crate::dirs::data_home().map(|data| data.join(path));
             // Без установленного значка заголовок остаётся без него.
-            if let Ok(picture) = crate::picture::open(&home.join(path)) {
+            if let Some(Ok(picture)) = path.map(|path| crate::picture::open(&path)) {
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 let _ = proxy.send_event(Event::Favicon(picture));
             }
