@@ -57,7 +57,14 @@ pub(super) enum Act {
 impl App {
     /// Показывает экран настроек на разделе `section`.
     pub(super) fn open_setup(&mut self, section: usize) {
-        self.setup = Some((section, 0));
+        let acts: Vec<Act> = (self.setup_rows(section).iter())
+            .map(|field| field.act)
+            .collect();
+        let first = match acts.first() {
+            Some(Act::Nothing) => pickable(&acts, 0, 1),
+            _ => 0,
+        };
+        self.setup = Some((section, first));
         self.card_styles();
         self.focus(false);
         if section == CONNECTIONS && self.report.is_empty() {
@@ -244,11 +251,15 @@ impl App {
         let Some((section, row)) = self.setup else {
             return;
         };
-        let last = self.setup_rows(section).len().saturating_sub(1);
+        let acts: Vec<Act> = (self.setup_rows(section).iter())
+            .map(|field| field.act)
+            .collect();
         match key {
             Key::Named(NamedKey::Escape) => self.setup = None,
-            Key::Named(NamedKey::ArrowDown) => self.setup = Some((section, (row + 1).min(last))),
-            Key::Named(NamedKey::ArrowUp) => self.setup = Some((section, row.saturating_sub(1))),
+            Key::Named(NamedKey::ArrowDown) => {
+                self.setup = Some((section, pickable(&acts, row, 1)))
+            }
+            Key::Named(NamedKey::ArrowUp) => self.setup = Some((section, pickable(&acts, row, -1))),
             Key::Named(NamedKey::Tab) => {
                 let step = if self.mouse.modifiers.shift_key() {
                     SECTIONS.len() - 1
@@ -269,7 +280,7 @@ impl App {
 
     /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.
     pub(super) fn setup_click(&mut self) {
-        let (Some((section, _)), Some(surface)) = (self.setup, &self.surface) else {
+        let (Some((section, picked)), Some(surface)) = (self.setup, &self.surface) else {
             return;
         };
         let window = surface.window();
@@ -278,7 +289,7 @@ impl App {
         let point = (self.mouse.at.x, self.mouse.at.y);
         match self
             .painter
-            .form_spot(point, scale, SECTIONS.len(), &rows, area)
+            .form_spot(point, scale, SECTIONS.len(), (&rows, picked), area)
         {
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, card)) => {
@@ -607,6 +618,19 @@ impl App {
     }
 }
 
+/// Строка, на которую встаёт выбор со строки `row` шагом `step`: строки без действия
+/// пропускаются; дальше такой нет - выбор остаётся.
+fn pickable(acts: &[Act], row: usize, step: isize) -> usize {
+    let mut at = row as isize + step;
+    while let Some(act) = usize::try_from(at).ok().and_then(|at| acts.get(at)) {
+        if *act != Act::Nothing {
+            return at as usize;
+        }
+        at += step;
+    }
+
+    row
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,6 +667,22 @@ mod tests {
         app.adopt(settings, Vec::new());
         assert!(app.lsp.provided.contains_key(&php));
         assert!(!app.lsp.provided.contains_key(&rust));
+    }
+
+    #[test]
+    fn arrows_skip_rows_without_an_action() {
+        let acts = [
+            Act::Nothing,
+            Act::Theme,
+            Act::Nothing,
+            Act::Nothing,
+            Act::Style,
+        ];
+        assert_eq!(pickable(&acts, 1, 1), 4);
+        assert_eq!(pickable(&acts, 4, -1), 1);
+        assert_eq!(pickable(&acts, 1, -1), 1);
+        assert_eq!(pickable(&acts, 4, 1), 4);
+        assert_eq!(pickable(&acts, 0, 1), 1);
     }
 
     #[test]

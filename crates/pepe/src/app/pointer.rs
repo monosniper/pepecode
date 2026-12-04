@@ -476,10 +476,11 @@ impl App {
 
                     return (Hover::Nothing, row.is_some());
                 }
-                if let Some((section, _)) = self.setup {
+                if let Some((section, picked)) = self.setup {
                     let rows = self.setup_rows(section);
+                    let sections = setup::SECTIONS.len();
                     let spot =
-                        (self.painter).form_spot(point, scale, setup::SECTIONS.len(), &rows, pane);
+                        (self.painter).form_spot(point, scale, sections, (&rows, picked), pane);
 
                     return (Hover::Nothing, spot.is_some());
                 }

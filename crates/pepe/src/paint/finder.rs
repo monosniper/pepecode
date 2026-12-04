@@ -1,5 +1,5 @@
-//! Окошко поиска по проекту посреди редактора: строка ввода, список найденных строк
-//! и предпросмотр файла выбранной строки.
+//! Окошки поиска посреди редактора: по проекту - строка ввода, список найденных строк
+//! и предпросмотр файла выбранной строки; файла и символа - строка ввода и список.
 
 use super::{
     Area, Canvas, Hover, Painter, blend, draw_tinted, icons, labels::label, line_height,
@@ -97,16 +97,13 @@ impl Painter {
 
     /// Стоит ли точка `point` редактора над предпросмотром окошка поиска по проекту.
     pub fn over_preview(&mut self, point: (f64, f64), scale: f32, area: Area) -> bool {
-        let frame = self.finder_frame(scale, area, false);
-        let line = line_height(scale) as f64;
-        let top = f64::from(frame.top) + (HEAD + frame.rows + 1) as f64 * line;
-        let left = f64::from(frame.left);
+        let Some(peek) = self.peek_area(scale, area) else {
+            return false;
+        };
+        let (left, top) = (peek.left as f64, peek.top as f64);
 
-        frame.preview > 0
-            && point.0 >= left
-            && point.0 < left + f64::from(frame.width)
-            && point.1 >= top
-            && point.1 < top + frame.preview as f64 * line
+        (left..left + peek.width as f64).contains(&point.0)
+            && (top..top + peek.height as f64).contains(&point.1)
     }
 
     /// Символ строки ввода окошка под точкой `point`; `None` - мимо строки ввода.

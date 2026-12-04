@@ -120,16 +120,16 @@ impl Indexing {
         self.working > 0
     }
 
-    /// Уведомление `method` с видом работы `kind` (`begin`, `report`, `end` у `$/progress`).
-    fn note(&mut self, method: &str, kind: Option<&str>) -> Note {
-        match (method, kind) {
-            ("indexingStarted", _) | (_, Some("begin")) => self.working += 1,
-            ("indexingEnded", _) | (_, Some("end")) => {
+    /// Уведомление о ходе работы `progress`; `None` - уведомление не о работе.
+    fn note(&mut self, progress: Option<lsp::Progress>) -> Note {
+        match progress {
+            Some(lsp::Progress::Begin) => self.working += 1,
+            Some(lsp::Progress::End) => {
                 self.working = self.working.saturating_sub(1);
                 self.scanned = true;
             }
-            (_, Some("report")) => return Note::Report,
-            _ => return Note::Other,
+            Some(lsp::Progress::Report) => return Note::Report,
+            None => return Note::Other,
         }
 
         Note::Changed
@@ -365,15 +365,12 @@ impl App {
         if message.get("method").and_then(Value::as_str) == Some(lsp::DIAGNOSTICS) {
             return self.diagnosed(id, message.get("params").unwrap_or(&Value::Null));
         }
-        if let Some(method) = message.get("method").and_then(Value::as_str) {
-            let kind = message
-                .pointer("/params/value/kind")
-                .and_then(Value::as_str);
+        if message.get("method").is_some() {
             let done = message
                 .pointer("/params/value/percentage")
                 .and_then(Value::as_u64);
             let scanning = service.scanning();
-            match service.indexing.note(method, kind) {
+            match service.indexing.note(lsp::progress(&message)) {
                 // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
                 Note::Report => {
                     let busy = service.indexing.busy();
@@ -734,17 +731,21 @@ mod tests {
     fn first_finished_work_ends_the_scan_later_works_only_keep_busy() {
         let mut indexing = Indexing::default();
         let scanning = |indexing: &Indexing| indexing.busy() && !indexing.scanned;
-        assert_eq!(indexing.note("$/progress", Some("begin")), Note::Changed);
+        let note = |indexing: &mut Indexing, message: Value| indexing.note(lsp::progress(&message));
+        let work =
+            |kind: &str| json!({"method": "$/progress", "params": {"value": {"kind": kind}}});
+        assert_eq!(note(&mut indexing, work("begin")), Note::Changed);
         assert!(scanning(&indexing));
-        assert_eq!(indexing.note("$/progress", Some("report")), Note::Report);
-        assert_eq!(indexing.note("window/logMessage", None), Note::Other);
-        assert_eq!(indexing.note("$/progress", Some("end")), Note::Changed);
+        assert_eq!(note(&mut indexing, work("report")), Note::Report);
+        let log = json!({"method": "window/logMessage"});
+        assert_eq!(note(&mut indexing, log), Note::Other);
+        assert_eq!(note(&mut indexing, work("end")), Note::Changed);
         assert!(!indexing.busy() && indexing.scanned);
         // Полная индексация после скана: сервер занят, но вопросы не ждут.
-        indexing.note("indexingStarted", None);
+        note(&mut indexing, json!({"method": "indexingStarted"}));
         assert!(indexing.busy() && !scanning(&indexing));
-        indexing.note("indexingEnded", None);
-        indexing.note("indexingEnded", None);
+        note(&mut indexing, json!({"method": "indexingEnded"}));
+        note(&mut indexing, json!({"method": "indexingEnded"}));
         assert!(!indexing.busy());
     }
 

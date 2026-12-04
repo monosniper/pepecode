@@ -66,20 +66,37 @@ fn tops<A>(rows: &[Field<A>]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
+/// На сколько строк экрана сдвинуты строки раздела, чтобы выбранная `picked` была видна
+/// целиком на экране из `lines` строк.
+fn shift<A>(rows: &[Field<A>], picked: usize, lines: usize) -> usize {
+    let Some((top, row)) = tops(rows).zip(rows).nth(picked) else {
+        return 0;
+    };
+    let tall = if matches!(row.control, Control::Swatches(..)) {
+        TALL
+    } else {
+        1
+    };
+
+    (top + tall).saturating_sub(lines)
+}
+
 impl Painter {
-    /// Что стоит под точкой `point` экрана настроек с `sections` разделами и строками `rows`.
+    /// Что стоит под точкой `point` экрана настроек с `sections` разделами и строками `rows`
+    /// (выбрана `picked`).
     pub fn form_spot<A>(
         &mut self,
         point: (f64, f64),
         scale: f32,
         sections: usize,
-        rows: &[Field<A>],
+        (rows, picked): (&[Field<A>], usize),
         area: Area,
     ) -> Option<Spot> {
         let (cell, line) = (f64::from(self.cell_width(scale)), line_height(scale) as f64);
         let (column, at) = (point.0 / cell, (point.1 / line) as usize);
+        let lines = text_height(area.height, scale) / line_height(scale);
         // Строка статуса и всё ниже неё - не экран.
-        if at >= text_height(area.height, scale) / line_height(scale) {
+        if at >= lines {
             return None;
         }
         if column < f64::from(SECTIONS_LEFT + SECTIONS_WIDTH) {
@@ -88,6 +105,11 @@ impl Painter {
                 .filter(|&section| section < sections)
                 .map(Spot::Section);
         }
+        if at < TOP {
+            return None;
+        }
+        // Строки раздела сдвинуты вместе с выбранной.
+        let at = at + shift(rows, picked, lines);
         let (index, top) = tops(rows)
             .enumerate()
             .take_while(|&(_, top)| top <= at)
@@ -151,7 +173,12 @@ impl Painter {
             TITLE,
             theme.text,
         );
+        let shift = shift(rows, picked, bottom / line);
         for ((index, row), top) in rows.iter().enumerate().zip(tops(rows)) {
+            // Строки, ушедшие сдвигом выше начала раздела, не видны.
+            let Some(top) = top.checked_sub(shift).filter(|&top| top >= TOP) else {
+                continue;
+            };
             let y = (top * line) as i32;
             let chosen = index == picked;
             if chosen && fits(top) && !matches!(row.control, Control::Swatches(..) | Control::Info)
@@ -301,5 +328,20 @@ mod tests {
             tops(&rows).collect::<Vec<_>>(),
             [TOP, TOP + TALL, TOP + TALL + 1]
         );
+    }
+
+    #[test]
+    fn rows_shift_only_to_show_the_picked_one() {
+        let rows: Vec<_> = (0..30)
+            .map(|_| Field {
+                act: (),
+                label: String::new(),
+                control: Control::Info,
+            })
+            .collect();
+        let lines = TOP + 10;
+        assert_eq!(shift(&rows, 9, lines), 0);
+        assert_eq!(shift(&rows, 10, lines), 1);
+        assert_eq!(shift(&rows, 29, lines), 20);
     }
 }

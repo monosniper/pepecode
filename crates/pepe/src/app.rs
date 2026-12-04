@@ -619,15 +619,12 @@ impl App {
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
             .and_then(|path| self.tab_of(path));
-        // Окошко поиска по файлу: набранное и счётчик найденного ("0" - ничего).
+        // Окошко поиска по файлу: набранное и счётчик найденного, без счётчика - пока пусто.
         let finding = (self.find.prompt.as_ref())
             .filter(|prompt| prompt.ask == Ask::Find)
             .map(|prompt| {
-                let counter = match (self.counter(), prompt.field.text.is_empty()) {
-                    ((_, 0), true) => String::new(),
-                    ((Some(at), count), _) => format!("{}/{count}", at + 1),
-                    ((None, count), _) => count.to_string(),
-                };
+                let counter = Some(self.counter())
+                    .filter(|&(_, count)| count > 0 || !prompt.field.text.is_empty());
 
                 (prompt.field.input(), counter)
             });
@@ -747,7 +744,7 @@ impl App {
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
         if let Some((input, counter)) = finding {
-            self.painter.findbar(&mut pane, scale, input, &counter);
+            self.painter.findbar(&mut pane, scale, input, counter);
         }
         if let Some(menu) = &self.menu {
             menu::paint_menu(&mut self.painter, &mut pane, scale, menu);

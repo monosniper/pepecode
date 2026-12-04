@@ -32,8 +32,6 @@ const PHPANTOM: &str = "https://github.com/PHPantom-dev/phpantom_lsp/releases/do
 const PHPANTOM_SHA256: &str = "f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7";
 /// Сколько ждать скачивания и установки языкового сервера.
 const INSTALL: Duration = Duration::from_secs(600);
-/// Уведомления сервера о ходе работы: общее для протокола и свои у отдельных серверов.
-pub const PROGRESS: [&str; 3] = ["$/progress", "indexingStarted", "indexingEnded"];
 /// Уведомление сервера об ошибках в файле.
 pub const DIAGNOSTICS: &str = "textDocument/publishDiagnostics";
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
@@ -121,7 +119,7 @@ impl Server {
                     (Some(_), None) => proxy.send_event(Event::Served(id, message)).is_ok(),
                     // О ходе своей работы (индексация проекта) сервер сообщает уведомлениями.
                     (None, Some(method))
-                        if PROGRESS.iter().any(|name| method == name) || method == DIAGNOSTICS =>
+                        if progress(&message).is_some() || method == DIAGNOSTICS =>
                     {
                         proxy.send_event(Event::Served(id, message)).is_ok()
                     }
@@ -526,6 +524,29 @@ pub fn initialize(root: &Path, options: Value) -> Value {
     })
 }
 
+/// Уведомление сервера о ходе работы.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    Begin,
+    Report,
+    End,
+}
+
+/// Вид уведомления `message` о ходе работы: `$/progress` протокола и свои уведомления
+/// индексации PHPantom; `None` - уведомление не о работе.
+pub fn progress(message: &Value) -> Option<Progress> {
+    match message.get("method")?.as_str()? {
+        "indexingStarted" => Some(Progress::Begin),
+        "indexingEnded" => Some(Progress::End),
+        "$/progress" => match message.pointer("/params/value/kind")?.as_str()? {
+            "begin" => Some(Progress::Begin),
+            "report" => Some(Progress::Report),
+            "end" => Some(Progress::End),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

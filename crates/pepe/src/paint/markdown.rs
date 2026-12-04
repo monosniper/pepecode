@@ -247,8 +247,11 @@ mod tests {
     use crate::markdown::Run;
 
     #[test]
-    fn real_document_is_drawn_without_panic() {
-        let text = include_str!("../../../../docs/DECISIONS.md");
+    fn every_kind_of_block_is_drawn() {
+        let text = "# Заголовок\n\n## Второй\n\nАбзац с **жирным**, *курсивом* и `кодом`.\n\n\
+                    - пункт\n  - вложенный\n1. первый\n2. второй\n\n- [x] сделано\n- [ ] нет\n\n\
+                    ```rust\nfn main() {}\n```\n\n> цитата\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n\
+                    ---\n\nконец\n";
         let editor = crate::paint::tests::editor("preview.md", text);
         let mut painter = Painter::new();
         let mut pixels = vec![0; 600 * 400];
@@ -267,7 +270,10 @@ mod tests {
             .as_ref()
             .map(|(blocks, ..)| Arc::clone(blocks));
         assert!(key.is_some_and(|blocks| Arc::ptr_eq(&blocks, &again)));
-        assert!(painter.document.height > 1000.0);
+        // Каждый блок занимает хотя бы строку.
+        assert!(again.len() >= 12);
+        let line = crate::paint::line_height(1.0) as f32;
+        assert!(painter.document.height >= again.len() as f32 * line);
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
     }
 

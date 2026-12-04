@@ -78,8 +78,15 @@ impl Painter {
             .then(|| super::input_at(input, point.0, left, (FIELD - 1.0) as usize, cell))
     }
 
-    /// Рисует окошко: набранное в поле `input` и `counter` ("3/17").
-    pub fn findbar(&mut self, canvas: &mut Canvas, scale: f32, input: super::Input, counter: &str) {
+    /// Рисует окошко: набранное в поле `input` и счётчик `counter`: номер выделенного
+    /// вхождения от нуля, если оно выделено, и число вхождений ("3/17").
+    pub fn findbar(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        input: super::Input,
+        counter: Option<(Option<usize>, usize)>,
+    ) {
         let theme = self.theme;
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let Rect {
@@ -103,14 +110,18 @@ impl Painter {
         canvas.round(field, y, line, 3.0 * scale, theme.background);
         let room = (FIELD - 1.0) as usize;
         self.input(canvas, scale, (left + MARGIN * cell, y), room, input);
-        let color = if counter == "0" {
-            super::ERROR_COLOR
-        } else {
-            theme.dim
+        let color = match counter {
+            Some((_, 0)) => super::ERROR_COLOR,
+            _ => theme.dim,
+        };
+        let counter = match counter {
+            None => String::new(),
+            Some((Some(at), count)) => format!("{}/{count}", at + 1),
+            Some((None, count)) => count.to_string(),
         };
 
         let at = left + (MARGIN + FIELD + 0.5) * cell;
-        self.write(canvas, scale, counter, (at, y), color);
+        self.write(canvas, scale, &counter, (at, y), color);
         let buttons = left + (MARGIN + FIELD + COUNTER) * cell;
         for (index, sign) in BUTTONS.iter().enumerate() {
             let from = buttons + index as f32 * BUTTON * cell;
