@@ -11,7 +11,7 @@ use std::{
 
 use ropey::{Rope, RopeSlice};
 
-use crate::editor::is_word;
+use crate::word::is_word;
 
 static REVISIONS: AtomicU64 = AtomicU64::new(1);
 

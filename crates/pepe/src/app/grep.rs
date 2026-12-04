@@ -751,7 +751,7 @@ fn look_all(
 /// знака. Искомое не одним словом подсказки не получает. Слова читаются потоком, не больше
 /// `WORDS` разных; `stale` - поиск устарел: `git grep` убивается.
 fn guess(root: &Path, text: &str, stale: &dyn Fn() -> bool) -> Option<String> {
-    let word = |sign: char| sign.is_alphanumeric() || sign == '_';
+    let word = pepe_core::is_word;
     let length = text.chars().count();
     if length < 4 || !text.chars().all(word) {
         return None;
@@ -925,10 +925,11 @@ fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
     let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
     let name = file.to_string_lossy().into_owned();
     let lines = text.split(['\n', '\r']).enumerate();
+    let mut signs = Vec::new();
 
     lines
         .filter_map(|(line, source)| {
-            let (start, end) = *query.matches(source).first()?;
+            let (start, end) = query.first(source, &mut signs)?;
 
             Some(found(
                 path.clone(),

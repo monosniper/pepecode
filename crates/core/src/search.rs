@@ -21,24 +21,26 @@ impl Query {
         self.exact
     }
 
-    /// Вхождения в строку без перевода строки: столбцы начала и конца в символах.
-    /// Вхождения не перекрываются; пустая искомая строка не находится нигде.
-    pub fn matches(&self, line: &str) -> Vec<(usize, usize)> {
-        let mut found = Vec::new();
-        self.scan(line.chars(), &mut Vec::new(), |start, end| {
-            found.push((start, end))
+    /// Первое вхождение в строку без перевода строки: столбцы начала и конца в символах;
+    /// `signs` - буфер под знаки строки, общий для всех строк одного прохода.
+    pub fn first(&self, line: &str, signs: &mut Vec<char>) -> Option<(usize, usize)> {
+        let mut first = None;
+        self.scan(line.chars(), signs, |start, end| {
+            first = Some((start, end));
+            false
         });
 
-        found
+        first
     }
 
-    /// Отдаёт `found` вхождения в строку из знаков `line`; `signs` - буфер под знаки строки,
-    /// общий для всех строк одного прохода.
+    /// Отдаёт `found` вхождения в строку из знаков `line`, пока она отвечает `true`. Вхождения
+    /// не перекрываются; пустая искомая строка не находится нигде. `signs` - буфер под знаки
+    /// строки, общий для всех строк одного прохода.
     fn scan(
         &self,
         line: impl Iterator<Item = char>,
         signs: &mut Vec<char>,
-        mut found: impl FnMut(usize, usize),
+        mut found: impl FnMut(usize, usize) -> bool,
     ) {
         let length = self.signs.len();
         let Some(&first) = self.signs.first() else {
@@ -49,7 +51,9 @@ impl Query {
         let mut at = 0;
         while at + length <= signs.len() {
             if signs[at] == first && signs[at..at + length] == self.signs[..] {
-                found(at, at + length);
+                if !found(at, at + length) {
+                    return;
+                }
                 at += length;
             } else {
                 at += 1;
@@ -84,7 +88,8 @@ impl Snapshot {
                 continue;
             }
             query.scan(line.chars(), &mut signs, |start, end| {
-                found.push((index, start, end))
+                found.push((index, start, end));
+                true
             });
         }
 
@@ -99,13 +104,24 @@ mod tests {
 
     #[test]
     fn case_matters_only_for_a_query_with_a_capital() {
-        let found = |query: &str, line: &str| Query::new(query).matches(line);
+        let found = |query: &str, line: &str| {
+            let mut found = Vec::new();
+            Query::new(query).scan(line.chars(), &mut Vec::new(), |start, end| {
+                found.push((start, end));
+                true
+            });
+
+            found
+        };
 
         assert_eq!(found("аб", "АБ аб Аб"), [(0, 2), (3, 5), (6, 8)]);
         assert_eq!(found("Аб", "АБ аб Аб"), [(6, 8)]);
         assert_eq!(found("aa", "aaaaa"), [(0, 2), (2, 4)]);
         assert_eq!(found("", "текст"), []);
         assert_eq!(found("длиннее", "кор"), []);
+        let mut signs = Vec::new();
+        assert_eq!(Query::new("aa").first("baaaa", &mut signs), Some((1, 3)));
+        assert_eq!(Query::new("x").first("baaaa", &mut signs), None);
     }
 
     #[test]

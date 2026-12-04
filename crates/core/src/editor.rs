@@ -2,13 +2,15 @@
 //! команды и их применение, отмена.
 
 use std::{
-    iter::Peekable,
     ops::Range,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::buffer::{Buffer, Cursor, Snapshot};
+use crate::{
+    buffer::{Buffer, Cursor, Snapshot},
+    word::{Kind, count, word},
+};
 
 /// Число правок во всех редакторах: номер состояния текста не повторяется у файла, закрытого
 /// и открытого заново, и запись прежнего редактора не помечает новый сохранённым.
@@ -816,52 +818,6 @@ impl Editor {
 /// Парные скобки и кавычки: набор открывающего знака дописывает закрывающий.
 const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 const QUOTES: [char; 3] = ['"', '\'', '`'];
-
-/// Род символа для движения и выделения по словам.
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Space,
-    /// Буквы, цифры и `_`.
-    Word,
-    Other,
-}
-
-/// Символ слова: буква, цифра или `_`.
-pub fn is_word(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
-}
-
-impl Kind {
-    fn of(ch: char) -> Self {
-        if ch.is_whitespace() {
-            Self::Space
-        } else if is_word(ch) {
-            Self::Word
-        } else {
-            Self::Other
-        }
-    }
-}
-
-/// Число символов рода `kind` в начале `chars`.
-fn count(chars: &mut Peekable<impl Iterator<Item = char>>, kind: Kind) -> usize {
-    let mut count = 0;
-    while chars.next_if(|&ch| Kind::of(ch) == kind).is_some() {
-        count += 1;
-    }
-
-    count
-}
-
-/// Число символов в начале `chars`, занятых пробелами и следующим за ними словом:
-/// слово - подряд идущие символы одного рода.
-fn word(chars: impl Iterator<Item = char>) -> usize {
-    let mut chars = chars.peekable();
-    let spaces = count(&mut chars, Kind::Space);
-    let kind = chars.peek().map(|&ch| Kind::of(ch));
-
-    spaces + kind.map_or(0, |kind| count(&mut chars, kind))
-}
 
 #[cfg(test)]
 mod tests {

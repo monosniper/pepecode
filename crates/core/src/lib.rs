@@ -5,8 +5,10 @@ mod buffer;
 mod editor;
 mod search;
 mod tree;
+mod word;
 
 pub use buffer::{Buffer, Cursor, Snapshot};
-pub use editor::{Command, Editor, Motion, is_word};
+pub use editor::{Command, Editor, Motion};
 pub use search::Query;
 pub use tree::{Entry, Node, Tree};
+pub use word::{is_word, word};

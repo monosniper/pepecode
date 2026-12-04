@@ -485,7 +485,7 @@ fn constructs(editor: &pepe_core::Editor) -> bool {
 
 /// Кончается ли `before` словом `new` и именем класса после него.
 fn after_new(before: &str) -> bool {
-    let name = |sign: char| sign.is_alphanumeric() || sign == '_' || sign == '\\';
+    let name = |sign: char| pepe_core::is_word(sign) || sign == '\\';
     let head = before.trim_end_matches(name).trim_end().strip_suffix("new");
 
     head.is_some_and(|head| !head.ends_with(|sign: char| pepe_core::is_word(sign) || sign == '$'))

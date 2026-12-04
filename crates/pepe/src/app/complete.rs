@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{Command, Cursor, Editor};
+use pepe_core::{Command, Cursor, Editor, is_word};
 use serde_json::Value;
 use winit::keyboard::{Key, NamedKey};
 
@@ -54,6 +54,8 @@ pub(super) struct Item {
     from: Option<usize>,
     /// Ключевое слово: после него ставится пробел.
     keyword: bool,
+    /// Фраза кода, развёрнутая из сокращения.
+    phrase: bool,
     /// Правки в других местах файла (импорт класса): начало, конец и текст.
     edits: Vec<(Cursor, Cursor, String)>,
 }
@@ -368,12 +370,8 @@ enum Pick {
 
 /// `plain` - клавиша нажата без Ctrl, Alt и Super.
 fn pick(key: &Key, plain: bool) -> Pick {
-    let word = |text: &str| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|sign| sign.is_alphanumeric() || sign == '_' || sign == '$')
-    };
+    let word =
+        |text: &str| !text.is_empty() && text.chars().all(|sign| is_word(sign) || sign == '$');
     match key {
         Key::Named(NamedKey::ArrowDown) => Pick::Step(1),
         Key::Named(NamedKey::ArrowUp) => Pick::Step(-1),
@@ -392,7 +390,7 @@ fn pick(key: &Key, plain: bool) -> Pick {
 /// и фраз: фразы ищутся заново.
 fn narrow(items: &mut Vec<Item>, prefix: &str) {
     items.retain(|item| {
-        item.hint != PHRASE
+        !item.phrase
             && matches(&item.filter, prefix)
             && item.filter.trim_start_matches('$') != prefix
     });
@@ -405,7 +403,11 @@ fn place(cursor: Cursor, select: bool) -> Command {
 /// Строки меню: подпись и пояснение варианта.
 fn rows(completing: &Completing) -> Vec<(String, String)> {
     (completing.items.iter())
-        .map(|item| (item.label.clone(), item.hint.clone()))
+        .map(|item| {
+            let hint = if item.phrase { PHRASE } else { &item.hint };
+
+            (item.label.clone(), hint.to_owned())
+        })
         .collect()
 }
 
@@ -414,7 +416,7 @@ fn word_before(before: &str) -> usize {
     before
         .chars()
         .rev()
-        .take_while(|sign| sign.is_alphanumeric() || *sign == '_')
+        .take_while(|&sign| is_word(sign))
         .count()
 }
 
@@ -512,12 +514,13 @@ fn phrases(
         .take(5)
         .map(|(phrase, _)| Item {
             label: phrase.clone(),
-            hint: PHRASE.into(),
+            hint: String::new(),
             filter: phrase.clone(),
             text: phrase,
             caret: None,
             from: None,
             keyword: true,
+            phrase: true,
             edits: Vec::new(),
         })
         .collect()
@@ -575,7 +578,7 @@ fn words(editor: &Editor, prefix: &str) -> Vec<Item> {
     let mut found = Vec::new();
     for index in lines {
         let text = buffer.line(index, 0..buffer.line_len(index));
-        let split = text.split(|sign: char| !sign.is_alphanumeric() && sign != '_');
+        let split = text.split(|sign: char| !is_word(sign));
         for word in split {
             if word.len() > prefix.len() && starts(word) && seen.insert(word.to_owned()) {
                 found.push(word.to_owned());
@@ -595,6 +598,7 @@ fn words(editor: &Editor, prefix: &str) -> Vec<Item> {
             caret: None,
             from: None,
             keyword: false,
+            phrase: false,
             edits: Vec::new(),
         })
         .collect()
@@ -685,6 +689,7 @@ fn item(value: &Value) -> Option<Item> {
         from,
         // Вид 14 - ключевое слово.
         keyword: kind == Some(14),
+        phrase: false,
         edits,
     })
 }
@@ -848,9 +853,20 @@ mod tests {
                 caret: None,
                 from: None,
                 keyword: false,
+                phrase: false,
                 edits: Vec::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn narrowing_drops_phrases_by_kind_not_by_hint() {
+        let mut items = words_of(&["foreach", "format"]);
+        items[0].phrase = true;
+        items[1].hint = PHRASE.into();
+        narrow(&mut items, "fo");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, "format");
     }
 
     #[test]

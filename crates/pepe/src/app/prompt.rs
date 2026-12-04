@@ -60,12 +60,12 @@ pub(super) enum Ask {
 }
 
 impl Ask {
-    /// Подпись строки ввода.
+    /// Подпись строки ввода в строке статуса или заголовок её окошка.
     pub(super) fn label(self) -> &'static str {
         match self {
             Ask::Find => "Найти",
             Ask::Grep => "Найти в проекте",
-            Ask::File => "Открыть файл",
+            Ask::File => "Файл",
             Ask::Symbol => "Класс, метод, константа",
             Ask::Branch => "Показать ветку",
             Ask::Checkout => "Переключить ветку",
@@ -875,10 +875,7 @@ impl Finder {
 
     /// Заголовок и строка состояния окошка поиска файла и символа.
     pub(super) fn hit_heading(&self) -> (&'static str, String) {
-        let title = match self.prompt.as_ref().map(|prompt| prompt.ask) {
-            Some(Ask::Symbol) => "Класс, метод, константа",
-            _ => "Файл",
-        };
+        let title = (self.prompt.as_ref()).map_or(Ask::File.label(), |prompt| prompt.ask.label());
         let status = match self.hits.len() {
             0 => String::new(),
             count => format!("найдено: {count}"),

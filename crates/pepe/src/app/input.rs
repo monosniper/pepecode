@@ -223,21 +223,9 @@ impl Field {
     /// у начала предыдущего.
     fn word(&self, at: usize, forward: bool) -> usize {
         let (head, tail) = self.text.split_at(byte(&self.text, at));
-        let span = |signs: &mut dyn Iterator<Item = char>| {
-            let mut signs = signs.peekable();
-            let mut count = 0;
-            while signs.next_if(|&sign| !is_word(sign)).is_some() {
-                count += 1;
-            }
-            while signs.next_if(|&sign| is_word(sign)).is_some() {
-                count += 1;
-            }
-
-            count
-        };
         match forward {
-            true => at + span(&mut tail.chars()),
-            false => at - span(&mut head.chars().rev()),
+            true => at + pepe_core::word(tail.chars()),
+            false => at - pepe_core::word(head.chars().rev()),
         }
     }
 
