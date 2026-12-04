@@ -51,6 +51,8 @@ pub struct Line {
     pub(super) found: (usize, usize),
     /// Цвета подсветки синтаксиса строки: участки в байтах от начала `text`.
     pub(super) colors: Vec<crate::syntax::Span>,
+    /// Подпись места в окошке: имя файла и номер строки.
+    pub(super) place: String,
 }
 
 /// Вкладка, показанная в предпросмотре, и что было до окошка.
@@ -117,9 +119,9 @@ impl Grep {
             text: &line.text,
             colors: &line.colors,
             found: line.found,
-            pieces: Vec::new(),
+            pieces: &[],
             name,
-            place: format!("{name}:{}", line.line + 1),
+            place: &line.place,
         }
     }
 
@@ -884,6 +886,9 @@ fn found(
         _ => (format!("…{window}"), start - from + 1),
     };
 
+    let file = name.rsplit('/').next().unwrap_or(&name);
+    let place = format!("{file}:{}", line + 1);
+
     Line {
         path,
         name,
@@ -892,6 +897,7 @@ fn found(
         text,
         found: (start, start + length),
         colors: Vec::new(),
+        place,
     }
 }
 

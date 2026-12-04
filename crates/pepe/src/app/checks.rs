@@ -372,7 +372,9 @@ fn inspect(
                             .take_while(|sign| sign.is_whitespace())
                             .count()
                     };
-                    text.lines().map(indent).collect()
+                    (crate::syntax::lines(text.as_bytes()))
+                        .map(|range| indent(&text[range]))
+                        .collect()
                 });
                 let from = indents.get(line).copied().unwrap_or(0);
                 let problem = Problem::noted(&check.name, line, from, &message);
@@ -486,7 +488,7 @@ pub(super) struct Checks {
     pub(super) queue: Option<std::sync::mpsc::Sender<Job>>,
     /// Подчёркивания ошибок открытых вкладок: считаются, когда ошибки меняются, а не на
     /// каждом кадре.
-    pub(super) underlined: HashMap<PathBuf, super::problems::Underlines>,
+    pub(super) underlined: HashMap<PathBuf, (super::problems::Underlines, super::problems::Starts)>,
     /// Файлы с ошибками (не только предупреждениями) по порядку путей: для отметок у вкладок
     /// и в дереве.
     pub(super) broken: Arc<Vec<PathBuf>>,

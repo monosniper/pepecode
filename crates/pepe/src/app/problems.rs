@@ -70,14 +70,14 @@ impl App {
         self.redraw();
     }
 
-    /// Подчёркивания ошибок файла `file`: строятся только у открытой вкладки, по её тексту.
+    /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
+    /// вкладки, по её тексту.
     pub(super) fn underline(&mut self, file: &Path) {
         let index = self.tab_of(file);
         let lines = (index.zip(self.checks.problems.get(file))).map(|(index, problems)| {
-            underlines(
-                problems,
-                self.tabs[index].buffer().line_count().saturating_sub(1),
-            )
+            let last = self.tabs[index].buffer().line_count().saturating_sub(1);
+
+            (underlines(problems, last), starts(problems, last))
         });
         match lines {
             Some(lines) => self.checks.underlined.insert(file.to_owned(), lines),
@@ -220,6 +220,20 @@ impl App {
 /// Места ошибок файла для отрисовки: строка, начало и конец в символах, ошибка ли это.
 pub(super) type Underlines = Arc<Vec<(usize, usize, usize, bool)>>;
 
+/// Строки начал замечаний и ошибка ли это: отметки у полосы прокрутки.
+pub(super) type Starts = Arc<Vec<(usize, bool)>>;
+
+/// Строки начал замечаний `problems`, не дальше последней строки `last`, без повторов.
+pub(super) fn starts(problems: &[Problem], last: usize) -> Starts {
+    let mut starts: Vec<(usize, bool)> = (problems.iter())
+        .map(|problem| (problem.start.line.min(last), problem.error))
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+
+    Arc::new(starts)
+}
+
 /// Места ошибок `problems` файла для отрисовки: строка, начало и конец в символах и
 /// ошибка ли это; по порядку строк. Сервер может указать конец "до конца файла" огромным
 /// числом: строки берутся не дальше последней `last`.
@@ -330,7 +344,9 @@ mod tests {
             error: true,
             message: String::new(),
         };
-        assert_eq!(underlines(&[far], 2).len(), 2);
+        assert_eq!(underlines(std::slice::from_ref(&far), 2).len(), 2);
+        // Отметка у полосы - одна, по началу замечания.
+        assert_eq!(*starts(&[far.clone(), far], 2), [(1, true)]);
     }
 
     #[test]

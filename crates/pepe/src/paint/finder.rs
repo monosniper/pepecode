@@ -21,9 +21,9 @@ pub struct Row<'a> {
     pub colors: &'a [crate::syntax::Span],
     pub found: (usize, usize),
     /// Ещё подсвеченные участки текста, номера символов: куски найденного по имени.
-    pub pieces: Vec<(usize, usize)>,
+    pub pieces: &'a [(usize, usize)],
     pub name: &'a str,
-    pub place: String,
+    pub place: &'a str,
 }
 
 /// Где стоит окошко: левый край, верх, ширина, сколько строк у списка и у предпросмотра.
@@ -200,9 +200,9 @@ impl Painter {
                     canvas.fill(left, right, top, line, lit);
                 }
                 // Справа значок типа файла и подпись места, текст строки - сколько влезет левее.
-                let width = self.measure(row.place.as_str(), scale);
+                let width = self.measure(row.place, scale);
                 let file = right - width - cell;
-                self.write(canvas, scale, row.place.as_str(), (file, top), theme.dim);
+                self.write(canvas, scale, row.place, (file, top), theme.dim);
                 let (sign, tint) = icons::file(row.name);
                 let sign_at = file - 3.0 * cell;
                 self.sign(canvas, scale, sign, sign_at, top, tint.unwrap_or(theme.dim));

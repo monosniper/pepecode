@@ -51,12 +51,14 @@ impl Painter {
         let top = editor.top();
         let offset = (top * line as f64).round() as i64;
         let rows = height.div_ceil(line) + 1;
+        // Видимые ряды, как у текста: свёрнутые строки пропущены.
         let start = (top.floor() as usize).max(1);
-        for index in start..(start + rows).min(buffer.line_count()) {
-            let y = (index as i64 * line as i64 - offset) as i32;
+        for row in start..(start + rows).min(editor.rows()) {
+            let y = (row as i64 * line as i64 - offset) as i32;
             if y <= 0 {
                 continue;
             }
+            let index = editor.line_at(row);
             let text = line_text(index);
             self.table_row(
                 canvas,

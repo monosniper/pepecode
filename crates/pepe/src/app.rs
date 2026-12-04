@@ -470,10 +470,7 @@ impl App {
             .parsed
             .get(path)
             .and_then(|parsed| parsed.colors.clone());
-        decor.problems = self
-            .checks
-            .underlined
-            .get(path)
+        (decor.problems, decor.starts) = (self.checks.underlined.get(path))
             .cloned()
             .unwrap_or_default();
         decor.link = (self.defs.link.as_ref())
@@ -732,11 +729,9 @@ impl App {
         paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         if modal {
-            let typed = (self.find.prompt.as_ref()).map_or("", |prompt| prompt.field.text.as_str());
             let root_name = (self.tree.root().file_name())
                 .map_or(String::new(), |name| name.to_string_lossy().into_owned());
-            let query = crate::fuzzy::Query::new(typed);
-            let row = |index| self.find.hit_row(index, &query, &root_name);
+            let row = |index| self.find.hit_row(index, &root_name);
             let (title, status) = self.find.hit_heading();
             let input = self
                 .find
@@ -1471,11 +1466,8 @@ impl ApplicationHandler<Event> for App {
         }
         let spin = spin.map(|(_, next)| next);
         // Анимация картинки: кадр сменился - нужен кадр окна; проснуться к следующей смене.
-        let shown = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path().to_owned());
-        let frame = shown.and_then(|path| self.frame_now(&path));
+        let shown = self.tabs.get(self.active);
+        let frame = shown.and_then(|editor| self.frame_now(editor.buffer().path()));
         if let (Some((frame, _)), Some(surface)) = (frame, &self.surface)
             && self.shown_frame != Some(frame)
         {

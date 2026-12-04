@@ -112,6 +112,8 @@ pub struct Hit {
     /// Где лежит символ проекта: путь справа от его имени в окошке.
     pub(super) shown: Option<String>,
     pub(super) aim: Aim,
+    /// Куски набранного в имени (номера символов): считаются, когда список предложен.
+    pub(super) pieces: Vec<(usize, usize)>,
 }
 
 /// К чему ведёт строка списка.
@@ -140,6 +142,7 @@ impl Hit {
                 place,
                 served: false,
             },
+            pieces: Vec::new(),
         }
     }
 
@@ -154,6 +157,20 @@ impl Hit {
                 place: Some(place),
                 served: true,
             },
+            pieces: Vec::new(),
+        }
+    }
+
+    /// Имя строки в окошке поиска файла и символа и где оно лежит: у символа - то, что сервер
+    /// сказал о нём, и путь; у файла - имя и каталог (у файла в корне - `root_name`).
+    pub(super) fn parts<'a>(&'a self, root_name: &'a str) -> (&'a str, &'a str) {
+        match &self.shown {
+            Some(shown) => (self.label.as_str(), shown.as_str()),
+            None => {
+                let (dir, name) = (self.label.rsplit_once('/')).unwrap_or(("", &self.label));
+
+                (name, if dir.is_empty() { root_name } else { dir })
+            }
         }
     }
 
@@ -498,8 +515,16 @@ impl App {
 
     /// Показывает список в панели файлов вместо дерева; список поиска файла или символа - в
     /// окошке посреди редактора.
-    pub(super) fn offer(&mut self, hits: Vec<Hit>) {
+    pub(super) fn offer(&mut self, mut hits: Vec<Hit>) {
         let modal = self.listing_modal();
+        // Окошко подсвечивает в именах куски набранного: они ищутся раз на список, а не в кадре.
+        if let Some(prompt) = self.find.prompt.as_ref().filter(|_| modal) {
+            let query = fuzzy::Query::new(&prompt.field.text);
+            for hit in &mut hits {
+                let found = query.find(hit.parts("").0);
+                hit.pieces = found.map_or(Vec::new(), |found| found.marks);
+            }
+        }
         (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal);
         self.find.hits_scroll.reset();
         if self.split.panel == 0.0 && !modal {
@@ -596,6 +621,7 @@ impl App {
             true => Hit {
                 label: file.clone(),
                 shown: None,
+                pieces: Vec::new(),
                 aim: Aim::Branch {
                     name: file.clone(),
                     remote: false,
@@ -785,25 +811,10 @@ pub(super) struct Finder {
 }
 
 impl Finder {
-    /// Строка `index` окошка поиска файла и символа: имя и где лежит. У файла место - каталог
-    /// из подписи (у файла в корне - имя папки проекта `root_name`), у символа - то, что сервер
-    /// сказал о нём, и путь; куски набранного `query` подсвечены.
-    pub(super) fn hit_row<'a>(
-        &'a self,
-        index: usize,
-        query: &fuzzy::Query,
-        root_name: &str,
-    ) -> paint::FoundRow<'a> {
+    /// Строка `index` окошка поиска файла и символа: имя, где лежит, куски набранного.
+    pub(super) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FoundRow<'a> {
         let hit = &self.hits[index];
-        let (text, place) = match &hit.shown {
-            Some(shown) => (hit.label.as_str(), shown.clone()),
-            None => {
-                let (dir, name) = (hit.label.rsplit_once('/')).unwrap_or(("", hit.label.as_str()));
-                let dir = if dir.is_empty() { root_name } else { dir };
-
-                (name, dir.to_owned())
-            }
-        };
+        let (text, place) = hit.parts(root_name);
         let name = (hit.path())
             .and_then(Path::file_name)
             .and_then(|name| name.to_str())
@@ -813,7 +824,7 @@ impl Finder {
             text,
             colors: &[],
             found: (0, 0),
-            pieces: query.find(text).map_or(Vec::new(), |found| found.marks),
+            pieces: &hit.pieces,
             name,
             place,
         }

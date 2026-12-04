@@ -1141,7 +1141,7 @@ fn parts(tree: &Tree, kind: &str, parent: Option<&str>) -> Vec<Range> {
 }
 
 /// Байты каждой строки текста без перевода строки: строки делят `\n`, `\r` и `\r\n`, как в ядре.
-fn lines(text: &[u8]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+pub fn lines(text: &[u8]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
     let mut start = Some(0);
     std::iter::from_fn(move || {
         let from = start?;

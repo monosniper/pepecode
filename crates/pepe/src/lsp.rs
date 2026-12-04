@@ -113,8 +113,9 @@ impl Server {
                 let sent = match (message.get("id"), message.get("method")) {
                     // Запрос сервера к редактору (настройки, регистрация возможностей) ждёт
                     // ответа: редактор отвечает пустым, иначе сервер может остановиться.
-                    (Some(request), Some(_)) => {
-                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": null});
+                    (Some(request), Some(method)) => {
+                        let result = empty_reply(method.as_str(), &message["params"]);
+                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": result});
 
                         replies.send((reply, None)).is_ok()
                     }
@@ -435,6 +436,19 @@ pub fn path(uri: &str) -> Option<PathBuf> {
     Some(OsString::from_vec(bytes).into())
 }
 
+/// Пустой ответ на запрос сервера `method`: на `workspace/configuration` - по `null` на каждый
+/// запрошенный раздел, как требует протокол, на остальные - `null`.
+fn empty_reply(method: Option<&str>, params: &Value) -> Value {
+    match method {
+        Some("workspace/configuration") => {
+            let items = params["items"].as_array().map_or(0, Vec::len);
+
+            Value::Array(vec![Value::Null; items])
+        }
+        _ => Value::Null,
+    }
+}
+
 /// Номер символа в строке `line` по позиции `units` в единицах UTF-16, которыми считает
 /// сервер. Позиция за концом строки остаётся за концом на столько же.
 pub fn column(line: &str, units: usize) -> usize {
@@ -518,6 +532,19 @@ pub fn initialize(root: &Path, options: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configuration_request_gets_a_null_per_item() {
+        let params = json!({"items": [{"section": "a"}, {"section": "b"}]});
+        assert_eq!(
+            empty_reply(Some("workspace/configuration"), &params),
+            json!([null, null])
+        );
+        assert_eq!(
+            empty_reply(Some("client/registerCapability"), &params),
+            Value::Null
+        );
+    }
 
     #[test]
     fn utf16_position_becomes_a_character_number() {

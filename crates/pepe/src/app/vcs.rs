@@ -225,6 +225,7 @@ impl App {
                 label: format!("{title} ({})", names.len()),
                 shown: None,
                 aim: super::prompt::Aim::Title,
+                pieces: Vec::new(),
             });
             hits.extend(names.into_iter().map(|name| {
                 let mark = if !far && *name == self.review.head {
@@ -241,6 +242,7 @@ impl App {
                     label: format!(" {mark} {name}"),
                     shown: None,
                     aim,
+                    pieces: Vec::new(),
                 }
             }));
         }
@@ -587,7 +589,8 @@ pub(super) fn connectors(root: Option<&Path>, gitlab: &str) -> String {
 /// Готовит рабочий каталог с тем, что просили показать, в каталоге кэша редактора. Возвращает его
 /// путь и ревизию, от которой считать изменения: общего предка с основной веткой сервера.
 ///
-/// В репозитории меняется только служебное: ссылки `refs/pepe/*` с забранными головами и запись
+/// В репозитории меняется только служебное: ссылки `refs/pepe/*` с забранными головами,
+/// `refs/pepe-base/*` с основной веткой сервера на момент каждого просмотра и запись
 /// о рабочем каталоге. Ветки, метки, индекс и рабочий каталог проекта остаются как были.
 fn prepare(
     root: Option<&Path>,
@@ -632,10 +635,11 @@ fn prepare(
         .lines()
         .find_map(|line| line.strip_prefix("ref: ")?.split('\t').next());
     let main = main.filter(|main| main.starts_with("refs/heads/") && git::is_branch(&main[11..]));
-    // Головы кладутся в свои ссылки: общий FETCH_HEAD перезаписал бы соседний просмотр.
+    // Головы и основная ветка кладутся в ссылки просмотра: общие FETCH_HEAD и ссылка основной
+    // ветки перезаписывались бы соседним просмотром между `fetch` и `merge-base`.
     let (head, base) = (
         format!("refs/pepe/{}", slug(&name)),
-        "refs/pepe/base".to_owned(),
+        format!("refs/pepe-base/{}", slug(&name)),
     );
     let mut fetch = vec![
         "fetch".to_owned(),
@@ -686,7 +690,7 @@ fn prepare(
 }
 
 /// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `place`, к которым не
-/// обращались дольше `STALE_VIEW`, вместе с их ссылками `refs/pepe/*`.
+/// обращались дольше `STALE_VIEW`, вместе с их ссылками `refs/pepe/*` и `refs/pepe-base/*`.
 fn prune(repository: &Path, place: &Path) {
     let Some(folder) = place.parent() else {
         return;
@@ -699,10 +703,13 @@ fn prune(repository: &Path, place: &Path) {
     for entry in entries.filter(|entry| entry.path() != place && old(entry)) {
         let (path, name) = (entry.path(), entry.file_name());
         let path = path.to_string_lossy();
-        let reference = format!("refs/pepe/{}", name.to_string_lossy());
+        let name = name.to_string_lossy();
         let removed = git(repository, &["worktree", "remove", "--force", &path], LOCAL);
         if removed.is_ok() {
-            let _ = git(repository, &["update-ref", "-d", &reference], LOCAL);
+            for space in ["refs/pepe", "refs/pepe-base"] {
+                let reference = format!("{space}/{name}");
+                let _ = git(repository, &["update-ref", "-d", &reference], LOCAL);
+            }
         }
     }
 }

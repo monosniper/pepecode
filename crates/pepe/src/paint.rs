@@ -175,6 +175,8 @@ pub struct Decor {
     pub link: Option<(usize, usize, usize)>,
     /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
     pub problems: Arc<Vec<(usize, usize, usize, bool)>>,
+    /// Строки начал замечаний и ошибка ли это: отметки у полосы прокрутки.
+    pub starts: Arc<Vec<(usize, bool)>>,
     /// Подпись после конца строки с этим номером.
     pub note: Option<(usize, String)>,
     /// Изменённые строки, по порядку: их фон подкрашен.
@@ -605,8 +607,8 @@ impl Painter {
         let thick = (2.0 * scale).round().max(2.0) as usize;
         // Ошибки поверх предупреждений.
         for error in [false, true] {
-            let lines = decor.problems.iter().filter(|place| place.3 == error);
-            for &(line, ..) in lines {
+            let lines = decor.starts.iter().filter(|start| start.1 == error);
+            for &(line, _) in lines {
                 let color = if error { ERROR_COLOR } else { WARNING_COLOR };
                 let top = mark_top(line, height, scale, editor);
                 canvas.fill(left, right, top, thick, color);
@@ -908,14 +910,28 @@ fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
     shape_with(fonts, text, scale, FAMILY)
 }
 
+/// Строка без разделителей параграфов: на строке из нескольких параграфов разного направления
+/// ShapeLine паникует. Знак заменяется пробелом той же длины в байтах: байты глифов остаются
+/// байтами исходной строки, по ним ищутся участки цвета.
+fn unbroken(text: &str) -> Cow<'_, str> {
+    if !text.contains(PARAGRAPH_BREAKS) {
+        return text.into();
+    }
+
+    (text.chars())
+        .map(|sign| match sign {
+            '\u{85}' => '\u{a0}',
+            '\u{2029}' => '\u{2007}',
+            sign if PARAGRAPH_BREAKS.contains(&sign) => ' ',
+            sign => sign,
+        })
+        .collect::<String>()
+        .into()
+}
+
 /// Раскладывает строку шрифтом `family`.
 fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, family: &str) -> Laid {
-    // ShapeLine паникует на строке из нескольких параграфов разного направления.
-    let text: Cow<str> = if text.contains(PARAGRAPH_BREAKS) {
-        text.replace(PARAGRAPH_BREAKS, " ").into()
-    } else {
-        text.into()
-    };
+    let text = unbroken(text);
     let attrs = AttrsList::new(&Attrs::new().family(Family::Name(family)));
     let line = ShapeLine::new(fonts, &text, &attrs, Shaping::Basic, TAB_WIDTH)
         .layout(
@@ -1322,6 +1338,16 @@ mod tests {
 
     const WIDTH: usize = 400;
     const ROW: usize = LINE_HEIGHT as usize;
+
+    #[test]
+    fn paragraph_breaks_become_spaces_of_the_same_byte_length() {
+        let text = "a\u{85}b\u{2029}c\rd";
+        let plain = unbroken(text);
+        assert_eq!(plain.len(), text.len());
+        assert!(!plain.contains(PARAGRAPH_BREAKS));
+        assert_eq!(plain.find('c'), text.find('c'));
+        assert!(matches!(unbroken("abc"), Cow::Borrowed(_)));
+    }
 
     pub(super) fn editor(name: &str, content: &str) -> Editor {
         // Номер вызова в имени: тесты идут параллельно и могут взять одно имя.
