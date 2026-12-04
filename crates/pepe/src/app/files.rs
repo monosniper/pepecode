@@ -338,7 +338,7 @@ impl App {
 
     /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
     pub(super) fn saved(&mut self, saved: Vec<(PathBuf, Result<u64, String>)>) -> Option<String> {
-        let (written, failure) = super::tally(saved);
+        let (written, failure) = super::status::tally(saved);
         for (path, state) in written {
             // Вкладку закрыли, пока файл писался.
             let Some(index) = self.tab_of(&path) else {

@@ -191,9 +191,13 @@ impl App {
             return;
         }
         // Поиск начинается с выделенного текста, если он в одну строку.
+        let one_line = |editor: &&pepe_core::Editor| {
+            (editor.selection()).is_some_and(|(start, end)| start.line == end.line)
+        };
         let selected = (self.tabs.get(self.active))
-            .and_then(|editor| editor.selected_text())
-            .filter(|text| matches!(ask, Ask::Find | Ask::Grep) && !text.contains(['\n', '\r']));
+            .filter(|_| matches!(ask, Ask::Find | Ask::Grep))
+            .filter(one_line)
+            .and_then(|editor| editor.selected_text());
         // Поиск по проекту без выделения открывается с прежним искомым и его списком.
         let selected = match (selected, ask) {
             (Some(text), _) => text,

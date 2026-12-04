@@ -12,7 +12,10 @@ use std::{
 use serde_json::Value;
 
 use super::{App, Event};
-use crate::syntax::{Language, Span, preview_colors};
+use crate::{
+    paint,
+    syntax::{Language, Span, preview_colors},
+};
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
 const REST: Duration = Duration::from_millis(500);
@@ -338,6 +341,30 @@ pub(super) struct Hint {
     pub(super) info: Option<Info>,
     /// Подсказки, уже полученные от сервера: файл, номер текста и слово.
     pub(super) infos: HashMap<(PathBuf, u64, Word), Arc<[InfoLine]>>,
+}
+
+/// Слой подсказки о слове `info` у места `at` и замечаний `tip` под указателем: ошибка сразу
+/// в том же окошке и на том же месте, где к ней добавится подсказка.
+pub(super) fn paint_info(
+    painter: &mut paint::Painter,
+    pane: &mut paint::Canvas,
+    scale: f32,
+    (info, tip): (Option<&Info>, Option<&super::checks::Tip>),
+    at: Option<(f64, f64)>,
+) {
+    let error = tip.map(|tip| (tip.text.as_str(), tip.error));
+    if let (Some(info), Some(at)) = (info, at) {
+        let rows: Vec<_> = (info.lines.iter())
+            .map(|line| paint::InfoRow {
+                text: &line.text,
+                colors: &line.colors,
+                code: line.code,
+            })
+            .collect();
+        painter.info(pane, scale, at, &rows, error);
+    } else if let Some(tip) = tip {
+        painter.info(pane, scale, at.unwrap_or(tip.at), &[], error);
+    }
 }
 
 #[cfg(test)]

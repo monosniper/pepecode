@@ -57,6 +57,7 @@ mod project;
 mod prompt;
 mod servers;
 mod setup;
+mod status;
 mod talk;
 mod text;
 mod vcs;
@@ -67,6 +68,7 @@ mod zoom;
 use files::Filed;
 use guard::{Guard, Next};
 use prompt::{Ask, Hit, Prompt};
+use status::Work;
 
 /// Пустое поле ввода.
 const EMPTY: paint::Input = paint::Input {
@@ -82,51 +84,6 @@ const BAR_FADE: Duration = Duration::from_millis(200);
 /// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
 const PANEL_WIDTH: f32 = 260.0;
 const PANEL_MIN: f32 = 120.0;
-/// Фоновая работа: пока она идёт, её подпись - в строке статуса.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Work {
-    Opening,
-    Listing,
-    Saving,
-    Choosing,
-    Searching,
-    Tuning,
-    Chatting,
-    Branching,
-    Viewing,
-    Switching,
-    Connecting,
-    Defining,
-    Providing,
-    Indexing,
-    Referencing,
-}
-
-impl Work {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Work::Opening => "открываю файл",
-            Work::Listing => "читаю каталог",
-            Work::Saving => "сохраняю",
-            Work::Choosing => "жду выбора папки",
-            Work::Searching => "ищу",
-            Work::Tuning => "записываю настройки",
-            Work::Chatting => "Claude работает",
-            Work::Branching => "обновляю ветки",
-            Work::Viewing => "загружаю с сервера",
-            Work::Switching => "переключаю ветку",
-            Work::Connecting => "проверяю подключения",
-            Work::Defining => "спрашиваю языковой сервер",
-            Work::Providing => "готовлю языковой сервер",
-            Work::Indexing => "языковой сервер индексирует проект",
-            Work::Referencing => "строится индекс использований",
-        }
-    }
-}
-
-/// Кадры знака фоновой работы и время одного кадра.
-const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
-const SPIN: Duration = Duration::from_millis(120);
 /// Ширина колонки авторов строк в пикселях до масштабирования.
 const BLAME: f32 = 190.0;
 
@@ -642,7 +599,6 @@ impl App {
             .map(|(section, row)| (section, row, self.setup_rows(section)));
         let steps = self.review.viewing.map(|step| (step, self.steps(step)));
         let head = self.head();
-        debug_assert_eq!(head.len(), self.head_rows());
         let authors = self.authors();
         let pdf_frame = self.pdf_frame();
         // Кадр анимации картинки показанной вкладки.
@@ -794,13 +750,13 @@ impl App {
             self.painter.findbar(&mut pane, scale, input, &counter);
         }
         if let Some(menu) = &self.menu {
-            paint_menu(&mut self.painter, &mut pane, scale, menu);
+            menu::paint_menu(&mut self.painter, &mut pane, scale, menu);
         }
         let shown = editor.map(|editor| editor.buffer().path());
         let info = (self.hint.info.as_ref())
             .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
         let tip = (self.checks.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
-        paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
+        info::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         if modal {
             let root_name = (self.tree.root().file_name())
@@ -1172,177 +1128,6 @@ impl App {
         editor.apply(Command::Shift(shift))
     }
 
-    /// Сколько строк в шапке панели файлов (`head`), без сборки их текста: для попадания
-    /// указателя.
-    fn head_rows(&self) -> usize {
-        let reviewing = self.review.label.is_some() && self.review.base.is_some();
-        match (reviewing || self.find.listing, self.tree.root().file_name()) {
-            (true, _) => 2,
-            (false, Some(_)) => 1 + usize::from(!self.review.head.is_empty()),
-            (false, None) => 0,
-        }
-    }
-
-    /// Строки шапки панели файлов. В окне просмотра - что просматривается и сколько файлов
-    /// изменено; над списком на месте дерева - как вернуть дерево. Иначе шапки нет.
-    fn head(&self) -> Vec<String> {
-        let Some(label) = self
-            .review
-            .label
-            .as_ref()
-            .filter(|_| self.review.base.is_some())
-        else {
-            // Над списком на месте дерева - что это за список и как вернуть дерево.
-            return match self.find.listing {
-                true => vec![
-                    format!("Список: {}", self.find.hits.len()),
-                    "‹ к дереву проекта · Esc".into(),
-                ],
-                // Над деревом - имя проекта: щелчок по нему открывает список проектов.
-                false => match self.tree.root().file_name() {
-                    Some(name) => {
-                        let project = format!("{} ▾", name.to_string_lossy());
-                        // Вторая строка - текущая ветка: щелчок по ней открывает переключение.
-                        let branch = (!self.review.head.is_empty())
-                            .then(|| format!("ветка: {} ▾", self.review.head));
-
-                        std::iter::once(project).chain(branch).collect()
-                    }
-                    None => Vec::new(),
-                },
-            };
-        };
-        let view = if self.find.listing {
-            "только изменённые"
-        } else {
-            "весь проект"
-        };
-
-        vec![
-            label.clone(),
-            format!("изменено файлов: {} · {view}", self.review.reviewed_files),
-        ]
-    }
-
-    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
-    fn steps(&self, step: usize) -> Vec<(String, String)> {
-        let spent = self.busy.spent(Work::Viewing);
-        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        let rows = crate::review::STEPS
-            .iter()
-            .enumerate()
-            .map(|(index, text)| match index.cmp(&step) {
-                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
-                std::cmp::Ordering::Equal => (format!("{sign} {text}…"), format!("{spent} с")),
-                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
-            });
-
-        rows.collect()
-    }
-
-    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
-    fn spin(&self) -> Option<(usize, Instant)> {
-        let since = self.busy.since.filter(|_| !self.busy.is_empty())?;
-        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
-
-        Some((frame as usize, since + SPIN * (frame + 1)))
-    }
-
-    /// Правая часть строки статуса: сколько выделено символов и строк.
-    fn aside(&self) -> String {
-        let Some(editor) = self
-            .tabs
-            .get(self.active)
-            .filter(|_| self.find.prompt.is_none())
-        else {
-            return String::new();
-        };
-        let Some((start, end)) = editor.selection() else {
-            return String::new();
-        };
-        let lines = end.line - start.line + 1;
-        let lines = if lines > 1 {
-            format!(", строк: {lines}")
-        } else {
-            String::new()
-        };
-
-        format!("выделено: {}{lines}", editor.selected_len())
-    }
-
-    fn status(&self) -> String {
-        let failure =
-            (self.guard.failure.as_ref()).map_or(String::new(), |failure| format!(" · {failure}"));
-        let shown = self.busy.shown();
-        let work = working(Working {
-            work: shown.map(|(work, _)| work),
-            spent: shown.map_or(0, |(_, spent)| spent),
-            frame: self.spin().map_or(0, |(frame, _)| frame),
-            indexed: self.lsp.indexed,
-            permit: (self.talk.permits.front()).map(|permit| permit.about.as_str()),
-        });
-        let tail = format!("{failure}{work}");
-        // Строки ввода поиска в файле, по проекту, файлов и символов - в своих окошках.
-        if let Some(prompt) =
-            self.find.prompt.as_ref().filter(|prompt| {
-                !matches!(prompt.ask, Ask::Grep | Ask::Find | Ask::File | Ask::Symbol)
-            })
-        {
-            let label = prompt.ask.label();
-
-            // Курсор строки ввода - черта между знаками.
-            let (before, after): (String, String) = (
-                prompt.field.text.chars().take(prompt.field.caret).collect(),
-                prompt.field.text.chars().skip(prompt.field.caret).collect(),
-            );
-
-            return format!(" {label}: {before}▏{after}{work}");
-        }
-        let editor = match (
-            self.guard.notice().or(self.notice.as_deref()),
-            self.tabs.get(self.active),
-        ) {
-            (Some(notice), _) => return format!(" {notice}{work}"),
-            (None, Some(editor)) => editor,
-            (None, None) => return tail.replacen(" ·", "", 1),
-        };
-        let path = editor.buffer().path();
-        let path = path
-            .strip_prefix(self.tree.root())
-            .unwrap_or(path)
-            .display();
-        if let Some(view) = self.pdf(editor.buffer().path()) {
-            let pages = view.document.pages.len();
-
-            return format!(" {path} · стр. {} из {pages}{tail}", view.current + 1);
-        }
-        if !editor.buffer().is_supported() {
-            let view = self.picture_view(editor.buffer().path());
-            let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
-            let size = view.map_or(String::new(), |view| {
-                let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
-                let video =
-                    (view.video.as_ref()).map_or(String::new(), |info| format!(" · {info}"));
-                let picture = &view.picture;
-                format!(" · {}x{}{video}{percent}", picture.width, picture.height)
-            });
-
-            return format!(" {path}{size}{tail}");
-        }
-
-        format!(
-            " {path}{} · {}:{} · строк: {}{tail}",
-            if editor.is_dirty() {
-                " · не сохранён"
-            } else {
-                ""
-            },
-            editor.cursor().line + 1,
-            editor.cursor().column + 1,
-            editor.buffer().line_count(),
-        )
-    }
-
     /// Выполняет решение `Guard`: пишет файлы с несохранёнными правками в фоновом потоке
     /// или закрывает окно.
     fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
@@ -1377,12 +1162,12 @@ impl App {
         }
     }
 
-    /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
     /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
     pub(super) fn opening(&self) -> bool {
         self.busy.has(Work::Opening)
     }
 
+    /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
     fn begin(&mut self, work: Work) {
         self.busy.start(work);
         self.redraw();
@@ -1731,70 +1516,6 @@ fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
     }
 }
 
-/// Что идёт в фоне - для хвоста строки статуса.
-#[derive(Clone, Copy)]
-struct Working<'a> {
-    work: Option<Work>,
-    /// Сколько секунд идёт работа.
-    spent: u64,
-    /// Кадр знака работы.
-    frame: usize,
-    /// Сколько процентов проекта проиндексировал языковой сервер.
-    indexed: Option<u64>,
-    /// О чём Claude просит разрешения.
-    permit: Option<&'a str>,
-}
-
-/// Хвост строки статуса о фоновой работе: виден при любом её содержимом. Знак вращается, а
-/// после первых секунд рядом идёт счёт времени: видно, что работа жива. Индексация показывает
-/// ещё и полосу сделанного; запрос разрешения Claude стоит первым.
-fn working(state: Working) -> String {
-    let spent = match state.spent {
-        0 | 1 => String::new(),
-        spent => format!(" {spent} с"),
-    };
-    let sign = SPINNER[state.frame % SPINNER.len()];
-    let indexing = matches!(state.work, Some(Work::Indexing | Work::Referencing));
-    let done = (state.indexed.filter(|_| indexing)).map_or(String::new(), |done| {
-        let filled = (done as usize).min(100) / 10;
-
-        format!(" {}{} {done}%", "█".repeat(filled), "░".repeat(10 - filled))
-    });
-    let work = (state.work).map_or(String::new(), |work| {
-        format!(" · {sign} {}…{done}{spent}", work.label())
-    });
-
-    match state.permit {
-        Some(about) => format!(
-            " · Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}{work}"
-        ),
-        None => work,
-    }
-}
-
-/// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
-/// Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло
-/// их молча.
-fn tally(saved: Vec<(PathBuf, Result<u64, String>)>) -> (Vec<(PathBuf, u64)>, Option<String>) {
-    let (mut written, mut failures) = (Vec::new(), Vec::new());
-    for (path, result) in saved {
-        match result {
-            Ok(state) => written.push((path, state)),
-            Err(error) => {
-                log!("{error}");
-                failures.push(error);
-            }
-        }
-    }
-    let failure = match failures.len() {
-        0 => None,
-        1 => failures.pop(),
-        count => Some(format!("{}; не записано файлов: {count}", failures[0])),
-    };
-
-    (written, failure)
-}
-
 /// Сдвиг области просмотра на `columns` символов от левого края `left` с остановкой на краях:
 /// слева - начало строк, справа - `room`. Область, уже стоящая правее `room`, назад не дёргается.
 fn slide(columns: f64, left: f64, room: f64) -> f64 {
@@ -1937,62 +1658,6 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     app.error.map_or(Ok(()), Err)
 }
 
-/// Слой всплывающего списка `menu` над редактором и строка его быстрого поиска.
-fn paint_menu(painter: &mut Painter, pane: &mut Canvas, scale: f32, menu: &menu::Menu) {
-    // Длинный список виден окном с `top`.
-    let files = menu.files();
-    let view = paint::PopupView {
-        at: menu.at,
-        scrolled: menu.scroll.top(),
-        rows: &menu.rows(),
-        widest: menu.widest,
-        picked: menu.picked,
-        files,
-        marks: &menu.marks,
-    };
-    painter.popup(pane, scale, view);
-    // Набранное для быстрого поиска - строкой над списком.
-    if !menu.filter.is_empty() {
-        let line = paint::line_height(scale) as f64;
-        let found = format!("поиск: {}▏  ({})", menu.filter, menu.count());
-        let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
-        let view = paint::PopupView {
-            at: above,
-            scrolled: 0.0,
-            rows: &[(found.as_str(), "")],
-            widest: found.chars().count(),
-            picked: usize::MAX,
-            files: false,
-            marks: &[],
-        };
-        painter.popup(pane, scale, view);
-    }
-}
-
-/// Слой подсказки о слове `info` у места `at` и замечаний `tip` под указателем: ошибка сразу
-/// в том же окошке и на том же месте, где к ней добавится подсказка.
-fn paint_info(
-    painter: &mut Painter,
-    pane: &mut Canvas,
-    scale: f32,
-    (info, tip): (Option<&info::Info>, Option<&checks::Tip>),
-    at: Option<(f64, f64)>,
-) {
-    let error = tip.map(|tip| (tip.text.as_str(), tip.error));
-    if let (Some(info), Some(at)) = (info, at) {
-        let rows: Vec<_> = (info.lines.iter())
-            .map(|line| paint::InfoRow {
-                text: &line.text,
-                colors: &line.colors,
-                code: line.code,
-            })
-            .collect();
-        painter.info(pane, scale, at, &rows, error);
-    } else if let Some(tip) = tip {
-        painter.info(pane, scale, at.unwrap_or(tip.at), &[], error);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2046,59 +1711,6 @@ mod tests {
         assert!(app.find.files.is_empty());
         app.files(&new, vec!["b.php".into()]);
         assert_eq!(*app.find.files, ["b.php"]);
-    }
-
-    #[test]
-    fn status_tail_tells_what_runs_in_the_background() {
-        let idle = Working {
-            work: None,
-            spent: 0,
-            frame: 0,
-            indexed: Some(40),
-            permit: None,
-        };
-        assert_eq!(working(Working { ..idle }), "");
-        let sign = SPINNER[0];
-        let label = Work::Saving.label();
-        let saving = Working {
-            work: Some(Work::Saving),
-            spent: 1,
-            ..idle
-        };
-        assert_eq!(working(saving), format!(" · {sign} {label}…"));
-        let long = Working {
-            work: Some(Work::Saving),
-            spent: 5,
-            ..idle
-        };
-        assert_eq!(working(long), format!(" · {sign} {label}… 5 с"));
-        let indexing = working(Working {
-            work: Some(Work::Indexing),
-            ..idle
-        });
-        assert!(indexing.ends_with(" ████░░░░░░ 40%"), "{indexing}");
-        let asking = working(Working {
-            permit: Some("запись"),
-            ..idle
-        });
-        assert!(asking.ends_with("просит разрешения на запись"), "{asking}");
-    }
-
-    #[test]
-    fn saving_results_name_the_first_failure_and_count_the_rest() {
-        let ok = |name: &str, state| (PathBuf::from(name), Ok(state));
-        let bad = |name: &str, error: &str| (PathBuf::from(name), Err(error.to_owned()));
-        assert_eq!(
-            tally(vec![ok("a", 1), ok("b", 2)]),
-            (vec![(PathBuf::from("a"), 1), (PathBuf::from("b"), 2)], None)
-        );
-        assert_eq!(
-            tally(vec![ok("a", 1), bad("b", "нет места")]),
-            (vec![(PathBuf::from("a"), 1)], Some("нет места".into()))
-        );
-        let (written, failure) = tally(vec![bad("a", "нет прав"), bad("b", "нет места")]);
-        assert!(written.is_empty());
-        assert_eq!(failure.as_deref(), Some("нет прав; не записано файлов: 2"));
     }
 
     #[test]

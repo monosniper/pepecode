@@ -361,6 +361,43 @@ impl App {
     }
 }
 
+/// Слой всплывающего списка `menu` над редактором и строка его быстрого поиска.
+pub(super) fn paint_menu(
+    painter: &mut paint::Painter,
+    pane: &mut paint::Canvas,
+    scale: f32,
+    menu: &Menu,
+) {
+    // Длинный список виден окном с `top`.
+    let files = menu.files();
+    let view = paint::PopupView {
+        at: menu.at,
+        scrolled: menu.scroll.top(),
+        rows: &menu.rows(),
+        widest: menu.widest,
+        picked: menu.picked,
+        files,
+        marks: &menu.marks,
+    };
+    painter.popup(pane, scale, view);
+    // Набранное для быстрого поиска - строкой над списком.
+    if !menu.filter.is_empty() {
+        let line = paint::line_height(scale) as f64;
+        let found = format!("поиск: {}▏  ({})", menu.filter, menu.count());
+        let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
+        let view = paint::PopupView {
+            at: above,
+            scrolled: 0.0,
+            rows: &[(found.as_str(), "")],
+            widest: found.chars().count(),
+            picked: usize::MAX,
+            files: false,
+            marks: &[],
+        };
+        painter.popup(pane, scale, view);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
