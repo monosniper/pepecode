@@ -1,10 +1,7 @@
 //! Текст вкладки после изменения: разбор для предпросмотра и подсветки, языковой сервер,
 //! проверка, и сведение цветов грамматики и семантических токенов.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use super::{
     App, Event,
@@ -103,7 +100,9 @@ impl App {
                 parsed.contracts = Arc::new(contracts);
                 parsed.plain = Some(Arc::new(colors));
                 self.resolve(&path);
-                self.retint(&path, index);
+                if index == self.active {
+                    self.redraw();
+                }
             }
             Err(error) => self.say(error),
         }
@@ -124,32 +123,8 @@ impl App {
         self.parsed.entry(file.clone()).or_default().tokens = Some(view::Tokens {
             revision,
             lines,
-            tokens,
+            tokens: tokens.into(),
         });
-        self.retint(&file, index);
-    }
-
-    /// Цвета вкладки `index`: подсветка грамматики, а поверх неё семантические токены. Пока
-    /// ответ о новом тексте не пришёл, остаются прежние токены, если строк столько же: иначе
-    /// цвета сервера мигали бы на каждую букву.
-    pub(super) fn retint(&mut self, path: &Path, index: usize) {
-        let Some(parsed) = self.parsed.get_mut(path) else {
-            return;
-        };
-        let Some(plain) = &parsed.plain else {
-            return;
-        };
-        let buffer = self.tabs[index].buffer();
-        let fresh = (parsed.tokens.as_ref()).filter(|known| {
-            known.revision == buffer.revision() || known.lines == buffer.line_count()
-        });
-        let colors = match fresh {
-            Some(known) => Arc::new(crate::semantic::overlay(plain, &known.tokens, |line| {
-                buffer.line(line, 0..buffer.line_len(line))
-            })),
-            None => Arc::clone(plain),
-        };
-        parsed.colors = Some(Arc::clone(&colors));
         if index == self.active {
             self.redraw();
         }

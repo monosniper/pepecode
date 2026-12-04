@@ -54,7 +54,7 @@ impl App {
             changed |= self.merge(file);
         }
         if changed {
-            self.checks.broken = Arc::new(self::broken(&self.checks.problems));
+            self.problems.broken = Arc::new(self::broken(&self.problems.merged));
         }
         self.redraw();
     }
@@ -62,7 +62,7 @@ impl App {
     /// Сводит ошибки файла `file`; `true` - файл вошёл в список файлов с ошибками или вышел.
     fn merge(&mut self, file: &Path) -> bool {
         let buffer = self.tab_of(file).map(|index| self.tabs[index].buffer());
-        let served = (self.checks.served.values())
+        let served = (self.problems.served.values())
             .filter_map(|files| files.get(file))
             .flatten()
             .map(|problem| match buffer {
@@ -75,16 +75,13 @@ impl App {
             });
         let own = self.checks.checked.get(file).into_iter().flatten().cloned();
         let all: Vec<Problem> = served.chain(own).collect();
-        let was_broken = self
-            .checks
-            .problems
-            .get(file)
+        let was_broken = (self.problems.merged.get(file))
             .is_some_and(|list| list.iter().any(|problem| problem.error));
         let broken = all.iter().any(|problem| problem.error);
         if all.is_empty() {
-            self.checks.problems.remove(file);
+            self.problems.merged.remove(file);
         } else {
-            self.checks.problems.insert(file.to_owned(), all);
+            self.problems.merged.insert(file.to_owned(), all);
         }
         self.underline(file);
 
@@ -95,21 +92,21 @@ impl App {
     /// вкладки, по её тексту.
     pub(super) fn underline(&mut self, file: &Path) {
         let index = self.tab_of(file);
-        let lines = (index.zip(self.checks.problems.get(file))).map(|(index, problems)| {
+        let lines = (index.zip(self.problems.merged.get(file))).map(|(index, problems)| {
             let last = self.tabs[index].buffer().line_count().saturating_sub(1);
 
             (underlines(problems, last), starts(problems, last))
         });
         match lines {
-            Some(lines) => self.checks.underlined.insert(file.to_owned(), lines),
-            None => self.checks.underlined.remove(file),
+            Some(lines) => self.problems.underlined.insert(file.to_owned(), lines),
+            None => self.problems.underlined.remove(file),
         };
     }
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(super) fn remerge_all(&mut self) {
-        let files: HashSet<PathBuf> = (self.checks.problems.keys())
-            .chain(self.checks.served.values().flat_map(HashMap::keys))
+        let files: HashSet<PathBuf> = (self.problems.merged.keys())
+            .chain(self.problems.served.values().flat_map(HashMap::keys))
             .chain(self.checks.checked.keys())
             .cloned()
             .collect();
@@ -127,7 +124,7 @@ impl App {
             return;
         };
         let problems = problems(params);
-        let served = self.checks.served.entry(server).or_default();
+        let served = self.problems.served.entry(server).or_default();
         if problems.is_empty() {
             served.remove(&file);
         } else {
@@ -145,7 +142,7 @@ impl App {
         let editor = &self.tabs[self.active];
         let last = editor.buffer().line_count().saturating_sub(1);
         let file = editor.buffer().path().to_owned();
-        let first = (self.checks.problems.get(&file).into_iter().flatten())
+        let first = (self.problems.merged.get(&file).into_iter().flatten())
             .filter(|problem| problem.start.line.min(last) == line)
             .min_by_key(|problem| (!problem.error, problem.start.column));
         let Some(start) = first.map(|problem| problem.start) else {
@@ -168,7 +165,7 @@ impl App {
         if self.mouse.at.x < crate::paint::bar_left(area.width, scale) as f64 {
             return None;
         }
-        let (_, starts) = self.checks.underlined.get(editor.buffer().path())?;
+        let (_, starts) = self.problems.underlined.get(editor.buffer().path())?;
         let reach = f64::from(3.0 * scale);
         let top = |line| f64::from(crate::paint::mark_top(line, area.height, scale, editor));
         let y = self.mouse.at.y;
@@ -207,7 +204,7 @@ impl App {
 
                     (problem.start.line, problem.start.column) <= at && at < end
                 };
-                let file = self.checks.problems.get(editor.buffer().path())?;
+                let file = self.problems.merged.get(editor.buffer().path())?;
                 let found: Vec<&Problem> = file.iter().filter(inside).collect();
                 let text: Vec<&str> = found
                     .iter()
@@ -219,13 +216,40 @@ impl App {
                 (!found.is_empty()).then(|| (text.join(" · "), error))
             });
         if tip.as_ref().map(|(text, _)| text.as_str())
-            != self.checks.tip.as_ref().map(|tip| tip.text.as_str())
+            != self.problems.tip.as_ref().map(|tip| tip.text.as_str())
         {
             let at = (self.mouse.at.x, self.mouse.at.y + 4.0);
-            self.checks.tip = tip.map(|(text, error)| super::checks::Tip { at, text, error });
+            self.problems.tip = tip.map(|(text, error)| Tip { at, text, error });
             self.redraw();
         }
     }
+}
+
+/// Замечания языковых серверов и своих проверок: сведённые по файлам, подчёркивания, файлы
+/// с ошибками и подсказка под указателем.
+#[derive(Default)]
+pub(super) struct Problems {
+    /// Ошибки и предупреждения по файлам для показа: от языковых серверов (`served`) и своих
+    /// проверок вместе.
+    pub(super) merged: HashMap<PathBuf, Vec<Problem>>,
+    /// Ошибки от языковых серверов по номеру запуска сервера.
+    pub(super) served: HashMap<u64, HashMap<PathBuf, Vec<Problem>>>,
+    /// Подчёркивания ошибок открытых вкладок: считаются, когда ошибки меняются, а не на
+    /// каждом кадре.
+    pub(super) underlined: HashMap<PathBuf, (Underlines, Starts)>,
+    /// Файлы с ошибками (не только предупреждениями) по порядку путей: для отметок у вкладок
+    /// и в дереве.
+    pub(super) broken: Arc<Vec<PathBuf>>,
+    pub(super) tip: Option<Tip>,
+}
+
+/// Текст замечаний под указателем.
+pub(super) struct Tip {
+    /// Точка окна, у которой он всплывает.
+    pub(super) at: (f64, f64),
+    pub(super) text: String,
+    /// Среди замечаний есть ошибка: текст красный.
+    pub(super) error: bool,
 }
 
 /// Места ошибок файла для отрисовки: строка, начало и конец в символах, ошибка ли это.
@@ -337,10 +361,10 @@ mod tests {
         app.checks.checked.insert(b.clone(), vec![error.clone()]);
         app.checks.checked.insert(a.clone(), vec![error]);
         app.remerge_many([b.as_path(), a.as_path()]);
-        assert_eq!(*app.checks.broken, vec![a.clone(), b.clone()]);
+        assert_eq!(*app.problems.broken, vec![a.clone(), b.clone()]);
         app.checks.checked.remove(&a);
         app.remerge(&a);
-        assert_eq!(*app.checks.broken, vec![b]);
+        assert_eq!(*app.problems.broken, vec![b]);
     }
 
     #[test]

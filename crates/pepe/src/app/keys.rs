@@ -50,7 +50,7 @@ impl App {
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         self.mouse.clicks.reset();
-        self.checks.tip = None;
+        self.problems.tip = None;
         self.hide_info();
         let (ctrl, shift) = (
             self.mouse.modifiers.control_key(),

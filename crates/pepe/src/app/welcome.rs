@@ -64,13 +64,14 @@ impl App {
         log!("проект {}", root.display());
         // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
         // останавливает, иначе следующий файл ждал бы полной индексации заново.
+        // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
+        self.checks.checked.clear();
+        self.checks.seen.clear();
         self.stop_servers();
         if let Some(watcher) = &mut self.watcher {
             watcher.clear();
             watcher.watch(&root);
         }
-        self.checks.checked.clear();
-        self.checks.seen.clear();
         self.find.forget_project();
         self.tree = Tree::new(root.clone());
         self.tree_glide.stop();

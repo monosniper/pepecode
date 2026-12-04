@@ -9,7 +9,6 @@ use std::{
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
-        Arc,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Sender},
     },
@@ -476,30 +475,18 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
     Some((path, number, rest.trim().to_owned()))
 }
 
-/// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
+/// Свои проверки: очередь, итоги по файлам и сроки проверки правленых файлов.
 #[derive(Default)]
 pub(super) struct Checks {
-    /// Ошибки и предупреждения по файлам для показа: от языковых серверов (`served`) и своих
-    /// проверок (`checked`) вместе.
-    pub(super) problems: HashMap<PathBuf, Vec<Problem>>,
-    /// Ошибки от языковых серверов по номеру запуска сервера.
-    pub(super) served: HashMap<u64, HashMap<PathBuf, Vec<Problem>>>,
     pub(super) checked: HashMap<PathBuf, Vec<Problem>>,
     /// Очередь рабочего потока своих проверок.
     pub(super) queue: Option<Sender<Job>>,
-    /// Подчёркивания ошибок открытых вкладок: считаются, когда ошибки меняются, а не на
-    /// каждом кадре.
-    pub(super) underlined: HashMap<PathBuf, (super::problems::Underlines, super::problems::Starts)>,
-    /// Файлы с ошибками (не только предупреждениями) по порядку путей: для отметок у вкладок
-    /// и в дереве.
-    pub(super) broken: Arc<Vec<PathBuf>>,
     /// Номер последнего задания и номер задания, чей итог показан для файла: старый итог не
     /// затирает свежий.
     pub(super) generation: u64,
     pub(super) seen: HashMap<PathBuf, u64>,
     /// Сроки проверки правленых файлов после затихшего набора.
     pub(super) due: HashMap<PathBuf, Instant>,
-    pub(super) tip: Option<Tip>,
 }
 
 impl Checks {
@@ -523,15 +510,6 @@ impl Checks {
 
         (ripe, self.due.values().min().copied())
     }
-}
-
-/// Текст замечаний под указателем.
-pub(super) struct Tip {
-    /// Точка окна, у которой он всплывает.
-    pub(super) at: (f64, f64),
-    pub(super) text: String,
-    /// Среди замечаний есть ошибка: текст красный.
-    pub(super) error: bool,
 }
 
 #[cfg(test)]

@@ -605,7 +605,7 @@ impl App {
 
     /// Файлы проекта или ветки, подходящие под текст строки ввода, лучшие первыми. Файлы
     /// проекта ранжируются в фоновом потоке и приходят событием `Ranked`: на 50 тыс. путей это
-    /// десятки миллисекунд (замер в `rank_fits_the_frame_budget`); веток - сотни, они сразу.
+    /// десятки миллисекунд (замер в `rank_time_on_a_project`); веток - сотни, они сразу.
     fn filter(&mut self) {
         let Some(prompt) = &self.find.prompt else {
             return;
@@ -899,11 +899,12 @@ mod tests {
         assert!(rank(&names, "raedme", false, 10).is_empty());
     }
 
-    /// Бюджет кадра для `rank` на файлах проекта `PEPE_RANK_PROJECT` (git ls-files):
+    /// Замер `rank` на файлах проекта `PEPE_RANK_PROJECT` (git ls-files); файлы ранжируются
+    /// в фоновом потоке, бюджет кадра к замеру не относится:
     /// `PEPE_RANK_PROJECT=<каталог> cargo test --release -- --ignored --nocapture rank_`.
     #[test]
     #[ignore = "нужен проект на диске"]
-    fn rank_fits_the_frame_budget() {
+    fn rank_time_on_a_project() {
         let Ok(root) = std::env::var("PEPE_RANK_PROJECT") else {
             return;
         };

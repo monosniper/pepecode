@@ -347,7 +347,7 @@ pub(super) fn paint_info(
     painter: &mut paint::Painter,
     pane: &mut paint::Canvas,
     scale: f32,
-    (info, tip): (Option<&Info>, Option<&super::checks::Tip>),
+    (info, tip): (Option<&Info>, Option<&super::problems::Tip>),
     at: Option<(f64, f64)>,
 ) {
     let error = tip.map(|tip| (tip.text.as_str(), tip.error));

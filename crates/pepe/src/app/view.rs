@@ -20,7 +20,15 @@ use crate::{
 pub(super) struct Tokens {
     pub(super) revision: u64,
     pub(super) lines: usize,
-    pub(super) tokens: Vec<Token>,
+    pub(super) tokens: Arc<[Token]>,
+}
+
+impl Tokens {
+    /// Годятся ли токены для текста `buffer`: пока ответ о новом тексте не пришёл, остаются
+    /// прежние токены, если строк столько же, иначе цвета сервера мигали бы на каждую букву.
+    pub(super) fn fit(&self, buffer: &pepe_core::Buffer) -> bool {
+        self.revision == buffer.revision() || self.lines == buffer.line_count()
+    }
 }
 
 /// Знак у метода, реализующего метод интерфейса: строка метода, файл и место метода
@@ -35,9 +43,7 @@ pub(super) struct Up {
 /// Что известно о тексте файла вкладки из подсветки, сервера и git.
 #[derive(Default)]
 pub(super) struct Parsed {
-    /// Цвета для отрисовки: подсветка грамматики с семантическими токенами поверх.
-    pub(super) colors: Option<Arc<Colors>>,
-    /// Подсветка грамматики без токенов: на неё токены накладываются заново.
+    /// Подсветка грамматики: токены сервера накладываются на неё при отрисовке строки.
     pub(super) plain: Option<Arc<Colors>>,
     pub(super) tokens: Option<Tokens>,
     /// Места свёртки: первая и последняя строка.
@@ -67,11 +73,10 @@ impl Parsed {
     /// свёртки и знаки интерфейсов. `true` - что-то было.
     pub(super) fn forget_syntax(&mut self) -> bool {
         let had = self.plain.is_some()
-            || self.colors.is_some()
             || !self.foldable.is_empty()
             || !self.contracts.is_empty()
             || !self.up_lines.is_empty();
-        (self.colors, self.plain, self.tokens) = (None, None, None);
+        (self.plain, self.tokens) = (None, None);
         (self.foldable, self.contracts) = Default::default();
         (self.heirs, self.ups, self.up_lines) = Default::default();
 
@@ -366,9 +371,28 @@ mod tests {
         parsed.up_lines = Arc::new(vec![0]);
         parsed.changes = Arc::new(vec![1]);
         assert!(parsed.forget_syntax() && !parsed.forget_syntax());
-        app.retint(&path, 0);
-        let signs = app.signs(&app.tabs[0]);
-        assert!(signs.foldable.is_empty() && signs.contracts.is_empty() && signs.ups.is_empty());
-        assert!(app.parsed[&path].colors.is_none() && !app.parsed[&path].changes.is_empty());
+        let decor = app.decor(&app.tabs[0]);
+        assert!(decor.foldable.is_empty() && decor.contracts.is_empty() && decor.ups.is_empty());
+        assert!(decor.tints.is_none() && !app.parsed[&path].changes.is_empty());
+    }
+
+    #[test]
+    fn tokens_of_an_older_text_stay_while_the_line_count_holds() {
+        let (mut app, _events) = crate::app::tests::with_tab("tokens.php", "<?php\n$a;\n");
+        let path = app.tabs[0].buffer().path().to_owned();
+        let parsed = app.parsed.entry(path).or_default();
+        parsed.plain = Some(Arc::new(vec![Arc::from([]); 3]));
+        let buffer = app.tabs[0].buffer();
+        parsed.tokens = Some(Tokens {
+            revision: buffer.revision(),
+            lines: buffer.line_count(),
+            tokens: Arc::from([]),
+        });
+        let tokens = |app: &App| app.decor(&app.tabs[0]).tokens.is_some();
+        assert!(tokens(&app));
+        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
+        assert!(tokens(&app));
+        app.tabs[0].apply(pepe_core::Command::Insert("\n".into()));
+        assert!(!tokens(&app));
     }
 }

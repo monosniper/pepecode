@@ -273,6 +273,7 @@ struct App {
     review: vcs::Vcs,
     /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
     checks: checks::Checks,
+    problems: problems::Problems,
     /// Кэш фраз дополнения.
     phrasing: complete::Phrasing,
     /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
@@ -355,6 +356,7 @@ impl App {
             session: Default::default(),
             review: Default::default(),
             checks: Default::default(),
+            problems: Default::default(),
             hint: Default::default(),
             phrasing: Default::default(),
             busy: Default::default(),
@@ -492,11 +494,13 @@ impl App {
     fn decor(&self, editor: &Editor) -> paint::Decor {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        decor.tints = self
-            .parsed
-            .get(path)
-            .and_then(|parsed| parsed.colors.clone());
-        (decor.problems, decor.starts) = (self.checks.underlined.get(path))
+        if let Some(parsed) = self.parsed.get(path) {
+            decor.tints = parsed.plain.clone();
+            decor.tokens = (parsed.tokens.as_ref())
+                .filter(|known| known.fit(editor.buffer()))
+                .map(|known| Arc::clone(&known.tokens));
+        }
+        (decor.problems, decor.starts) = (self.problems.underlined.get(path))
             .cloned()
             .unwrap_or_default();
         decor.link = (self.defs.link.as_ref())
@@ -646,7 +650,7 @@ impl App {
             Some(index) => self.tabs.get(index),
             None => editor.filter(|_| !grepping),
         };
-        self.painter.broken(Arc::clone(&self.checks.broken));
+        self.painter.broken(Arc::clone(&self.problems.broken));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         let shown_picture =
             behind.and_then(|editor| view::picture_of(&self.views, editor.buffer().path()));
@@ -749,7 +753,7 @@ impl App {
         let shown = editor.map(|editor| editor.buffer().path());
         let info = (self.hint.info.as_ref())
             .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
-        let tip = (self.checks.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
+        let tip = (self.problems.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
         info::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
         if modal {

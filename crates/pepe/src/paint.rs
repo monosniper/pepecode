@@ -167,6 +167,8 @@ const THUMB_MIN: f32 = 24.0;
 #[derive(Clone, Default)]
 pub struct Decor {
     pub tints: Option<Arc<Colors>>,
+    /// Семантические токены сервера поверх `tints`: накладываются на рисуемые строки.
+    pub tokens: Option<Arc<[crate::semantic::Token]>>,
     /// Вхождения поиска: строка и столбцы начала и конца, по порядку.
     pub marks: Arc<Vec<(usize, usize, usize)>>,
     /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
@@ -561,14 +563,24 @@ impl Painter {
             backgrounds(canvas, &at, editor, decor, &theme, scale);
             let origin = at.gutter - shift + row.from_cell as f32 * cell;
             // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
-            let spans = (decor.tints.as_ref()).and_then(|tints| tints.get(index));
+            let run = (decor.tokens.as_deref())
+                .map_or(&[][..], |tokens| crate::semantic::on_line(tokens, index));
+            let painted;
+            let spans = match (decor.tints.as_ref()).and_then(|tints| tints.get(index)) {
+                Some(spans) if !run.is_empty() => {
+                    let text = buffer.line(index, 0..buffer.line_len(index));
+                    painted = crate::semantic::overlay(spans, run, &text);
+                    Some(&painted[..])
+                }
+                spans => spans.map(|spans| &spans[..]),
+            };
             let tint = spans.map(|spans| {
                 let base = match row.from {
                     0 => 0,
                     from => buffer.line_byte(index, from),
                 };
 
-                (&spans[..], base, &theme.syntax)
+                (spans, base, &theme.syntax)
             });
             let text_at = (origin, at.top);
             draw_tinted(canvas, fonts, glyphs, &row.text, text_at, theme.text, tint);
@@ -2388,6 +2400,30 @@ mod tests {
             let mut painter = Painter::new();
             let mut editor = editor("budget", &content);
             let lines = editor.buffer().line_count() as f64;
+            // Подсветка, токены сервера и замечание на каждой строке.
+            let count = editor.buffer().line_count();
+            let spans: Arc<[crate::syntax::Span]> = [
+                (4, 7, Class::Keyword),
+                (16, 23, Class::Function),
+                (43, 80, Class::Comment),
+            ]
+            .into();
+            let token = |line, start, length| crate::semantic::Token {
+                line,
+                start,
+                length,
+                class: Class::Type,
+            };
+            let decor = Decor {
+                tints: Some(Arc::new(vec![spans; count])),
+                tokens: Some(
+                    (0..count)
+                        .flat_map(|line| [token(line, 8, 5), token(line, 24, 5)])
+                        .collect(),
+                ),
+                problems: Arc::new((0..count).map(|line| (line, 4, 7, line % 2 == 0)).collect()),
+                ..Decor::default()
+            };
             // Прокрутка идёт кадр за кадром, поэтому в бюджет должен попасть p99;
             // кадр со всеми новыми строками одиночный, для него проверяется медиана.
             for (name, step, sustained) in [
@@ -2404,7 +2440,7 @@ mod tests {
                         painter.pane(
                             &mut whole(&mut pixels, width),
                             1.0,
-                            (Some(&editor), &Decor::default(), None, None),
+                            (Some(&editor), &decor, None, None),
                             true,
                             (" статус", "", None),
                         );
@@ -2431,7 +2467,7 @@ mod tests {
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,
-                        (Some(&editor), &Decor::default(), None, None),
+                        (Some(&editor), &decor, None, None),
                         true,
                         (" статус", "", None),
                     );
@@ -2455,7 +2491,7 @@ mod tests {
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,
-                        (Some(&editor), &Decor::default(), None, None),
+                        (Some(&editor), &decor, None, None),
                         true,
                         (" статус", "", None),
                     );
@@ -2489,7 +2525,7 @@ mod tests {
                         painter.pane(
                             &mut whole(&mut pixels, width),
                             1.0,
-                            (Some(&editor), &Decor::default(), None, None),
+                            (Some(&editor), &decor, None, None),
                             true,
                             (" статус", "", None),
                         );

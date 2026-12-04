@@ -260,6 +260,7 @@ impl App {
         if !self.has_project()
             || !self.settings.languages[module]
             || self.lsp.providing.contains(&module)
+            || self.lsp.held.contains(&module)
         {
             return;
         }
@@ -302,6 +303,7 @@ impl App {
                 self.redraw();
             }
             Err(error) => {
+                self.lsp.held.insert(module);
                 self.lsp.wish = None;
                 self.say(error);
             }
@@ -495,7 +497,13 @@ impl App {
                 self.warm_open();
                 self.say("языковой сервер остановился и запущен заново".into());
             }
-            false => self.say("языковой сервер остановился: Ctrl+B запустит его заново".into()),
+            false => {
+                let modules = (self.lsp.provided.iter())
+                    .filter(|(_, provided)| **provided == command)
+                    .map(|(&module, _)| module);
+                self.lsp.held.extend(modules.collect::<Vec<_>>());
+                self.say("языковой сервер остановился: Ctrl+B запустит его заново".into());
+            }
         }
     }
 
@@ -532,17 +540,17 @@ impl App {
     /// их зададут снова.
     fn unserve(&mut self, id: u64) {
         self.defs.parents.retain(|_, parent| parent.is_some());
-        let files = self.checks.served.remove(&id).unwrap_or_default();
+        let files = self.problems.served.remove(&id).unwrap_or_default();
         self.remerge_many(files.keys().map(PathBuf::as_path));
     }
 
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
     pub(super) fn stop_servers(&mut self) {
         self.lsp.services.clear();
+        self.lsp.held.clear();
         self.defs.parents.retain(|_, parent| parent.is_some());
         self.defs.declared.clear();
-        self.checks.served.clear();
-        self.checks.checked.clear();
+        self.problems.served.clear();
         self.remerge_all();
         self.rest();
     }
@@ -559,11 +567,11 @@ impl App {
             }
             service.wanted.take_if(|question| question.file == file);
         }
-        for served in self.checks.served.values_mut() {
+        for served in self.problems.served.values_mut() {
             served.remove(file);
         }
         self.remerge(file);
-        self.checks.tip = None;
+        self.problems.tip = None;
         self.rest();
     }
 
@@ -702,6 +710,9 @@ pub(super) struct Servers {
     /// нет) и модули, серверы которых сейчас готовятся.
     pub(super) provided: HashMap<usize, lsp::Program>,
     pub(super) providing: HashSet<usize>,
+    /// Модули, сервер которых упал сразу после запуска или не подготовился: открытие файла
+    /// его не запускает, запускают Ctrl+B, смена команды в настройках и смена проекта.
+    pub(super) held: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     pub(super) indexed: Option<u64>,
     /// Вопрос о местах, заданный, пока сервер языка готовился, точка списка и файл.
@@ -726,6 +737,39 @@ impl Servers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_that_stops_at_once_waits_for_ctrl_b() {
+        let (mut app, events) = crate::app::tests::with_tab("stops.php", "<?php\n");
+        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        let php = Language::Php.module();
+        let command: lsp::Program = vec!["true".into()];
+        app.lsp.provided.insert(php, command.clone());
+        app.warm(Language::Php);
+        let id = app.lsp.services[&command].server.id;
+        while !matches!(events.recv_timeout(Duration::from_secs(10)), Ok(Event::Stopped(stopped)) if stopped == id)
+        {
+        }
+        app.stopped(id);
+        app.warm(Language::Php);
+        assert!(app.lsp.services.is_empty());
+        app.define(Places::Definition, None);
+        assert!(app.lsp.services.contains_key(&command));
+    }
+
+    #[test]
+    fn failed_preparation_waits_for_ctrl_b() {
+        let (mut app, _events) = crate::app::tests::with_tab("failed.php", "<?php\n");
+        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        let php = Language::Php.module();
+        // Своя команда: подготовка ничего не ставит.
+        app.settings.servers[php] = "true".into();
+        app.provided(php, Err("нет сети".into()));
+        app.warm(Language::Php);
+        assert!(app.lsp.providing.is_empty());
+        app.define(Places::Definition, None);
+        assert!(app.lsp.providing.contains(&php));
+    }
 
     #[test]
     fn first_finished_work_ends_the_scan_later_works_only_keep_busy() {

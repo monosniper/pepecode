@@ -185,10 +185,6 @@ pub fn shown(command: &[OsString]) -> String {
 /// запуска. Получает домашний каталог и каталог серверов.
 type Provider = fn(&Path, &Path) -> Result<Program, String>;
 
-/// Подготовка серверов идёт по одной: модули javascript и typescript ставят один сервер в один
-/// каталог, вторая установка находит готовый.
-static INSTALLING: Mutex<()> = Mutex::new(());
-
 /// Модули языков с языковым сервером и подготовка их серверов.
 const PROVIDERS: [(&str, Provider); 4] = [
     ("php", phpantom),
@@ -220,7 +216,6 @@ pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
     };
     let home = crate::dirs::home().ok_or("не задан HOME")?;
     let data = crate::dirs::data().ok_or("не задан HOME")?;
-    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
 
     provider(&home, &data.join("servers")).map(Some)
 }
@@ -278,6 +273,10 @@ fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
     let prefix = servers.join("typescript");
     let script = prefix.join("node_modules/typescript-language-server/lib/cli.mjs");
     let node = tool("node", home).ok_or("для языкового сервера нужен node: он не найден")?;
+    // Модули javascript и typescript ставят один сервер в один каталог: установки идут по
+    // одной, вторая находит готовый. Подготовку серверов других языков замок не держит.
+    static INSTALLING: Mutex<()> = Mutex::new(());
+    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     if !script.exists() {
         let npm = tool("npm", home).ok_or("для установки языкового сервера нужен npm")?;
         // npm запускает node по имени: каталог найденного node встаёт в начало PATH.

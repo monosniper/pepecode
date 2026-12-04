@@ -536,6 +536,7 @@ impl App {
         // Модуль со сменённой командой сервера готовит её заново.
         let forgotten = servers != settings.servers;
         (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
+        (self.lsp.held).retain(|&module| servers[module] == settings.servers[module]);
         let retired = self.retire(&settings.languages);
         if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.

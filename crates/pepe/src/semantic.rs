@@ -2,7 +2,7 @@
 //! знает типы и точно говорит, где класс, метод, свойство или константа. Его токены
 //! перекрашивают поверх подсветки по правилам грамматики.
 
-use crate::syntax::{Class, Colors, Span};
+use crate::syntax::{Class, Span};
 
 /// Токен: строка, начало и длина в единицах UTF-16 (как считает сервер), класс цвета.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,46 +65,39 @@ pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
     tokens
 }
 
-/// Цвета `colors` с токенами поверх: участок токена перекрашивается целиком, участки грамматики
-/// вокруг него обрезаются. `line` - текст строки по номеру: столбцы токенов в единицах
-/// UTF-16, участки цветов - в байтах. Токены идут по порядку строк и столбцов (так их отдаёт сервер):
-/// строка текста берётся один раз, участки строки сливаются с её токенами за один проход.
-/// Строки без токенов не копируются: общий с `colors` участок под `Arc`.
-pub fn overlay<'a>(
-    colors: &Colors,
-    tokens: &[Token],
-    line: impl Fn(usize) -> std::borrow::Cow<'a, str>,
-) -> Colors {
-    let mut colors = colors.clone();
-    for run in tokens.chunk_by(|a, b| a.line == b.line) {
-        let index = run[0].line;
-        let Some(spans) = colors.get_mut(index) else {
-            continue;
-        };
-        let text = line(index);
-        // Байт каждой единицы UTF-16 одним проходом по строке.
-        let mut stops: Vec<u32> = (text.char_indices())
-            .flat_map(|(at, char)| std::iter::repeat_n(at as u32, char.len_utf16()))
-            .collect();
-        stops.push(text.len() as u32);
-        let byte = |column: usize| stops.get(column).copied().unwrap_or(text.len() as u32);
-        let painted: Vec<(u32, u32, Class)> = run
-            .iter()
-            .map(|token| {
-                (
-                    byte(token.start),
-                    byte(token.start + token.length),
-                    token.class,
-                )
-            })
-            .filter(|(from, to, _)| from < to)
-            .collect();
-        let mut merged = spans.to_vec();
-        merge(&mut merged, &painted);
-        *spans = merged.into();
-    }
+/// Токены строки `line`: токены идут по порядку строк и столбцов (так их отдаёт сервер).
+pub fn on_line(tokens: &[Token], line: usize) -> &[Token] {
+    let start = tokens.partition_point(|token| token.line < line);
+    let count = tokens[start..].partition_point(|token| token.line == line);
 
-    colors
+    &tokens[start..start + count]
+}
+
+/// Участки строки `spans` с токенами строки `run` поверх: участок токена перекрашивается
+/// целиком, участки грамматики вокруг него обрезаются. Столбцы токенов в единицах UTF-16
+/// текста `text`, участки - в байтах.
+pub fn overlay(spans: &[Span], run: &[Token], text: &str) -> Vec<Span> {
+    // Байт каждой единицы UTF-16 одним проходом по строке.
+    let mut stops: Vec<u32> = (text.char_indices())
+        .flat_map(|(at, char)| std::iter::repeat_n(at as u32, char.len_utf16()))
+        .collect();
+    stops.push(text.len() as u32);
+    let byte = |column: usize| stops.get(column).copied().unwrap_or(text.len() as u32);
+    let painted: Vec<(u32, u32, Class)> = run
+        .iter()
+        .map(|token| {
+            (
+                byte(token.start),
+                byte(token.start + token.length),
+                token.class,
+            )
+        })
+        .filter(|(from, to, _)| from < to)
+        .collect();
+    let mut merged = spans.to_vec();
+    merge(&mut merged, &painted);
+
+    merged
 }
 
 /// Кладёт участки `painted` (по порядку, без перекрытий) поверх участков строки `spans`:
@@ -197,43 +190,39 @@ mod tests {
 
     #[test]
     fn token_repaints_over_grammar_spans() {
-        let untouched: std::sync::Arc<[Span]> = [(0, 3, Class::Type)].into();
-        let colors = vec![[(0, 10, Class::Keyword)].into(), untouched.clone()];
-        let lines = ["абвгд", "abc"];
         // Токен на символах 1..3 - байты 2..6 кириллицы.
-        let token = Token {
-            line: 0,
-            start: 1,
-            length: 2,
+        let token = |line, start, length| Token {
+            line,
+            start,
+            length,
             class: Class::Type,
         };
-        let painted = overlay(&colors, &[token], |index| lines[index].into());
+        let painted = overlay(&[(0, 10, Class::Keyword)], &[token(0, 1, 2)], "абвгд");
         assert_eq!(
-            *painted[0],
+            painted,
             [
                 (0, 2, Class::Keyword),
                 (2, 6, Class::Type),
                 (6, 10, Class::Keyword)
             ]
         );
-        // Строка без токенов - тот же участок, без копии.
-        assert!(std::sync::Arc::ptr_eq(&painted[1], &untouched));
         // Эмодзи - две единицы UTF-16 и четыре байта: токен после него - байты 4..5.
-        let colors = vec![[(0, 6, Class::Keyword)].into()];
-        let token = Token {
-            line: 0,
-            start: 2,
-            length: 1,
-            class: Class::Type,
-        };
-        let painted = overlay(&colors, &[token], |_| "😀ab".into());
+        let painted = overlay(&[(0, 6, Class::Keyword)], &[token(0, 2, 1)], "😀ab");
         assert_eq!(
-            *painted[0],
+            painted,
             [
                 (0, 4, Class::Keyword),
                 (4, 5, Class::Type),
                 (5, 6, Class::Keyword)
             ]
         );
+        let tokens = [
+            token(0, 1, 1),
+            token(2, 0, 1),
+            token(2, 3, 1),
+            token(5, 0, 1),
+        ];
+        assert_eq!(on_line(&tokens, 2), &tokens[1..3]);
+        assert!(on_line(&tokens, 1).is_empty() && on_line(&tokens, 9).is_empty());
     }
 }

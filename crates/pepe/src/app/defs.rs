@@ -38,6 +38,7 @@ impl App {
 
             return self.say(format!("языковой сервер не спрошен: {why}"));
         };
+        self.lsp.held.remove(&language.module());
         let command = match self.lsp.provided.get(&language.module()) {
             Some(command) if command.is_empty() => {
                 return self.say(format!("у языка {} нет языкового сервера", language.id()));
