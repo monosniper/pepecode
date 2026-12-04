@@ -267,8 +267,12 @@ impl App {
 
     /// Читает ветки origin в фоновом потоке: сначала известные локально, затем список с сервера.
     /// Сервер только читается: в репозитории проекта ничего не меняется. Списки приходят
-    /// событием `Branches`.
+    /// событием `Branches`. Пока идёт прежнее чтение, новое не начинается: строка выбора
+    /// показывает уже известные ветки, а список с сервера придёт от прежнего.
     pub(super) fn branches(&mut self) {
+        if self.busy.has(Work::Branching) {
+            return;
+        }
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(Work::Branching);
         thread::spawn(move || {

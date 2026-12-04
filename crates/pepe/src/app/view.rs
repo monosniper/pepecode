@@ -28,7 +28,7 @@ pub(super) struct Tokens {
 #[derive(Clone)]
 pub(super) struct Up {
     pub(super) line: usize,
-    pub(super) file: std::path::PathBuf,
+    pub(super) file: PathBuf,
     pub(super) at: pepe_core::Cursor,
 }
 
@@ -194,7 +194,7 @@ impl ViewKind {
 }
 
 /// Виды вкладок по пути файла.
-pub(super) type Views = std::collections::HashMap<std::path::PathBuf, View>;
+pub(super) type Views = std::collections::HashMap<PathBuf, View>;
 
 impl App {
     /// Картинка файла `path` декодирована. Вкладка этого файла встаёт следом: картинку ей

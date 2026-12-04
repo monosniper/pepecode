@@ -2312,7 +2312,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "замер бюджета кадра: cargo test --release -- --ignored"]
     fn frame_fits_the_budget() {
         const BUDGET: f64 = 8.3;
         let (width, height) = (1920, 1013);

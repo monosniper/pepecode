@@ -1,7 +1,7 @@
 //! Экран настроек на месте редактора: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
-use std::{fs, io, thread};
+use std::{fs, io, path::Path, thread};
 
 use winit::keyboard::{Key, NamedKey};
 
@@ -58,11 +58,26 @@ impl App {
     /// Показывает экран настроек на разделе `section`.
     pub(super) fn open_setup(&mut self, section: usize) {
         self.setup = Some((section, 0));
+        self.card_styles();
         self.focus(false);
         if section == CONNECTIONS && self.report.is_empty() {
             self.connectors();
         }
         self.redraw();
+    }
+
+    /// Стили подсветки для экрана настроек: карточка - фон темы и образец кода цветами стиля.
+    /// Собираются на смену темы, а не на каждый кадр экрана.
+    fn card_styles(&mut self) {
+        let now = &self.settings;
+        if self
+            .style_cards
+            .as_ref()
+            .is_none_or(|(theme, _)| *theme != now.theme_name)
+        {
+            let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
+            self.style_cards = Some((now.theme_name.clone(), cards));
+        }
     }
 
     /// Строки раздела `section` с нынешними значениями.
@@ -88,17 +103,9 @@ impl App {
                 });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
-                // Стили подсветки: карточка - фон темы и образец кода цветами стиля. Разбор
-                // стилей - на смену темы, а не на каждое движение указателя.
-                let mut kept = self.style_cards.borrow_mut();
-                let palettes = match &*kept {
-                    Some((theme, cards)) if *theme == now.theme_name => cards.clone(),
-                    _ => {
-                        let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-                        *kept = Some((now.theme_name.clone(), cards.clone()));
-                        cards
-                    }
-                };
+                let palettes = (self.style_cards.as_ref())
+                    .filter(|(theme, _)| *theme == now.theme_name)
+                    .map_or_else(Vec::new, |(_, cards)| cards.clone());
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
                 vec![
                     row(
@@ -417,26 +424,24 @@ impl App {
         };
         let proxy = self.proxy.clone();
         self.begin(Work::Tuning);
-        thread::spawn(move || {
-            let text = match fs::read_to_string(&path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    Ok(settings::TEMPLATE.to_owned())
-                }
-                read => read,
-            };
-            let written = text.and_then(|text| {
-                let text = values
-                    .iter()
-                    .fold(text, |text, (key, value)| settings::set(&text, key, value));
-                path.parent().map_or(Ok(()), fs::create_dir_all)?;
-                crate::save::replace(&path, |writer| writer.write_all(text.as_bytes()))?;
-
-                Ok(text)
-            });
-            let written = written.map_err(|error| format!("настройки не записаны: {error}"));
+        self.tuner = Some(thread::spawn(move || {
+            let written = write_settings(&path, &values);
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Tuned(written));
-        });
+        }));
+    }
+
+    /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.
+    pub(super) fn finish_tuning(&mut self) {
+        if let Some(tuner) = self.tuner.take() {
+            let _ = tuner.join();
+        }
+        let pending = std::mem::take(&mut self.tune_pending);
+        if let (false, Some(path)) = (pending.is_empty(), settings::path())
+            && let Err(error) = write_settings(&path, &pending)
+        {
+            log!("{error}");
+        }
     }
 
     /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
@@ -498,6 +503,25 @@ fn script(command: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
+fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, String> {
+    let text = match fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
+        read => read,
+    };
+    let written = text.and_then(|text| {
+        let text = values
+            .iter()
+            .fold(text, |text, (key, value)| settings::set(&text, key, value));
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
+        crate::save::replace(path, |writer| writer.write_all(text.as_bytes()))?;
+
+        Ok(text)
+    });
+
+    written.map_err(|error| format!("настройки не записаны: {error}"))
+}
+
 /// Карточки стилей подсветки поверх темы `base`: фон темы и образец кода цветами стиля.
 fn style_cards(base: Theme) -> Vec<paint::Card> {
     let cards = theme::STYLES.iter().map(|(_, style)| {
@@ -548,6 +572,9 @@ impl App {
             self.check_scope();
         }
         self.painter.set_theme(settings.theme);
+        if self.setup.is_some() {
+            self.card_styles();
+        }
         self.split.zoom = settings.zoom;
         if servers != settings.servers {
             // Команды из настроек сменились: серверы готовятся заново.
@@ -585,6 +612,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_are_written_over_the_template() {
+        let dir = std::env::temp_dir().join(format!("pepe-tune-{}", std::process::id()));
+        let path = dir.join("settings.conf");
+        let values = [("theme".to_owned(), "forest".to_owned())];
+        let written = write_settings(&path, &values).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), written);
+        assert_eq!(settings::parse(&written).0.theme_name, "forest");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn script_is_the_first_word_with_a_script_extension() {

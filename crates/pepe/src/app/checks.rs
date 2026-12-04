@@ -146,6 +146,13 @@ impl App {
                 self.checks.checked.remove(&path);
                 touched.push(path);
             }
+            // Выпавшие из области файлы забываются, кроме открытых и проверенных позже.
+            let open: HashSet<&Path> = (self.tabs.iter())
+                .map(|editor| editor.buffer().path())
+                .collect();
+            (self.checks.seen).retain(|path, &mut seen| {
+                seen > generation || checked.contains(path) || open.contains(path.as_path())
+            });
         }
         for path in checked {
             if !fresh(&self.checks.seen, &path) {
@@ -479,12 +486,12 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
 pub(super) struct Checks {
     /// Ошибки и предупреждения по файлам для показа: от языковых серверов (`served`) и своих
     /// проверок (`checked`) вместе.
-    pub(super) problems: HashMap<PathBuf, Vec<super::problems::Problem>>,
+    pub(super) problems: HashMap<PathBuf, Vec<Problem>>,
     /// Ошибки от языковых серверов по номеру запуска сервера.
-    pub(super) served: HashMap<u64, HashMap<PathBuf, Vec<super::problems::Problem>>>,
-    pub(super) checked: HashMap<PathBuf, Vec<super::problems::Problem>>,
+    pub(super) served: HashMap<u64, HashMap<PathBuf, Vec<Problem>>>,
+    pub(super) checked: HashMap<PathBuf, Vec<Problem>>,
     /// Очередь рабочего потока своих проверок.
-    pub(super) queue: Option<std::sync::mpsc::Sender<Job>>,
+    pub(super) queue: Option<Sender<Job>>,
     /// Подчёркивания ошибок открытых вкладок: считаются, когда ошибки меняются, а не на
     /// каждом кадре.
     pub(super) underlined: HashMap<PathBuf, (super::problems::Underlines, super::problems::Starts)>,
@@ -537,6 +544,26 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    #[test]
+    fn whole_check_forgets_files_out_of_scope() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let (kept, gone, later) = (
+            PathBuf::from("/p/kept.php"),
+            PathBuf::from("/p/gone.php"),
+            PathBuf::from("/p/later.php"),
+        );
+        app.checks
+            .seen
+            .extend([(gone.clone(), 1), (later.clone(), 5)]);
+        app.checked(Checked {
+            found: Vec::new(),
+            checked: HashSet::from([kept.clone()]),
+            whole: true,
+            generation: 3,
+        });
+        assert_eq!(app.checks.seen, HashMap::from([(kept, 3), (later, 5)]));
+    }
 
     #[test]
     fn each_edited_file_keeps_its_own_due_time() {

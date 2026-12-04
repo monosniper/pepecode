@@ -160,11 +160,6 @@ struct Split {
     share: f32,
 }
 
-/// Файл интерфейса и объявленные в нём методы.
-pub type Parent = (PathBuf, Methods);
-/// Методы, объявленные в файле интерфейса: имя, строка и символ имени.
-pub type Methods = Arc<Vec<(String, usize, usize)>>;
-
 /// Часть окна под указателем мыши.
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
@@ -294,7 +289,7 @@ pub enum Event {
     /// Файл настроек записан с экрана настроек: его новый текст.
     Tuned(Result<String, String>),
     /// Найден интерфейс, названный в файле: файл, имя интерфейса и что в нём объявлено.
-    Parented(PathBuf, String, Parent),
+    Parented(PathBuf, String, defs::Parent),
     /// Сохранённые чаты Claude для списка в панели файлов.
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
@@ -355,6 +350,8 @@ struct App {
     preview_queue: Option<Sender<pepe_core::Snapshot>>,
     /// Настройки, которые сейчас действуют.
     settings: settings::Settings,
+    /// Карточки стилей подсветки экрана настроек и тема, для которой они собраны.
+    style_cards: Option<(String, Vec<paint::Card>)>,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     menu: Option<menu::Menu>,
     /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
@@ -363,8 +360,6 @@ struct App {
     watcher: Option<crate::watch::Watcher>,
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     setup: Option<(usize, usize)>,
-    /// Карточки стилей подсветки экрана настроек и тема, для которой они собраны.
-    style_cards: std::cell::RefCell<Option<(String, Vec<paint::Card>)>>,
     /// Значения настроек, ждущие конца идущей записи файла настроек.
     tune_pending: Vec<(String, String)>,
     /// Строки последнего отчёта о подключениях.
@@ -404,6 +399,8 @@ struct App {
     guard: Guard,
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
+    /// Поток, пишущий файл настроек.
+    tuner: Option<JoinHandle<()>>,
     proxy: Proxy,
     error: Option<Box<dyn Error>>,
 }
@@ -467,6 +464,7 @@ impl App {
             caret: true,
             guard: Guard::default(),
             saver: None,
+            tuner: None,
             proxy,
             error: None,
         };
@@ -1452,7 +1450,6 @@ impl ApplicationHandler<Event> for App {
             Event::Found(id, found) => return self.found(id, found),
             Event::Ranked(id, files) => return self.ranked(id, files),
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
-
             Event::Checked(checked) => return self.checked(checked),
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(root, files) => return self.files(&root, files),
@@ -1504,7 +1501,6 @@ impl ApplicationHandler<Event> for App {
                 self.painter.favicon(picture);
                 return self.redraw();
             }
-
             Event::Filed(Ok(filed)) => return self.filed(filed),
             Event::Filed(Err(error)) => return self.say(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
@@ -1522,6 +1518,7 @@ impl ApplicationHandler<Event> for App {
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }
+        self.finish_tuning();
         if let Some(clipboard) = &mut self.clipboard
             && !clipboard.stop()
         {

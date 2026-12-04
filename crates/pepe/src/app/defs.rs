@@ -13,10 +13,15 @@ use pepe_core::Cursor;
 use serde_json::{Value, json};
 
 use super::{
-    App, Event, Parent, Zone,
+    App, Event, Zone,
     servers::{Asked, Kind, Places, Question, ask, send},
 };
 use crate::{lsp, syntax::Language};
+
+/// Файл интерфейса и объявленные в нём методы.
+pub type Parent = (PathBuf, Methods);
+/// Методы, объявленные в файле интерфейса: имя, строка и символ имени.
+pub type Methods = Arc<Vec<(String, usize, usize)>>;
 
 impl App {
     /// Спрашивает у языкового сервера место определения, реализации или использования того,
@@ -490,7 +495,7 @@ pub(super) struct Defs {
     /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
     pub(super) parents: HashMap<(PathBuf, String), Option<Parent>>,
     /// Методы, объявленные в файле интерфейса: файл читается один раз на все классы.
-    pub(super) declared: HashMap<PathBuf, super::Methods>,
+    pub(super) declared: HashMap<PathBuf, Methods>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     pub(super) link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
