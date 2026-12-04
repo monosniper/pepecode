@@ -2,7 +2,7 @@
 //! и переименованных файлах, поток пересылает их редактору пачками.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -20,6 +20,14 @@ const SETTLE: Duration = Duration::from_millis(50);
 
 type Watched = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
 
+/// Путь, которого коснулось изменение.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub path: PathBuf,
+    /// Путь появился, пропал или переименован, а не только переписан.
+    pub presence: bool,
+}
+
 /// Подписки на каталоги.
 pub struct Watcher {
     watches: Watches,
@@ -28,7 +36,8 @@ pub struct Watcher {
 
 impl Watcher {
     /// Запускает поток слежки; изменения приходят событием `Disk`: пути, которых они
-    /// коснулись, и `true`, если очередь ядра переполнилась и часть событий потеряна.
+    /// коснулись, по одному на путь, и `true`, если очередь ядра переполнилась и часть событий
+    /// потеряна.
     pub fn start(proxy: EventLoopProxy<Event>) -> std::io::Result<Self> {
         let mut inotify = Inotify::init()?;
         let watched: Watched = Arc::default();
@@ -36,7 +45,7 @@ impl Watcher {
         thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
             loop {
-                let (mut paths, mut lost) = (Vec::new(), false);
+                let (mut paths, mut lost) = (BTreeMap::<PathBuf, bool>::new(), false);
                 let Ok(events) = inotify.read_events_blocking(&mut buffer) else {
                     return;
                 };
@@ -50,7 +59,8 @@ impl Watcher {
                             let path = event
                                 .name
                                 .map_or_else(|| dir.clone(), |name| dir.join(name));
-                            paths.push(path);
+                            let presence = !(event.mask & !EventMask::CLOSE_WRITE).is_empty();
+                            *paths.entry(path).or_default() |= presence;
                         }
                     }
                 };
@@ -60,8 +70,9 @@ impl Watcher {
                 if let Ok(events) = inotify.read_events(&mut buffer) {
                     take(events);
                 }
-                paths.sort();
-                paths.dedup();
+                let paths = (paths.into_iter())
+                    .map(|(path, presence)| Change { path, presence })
+                    .collect();
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy.send_event(Event::Disk(paths, lost)).is_err() {
                     return;

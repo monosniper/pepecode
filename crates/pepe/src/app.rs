@@ -6,10 +6,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, mpsc::Sender},
     thread::{self, JoinHandle},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, Command, Cursor, Editor, Entry, Snapshot, Tree};
+use pepe_core::{Buffer, Command, Cursor, Editor, Entry, Tree};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
@@ -27,8 +27,8 @@ use crate::{
     paint::{self, Area, Canvas, Painter},
     picture::Picture,
     preview::Preview,
-    save,
-    scroll::{self, Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
+    save::{self, Stamp},
+    scroll::{Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
     settings,
     syntax::{self, Request},
 };
@@ -162,9 +162,6 @@ pub type Parent = (PathBuf, Methods);
 /// Методы, объявленные в файле интерфейса: имя, строка и символ имени.
 pub type Methods = Arc<Vec<(String, usize, usize)>>;
 
-/// Время правки и размер файла на диске.
-type Stamp = (Option<SystemTime>, u64);
-
 /// Часть окна под указателем мыши.
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
@@ -195,7 +192,8 @@ enum Follow {
 
 /// Результат работы фонового потока.
 pub enum Event {
-    Loaded(Result<Buffer, String>),
+    /// Файл прочитан для вкладки, либо путь и текст ошибки.
+    Loaded(Result<Buffer, (PathBuf, String)>),
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
     Pasted(Result<Option<String>, String>),
     /// Содержимое каталога для дерева файлов либо текст ошибки.
@@ -258,7 +256,7 @@ pub enum Event {
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
-    Disk(Vec<PathBuf>, bool),
+    Disk(Vec<crate::watch::Change>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk::Recheck),
     /// Текст файла прочитан с диска по выбору стереть правки вкладки.
@@ -1263,38 +1261,19 @@ impl App {
                 };
                 let dirty =
                     (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
-                let jobs: Vec<_> = dirty
-                    .map(|editor| {
-                        let known = self.file_ops.stamps.get(editor.buffer().path()).copied();
-
-                        (editor.snapshot(), editor.state(), known)
+                let jobs: Vec<save::Job> = dirty
+                    .map(|editor| save::Job {
+                        known: self.file_ops.stamps.get(editor.buffer().path()).copied(),
+                        snapshot: editor.snapshot(),
+                        state: editor.state(),
                     })
                     .collect();
-                let proxy = self.proxy.clone();
-                self.saver = Some(thread::spawn(move || {
-                    let write = |(snapshot, state, known): (Snapshot, u64, Option<Stamp>)| {
-                        let path = snapshot.path().to_owned();
-                        let now = files::stamp(&path);
-                        // Файл на диске не тот, что редактор читал или писал: запись затёрла бы
-                        // чужие изменения. Отметка обновляется, и повторное сохранение пишет.
-                        let saved = if now.is_some() && known.is_some() && now != known {
-                            Err(format!(
-                                "{} изменён на диске вне редактора: Ctrl+S ещё раз запишет поверх",
-                                path.display()
-                            ))
-                        } else {
-                            save::write(&snapshot).map(|()| state).map_err(|error| {
-                                format!("не удалось сохранить {}: {error}", path.display())
-                            })
-                        };
-                        let _ = proxy.send_event(Event::Stamped(path.clone(), files::stamp(&path)));
-
-                        (path, saved)
-                    };
-                    let saved = jobs.into_iter().map(write).collect();
-                    // Ошибка отправки означает, что цикл событий уже завершён.
-                    let _ = proxy.send_event(Event::Saved(saved));
-                }));
+                let now = Instant::now();
+                for job in &jobs {
+                    let path = job.snapshot.path().to_owned();
+                    self.file_ops.writing.insert(path, now);
+                }
+                self.saver = Some(save::spawn(jobs, self.proxy.clone()));
             }
             Next::Exit => {
                 self.keep(welcome::Keep::Exit);
@@ -1378,21 +1357,7 @@ impl ApplicationHandler<Event> for App {
                 self.tree_glide.stop();
                 self.tree.scroll(0.0, self.tree_page());
             }
-            Event::Loaded(Err(message)) => {
-                // Файл, ради места в котором его открывали, не открылся.
-                self.history.landing = None;
-                // Чат, стенограмма которого не открылась, без вкладки не работает.
-                let lost = self
-                    .talk
-                    .chats
-                    .keys()
-                    .filter(|script| self.tab_of(script).is_none());
-                let lost: Vec<_> = lost.cloned().collect();
-                for script in &lost {
-                    self.hang_up(script);
-                }
-                return self.say(message);
-            }
+            Event::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
             Event::Listed(_, Err(message)) | Event::Failed(message) => {
                 return self.say(message);
             }
@@ -1417,26 +1382,8 @@ impl ApplicationHandler<Event> for App {
             Event::Served(id, message) => return self.served(id, message),
             Event::Stopped(id) => return self.stopped(id),
             Event::Branches(names) => return self.branched(names),
-            Event::Heads(head, locals) => {
-                (self.review.head, self.review.local_names) = (head, locals);
-                let asking = self
-                    .find
-                    .prompt
-                    .as_ref()
-                    .is_some_and(|prompt| prompt.ask == Ask::Checkout);
-                if asking {
-                    self.refresh();
-                }
-            }
-            Event::Switched(switched) => {
-                // Файлы под вкладками и деревом сменились вместе с веткой.
-                self.sync();
-                self.heads();
-                return match switched {
-                    Ok(name) => self.say(format!("ветка: {name}")),
-                    Err(error) => self.say(error),
-                };
-            }
+            Event::Heads(head, locals) => return self.headed(head, locals),
+            Event::Switched(switched) => return self.switched(switched),
             Event::Step(step) => self.review.viewing = self.review.viewing.map(|_| step),
             Event::Viewed(Ok((root, base, label))) => {
                 self.review.viewing = None;
@@ -1450,62 +1397,17 @@ impl ApplicationHandler<Event> for App {
             Event::Connected(report) => self.report = report.lines().map(str::to_owned).collect(),
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
-            Event::Stamped(path, stamp) => {
-                match stamp {
-                    Some(stamp) => self.file_ops.stamps.insert(path, stamp),
-                    None => self.file_ops.stamps.remove(&path),
-                };
-                return;
-            }
-            Event::Pictured(path, Ok(picture)) => {
-                // Вкладка этого файла встаёт следом: картинку ей отдаёт `settle`.
-                let view = view::PictureView::new(picture);
-                self.views.insert(path, view::View::Picture(view));
-            }
-            Event::Pictured(path, Err(error)) => {
-                return self.say(format!("{}: {error}", path.display()));
-            }
-            Event::PdfOpened(path, Ok(document)) => {
-                let view = pdfview::PdfView::new(document);
-                self.views.insert(path, view::View::Pdf(Box::new(view)));
-                return self.redraw();
-            }
-            Event::PdfOpened(path, Err(error)) => {
-                return self.say(format!("{}: {error}", path.display()));
-            }
-            Event::PdfPage(path, job, picture) => {
-                return self.pdf_page(&path, job, picture);
-            }
-            Event::ArchiveOpened(path, format) => {
-                let view = archives::ArchiveView {
-                    format,
-                    listing: None,
-                    scroll: scroll::List::default(),
-                    unpacking: false,
-                    target: None,
-                };
-                self.views.insert(path, view::View::Archive(view));
-                return self.redraw();
-            }
+            Event::Stamped(path, stamp) => return self.stamped(path, stamp),
+            Event::Pictured(path, pictured) => return self.pictured(path, pictured),
+            Event::PdfOpened(path, opened) => return self.pdf_opened(path, opened),
+            Event::PdfPage(path, job, picture) => return self.pdf_page(&path, job, picture),
+            Event::ArchiveOpened(path, format) => return self.archive_opened(path, format),
             Event::ArchiveListed(path, listing, target) => {
-                if let Some(view) = self.archive_mut(&path) {
-                    (view.listing, view.target) = (Some(listing), Some(target));
-                }
-                return self.redraw();
+                return self.archive_listed(&path, listing, target);
             }
             Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
-            Event::Preview(path, ready) => {
-                if self.tab_of(&path).is_some() {
-                    self.parsed.entry(path).or_default().preview = Some(ready);
-                }
-                return self.redraw();
-            }
-            Event::Video(path, info) => {
-                if let Some(view) = self.picture_view_mut(&path) {
-                    view.video = Some(info);
-                }
-                return self.redraw();
-            }
+            Event::Preview(path, ready) => return self.previewed(path, ready),
+            Event::Video(path, info) => return self.video(&path, info),
             Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
             Event::Rechecked(path, state, outcome) => return self.rechecked(path, state, outcome),
             Event::Restored(Ok(buffer), state, stamp) => {
@@ -1521,24 +1423,7 @@ impl ApplicationHandler<Event> for App {
             Event::Filed(Err(error)) => return self.say(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
-                let (written, failure) = tally(saved);
-                for (path, state) in written {
-                    // Вкладку закрыли, пока файл писался.
-                    if let Some(index) = self.tab_of(&path) {
-                        self.tabs[index].apply(Command::Saved(state));
-                        log!("записан {}", path.display());
-                        // Записанный текст и есть файл на диске: вопрос о нём снят.
-                        self.file_ops.disk.remove(&path);
-                        self.check_soon(index);
-                        self.blame(index);
-                        // Правка, набранная за время записи, на диск не попала:
-                        // настройки применит её сохранение.
-                        let written = !self.tabs[index].is_dirty();
-                        if written && settings::path().as_deref() == Some(&path) {
-                            self.configure(index);
-                        }
-                    }
-                }
+                let failure = self.saved(saved);
                 let next = self.guard.saved(failure, self.is_dirty());
                 self.follow(next, event_loop);
             }

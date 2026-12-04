@@ -27,6 +27,14 @@ impl App {
         self.check_soon(index);
     }
 
+    /// Предпросмотр файла `path` разобран.
+    pub(super) fn previewed(&mut self, path: PathBuf, ready: crate::preview::Preview) {
+        if self.tab_of(&path).is_some() {
+            self.parsed.entry(path).or_default().preview = Some(ready);
+        }
+        self.redraw();
+    }
+
     /// Текст вкладки `index` уходит потоку подсветки; без языка цвета снимаются.
     fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();

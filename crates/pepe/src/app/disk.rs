@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
     thread,
+    time::{Duration, Instant},
 };
 
 use pepe_core::Buffer;
@@ -13,7 +14,11 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Event, Stamp, files::stamp};
+use super::{App, Event};
+use crate::{
+    save::{self, Stamp, stamp},
+    watch::Change,
+};
 
 /// Что случилось на диске с файлом вкладки, пока редактор о нём не спросил.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,6 +93,50 @@ pub(super) struct Question {
 
 const UNSAVED: &str = "Во вкладке есть несохранённые правки.";
 
+/// Сколько после начала записи файла его события диска считаются своими.
+pub(super) const OWN: Duration = Duration::from_secs(2);
+
+/// Пачка событий диска, разобранная для редактора.
+#[derive(Debug, Default, PartialEq)]
+struct Sorted {
+    /// Пути без временных файлов записи и копий проверок: их вкладки сверяются с диском.
+    tabs: Vec<PathBuf>,
+    /// Из них изменённые не своей записью: для поиска, проверок и дерева.
+    foreign: Vec<PathBuf>,
+    /// Из чужих - те, что появились, пропали или переименованы: их каталоги перечитываются.
+    moved: Vec<PathBuf>,
+    /// Область изменённых файлов могла смениться: файл появился или пропал, изменился git.
+    scope: bool,
+}
+
+/// Разбирает пачку событий диска; `own` - путь пишет сам редактор.
+fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
+    let mut sorted = Sorted::default();
+    for Change { path, presence } in changes {
+        let transient = path.file_name().is_some_and(|name| {
+            save::is_temporary(name)
+                || name
+                    .as_encoded_bytes()
+                    .starts_with(super::checks::COPY.as_bytes())
+        });
+        if transient {
+            continue;
+        }
+        sorted.tabs.push(path.clone());
+        if own(&path) {
+            continue;
+        }
+        let git = path.components().any(|part| part.as_os_str() == ".git");
+        sorted.scope |= presence || git;
+        if presence {
+            sorted.moved.push(path.clone());
+        }
+        sorted.foreign.push(path);
+    }
+
+    sorted
+}
+
 impl App {
     /// Подписывается на изменения каталога `dir`.
     pub(super) fn watch(&mut self, dir: &Path) {
@@ -96,45 +145,51 @@ impl App {
         }
     }
 
-    /// Ядро сообщило об изменениях путей `paths`; `lost` - часть событий потеряна, и всё
+    /// Ядро сообщило об изменениях путей `changes`; `lost` - часть событий потеряна, и всё
     /// сверяется заново.
-    pub(super) fn disk_changed(&mut self, paths: Vec<PathBuf>, lost: bool) {
-        // Копии правленого текста для своих проверок живут миг и к проекту не относятся.
-        let copy = |path: &PathBuf| {
-            (path.file_name())
-                .is_some_and(|name| name.to_string_lossy().starts_with(super::checks::COPY))
-        };
-        let paths: Vec<PathBuf> = paths.into_iter().filter(|path| !copy(path)).collect();
-        if paths.is_empty() && !lost {
+    pub(super) fn disk_changed(&mut self, changes: Vec<Change>, lost: bool) {
+        let now = Instant::now();
+        let writing = &mut self.file_ops.writing;
+        writing.retain(|_, &mut at| now.duration_since(at) < OWN);
+        let mut sorted = sort_out(changes, |path| writing.contains_key(path));
+        sorted.scope |= lost;
+        if !lost {
+            // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
+            // сверяются по отметке диска всегда.
+            let tabs: Vec<usize> = (sorted.tabs.iter())
+                .filter_map(|path| self.tab_of(path))
+                .collect();
+            self.recheck_all(&tabs);
+        }
+        if sorted.foreign.is_empty() && !lost {
             return;
         }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
         self.find.grep.forget();
-        // Свои проверки: по всему проекту - только изменившиеся файлы, а по изменённым файлам
-        // область могла смениться (файл закоммичен, появился новый).
+        // Свои проверки: изменившиеся файлы, а при появлении, пропаже файла или смене индекса
+        // git в области изменённых файлов - вся область.
         if !self.settings.checks.is_empty() {
-            match self.settings.whole_project {
-                true => {
-                    // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
-                    let targets = (paths.iter())
-                        .filter(|path| self.tab_of(path).is_none())
-                        .map(|path| super::checks::Target {
-                            path: path.clone(),
-                            text: None,
-                        });
-                    let targets: Vec<_> = targets.collect();
-                    if !targets.is_empty() {
-                        self.run_checks(targets, false);
-                    }
+            if sorted.scope && !self.settings.whole_project {
+                self.check_scope();
+            } else {
+                // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
+                let targets: Vec<_> = (sorted.foreign.iter())
+                    .filter(|path| self.tab_of(path).is_none())
+                    .map(|path| super::checks::Target {
+                        path: path.clone(),
+                        text: None,
+                    })
+                    .collect();
+                if !targets.is_empty() {
+                    self.run_checks(targets, false);
                 }
-                false => self.check_scope(),
             }
         }
         if lost {
             return self.sync();
         }
-        // Показанные каталоги дерева: корень и раскрытые. Перечитывается каталог, где лежит
-        // путь, если он показан.
+        // Показанные каталоги дерева: корень и раскрытые. Перечитывается показанный каталог,
+        // в котором путь появился или пропал.
         let shown: HashSet<&Path> = std::iter::once(self.tree.root())
             .chain(
                 (self.tree.nodes().iter())
@@ -142,13 +197,11 @@ impl App {
                     .map(|node| node.path.as_path()),
             )
             .collect();
-        let dirs: BTreeSet<PathBuf> = (paths.iter())
+        let dirs: BTreeSet<PathBuf> = (sorted.moved.iter())
             .filter_map(|path| path.parent())
             .filter(|dir| shown.contains(dir))
             .map(Path::to_owned)
             .collect();
-        let tabs: Vec<usize> = paths.iter().filter_map(|path| self.tab_of(path)).collect();
-        self.recheck_all(&tabs);
         self.list_all(dirs.into_iter().collect());
     }
 
@@ -336,6 +389,49 @@ fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_events_are_sorted_by_who_changed_what() {
+        let change = |path: &str, presence| Change {
+            path: PathBuf::from(path),
+            presence,
+        };
+        let own = |path: &Path| path == Path::new("/p/saved.php");
+        let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+        // Своя запись: временный файл, переименованный поверх файла.
+        let saved = sort_out(
+            vec![
+                change("/p/.saved.php.7.pepe-save", true),
+                change("/p/saved.php", true),
+            ],
+            own,
+        );
+        assert_eq!(
+            saved,
+            Sorted {
+                tabs: paths(&["/p/saved.php"]),
+                ..Sorted::default()
+            }
+        );
+        // Копия для проверки пропускается, чужая правка - без смены области.
+        let edited = sort_out(
+            vec![
+                change("/p/.pepe-check-1-a.php", true),
+                change("/p/a.php", false),
+            ],
+            own,
+        );
+        assert_eq!(edited.foreign, paths(&["/p/a.php"]));
+        assert!(!edited.scope && edited.moved.is_empty());
+        // Новый файл и удаление меняют область и каталог; индекс git - область.
+        let created = sort_out(vec![change("/p/new.php", true)], own);
+        assert_eq!(
+            (created.moved, created.scope),
+            (paths(&["/p/new.php"]), true)
+        );
+        let committed = sort_out(vec![change("/p/.git/index", false)], own);
+        assert!(committed.scope && committed.moved.is_empty());
+    }
 
     #[test]
     fn every_button_of_a_disk_question_does_what_it_says() {

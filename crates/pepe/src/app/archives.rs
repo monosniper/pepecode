@@ -29,6 +29,17 @@ pub(super) struct ArchiveView {
 }
 
 impl ArchiveView {
+    /// Архив формата `format`, содержимое которого ещё читается.
+    pub(super) fn new(format: Format) -> Self {
+        Self {
+            format,
+            listing: None,
+            scroll: List::default(),
+            unpacking: false,
+            target: None,
+        }
+    }
+
     /// Подпись кнопки распаковки.
     pub(super) fn button(&self) -> String {
         match (self.unpacking, &self.target, self.format) {
@@ -60,6 +71,26 @@ impl ArchiveView {
 }
 
 impl App {
+    /// Файл `path` - архив формата `format`: вкладка встаёт с его видом.
+    pub(super) fn archive_opened(&mut self, path: PathBuf, format: Format) {
+        let view = super::view::View::Archive(ArchiveView::new(format));
+        self.views.insert(path, view);
+        self.redraw();
+    }
+
+    /// Содержимое архива `path` прочитано; `target` - куда ляжет распаковка.
+    pub(super) fn archive_listed(
+        &mut self,
+        path: &Path,
+        listing: Result<Listing, String>,
+        target: String,
+    ) {
+        if let Some(view) = self.archive_mut(path) {
+            (view.listing, view.target) = (Some(listing), Some(target));
+        }
+        self.redraw();
+    }
+
     /// Архив показанной вкладки и путь к нему.
     pub(super) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
         let path = self.tabs.get(self.active)?.buffer().path();

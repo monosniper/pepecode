@@ -324,12 +324,40 @@ impl App {
     }
 }
 
-/// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
-/// `None` - файла нет или он не читается.
-pub(super) fn stamp(path: &Path) -> Option<Stamp> {
-    let file = fs::metadata(path).ok()?;
+impl App {
+    /// Отметка диска файла `path` прочитана; `None` - файла нет.
+    pub(super) fn stamped(&mut self, path: PathBuf, stamp: Option<Stamp>) {
+        match stamp {
+            Some(stamp) => self.file_ops.stamps.insert(path, stamp),
+            None => self.file_ops.stamps.remove(&path),
+        };
+    }
 
-    Some((file.modified().ok(), file.len()))
+    /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
+    pub(super) fn saved(&mut self, saved: Vec<(PathBuf, Result<u64, String>)>) -> Option<String> {
+        let (written, failure) = super::tally(saved);
+        for (path, state) in written {
+            // Вкладку закрыли, пока файл писался.
+            let Some(index) = self.tab_of(&path) else {
+                continue;
+            };
+            self.tabs[index].apply(Command::Saved(state));
+            log!("записан {}", path.display());
+            // Записанный текст и есть файл на диске: вопрос о нём снят.
+            self.file_ops.disk.remove(&path);
+            self.check_soon(index);
+            self.blame(index);
+            // Правка, набранная за время записи, на диск не попала: настройки применит её
+            // сохранение.
+            let written = !self.tabs[index].is_dirty();
+            if written && settings::path().as_deref() == Some(&path) {
+                self.configure(index);
+            }
+        }
+        self.redraw();
+
+        failure
+    }
 }
 
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
@@ -357,6 +385,8 @@ pub(super) struct FileOps {
     pub(super) closing: Option<PathBuf>,
     /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
     pub(super) stamps: HashMap<PathBuf, Stamp>,
+    /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
+    pub(super) writing: HashMap<PathBuf, std::time::Instant>,
     /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
     pub(super) disk: HashMap<PathBuf, super::disk::Disk>,
     /// Выбранная кнопка вопроса о файле.

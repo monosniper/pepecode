@@ -2,7 +2,11 @@
 //! что о таком виде известно, лежит в одном месте по пути файла: закрытие и переименование
 //! вкладки трогают одну запись.
 
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
 use super::{App, archives::ArchiveView, pdfview::PdfView};
 use crate::{
@@ -185,6 +189,27 @@ impl ViewKind {
 pub(super) type Views = std::collections::HashMap<std::path::PathBuf, View>;
 
 impl App {
+    /// Картинка файла `path` декодирована. Вкладка этого файла встаёт следом: картинку ей
+    /// отдаёт `settle`.
+    pub(super) fn pictured(&mut self, path: PathBuf, pictured: Result<Picture, String>) {
+        match pictured {
+            Ok(picture) => {
+                let view = PictureView::new(picture);
+                self.views.insert(path, View::Picture(view));
+                self.redraw();
+            }
+            Err(error) => self.say(format!("{}: {error}", path.display())),
+        }
+    }
+
+    /// Строка сведений о видео `path`; кадр-превью уже в его виде картинки.
+    pub(super) fn video(&mut self, path: &Path, info: String) {
+        if let Some(view) = self.picture_view_mut(path) {
+            view.video = Some(info);
+        }
+        self.redraw();
+    }
+
     pub(super) fn picture_view(&self, path: &Path) -> Option<&PictureView> {
         picture_of(&self.views, path)
     }

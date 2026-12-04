@@ -15,8 +15,8 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::files::stamp;
 use super::{App, Ask, Event, Work, layout, reveal, scale, view::ViewKind};
+use crate::save::stamp;
 use crate::{paint, picture, settings};
 
 const TAB_UNSAVED: &str =
@@ -91,7 +91,7 @@ impl App {
             });
             let loaded = regular
                 .and_then(|()| Buffer::open(&path))
-                .map_err(|error| format!("{}: {error}", path.display()));
+                .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
             let _ = proxy.send_event(Event::Stamped(path.clone(), known));
             let kind = loaded.is_ok().then(|| ViewKind::of(&path));
@@ -128,6 +128,16 @@ impl App {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Loaded(loaded));
         });
+    }
+
+    /// Файл `path` не открылся: место, ради которого его открывали, забыто, а чат, стенограмма
+    /// которого это была, без вкладки не работает.
+    pub(super) fn not_loaded(&mut self, path: &Path, message: String) {
+        self.history.landing = None;
+        if self.talk.chats.contains_key(path) {
+            self.hang_up(path);
+        }
+        self.say(message);
     }
 
     /// Прочитанный файл встаёт новой вкладкой; файл, уже открытый за время чтения, не дублируется.

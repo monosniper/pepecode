@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
 };
@@ -216,6 +216,19 @@ impl Frame {
 }
 
 impl App {
+    /// PDF файла `path` открыт или нет.
+    pub(super) fn pdf_opened(&mut self, path: PathBuf, opened: Result<Document, String>) {
+        match opened {
+            Ok(document) => {
+                let view = PdfView::new(document);
+                self.views
+                    .insert(path, super::view::View::Pdf(Box::new(view)));
+                self.redraw();
+            }
+            Err(error) => self.say(format!("{}: {error}", path.display())),
+        }
+    }
+
     /// PDF показанной вкладки.
     pub(super) fn shown_pdf(&self) -> Option<&PdfView> {
         let editor = self.tabs.get(self.active)?;

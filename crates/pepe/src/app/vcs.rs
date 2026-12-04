@@ -151,6 +151,26 @@ impl App {
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
     }
 
+    /// Пришли текущая ветка и локальные ветки; открытый выбор ветки показывает их.
+    pub(super) fn headed(&mut self, head: String, locals: Vec<String>) {
+        (self.review.head, self.review.local_names) = (head, locals);
+        let asking = (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.ask == Ask::Checkout);
+        if asking {
+            self.refresh();
+        }
+        self.redraw();
+    }
+
+    /// Ветка переключена или нет: файлы под вкладками и деревом сменились вместе с ней.
+    pub(super) fn switched(&mut self, switched: Result<String, String>) {
+        self.sync();
+        self.heads();
+        match switched {
+            Ok(name) => self.say(format!("ветка: {name}")),
+            Err(error) => self.say(error),
+        }
+    }
+
     /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
     /// событием `Heads`. У каталога без git ветки нет.
     pub(super) fn heads(&self) {
