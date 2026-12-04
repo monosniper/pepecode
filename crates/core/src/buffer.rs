@@ -252,6 +252,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn line_is_compared_with_its_prefix() {
+        let buffer = buffer("prefix", "привет мир\r\nвторая");
+
+        assert!(buffer.line_is(0, 0..6, "привет"));
+        assert!(buffer.line_is(0, 0..99, "привет мир"));
+        assert!(buffer.line_is(0, 7..99, "мир"));
+        assert!(!buffer.line_is(0, 0..6, "привет "));
+        assert!(!buffer.line_is(0, 0..99, "привет"));
+        assert!(buffer.line_is(0, 50..99, ""));
+        assert_eq!(buffer.line(0, 3..8), "вет м");
+        assert_eq!(buffer.line_chars(1).count(), 6);
+        assert!(buffer.line_is(1, 0..0, ""));
+    }
+
+    #[test]
+    fn snapshot_holds_the_text_as_it_was_taken() {
+        let mut buffer = buffer("snapshot", "раз\r\nдва");
+        let snapshot = buffer.snapshot();
+        buffer.replace(0..0, "!");
+        let mut written = Vec::new();
+        snapshot.write_to(&mut written).unwrap();
+
+        assert_eq!(written, "раз\r\nдва".as_bytes());
+        assert_eq!(snapshot.path(), buffer.path());
+    }
+
+    #[test]
+    fn line_byte_counts_the_bytes_before_a_column() {
+        let buffer = buffer("bytes", "аб\tc\r\nd");
+
+        assert_eq!(buffer.len_bytes(), 9);
+        assert_eq!(buffer.line_byte(0, 0), 0);
+        assert_eq!(buffer.line_byte(0, 2), 4);
+        assert_eq!(buffer.line_byte(0, 99), 6);
+        assert_eq!(buffer.line_byte(1, 1), 1);
+    }
+
+    #[test]
     fn same_text_compares_signs_and_line_break() {
         let one = buffer("same-a", "a\nb\n");
         assert!(one.same_text(&buffer("same-b", "a\nb\n")));

@@ -1488,34 +1488,6 @@ mod tests {
     }
 
     #[test]
-    fn line_is_compared_with_its_prefix() {
-        let editor = Editor::new(buffer("prefix", "привет мир\r\nвторая"));
-        let buffer = editor.buffer();
-
-        assert!(buffer.line_is(0, 0..6, "привет"));
-        assert!(buffer.line_is(0, 0..99, "привет мир"));
-        assert!(buffer.line_is(0, 7..99, "мир"));
-        assert!(!buffer.line_is(0, 0..6, "привет "));
-        assert!(!buffer.line_is(0, 0..99, "привет"));
-        assert!(buffer.line_is(0, 50..99, ""));
-        assert_eq!(buffer.line(0, 3..8), "вет м");
-        assert_eq!(buffer.line_chars(1).count(), 6);
-        assert!(buffer.line_is(1, 0..0, ""));
-    }
-
-    #[test]
-    fn snapshot_holds_the_text_as_it_was_taken() {
-        let mut editor = Editor::new(buffer("snapshot", "раз\r\nдва"));
-        let snapshot = editor.snapshot();
-        editor.apply(Command::Type("!".into()));
-        let mut written = Vec::new();
-        snapshot.write_to(&mut written).unwrap();
-
-        assert_eq!(written, "раз\r\nдва".as_bytes());
-        assert_eq!(snapshot.path(), editor.buffer().path());
-    }
-
-    #[test]
     fn inserted_text_takes_the_line_break_of_the_file() {
         let pasted = "раз\r\nдва\rтри\nчетыре";
         for (name, file, expected) in [
@@ -1622,18 +1594,6 @@ mod tests {
         first.apply(Command::Saved(0));
         assert!(first.apply(Command::Saved(state)));
         assert!(first.is_dirty());
-    }
-
-    #[test]
-    fn line_byte_counts_the_bytes_before_a_column() {
-        let editor = Editor::new(buffer("bytes", "аб\tc\r\nd"));
-        let buffer = editor.buffer();
-
-        assert_eq!(buffer.len_bytes(), 9);
-        assert_eq!(buffer.line_byte(0, 0), 0);
-        assert_eq!(buffer.line_byte(0, 2), 4);
-        assert_eq!(buffer.line_byte(0, 99), 6);
-        assert_eq!(buffer.line_byte(1, 1), 1);
     }
 
     #[test]
