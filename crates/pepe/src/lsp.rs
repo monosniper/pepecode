@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use pepe_core::Snapshot;
+use pepe_core::{Buffer, Cursor, Snapshot};
 use serde_json::{Value, json};
 use winit::event_loop::EventLoopProxy;
 
@@ -435,6 +435,30 @@ pub fn path(uri: &str) -> Option<PathBuf> {
     Some(OsString::from_vec(bytes).into())
 }
 
+/// Номер символа в строке `line` по позиции `units` в единицах UTF-16, которыми считает
+/// сервер. Позиция за концом строки остаётся за концом на столько же.
+pub fn column(line: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (index, char) in line.chars().enumerate() {
+        if seen >= units {
+            return index;
+        }
+        seen += char.len_utf16();
+    }
+
+    line.chars().count() + units.saturating_sub(seen)
+}
+
+/// Место `line`, `units` (в единицах UTF-16) в тексте `buffer` - в символах.
+pub fn cursor(buffer: &Buffer, line: usize, units: usize) -> Cursor {
+    let column = match line < buffer.line_count() {
+        true => column(&buffer.line(line, 0..buffer.line_len(line)), units),
+        false => units,
+    };
+
+    Cursor { line, column }
+}
+
 /// Места из ответа сервера на вопрос об определении: файл, строка и позиция в строке в единицах
 /// UTF-16. Ответ - одно место, список мест или список связей с местом в `targetUri`.
 pub fn locations(result: &Value) -> Vec<(PathBuf, usize, usize)> {
@@ -494,6 +518,14 @@ pub fn initialize(root: &Path, options: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf16_position_becomes_a_character_number() {
+        assert_eq!(column("😀a", 2), 1);
+        assert_eq!(column("😀a", 3), 2);
+        assert_eq!(column("абв", 2), 2);
+        assert_eq!(column("ab", 5), 5);
+    }
 
     #[test]
     fn custom_command_is_split_and_servers_come_from_one_table() {

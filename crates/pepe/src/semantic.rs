@@ -4,7 +4,7 @@
 
 use crate::syntax::{Class, Colors, Span};
 
-/// Токен: строка, начало и длина в символах, класс цвета.
+/// Токен: строка, начало и длина в единицах UTF-16 (как считает сервер), класс цвета.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Token {
     pub line: usize,
@@ -37,8 +37,6 @@ pub fn class(kind: &str) -> Option<Class> {
 
 /// Токены из сжатого ответа сервера: по пять чисел - сдвиг строки, сдвиг начала (от прошлого
 /// токена в той же строке), длина, вид и модификаторы. Виды без класса цвета пропускаются.
-// ponytail: позиции в единицах UTF-16 берутся как символы; расходятся только у строк со знаками
-// вне основной плоскости (эмодзи).
 pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
     let (mut line, mut start) = (0, 0);
     let mut tokens = Vec::with_capacity(data.len() / 5);
@@ -68,8 +66,8 @@ pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
 }
 
 /// Цвета `colors` с токенами поверх: участок токена перекрашивается целиком, участки грамматики
-/// вокруг него обрезаются. `line` - текст строки по номеру: столбцы токенов в символах,
-/// участки цветов - в байтах. Токены идут по порядку строк и столбцов (так их отдаёт сервер):
+/// вокруг него обрезаются. `line` - текст строки по номеру: столбцы токенов в единицах
+/// UTF-16, участки цветов - в байтах. Токены идут по порядку строк и столбцов (так их отдаёт сервер):
 /// строка текста берётся один раз, участки строки сливаются с её токенами за один проход.
 /// Строки без токенов не копируются: общий с `colors` участок под `Arc`.
 pub fn overlay<'a>(
@@ -84,8 +82,10 @@ pub fn overlay<'a>(
             continue;
         };
         let text = line(index);
-        // Границы символов в байтах одним проходом по строке.
-        let mut stops: Vec<u32> = text.char_indices().map(|(at, _)| at as u32).collect();
+        // Байт каждой единицы UTF-16 одним проходом по строке.
+        let mut stops: Vec<u32> = (text.char_indices())
+            .flat_map(|(at, char)| std::iter::repeat_n(at as u32, char.len_utf16()))
+            .collect();
         stops.push(text.len() as u32);
         let byte = |column: usize| stops.get(column).copied().unwrap_or(text.len() as u32);
         let painted: Vec<(u32, u32, Class)> = run
@@ -218,5 +218,22 @@ mod tests {
         );
         // Строка без токенов - тот же участок, без копии.
         assert!(std::sync::Arc::ptr_eq(&painted[1], &untouched));
+        // Эмодзи - две единицы UTF-16 и четыре байта: токен после него - байты 4..5.
+        let colors = vec![[(0, 6, Class::Keyword)].into()];
+        let token = Token {
+            line: 0,
+            start: 2,
+            length: 1,
+            class: Class::Type,
+        };
+        let painted = overlay(&colors, &[token], |_| "😀ab".into());
+        assert_eq!(
+            *painted[0],
+            [
+                (0, 4, Class::Keyword),
+                (4, 5, Class::Type),
+                (5, 6, Class::Keyword)
+            ]
+        );
     }
 }

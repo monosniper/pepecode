@@ -95,7 +95,6 @@ fn subsequence(wanted: &[char], letters: &[char]) -> bool {
         .all(|sign| letters.any(|letter| letter == sign))
 }
 
-/// Находит `typed` в пути файла: совпадение в имени файла всегда выше совпадения в каталогах.
 /// Байт, с которого начинается символ номер `index` строки `text`; за концом - её длина.
 pub fn byte(text: &str, index: usize) -> usize {
     text.char_indices()

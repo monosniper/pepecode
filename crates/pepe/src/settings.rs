@@ -361,6 +361,7 @@ mod tests {
         let path = std::path::Path::new("/h/.config/pepe/checks/a.sh");
         assert_eq!(shorten_home(path, "/h"), "~/.config/pepe/checks/a.sh");
         assert_eq!(shorten_home(path, "/other"), "/h/.config/pepe/checks/a.sh");
+        assert_eq!(shorten_home(path, ""), "/h/.config/pepe/checks/a.sh");
     }
 
     #[test]

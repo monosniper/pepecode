@@ -389,8 +389,6 @@ impl App {
 
     /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
     /// во всплывающем списке у курсора; длинный список листается.
-    // ponytail: позиция в строке от сервера - в единицах UTF-16, а берётся как число символов;
-    // расходится, если левее на строке есть знаки вне основной плоскости (эмодзи).
     fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>) {
         let cursor = |line, column| Cursor { line, column };
         // Точка у знака нужна только всплывающему списку этого ответа.
@@ -404,7 +402,7 @@ impl App {
         }
         match places.as_slice() {
             [] => self.say("ничего не найдено".into()),
-            [(file, line, column)] => self.go(file.clone(), Some(cursor(*line, *column))),
+            [(file, line, column)] => self.go_served(file.clone(), cursor(*line, *column)),
             _ => {
                 let root = self.tree.root().to_owned();
                 let named = places.into_iter().map(|(file, line, column)| {

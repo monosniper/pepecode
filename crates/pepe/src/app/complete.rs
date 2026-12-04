@@ -15,6 +15,7 @@ use super::{
     App, Follow,
     menu::{Kind, Menu},
 };
+use crate::lsp;
 
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEAR: usize = 2000;
@@ -254,9 +255,19 @@ impl App {
         if editor.buffer().path() != completing.file || cursor.line != completing.line {
             return;
         }
-        // Правки выше строки курсора (импорт класса) идут с конца файла к началу: место
-        // каждой следующей ими не сдвигается.
-        let mut edits = item.edits.clone();
+        // Позиции сервера - в единицах UTF-16. Правки выше строки курсора (импорт класса) идут
+        // с конца файла к началу: место каждой следующей ими не сдвигается.
+        let chars = |at: Cursor| lsp::cursor(editor.buffer(), at.line, at.column);
+        let from = (item.from).map(|units| {
+            chars(Cursor {
+                line: cursor.line,
+                column: units,
+            })
+            .column
+        });
+        let mut edits: Vec<(Cursor, Cursor, String)> = (item.edits.iter())
+            .map(|(start, end, text)| (chars(*start), chars(*end), text.clone()))
+            .collect();
         edits.sort_by_key(|(start, ..)| std::cmp::Reverse((start.line, start.column)));
         let mut line = cursor.line;
         for (start, end, text) in edits.iter().filter(|(_, end, _)| end.line < cursor.line) {
@@ -265,10 +276,10 @@ impl App {
             self.act(Command::Insert(text.clone()), Follow::Stay);
             line = (line + text.matches('\n').count()).saturating_sub(end.line - start.line);
         }
-        let mut start = item.from.unwrap_or(completing.start).min(cursor.column);
+        let mut start = from.unwrap_or(completing.start).min(cursor.column);
         // Переменная PHP вставляется со знаком `$`, который уже набран перед словом.
         let typed = self.tabs[self.active].buffer().line(line, 0..start);
-        if item.from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
+        if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
             start -= 1;
         }
         let text = match item.keyword {

@@ -132,7 +132,11 @@ impl App {
                 'n' if shift => self.ask(Ask::File),
                 // Ctrl+N - класс, метод или константа по части имени, как в IDEA.
                 'n' => self.ask(Ask::Symbol),
-                'l' if shift && self.has_project() => self.list_chats(),
+                'l' if shift => {
+                    if self.has_project() {
+                        self.list_chats();
+                    }
+                }
                 'l' => self.ask(Ask::Chat),
                 'b' if shift => self.ask(Ask::Branch),
                 'g' if shift => self.ask(Ask::Checkout),

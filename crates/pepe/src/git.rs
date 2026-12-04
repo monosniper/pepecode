@@ -195,12 +195,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn changed_lines_come_from_hunk_headers() {
-        let diff = "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -10 +12 @@\n-x\n+y\n@@ -20,3 +23,0 @@\n";
-        assert_eq!(changed(diff), [3, 4, 11]);
-    }
-
-    #[test]
     fn blame_follows_repeated_commits_and_skips_uncommitted_lines() {
         let first = "a".repeat(40);
         let porcelain = format!(
@@ -267,6 +261,8 @@ mod tests {
 
         assert_eq!(changed(diff), [2, 3, 19]);
         assert!(changed("").is_empty());
+        let diff = "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -10 +12 @@\n-x\n+y\n@@ -20,3 +23,0 @@\n";
+        assert_eq!(changed(diff), [3, 4, 11]);
     }
 
     #[test]

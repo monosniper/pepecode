@@ -272,6 +272,7 @@ impl App {
         self.views.remove(path);
         self.file_ops.stamps.remove(path);
         self.hint.infos.retain(|(file, ..), _| file != path);
+        self.checks.underlined.remove(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.

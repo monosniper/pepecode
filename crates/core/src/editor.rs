@@ -362,11 +362,15 @@ impl Editor {
     }
 
     /// Сворачивает строки после `head` по `last`, а свёрнутое в `head` разворачивает.
+    /// Возвращает, изменились ли свёртки.
     fn fold(&mut self, head: usize, last: usize) -> bool {
         let last = last.min(self.buffer.line_count() - 1);
         let before = self.folds.len();
         self.folds.retain(|fold| fold.0 != head);
-        if self.folds.len() == before && head < last {
+        if self.folds.len() != before {
+            return true;
+        }
+        if head < last {
             // Свёрнутое внутри нового и вокруг его границ уступает ему место.
             self.folds.retain(|fold| fold.1 < head || fold.0 > last);
             let at = self.folds.partition_point(|fold| fold.0 < head);
@@ -380,9 +384,11 @@ impl Editor {
                 };
                 (self.cursor, self.anchor, self.goal) = (end, end, end.column);
             }
+
+            return true;
         }
 
-        true
+        false
     }
 
     /// Выделяет слово, знаки или пробелы, в которые входит символ справа от места `cursor`
@@ -1416,8 +1422,10 @@ mod tests {
         assert_eq!(editor.folds(), [(2, 4), (5, 6)]);
         place(&mut editor, 3, 0, false);
         assert_eq!(editor.folds(), [(5, 6)]);
-        editor.apply(Command::Fold(5, 6));
+        assert!(editor.apply(Command::Fold(5, 6)));
         assert_eq!((editor.folds().len(), editor.rows()), (0, 8));
+        // Свернуть одну строку нечего: видимое не меняется.
+        assert!(!editor.apply(Command::Fold(7, 7)));
     }
 
     #[test]

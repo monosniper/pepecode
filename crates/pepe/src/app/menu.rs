@@ -336,7 +336,7 @@ impl App {
             },
             Kind::Places(mut places) if item < places.len() => {
                 let (file, place) = places.swap_remove(item);
-                self.go(file, Some(place));
+                self.go_served(file, place);
             }
             Kind::Places(_) => {}
             Kind::Actions(actions) => match actions.get(item) {

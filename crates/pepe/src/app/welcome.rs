@@ -48,10 +48,10 @@ impl App {
     pub(super) fn recall(&self) {
         let proxy = self.proxy.clone();
         thread::spawn(move || {
-            let home = env::var_os("HOME").map(PathBuf::from);
+            let home = env::var("HOME").unwrap_or_default();
             let recent = recent().into_iter().filter(|path| path.is_dir());
             let recent = recent.map(|path| {
-                let label = label(&path, home.as_deref());
+                let label = crate::settings::shorten_home(&path, &home);
 
                 (path, label)
             });
@@ -348,14 +348,6 @@ impl App {
     }
 }
 
-/// Подпись проекта: путь с домашним каталогом, заменённым на "~".
-fn label(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
-}
-
 /// Файл со списком недавних проектов: по пути в строке, последний открытый первым.
 fn store() -> Option<PathBuf> {
     Some(log::state()?.join("recent"))
@@ -510,14 +502,5 @@ mod tests {
         let recent = parse(&listed);
         assert_eq!(recent.len(), RECENT);
         assert_eq!(recent[0], Path::new(&format!("/p{}", RECENT + 4)));
-    }
-
-    #[test]
-    fn label_shortens_the_home_directory() {
-        let home = Some(Path::new("/home/u"));
-
-        assert_eq!(label(Path::new("/home/u/code/pepe"), home), "~/code/pepe");
-        assert_eq!(label(Path::new("/srv/www"), home), "/srv/www");
-        assert_eq!(label(Path::new("/srv/www"), None), "/srv/www");
     }
 }

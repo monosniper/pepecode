@@ -1,7 +1,8 @@
-//! Ошибки и предупреждения языкового сервера: подчёркивание в тексте и подсказка под указателем.
+//! Замечания языковых серверов и своих проверок: сведение по файлу, подчёркивание в тексте,
+//! отметки у полосы прокрутки и подсказка под указателем.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -86,7 +87,7 @@ impl App {
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(super) fn remerge_all(&mut self) {
-        let files: Vec<PathBuf> = (self.checks.problems.keys())
+        let files: HashSet<PathBuf> = (self.checks.problems.keys())
             .chain(self.checks.served.values().flat_map(HashMap::keys))
             .chain(self.checks.checked.keys())
             .cloned()
@@ -104,7 +105,17 @@ impl App {
         else {
             return;
         };
-        let problems = problems(params);
+        let mut problems = problems(params);
+        // Позиции сервера - в единицах UTF-16: у открытого файла они переводятся в символы по
+        // его тексту. Закрытому файлу нужны только строки - для отметок в дереве.
+        if let Some(index) = self.tab_of(&file) {
+            let buffer = self.tabs[index].buffer();
+            for problem in &mut problems {
+                for point in [&mut problem.start, &mut problem.end] {
+                    *point = lsp::cursor(buffer, point.line, point.column);
+                }
+            }
+        }
         let served = self.checks.served.entry(server).or_default();
         if problems.is_empty() {
             served.remove(&file);

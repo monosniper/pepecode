@@ -120,6 +120,8 @@ pub enum Aim {
     File {
         path: PathBuf,
         place: Option<Cursor>,
+        /// Место - от языкового сервера: позиция в строке в единицах UTF-16.
+        served: bool,
     },
     /// Ветка; `remote` - есть только в origin.
     Branch { name: String, remote: bool },
@@ -133,7 +135,11 @@ impl Hit {
         Self {
             label,
             shown: None,
-            aim: Aim::File { path, place },
+            aim: Aim::File {
+                path,
+                place,
+                served: false,
+            },
         }
     }
 
@@ -141,8 +147,13 @@ impl Hit {
     /// `place`.
     pub(super) fn symbol(name: String, shown: String, path: PathBuf, place: Cursor) -> Self {
         Self {
+            label: name,
             shown: Some(shown),
-            ..Self::file(name, path, Some(place))
+            aim: Aim::File {
+                path,
+                place: Some(place),
+                served: true,
+            },
         }
     }
 
@@ -645,11 +656,18 @@ impl App {
 
     /// Открывает выбранную строку списка: файл, а в нём найденное место.
     pub(super) fn open_hit(&mut self) {
-        let Some(Aim::File { path, place }) = self.find.hits.get(self.find.hit).map(|hit| &hit.aim)
+        let Some(Aim::File {
+            path,
+            place,
+            served,
+        }) = self.find.hits.get(self.find.hit).map(|hit| &hit.aim)
         else {
             return;
         };
-        self.go(path.clone(), *place);
+        match (place, served) {
+            (Some(place), true) => self.go_served(path.clone(), *place),
+            _ => self.go(path.clone(), *place),
+        }
     }
 }
 
