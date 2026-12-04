@@ -181,7 +181,7 @@ impl App {
             return;
         }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
-        self.find.grep.forget();
+        self.find.grep.mark_stale();
         // Свои проверки: изменившиеся файлы, а при появлении, пропаже файла или смене индекса
         // git в области изменённых файлов - вся область.
         if !self.settings.checks.is_empty() {
@@ -353,7 +353,7 @@ impl App {
             Reply::Close => {
                 self.file_ops.disk.remove(&path);
                 let index = self.active;
-                self.forget(index);
+                self.remove_tab(index);
                 self.settle();
             }
         }
@@ -364,9 +364,13 @@ impl App {
 /// Вопрос о файле, с которым на диске случилось `disk`; `dirty` - есть несохранённые правки.
 fn ask(disk: Disk, dirty: bool) -> Question {
     match (disk, dirty) {
-        (Disk::Changed, _) => Question {
+        (Disk::Changed, dirty) => Question {
             title: "Файл изменён на диске",
-            text: UNSAVED,
+            text: if dirty {
+                UNSAVED
+            } else {
+                "Правок во вкладке нет."
+            },
             buttons: &["Загрузить с диска", "Записать мой текст"],
         },
         (Disk::Deleted, true) => Question {
@@ -462,7 +466,8 @@ mod tests {
             (Disk::Deleted, false, &[Reply::Close]),
         ];
         for (disk, dirty, replies) in cases {
-            let buttons = ask(disk, dirty).buttons;
+            let Question { text, buttons, .. } = ask(disk, dirty);
+            assert_eq!(text == UNSAVED, dirty);
             assert_eq!(buttons.len(), replies.len());
             for (button, expected) in replies.iter().enumerate() {
                 assert_eq!(

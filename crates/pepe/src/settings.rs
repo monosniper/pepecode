@@ -291,7 +291,7 @@ fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String>
                 .map(str::to_owned)
                 .collect();
         }
-        "enabled" => check.enabled = value != "off",
+        "enabled" => check.enabled = switch("проверка", value)?,
         other => return Err(format!("у проверки нет настройки \"{other}\"")),
     }
 
@@ -303,17 +303,23 @@ fn language(settings: &mut Settings, key: &str, name: &str, value: &str) -> Resu
     let module = (Language::MODULES.iter())
         .position(|&module| module == name)
         .ok_or(format!("нет модуля языка \"{name}\""))?;
-    match (key.starts_with("server."), value) {
-        (true, command) => settings.servers[module] = command.to_owned(),
-        (false, switch @ ("on" | "off")) => settings.languages[module] = switch == "on",
-        (false, switch) => {
-            return Err(format!(
-                "модуль языка включается словом on или off, а не \"{switch}\""
-            ));
-        }
+    match key.starts_with("server.") {
+        true => settings.servers[module] = value.to_owned(),
+        false => settings.languages[module] = switch("модуль языка", value)?,
     }
 
     Ok(())
+}
+
+/// Переключатель `what`: `on` или `off`, иначе ошибка.
+fn switch(what: &str, value: &str) -> Result<bool, String> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => Err(format!(
+            "{what} включается словом on или off, а не \"{other}\""
+        )),
+    }
 }
 
 /// Текст файла настроек, в котором ключу `key` задано значение `value`: меняется первая строка
@@ -398,6 +404,18 @@ mod tests {
                 "настройки, строка 3: нет модуля языка \"cobol\"",
                 "настройки, строка 4: модуль языка включается словом on или off, а не \"maybe\"",
             ]
+        );
+    }
+
+    #[test]
+    fn checks_are_switched_only_by_on_or_off() {
+        let (settings, problems) =
+            parse("check.x = a\ncheck.x.enabled = of\ncheck.y = b\ncheck.y.enabled = off\n");
+
+        assert!(settings.checks[0].enabled && !settings.checks[1].enabled);
+        assert_eq!(
+            problems,
+            ["настройки, строка 2: проверка включается словом on или off, а не \"of\""]
         );
     }
 

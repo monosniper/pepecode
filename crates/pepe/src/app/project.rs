@@ -218,13 +218,13 @@ impl App {
         }
         self.keep(super::welcome::Keep::Now);
         while !self.tabs.is_empty() {
-            self.forget(0);
+            self.remove_tab(0);
         }
         self.active = 0;
         (self.find.listing, self.setup) = (false, None);
         self.history.back.clear();
         self.history.forward.clear();
-        self.painter.forget();
+        self.painter.forget_rows();
         self.open_project(root);
     }
 
@@ -249,13 +249,13 @@ impl App {
 
             return self.say(TAB_UNSAVED.into());
         }
-        self.forget(index);
+        self.remove_tab(index);
         self.settle();
     }
 
-    /// Убирает вкладку `index` и всё, что помнилось о её файле; номер показанной вкладки
-    /// пересчитывается.
-    pub(super) fn forget(&mut self, index: usize) {
+    /// Убирает вкладку `index` и всё, что помнилось о её файле, без вопроса о правках:
+    /// вызывающий проверил. Номер показанной вкладки пересчитывается.
+    pub(super) fn remove_tab(&mut self, index: usize) {
         let closed = self.tabs.remove(index);
         self.active = after_close(self.active, index, self.tabs.len());
         let path = closed.buffer().path();
@@ -311,7 +311,7 @@ impl App {
         self.scrolled = None;
         self.mouse.hovered = self.over_bar();
         self.aim();
-        self.painter.forget();
+        self.painter.forget_rows();
         self.blame_shown();
         self.ask_preview();
 

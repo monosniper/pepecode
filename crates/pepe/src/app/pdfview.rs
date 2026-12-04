@@ -172,7 +172,7 @@ impl PdfView {
     }
 
     /// Забывает, какие страницы и миниатюры просили нарисовать, и нарисованные миниатюры.
-    pub(super) fn forget(&mut self) {
+    pub(super) fn forget_requests(&mut self) {
         self.asked.clear();
         self.thumbs.clear();
     }

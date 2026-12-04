@@ -99,7 +99,7 @@ impl App {
             {
                 self.dismiss();
             }
-            self.painter.forget();
+            self.painter.forget_rows();
             self.redraw();
         }
     }
@@ -283,7 +283,7 @@ impl App {
                     if let Some(mut view) = self.views.remove(&path) {
                         // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
                         if let super::view::View::Pdf(pdf) = &mut view {
-                            pdf.forget();
+                            pdf.forget_requests();
                         }
                         self.views.insert(moved.clone(), view);
                     }
@@ -315,7 +315,7 @@ impl App {
                     .filter(|&index| gone(&self.tabs[index]))
                     .collect();
                 for &index in &doomed {
-                    self.forget(index);
+                    self.remove_tab(index);
                 }
                 if !doomed.is_empty() {
                     self.settle();

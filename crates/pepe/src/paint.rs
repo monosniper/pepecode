@@ -753,7 +753,7 @@ impl Painter {
     }
 
     /// Забывает разложенные строки: показан другой файл.
-    pub fn forget(&mut self) {
+    pub fn forget_rows(&mut self) {
         self.rows.clear();
     }
 

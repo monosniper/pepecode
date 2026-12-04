@@ -140,7 +140,7 @@ impl Grep {
     }
 
     /// Файлы на диске изменились: найденное могло устареть.
-    pub(super) fn forget(&mut self) {
+    pub(super) fn mark_stale(&mut self) {
         self.searches.clear();
         // Показанный список остаётся, но то же искомое при следующем открытии ищется заново.
         self.stale = true;
@@ -212,7 +212,7 @@ impl App {
             .and_then(|path| self.tab_of(path))
             .filter(|&index| !self.tabs[index].is_dirty())
         {
-            self.forget(index);
+            self.remove_tab(index);
         }
         if let Some(index) = peek.from.as_ref().and_then(|path| self.tab_of(path)) {
             self.active = index;
@@ -247,7 +247,7 @@ impl App {
             .and_then(|stale| self.tab_of(stale))
             .filter(|&index| !self.tabs[index].is_dirty())
         {
-            self.forget(index);
+            self.remove_tab(index);
         }
         self.find.peek_at = Some((path.clone(), start, end));
         match self.tab_of(&path) {
