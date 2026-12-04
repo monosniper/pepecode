@@ -1707,6 +1707,11 @@ mod tests {
                 "строки шире окна",
                 format!("{}\n", line.repeat(30)).repeat(10_000),
             ),
+            // Токены по всей длине: наложение не должно идти по всей строке.
+            (
+                "длинные строки с токенами",
+                format!("{}\n", line.repeat(3_000)).repeat(300),
+            ),
         ];
         let mut pixels = vec![0; width * height];
         let page = page(height, 1.0) as f64;
@@ -1732,7 +1737,13 @@ mod tests {
                 tints: Some(Arc::new(vec![spans; count])),
                 tokens: Some(
                     (0..count)
-                        .flat_map(|line| [token(line, 8, 5), token(line, 24, 5)])
+                        .flat_map(|index| {
+                            let repeats = editor.buffer().line_len(index) / line.chars().count();
+                            (0..repeats.max(1)).flat_map(move |at| {
+                                let at = at * line.chars().count();
+                                [token(index, at + 8, 5), token(index, at + 24, 5)]
+                            })
+                        })
                         .collect(),
                 ),
                 problems: Arc::new((0..count).map(|line| (line, 4, 7, line % 2 == 0)).collect()),

@@ -15,6 +15,18 @@ pub(super) struct Row {
     pub(super) from_cell: usize,
     /// Номер текста (`Buffer::revision`), при котором окно разложено.
     pub(super) revision: u64,
+    /// Участки цветов окна с токенами сервера поверх.
+    pub(super) painted: Option<Painted>,
+}
+
+/// Участки цветов окна строки с токенами сервера поверх и то, из чего они сложены: номер текста,
+/// участки грамматики строки и токены файла. Ссылки держат прежние участки и токены живыми:
+/// новые не займут их адрес, и сравнение по адресу не ошибётся.
+pub(super) struct Painted {
+    revision: u64,
+    tints: Arc<[crate::syntax::Span]>,
+    tokens: Arc<[crate::semantic::Token]>,
+    spans: Vec<crate::syntax::Span>,
 }
 
 impl Row {
@@ -54,32 +66,41 @@ pub fn gutter_cells(editor: &Editor) -> usize {
 /// Ячейка строки, в которой стоит курсор.
 pub fn cursor_column(editor: &Editor) -> f64 {
     let cursor = editor.cursor();
-    let (_, cell) = seek(
-        editor.buffer().line_chars(cursor.line).take(cursor.column),
-        usize::MAX,
-    );
+    let before = editor.buffer().line(cursor.line, 0..cursor.column);
+    let (_, cell) = seek([&*before].into_iter(), usize::MAX);
 
     cell as f64
 }
 
-/// Номер первого символа из `chars`, который начинается в ячейке не левее `cell`, и его ячейка;
-/// если такого нет - число символов и ячейка за последним из них. Символ занимает одну ячейку,
-/// таб тянется до ячейки, кратной `TAB_WIDTH`.
-pub(super) fn seek(chars: impl Iterator<Item = char>, cell: usize) -> (usize, usize) {
+/// Номер первого символа текста из кусков `chunks`, который начинается в ячейке не левее
+/// `cell`, и его ячейка; если такого нет - число символов и ячейка за последним из них. Символ
+/// занимает одну ячейку, таб тянется до ячейки, кратной `TAB_WIDTH`.
+pub(super) fn seek<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (usize, usize) {
     let tab = TAB_WIDTH as usize;
     let mut at = (0, 0);
-    for ch in chars {
+    for chunk in chunks {
         if at.1 >= cell {
             break;
         }
-        at = (
-            at.0 + 1,
-            if ch == '\t' {
-                (at.1 / tab + 1) * tab
-            } else {
-                at.1 + 1
-            },
-        );
+        // Кусок без табов проходится счётом символов, без шага по каждому.
+        if !chunk.contains('\t') {
+            let step = chunk.chars().count().min(cell - at.1);
+            at = (at.0 + step, at.1 + step);
+            continue;
+        }
+        for ch in chunk.chars() {
+            if at.1 >= cell {
+                break;
+            }
+            at = (
+                at.0 + 1,
+                if ch == '\t' {
+                    (at.1 / tab + 1) * tab
+                } else {
+                    at.1 + 1
+                },
+            );
+        }
     }
 
     at
@@ -139,7 +160,7 @@ pub(super) fn lay_row(
     let buffer = editor.buffer();
     let margin = if start == 0 { 0 } else { (end - start) / 4 };
     let aligned = start.saturating_sub(margin) / TAB_WIDTH as usize * TAB_WIDTH as usize;
-    let (from, from_cell) = seek(buffer.line_chars(index), aligned);
+    let (from, from_cell) = seek(buffer.line_chunks(index), aligned);
     let limit = end + margin - from_cell.min(end);
     let source = buffer.line(index, from..from + limit).into_owned();
     let number = shape(fonts, &format!(" {:>digits$}{GUTTER}", index + 1), scale);
@@ -148,12 +169,50 @@ pub(super) fn lay_row(
         number,
         text,
         revision: buffer.revision(),
+        painted: None,
         source,
         from,
         limit,
         from_cell,
     };
     rows.insert(index, row);
+}
+
+/// Кладёт в окно `row` строки `index` её участки `tints` с токенами `tokens` поверх, если там
+/// сложены не они: в кадре наложение считается только после смены текста, цветов или токенов.
+fn paint_tokens(
+    row: Option<&mut Row>,
+    buffer: &pepe_core::Buffer,
+    index: usize,
+    tints: &Arc<[crate::syntax::Span]>,
+    tokens: &Arc<[crate::semantic::Token]>,
+) {
+    let Some(row) = row else {
+        return;
+    };
+    let revision = buffer.revision();
+    if (row.painted.as_ref()).is_some_and(|painted| {
+        painted.revision == revision
+            && Arc::ptr_eq(&painted.tints, tints)
+            && Arc::ptr_eq(&painted.tokens, tokens)
+    }) {
+        return;
+    }
+    let run = crate::semantic::on_line(tokens, index);
+    if run.is_empty() {
+        row.painted = None;
+        return;
+    }
+    // Накладывается только разложенное окно строки.
+    let base = buffer.line_byte(index, row.from) as u32;
+    let column = buffer.line_utf16(index, row.from);
+    let spans = crate::semantic::overlay(tints, run, &row.source, base, column);
+    row.painted = Some(Painted {
+        revision,
+        tints: Arc::clone(tints),
+        tokens: Arc::clone(tokens),
+        spans,
+    });
 }
 
 /// Фоны строки под текстом: изменённая строка, вхождения поиска, слово-ссылка, выделение.
@@ -323,6 +382,10 @@ impl Painter {
         rows.retain(|index, _| lines.binary_search(index).is_ok());
         for (place, index) in lines.into_iter().enumerate() {
             lay_row(rows, fonts, editor, index, cells, (digits, scale));
+            let tinted = (decor.tints.as_ref()).and_then(|tints| tints.get(index));
+            if let (Some(tints), Some(tokens)) = (tinted, &decor.tokens) {
+                paint_tokens(rows.get_mut(&index), buffer, index, tints, tokens);
+            }
             let row = &rows[&index];
             let at = OnScreen {
                 index,
@@ -336,16 +399,9 @@ impl Painter {
             backgrounds(canvas, &at, editor, decor, &theme, scale);
             let origin = at.gutter - shift + row.from_cell as f32 * cell;
             // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
-            let run = (decor.tokens.as_deref())
-                .map_or(&[][..], |tokens| crate::semantic::on_line(tokens, index));
-            let painted;
-            let spans = match (decor.tints.as_ref()).and_then(|tints| tints.get(index)) {
-                Some(spans) if !run.is_empty() => {
-                    let text = buffer.line(index, 0..buffer.line_len(index));
-                    painted = crate::semantic::overlay(spans, run, &text);
-                    Some(&painted[..])
-                }
-                spans => spans.map(|spans| &spans[..]),
+            let spans = match (&row.painted, tinted) {
+                (Some(painted), Some(_)) if decor.tokens.is_some() => Some(&painted.spans[..]),
+                (_, spans) => spans.map(|spans| &spans[..]),
             };
             let tint = spans.map(|spans| {
                 let base = match row.from {
@@ -522,7 +578,7 @@ mod tests {
 
     #[test]
     fn seek_finds_the_character_at_a_cell() {
-        let chars = || "ab\tcd\t\te".chars();
+        let chars = || ["ab\tcd\t\te"].into_iter();
 
         assert_eq!(seek(chars(), 0), (0, 0));
         assert_eq!(seek(chars(), 2), (2, 2));
@@ -532,5 +588,11 @@ mod tests {
         assert_eq!(seek(chars(), 12), (7, 12));
         // За концом строки: число символов и ячейка за последним.
         assert_eq!(seek(chars(), 99), (8, 13));
+        // Куски без табов проходятся целиком и останавливаются на искомой ячейке.
+        let chunks = || ["abc", "d\te", "fgh"].into_iter();
+        assert_eq!(seek(chunks(), 2), (2, 2));
+        assert_eq!(seek(chunks(), 5), (5, 8));
+        assert_eq!(seek(chunks(), 9), (6, 9));
+        assert_eq!(seek(chunks(), 99), (9, 12));
     }
 }

@@ -107,6 +107,13 @@ impl Buffer {
         line.char_to_byte(column.min(line.len_chars()))
     }
 
+    /// Число единиц UTF-16 строки перед символом `column`.
+    pub fn line_utf16(&self, index: usize, column: usize) -> usize {
+        let line = self.content(index);
+
+        line.char_to_utf16_cu(column.min(line.len_chars()))
+    }
+
     /// Снимок текста для работы вне UI-потока.
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -150,8 +157,9 @@ impl Buffer {
         (after > 0).then_some((column - before, column + after))
     }
 
-    pub fn line_chars(&self, index: usize) -> impl Iterator<Item = char> + '_ {
-        self.content(index).chars()
+    /// Куски текста строки без завершающего перевода строки, по порядку.
+    pub fn line_chunks(&self, index: usize) -> impl Iterator<Item = &str> + '_ {
+        self.content(index).chunks()
     }
 
     fn part(&self, index: usize, range: Range<usize>) -> RopeSlice<'_> {
@@ -262,7 +270,7 @@ pub(crate) mod tests {
         assert!(!buffer.line_is(0, 0..99, "привет"));
         assert!(buffer.line_is(0, 50..99, ""));
         assert_eq!(buffer.line(0, 3..8), "вет м");
-        assert_eq!(buffer.line_chars(1).count(), 6);
+        assert_eq!(buffer.line_chunks(1).collect::<String>().chars().count(), 6);
         assert!(buffer.line_is(1, 0..0, ""));
     }
 
@@ -287,6 +295,7 @@ pub(crate) mod tests {
         assert_eq!(buffer.line_byte(0, 2), 4);
         assert_eq!(buffer.line_byte(0, 99), 6);
         assert_eq!(buffer.line_byte(1, 1), 1);
+        assert_eq!(buffer.line_utf16(0, 2), 2);
     }
 
     #[test]

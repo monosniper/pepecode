@@ -73,69 +73,69 @@ pub fn on_line(tokens: &[Token], line: usize) -> &[Token] {
     &tokens[start..start + count]
 }
 
-/// Участки строки `spans` с токенами строки `run` поверх: участок токена перекрашивается
-/// целиком, участки грамматики вокруг него обрезаются. Столбцы токенов в единицах UTF-16
-/// текста `text`, участки - в байтах.
-pub fn overlay(spans: &[Span], run: &[Token], text: &str) -> Vec<Span> {
-    // Байт каждой единицы UTF-16 одним проходом по строке.
+/// Участки окна строки с токенами строки `run` поверх: участок токена перекрашивается
+/// целиком, участки грамматики `spans` вокруг него обрезаются. Окно - текст `text`, который
+/// начинается с байта `base` и столбца UTF-16 `column` строки. Столбцы токенов - в единицах
+/// UTF-16 строки, участки и итог - в байтах строки; итог - только в пределах окна.
+pub fn overlay(spans: &[Span], run: &[Token], text: &str, base: u32, column: usize) -> Vec<Span> {
+    let end = base + text.len() as u32;
+    // Байт каждой единицы UTF-16 окна одним проходом по нему.
     let mut stops: Vec<u32> = (text.char_indices())
-        .flat_map(|(at, char)| std::iter::repeat_n(at as u32, char.len_utf16()))
+        .flat_map(|(at, char)| std::iter::repeat_n(base + at as u32, char.len_utf16()))
         .collect();
-    stops.push(text.len() as u32);
-    let byte = |column: usize| stops.get(column).copied().unwrap_or(text.len() as u32);
-    let painted: Vec<(u32, u32, Class)> = run
-        .iter()
-        .map(|token| {
-            (
-                byte(token.start),
-                byte(token.start.saturating_add(token.length)),
-                token.class,
-            )
-        })
+    let units = stops.len();
+    stops.push(end);
+    let byte = |at: usize| stops[at.saturating_sub(column).min(units)];
+    let edge = |token: &Token| token.start.saturating_add(token.length);
+    // Токены не перекрываются: их концы идут по порядку так же, как начала.
+    let first = run.partition_point(|token| edge(token) <= column);
+    let painted: Vec<(u32, u32, Class)> = (run[first..].iter())
+        .take_while(|token| token.start < column + units)
+        .map(|token| (byte(token.start), byte(edge(token)), token.class))
         .filter(|(from, to, _)| from < to)
         .collect();
-    let mut merged = spans.to_vec();
-    merge(&mut merged, &painted);
+    let first = spans.partition_point(|span| span.1 <= base);
+    let shown: Vec<Span> = (spans[first..].iter())
+        .take_while(|span| span.0 < end)
+        .map(|&(from, to, class)| (from.max(base), to.min(end), class))
+        .collect();
 
-    merged
+    merge(&shown, &painted)
 }
 
-/// Кладёт участки `painted` (по порядку, без перекрытий) поверх участков строки `spans`:
-/// участки строки вне них остаются, внутри - обрезаются. Один проход по обоим спискам.
-fn merge(spans: &mut Vec<Span>, painted: &[(u32, u32, Class)]) {
-    if painted.is_empty() {
-        return;
-    }
+/// Участки `painted` (по порядку, без перекрытий) поверх участков строки `spans`: участки
+/// строки вне них остаются, внутри - обрезаются. Один проход по обоим спискам.
+fn merge(spans: &[Span], painted: &[(u32, u32, Class)]) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::with_capacity(spans.len() + 2 * painted.len());
+    // Токен, вышедший за конец предыдущего участка, перекрывает начало следующего: такие
+    // остатки отсекаются, порядок сохраняется.
+    let mut push = |(start, end, class): Span| {
+        let start = out.last().map_or(start, |last: &Span| start.max(last.1));
+        if start < end {
+            out.push((start, end, class));
+        }
+    };
     let mut over = painted.iter().peekable();
-    for &(mut start, end, kind) in spans.iter() {
+    for &(mut start, end, kind) in spans {
         // Токены, начинающиеся до конца этого участка: участок режется вокруг них.
         while let Some(&&(from, to, class)) = over.peek() {
             if from >= end {
                 break;
             }
             if start < from {
-                out.push((start, from, kind));
+                push((start, from, kind));
             }
-            out.push((from, to, class));
+            push((from, to, class));
             start = start.max(to);
             over.next();
         }
         if start < end {
-            out.push((start, end, kind));
+            push((start, end, kind));
         }
     }
-    out.extend(over.copied());
-    // Токен, вышедший за конец предыдущего участка, перекрывает начало следующего: такие
-    // остатки отсекаются, порядок сохраняется.
-    let mut tidy: Vec<Span> = Vec::with_capacity(out.len());
-    for span in out {
-        let start = tidy.last().map_or(span.0, |last: &Span| span.0.max(last.1));
-        if start < span.1 {
-            tidy.push((start, span.1, span.2));
-        }
-    }
-    *spans = tidy;
+    over.for_each(|&span| push(span));
+
+    out
 }
 
 #[cfg(test)]
@@ -169,13 +169,13 @@ mod tests {
         let tokens = decode(&data, &legend);
         assert_eq!(tokens.len(), 2);
         assert_eq!((tokens[1].line, tokens[1].start), (usize::MAX, usize::MAX));
-        let painted = overlay(&[(0, 3, Class::Keyword)], &tokens[1..], "abc");
+        let painted = overlay(&[(0, 3, Class::Keyword)], &tokens[1..], "abc", 0, 0);
         assert_eq!(painted, [(0, 3, Class::Keyword)]);
     }
 
     #[test]
     fn tokens_merge_with_spans_across_borders_and_in_gaps() {
-        let mut spans = vec![
+        let spans = [
             (0, 10, Class::Keyword),
             (10, 20, Class::String),
             (30, 32, Class::Tag),
@@ -185,9 +185,8 @@ mod tests {
             (22, 25, Class::Function),
             (31, 40, Class::Constant),
         ];
-        merge(&mut spans, &painted);
         assert_eq!(
-            spans,
+            merge(&spans, &painted),
             [
                 (0, 8, Class::Keyword),
                 (8, 15, Class::Type),
@@ -208,7 +207,7 @@ mod tests {
             length,
             class: Class::Type,
         };
-        let painted = overlay(&[(0, 10, Class::Keyword)], &[token(0, 1, 2)], "абвгд");
+        let painted = overlay(&[(0, 10, Class::Keyword)], &[token(0, 1, 2)], "абвгд", 0, 0);
         assert_eq!(
             painted,
             [
@@ -218,13 +217,28 @@ mod tests {
             ]
         );
         // Эмодзи - две единицы UTF-16 и четыре байта: токен после него - байты 4..5.
-        let painted = overlay(&[(0, 6, Class::Keyword)], &[token(0, 2, 1)], "😀ab");
+        let painted = overlay(&[(0, 6, Class::Keyword)], &[token(0, 2, 1)], "😀ab", 0, 0);
         assert_eq!(
             painted,
             [
                 (0, 4, Class::Keyword),
                 (4, 5, Class::Type),
                 (5, 6, Class::Keyword)
+            ]
+        );
+        // Окно "вгд" с байта 4 и столбца 2: участки и токены за ним отсекаются.
+        let spans = [
+            (0, 2, Class::Tag),
+            (2, 8, Class::Keyword),
+            (8, 10, Class::String),
+        ];
+        let run = [token(0, 0, 1), token(0, 1, 2), token(0, 4, 1)];
+        assert_eq!(
+            overlay(&spans, &run, "вгд", 4, 2),
+            [
+                (4, 6, Class::Type),
+                (6, 8, Class::Keyword),
+                (8, 10, Class::Type)
             ]
         );
         let tokens = [
