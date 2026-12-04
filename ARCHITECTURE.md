@@ -13,12 +13,17 @@
 | `ropey` | 1.6 | буфер текста: `default-features = false`, фичи `cr_lines` и `simd` |
 | `smithay-clipboard` | =0.7.2 | буфер обмена Wayland в отдельном потоке; фича `dlopen` |
 | `tree-sitter` | 0.27 | разбор текста для подсветки синтаксиса; `default-features = false`, фича `std`; первый код на C в сборке |
-| `tree-sitter-php`, `-javascript`, `-typescript`, `-rust`, `-html`, `-json`, `-css`, `-sequel` | 0.25, 0.25, 0.23, 0.24, 0.23, 0.24, 0.25, 0.3 | грамматики языков и их запросы подсветки; без фич |
+| `tree-sitter-*` | версии в `crates/pepe/Cargo.toml` | грамматики 23 языков (bash, c, cpp, css, diff, go, graphql, html, ini, java, javascript, json, lua, make, php, python, ruby, rust, sequel, toml-ng, typescript, xml, yaml) и их запросы подсветки; фич у крейтов нет |
 | `serde_json` | 1 | JSON для обмена с языковым сервером и Claude Code; `default-features = false`, фича `std`; без derive |
-| `png` | 0.18 | декодирование PNG для показа картинки во вкладке; без unsafe |
+| `png` | 0.18 | декодирование PNG для показа картинки во вкладке; без unsafe; `default-features = false` |
 | `zune-jpeg`, `zune-core` | 0.5 | декодирование JPEG; `default-features = false`, фича `std` (без SIMD-фичи `x86`: в пути декодирования нет unsafe) |
+| `gif` | 0.14 | декодирование GIF с анимацией; `default-features = false`, фича `std` |
+| `hayro` | 0.9 | отрисовка страниц PDF на процессоре; `default-features = false`, фичи `embed-fonts`, `embed-cmaps` (стандартные шрифты и кодировки для PDF без встроенных) |
+| `pulldown-cmark` | 0.13 | разбор Markdown для предпросмотра; `default-features = false` |
+| `inotify` | 0.11 | слежка за каталогами проекта; `default-features = false` |
+| `zip`, `tar`, `flate2` | 9.9, 0.4, 1.1 | список и распаковка архивов во вкладке; `default-features = false`, фичи `deflate` у `zip` и `rust_backend` у `flate2` |
 
-Зависимость подключается этапом, который приносит первый код, использующий её. Фичи зависимостей перечисляются явно, `default-features = false`.
+Зависимость подключается этапом, который приносит первый код, использующий её. Фичи зависимостей перечисляются явно, `default-features = false`; у крейтов без фич (грамматики tree-sitter) - только версия.
 
 X11 не поддерживается: в сессии без Wayland `pepe` завершается с ошибкой.
 
@@ -29,7 +34,7 @@ X11 не поддерживается: в сессии без Wayland `pepe` з�
 | Крейт | Путь | Содержит | Внешние зависимости |
 |---|---|---|---|
 | `pepe-core` | `crates/core` | состояние редактора (буфер, курсор, undo), тип команды и её применение к состоянию | `ropey` |
-| `pepe` | `crates/pepe` | программа: разбор аргументов, окно, цикл событий, перевод ввода в команды, раскладка, отрисовка, запись файла, буфер обмена | `winit`, `softbuffer`, `cosmic-text`, `smithay-clipboard`, `tree-sitter` и пять грамматик, `png`, `zune-jpeg`, `zune-core`, `serde_json` |
+| `pepe` | `crates/pepe` | программа: разбор аргументов, окно, цикл событий, перевод ввода в команды, раскладка, отрисовка, запись файла, буфер обмена | `winit`, `softbuffer`, `cosmic-text`, `smithay-clipboard`, `tree-sitter` и 23 грамматики, `serde_json`, `png`, `zune-jpeg`, `zune-core`, `gif`, `hayro`, `pulldown-cmark`, `inotify`, `zip`, `tar`, `flate2` |
 
 `pepe-core` не зависит от оконных и графических крейтов. Крейт создаётся этапом, который приносит его первый код.
 

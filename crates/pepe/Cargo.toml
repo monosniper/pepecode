@@ -5,9 +5,9 @@ edition.workspace = true
 [dependencies]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 pepe-core = { path = "../core" }
-hayro = "0.9"
+hayro = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
 inotify = { version = "0.11", default-features = false }
-png = "0.18"
+png = { version = "0.18", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 smithay-clipboard = { version = "=0.7.2", default-features = false, features = ["dlopen"] }
