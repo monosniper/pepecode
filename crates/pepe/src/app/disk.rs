@@ -336,11 +336,10 @@ impl App {
         match reply(disk, dirty, button) {
             Reply::Reload => {
                 let (state, proxy) = (editor.state(), self.proxy.clone());
-                thread::spawn(move || {
+                proxy.spawn(move || {
                     let read = ViewKind::read(&path)
                         .map_err(|error| format!("{}: {error}", path.display()));
-                    // Ошибка отправки означает, что цикл событий уже завершён.
-                    let _ = proxy.send_event(Event::Restored(read, state, stamp(&path)));
+                    Event::Restored(read, state, stamp(&path))
                 });
             }
             Reply::Overwrite => {

@@ -5,7 +5,6 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -115,7 +114,7 @@ impl App {
         }
         let (proxy, id) = (self.proxy.clone(), self.hint.linger_id);
         let language = Language::of(&file);
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let lines = lines(&text, language).into();
             let info = Info {
                 file,
@@ -123,8 +122,7 @@ impl App {
                 word,
                 lines,
             };
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Informed(id, info));
+            Event::Informed(id, info)
         });
     }
 

@@ -47,7 +47,7 @@ impl App {
     /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
     pub(super) fn recall(&self) {
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let home = crate::dirs::home().unwrap_or_default();
             let recent = recent().into_iter().filter(|path| path.is_dir());
             let recent = recent.map(|path| {
@@ -55,8 +55,7 @@ impl App {
 
                 (path, label)
             });
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Recent(recent.collect()));
+            Event::Recent(recent.collect())
         });
     }
 
@@ -190,7 +189,7 @@ impl App {
             return;
         };
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let text = fs::read(session).unwrap_or_default();
             let of = |kind: &str| {
                 let paths = (text.split(|&byte| byte == b'\n'))
@@ -205,8 +204,7 @@ impl App {
                 .into_iter()
                 .filter(|path| path.is_file())
                 .collect();
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Resumed(of("dir"), tabs, of("shown").pop()));
+            Event::Resumed(of("dir"), tabs, of("shown").pop())
         });
     }
 
@@ -261,10 +259,7 @@ impl App {
         }
         self.begin(Work::Choosing);
         let (chooser, proxy) = (self.session.chooser.clone(), self.proxy.clone());
-        thread::spawn(move || {
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Chosen(chooser.ask()));
-        });
+        proxy.spawn(move || Event::Chosen(chooser.ask()));
     }
 
     /// Ответ диалога выбора папки: со стартового экрана проект открывается в этом окне,

@@ -13,7 +13,7 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
+use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree, TreeCursor};
 
 use crate::app::{Event, Proxy};
 
@@ -913,8 +913,8 @@ pub struct Parsed {
 /// Имена интерфейсов (трейтов) и их методов в дереве разбора. У таких строк редактор
 /// показывает знак перехода к реализациям.
 fn contracts(tree: &Tree, text: &[u8], starts: &Starts) -> Contracts {
-    let (mut found, mut cursor) = (Vec::new(), tree.walk());
-    loop {
+    let mut found = Vec::new();
+    walk(tree, |cursor| {
         let node = cursor.node();
         // Предки ищутся только у методов: подъём к родителю в tree-sitter - спуск от корня.
         let owner = match (
@@ -934,15 +934,9 @@ fn contracts(tree: &Tree, text: &[u8], starts: &Starts) -> Contracts {
         if let Some((name, _)) = names {
             found.push(starts.place(text, name.start_byte()));
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return found;
-            }
-        }
-    }
+    });
+
+    found
 }
 
 /// Метод класса, объявившего, что реализует интерфейс (трейт): место и имя метода, место и
@@ -977,8 +971,8 @@ fn heirs(tree: &Tree, text: &[u8], starts: &Starts) -> Heirs {
 
         (starts.place(text, node.start_byte() + shift), last)
     };
-    let (mut found, mut cursor) = (Vec::new(), tree.walk());
-    loop {
+    let mut found = Vec::new();
+    walk(tree, |cursor| {
         let node = cursor.node();
         if CLASSES.contains(&node.kind()) {
             let mut walk = node.walk();
@@ -1026,15 +1020,9 @@ fn heirs(tree: &Tree, text: &[u8], starts: &Starts) -> Heirs {
                 }
             }
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return found;
-            }
-        }
-    }
+    });
+
+    found
 }
 
 /// Объявления методов в тексте файла интерфейса на языке `language`: имя, строка и символ
@@ -1049,10 +1037,9 @@ pub fn declared(language: Language, text: &[u8]) -> Vec<(String, usize, usize)> 
         return Vec::new();
     };
     let starts = Starts::new(text);
-    let (mut found, mut cursor) = (Vec::new(), tree.walk());
-    loop {
-        let node = cursor.node();
-        let name = Some(node)
+    let mut found = Vec::new();
+    walk(&tree, |cursor| {
+        let name = Some(cursor.node())
             .filter(|node| METHODS.contains(&node.kind()))
             .and_then(|node| node.child_by_field_name("name"));
         if let Some(name) = name {
@@ -1060,15 +1047,9 @@ pub fn declared(language: Language, text: &[u8]) -> Vec<(String, usize, usize)> 
             let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
             found.push((word, place.line, place.column));
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return found;
-            }
-        }
-    }
+    });
+
+    found
 }
 
 /// Виды узлов подключений: `use` в PHP и Rust, `import` в JavaScript и TypeScript.
@@ -1086,8 +1067,7 @@ fn folds(tree: Option<&Tree>, starts: &Starts, found: &mut Folds) {
     };
     // Последняя строка узла: узел, кончающийся переводом строки, не занимает следующую.
     let last = |node: &tree_sitter::Node| starts.line(node.end_byte().saturating_sub(1));
-    let mut cursor = tree.walk();
-    loop {
+    walk(tree, |cursor| {
         let node = cursor.node();
         let (start, end) = (starts.line(node.start_byte()), last(&node));
         if node.is_named() && cursor.depth() > 0 && end >= start + 2 {
@@ -1102,21 +1082,13 @@ fn folds(tree: Option<&Tree>, starts: &Starts, found: &mut Folds) {
                 found.push((start, end));
             }
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return;
-            }
-        }
-    }
+    });
 }
 
 /// Участки узлов вида `kind` в дереве разбора; с `parent` - только лежащих в узле такого вида.
 fn parts(tree: &Tree, kind: &str, parent: Option<&str>) -> Vec<Range> {
-    let (mut found, mut cursor) = (Vec::new(), tree.walk());
-    loop {
+    let mut found = Vec::new();
+    walk(tree, |cursor| {
         let node = cursor.node();
         // Сначала вид узла: подъём к родителю в tree-sitter - спуск от корня.
         let inside = || {
@@ -1125,13 +1097,23 @@ fn parts(tree: &Tree, kind: &str, parent: Option<&str>) -> Vec<Range> {
         if node.kind() == kind && !node.byte_range().is_empty() && inside() {
             found.push(node.range());
         }
-        // Обход в глубину: вниз, иначе вправо, иначе вверх до первого правого соседа.
+    });
+
+    found
+}
+
+/// Обходит дерево разбора в глубину, показывая `visit` каждый узел.
+fn walk(tree: &Tree, mut visit: impl FnMut(&TreeCursor)) {
+    let mut cursor = tree.walk();
+    loop {
+        visit(&cursor);
+        // Вниз, иначе вправо, иначе вверх до первого правого соседа.
         if cursor.goto_first_child() {
             continue;
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
-                return found;
+                return;
             }
         }
     }
@@ -1179,10 +1161,8 @@ pub fn start(proxy: Proxy) -> Sender<Request> {
         let mut grammars = HashMap::new();
         while let Some(pending) = latest(&requests) {
             for (path, request) in pending {
-                let mut text = Vec::new();
-                // Запись в память не отказывает.
-                let _ = request.text.write_to(&mut text);
-                let colored = colors(&mut grammars, request.language, &text);
+                let text = request.text.text();
+                let colored = colors(&mut grammars, request.language, text.as_bytes());
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 let _ = proxy.send_event(Event::Colored(path, colored));
             }

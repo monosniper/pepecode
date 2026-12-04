@@ -6,7 +6,6 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
 };
 
 use pepe_core::Cursor;
@@ -339,13 +338,12 @@ impl App {
             return self.parented(file, interface, parent);
         }
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let methods = Language::of(&target)
                 .zip(std::fs::read(&target).ok())
                 .map(|(language, text)| crate::syntax::declared(language, &text));
             let parent = (target, Arc::new(methods.unwrap_or_default()));
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Parented(file, interface, parent));
+            Event::Parented(file, interface, parent)
         });
     }
 

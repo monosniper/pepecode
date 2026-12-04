@@ -225,6 +225,10 @@ impl Snapshot {
     pub fn write_to(&self, writer: impl io::Write) -> io::Result<()> {
         self.text.write_to(writer)
     }
+
+    pub fn text(&self) -> String {
+        self.text.to_string()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

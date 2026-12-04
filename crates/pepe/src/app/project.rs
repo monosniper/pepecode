@@ -30,13 +30,12 @@ impl App {
             self.begin(Work::Listing);
         }
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let listed = match read(&dir) {
                 Err(_) if quiet => Ok(Vec::new()),
                 listed => listed.map_err(|error| format!("{}: {error}", dir.display())),
             };
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Listed(dir, listed, !quiet));
+            Event::Listed(dir, listed, !quiet)
         });
     }
 

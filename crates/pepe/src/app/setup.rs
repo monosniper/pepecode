@@ -503,19 +503,16 @@ impl App {
         let root = self.has_project().then(|| self.tree.root().to_owned());
         let (gitlab, proxy) = (self.settings.gitlab.clone(), self.proxy.clone());
         self.begin(Work::Connecting);
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let report = crate::connections::connectors(root.as_deref(), &gitlab);
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Connected(report));
+            Event::Connected(report)
         });
     }
 
     /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
     pub(super) fn configure(&mut self, index: usize) {
-        let mut text = Vec::new();
-        // Запись в память не отказывает.
-        let _ = self.tabs[index].buffer().snapshot().write_to(&mut text);
-        let (settings, problems) = settings::parse(&String::from_utf8_lossy(&text));
+        let text = self.tabs[index].buffer().snapshot().text();
+        let (settings, problems) = settings::parse(&text);
         self.adopt(settings, problems);
     }
 

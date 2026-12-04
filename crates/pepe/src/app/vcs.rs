@@ -39,10 +39,9 @@ impl App {
             parsed.blame = None;
             return;
         }
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let blamed = about(&path, &["blame", "--porcelain", "--"], LOCAL).unwrap_or_default();
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Blamed(path, asked, git::blame(&blamed)));
+            Event::Blamed(path, asked, git::blame(&blamed))
         });
     }
 
@@ -158,7 +157,7 @@ impl App {
             return;
         }
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let head = git::run(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL)
                 .unwrap_or_default();
             let locals = git::run(
@@ -171,8 +170,7 @@ impl App {
                 .lines()
                 .map(str::to_owned)
                 .collect();
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Heads(head.trim().to_owned(), locals));
+            Event::Heads(head.trim().to_owned(), locals)
         });
     }
 
@@ -244,7 +242,7 @@ impl App {
         }
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(Work::Switching);
-        thread::spawn(move || {
+        proxy.spawn(move || {
             // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
             let run = |arguments: &[&str], limit| call("git", arguments, Some(&root), None, limit);
             let tracked = format!("origin/{name}");
@@ -260,8 +258,7 @@ impl App {
             let switched = switched
                 .map(|_| name)
                 .map_err(|error| format!("ветка не переключена: {error}"));
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Switched(switched));
+            Event::Switched(switched)
         });
     }
 
@@ -357,7 +354,7 @@ impl App {
         };
         self.review.listing_review = list;
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let range = [
                 "diff",
                 "--relative",
@@ -371,8 +368,7 @@ impl App {
             let hits = git::statuses(&listed).into_iter().map(|(status, file)| {
                 Hit::file(format!("{status}  {file}"), root.join(file), None)
             });
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Reviewed(hits.collect()));
+            Event::Reviewed(hits.collect())
         });
     }
 
@@ -452,13 +448,12 @@ impl App {
             self.tabs[index].buffer().path().to_owned(),
             self.proxy.clone(),
         );
-        thread::spawn(move || {
+        proxy.spawn(move || {
             // Рабочий каталог просмотра - частичный клон: содержимое файлов git дочитывает с
             // сервера.
             let diff = about(&path, &["diff", "-U0", &base, "HEAD", "--"], NETWORK);
             let diff = diff.unwrap_or_default();
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Changed(path, git::changed(&diff)));
+            Event::Changed(path, git::changed(&diff))
         });
     }
 }

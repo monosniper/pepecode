@@ -37,10 +37,7 @@ pub fn worker(proxy: Proxy) -> Sender<Snapshot> {
         while let Ok(first) = queue.recv() {
             let all = std::iter::once(first).chain(queue.try_iter());
             for (path, text) in crate::syntax::newest_first(all, Snapshot::path) {
-                let mut bytes = Vec::new();
-                // Запись в память не отказывает.
-                let _ = text.write_to(&mut bytes);
-                let text = String::from_utf8_lossy(&bytes);
+                let text = text.text();
                 let ready = match is_table(&path) {
                     true => Preview::Table(Arc::new(measure(&text))),
                     false => Preview::Markdown(Arc::new(markdown::blocks(&text))),

@@ -5,7 +5,6 @@ use std::{
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -203,7 +202,7 @@ impl App {
         };
         let proxy = self.proxy.clone();
         self.begin(Work::Searching);
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let files = fs::read_dir(home).into_iter().flatten().flatten();
             let mut chats: Vec<_> = files
                 .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
@@ -217,8 +216,7 @@ impl App {
 
                 Some(Hit::file(label, path, None))
             });
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Chats(hits.collect()));
+            Event::Chats(hits.collect())
         });
     }
 

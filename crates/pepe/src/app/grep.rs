@@ -14,7 +14,7 @@ use std::{
     process::{Command as Process, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -708,30 +708,38 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
         let mut files = Vec::new();
         super::prompt::walk(root, Path::new(""), &mut files);
 
-        return limit(look_all(root, &files, &query, stale));
+        return limit(look_all(root, &files, &query, LINES + 1, stale));
     };
     let mut lines = lines;
+    if lines.len() > LINES {
+        return limit(lines);
+    }
     let files = untracked
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty());
     let files: Vec<PathBuf> = files
         .map(|file| PathBuf::from(OsStr::from_bytes(file)))
         .collect();
-    lines.extend(look_all(root, &files, &query, stale));
+    let wanted = LINES + 1 - lines.len();
+    lines.extend(look_all(root, &files, &query, wanted, stale));
 
     limit(lines)
 }
 
 /// Строки файлов `files` проекта `root`, где есть искомое: файлы делятся между потоками по
-/// числу ядер, порядок файлов сохраняется.
+/// числу ядер, порядок файлов сохраняется. Потоки бросают чтение, когда вместе нашли `wanted`
+/// строк.
 fn look_all(
     root: &Path,
     files: &[PathBuf],
     query: &Query,
+    wanted: usize,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> Vec<Line> {
     let threads = thread::available_parallelism().map_or(1, |count| count.get());
     let chunk = files.len().div_ceil(threads).max(1);
+    let found = AtomicUsize::new(0);
+    let found = &found;
 
     thread::scope(|scope| {
         let workers: Vec<_> = files
@@ -739,8 +747,13 @@ fn look_all(
             .map(|part| {
                 scope.spawn(move || {
                     part.iter()
-                        .take_while(|_| !stale())
-                        .flat_map(|file| look(root, file, query))
+                        .take_while(|_| !stale() && found.load(Ordering::Relaxed) < wanted)
+                        .flat_map(|file| {
+                            let lines = look(root, file, query);
+                            found.fetch_add(lines.len(), Ordering::Relaxed);
+
+                            lines
+                        })
                         .collect::<Vec<_>>()
                 })
             })
@@ -1088,6 +1101,26 @@ mod tests {
                 ("src/a.rs", 1, 8, "let Needle = 1;", (4, 10)),
                 ("src/deep/b.rs", 0, 0, "needle", (0, 6)),
             ]
+        );
+    }
+
+    #[test]
+    fn untracked_files_stop_being_read_once_enough_is_found() {
+        let root = std::env::temp_dir().join(format!("pepe-look-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let files: Vec<PathBuf> = (0..100)
+            .map(|n| PathBuf::from(format!("{n}.txt")))
+            .collect();
+        for file in &files {
+            fs::write(root.join(file), "needle\n").unwrap();
+        }
+        let found = look_all(&root, &files, &Query::new("needle"), 5, &|| false);
+        fs::remove_dir_all(&root).unwrap();
+        let threads = thread::available_parallelism().map_or(1, |count| count.get());
+        assert!(
+            found.len() >= 5 && found.len() < 5 + threads,
+            "{}",
+            found.len()
         );
     }
 

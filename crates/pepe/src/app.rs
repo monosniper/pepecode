@@ -162,6 +162,14 @@ impl Proxy {
     pub fn send_event(&self, event: Event) -> Result<(), Closed> {
         (self.0)(event)
     }
+
+    /// Делает `work` в фоновом потоке и отправляет её итог.
+    pub fn spawn(self, work: impl FnOnce() -> Event + Send + 'static) {
+        thread::spawn(move || {
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = self.send_event(work());
+        });
+    }
 }
 
 /// Результат работы фонового потока.

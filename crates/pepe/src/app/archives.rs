@@ -189,11 +189,11 @@ impl App {
         };
         view.unpacking = true;
         let (format, proxy) = (view.format, self.proxy.clone());
-        std::thread::spawn(move || {
+        proxy.spawn(move || {
             let target = archive::target(&path);
             let done = archive::extract(&path, format, &target).map(|()| target);
             let next = archive::target_name(&path);
-            let _ = proxy.send_event(Event::Unpacked(path, done, next));
+            Event::Unpacked(path, done, next)
         });
         self.redraw();
     }

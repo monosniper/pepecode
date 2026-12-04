@@ -10,7 +10,6 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    thread,
 };
 
 use pepe_core::{Command, Cursor, Query};
@@ -426,11 +425,10 @@ impl App {
         self.begin(Work::Searching);
         // Поток на каждую букву; поиск, сменённый следующей буквой, бросается, но отвечает:
         // ответ снимает подпись поиска.
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let wanted = || searched.load(Ordering::Relaxed) == id;
             let found = snapshot.find(&query, wanted).unwrap_or_default();
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Found(id, found));
+            Event::Found(id, found)
         });
     }
 
@@ -581,13 +579,12 @@ impl App {
     fn index(&mut self) {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(Work::Searching);
-        thread::spawn(move || {
+        proxy.spawn(move || {
             let files = files(&root).into_iter();
             let files = files
                 .map(|file| file.to_string_lossy().into_owned())
                 .collect();
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Files(root, files));
+            Event::Files(root, files)
         });
     }
 
@@ -634,10 +631,9 @@ impl App {
                 self.find.ranked += 1;
                 let (id, files) = (self.find.ranked, self.find.files.clone());
                 let (typed, proxy) = (prompt.field.text.clone(), self.proxy.clone());
-                thread::spawn(move || {
+                proxy.spawn(move || {
                     let found = rank(&files, &typed, true, FILES).into_iter().cloned();
-                    // Ошибка отправки означает, что цикл событий уже завершён.
-                    let _ = proxy.send_event(Event::Ranked(id, found.collect()));
+                    Event::Ranked(id, found.collect())
                 });
             }
         }

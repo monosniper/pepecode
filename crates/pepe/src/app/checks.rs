@@ -321,10 +321,7 @@ fn inspect(
             // Копия - рядом с файлом и кончается его именем: проверки ищут окружение файла
             // (`vendor`, git) вверх по каталогам и смотрят на имя.
             Some(snapshot) => {
-                let mut bytes = Vec::new();
-                // Запись в память не отказывает.
-                let _ = snapshot.write_to(&mut bytes);
-                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let text = snapshot.text();
                 let name = target
                     .path
                     .file_name()

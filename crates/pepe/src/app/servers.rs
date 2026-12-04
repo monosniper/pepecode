@@ -4,7 +4,6 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -270,10 +269,7 @@ impl App {
         self.lsp.providing.insert(module);
         let (custom, proxy) = (self.settings.servers[module].clone(), self.proxy.clone());
         self.begin(Work::Providing);
-        thread::spawn(move || {
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Provided(module, lsp::provide(module, &custom)));
-        });
+        proxy.spawn(move || Event::Provided(module, lsp::provide(module, &custom)));
     }
 
     /// Команда языкового сервера модуля `module` готова либо сервер не удалось поставить.

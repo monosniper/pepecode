@@ -7,7 +7,6 @@ use std::{
     fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
-    thread,
 };
 
 use pepe_core::{Buffer, Command, Editor};
@@ -233,10 +232,7 @@ impl App {
     /// Выполняет работу с диском в фоновом потоке; итог приходит событием `Filed`.
     fn file(&mut self, work: impl FnOnce() -> Result<Filed, String> + Send + 'static) {
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Filed(work()));
-        });
+        proxy.spawn(move || Event::Filed(work()));
         self.redraw();
     }
 

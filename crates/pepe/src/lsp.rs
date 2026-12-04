@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
+        Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Sender},
     },
@@ -88,17 +89,10 @@ impl Server {
         let (input, letters) = mpsc::channel::<(Value, Text)>();
         thread::spawn(move || {
             for (mut message, text) in letters {
-                if let Some((snapshot, place)) = text {
-                    let mut bytes = Vec::new();
-                    // Запись в память не отказывает.
-                    let _ = snapshot.write_to(&mut bytes);
-                    if let Some(slot) = message.pointer_mut(place) {
-                        // Снимок текста - всегда UTF-8: строка забирает байты без копии.
-                        let text = String::from_utf8(bytes).unwrap_or_else(|error| {
-                            String::from_utf8_lossy(error.as_bytes()).into_owned()
-                        });
-                        *slot = text.into();
-                    }
+                if let Some((snapshot, place)) = text
+                    && let Some(slot) = message.pointer_mut(place)
+                {
+                    *slot = snapshot.text().into();
                 }
                 if write(&mut pipe, &message).is_err() {
                     return;
@@ -191,6 +185,10 @@ pub fn shown(command: &[OsString]) -> String {
 /// запуска. Получает домашний каталог и каталог серверов.
 type Provider = fn(&Path, &Path) -> Result<Program, String>;
 
+/// Подготовка серверов идёт по одной: модули javascript и typescript ставят один сервер в один
+/// каталог, вторая установка находит готовый.
+static INSTALLING: Mutex<()> = Mutex::new(());
+
 /// Модули языков с языковым сервером и подготовка их серверов.
 const PROVIDERS: [(&str, Provider); 4] = [
     ("php", phpantom),
@@ -222,6 +220,7 @@ pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
     };
     let home = crate::dirs::home().ok_or("не задан HOME")?;
     let data = crate::dirs::data().ok_or("не задан HOME")?;
+    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
 
     provider(&home, &data.join("servers")).map(Some)
 }
