@@ -68,21 +68,23 @@ impl App {
             return;
         };
         let path = editor.buffer().path();
-        if !self.settings.checks.iter().any(|check| fits(check, path)) {
-            return;
-        }
-        // Срок отодвигается с каждой правкой; наступит - его заберёт цикл событий.
-        self.checks.due = Some((Instant::now() + SETTLE, path.to_owned()));
+        self.checks
+            .soon(&self.settings.checks, path, Instant::now());
     }
 
-    /// Набор затих: файл проверяется, правленый - по копии текста из редактора.
-    pub(super) fn check_due(&mut self, path: PathBuf) {
-        let Some(index) = self.tab_of(&path) else {
-            return;
-        };
-        let editor = &self.tabs[index];
-        let text = editor.is_dirty().then(|| editor.buffer().snapshot());
-        self.run_checks(vec![Target { path, text }], false);
+    /// Набор в файлах `paths` затих: они проверяются одним заданием, правленые - по копии
+    /// текста из редактора.
+    pub(super) fn check_due(&mut self, paths: Vec<PathBuf>) {
+        let targets: Vec<Target> = (paths.into_iter())
+            .filter_map(|path| {
+                let editor = &self.tabs[self.tab_of(&path)?];
+                let text = editor.is_dirty().then(|| editor.buffer().snapshot());
+                Some(Target { path, text })
+            })
+            .collect();
+        if !targets.is_empty() {
+            self.run_checks(targets, false);
+        }
     }
 
     /// Проверяет файлы области из настроек: изменённые в git (без git - правленые вкладки) или
@@ -492,9 +494,32 @@ pub(super) struct Checks {
     /// затирает свежий.
     pub(super) generation: u64,
     pub(super) seen: HashMap<PathBuf, u64>,
-    /// Срок проверки показанного файла после затихшего набора.
-    pub(super) due: Option<(Instant, PathBuf)>,
+    /// Сроки проверки правленых файлов после затихшего набора.
+    pub(super) due: HashMap<PathBuf, Instant>,
     pub(super) tip: Option<Tip>,
+}
+
+impl Checks {
+    /// Отодвигает срок проверки файла `path` с каждой правкой, если его берёт хоть одна
+    /// проверка; наступивший срок заберёт `ripe`.
+    pub(super) fn soon(&mut self, checks: &[Check], path: &Path, now: Instant) {
+        if checks.iter().any(|check| fits(check, path)) {
+            self.due.insert(path.to_owned(), now + SETTLE);
+        }
+    }
+
+    /// Забирает файлы с наступившим сроком; возвращает их и ближайший оставшийся срок.
+    pub(super) fn ripe(&mut self, now: Instant) -> (Vec<PathBuf>, Option<Instant>) {
+        let ripe: Vec<PathBuf> = (self.due.iter())
+            .filter(|&(_, &at)| at <= now)
+            .map(|(path, _)| path.clone())
+            .collect();
+        ripe.iter().for_each(|path| {
+            self.due.remove(path);
+        });
+
+        (ripe, self.due.values().min().copied())
+    }
 }
 
 /// Текст замечаний под указателем.
@@ -511,6 +536,27 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    #[test]
+    fn each_edited_file_keeps_its_own_due_time() {
+        let check = Check {
+            name: "yaml".into(),
+            command: String::new(),
+            extensions: vec!["yml".into()],
+            enabled: true,
+        };
+        let mut checks = Checks::default();
+        let start = Instant::now();
+        checks.soon(std::slice::from_ref(&check), Path::new("/p/a.yml"), start);
+        checks.soon(&[check], Path::new("/p/b.yml"), start + SETTLE / 2);
+        checks.soon(&[], Path::new("/p/c.yml"), start);
+        assert_eq!(checks.due.len(), 2);
+        let (ripe, next) = checks.ripe(start + SETTLE);
+        assert_eq!(ripe, [PathBuf::from("/p/a.yml")]);
+        assert_eq!(next, Some(start + SETTLE + SETTLE / 2));
+        let (ripe, next) = checks.ripe(start + SETTLE * 2);
+        assert_eq!((ripe.len(), next), (1, None));
+    }
 
     #[test]
     fn queued_jobs_merge_by_kind_and_path() {

@@ -72,9 +72,13 @@ impl App {
     pub(super) fn chatted(&mut self, script: &Path, told: Told) {
         match told {
             Told::Wrote(text) => self.transcribe(script, text),
-            // Правка Claude попадает в открытые вкладки и дерево тем же путём, что и любая
-            // сделанная вне редактора.
-            Told::Touched => self.sync(),
+            // Дерево показанных каталогов следит за диском само; вкладка файла сверяется, даже
+            // если её каталог не показан.
+            Told::Touched(path) => {
+                if let Some(index) = self.tab_of(&path) {
+                    self.recheck(index);
+                }
+            }
             // Запрос чата, вкладку которого уже закрыли, остался бы без ответа навсегда.
             Told::Asks(..) if !self.talk.chats.contains_key(script) => {}
             Told::Asks(id, about, input) => {
@@ -121,6 +125,7 @@ impl App {
             }
             self.redraw();
         }
+        self.text_changed(index);
     }
 
     /// Ответ на первый в очереди запрос разрешения.

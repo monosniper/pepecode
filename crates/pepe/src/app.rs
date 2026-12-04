@@ -905,16 +905,14 @@ impl App {
             self.hint.linger_at = None;
             self.lingered();
         }
-        if self.checks.due.as_ref().is_some_and(|(at, _)| *at <= now)
-            && let Some((_, path)) = self.checks.due.take()
-        {
-            self.check_due(path);
+        let (ripe, check) = self.checks.ripe(now);
+        if !ripe.is_empty() {
+            self.check_due(ripe);
         }
         if self.find.grep.due.is_some_and(|at| at <= now) {
             self.find.grep.due = None;
             self.grep_due();
         }
-        let check = self.checks.due.as_ref().map(|(at, _)| *at);
 
         (self.hint.linger_at.into_iter())
             .chain(check)

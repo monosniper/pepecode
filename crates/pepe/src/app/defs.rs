@@ -102,9 +102,7 @@ impl App {
         if !service.ready {
             return;
         }
-        service
-            .asked
-            .retain(|_, asked| !matches!(asked, Asked::Symbols(_)));
+        service.cancel(|asked| matches!(asked, Asked::Symbols(_)));
         let id = service
             .server
             .request("workspace/symbol", json!({"query": query}));
@@ -127,9 +125,7 @@ impl App {
         let Some(service) = self.lsp.ready(language, true) else {
             return;
         };
-        service
-            .asked
-            .retain(|_, asked| !matches!(asked, Asked::Info(..)));
+        service.cancel(|asked| matches!(asked, Asked::Info(..)));
         let cursor = Cursor {
             line: word.0,
             column: word.1,
@@ -152,9 +148,7 @@ impl App {
         let Some(service) = self.lsp.ready(language, false) else {
             return false;
         };
-        service
-            .asked
-            .retain(|_, asked| !matches!(asked, Asked::Complete(..)));
+        service.cancel(|asked| matches!(asked, Asked::Complete(..)));
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
         send(service, question);
 

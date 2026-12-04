@@ -448,7 +448,10 @@ impl App {
             Ok(text) => {
                 let (settings, problems) = settings::parse(&text);
                 self.adopt(settings, problems);
-                self.sync();
+                let tab = settings::path().and_then(|path| self.tab_of(&path));
+                if let Some(index) = tab {
+                    self.recheck(index);
+                }
             }
             Err(error) => self.say(error),
         }

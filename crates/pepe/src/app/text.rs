@@ -22,6 +22,13 @@ impl App {
                 .get_or_insert_with(|| crate::preview::worker(proxy));
             let _ = queue.send(self.tabs[index].buffer().snapshot());
         }
+        self.highlight(index);
+        self.tell_server(index);
+        self.check_soon(index);
+    }
+
+    /// Текст вкладки `index` уходит потоку подсветки; без языка цвета снимаются.
+    fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         let Some(language) = self.language(index) else {
             let colors =
@@ -42,9 +49,8 @@ impl App {
                 .for_each(|parsed| parsed.colors = None);
             self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
-        self.tell_server(index);
-        self.check_soon(index);
     }
+
     /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
     /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
     pub(super) fn colored(&mut self, path: PathBuf, colored: Result<syntax::Parsed, String>) {

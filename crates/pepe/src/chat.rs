@@ -30,8 +30,8 @@ const BRIEF: usize = 160;
 pub enum Told {
     /// Текст, дописанный в стенограмму.
     Wrote(String),
-    /// Claude изменил файл.
-    Touched,
+    /// Claude изменил файл по этому пути.
+    Touched(PathBuf),
     /// Claude просит разрешения на вызов инструмента: номер запроса, вопрос для строки статуса
     /// и входные данные вызова, которые возвращаются с согласием.
     Asks(String, String, Value),
@@ -250,8 +250,8 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
             }
         }
         (Some("user"), _) => {
-            if event["tool_use_result"]["filePath"].is_string() {
-                told = Some(Told::Touched);
+            if let Some(path) = event["tool_use_result"]["filePath"].as_str() {
+                told = Some(Told::Touched(path.into()));
             }
             let content = &event["message"]["content"];
             // Реплика, которую написал не пользователь, в стенограмму не идёт.
@@ -394,7 +394,7 @@ mod tests {
         );
         assert!(matches!(&told[0], Told::Asks(id, about, input)
             if id == "r1" && about == "Bash: ls" && input["command"] == "ls\n-la"));
-        assert!(matches!(told[1], Told::Touched));
+        assert!(matches!(&told[1], Told::Touched(path) if path == Path::new("/p/a.rs")));
         assert!(matches!(told[2], Told::Done) && told.len() == 3);
     }
 
