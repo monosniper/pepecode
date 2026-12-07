@@ -69,6 +69,11 @@ impl Painter {
         [(left, left + project), (second, second + branch)]
     }
 
+    /// Левый край кнопки ветки: под ней встаёт окошко веток.
+    pub fn branch_left(&mut self, scale: f32, heading: Heading) -> f32 {
+        self.heading_places(scale, heading)[1].0
+    }
+
     /// Кнопка заголовка шириной `width` под точкой `x`.
     pub fn title_button(
         &mut self,

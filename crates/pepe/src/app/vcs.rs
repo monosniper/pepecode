@@ -19,6 +19,9 @@ use crate::{
     review::{NETWORK, Target, prepare},
 };
 
+/// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
+const RECENT: usize = 3;
+
 impl App {
     /// Спрашивает у git в фоновом потоке, кто менял строки файла вкладки `index`; ответ приходит
     /// событием `Blamed`. Подпись строки под курсором видна всегда, колонка авторов - когда
@@ -152,7 +155,12 @@ impl App {
                 .unwrap_or_default();
             let locals = git::run(
                 &root,
-                &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                &[
+                    "for-each-ref",
+                    "--sort=-committerdate",
+                    "--format=%(refname:short)",
+                    "refs/heads",
+                ],
                 LOCAL,
             );
             let locals = locals
@@ -164,8 +172,9 @@ impl App {
         });
     }
 
-    /// Список веток под строкой ввода: сначала локальные, затем ветки origin, которых локально
-    /// нет; набранный текст отбирает подходящие. Строка-заголовок группы веткой не является.
+    /// Список окошка веток: недавние (последние по коммиту локальные), локальные по алфавиту,
+    /// затем ветки origin, которых локально нет; набранный текст отбирает подходящие.
+    /// Строка-заголовок группы веткой не является.
     pub(super) fn offer_branches(&mut self) {
         let typed = self
             .find
@@ -174,7 +183,15 @@ impl App {
             .map(|prompt| prompt.field.text.clone())
             .unwrap_or_default();
         let fits = |name: &&String| crate::fuzzy::find(&typed, name).is_some();
-        let locals: Vec<&String> = self.review.local_names.iter().filter(fits).collect();
+        let recent: Vec<&String> = self
+            .review
+            .local_names
+            .iter()
+            .take(RECENT)
+            .filter(fits)
+            .collect();
+        let mut locals: Vec<&String> = self.review.local_names.iter().filter(fits).collect();
+        locals.sort();
         let remote = self
             .review
             .branch_names
@@ -182,34 +199,27 @@ impl App {
             .filter(|name| !self.review.local_names.contains(name));
         let remote: Vec<&String> = remote.filter(fits).collect();
         let mut hits: Vec<Hit> = Vec::new();
+        let counts = (locals.len(), remote.len());
         for (title, names, far) in [
-            ("Локальные", locals, false),
-            ("origin: подтянуть и открыть", remote, true),
+            ("Недавние".to_owned(), recent, false),
+            (format!("Локальные · {}", counts.0), locals, false),
+            (format!("origin · {}", counts.1), remote, true),
         ] {
             if names.is_empty() {
                 continue;
             }
             hits.push(Hit {
-                label: format!("{title} ({})", names.len()),
+                label: title,
                 aim: super::prompt::Aim::Title,
                 pieces: Vec::new(),
             });
-            hits.extend(names.into_iter().map(|name| {
-                let mark = if !far && *name == self.review.head {
-                    "●"
-                } else {
-                    " "
-                };
-                let aim = super::prompt::Aim::Branch {
+            hits.extend(names.into_iter().map(|name| Hit {
+                label: name.clone(),
+                aim: super::prompt::Aim::Branch {
                     name: name.clone(),
                     remote: far,
-                };
-
-                Hit {
-                    label: format!(" {mark} {name}"),
-                    aim,
-                    pieces: Vec::new(),
-                }
+                },
+                pieces: Vec::new(),
             }));
         }
         // Выбор встаёт на первую ветку, а не на заголовок группы.

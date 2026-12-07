@@ -267,7 +267,8 @@ impl App {
     pub(super) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
         // Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
         // список закрываются нажатием мимо, и оно срабатывает как обычное.
-        if self.input_click()
+        if self.branch_click()
+            || self.input_click()
             || (self.grepping() && self.grep_click())
             || self.findbar_click()
             || self.list_click()
@@ -518,6 +519,10 @@ impl App {
     fn under(&mut self, layout: &paint::Layout, scale: f32) -> (paint::Hover, bool) {
         use paint::Hover;
         let at = self.mouse.window;
+        // Окошко веток поверх окна: строка под указателем подсвечена.
+        if let Some(row) = self.branch_under() {
+            return (Hover::Line(row), true);
+        }
         // Меню поверх окна забирает указатель над своими строками где угодно.
         if self.menu.as_ref().is_some_and(|menu| menu.window) && self.menu_row().is_some() {
             return (Hover::Nothing, true);

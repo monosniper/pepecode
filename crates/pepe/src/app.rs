@@ -62,6 +62,7 @@ mod setup;
 mod status;
 mod talk;
 mod text;
+mod toggle;
 mod vcs;
 mod view;
 mod welcome;
@@ -345,6 +346,8 @@ struct App {
     active: usize,
     /// Две панели редактора: где кончается левая, что показано в другой.
     panes: panes::Panes,
+    /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
+    opener: Option<(toggle::Source, toggle::Opened)>,
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
     tree: Tree,
     split: Split,
@@ -415,6 +418,7 @@ impl App {
             tabs: Vec::new(),
             active: 0,
             panes: Default::default(),
+            opener: None,
             tree: Tree::new(PathBuf::new()),
             split: Split {
                 panel: 0.0,
@@ -631,6 +635,7 @@ impl App {
         let now = Instant::now();
         let gliding = self.tick(now);
         let bar = self.bar(now);
+        let branch_view = self.branch_popup().then(|| self.branch_lines());
         // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
         let len = self.tabs.len();
         let right = self.panes.right(self.active);
@@ -1142,6 +1147,32 @@ impl App {
                 let tip = (grip_tip.as_ref()).map(|(width, hint)| (width.as_str(), hint.as_str()));
                 self.painter.splitter(&mut whole, scale, place, grip, tip);
             }
+        }
+        // Окошко веток - под кнопкой ветки, поверх всего окна.
+        if let Some((left, lines)) = &branch_view {
+            let lines: Vec<paint::BranchLine> = (lines.iter())
+                .map(|(label, branch)| match branch {
+                    Some(current) => paint::BranchLine::Branch(label, *current),
+                    None => paint::BranchLine::Group(label),
+                })
+                .collect();
+            let count = lines
+                .iter()
+                .filter(|line| matches!(line, paint::BranchLine::Branch(..)))
+                .count();
+            let counter = format!("веток: {count}");
+            let input = (self.find.prompt.as_ref()).map_or(EMPTY, |prompt| prompt.field.input());
+            let view = paint::BranchesView {
+                left: *left,
+                input,
+                lines: &lines,
+                top: self.find.hits_scroll.top(),
+                picked: self.find.hit,
+                counter: &counter,
+            };
+            let height = (size.height as usize).saturating_sub(layout.title.height);
+            let mut below = whole.part(0, layout.title.height, stride, height);
+            self.painter.branches(&mut below, scale, view);
         }
         // Меню над панелью и вкладками - поверх всего окна.
         if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
@@ -1796,17 +1827,17 @@ impl ApplicationHandler<Event> for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.mouse.zone == Zone::Tabs => self.tab_menu(),
+            } if self.mouse.zone == Zone::Tabs => self.toggling(Self::tab_menu),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.mouse.zone == Zone::Panel => self.tree_menu(),
+            } if self.mouse.zone == Zone::Panel => self.toggling(Self::tree_menu),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => self.left_press(event_loop),
+            } => self.toggling(|app| app.left_press(event_loop)),
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button: MouseButton::Left,

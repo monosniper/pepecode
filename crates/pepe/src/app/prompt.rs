@@ -269,6 +269,10 @@ impl App {
                         }
                         return self.redraw();
                     }
+                    // Сочетание, открывшее эту строку ввода, закрывает её.
+                    Some(letter) if asked(letter, modifiers.shift_key()) == Some(prompt.ask) => {
+                        return self.dismiss();
+                    }
                     // Ctrl+V: текст из буфера обмена встаёт на место выделения, когда придёт.
                     Some('v') => {
                         if self.pasting.is_some() {
@@ -486,11 +490,104 @@ impl App {
                 hit.pieces = found.map_or(Vec::new(), |found| found.marks);
             }
         }
-        (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal);
+        let popup = self.branch_popup();
+        (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal && !popup);
         self.find.hits_scroll.reset();
-        if self.split.panel == 0.0 && !modal {
+        if self.split.panel == 0.0 && !modal && !popup {
             self.split.panel = self.kept;
         }
+    }
+
+    /// Открыт выбор ветки: список - в окошке под кнопкой ветки.
+    pub(super) fn branch_popup(&self) -> bool {
+        self.find.asking(&[Ask::Checkout, Ask::Branch])
+    }
+
+    /// Окошко веток: левый край кнопки ветки и строки списка.
+    pub(super) fn branch_lines(&mut self) -> (f32, Vec<(String, Option<bool>)>) {
+        let scale = (self.surface.as_ref())
+            .map_or(1.0, |surface| super::scale(surface.window(), self.split));
+        let (project, branch) = self.heading();
+        let heading = paint::Heading {
+            project: &project,
+            branch: &branch,
+        };
+        let left = self.painter.branch_left(scale, heading);
+        let checkout = self.find.asking(&[Ask::Checkout]);
+        let lines = (self.find.hits.iter())
+            .map(|hit| match &hit.aim {
+                Aim::Branch { name, remote } => {
+                    let current = checkout && !remote && *name == self.review.head;
+                    (hit.label.clone(), Some(current))
+                }
+                _ => (hit.label.clone(), None),
+            })
+            .collect();
+
+        (left, lines)
+    }
+
+    /// Нажатие при открытом окошке веток: строка переключает ветку, нажатие мимо закрывает
+    /// окошко. `true` - нажатие досталось окошку.
+    pub(super) fn branch_click(&mut self) -> bool {
+        let Some(window) = self
+            .surface
+            .as_ref()
+            .filter(|_| self.branch_popup())
+            .map(|surface| surface.window())
+        else {
+            return false;
+        };
+        let size = window.inner_size();
+        let scale = super::scale(window, self.split);
+        let title = super::layout(window, self.split).title.height;
+        let (left, lines) = self.branch_lines();
+        let point = (self.mouse.window.x, self.mouse.window.y - title as f64);
+        let area = (
+            size.width as usize,
+            (size.height as usize).saturating_sub(title),
+        );
+        let top = self.find.hits_scroll.top();
+        match self
+            .painter
+            .branches_at(point, scale, area, (left, lines.len(), top))
+        {
+            Some(Some(row)) => {
+                if lines.get(row).is_some_and(|(_, branch)| branch.is_some()) {
+                    self.pick_hit(row);
+                }
+                true
+            }
+            Some(None) => true,
+            None => {
+                self.dismiss();
+                false
+            }
+        }
+    }
+
+    /// Строка окошка веток под указателем.
+    pub(super) fn branch_under(&mut self) -> Option<usize> {
+        let window = self
+            .surface
+            .as_ref()
+            .filter(|_| self.branch_popup())?
+            .window();
+        let size = window.inner_size();
+        let scale = super::scale(window, self.split);
+        let title = super::layout(window, self.split).title.height;
+        let (left, lines) = self.branch_lines();
+        let point = (self.mouse.window.x, self.mouse.window.y - title as f64);
+        let area = (
+            size.width as usize,
+            (size.height as usize).saturating_sub(title),
+        );
+        let top = self.find.hits_scroll.top();
+        let row = self
+            .painter
+            .branches_at(point, scale, area, (left, lines.len(), top))??;
+
+        lines[row].1.is_some().then_some(row)
     }
 
     /// Открыт поиск файла по имени: его список - в окошке посреди редактора.
@@ -680,6 +777,19 @@ impl App {
             true => self.go_aside(path.clone(), *place, false),
             false => self.go(path.clone(), *place),
         }
+    }
+}
+
+/// Строка ввода, которую открывает Ctrl (`shift` - Ctrl+Shift) с буквой `letter`.
+fn asked(letter: char, shift: bool) -> Option<Ask> {
+    match (letter, shift) {
+        ('f', false) => Some(Ask::Find),
+        ('f', true) => Some(Ask::Grep),
+        ('p', _) | ('n', true) => Some(Ask::File),
+        ('b', true) => Some(Ask::Branch),
+        ('g', true) => Some(Ask::Checkout),
+        ('m', true) => Some(Ask::Review),
+        _ => None,
     }
 }
 

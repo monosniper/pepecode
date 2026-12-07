@@ -17,6 +17,7 @@ use crate::{
 
 mod archive;
 mod blame;
+mod branches;
 mod canvas;
 mod chrome;
 mod findbar;
@@ -38,6 +39,7 @@ mod viewer;
 mod welcome;
 
 pub use archive::{ArchiveSheet, archive_rows};
+pub use branches::{BranchLine, BranchesView};
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
 pub use chrome::{

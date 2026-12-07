@@ -501,19 +501,6 @@ impl App {
         self.redraw();
     }
 
-    /// Щелчок по имени проекта над деревом.
-    fn on_project_name(&self) -> bool {
-        let Some(surface) = &self.surface else {
-            return false;
-        };
-        let window = surface.window();
-        let panel = layout(window, self.split).panel;
-        let line = paint::row_height(scale(window, self.split)) as f64;
-        let (x, y) = (self.mouse.window.x, self.mouse.window.y - panel.top as f64);
-
-        x >= panel.left as f64 && x < (panel.left + panel.width) as f64 && (0.0..line).contains(&y)
-    }
-
     /// Место открытого списка под указателем.
     pub(super) fn menu_spot(&mut self) -> Option<paint::PopupSpot> {
         let (menu, surface) = (self.menu.as_ref()?, self.surface.as_ref()?);
@@ -756,13 +743,6 @@ impl App {
             _ => {}
         }
         let row = self.menu_row();
-        // Повторное нажатие на имя проекта закрывает его список, а не открывает снова.
-        let toggled = row.is_none()
-            && matches!(
-                self.menu.as_ref().map(|menu| &menu.kind),
-                Some(Kind::Projects(_))
-            )
-            && self.on_project_name();
         let Some(menu) = self.menu.take() else {
             return false;
         };
@@ -771,7 +751,7 @@ impl App {
             self.choose_item(menu, row, false);
         }
 
-        row.is_some() || toggled
+        row.is_some()
     }
 
     /// Скрывает или возвращает в списке использований обращения через сам объект.

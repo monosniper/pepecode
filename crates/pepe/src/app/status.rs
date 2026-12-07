@@ -122,7 +122,9 @@ impl App {
     /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
     /// файлов и символов.
     pub(super) fn status_prompt(&self) -> Option<&Prompt> {
-        let modal = self.find.asking(&[Ask::Grep, Ask::Find, Ask::File]);
+        let modal =
+            self.find
+                .asking(&[Ask::Grep, Ask::Find, Ask::File, Ask::Checkout, Ask::Branch]);
 
         self.find.prompt.as_ref().filter(|_| !modal)
     }
