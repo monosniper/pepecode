@@ -54,8 +54,8 @@ impl Painter {
     }
 
     /// Рисует подсказку под словом, левый нижний угол которого - `at`, а если снизу не хватает
-    /// места - над ним: замечание `error` (текст и ошибка ли это), код на утопленной подложке,
-    /// текст описания. Кнопок в подсказке нет.
+    /// места - над ним: замечание `error` (текст и ошибка ли это), код на утопленной подложке
+    /// во всю ширину карточки, текст описания. Кнопок в подсказке нет.
     pub fn info(
         &mut self,
         canvas: &mut Canvas,
@@ -141,12 +141,7 @@ impl Painter {
                 Part::Doc(lines) => pad + lines.len() * body + size(4.0, scale),
             }
         };
-        let edge = size(4.0, scale);
-        let ends = |parts: &[Part]| {
-            usize::from(matches!(parts.first(), Some(Part::Code(_))))
-                + usize::from(matches!(parts.last(), Some(Part::Code(_))))
-        };
-        let height = parts.iter().map(tall).sum::<usize>() + ends(&parts) * edge;
+        let height = parts.iter().map(tall).sum::<usize>();
         if height == 0 {
             return;
         }
@@ -165,14 +160,10 @@ impl Painter {
             height,
         };
         self.float(canvas, scale, rect, Lift::Low);
-        let mut y = top
-            + if matches!(parts.first(), Some(Part::Code(_))) {
-                edge as i32
-            } else {
-                0
-            };
+        let mut y = top;
         let x = left + pad_x;
-        for part in &parts {
+        let count = parts.len();
+        for (place, part) in parts.iter().enumerate() {
             let part_top = y;
             let part_height = tall(part);
             match part {
@@ -189,12 +180,27 @@ impl Painter {
                         let top = Face::Body.centered(row, diag, scale);
                         self.write(canvas, scale, Face::Body, text, (x + icon, top), theme.text);
                     }
-                    let ring = size(1.0, scale);
-                    let rule = part_top + (part_height - ring) as i32;
-                    canvas.fill(left, rect.right(), rule, ring, self.raised_hair());
+                    // Черта под замечанием отделяет его от кода и описания ниже.
+                    if place + 1 < count {
+                        let ring = size(1.0, scale);
+                        let rule = part_top + (part_height - ring) as i32;
+                        canvas.fill(left, rect.right(), rule, ring, self.raised_hair());
+                    }
                 }
                 Part::Code(code) => {
-                    canvas.fill(left, rect.right(), part_top, part_height, theme.inset);
+                    // Код - во всю ширину карточки (`pc-hovercard-code`), у края карточки
+                    // скруглён по ней.
+                    let radius = Lift::Low.radius() * scale;
+                    let edges = (left, rect.right());
+                    canvas.round(edges, part_top, part_height, radius, theme.inset);
+                    let corner = (radius.ceil() as usize).min(part_height / 2);
+                    if place > 0 {
+                        canvas.fill(edges.0, edges.1, part_top, corner, theme.inset);
+                    }
+                    if place + 1 < count {
+                        let bottom = part_top + (part_height - corner) as i32;
+                        canvas.fill(edges.0, edges.1, bottom, corner, theme.inset);
+                    }
                     let mut clip =
                         canvas.part(0, 0, (rect.right() - pad_x).max(0.0) as usize, usize::MAX);
                     for (index, row) in code.iter().enumerate() {
@@ -226,6 +232,27 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_reaches_the_card_edges_without_a_frame() {
+        let mut painter = Painter::new();
+        let (width, height) = (700, 200);
+        let mut pixels = vec![0; width * height];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+        let rows = [InfoRow {
+            text: "protected const int TIMEOUT = 15;",
+            colors: &[],
+            code: true,
+        }];
+        painter.info(&mut canvas, 1.0, (40.0, 30.0), &rows, None);
+        // Карточка с верхом 34: код 8 + 18 + 8 во всю её высоту, без полос `raised`.
+        let inset = painter.theme.inset;
+        let at = |x: usize, y: usize| pixels[y * width + x];
+        assert_eq!(at(100, 34), inset);
+        assert_eq!(at(100, 34 + 33), inset);
+        assert_eq!(at(41 + 10, 34 + 17), inset);
+        assert_ne!(at(100, 34 + 34), inset);
+    }
 
     #[test]
     fn text_wraps_by_measured_words() {
