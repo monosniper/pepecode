@@ -264,6 +264,12 @@ impl App {
 
     /// Нажатие левой кнопки: срабатывает элемент под указателем по карте кадра.
     pub(super) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
+        // Поле имени в дереве закрывается нажатием мимо, и оно срабатывает как обычное.
+        if self.find.asking(&[super::Ask::Create, super::Ask::Rename])
+            && !matches!(self.mouse.hot, paint::Target::Field(_))
+        {
+            self.dismiss();
+        }
         // Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
         // список закрываются нажатием мимо, и оно срабатывает как обычное.
         if self.input_click()
@@ -330,6 +336,9 @@ impl App {
             Zone::Tabs => return self.tab(),
             Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
+            Zone::Pane if let paint::Target::Empty(item) = self.mouse.hot => {
+                return self.empty_click(item);
+            }
             Zone::Pane => self.focus(false),
         }
         if self.mark_click() {

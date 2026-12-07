@@ -635,6 +635,7 @@ impl Painter {
                     let look = Look {
                         id: index,
                         focus: picked,
+                        error: false,
                     };
                     return self.input_field(canvas, scale, spot, input, look);
                 }

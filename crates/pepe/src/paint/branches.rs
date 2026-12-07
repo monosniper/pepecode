@@ -114,7 +114,11 @@ impl Painter {
             let hint = (spot.text.0, Face::Body.centered(rect.top, query, scale));
             self.write(canvas, scale, Face::Body, "Ветка", hint, theme.dim);
         }
-        let look = Look { id: 0, focus: true };
+        let look = Look {
+            id: 0,
+            focus: true,
+            error: false,
+        };
         self.input_field(canvas, scale, spot, view.input, look);
         let ring = size(1.0, scale);
         canvas.fill(

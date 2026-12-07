@@ -9,7 +9,12 @@ use pepe_core::{Editor, Tree};
 
 use winit::window::CursorIcon;
 
-use super::{Area, Canvas, Face, Painter, Rect, Target, button::Ghost, icons};
+use super::{
+    Area, Canvas, Face, FieldSpot, Input, Painter, Rect, Target,
+    button::Ghost,
+    field::{Frame, Look},
+    icons,
+};
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
 pub(super) const SPACE: f32 = 6.0;
@@ -651,12 +656,12 @@ impl Painter {
 
     /// Рисует панель файлов: видимые строки дерева. Выбранная строка выделена, пока панель
     /// принимает клавиши (`focused`), строка файла `shown` - без фокуса; имена из `marked`
-    /// написаны цветом изменённого, с буквой M справа.
+    /// написаны цветом изменённого, с буквой M справа. Поле имени `edit` стоит в своей строке.
     pub fn tree(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        tree: &Tree,
+        (tree, edit): (&Tree, Option<TreeEdit>),
         shown: Option<&Path>,
         focused: bool,
         marked: &HashSet<PathBuf>,
@@ -673,27 +678,55 @@ impl Painter {
         let radius = 4.0 * scale;
         let hair = super::on_frame(&theme, HAIR);
         let step = (ICON + GAP) * scale;
-        for (row, node) in tree.nodes().iter().skip(first).take(count).enumerate() {
-            let top = (row * row_height) as i32 - hidden as i32;
-            let line = Rect {
+        let total = tree.nodes().len() + edit.map_or(0, |edit| edit.extra());
+        for line in first..(first + count).min(total) {
+            let top = ((line - first) * row_height) as i32 - hidden as i32;
+            let slot = edit.map_or(Slot::Node(line), |edit| edit.slot(line));
+            let (index, depth) = match slot {
+                Slot::Node(index) => (Some(index), tree.nodes()[index].depth),
+                _ => (None, edit.map_or(0, |edit| edit.depth)),
+            };
+            // Направляющие уровней вложенности.
+            for level in 0..depth {
+                let x = (row_left + level as f32 * step + (ICON / 2.0 - 1.0) * scale).round();
+                canvas.fill(x, x + scale.round().max(1.0), top, row_height, hair);
+            }
+            let left = row_left + depth as f32 * step;
+            let icon_top = Face::Icon.centered(top, row_height, scale);
+            let text_left = left + 2.0 * step;
+            let Some(index) = index else {
+                match (slot, edit) {
+                    (Slot::New, Some(edit)) => {
+                        let sign = match edit.new == Some(true) {
+                            true => icons::FOLDER,
+                            false => icons::file(edit.input.text),
+                        };
+                        self.sign(canvas, scale, sign, left + step, icon_top, theme.dim);
+                        self.tree_field(canvas, scale, (text_left, place.1, top), edit);
+                    }
+                    (_, Some(edit)) => self.tree_error(canvas, scale, (left + step, top), edit),
+                    _ => {}
+                }
+                continue;
+            };
+            let node = &tree.nodes()[index];
+            let renamed = edit.filter(|edit| edit.new.is_none() && edit.at == index);
+            let line_rect = Rect {
                 left: 0.0,
                 top,
                 width: width as f32,
                 height: row_height,
             };
-            self.hit(canvas, line, Target::Row(first + row), CursorIcon::Pointer);
-            if selected == Some(first + row) {
-                canvas.round(place, top, row_height, radius, theme.picked);
-            } else if shown == Some(&node.path) {
-                canvas.round(place, top, row_height, radius, theme.shown);
-            } else if self.hover == Target::Row(first + row) {
-                let fill = super::on_frame(&theme, super::FILL_HOVER);
-                canvas.round(place, top, row_height, radius, fill);
-            }
-            // Направляющие уровней вложенности.
-            for level in 0..node.depth {
-                let x = (row_left + level as f32 * step + (ICON / 2.0 - 1.0) * scale).round();
-                canvas.fill(x, x + scale.round().max(1.0), top, row_height, hair);
+            if renamed.is_none() {
+                self.hit(canvas, line_rect, Target::Row(index), CursorIcon::Pointer);
+                if selected == Some(index) {
+                    canvas.round(place, top, row_height, radius, theme.picked);
+                } else if shown == Some(&node.path) {
+                    canvas.round(place, top, row_height, radius, theme.shown);
+                } else if self.hover == Target::Row(index) {
+                    let fill = super::on_frame(&theme, super::FILL_HOVER);
+                    canvas.round(place, top, row_height, radius, fill);
+                }
             }
             let name = node.name();
             let sign = match (node.dir, node.open) {
@@ -701,8 +734,6 @@ impl Painter {
                 (true, false) => icons::FOLDER,
                 _ => icons::file(&name),
             };
-            let left = row_left + node.depth as f32 * step;
-            let icon_top = Face::Icon.centered(top, row_height, scale);
             if node.dir {
                 let chevron = if node.open {
                     icons::CHEVRON_DOWN
@@ -716,12 +747,13 @@ impl Painter {
                 false => self.file_color(&name, theme.dim),
             };
             self.sign(canvas, scale, sign, left + step, icon_top, color);
+            if let Some(edit) = renamed {
+                self.tree_field(canvas, scale, (text_left, place.1, top), edit);
+                continue;
+            }
             let changed = marked.contains(&node.path);
             let color = if changed { theme.modified } else { theme.text };
-            let (text_left, text_top) = (
-                left + 2.0 * step,
-                Face::Body.centered(top, row_height, scale),
-            );
+            let text_top = Face::Body.centered(top, row_height, scale);
             // Имя не заходит на букву git-состояния и край строки.
             let end = match changed {
                 true => place.1 - (GIT_RIGHT + GIT + GAP) * scale,
@@ -750,6 +782,104 @@ impl Painter {
                 let bottom = text_top + Face::Body.line(scale) as i32;
                 super::wave(canvas, text_left, text_left + named, bottom, scale, color);
             }
+        }
+    }
+
+    /// Поле имени в строке дерева с верхом `top` от `left` до `right`
+    /// (`size-inline-control`, утоплено, в рамке; с ошибкой - рамка `error`).
+    fn tree_field(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (left, right, top): (f32, f32, i32),
+        edit: TreeEdit,
+    ) {
+        let (row, inline) = (row_height(scale), super::size(super::INLINE, scale));
+        let pad = super::FIELD_PAD * scale;
+        let spot = FieldSpot {
+            rect: Rect {
+                left,
+                top: top + (row as i32 - inline as i32) / 2,
+                width: (right - left).max(1.0),
+                height: inline,
+            },
+            text: (left + pad, (right - left - 2.0 * pad).max(1.0)),
+            face: Face::Mono,
+            frame: Some(Frame {
+                radius: 4.0,
+                under: self.theme.chrome,
+            }),
+        };
+        let look = Look {
+            id: 0,
+            focus: true,
+            error: edit.error.is_some(),
+        };
+        self.input_field(canvas, scale, spot, edit.input, look);
+    }
+
+    /// Строка ошибки под полем имени: значок и текст цветом `error` от `left`, верх `top`.
+    fn tree_error(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (left, top): (f32, i32),
+        edit: TreeEdit,
+    ) {
+        let (theme, row) = (self.theme, row_height(scale));
+        let text = edit.error.unwrap_or_default();
+        let icon_top = Face::Icon.centered(top, row, scale);
+        self.sign(canvas, scale, icons::WARNING, left, icon_top, theme.error);
+        let at = (
+            left + (ICON + GAP) * scale,
+            Face::Caption.centered(top, row, scale),
+        );
+        let room = canvas.area.width as f32 - SPACE * scale - at.0;
+        let text = self.fit(Face::Caption, text, room, scale);
+        self.write(canvas, scale, Face::Caption, &*text, at, theme.error);
+    }
+}
+
+/// Поле имени в строке дерева: новое под каталогом или новое имя строки.
+#[derive(Clone, Copy)]
+pub struct TreeEdit<'a> {
+    /// Строка поля среди показанных: у переименования - строка дерева, у нового - следующая
+    /// за его каталогом (у корня - первая).
+    pub at: usize,
+    /// Новое: папка ли (`Some(true)`); `None` - переименование.
+    pub new: Option<bool>,
+    /// Уровень вложенности нового.
+    pub depth: usize,
+    pub input: Input<'a>,
+    /// Ошибка под полем.
+    pub error: Option<&'a str>,
+}
+
+/// Что в показанной строке дерева с полем имени.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Slot {
+    /// Строка дерева с этим номером.
+    Node(usize),
+    /// Строка нового.
+    New,
+    /// Ошибка под полем.
+    Error,
+}
+
+impl TreeEdit<'_> {
+    /// Сколько строк поле добавляет к дереву: строку нового и строку ошибки.
+    fn extra(&self) -> usize {
+        usize::from(self.new.is_some()) + usize::from(self.error.is_some())
+    }
+
+    /// Что в показанной строке `line`.
+    fn slot(&self, line: usize) -> Slot {
+        match line {
+            _ if line < self.at => Slot::Node(line),
+            _ if line == self.at && self.new.is_some() => Slot::New,
+            _ if line == self.at => Slot::Node(line),
+            _ if line == self.at + 1 && self.error.is_some() => Slot::Error,
+            _ => Slot::Node(line - self.extra()),
         }
     }
 }
@@ -1190,7 +1320,7 @@ mod tests {
         painter.tree(
             &mut Canvas::new(&mut pixels, WIDTH, area),
             1.0,
-            &tree,
+            (&tree, None),
             active,
             false,
             &HashSet::new(),
@@ -1213,5 +1343,74 @@ mod tests {
         // Строки оставляют места в карте кадра во всю ширину панели.
         let hit = painter.hits().at((2.0, row as f64 * 1.5));
         assert_eq!(hit.map(|hit| hit.target), Some(Target::Row(1)));
+
+        // Новое под каталогом в строке 0 с ошибкой: поле во второй строке, ошибка в третьей,
+        // строка файла - в четвёртой.
+        let input = Input {
+            text: "a.rs",
+            caret: Some(4),
+            selection: None,
+        };
+        let edit = TreeEdit {
+            at: 1,
+            new: Some(false),
+            depth: 1,
+            input,
+            error: Some("a.rs уже есть в этой папке"),
+        };
+        let slots: Vec<Slot> = (0..4).map(|line| edit.slot(line)).collect();
+        assert_eq!(
+            slots,
+            [Slot::Node(0), Slot::New, Slot::Error, Slot::Node(1)]
+        );
+        painter.begin();
+        let mut pixels = vec![0; WIDTH * HEIGHT];
+        painter.tree(
+            &mut Canvas::new(&mut pixels, WIDTH, area),
+            1.0,
+            (&tree, Some(edit)),
+            active,
+            false,
+            &HashSet::new(),
+        );
+        let at = |painter: &Painter, line: usize, x: f64| {
+            let hit = painter.hits().at((x, (line * row) as f64 + 12.0));
+            hit.map(|hit| (hit.target, hit.icon))
+        };
+        assert_eq!(
+            at(&painter, 1, 100.0),
+            Some((Target::Field(0), CursorIcon::Text))
+        );
+        assert_eq!(at(&painter, 2, 100.0), None);
+        assert_eq!(
+            at(&painter, 3, 100.0),
+            Some((Target::Row(1), CursorIcon::Pointer))
+        );
+        // Переименование - на месте строки, без ошибки строк не прибавляется.
+        let rename = TreeEdit {
+            at: 1,
+            new: None,
+            error: None,
+            ..edit
+        };
+        let slots: Vec<Slot> = (0..3).map(|line| rename.slot(line)).collect();
+        assert_eq!(slots, [Slot::Node(0), Slot::Node(1), Slot::Node(2)]);
+        painter.begin();
+        painter.tree(
+            &mut Canvas::new(&mut pixels, WIDTH, area),
+            1.0,
+            (&tree, Some(rename)),
+            active,
+            false,
+            &HashSet::new(),
+        );
+        assert_eq!(
+            at(&painter, 1, 100.0),
+            Some((Target::Field(0), CursorIcon::Text))
+        );
+        assert_eq!(
+            at(&painter, 0, 100.0),
+            Some((Target::Row(0), CursorIcon::Pointer))
+        );
     }
 }

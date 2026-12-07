@@ -1076,10 +1076,11 @@ impl App {
                 self.find.hits_scroll.top(),
             );
         } else {
+            let edit = files::tree_edit(self.find.prompt.as_ref(), &self.file_ops, &self.tree);
             self.painter.tree(
                 &mut panel,
                 scale,
-                &self.tree,
+                (&self.tree, edit),
                 shown,
                 self.browsing,
                 &self.review.reviewed,
@@ -1638,7 +1639,7 @@ impl ApplicationHandler<Event> for App {
                 return self.redraw();
             }
             Event::Filed(Ok(filed)) => return self.filed(filed),
-            Event::Filed(Err(error)) => return self.fail(error),
+            Event::Filed(Err(error)) => return self.refused(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
                 let failure = self.saved(saved);

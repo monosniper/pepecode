@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use winit::window::CursorIcon;
 
-use super::{Area, Canvas, Face, Painter, Rect, Target, blend, icons, size, title::shrink};
+use super::{
+    Area, Canvas, Face, Painter, Rect, Target, blend, button::Ghost, icons, size, title::shrink,
+};
 
 /// Размеры доски при масштабе 1: колонка 680 с полями 24, отступ сверху 48, знак 88, кнопка
 /// 32 через 116 от верха, заголовок списка через 184, строки 52 через 218 (поиска проекта
@@ -32,7 +34,7 @@ const EMPTY_GAP: f32 = 16.0;
 const KEY_ROW: f32 = 18.0;
 const KEY_ROW_GAP: f32 = 8.0;
 const KEY_COLUMN_GAP: f32 = 24.0;
-/// Сочетания пустого редактора: действие и клавиши.
+/// Сочетания пустого редактора: действие и клавиши. Порядок - номера `Target::Empty`.
 const EMPTY_KEYS: [(&str, &str); 5] = [
     ("Найти файл", "Ctrl+Shift+N"),
     ("Поиск по проекту", "Ctrl+Shift+F"),
@@ -84,7 +86,7 @@ impl Painter {
     }
 
     /// Рисует пустой редактор проекта посередине области: приглушённый знак, "Нет открытых
-    /// файлов" и сочетания действий. Пункты не нажимаются.
+    /// файлов" и сочетания действий - кнопками `Target::Empty` с номером в `EMPTY_KEYS`.
     pub fn empty_editor(&mut self, canvas: &mut Canvas, scale: f32) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -117,10 +119,23 @@ impl Painter {
             .fold(0.0, f32::max);
         let left = center - (label_width + KEY_COLUMN_GAP * scale + key_width) / 2.0;
         let right = left + label_width + KEY_COLUMN_GAP * scale + key_width;
-        for (label, key) in EMPTY_KEYS {
+        let pad = KEY_ROW_GAP * scale / 2.0;
+        for (index, (label, key)) in EMPTY_KEYS.into_iter().enumerate() {
             let top = y as i32;
+            let ghost = Ghost {
+                rect: Rect {
+                    left: left - 2.0 * pad,
+                    top: top - pad as i32,
+                    width: right - left + 4.0 * pad,
+                    height: row + 2 * pad as usize,
+                },
+                radius: 4.0,
+                surface: theme.background,
+                target: Target::Empty(index),
+            };
+            let color = self.ghost(canvas, scale, ghost, false, theme.muted);
             let at = (left, Face::Body.centered(top, row, scale));
-            self.write(canvas, scale, Face::Body, label, at, theme.muted);
+            self.write(canvas, scale, Face::Body, label, at, color);
             let key_left = right - self.kbd_width(key, scale);
             self.kbd(canvas, scale, key, (key_left, top, row));
             y += row as f32 + row_gap;
@@ -399,5 +414,20 @@ mod tests {
         };
         assert!(drawn(200..400));
         assert!(!drawn(0..100) && !drawn(500..600));
+        // Каждый пункт - кнопка с рукой, ниже предыдущего.
+        let places: Vec<Rect> = (0..EMPTY_KEYS.len())
+            .map(|item| {
+                let hit = painter.hits().find(Target::Empty(item)).expect("пункт");
+                assert_eq!(hit.icon, CursorIcon::Pointer);
+                hit.rect
+            })
+            .collect();
+        assert!((places.windows(2)).all(|pair| pair[0].top + pair[0].height as i32 <= pair[1].top));
+        let middle = (
+            f64::from(places[1].left) + 5.0,
+            f64::from(places[1].top) + 5.0,
+        );
+        let hit = painter.hits().at(middle).map(|hit| hit.target);
+        assert_eq!(hit, Some(Target::Empty(1)));
     }
 }

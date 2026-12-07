@@ -120,16 +120,21 @@ impl App {
     }
 
     /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
-    /// файлов и символов.
+    /// файлов и символов и поля имени в дереве.
     pub(super) fn status_prompt(&self) -> Option<&Prompt> {
         let modal =
             self.find
                 .asking(&[Ask::Grep, Ask::Find, Ask::File, Ask::Checkout, Ask::Branch]);
+        // Имя нового и новое имя правятся в строке дерева.
+        let tree = self.find.asking(&[Ask::Create, Ask::Rename]);
 
         // Значение настройки правится в поле на экране настроек.
         let inline = self.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
 
-        self.find.prompt.as_ref().filter(|_| !modal && !inline)
+        self.find
+            .prompt
+            .as_ref()
+            .filter(|_| !modal && !inline && !tree)
     }
 
     /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.

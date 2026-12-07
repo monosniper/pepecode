@@ -69,8 +69,7 @@ impl Ask {
             Ask::Review => "Ссылка на merge request или pull request (Ctrl+V)",
             Ask::Chat => "Claude",
             Ask::Gitlab => "Узел GitLab, например git.example.ru",
-            Ask::Create => "Новый файл (с / в конце - папка)",
-            Ask::Rename => "Новое имя",
+            Ask::Create | Ask::Rename => "Имя",
         }
     }
 }
@@ -279,6 +278,7 @@ impl App {
             Some(Ask::Find) => self.seek(),
             Some(Ask::File | Ask::Branch | Ask::Checkout) => self.filter(),
             Some(Ask::Grep) => self.grep(),
+            Some(Ask::Create | Ask::Rename) => self.file_ops.error = None,
             _ => {}
         }
         self.redraw();

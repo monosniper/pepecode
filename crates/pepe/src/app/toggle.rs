@@ -13,6 +13,8 @@ pub(super) enum Source {
     /// Вкладка (меню по правой кнопке) и строка дерева с этим номером.
     Tab(usize),
     Row(usize),
+    /// Пункт пустого редактора.
+    Empty(usize),
 }
 
 /// Что открыто поверх редактора.
@@ -46,6 +48,7 @@ impl App {
             Target::Footer => Some(Source::Footer),
             Target::Tab(index, false) => Some(Source::Tab(index)),
             Target::Row(row) => Some(Source::Row(row)),
+            Target::Empty(item) => Some(Source::Empty(item)),
             _ => None,
         }
     }
