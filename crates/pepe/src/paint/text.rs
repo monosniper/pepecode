@@ -232,13 +232,13 @@ fn paint_tokens(
     });
 }
 
-/// Фоны строки под текстом: изменённая строка, вхождения поиска, слово-ссылка, выделение.
+/// Фоны строки под текстом: изменённая строка, плашка свёрнутого (под указателем, `lit`, -
+/// ярче), вхождения поиска, слово-ссылка, выделение.
 pub(super) fn backgrounds(
     canvas: &mut Canvas,
     at: &OnScreen,
-    editor: &Editor,
-    decor: &Decor,
-    theme: &Theme,
+    (editor, decor): (&Editor, &Decor),
+    (theme, lit): (&Theme, bool),
     scale: f32,
 ) {
     let (index, top, height) = (at.index, at.top, at.height);
@@ -251,19 +251,15 @@ pub(super) fn backgrounds(
     }
     // Свёрнутая строка - на плашке от начала текста до подписи о скрытых строках.
     if let Some(more) = folded_more(editor, index) {
-        let indent = (at.row.source.chars())
-            .take_while(|sign| sign.is_whitespace())
-            .count();
-        let pad = PLATE_PAD * scale;
-        let left = at.stop(at.row.from + indent) - pad;
-        let right = plate_right(at.stop(usize::MAX), at.cell, &more, scale);
-        let plate = blend(theme.background, theme.text, FILL_SELECTED);
+        let (left, right) = plate_span(at, &more, scale);
+        let fill = if lit { FILL_ACTIVE } else { FILL_SELECTED };
+        let plate = blend(theme.background, theme.text, fill);
         let inset = super::size(1.0, scale);
         canvas.round(
             (left, right),
             top + inset as i32,
             height - 2 * inset,
-            pad,
+            PLATE_PAD * scale,
             plate,
         );
     }
@@ -401,6 +397,17 @@ pub(super) fn margin(
 /// Поле плашки свёрнутого вокруг текста строки и подписи о скрытых строках.
 const PLATE_PAD: f32 = 4.0;
 
+/// Левый и правый край плашки свёрнутой строки `at` с подписью `more`: от начала текста
+/// строки до конца подписи. По ним и рисуется плашка, и ищется щелчок по ней.
+pub(super) fn plate_span(at: &OnScreen, more: &str, scale: f32) -> (f32, f32) {
+    let indent = (at.row.source.chars())
+        .take_while(|sign| sign.is_whitespace())
+        .count();
+    let left = at.stop(at.row.from + indent) - PLATE_PAD * scale;
+
+    (left, plate_right(at.stop(usize::MAX), at.cell, more, scale))
+}
+
 /// Правый край плашки свёрнутой строки, текст которой кончается в `end`, с подписью `more`
 /// через ячейку `cell` после него.
 fn plate_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
@@ -447,6 +454,7 @@ impl Painter {
             Hover::Sign(line) => Some(line),
             _ => None,
         };
+        let self_hover = self.hover;
         let Self {
             fonts,
             glyphs,
@@ -495,7 +503,8 @@ impl Painter {
                 cell,
                 height: line_height,
             };
-            backgrounds(canvas, &at, editor, decor, &theme, scale);
+            let plate_lit = self_hover == Hover::Plate(index);
+            backgrounds(canvas, &at, (editor, decor), (&theme, plate_lit), scale);
             let origin = at.gutter - shift + row.from_cell as f32 * cell;
             // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
             let spans = match (&row.painted, tinted) {
@@ -611,6 +620,33 @@ impl Painter {
             .flatten()
     }
 
+    /// Свёртка, плашка которой стоит под точкой: щелчок по ней разворачивает свёртку.
+    pub fn plate_at(
+        &self,
+        (x, y): (f64, f64),
+        height: usize,
+        scale: f32,
+        editor: &Editor,
+    ) -> Option<(usize, usize)> {
+        let (line, _, row) = self.row(x, y, height, scale, editor)?;
+        let more = folded_more(editor, line)?;
+        let cell = self.rows_for.3;
+        let at = OnScreen {
+            index: line,
+            top: 0,
+            row,
+            gutter: self.laid_gutter(),
+            shift: (editor.left() as f32 * cell).round(),
+            cell,
+            height: 0,
+        };
+        let (left, right) = plate_span(&at, &more, scale);
+        let folds = editor.folds();
+        let fold = folds.binary_search_by_key(&line, |fold| fold.0).ok()?;
+
+        (left..right).contains(&(x as f32)).then(|| folds[fold])
+    }
+
     /// Место знаков интерфейса в колонке знаков, в пикселях по горизонтали.
     pub(super) fn sign_zone(&self) -> std::ops::Range<f64> {
         let scale = self.rows_for.1;
@@ -694,6 +730,46 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn folded_plate_is_hit_where_it_is_drawn() {
+        use crate::paint::{Decor, Painter, tests};
+        let mut editor = tests::editor("plate.php", "<?php\nfunction a() {\n    x();\n}\nb();\n");
+        editor.apply(pepe_core::Command::Fold(1, 3));
+        let mut painter = Painter::new();
+        let (width, height) = (600, 200);
+        let mut pixels = vec![0; width * height];
+        let mut canvas = tests::whole(&mut pixels, width);
+        painter.pane(
+            &mut canvas,
+            1.0,
+            (Some(&editor), &Decor::default(), None, None),
+            false,
+        );
+        let line = crate::paint::line_height(1.0) as f64;
+        let y = line * 1.5;
+        let gutter = f64::from(painter.laid_gutter());
+        let cell = f64::from(painter.cell_width(1.0));
+        // Конец текста "function a() {" и подпись после него - на плашке.
+        let inside = gutter + 16.0 * cell;
+        assert_eq!(
+            painter.plate_at((inside, y), height, 1.0, &editor),
+            Some((1, 3))
+        );
+        assert_eq!(
+            painter.plate_at((gutter + cell, y), height, 1.0, &editor),
+            Some((1, 3))
+        );
+        // Правее подписи и на несвёрнутой строке плашки нет.
+        assert_eq!(
+            painter.plate_at((gutter + 60.0 * cell, y), height, 1.0, &editor),
+            None
+        );
+        assert_eq!(
+            painter.plate_at((gutter + cell, line * 2.5), height, 1.0, &editor),
+            None
+        );
+    }
+
     #[test]
     fn note_of_a_folded_line_stands_after_its_plate() {
         let (end, cell) = (100.0, 8.0);

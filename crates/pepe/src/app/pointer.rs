@@ -556,11 +556,27 @@ impl App {
                 if let Some(line) = self.sign_under().filter(|_| self.pane_free()) {
                     return (Hover::Sign(line), true);
                 }
+                // Плашка свёрнутого: щелчок по ней разворачивает свёртку.
+                if let Some((line, _)) = self.plate_under().filter(|_| self.pane_free()) {
+                    return (Hover::Plate(line), true);
+                }
 
                 (Hover::Nothing, self.mark_under().is_some())
             }
             _ => (Hover::Nothing, false),
         }
+    }
+
+    /// Свёртка, плашка которой стоит под указателем.
+    fn plate_under(&self) -> Option<(usize, usize)> {
+        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
+        let window = surface.window();
+        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
+        let at = (self.mouse.at.x, self.mouse.at.y);
+
+        (editor.buffer().is_supported())
+            .then(|| self.painter.plate_at(at, height, scale, editor))
+            .flatten()
     }
 
     /// Строка, знак свёртки или реализаций которой стоит под указателем.
@@ -592,7 +608,7 @@ impl App {
             return;
         }
         // Над знаками свёртки и реализаций в колонке номеров строк указатель - рука.
-        let folding = self.sign_under().is_some();
+        let folding = self.sign_under().is_some() || self.plate_under().is_some();
         // Под окошком поиска по проекту основной редактор не нарисован: над предпросмотром
         // указатель текстовый, над остальным - стрелка.
         let (grepping, peek) = (self.grepping(), self.over_peek());
@@ -724,7 +740,9 @@ impl App {
 
                 return false;
             }
-            if let Some((head, last)) = self.painter.fold_at(at, height, scale, editor, &decor) {
+            let fold = (self.painter.fold_at(at, height, scale, editor, &decor))
+                .or_else(|| self.painter.plate_at(at, height, scale, editor));
+            if let Some((head, last)) = fold {
                 self.mouse.clicks.reset();
                 self.apply_silently(Command::Fold(head, last), Follow::Stay);
 
