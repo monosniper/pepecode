@@ -476,7 +476,13 @@ impl App {
         // Значок заголовка - установленный значок приложения из темы значков пользователя.
         let (proxy, size) = (
             self.proxy.clone(),
-            if window.scale_factor() > 1.5 { 128 } else { 64 },
+            // С запасом: значок рисуется и в заголовке, и крупно на пустом редакторе, а
+            // уменьшение усредняет участки - большой источник даёт чёткий край.
+            if window.scale_factor() > 1.5 {
+                512
+            } else {
+                256
+            },
         );
         thread::spawn(move || {
             let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
