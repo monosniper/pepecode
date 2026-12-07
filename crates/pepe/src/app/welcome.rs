@@ -405,9 +405,8 @@ impl App {
         match item {
             0 => self.ask(super::Ask::File),
             1 => self.ask(super::Ask::Grep),
-            2 => self.toggle_panel(),
-            3 => self.ask(super::Ask::Checkout),
-            4 => self.open_setup(0),
+            2 => self.ask(super::Ask::Checkout),
+            3 => self.open_setup(0),
             _ => {}
         }
     }

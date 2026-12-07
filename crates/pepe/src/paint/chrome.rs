@@ -901,6 +901,8 @@ pub struct Head<'a> {
 pub enum HeadSpot {
     Segment(usize),
     Add,
+    /// Спрятать панель файлов (вернуть - Alt+1).
+    Hide,
 }
 
 impl Painter {
@@ -923,7 +925,7 @@ impl Painter {
 
     /// Левый край кнопки нового файла в шапке шириной `width`.
     fn add_left(width: usize, scale: f32) -> f32 {
-        width as f32 - (SPACE + BUTTON) * scale
+        width as f32 - (SPACE + 2.0 * BUTTON + GAP) * scale
     }
 
     /// Рисует шапку панели файлов: переключатель (включённый сегмент на подложке) и кнопку
@@ -989,6 +991,25 @@ impl Painter {
             let sign_top = Face::Icon.centered(top, side, scale);
             self.sign(canvas, scale, icons::ADD, sign, sign_top, color);
         }
+        // Кнопка, прячущая панель, - самая правая; "+" - левее неё.
+        let left = width as f32 - (SPACE + BUTTON) * scale;
+        let ghost = Ghost {
+            rect: Rect {
+                left,
+                top,
+                width: side as f32,
+                height: side,
+            },
+            radius: 4.0,
+            surface: theme.chrome,
+            target: Target::Head(HeadSpot::Hide),
+            role: Role::Button,
+            disabled: false,
+        };
+        let color = self.ghost(canvas, scale, ghost, false, theme.muted);
+        let sign = left + (side as f32 - self.sign_width(scale, icons::MINUS)) / 2.0;
+        let sign_top = Face::Icon.centered(top, side, scale);
+        self.sign(canvas, scale, icons::MINUS, sign, sign_top, color);
     }
 
     /// Рисует подвал панели файлов: волосяная черта сверху и кнопка настроек - значок и

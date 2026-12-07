@@ -397,6 +397,7 @@ impl App {
         match self.mouse.hot {
             paint::Target::Footer => self.open_setup(0),
             paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
+            paint::Target::Head(paint::HeadSpot::Hide) => self.hide_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => {
                 self.find.listing = false;
                 self.redraw();
@@ -516,6 +517,15 @@ impl App {
 
     /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
     /// клавиши, а уже принимающая их - прячется.
+    /// Кнопка в шапке панели файлов: панель прячется, Alt+1 возвращает её.
+    pub(super) fn hide_panel(&mut self) {
+        if self.split.panel != 0.0 {
+            self.kept = std::mem::take(&mut self.split.panel);
+            self.focus(false);
+            self.redraw();
+        }
+    }
+
     pub(super) fn toggle_panel(&mut self) {
         // Без проекта панели нет: показывать в ней нечего.
         if !self.has_project() {
