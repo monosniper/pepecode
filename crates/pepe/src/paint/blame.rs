@@ -52,24 +52,7 @@ impl Painter {
             let room = day_left - 2.0 * pad;
             let label = self.fit(Face::Caption, &written.label, room, scale);
             let at = (pad, Face::Caption.centered(y, line_height, scale));
-            self.write(canvas, scale, Face::Caption, label, at, theme.dim);
+            self.write(canvas, scale, Face::Caption, &*label, at, theme.dim);
         }
-    }
-
-    /// Подпись `text` начертанием `face`, укороченная с многоточием до ширины `room`.
-    fn fit(&mut self, face: Face, text: &str, room: f32, scale: f32) -> String {
-        if self.measure(face, text, scale) <= room {
-            return text.to_owned();
-        }
-        let mut end = text.len();
-        while end > 0 {
-            end = text[..end].char_indices().last().map_or(0, |(at, _)| at);
-            let short = format!("{}…", &text[..end]);
-            if self.measure(face, &short, scale) <= room {
-                return short;
-            }
-        }
-
-        String::new()
     }
 }

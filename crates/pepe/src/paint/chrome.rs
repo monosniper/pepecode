@@ -502,6 +502,12 @@ impl Painter {
                 left + 2.0 * step,
                 Face::Body.centered(top, row_height, scale),
             );
+            // Имя не заходит на букву git-состояния и край строки.
+            let end = match changed {
+                true => place.1 - (GIT_RIGHT + GIT + GAP) * scale,
+                false => place.1 - GIT_RIGHT * scale,
+            };
+            let name = self.fit(Face::Body, &name, end - text_left, scale);
             let named = self.write(
                 canvas,
                 scale,

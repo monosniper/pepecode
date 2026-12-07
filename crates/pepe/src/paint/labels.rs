@@ -1,6 +1,6 @@
 //! Кэш разложенных подписей и иконок интерфейса.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use cosmic_text::FontSystem;
 
@@ -86,6 +86,32 @@ impl Painter {
         icon(&mut self.signs, &mut self.fonts, sign, scale)
     }
 
+    /// Подпись `text` начертанием `face`, укороченная с многоточием до ширины `room`; длина
+    /// подбирается делением пополам.
+    pub(super) fn fit<'a>(
+        &mut self,
+        face: Face,
+        text: &'a str,
+        room: f32,
+        scale: f32,
+    ) -> Cow<'a, str> {
+        if self.measure(face, text, scale) <= room {
+            return text.into();
+        }
+        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let (mut fits, mut over) = (0, ends.len());
+        while over - fits > 1 {
+            let middle = (fits + over) / 2;
+            let short = format!("{}…", &text[..ends[middle]]);
+            match self.measure(face, &short, scale) <= room {
+                true => fits = middle,
+                false => over = middle,
+            }
+        }
+
+        format!("{}…", &text[..ends[fits]]).into()
+    }
+
     /// Ширина иконки `sign`.
     pub(super) fn sign_width(&mut self, scale: f32, sign: char) -> f32 {
         self.laid_sign(scale, sign).width
@@ -118,6 +144,20 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_label_is_cut_with_an_ellipsis_to_its_room() {
+        let mut painter = Painter::new();
+        let text = "SessionServiceInterface.php";
+        let full = painter.measure(Face::Body, text, 1.0);
+        assert_eq!(painter.fit(Face::Body, text, full, 1.0), text);
+        let short = painter.fit(Face::Body, text, full / 2.0, 1.0).into_owned();
+        assert!(short.ends_with('…') && short.len() > 4, "{short}");
+        assert!(painter.measure(Face::Body, &short, 1.0) <= full / 2.0);
+        let longer = format!("{}…", &text[..short.len() - '…'.len_utf8() + 1]);
+        assert!(painter.measure(Face::Body, longer, 1.0) > full / 2.0);
+        assert_eq!(painter.fit(Face::Body, text, 0.0, 1.0), "…");
+    }
 
     #[test]
     fn label_cache_drops_only_labels_unused_lately() {
