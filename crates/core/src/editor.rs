@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn indent_unit_follows_the_cursor_line() {
-        let mut editor = Editor::new(buffer("indent", "\tif\n    x\n"));
+        let mut editor = Editor::new(buffer("indent-unit", "\tif\n    x\n"));
         assert_eq!(editor.indent_unit(), "\t");
         editor.apply(Command::Move {
             motion: Motion::Lines(1),

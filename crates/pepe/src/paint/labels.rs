@@ -65,16 +65,25 @@ pub(super) fn label<'a>(
     &laid[text].0
 }
 
+/// Иконка `sign` из кэша иконок `signs`, разложенная при масштабе `scale`.
+pub(super) fn icon<'a>(
+    signs: &'a mut (f32, HashMap<char, Laid>),
+    fonts: &mut FontSystem,
+    sign: char,
+    scale: f32,
+) -> &'a Laid {
+    if signs.0 != scale {
+        *signs = (scale, HashMap::new());
+    }
+
+    (signs.1.entry(sign))
+        .or_insert_with(|| shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, Face::Icon))
+}
+
 impl Painter {
     /// Иконка `sign`, разложенная при масштабе `scale`.
     fn laid_sign(&mut self, scale: f32, sign: char) -> &Laid {
-        if self.signs.0 != scale {
-            self.signs = (scale, HashMap::new());
-        }
-        let fonts = &mut self.fonts;
-
-        (self.signs.1.entry(sign))
-            .or_insert_with(|| shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, Face::Icon))
+        icon(&mut self.signs, &mut self.fonts, sign, scale)
     }
 
     /// Ширина иконки `sign`.

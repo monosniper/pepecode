@@ -56,11 +56,28 @@ impl Row {
     }
 }
 
-/// Ширина колонки номеров строк редактора в ячейках: пробел, цифры и место знаков.
-pub fn gutter_cells(editor: &Editor) -> usize {
-    let digits = editor.buffer().line_count().ilog10() as usize + 1;
+/// Колонки слева от текста при масштабе 1: номера (не уже `NUMBERS`, номер прижат к правому
+/// краю с отступом), знак реализаций, git-полоса, знак свёртки, отступ текста.
+const NUMBERS: f32 = 44.0;
+const NUMBER_PAD: f32 = 2.0;
+const MARK: f32 = 18.0;
+const GIT: f32 = 8.0;
+const FOLD: f32 = 14.0;
+const TEXT_PAD: f32 = 6.0;
 
-    1 + digits + GUTTER.len()
+/// Ширина колонки номеров строк файла с номерами из `digits` цифр шириной `cell`.
+fn numbers(digits: usize, scale: f32, cell: f32) -> f32 {
+    (NUMBERS * scale).max(digits as f32 * cell + NUMBER_PAD * scale)
+}
+
+/// Левый край текста: ширина колонок номеров и знаков.
+pub(super) fn gutter_width(digits: usize, scale: f32, cell: f32) -> f32 {
+    numbers(digits, scale, cell) + (MARK + GIT + FOLD + TEXT_PAD) * scale
+}
+
+/// Число цифр в номерах строк редактора.
+pub(super) fn digits(editor: &Editor) -> usize {
+    editor.buffer().line_count().ilog10() as usize + 1
 }
 
 /// Ячейка строки, в которой стоит курсор.
@@ -149,7 +166,7 @@ pub(super) fn lay_row(
     editor: &Editor,
     index: usize,
     (start, end): (usize, usize),
-    (digits, scale): (usize, f32),
+    scale: f32,
 ) {
     if rows
         .get(&index)
@@ -163,7 +180,7 @@ pub(super) fn lay_row(
     let (from, from_cell) = seek(buffer.line_chunks(index), aligned);
     let limit = end + margin - from_cell.min(end);
     let source = buffer.line(index, from..from + limit).into_owned();
-    let number = shape(fonts, &format!(" {:>digits$}{GUTTER}", index + 1), scale);
+    let number = shape(fonts, &(index + 1).to_string(), scale);
     let text = shape(fonts, &source, scale);
     let row = Row {
         number,
@@ -226,8 +243,29 @@ pub(super) fn backgrounds(
 ) {
     let (index, top, height) = (at.index, at.top, at.height);
     let width = canvas.area.width as f32;
+    if index == editor.cursor().line {
+        canvas.fill(0.0, width, top, height, theme.current);
+    }
     if decor.changed.binary_search(&index).is_ok() {
         canvas.fill(at.gutter, width, top, height, theme.changed);
+    }
+    // Свёрнутая строка - на плашке от начала текста до подписи о скрытых строках.
+    if let Some(more) = folded_more(editor, index) {
+        let indent = (at.row.source.chars())
+            .take_while(|sign| sign.is_whitespace())
+            .count();
+        let pad = 4.0 * scale;
+        let left = at.stop(at.row.from + indent) - pad;
+        let right = at.stop(usize::MAX) + at.cell * (1 + more.chars().count()) as f32 + pad;
+        let plate = blend(theme.background, theme.text, FILL_SELECTED);
+        let inset = super::size(1.0, scale);
+        canvas.round(
+            (left, right),
+            top + inset as i32,
+            height - 2 * inset,
+            pad,
+            plate,
+        );
     }
     let marks = &decor.marks[decor.marks.partition_point(|&(line, ..)| line < index)..];
     for &(_, from, to) in marks.iter().take_while(|mark| mark.0 == index) {
@@ -276,75 +314,105 @@ pub(super) fn underlines(
     }
 }
 
-/// Колонка номеров строки: номер поверх уехавших под него текста, выделения и курсора, знак
-/// перехода между интерфейсом и реализацией и знак свёртки (вниз - развёрнуто, вправо -
-/// свёрнуто; под свёрнутой строкой черта: ниже неё скрыты строки).
-pub(super) fn gutter(
+/// Колонки номеров и знаков строки поверх уехавших под них текста, выделения и курсора: номер
+/// (у строки курсора - цветом `accent`, слева черта), знак перехода между интерфейсом и
+/// реализацией и знак свёртки (вниз - развёрнуто, вправо - свёрнуто); `lit` - знак строки под
+/// указателем.
+pub(super) fn margin(
     canvas: &mut Canvas,
-    (fonts, glyphs, labels): (&mut FontSystem, &mut SwashCache, &mut labels::Labels),
+    (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
     at: &OnScreen,
-    editor: &Editor,
-    decor: &Decor,
-    theme: &Theme,
+    (editor, decor): (&Editor, &Decor),
+    (theme, signs, lit): (&Theme, &mut (f32, HashMap<char, Laid>), bool),
     scale: f32,
 ) {
-    let (index, top, height, cell) = (at.index, at.top, at.height, at.cell);
-    canvas.fill(0.0, at.gutter, top, height, theme.background);
-    draw(canvas, fonts, glyphs, &at.row.number, 0.0, top, theme.dim);
+    let (index, top, height) = (at.index, at.top, at.height);
+    let current = index == editor.cursor().line;
+    let fill = if current {
+        theme.current
+    } else {
+        theme.background
+    };
+    canvas.fill(0.0, at.gutter, top, height, fill);
+    let number_color = if current {
+        let thick = super::size(2.0, scale);
+        canvas.fill(0.0, thick as f32, top, height, theme.accent);
+
+        theme.accent
+    } else {
+        theme.dim
+    };
+    let column = at.gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
+    let number = column - NUMBER_PAD * scale - at.row.number.width;
+    draw(
+        canvas,
+        fonts,
+        glyphs,
+        &at.row.number,
+        number,
+        top,
+        number_color,
+    );
     let folded = (editor.folds())
         .binary_search_by_key(&index, |fold| fold.0)
-        .is_ok();
+        .ok();
     let foldable = (decor.foldable)
         .binary_search_by_key(&index, |fold| fold.0)
         .is_ok();
-    if folded {
-        let thick = scale.ceil() as usize;
-        let under = top + height as i32 - thick as i32;
-        canvas.fill(at.gutter, canvas.area.width as f32, under, thick, theme.dim);
-    }
+    // Знак под указателем - на подложке, цветом текста.
+    let mut sign = |canvas: &mut Canvas, sign: char, left: f32, room: f32, color: u32| {
+        let color = match lit {
+            true => {
+                let place = (left, left + room * scale);
+                canvas.round(place, top, height, 4.0 * scale, theme.active);
+
+                theme.text
+            }
+            false => color,
+        };
+        let laid = labels::icon(signs, fonts, sign, scale);
+        let x = left + (room * scale - laid.width) / 2.0;
+        let y = Face::Icon.centered(top, height, scale);
+        draw(canvas, fonts, glyphs, laid, x, y, color);
+    };
     // Стрелка вниз - к реализациям, вверх - к методу интерфейса.
     let down = (decor
         .contracts
         .get(decor.contracts.partition_point(|mark| mark.line < index)))
     .is_some_and(|mark| mark.line == index);
     if down || decor.ups.binary_search(&index).is_ok() {
-        let size = (height as f32 - 4.0 * scale).min(MARK * cell);
-        let left = at.gutter - MARK_LEFT * cell;
-        let above = top + ((height as f32 - size) / 2.0) as i32;
-        canvas.round(
-            (left, left + size),
-            above,
-            size as usize,
-            size / 2.0,
-            theme.success,
-        );
-        let sign = labels::label(
-            labels,
-            fonts,
-            Face::Code,
-            if down { "↓" } else { "↑" },
-            scale,
-        );
-        let x = left + (size - cell) / 2.0;
-        draw(canvas, fonts, glyphs, sign, x, top, theme.background);
+        let icon = if down {
+            icons::IMPL_DOWN
+        } else {
+            icons::IMPL_UP
+        };
+        sign(canvas, icon, column, MARK, theme.success);
     }
-    if folded || foldable {
-        let sign = labels::label(
-            labels,
-            fonts,
-            Face::Code,
-            if folded { "▸" } else { "▾" },
-            scale,
-        );
-        draw(
-            canvas,
-            fonts,
-            glyphs,
-            sign,
-            at.gutter - FOLD * cell,
-            top,
-            theme.dim,
-        );
+    if folded.is_some() || foldable {
+        let icon = match folded {
+            Some(_) => icons::CHEVRON_RIGHT,
+            None => icons::CHEVRON_DOWN,
+        };
+        sign(canvas, icon, column + (MARK + GIT) * scale, FOLD, theme.dim);
+    }
+}
+
+/// Подпись о скрытых строках свёрнутой строки, если строка `index` свёрнута.
+pub(super) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
+    let at = (editor.folds())
+        .binary_search_by_key(&index, |fold| fold.0)
+        .ok()?;
+    let hidden = editor.folds()[at].1 - index;
+
+    Some(format!("… {hidden} {}", lines_word(hidden)))
+}
+
+/// Слово "строка" в числе `count`.
+fn lines_word(count: usize) -> &'static str {
+    match (count % 10, count % 100) {
+        (1, hundred) if hundred != 11 => "строка",
+        (2..=4, hundred) if !(12..=14).contains(&hundred) => "строки",
+        _ => "строк",
     }
 }
 
@@ -361,13 +429,18 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         let cell = self.cell_width(scale);
         let buffer = editor.buffer();
-        let digits = buffer.line_count().ilog10() as usize + 1;
+        let digits = digits(editor);
+        let lit = match self.hover {
+            Hover::Sign(line) => Some(line),
+            _ => None,
+        };
         let Self {
             fonts,
             glyphs,
             rows,
             rows_for,
             labels,
+            signs,
             ..
         } = self;
         let laid_for = (width, scale, digits, cell);
@@ -376,9 +449,8 @@ impl Painter {
             *rows_for = laid_for;
         }
         let line_height = line_height(scale);
-        let status_top = height;
         let (first, hidden) = origin(editor, scale);
-        let count = (status_top + hidden)
+        let count = (height + hidden)
             .div_ceil(line_height)
             .min(editor.rows() - first);
         // Строки файла в рядах экрана: свёрнутые строки пропущены.
@@ -386,6 +458,7 @@ impl Painter {
             .map(|row| editor.line_at(row))
             .collect();
         let cursor = editor.cursor();
+        let gutter = gutter_width(digits, scale, cell);
         // Сдвиг текста влево в целых пикселях и видимые ячейки строки: от `start` до `end`.
         let shift = (editor.left() as f32 * cell).round();
         let cells = (
@@ -394,7 +467,7 @@ impl Painter {
         );
         rows.retain(|index, _| lines.binary_search(index).is_ok());
         for (place, index) in lines.into_iter().enumerate() {
-            lay_row(rows, fonts, editor, index, cells, (digits, scale));
+            lay_row(rows, fonts, editor, index, cells, scale);
             let tinted = (decor.tints.as_ref()).and_then(|tints| tints.get(index));
             if let (Some(tints), Some(tokens)) = (tinted, &decor.tokens) {
                 paint_tokens(rows.get_mut(&index), buffer, index, tints, tokens);
@@ -404,7 +477,7 @@ impl Painter {
                 index,
                 top: (place * line_height) as i32 - hidden as i32,
                 row,
-                gutter: row.number.width,
+                gutter,
                 shift,
                 cell,
                 height: line_height,
@@ -427,13 +500,20 @@ impl Painter {
             let text_at = (origin, at.top);
             draw_tinted(canvas, fonts, glyphs, &row.text, text_at, theme.text, tint);
             underlines(canvas, &at, &decor.problems, &theme, scale);
+            let ends = buffer.line_len(index) <= row.from + row.limit;
+            if let Some(more) = folded_more(editor, index).filter(|_| ends) {
+                let left = at.stop(usize::MAX) + cell;
+                let laid = labels::label(labels, fonts, Face::Code, more, scale);
+                draw(canvas, fonts, glyphs, laid, left, at.top, theme.dim);
+            }
             // Подпись строки стоит после её конца, если конец строки попал в разложенное окно.
             if let Some((_, text)) = decor.note.as_ref().filter(|(line, _)| *line == index)
-                && buffer.line_len(index) <= row.from + row.limit
+                && ends
             {
                 let left = at.stop(usize::MAX) + NOTE_GAP * cell;
-                let laid = labels::label(labels, fonts, Face::Code, text.as_str(), scale);
-                draw(canvas, fonts, glyphs, laid, left, at.top, theme.dim);
+                let laid = labels::label(labels, fonts, Face::Caption, text.as_str(), scale);
+                let top = Face::Caption.centered(at.top, line_height, scale);
+                draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
             }
             let laid = row.from..row.from + row.text.stops.len();
             if caret && cursor.line == index && laid.contains(&cursor.column) {
@@ -441,9 +521,22 @@ impl Painter {
                 let thick = (CURSOR_WIDTH * scale).round().max(1.0);
                 canvas.fill(left, left + thick, at.top, line_height, theme.cursor);
             }
-            let painter = (&mut *fonts, &mut *glyphs, &mut *labels);
-            gutter(canvas, painter, &at, editor, decor, &theme, scale);
+            let painter = (&mut *fonts, &mut *glyphs);
+            let theme = (&theme, &mut *signs, lit == Some(index));
+            margin(canvas, painter, &at, (editor, decor), theme, scale);
         }
+    }
+
+    /// Левый край текста в редакторе `editor`.
+    pub fn gutter(&mut self, editor: &Editor, scale: f32) -> f32 {
+        gutter_width(digits(editor), scale, self.cell_width(scale))
+    }
+
+    /// Левый край текста, при котором разложены строки.
+    fn laid_gutter(&self) -> f32 {
+        let (_, scale, digits, cell) = self.rows_for;
+
+        gutter_width(digits, scale, cell)
     }
 
     /// Строка метода, знак перехода к методу интерфейса которого стоит под точкой.
@@ -455,8 +548,8 @@ impl Painter {
         editor: &Editor,
         decor: &Decor,
     ) -> Option<usize> {
-        let (line, _, row) = self.row(x, y, height, scale, editor)?;
-        let sign = self.sign_zone(row).contains(&x);
+        let (line, _, _) = self.row(x, y, height, scale, editor)?;
+        let sign = self.sign_zone().contains(&x);
 
         (sign && decor.ups.binary_search(&line).is_ok()).then_some(line)
     }
@@ -470,8 +563,8 @@ impl Painter {
         editor: &Editor,
         decor: &Decor,
     ) -> Option<(usize, usize)> {
-        let (line, _, row) = self.row(x, y, height, scale, editor)?;
-        if !self.sign_zone(row).contains(&x) {
+        let (line, _, _) = self.row(x, y, height, scale, editor)?;
+        if !self.sign_zone().contains(&x) {
             return None;
         }
         let at = decor.contracts.partition_point(|mark| mark.line < line);
@@ -489,9 +582,9 @@ impl Painter {
         editor: &Editor,
         decor: &Decor,
     ) -> Option<(usize, usize)> {
-        let (line, _, row) = self.row(x, y, height, scale, editor)?;
-        let gutter = f64::from(row.number.width);
-        let sign = gutter - f64::from(FOLD * self.rows_for.3)..gutter;
+        let (line, _, _) = self.row(x, y, height, scale, editor)?;
+        let right = f64::from(self.laid_gutter() - TEXT_PAD * scale);
+        let sign = right - f64::from(FOLD * scale)..right;
         let find = |folds: &'_ [(usize, usize)]| {
             let at = folds.binary_search_by_key(&line, |fold| fold.0).ok()?;
 
@@ -504,12 +597,12 @@ impl Painter {
             .flatten()
     }
 
-    /// Место знаков интерфейса в колонке номеров строки `row`, в пикселях по горизонтали.
-    pub(super) fn sign_zone(&self, row: &Row) -> std::ops::Range<f64> {
-        let cell = self.rows_for.3;
-        let left = f64::from(row.number.width - MARK_LEFT * cell);
+    /// Место знаков интерфейса в колонке знаков, в пикселях по горизонтали.
+    pub(super) fn sign_zone(&self) -> std::ops::Range<f64> {
+        let scale = self.rows_for.1;
+        let left = f64::from(self.laid_gutter() - (MARK + GIT + FOLD + TEXT_PAD) * scale);
 
-        left..left + f64::from(MARK * cell)
+        left..left + f64::from(MARK * scale)
     }
 
     /// Ближайшая к точке кадра высотой `height` граница между символами.
@@ -578,7 +671,7 @@ impl Painter {
         let shift = (editor.left() as f32 * cell).round();
         // Точка на номерах строк считается стоящей на их правом краю: левее него окно из кэша
         // и свежее окно могут начинаться с разных символов.
-        let gutter = row.number.width;
+        let gutter = self.laid_gutter();
         let x = (x as f32).max(gutter) - gutter + shift - row.from_cell as f32 * cell;
 
         Some((line, x, row))

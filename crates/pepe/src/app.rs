@@ -86,7 +86,7 @@ const BAR_FADE: Duration = Duration::from_millis(200);
 const PANEL_WIDTH: f32 = 272.0;
 const PANEL_MIN: f32 = 120.0;
 /// Ширина колонки авторов строк в пикселях до масштабирования.
-const BLAME: f32 = 190.0;
+const BLAME: f32 = 160.0;
 /// Пределы ширины колонки авторов, которую тянут мышью.
 const BLAME_MIN: f32 = 80.0;
 const BLAME_MAX: f32 = 600.0;

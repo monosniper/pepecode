@@ -48,8 +48,8 @@ pub use image::{Shot, Zoom, fit_zoom};
 pub use info::{InfoRow, wrap};
 pub use pdf::{PdfPages, PdfStrip};
 pub use popup::{POPUP_ROWS, PopupView, widest};
+pub use text::cursor_column;
 use text::{Row, rows_from};
-pub use text::{cursor_column, gutter_cells};
 pub use title::{Button, Heading, title_height};
 pub use welcome::{welcome_fit, welcome_row};
 
@@ -148,6 +148,8 @@ pub enum Hover {
     Play,
     /// Миниатюра страницы PDF.
     Thumb(usize),
+    /// Знак свёртки или реализаций у строки файла с этим номером.
+    Sign(usize),
 }
 
 const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
@@ -163,9 +165,10 @@ const ROW: f32 = 24.0;
 const STATUS: f32 = 24.0;
 const HEAD: f32 = 36.0;
 
-/// Подложки на раме поверх `chrome` (доли `text` из 255): под указателем (`fill-hover`),
-/// нажатое и включённое (`fill-active`).
+/// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
+/// фокуса и плашка свёрнутого (`fill-selected`), нажатое и включённое (`fill-active`).
 const FILL_HOVER: u32 = 0x0d;
+const FILL_SELECTED: u32 = 0x1c;
 const FILL_ACTIVE: u32 = 0x29;
 
 /// Подложка на раме: `text` долей `alpha` поверх `chrome`.
@@ -234,14 +237,6 @@ impl Face {
 const TAB_WIDTH: u16 = 4;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
-/// Пробелы после номера строки: место знака реализаций и знака свёртки.
-const GUTTER: &str = "     ";
-/// На сколько ширин символа левее правого края колонки номеров стоит знак свёртки.
-const FOLD: f32 = 1.5;
-/// Знак реализаций: на сколько ширин символа левее правого края колонки он начинается
-/// и какой он ширины.
-const MARK_LEFT: f32 = 4.0;
-const MARK: f32 = 2.0;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ текста строки статуса от краёв и промежуток между её пунктами.
 const STATUS_LEFT: f32 = 12.0;
@@ -250,9 +245,14 @@ const STATUS_GAP: f32 = 12.0;
 const NOTE_GAP: f32 = 4.0;
 /// Надпись на месте текста файла, который не читается как текст.
 const UNSUPPORTED: &str = "формат файла не поддерживается";
-/// Ширина полосы прокрутки у правого края кадра и отступ ползунка от её краёв.
-const BAR_WIDTH: f32 = 12.0;
-const BAR_INSET: f32 = 2.0;
+/// Ширина полосы прокрутки у правого края кадра и ширина ползунка посередине неё.
+const BAR_WIDTH: f32 = 14.0;
+const THUMB_WIDTH: f32 = 6.0;
+/// Отметки у правого края: толщина, длина отметки замечания, отступ отметки строки курсора
+/// от краёв полосы.
+const MARK_THICK: f32 = 2.0;
+const PROBLEM_MARK: f32 = 4.0;
+const CARET_MARK_INSET: f32 = 2.0;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
 
@@ -496,16 +496,22 @@ impl Painter {
         (left, ((right - left) / cell).max(1.0) as usize)
     }
 
-    /// Рисует ползунок полосы прокрутки поверх редактора; `alpha` - его видимость от 0 до 255.
+    /// Рисует полосу прокрутки поверх редактора: волосяную черту у её левого края и ползунок
+    /// посередине; `alpha` - её видимость от 0 до 255.
     pub fn bar(&self, canvas: &mut Canvas, scale: f32, editor: &Editor, alpha: u32) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let Some((top, length)) = thumb(height, scale, editor) else {
             return;
         };
-        let inset = (BAR_INSET * scale) as usize;
-        let right = width.saturating_sub(inset);
-        let left = (bar_left(width, scale) + inset).min(right);
+        let track = bar_left(width, scale);
+        let hair = (track + size(1.0, scale)).min(width);
+        for y in 0..height {
+            for pixel in &mut canvas.row(y)[track..hair] {
+                *pixel = blend(*pixel, theme.hair, alpha);
+            }
+        }
+        let (left, right) = thumb_columns(width, scale);
         let (top, bottom) = (top as usize, (top + length) as usize);
         let radius = (right - left) as f32 / 2.0;
         for y in top..bottom {
@@ -521,21 +527,25 @@ impl Painter {
         }
     }
 
-    /// Рисует у правого края отметки строк с ошибками и предупреждениями: место отметки по
-    /// высоте отвечает месту строки в файле. Видны всегда, и когда полоса прокрутки скрыта.
+    /// Рисует у правого края отметку строки курсора и отметки строк с ошибками и
+    /// предупреждениями: место отметки по высоте отвечает месту строки в файле. Видны всегда, и
+    /// когда полоса прокрутки скрыта.
     pub fn marks(&self, canvas: &mut Canvas, scale: f32, editor: &Editor, decor: &Decor) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
-        let inset = BAR_INSET * scale;
-        let (left, right) = (bar_left(width, scale) as f32 + inset, width as f32 - inset);
-        let thick = (2.0 * scale).round().max(2.0) as usize;
+        let right = width as f32;
+        let thick = size(MARK_THICK, scale);
+        let inset = CARET_MARK_INSET * scale;
+        let caret = mark_top(editor.cursor().line, height, scale, editor);
+        let track = bar_left(width, scale) as f32;
+        canvas.fill(track + inset, right - inset, caret, thick, theme.accent);
         // Ошибки поверх предупреждений.
         for error in [false, true] {
             let lines = decor.starts.iter().filter(|start| start.1 == error);
             for &(line, _) in lines {
                 let color = if error { theme.error } else { theme.warning };
                 let top = mark_top(line, height, scale, editor);
-                canvas.fill(left, right, top, thick, color);
+                canvas.fill(right - PROBLEM_MARK * scale, right, top, thick, color);
             }
         }
     }
@@ -626,7 +636,8 @@ impl Painter {
     /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше
     /// одного.
     pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
-        let columns = (width as f32 / self.cell_width(scale)) as f64 - gutter_cells(editor) as f64;
+        let cell = self.cell_width(scale);
+        let columns = f64::from((width as f32 - self.gutter(editor, scale)) / cell);
 
         columns.max(1.0)
     }
@@ -806,6 +817,16 @@ pub fn bar_left(width: usize, scale: f32) -> usize {
     width.saturating_sub((BAR_WIDTH * scale) as usize)
 }
 
+/// Левый и правый край ползунка в редакторе шириной `width`.
+fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
+    let left = bar_left(width, scale) + ((BAR_WIDTH - THUMB_WIDTH) * scale / 2.0) as usize;
+
+    (
+        left.min(width),
+        (left + size(THUMB_WIDTH, scale)).min(width),
+    )
+}
+
 /// Верх отметки строки `line` у правого края редактора высотой `height`.
 /// Масштаб тот же, что у ползунка (`thumb`): высота делится на все ряды прокрутки и ряды
 /// экрана, поэтому строка с отметкой, когда она видна, стоит внутри ползунка на своём месте.
@@ -815,7 +836,7 @@ pub fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) -> i32 
     let rows = (editor.rows().saturating_sub(1)) as f64 + visible;
     let y = editor.row_of(line) as f64 / rows.max(1.0) * text;
 
-    y.min(text - (2.0 * scale) as f64) as i32
+    y.min(text - f64::from(MARK_THICK * scale)) as i32
 }
 
 /// Верх и длина ползунка в редакторе высотой `height`, в пикселях: ход ползунка по области текста
@@ -865,6 +886,8 @@ mod tests {
     const SELECTION: u32 = Theme::DARK.selection;
     const TEXT: u32 = Theme::DARK.text;
     const DIM: u32 = Theme::DARK.dim;
+    /// Колонка номеров строк в файле до 99 строк.
+    const NUMBERS: usize = 44;
     const THUMB: u32 = Theme::DARK.thumb;
 
     const WIDTH: usize = 400;
@@ -992,11 +1015,23 @@ mod tests {
 
     #[test]
     fn numbers_are_dim_and_text_is_bright() {
-        let pixels = frame("colors", "привет\n", 4);
-        let (number, text) = (area(&pixels, 0, 0..30), area(&pixels, 0, 34..WIDTH));
+        let mut editor = editor("colors", "привет\n");
+        // Курсор на второй строке: номер первой - обычного цвета.
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 1, column: 0 },
+            select: false,
+        });
+        let pixels = paint(&editor, 4);
+        let (number, text) = (
+            area(&pixels, 0, 0..NUMBERS),
+            area(&pixels, 0, NUMBERS..WIDTH),
+        );
 
         assert!(number.contains(&DIM) && !number.contains(&TEXT));
         assert!(text.contains(&TEXT) && !text.contains(&DIM));
+        // Строка курсора - на своём фоне, номер - цветом `accent`, слева черта.
+        let current = area(&pixels, 1, 0..NUMBERS);
+        assert!(current.contains(&Theme::DARK.accent) && current.contains(&Theme::DARK.current));
         assert!(
             area(&pixels, 2, 0..WIDTH)
                 .iter()
@@ -1056,14 +1091,14 @@ mod tests {
         editor.apply(Command::Scroll(1.0));
         let pixels = paint(&editor, 4);
 
-        assert!(area(&pixels, 0, 0..30).contains(&DIM));
+        assert!(area(&pixels, 0, 0..NUMBERS).contains(&DIM));
         assert!(
-            area(&pixels, 0, 34..WIDTH)
+            area(&pixels, 0, NUMBERS..WIDTH)
                 .iter()
                 .all(|&pixel| pixel == BACKGROUND)
         );
         assert!(
-            area(&pixels, 1, 34..WIDTH)
+            area(&pixels, 1, NUMBERS..WIDTH)
                 .iter()
                 .any(|&pixel| pixel != BACKGROUND)
         );
@@ -1128,8 +1163,14 @@ mod tests {
                     (Some(editor), &Decor::default(), None, None),
                     true,
                 );
+                // Левее текста цвета курсора - черта и номер строки курсора.
+                let text = painter.gutter(editor, 1.0) as usize;
                 let row = &pixels[line * ROW * WIDTH..][..WIDTH];
-                let x = row.iter().position(|&pixel| pixel == CURSOR).unwrap();
+                let x = text
+                    + row[text..]
+                        .iter()
+                        .position(|&pixel| pixel == CURSOR)
+                        .unwrap();
                 let y = (line * ROW + ROW / 2) as f64;
 
                 assert_eq!(
@@ -1281,8 +1322,11 @@ mod tests {
             )
         };
         let (shown, hidden) = (frame(true), frame(false));
+        // Левее текста цвета курсора - черта и номер строки курсора.
+        let text =
+            |pixels: &[u32]| (pixels.chunks(WIDTH)).any(|row| row[NUMBERS..].contains(&CURSOR));
 
-        assert!(shown.contains(&CURSOR) && !hidden.contains(&CURSOR));
+        assert!(text(&shown) && !text(&hidden));
         assert!(
             shown
                 .iter()
@@ -1353,8 +1397,9 @@ mod tests {
         };
         // Колонки кадра правее номеров, в которых на первой строке что-то нарисовано.
         let ink = |pixels: &[u32]| -> Vec<usize> {
+            let back = pixels[WIDTH - 1];
             (gutter..WIDTH)
-                .filter(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
+                .filter(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != back))
                 .collect()
         };
         let still = frame(&mut painter, &editor);
@@ -1530,7 +1575,8 @@ mod tests {
         );
         let row = &pixels[..WIDTH];
 
-        assert!(!row[..gutter].contains(&SELECTION) && !row[..gutter].contains(&CURSOR));
+        // В колонках номеров цвета курсора - только черта и номер строки курсора.
+        assert!(!row[..gutter].contains(&SELECTION) && !row[NUMBERS..gutter].contains(&CURSOR));
         assert!(row[gutter..].contains(&SELECTION) && row[gutter..].contains(&CURSOR));
         editor.apply(Command::Shift(10.0));
         painter.pane(
@@ -1540,7 +1586,7 @@ mod tests {
             true,
         );
         let row = &pixels[..WIDTH];
-        assert!(!row.contains(&SELECTION) && !row.contains(&CURSOR));
+        assert!(!row.contains(&SELECTION) && !row[NUMBERS..].contains(&CURSOR));
     }
 
     #[test]
@@ -1553,10 +1599,32 @@ mod tests {
         let mut painter = Painter::new();
 
         assert_eq!(cursor_column(&editor), 5.0);
+        let gutter = painter.gutter(&editor, 1.0);
+        assert_eq!(gutter, 90.0);
         assert_eq!(
-            painter.text_columns(WIDTH, 1.0, &editor).floor(),
-            (WIDTH as f32 / painter.cell_width(1.0)).floor() as f64 - 7.0
+            painter.text_columns(WIDTH, 1.0, &editor),
+            f64::from((WIDTH as f32 - gutter) / painter.cell_width(1.0))
         );
+    }
+
+    #[test]
+    fn gutter_signs_are_hit_in_their_columns() {
+        let editor = editor("signs", "a {\nb\n}");
+        let decor = Decor {
+            foldable: Arc::new(vec![(0, 2)]),
+            ups: Arc::new(vec![1]),
+            ..Decor::default()
+        };
+        let mut painter = Painter::new();
+        render(&mut painter, (&editor, &decor), (WIDTH, 4, 1.0), false);
+        let height = tall(4);
+        // Номера 44, знак реализаций 18, git-полоса 8, свёртка 14, отступ 6.
+        let fold = |x| painter.fold_at((x, 10.0), height, 1.0, &editor, &decor);
+        assert_eq!(fold(77.0), Some((0, 2)));
+        assert_eq!((fold(69.0), fold(85.0)), (None, None));
+        let up = |x| painter.up_at((x, 30.0), height, 1.0, &editor, &decor);
+        assert_eq!((up(53.0), up(43.0), up(63.0)), (Some(1), None, None));
+        assert_eq!(painter.gutter(&editor, 1.0), 90.0);
     }
 
     #[test]
@@ -1577,7 +1645,11 @@ mod tests {
             true,
         );
 
-        assert!(!pixels.contains(&CURSOR));
+        assert!(
+            !pixels
+                .chunks(WIDTH)
+                .any(|row| row[NUMBERS..].contains(&CURSOR))
+        );
     }
 
     #[test]
@@ -1724,19 +1796,21 @@ mod tests {
         let mut pixels = plain.clone();
         Painter::new().bar(&mut whole(&mut pixels, WIDTH), 1.0, &editor, 255);
         let (top, _) = thumb(tall(12), 1.0, &editor).unwrap();
-        let (top, left) = (top as usize, bar_left(WIDTH, 1.0) + BAR_INSET as usize);
+        let (top, track) = (top as usize, bar_left(WIDTH, 1.0));
+        let (left, right) = thumb_columns(WIDTH, 1.0);
+        assert_eq!(right - left, 6);
 
-        assert_eq!(pixels[..top * WIDTH], plain[..top * WIDTH]);
-        assert_eq!(pixels[ROW * 12 * WIDTH..], plain[ROW * 12 * WIDTH..]);
+        // Левее полосы ничего не тронуто; у её края - волосяная черта, справа от ползунка пусто.
+        for y in [0, top - 1, top + 4, ROW * 12 - 1] {
+            let row = y * WIDTH..(y + 1) * WIDTH;
+            assert_eq!(pixels[row.clone()][..track], plain[row.clone()][..track]);
+            assert_eq!(pixels[row.start + track], Theme::DARK.hair);
+            assert_eq!(pixels[row.clone()][right..], plain[row][right..]);
+        }
         // Концы ползунка скруглены: угол не закрашен, строка ниже скругления закрашена целиком.
         assert_eq!(pixels[top * WIDTH + left], plain[top * WIDTH + left]);
         let row = (top + 4) * WIDTH..(top + 5) * WIDTH;
-        assert_eq!(pixels[row.clone()][..left], plain[row.clone()][..left]);
-        assert!(
-            pixels[row][left..WIDTH - BAR_INSET as usize]
-                .iter()
-                .all(|&pixel| pixel == THUMB)
-        );
+        assert!(pixels[row][left..right].iter().all(|&pixel| pixel == THUMB));
         let mut hidden = plain.clone();
         Painter::new().bar(&mut whole(&mut hidden, WIDTH), 1.0, &editor, 0);
         assert_eq!(hidden, plain);

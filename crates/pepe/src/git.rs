@@ -34,7 +34,7 @@ pub struct Blame {
     /// Время правки: секунды с начала 1970 года.
     pub time: u64,
     pub summary: String,
-    /// Подпись в колонке авторов: дата и автор.
+    /// Подпись в колонке авторов: автор, имя сокращено до первой буквы.
     pub label: String,
 }
 
@@ -56,7 +56,7 @@ pub fn blame(porcelain: &str) -> Blames {
                 let committed = !current.bytes().all(|byte| byte == b'0');
                 let shared = known.filter(|_| committed).map(|(blame, shared)| {
                     Arc::clone(shared.get_or_insert_with(|| {
-                        let label = format!("{} {}", date(blame.time), blame.author);
+                        let label = short_author(&blame.author);
                         Arc::new(Blame {
                             label,
                             ..blame.clone()
@@ -87,6 +87,17 @@ pub fn blame(porcelain: &str) -> Blames {
     }
 
     lines
+}
+
+/// Имя автора с первой буквой вместо имени: "Мария Котова" - "М. Котова".
+fn short_author(author: &str) -> String {
+    match author.split_once(' ') {
+        Some((first, rest)) if !rest.trim().is_empty() => {
+            let letter = first.chars().next().map(String::from).unwrap_or_default();
+            format!("{letter}. {}", rest.trim())
+        }
+        _ => author.to_owned(),
+    }
 }
 
 /// Дата правки в виде `ДД.ММ.ГГГГ` (UTC) по числу секунд с начала 1970 года.
@@ -282,6 +293,13 @@ mod tests {
         // Репозиторий на SHA-256.
         let long = format!("{} 1 1 1\nauthor A\nsummary s\n\tx\n", "b".repeat(64));
         assert!(blame(&long)[0].is_some());
+    }
+
+    #[test]
+    fn author_is_shortened_to_the_first_letter() {
+        assert_eq!(short_author("Мария Котова"), "М. Котова");
+        assert_eq!(short_author("Равиль"), "Равиль");
+        assert_eq!(short_author("Anna Maria Lee"), "A. Maria Lee");
     }
 
     #[test]

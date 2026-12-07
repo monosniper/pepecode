@@ -355,8 +355,9 @@ impl App {
     pub(super) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
         let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
         let scale = scale(surface.window(), self.split);
-        let column = paint::gutter_cells(editor) as f64 + cursor.column as f64 - editor.left();
-        let x = column * f64::from(self.painter.cell_width(scale));
+        let column = cursor.column as f64 - editor.left();
+        let cell = f64::from(self.painter.cell_width(scale));
+        let x = f64::from(self.painter.gutter(editor, scale)) + column * cell;
         let y = (editor.row_of(cursor.line) as f64 - editor.top() + 1.0)
             * paint::line_height(scale) as f64;
 

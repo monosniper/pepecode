@@ -531,10 +531,31 @@ impl App {
                     return (row.map_or(Hover::Nothing, Hover::Welcome), row.is_some());
                 }
 
+                // Знак свёртки и реализаций подсвечен, если над ним не стоит окошко.
+                if let Some(line) = self.sign_under().filter(|_| self.pane_free()) {
+                    return (Hover::Sign(line), true);
+                }
+
                 (Hover::Nothing, self.mark_under().is_some())
             }
             _ => (Hover::Nothing, false),
         }
+    }
+
+    /// Строка, знак свёртки или реализаций которой стоит под указателем.
+    fn sign_under(&self) -> Option<usize> {
+        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
+        let window = surface.window();
+        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
+        let at = (self.mouse.at.x, self.mouse.at.y);
+        let decor = self.signs(editor);
+        let painter = &self.painter;
+
+        (painter
+            .fold_at(at, height, scale, editor, &decor)
+            .map(|(line, _)| line))
+        .or_else(|| (painter.contract_at(at, height, scale, editor, &decor)).map(|(line, _)| line))
+        .or_else(|| painter.up_at(at, height, scale, editor, &decor))
     }
 
     /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью,
@@ -550,24 +571,7 @@ impl App {
             return;
         }
         // Над знаками свёртки и реализаций в колонке номеров строк указатель - рука.
-        let folding = self
-            .surface
-            .as_ref()
-            .zip(self.tabs.get(self.active))
-            .is_some_and(|(surface, editor)| {
-                let window = surface.window();
-                let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-
-                let at = (self.mouse.at.x, self.mouse.at.y);
-                let decor = self.signs(editor);
-                let painter = &self.painter;
-
-                painter.fold_at(at, height, scale, editor, &decor).is_some()
-                    || painter
-                        .contract_at(at, height, scale, editor, &decor)
-                        .is_some()
-                    || painter.up_at(at, height, scale, editor, &decor).is_some()
-            });
+        let folding = self.sign_under().is_some();
         // Под окошком поиска по проекту основной редактор не нарисован: над предпросмотром
         // указатель текстовый, над остальным - стрелка.
         let (grepping, peek) = (self.grepping(), self.over_peek());

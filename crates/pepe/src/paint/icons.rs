@@ -12,6 +12,9 @@ pub const FOLDER_OPEN: char = '\u{eaf7}';
 pub const ADD: char = '\u{ea60}';
 pub const ERROR: char = '\u{ea87}';
 pub const WARNING: char = '\u{ea6c}';
+/// Переход от интерфейса к реализациям и от реализации к методу интерфейса.
+pub const IMPL_DOWN: char = '\u{ea9d}';
+pub const IMPL_UP: char = '\u{eaa0}';
 pub const BRANCH: char = '\u{f418}';
 const FILE: char = '\u{ea7b}';
 
@@ -115,6 +118,8 @@ mod tests {
             ADD,
             ERROR,
             WARNING,
+            IMPL_DOWN,
+            IMPL_UP,
             BRANCH,
         ];
         for sign in files.chain(ui) {
