@@ -91,6 +91,7 @@ impl App {
         }
         let proxy = self.proxy.clone();
         thread::spawn(move || {
+            let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
             let known = stamp(&path);
             // Канал или устройство читались бы без конца, и клавиши ждали бы файла вечно.
@@ -107,8 +108,7 @@ impl App {
             if read {
                 read_view(&path, &proxy);
             }
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Loaded(loaded));
+            answer.send(loaded);
             // Кадр приходит после вкладки: она ждёт его с `View::Frame`.
             if video {
                 read_frame(path, read, &proxy);
@@ -680,6 +680,32 @@ fn read_view(path: &Path, proxy: &super::Proxy) {
     }
 }
 
+/// Ответ `Loaded` о файле, который читает поток открытия: уходит ровно один раз, а поток,
+/// упавший до ответа, отвечает ошибкой при раскрутке. Без ответа работа `Opening` висела бы,
+/// и клавиши правки ждали бы файла вечно.
+struct Answer(Option<(PathBuf, super::Proxy)>);
+
+impl Answer {
+    fn send(&mut self, loaded: Result<Buffer, (PathBuf, String)>) {
+        if let Some((_, proxy)) = self.0.take() {
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Loaded(loaded));
+        }
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Some((path, _)) = &self.0 {
+            let failure = format!(
+                "{}: файл не прочитан, чтение остановилось с ошибкой",
+                path.display()
+            );
+            self.send(Err((path.clone(), failure)));
+        }
+    }
+}
+
 /// Кадр-превью и сведения о видео `path`; `read` - файл прочитался. Событие `Video` приходит
 /// на каждое чтение видео: оно закрывает работу `Framing`.
 fn read_frame(path: PathBuf, read: bool, proxy: &super::Proxy) {
@@ -757,6 +783,30 @@ pub(super) fn read(dir: &Path) -> io::Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_ends_even_when_the_reading_thread_falls() {
+        let (mut app, events) = crate::app::tests::headless();
+        app.begin(Work::Opening);
+        let path = PathBuf::from("/p/broken.png");
+        let proxy = app.proxy.clone();
+        let fallen = thread::spawn(move || {
+            let _answer = Answer(Some((path, proxy)));
+            panic!("разборщик упал");
+        });
+        assert!(fallen.join().is_err());
+        let event = events.recv().unwrap();
+        assert!(matches!(&event, Event::Loaded(Err((path, _))) if path.ends_with("broken.png")));
+        assert_eq!(super::super::finished(&event), Some(Work::Opening));
+        assert!(app.busy.finish(Work::Opening));
+        assert!(!app.opening());
+        // Ответ уже ушёл: второго при раскрутке нет.
+        let mut answer = Answer(Some((PathBuf::from("/p/a.txt"), app.proxy.clone())));
+        answer.send(Err((PathBuf::from("/p/a.txt"), String::new())));
+        drop(answer);
+        assert!(events.recv().is_ok());
+        assert!(events.try_recv().is_err());
+    }
 
     #[test]
     fn closing_a_tab_keeps_the_shown_file_or_moves_to_its_neighbour() {

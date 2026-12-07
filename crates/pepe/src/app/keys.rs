@@ -10,6 +10,10 @@ use winit::{
 use super::{App, Ask, Follow, Pasting, Place, servers::Places, setup};
 
 pub(super) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
+const UNDER_SETUP: &str = "правка не сделана: открыты настройки, Esc - вернуться к тексту";
+const BROWSING: &str = "правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту";
+const OPENING: &str = "правка не сделана: файл ещё открывается";
+const NOT_EDITABLE: &str = "правка не сделана: текст этой вкладки сейчас не правится";
 const PASTE_DROPPED: &str = "вставка отменена: текст или курсор изменились, пока она шла";
 /// Сдвиг в строках, который заведомо доводит список до края.
 const TO_EDGE: f64 = 1e9;
@@ -129,7 +133,7 @@ impl App {
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
         if self.opening() {
-            return;
+            return self.say(OPENING.into());
         }
         if self.browsing {
             return self.browse(&event.logical_key, event.repeat);
@@ -217,10 +221,9 @@ impl App {
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
-            // Правка текста, пока клавиши принимает панель файлов или стоит экран настроек,
-            // шла бы вслепую, а пока открывается файл - в прежний.
-            'z' | 'y' | 'a' | 'x' | 'v' | 'd'
-                if self.browsing || self.opening() || self.setup.shown.is_some() => {}
+            'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
+                self.say(refusal.into());
+            }
             // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
             // настроек.
             'w' | 'b' | 'f' | 'c' if !shift && self.setup.shown.is_some() => {}
@@ -255,6 +258,21 @@ impl App {
             'w' if shift && !repeat => self.close_tabs(|_| true),
             'w' if !repeat => self.close(self.active),
             _ => {}
+        }
+    }
+
+    /// Почему сочетание правки сейчас не правит текст: при экране настроек и панели файлов с
+    /// клавишами оно правило бы вслепую, пока открывается файл - прежний, а вопрос о файле,
+    /// просмотр и стенограмма текста не правят (выделить и скопировать в них можно, о вставке
+    /// и вырезании говорит `exchange`).
+    fn refusal(&self, letter: char) -> Option<&'static str> {
+        match () {
+            _ if self.setup.shown.is_some() => Some(UNDER_SETUP),
+            _ if self.browsing => Some(BROWSING),
+            _ if self.opening() => Some(OPENING),
+            _ if self.tabs.is_empty() => None,
+            _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
+            _ => None,
         }
     }
 
@@ -518,6 +536,23 @@ mod tests {
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
         app.chord('a', false, false);
         assert!(app.tabs[0].selection().is_some());
+    }
+
+    #[test]
+    fn refused_ctrl_edit_says_why() {
+        let (mut app, _events) = with_tab("refused.php", "<?php\n");
+        app.browsing = true;
+        app.chord('d', false, false);
+        assert_eq!(text(&app), "<?php\n");
+        assert_eq!(app.notice.as_deref(), Some(BROWSING));
+        app.browsing = false;
+        app.begin(super::super::Work::Opening);
+        app.chord('d', true, false);
+        assert_eq!(app.notice.as_deref(), Some(OPENING));
+        assert_eq!(text(&app), "<?php\n");
+        assert!(app.busy.finish(super::super::Work::Opening));
+        app.chord('d', false, false);
+        assert_eq!(text(&app), "<?php\n<?php\n");
     }
 
     #[test]
