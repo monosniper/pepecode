@@ -1,6 +1,6 @@
 //! Окошко вопроса посреди редактора: заголовок, пояснение и кнопки.
 
-use super::{Area, Canvas, Hover, Painter, line_height, text_height};
+use super::{Area, Canvas, Face, Hover, Painter, line_height, text_height};
 
 /// Строки окошка: отступ, заголовок, пояснение, отступ, кнопки, отступ.
 const ROWS: usize = 6;
@@ -98,7 +98,7 @@ impl Painter {
         let x = left + MARGIN as f32 * cell;
         for (row, text, color) in [(1, title, theme.text), (2, text, theme.dim)] {
             let y = top + (row * line) as i32;
-            self.write(canvas, scale, text, (x, y), color);
+            self.write(canvas, scale, Face::Code, text, (x, y), color);
         }
         let y = top + (4 * line) as i32;
         for (index, (&(from, to), name)) in place.buttons.iter().zip(buttons).enumerate() {
@@ -111,7 +111,7 @@ impl Painter {
             canvas.round((from, to), y, line, 4.0 * scale, fill);
 
             let at = from + PAD as f32 * cell;
-            self.write(canvas, scale, *name, (at, y), theme.text);
+            self.write(canvas, scale, Face::Code, *name, (at, y), theme.text);
         }
     }
 }

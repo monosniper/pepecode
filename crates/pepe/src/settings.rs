@@ -21,7 +21,7 @@ theme = dark
 syntax = theme
 
 # Размер шрифта в пикселях, от 8 до 40. Вместе с ним масштабируется весь интерфейс.
-font_size = 14
+font_size = 13
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn theme_font_size_and_single_colors_are_read() {
         let (settings, problems) =
-            parse("color.cursor = #ff0000  # красный\ntheme=light\n  font_size = 21 # крупнее\n");
+            parse("color.cursor = #ff0000  # красный\ntheme=light\n  font_size = 19.5 # крупнее\n");
 
         assert_eq!(problems, Vec::<String>::new());
         assert_eq!(settings.zoom, 1.5);
@@ -452,7 +452,7 @@ mod tests {
         );
 
         assert_eq!(settings.theme, Theme::DARK);
-        assert_eq!(settings.zoom, 16.0 / 14.0);
+        assert_eq!(settings.zoom, 16.0 / FONT_SIZE);
         assert_eq!(
             problems,
             [

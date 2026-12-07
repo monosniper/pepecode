@@ -1,6 +1,6 @@
 //! Экран настроек: разделы слева, строки выбранного раздела справа.
 
-use super::{Area, Canvas, Painter, line_height, text_height};
+use super::{Area, Canvas, Face, Painter, line_height, text_height};
 
 /// Чем управляет строка экрана.
 pub enum Control {
@@ -167,6 +167,7 @@ impl Painter {
                 painter.write(
                     canvas,
                     scale,
+                    Face::Code,
                     text,
                     (column * cell, (row * line) as i32),
                     color,
@@ -250,7 +251,14 @@ impl Painter {
                 }
                 false => theme.dim,
             };
-            self.write(canvas, scale, name, (SECTIONS_LEFT * cell, y), color);
+            self.write(
+                canvas,
+                scale,
+                Face::Code,
+                name,
+                (SECTIONS_LEFT * cell, y),
+                color,
+            );
         }
     }
 
@@ -311,10 +319,10 @@ impl Painter {
             canvas.round((left, right), y, tall, corner, *background);
             let mut at = left + cell;
             for (word, color) in sample {
-                at += self.write(canvas, scale, word, (at, y), *color);
+                at += self.write(canvas, scale, Face::Code, word, (at, y), *color);
             }
             let below = (left + cell, y + line as i32);
-            self.write(canvas, scale, name.as_str(), below, *text);
+            self.write(canvas, scale, Face::Code, name.as_str(), below, *text);
         }
     }
 }

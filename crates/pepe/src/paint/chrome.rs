@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::{Editor, Tree};
 
-use super::{Area, Canvas, Hover, Painter, draw, icons, labels::label, line_height};
+use super::{Area, Canvas, Face, Hover, Painter, draw, icons, labels::label, line_height};
 
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
@@ -216,7 +216,7 @@ impl Painter {
             let sign_color = if closing { theme.text } else { color };
             self.sign(canvas, scale, mark, right - 3.0 * cell, top, sign_color);
             let path = editor.buffer().path();
-            let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
+            let laid = label(&mut self.labels, &mut self.fonts, Face::Code, &*name, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, color);
             // Имя файла с ошибками подчёркнуто волной.
@@ -269,7 +269,7 @@ impl Painter {
                 }
                 None => left,
             };
-            let laid = label(&mut self.labels, &mut self.fonts, text, scale);
+            let laid = label(&mut self.labels, &mut self.fonts, Face::Code, text, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw(canvas, fonts, glyphs, laid, indent, y, theme.text);
         }
@@ -321,7 +321,7 @@ impl Painter {
                 self.sign(canvas, scale, chevron, left, top, theme.dim);
             }
             self.sign(canvas, scale, sign, left + 2.0 * cell, top, theme.dim);
-            let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
+            let laid = label(&mut self.labels, &mut self.fonts, Face::Code, &*name, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw(
                 canvas,
@@ -380,6 +380,7 @@ impl Painter {
             self.write(
                 canvas,
                 scale,
+                Face::Code,
                 line.as_str(),
                 (cell, (row * line_height) as i32),
                 color,

@@ -1,6 +1,6 @@
 //! Вкладка архива: заголовок, строка о содержимом, кнопка распаковки и список файлов.
 
-use super::{Area, Canvas, Hover, Painter, Rect, line_height, text_height};
+use super::{Area, Canvas, Face, Hover, Painter, Rect, line_height, text_height};
 
 /// Строка, с которой начинается список файлов: под заголовком, строкой о содержимом и кнопкой.
 const LIST: usize = 5;
@@ -47,10 +47,17 @@ impl Painter {
         let width = canvas.area.width;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
         let x = 2.0 * cell;
-        self.write(canvas, scale, title, (x, (line / 2) as i32), theme.text);
+        self.write(
+            canvas,
+            scale,
+            Face::Code,
+            title,
+            (x, (line / 2) as i32),
+            theme.text,
+        );
 
         let y = (line / 2 + line) as i32;
-        self.write(canvas, scale, summary, (x, y), theme.dim);
+        self.write(canvas, scale, Face::Code, summary, (x, y), theme.dim);
         // Кнопка: под указателем ярче.
         let Rect {
             left,
@@ -75,6 +82,7 @@ impl Painter {
         self.write(
             canvas,
             scale,
+            Face::Code,
             button,
             (left + 2.0 * cell, middle),
             theme.text,
@@ -86,10 +94,17 @@ impl Painter {
         let (first, hidden) = super::rows_from(top, line);
         for (row, (path, shown)) in entries.iter().enumerate().skip(first).take(rows / line + 2) {
             let y = ((row - first) * line) as i32 - hidden as i32;
-            let text_width = self.measure(shown, scale);
+            let text_width = self.measure(Face::Code, shown, scale);
             let aside = width as f32 - text_width - 2.0 * cell;
-            self.write(&mut part, scale, shown, (aside, y), theme.dim);
-            self.write(&mut part, scale, path.as_str(), (x, y), theme.text);
+            self.write(&mut part, scale, Face::Code, shown, (aside, y), theme.dim);
+            self.write(
+                &mut part,
+                scale,
+                Face::Code,
+                path.as_str(),
+                (x, y),
+                theme.text,
+            );
         }
     }
 }

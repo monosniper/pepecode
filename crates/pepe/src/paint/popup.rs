@@ -1,6 +1,8 @@
 //! Всплывающий список у точки редактора: меню, места, дополнение.
 
-use super::{Area, Canvas, Painter, Rect, chrome::ICON_CELLS, icons, line_height, text_height};
+use super::{
+    Area, Canvas, Face, Painter, Rect, chrome::ICON_CELLS, icons, line_height, text_height,
+};
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub const POPUP_ROWS: usize = 15;
@@ -130,9 +132,9 @@ impl Painter {
                 let x = start + mark as f32 * cell;
                 canvas.fill(x, x + cell, y, line_height, theme.found);
             }
-            self.write(canvas, scale, text, (start, y), theme.text);
+            self.write(canvas, scale, Face::Code, text, (start, y), theme.text);
             let aside = left + width - (hint.chars().count() + 1) as f32 * cell;
-            self.write(canvas, scale, hint, (aside, y), theme.dim);
+            self.write(canvas, scale, Face::Code, hint, (aside, y), theme.dim);
         }
     }
 }

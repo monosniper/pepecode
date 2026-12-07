@@ -318,12 +318,24 @@ pub(super) fn gutter(
             size / 2.0,
             theme.success,
         );
-        let sign = labels::label(labels, fonts, if down { "↓" } else { "↑" }, scale);
+        let sign = labels::label(
+            labels,
+            fonts,
+            Face::Code,
+            if down { "↓" } else { "↑" },
+            scale,
+        );
         let x = left + (size - cell) / 2.0;
         draw(canvas, fonts, glyphs, sign, x, top, theme.background);
     }
     if folded || foldable {
-        let sign = labels::label(labels, fonts, if folded { "▸" } else { "▾" }, scale);
+        let sign = labels::label(
+            labels,
+            fonts,
+            Face::Code,
+            if folded { "▸" } else { "▾" },
+            scale,
+        );
         draw(
             canvas,
             fonts,
@@ -420,7 +432,7 @@ impl Painter {
                 && buffer.line_len(index) <= row.from + row.limit
             {
                 let left = at.stop(usize::MAX) + NOTE_GAP * cell;
-                let laid = labels::label(labels, fonts, text.as_str(), scale);
+                let laid = labels::label(labels, fonts, Face::Code, text.as_str(), scale);
                 draw(canvas, fonts, glyphs, laid, left, at.top, theme.dim);
             }
             let laid = row.from..row.from + row.text.stops.len();

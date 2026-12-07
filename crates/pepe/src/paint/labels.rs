@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use cosmic_text::FontSystem;
 
-use super::{Canvas, Laid, Painter, draw, icons, shape, shape_with};
+use super::{Canvas, Face, Laid, Painter, draw, shape_with};
 
 /// Число подписей, после которого кэш подписей сбрасывается.
 const LABELS: usize = 2048;
@@ -18,7 +18,8 @@ pub struct Labels {
     frame: u64,
     /// Кадр последней чистки: чистка - не чаще раза в кадр.
     swept: u64,
-    laid: HashMap<String, (Laid, u64)>,
+    /// Подписи по начертаниям, в порядке `Face::ALL`.
+    laid: [HashMap<String, (Laid, u64)>; Face::ALL.len()],
 }
 
 impl Labels {
@@ -28,32 +29,40 @@ impl Labels {
     }
 }
 
-/// Разложенная подпись `text` из кэша; строка ключа выделяется только при промахе.
+/// Разложенная начертанием `face` подпись `text` из кэша; строка ключа выделяется только при
+/// промахе.
 pub(super) fn label<'a>(
     labels: &'a mut Labels,
     fonts: &mut FontSystem,
+    face: Face,
     text: impl AsRef<str>,
     scale: f32,
 ) -> &'a Laid {
     let text = text.as_ref();
     if labels.scale != scale {
-        (labels.scale, labels.laid) = (scale, HashMap::new());
+        labels.scale = scale;
+        labels.laid.iter_mut().for_each(HashMap::clear);
     }
-    if labels.laid.len() > LABELS && labels.swept != labels.frame {
+    let count: usize = labels.laid.iter().map(HashMap::len).sum();
+    if count > LABELS && labels.swept != labels.frame {
         labels.swept = labels.frame;
         let recent = labels.frame.saturating_sub(1);
-        labels.laid.retain(|_, (_, used)| *used >= recent);
+        for laid in &mut labels.laid {
+            laid.retain(|_, (_, used)| *used >= recent);
+        }
     }
     let frame = labels.frame;
-    if let Some((_, used)) = labels.laid.get_mut(text) {
+    let laid = &mut labels.laid[face as usize];
+    if let Some((_, used)) = laid.get_mut(text) {
         *used = frame;
     } else {
-        labels
-            .laid
-            .insert(text.to_owned(), (shape(fonts, text, scale), frame));
+        laid.insert(
+            text.to_owned(),
+            (shape_with(fonts, text, scale, face), frame),
+        );
     }
 
-    &labels.laid[text].0
+    &laid[text].0
 }
 
 impl Painter {
@@ -71,9 +80,8 @@ impl Painter {
             self.signs = (scale, HashMap::new());
         }
         let fonts = &mut self.fonts;
-        let laid = (self.signs.1.entry(sign)).or_insert_with(|| {
-            shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, icons::FAMILY)
-        });
+        let laid = (self.signs.1.entry(sign))
+            .or_insert_with(|| shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, Face::Icon));
         draw(
             canvas,
             &mut self.fonts,
@@ -94,16 +102,16 @@ mod tests {
     fn label_cache_drops_only_labels_unused_lately() {
         let mut painter = Painter::new();
         let Painter { labels, fonts, .. } = &mut painter;
-        label(labels, fonts, "строка статуса", 1.0);
+        label(labels, fonts, Face::Caption, "строка статуса", 1.0);
         for index in 0..=LABELS {
-            label(labels, fonts, index.to_string(), 1.0);
+            label(labels, fonts, Face::Code, index.to_string(), 1.0);
         }
         // Следующий кадр: нужна только строка статуса - старые ячейки уходят, она остаётся.
         labels.next_frame();
         labels.next_frame();
-        label(labels, fonts, "строка статуса", 1.0);
-        label(labels, fonts, "новое", 1.0);
-        assert!(labels.laid.contains_key("строка статуса"));
-        assert!(labels.laid.len() <= 3);
+        label(labels, fonts, Face::Caption, "строка статуса", 1.0);
+        label(labels, fonts, Face::Code, "новое", 1.0);
+        assert!(labels.laid[Face::Caption as usize].contains_key("строка статуса"));
+        assert!(labels.laid.iter().map(HashMap::len).sum::<usize>() <= 3);
     }
 }

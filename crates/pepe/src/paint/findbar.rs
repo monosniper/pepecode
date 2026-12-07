@@ -1,7 +1,7 @@
 //! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: строка ввода, счётчик
 //! найденного и кнопки к предыдущему, следующему и закрытия.
 
-use super::{Area, Canvas, Hover, Painter, Rect, line_height};
+use super::{Area, Canvas, Face, Hover, Painter, Rect, line_height};
 
 /// Ширина строки ввода в ячейках, ширина кнопки и отступ окошка от краёв.
 const FIELD: f32 = 28.0;
@@ -121,7 +121,7 @@ impl Painter {
         };
 
         let at = left + (MARGIN + FIELD + 0.5) * cell;
-        self.write(canvas, scale, &counter, (at, y), color);
+        self.write(canvas, scale, Face::Code, &counter, (at, y), color);
         let buttons = left + (MARGIN + FIELD + COUNTER) * cell;
         for (index, sign) in BUTTONS.iter().enumerate() {
             let from = buttons + index as f32 * BUTTON * cell;
@@ -130,10 +130,10 @@ impl Painter {
                 let fill = theme.active;
                 canvas.round((from, from + BUTTON * cell), y, line, 3.0 * scale, fill);
             }
-            let width = self.measure(*sign, scale);
+            let width = self.measure(Face::Code, *sign, scale);
             let at = from + (BUTTON * cell - width) / 2.0;
             let color = if lit { theme.text } else { theme.dim };
-            self.write(canvas, scale, *sign, (at, y), color);
+            self.write(canvas, scale, Face::Code, *sign, (at, y), color);
         }
     }
 }

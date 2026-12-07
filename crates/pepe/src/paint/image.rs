@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak};
 
-use super::{Canvas, Hover, Painter, Rect, blend, line_height};
+use super::{Canvas, Face, Hover, Painter, Rect, blend, line_height};
 use crate::picture::Picture;
 
 /// Кнопки масштаба по порядку: мельче, вписать или 100%, крупнее.
@@ -227,10 +227,10 @@ impl Painter {
                     fill,
                 );
             }
-            let text_width = self.measure(labels[index], scale);
+            let text_width = self.measure(Face::Code, labels[index], scale);
             let x = left + (width - text_width) / 2.0;
             let y = top + (height - line) as i32 / 2;
-            self.write(canvas, scale, labels[index], (x, y), theme.text);
+            self.write(canvas, scale, Face::Code, labels[index], (x, y), theme.text);
         }
     }
 }

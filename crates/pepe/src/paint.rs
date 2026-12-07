@@ -128,12 +128,54 @@ pub enum Hover {
     Thumb(usize),
 }
 
-const FONT: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
-const FAMILY: &str = "DejaVu Sans Mono";
+const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
+const UI_FONT: &[u8] = include_bytes!("../assets/Onest.ttf");
 const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
-/// Размер шрифта при масштабе 1.
-pub const FONT_SIZE: f32 = 14.0;
-const LINE_HEIGHT: f32 = 22.0;
+/// Кегль кода при масштабе 1: от него считается масштаб из размера шрифта в настройках.
+pub const FONT_SIZE: f32 = 13.0;
+/// Высота строки кода при масштабе 1.
+const LINE_HEIGHT: f32 = 20.0;
+
+/// Начертание текста по стилям шрифтов дизайн-системы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// Код и области интерфейса, разложенные в ячейках моноширинного шрифта (`code`).
+    Code,
+    /// Основной текст интерфейса: дерево, вкладки (`ui-body`).
+    Body,
+    /// Активная вкладка, имя проекта в заголовке (`ui-body-strong`).
+    Strong,
+    /// Строка статуса и подписи (`ui-caption`).
+    Caption,
+    /// Знаки шрифта иконок.
+    Icon,
+}
+
+impl Face {
+    pub const ALL: [Self; 5] = [
+        Self::Code,
+        Self::Body,
+        Self::Strong,
+        Self::Caption,
+        Self::Icon,
+    ];
+
+    /// Семейство, кегль и высота строки при масштабе 1, вес.
+    const fn spec(self) -> (&'static str, f32, f32, u16) {
+        match self {
+            Self::Code => ("JetBrains Mono", FONT_SIZE, LINE_HEIGHT, 400),
+            Self::Body => ("Onest", 13.0, 18.0, 400),
+            Self::Strong => ("Onest", 13.0, 18.0, 560),
+            Self::Caption => ("Onest", 12.0, 16.0, 400),
+            Self::Icon => (icons::FAMILY, 14.0, LINE_HEIGHT, 400),
+        }
+    }
+
+    /// Высота строки начертания в пикселях.
+    pub fn line(self, scale: f32) -> usize {
+        ((self.spec().2 * scale).round() as usize).max(1)
+    }
+}
 const TAB_WIDTH: u16 = 4;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
@@ -229,7 +271,8 @@ struct Laid {
 impl Painter {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
-        db.load_font_source(fontdb::Source::Binary(Arc::new(FONT)));
+        db.load_font_source(fontdb::Source::Binary(Arc::new(CODE_FONT)));
+        db.load_font_source(fontdb::Source::Binary(Arc::new(UI_FONT)));
         db.load_font_source(fontdb::Source::Binary(Arc::new(ICONS)));
 
         Self {
@@ -276,7 +319,8 @@ impl Painter {
             }
             Some(_) => {
                 let note = note.unwrap_or(UNSUPPORTED);
-                let laid = labels::label(&mut self.labels, &mut self.fonts, note, scale);
+                let laid =
+                    labels::label(&mut self.labels, &mut self.fonts, Face::Code, note, scale);
                 let left = ((width as f32 - laid.width) / 2.0).max(0.0);
                 let top = (status_top - line_height(scale) as i32) / 2;
                 draw(
@@ -298,10 +342,24 @@ impl Painter {
             line_height(scale),
             theme.chrome,
         );
-        self.write(canvas, scale, status, (0.0, status_top), theme.muted);
+        self.write(
+            canvas,
+            scale,
+            Face::Code,
+            status,
+            (0.0, status_top),
+            theme.muted,
+        );
         // Справа - то, что относится к выделению.
-        let right = width as f32 - self.measure(aside, scale) - self.cell_width(scale);
-        self.write(canvas, scale, aside, (right, status_top), theme.muted);
+        let right = width as f32 - self.measure(Face::Code, aside, scale) - self.cell_width(scale);
+        self.write(
+            canvas,
+            scale,
+            Face::Code,
+            aside,
+            (right, status_top),
+            theme.muted,
+        );
         if let Some(input) = input {
             let (left, room) = self.status_field(width, scale, status, aside);
             self.input(canvas, scale, (left, status_top), room, input);
@@ -319,7 +377,7 @@ impl Painter {
     ) -> (f32, usize) {
         let cell = self.cell_width(scale);
         let left = status.chars().count() as f32 * cell;
-        let right = width as f32 - self.measure(aside, scale) - 2.0 * cell;
+        let right = width as f32 - self.measure(Face::Code, aside, scale) - 2.0 * cell;
 
         (left, ((right - left) / cell).max(1.0) as usize)
     }
@@ -371,7 +429,7 @@ impl Painter {
     /// Есть ли у знака рисунок в шрифте, которым он раскладывается.
     #[cfg(test)]
     fn has_glyph(&mut self, sign: char) -> bool {
-        let laid = shape_with(&mut self.fonts, &sign.to_string(), 1.0, icons::FAMILY);
+        let laid = shape_with(&mut self.fonts, &sign.to_string(), 1.0, Face::Icon);
 
         laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
     }
@@ -416,7 +474,7 @@ impl Painter {
             );
         }
         let shown: String = input.text.chars().skip(start).take(room).collect();
-        let laid = labels::label(&mut self.labels, &mut self.fonts, shown, scale);
+        let laid = labels::label(&mut self.labels, &mut self.fonts, Face::Code, shown, scale);
         draw(
             canvas,
             &mut self.fonts,
@@ -461,7 +519,7 @@ impl Painter {
 }
 
 fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
-    shape_with(fonts, text, scale, FAMILY)
+    shape_with(fonts, text, scale, Face::Code)
 }
 
 /// Строка без разделителей параграфов: на строке из нескольких параграфов разного направления
@@ -483,13 +541,23 @@ fn unbroken(text: &str) -> Cow<'_, str> {
         .into()
 }
 
-/// Раскладывает строку шрифтом `family`.
-fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, family: &str) -> Laid {
+/// Раскладывает строку начертанием `face`.
+fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, face: Face) -> Laid {
     let text = unbroken(text);
-    let attrs = AttrsList::new(&Attrs::new().family(Family::Name(family)));
-    let line = ShapeLine::new(fonts, &text, &attrs, Shaping::Basic, TAB_WIDTH)
+    let (family, size, _, weight) = face.spec();
+    let attrs = Attrs::new()
+        .family(Family::Name(family))
+        .weight(cosmic_text::Weight(weight));
+    let attrs = AttrsList::new(&attrs);
+    // Basic берёт ширины глифов из исходного начертания вариативного шрифта, без веса: подписи
+    // интерфейса раскладываются полным шейпингом, они в кэше.
+    let shaping = match face {
+        Face::Body | Face::Strong | Face::Caption => Shaping::Advanced,
+        Face::Code | Face::Icon => Shaping::Basic,
+    };
+    let line = ShapeLine::new(fonts, &text, &attrs, shaping, TAB_WIDTH)
         .layout(
-            FONT_SIZE * scale,
+            size * scale,
             None,
             Wrap::None,
             None,
@@ -504,32 +572,33 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, family: &str) -> L
 
     Laid {
         glyphs,
-        baseline: (line_height(scale) as f32 + line.max_ascent - line.max_descent) / 2.0,
+        baseline: (face.line(scale) as f32 + line.max_ascent - line.max_descent) / 2.0,
         width: line.w,
         stops,
     }
 }
 
 impl Painter {
-    /// Пишет подпись `text` от точки `at` цветом `color` через кэш подписей; возвращает её
-    /// ширину.
+    /// Пишет подпись `text` начертанием `face` от точки `at` (верх строки начертания) цветом
+    /// `color` через кэш подписей; возвращает её ширину.
     fn write(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
+        face: Face,
         text: impl AsRef<str>,
         (x, y): (f32, i32),
         color: u32,
     ) -> f32 {
-        let laid = labels::label(&mut self.labels, &mut self.fonts, text, scale);
+        let laid = labels::label(&mut self.labels, &mut self.fonts, face, text, scale);
         draw(canvas, &mut self.fonts, &mut self.glyphs, laid, x, y, color);
 
         laid.width
     }
 
-    /// Ширина подписи `text`: из того же кэша, что и `write`.
-    fn measure(&mut self, text: impl AsRef<str>, scale: f32) -> f32 {
-        labels::label(&mut self.labels, &mut self.fonts, text, scale).width
+    /// Ширина подписи `text` начертанием `face`: из того же кэша, что и `write`.
+    fn measure(&mut self, face: Face, text: impl AsRef<str>, scale: f32) -> f32 {
+        labels::label(&mut self.labels, &mut self.fonts, face, text, scale).width
     }
 }
 
@@ -663,8 +732,9 @@ pub fn page(height: usize, scale: f32) -> usize {
     (text_height(height, scale) / line_height(scale)).max(1)
 }
 
+/// Высота строки кода.
 pub fn line_height(scale: f32) -> usize {
-    ((LINE_HEIGHT * scale).round() as usize).max(1)
+    Face::Code.line(scale)
 }
 
 /// Высота области текста в редакторе высотой `height`: всё выше строки статуса.
@@ -780,7 +850,7 @@ mod tests {
         let cell = painter.cell_width(1.0);
         let caret = columns(painter.theme.cursor);
         assert_eq!(caret, [(left + (room - 1) as f32 * cell) as usize]);
-        assert!(*caret.last().unwrap() < WIDTH - painter.measure("ищу…", 1.0) as usize);
+        assert!(*caret.last().unwrap() < WIDTH - painter.measure(Face::Code, "ищу…", 1.0) as usize);
         assert!(!columns(painter.theme.selection).is_empty());
     }
 
@@ -1119,7 +1189,7 @@ mod tests {
         let mut painter = Painter::new();
         let line = |painter: &Painter, editor: &Editor| {
             painter
-                .locate(60.0, 100.0, ROW * 6, 1.0, editor)
+                .locate(60.0, 90.0, ROW * 6, 1.0, editor)
                 .map(|cursor| cursor.line)
         };
         let mut pixels = vec![0; WIDTH * ROW * 6];
@@ -1442,8 +1512,8 @@ mod tests {
 
         assert_eq!(locate(0.0, 0.0), Some(Cursor { line: 0, column: 0 }));
         assert_eq!(locate(399.0, 10.0), Some(Cursor { line: 0, column: 5 }));
-        assert_eq!(locate(399.0, 60.0), Some(Cursor { line: 0, column: 5 }));
-        assert_eq!(locate(100.0, 70.0), None);
+        assert_eq!(locate(399.0, 50.0), Some(Cursor { line: 0, column: 5 }));
+        assert_eq!(locate(100.0, 65.0), None);
         assert_eq!(locate(100.0, -1.0), None);
     }
 
@@ -1522,11 +1592,11 @@ mod tests {
 
     #[test]
     fn thumb_travels_the_text_height_and_follows_the_pointer() {
-        // 11 строк текста и строка статуса; файл в 100 строк.
-        let (height, text) = (ROW * 12, (ROW * 11) as f64);
+        // 13 строк текста и строка статуса; файл в 100 строк.
+        let (height, text) = (ROW * 14, (ROW * 13) as f64);
         let mut editor = editor("thumb", &"строка\n".repeat(99));
         let (top, length) = thumb(height, 1.0, &editor).unwrap();
-        assert_eq!((top, length), (0.0, text * 11.0 / 110.0));
+        assert_eq!((top, length), (0.0, text * 13.0 / 112.0));
 
         // Ползунок ведут в середину хода и за нижний край.
         let middle = (text - length) / 2.0;
@@ -1657,7 +1727,14 @@ mod tests {
         assert!(!frame(&mut painter, &editor, &decor).contains(&keyword));
         editor.apply(Command::Shift(55.0));
         let shifted = frame(&mut painter, &editor, &decor);
-        assert!(shifted.contains(&keyword) && shifted.contains(&TEXT));
+        // Буквы вне участка - цвета текста: у тонких букв нет пикселя полного покрытия, поэтому
+        // ищется красный канал ярче номеров строк (у зелёного слова его нет).
+        assert!(shifted.contains(&keyword));
+        assert!(
+            area(&shifted, 0, 0..WIDTH)
+                .iter()
+                .any(|&pixel| pixel >> 16 > 0xc0)
+        );
     }
 
     #[test]
@@ -1681,8 +1758,31 @@ mod tests {
     }
 
     #[test]
+    fn code_and_interface_fonts_have_every_letter() {
+        let mut painter = Painter::new();
+        let letters: String = ('!'..='~')
+            .chain('А'..='я')
+            .chain(['Ё', 'ё', '…', '·'])
+            .collect();
+        for face in [Face::Code, Face::Body, Face::Strong, Face::Caption] {
+            let laid = shape_with(&mut painter.fonts, &letters, 1.0, face);
+            assert_eq!(laid.glyphs.len(), letters.chars().count(), "{face:?}");
+            assert!(
+                laid.glyphs.iter().all(|glyph| glyph.glyph_id != 0),
+                "{face:?}"
+            );
+        }
+        // Моноширинный: у всех букв кода одна ширина, полужирная Onest шире обычной.
+        let code = shape_with(&mut painter.fonts, &letters, 1.0, Face::Code);
+        assert!(code.glyphs.iter().all(|glyph| glyph.w == code.glyphs[0].w));
+        let body = shape_with(&mut painter.fonts, "Настройки", 1.0, Face::Body).width;
+        let strong = shape_with(&mut painter.fonts, "Настройки", 1.0, Face::Strong).width;
+        assert!(strong > body);
+    }
+
+    #[test]
     fn page_counts_whole_text_rows() {
-        assert_eq!(page(1013, 1.0), 45);
+        assert_eq!(page(1013, 1.0), 49);
         assert_eq!(page(10, 1.0), 1);
     }
 

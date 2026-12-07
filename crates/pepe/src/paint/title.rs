@@ -1,6 +1,6 @@
 //! Заголовок окна: имя проекта и кнопки окна. Рамку окна рисует сам редактор.
 
-use super::{Canvas, Painter, blend, line_height};
+use super::{Canvas, Face, Painter, blend, line_height};
 use crate::picture::Picture;
 
 /// Высота заголовка и ширина кнопки окна.
@@ -53,7 +53,7 @@ impl Painter {
         if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
             self.favicon_scaled = Some((side, shrink(picture, side)));
         }
-        let text_width = self.measure(text, scale);
+        let text_width = self.measure(Face::Code, text, scale);
         // Значок и название стоят вместе посередине заголовка.
         let icon = (self.favicon_scaled.as_ref()).map_or(0.0, |_| side as f32 + ICON_GAP * scale);
         let start = ((width as f32 - icon - text_width) / 2.0).max(0.0);
@@ -72,7 +72,7 @@ impl Painter {
             start + icon,
             (height as i32 - line_height(scale) as i32) / 2,
         );
-        self.write(canvas, scale, text, (left, top), theme.dim);
+        self.write(canvas, scale, Face::Code, text, (left, top), theme.dim);
         let size = BUTTON * scale;
         for (index, button) in BUTTONS.into_iter().enumerate() {
             let left = width as f32 - (3 - index) as f32 * size;

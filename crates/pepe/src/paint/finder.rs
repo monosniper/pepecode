@@ -2,7 +2,7 @@
 //! и предпросмотр файла выбранной строки; файла и символа - строка ввода и список.
 
 use super::{
-    Area, Canvas, Hover, Painter, draw_tinted, icons, labels::label, line_height, text_height,
+    Area, Canvas, Face, Hover, Painter, draw_tinted, icons, labels::label, line_height, text_height,
 };
 
 /// Наибольшая ширина окошка в ячейках и поля окошка от краёв редактора в строках.
@@ -173,20 +173,20 @@ impl Painter {
         let y = |row: usize| frame.top + (row * line) as i32;
         let x = left + cell;
         // Заголовок и состояние поиска справа.
-        self.write(canvas, scale, title, (x, y(0)), theme.text);
-        let width = self.measure(status, scale);
+        self.write(canvas, scale, Face::Code, title, (x, y(0)), theme.text);
+        let width = self.measure(Face::Code, status, scale);
         let aside = right - width - cell;
-        self.write(canvas, scale, status, (aside, y(0)), theme.dim);
+        self.write(canvas, scale, Face::Code, status, (aside, y(0)), theme.dim);
         let field = (x - cell / 2.0, right - cell / 2.0);
         canvas.round(field, y(1), line, 4.0 * scale, theme.background);
         let room = ((right - cell - x) / cell) as usize;
         self.input(canvas, scale, (x, y(1)), room, input);
         // Пустой список: на его месте состояние поиска ("ищу…", "ничего не найдено").
         if count == 0 && !status.is_empty() {
-            let width = self.measure(status, scale);
+            let width = self.measure(Face::Code, status, scale);
             let middle = left + (frame.width - width) / 2.0;
             let row = y(HEAD + frame.rows / 2);
-            self.write(canvas, scale, status, (middle, row), theme.dim);
+            self.write(canvas, scale, Face::Code, status, (middle, row), theme.dim);
         }
         // Строки - в части окошка под строкой ввода: сдвинутая на долю строки за её края
         // не выходит.
@@ -210,9 +210,9 @@ impl Painter {
                     canvas.fill(left, right, top, line, lit);
                 }
                 // Справа значок типа файла и подпись места, текст строки - сколько влезет левее.
-                let width = self.measure(row.place, scale);
+                let width = self.measure(Face::Code, row.place, scale);
                 let file = right - width - cell;
-                self.write(canvas, scale, row.place, (file, top), theme.dim);
+                self.write(canvas, scale, Face::Code, row.place, (file, top), theme.dim);
                 let sign = icons::file(row.name);
                 let sign_at = file - 3.0 * cell;
                 self.sign(canvas, scale, sign, sign_at, top, theme.dim);
@@ -231,7 +231,7 @@ impl Painter {
                     }
                 }
                 let tint = Some((row.colors, crate::fuzzy::byte(row.text, skip), &theme));
-                let laid = label(&mut self.labels, &mut self.fonts, &shown, scale);
+                let laid = label(&mut self.labels, &mut self.fonts, Face::Code, &shown, scale);
                 let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
                 draw_tinted(canvas, fonts, glyphs, laid, (x, top), theme.text, tint);
             }

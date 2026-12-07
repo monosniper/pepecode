@@ -1,6 +1,6 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, текст докблока и код с подсветкой.
 
-use super::{Canvas, Painter, draw_tinted, line_height, text_height};
+use super::{Canvas, Face, Painter, draw_tinted, line_height, text_height};
 use crate::syntax::Span;
 
 /// Наибольшее число строк подсказки: остальное обрезается.
@@ -105,12 +105,18 @@ impl Painter {
             _ => theme.error,
         };
         for text in &wrapped {
-            self.write(canvas, scale, text, (x, y), color);
+            self.write(canvas, scale, Face::Code, text, (x, y), color);
             y += line as i32;
         }
         for row in rows.iter().take(shown) {
             let tint = row.code.then_some((row.colors, 0, &theme));
-            let laid = super::labels::label(&mut self.labels, &mut self.fonts, row.text, scale);
+            let laid = super::labels::label(
+                &mut self.labels,
+                &mut self.fonts,
+                Face::Code,
+                row.text,
+                scale,
+            );
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw_tinted(canvas, fonts, glyphs, laid, (x, y), theme.text, tint);
             y += line as i32;

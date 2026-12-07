@@ -3,7 +3,7 @@
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Painter, blend, line_height};
+use super::{Area, Canvas, Face, Painter, blend, line_height};
 use crate::{
     preview::{NARROW, Shape, cells},
     syntax::Class,
@@ -111,7 +111,7 @@ impl Painter {
             };
             let number = !header && !value.is_empty() && value.trim().parse::<f64>().is_ok();
             let at = match number {
-                true => x + size as f32 * cell - self.measure(&shown, scale),
+                true => x + size as f32 * cell - self.measure(Face::Code, &shown, scale),
                 false => x,
             };
             let color = match (header, number) {
@@ -119,7 +119,7 @@ impl Painter {
                 (_, true) => theme.syntax[Class::NUMBER.index()],
                 _ => theme.text,
             };
-            self.write(canvas, scale, &shown, (at, y), color);
+            self.write(canvas, scale, Face::Code, &shown, (at, y), color);
             x += (size + 2) as f32 * cell;
             let rule = x - cell;
             canvas.fill(rule, rule + scale.max(1.0), y, line, theme.shown);
