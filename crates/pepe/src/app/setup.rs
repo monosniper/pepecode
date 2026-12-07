@@ -3,7 +3,7 @@
 
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::Path,
     thread::{self, JoinHandle},
 };
 
@@ -76,8 +76,8 @@ pub(super) struct Setup {
     pub(super) style_cards: Option<(String, Vec<paint::Card>)>,
     /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
     pub(super) pending: Vec<(String, String)>,
-    /// Запись вкладок (всех либо одной), ждущая конца идущей записи файла настроек.
-    pub(super) save_after: Option<Option<PathBuf>>,
+    /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
+    pub(super) save_after: Option<super::guard::Scope>,
     /// Строки последнего отчёта о подключениях.
     pub(super) report: Vec<String>,
     /// Поток, пишущий файл настроек.

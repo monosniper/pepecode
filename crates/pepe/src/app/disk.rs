@@ -9,13 +9,11 @@ use std::{
 };
 
 use pepe_core::Buffer;
-use winit::{
-    event_loop::ActiveEventLoop,
-    keyboard::{Key, NamedKey},
-};
+use winit::{event_loop::ActiveEventLoop, keyboard::Key};
 
-use super::{App, Event, view::ViewKind};
+use super::{App, Event, modal::Act, view::ViewKind};
 use crate::{
+    paint::{Focus, Role},
     save::{self, Stamp, stamp},
     watch::Change,
 };
@@ -94,7 +92,38 @@ pub(super) struct Question {
     /// Имя файла вкладки: пояснение идёт после него.
     pub(super) name: String,
     pub(super) text: &'static str,
-    pub(super) buttons: &'static [&'static str],
+    pub(super) buttons: &'static [(&'static str, Role)],
+}
+
+impl Question {
+    /// Кнопка, выбранная клавишами: `chosen` либо основная.
+    fn focus(&self, chosen: Option<usize>) -> usize {
+        let primary = self
+            .buttons
+            .iter()
+            .position(|(_, role)| *role == Role::Primary);
+
+        chosen.or(primary).unwrap_or(0).min(self.buttons.len() - 1)
+    }
+
+    /// Окошко для отрисовки с выбранной кнопкой `chosen`.
+    pub(super) fn view(self, chosen: Option<usize>) -> super::modal::View {
+        let focus = Focus::Button(self.focus(chosen));
+
+        super::modal::View {
+            width: 540.0,
+            warning: true,
+            title: self.title,
+            close: false,
+            name: self.name,
+            text: self.text,
+            checks: Vec::new(),
+            buttons: (self.buttons.iter())
+                .map(|(label, role)| ((*label).into(), *role))
+                .collect(),
+            focus,
+        }
+    }
 }
 
 /// Сколько после начала записи файла его события диска считаются своими.
@@ -328,15 +357,12 @@ impl App {
         let Some(question) = self.question() else {
             return;
         };
-        let count = question.buttons.len();
-        match key {
-            Key::Named(NamedKey::ArrowLeft) => {
-                self.file_ops.answer_at = (self.file_ops.answer_at + count - 1) % count
-            }
-            Key::Named(NamedKey::ArrowRight | NamedKey::Tab) => {
-                self.file_ops.answer_at = (self.file_ops.answer_at + 1) % count
-            }
-            Key::Named(NamedKey::Enter) => return self.answer(self.file_ops.answer_at, event_loop),
+        let focus = Focus::Button(question.focus(self.file_ops.answer_at));
+        let shift = self.mouse.modifiers.shift_key();
+        let shape = (0, question.buttons.len(), None);
+        match super::modal::key(focus, key, shift, shape) {
+            Act::Moved(Focus::Button(button)) => self.file_ops.answer_at = Some(button),
+            Act::Press(button) => return self.answer(button, event_loop),
             _ => return,
         }
         self.redraw();
@@ -352,7 +378,7 @@ impl App {
         else {
             return;
         };
-        self.file_ops.answer_at = 0;
+        self.file_ops.answer_at = None;
         match reply(disk, dirty, button) {
             Reply::Reload => {
                 let (state, proxy) = (editor.state(), self.proxy.clone());
@@ -366,7 +392,7 @@ impl App {
                 self.file_ops.disk.remove(&path);
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
                 self.file_ops.stamps.remove(&path);
-                let next = self.guard.save(Some(path));
+                let next = self.guard.save(Some(vec![path]));
                 self.follow(next, event_loop);
             }
             Reply::Close => {
@@ -391,19 +417,25 @@ fn ask(disk: Disk, dirty: bool, name: String) -> Question {
             } else {
                 "изменён на диске, правок во вкладке нет."
             },
-            buttons: &["Взять с диска", "Записать мои"],
+            buttons: &[
+                ("Записать мои", Role::Quiet),
+                ("Взять с диска", Role::Primary),
+            ],
         },
         (Disk::Deleted, true) => Question {
-            title: "Файл удалён на диске",
+            title: "Файл удалён с диска",
             name,
-            text: "удалён на диске, а во вкладке несохранённые правки: закрыть её без них или сохранить файл заново.",
-            buttons: &["Закрыть вкладку", "Сохранить заново"],
+            text: "удалён с диска, а во вкладке несохранённые правки: закрыть её без них или сохранить файл заново.",
+            buttons: &[
+                ("Сохранить заново", Role::Quiet),
+                ("Закрыть вкладку", Role::Primary),
+            ],
         },
         (Disk::Deleted, false) => Question {
-            title: "Файл удалён на диске",
+            title: "Файл удалён с диска",
             name,
-            text: "удалён на диске, вкладка закроется.",
-            buttons: &["Закрыть вкладку"],
+            text: "удалён с диска, вкладка закроется.",
+            buttons: &[("Закрыть вкладку", Role::Primary)],
         },
     }
 }
@@ -422,8 +454,8 @@ enum Reply {
 /// Кнопка `button` вопроса `ask(disk, dirty)`.
 fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
     match (disk, dirty, button) {
-        (Disk::Changed, _, 0) => Reply::Reload,
-        (Disk::Changed, ..) | (Disk::Deleted, true, 1) => Reply::Overwrite,
+        (Disk::Changed, _, 0) | (Disk::Deleted, true, 0) => Reply::Overwrite,
+        (Disk::Changed, ..) => Reply::Reload,
         (Disk::Deleted, ..) => Reply::Close,
     }
 }
@@ -503,10 +535,10 @@ mod tests {
             (
                 Disk::Changed,
                 false,
-                [Reply::Reload, Reply::Overwrite].as_slice(),
+                [Reply::Overwrite, Reply::Reload].as_slice(),
             ),
-            (Disk::Changed, true, &[Reply::Reload, Reply::Overwrite]),
-            (Disk::Deleted, true, &[Reply::Close, Reply::Overwrite]),
+            (Disk::Changed, true, &[Reply::Overwrite, Reply::Reload]),
+            (Disk::Deleted, true, &[Reply::Overwrite, Reply::Close]),
             (Disk::Deleted, false, &[Reply::Close]),
         ];
         for (disk, dirty, replies) in cases {
@@ -521,6 +553,10 @@ mod tests {
                     buttons[button]
                 );
             }
+            // Основная кнопка выбрана сразу и стоит последней.
+            let question = ask(disk, dirty, "a.php".into());
+            assert_eq!(question.focus(None), replies.len() - 1);
+            assert_eq!(question.focus(Some(0)), 0);
         }
     }
 

@@ -51,6 +51,7 @@ mod input;
 mod jump;
 mod keys;
 mod menu;
+mod modal;
 mod panes;
 mod pdfview;
 mod pointer;
@@ -250,7 +251,7 @@ pub enum Event {
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
-    Saved(Vec<(PathBuf, Result<u64, String>)>),
+    Saved(Vec<(PathBuf, Result<u64, save::Refused>)>),
 }
 
 struct App {
@@ -348,6 +349,8 @@ struct App {
     /// Виден ли курсор по расчёту последнего кадра.
     caret: bool,
     guard: Guard,
+    /// Модальное окошко окна: несохранённые правки, удаление в корзину.
+    modal: Option<modal::Modal>,
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
     proxy: Proxy,
@@ -422,6 +425,7 @@ impl App {
             blinked: Instant::now(),
             caret: true,
             guard: Guard::default(),
+            modal: None,
             saver: None,
             proxy,
             error: None,
@@ -699,7 +703,8 @@ impl App {
             .map(|info| info.word)
             .or(self.hint.lingering);
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
-        let question = self.question();
+        let question = (self.question()).map(|question| question.view(self.file_ops.answer_at));
+        let window_modal = self.modal_view();
         let grepping = self.grepping();
         let modal = self.listing_modal();
         let from = (self.find.grep.peek.as_ref())
@@ -936,14 +941,7 @@ impl App {
             }
         }
         if let Some(question) = &question {
-            let focused = self.file_ops.answer_at.min(question.buttons.len() - 1);
-            let parts = (
-                question.title,
-                question.name.as_str(),
-                question.text,
-                question.buttons,
-            );
-            self.painter.question(&mut pane, scale, parts, focused);
+            question.paint(&mut self.painter, &mut pane, scale);
         }
         if let Some((step, rows)) = &steps {
             let rows: Vec<_> = (rows.iter())
@@ -1199,6 +1197,9 @@ impl App {
         if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
             menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
         }
+        if let Some(modal) = &window_modal {
+            modal.paint(&mut self.painter, &mut whole, scale);
+        }
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         let moving = self.scroller.is_gliding() || self.sideways.is_gliding() || gliding;
@@ -1351,7 +1352,7 @@ impl App {
             return false;
         };
         let noticed = self.guard.acted() | self.notice.take().is_some();
-        self.file_ops.closing = None;
+        self.file_ops.closing.clear();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
         self.mouse.dragging = false;
@@ -1438,7 +1439,7 @@ impl App {
                 self.begin(Work::Saving);
                 let chosen = |editor: &Editor| {
                     only.as_ref()
-                        .is_none_or(|path| editor.buffer().path() == path)
+                        .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
                 };
                 let dirty =
                     (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
@@ -1459,6 +1460,13 @@ impl App {
                     save::Written::Saved(saved) => Event::Saved(saved),
                 });
                 self.saver = Some(save::spawn(jobs, proxy));
+            }
+            Next::Ask => {
+                let dirty = (self.tabs.iter())
+                    .filter(|editor| editor.is_dirty())
+                    .map(|editor| editor.buffer().path().to_owned())
+                    .collect();
+                self.ask_unsaved(true, dirty);
             }
             Next::Exit => {
                 self.keep(welcome::Keep::Exit);
@@ -1642,8 +1650,10 @@ impl ApplicationHandler<Event> for App {
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
                 let failure = self.saved(saved);
+                let failed = failure.is_some();
                 let next = self.guard.saved(failure, self.is_dirty());
                 self.follow(next, event_loop);
+                self.close_saved(failed);
             }
         }
         self.redraw();

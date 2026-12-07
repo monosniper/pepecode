@@ -21,9 +21,6 @@ use super::{
 };
 use crate::{paint, picture, save::stamp, settings};
 
-const TAB_UNSAVED: &str =
-    "в файле несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - закрыть без сохранения";
-
 impl App {
     /// Читает каталог в фоновом потоке; содержимое приходит событием `Listed`.
     /// `quiet` - сверка с диском, о которой пользователь не просил: без подписи в строке
@@ -288,41 +285,57 @@ impl App {
         }
     }
 
-    /// Закрывает вкладку; первое закрытие файла с несохранёнными правками только предупреждает.
+    /// Закрывает вкладку; о файле с несохранёнными правками спрашивает окошко.
     pub(super) fn close(&mut self, index: usize) {
-        let Some(editor) = self.tabs.get(index) else {
-            return;
-        };
-        let path = editor.buffer().path();
-        let warned = index == self.active && self.file_ops.closing.as_deref() == Some(path);
-        if editor.is_dirty() && !warned {
-            self.file_ops.closing = Some(path.to_owned());
-            self.activate(index);
-
-            return self.say(TAB_UNSAVED.into());
+        if index < self.tabs.len() {
+            self.close_tabs(|other| other == index);
         }
-        self.remove_tab(index);
-        self.settle();
     }
 
-    /// Закрывает вкладки, номера которых подходят под `closes`. Вкладки с несохранёнными
-    /// правками остаются, о них - строка статуса.
+    /// Закрывает вкладки, номера которых подходят под `closes`. О вкладках с несохранёнными
+    /// правками спрашивает окошко.
     pub(super) fn close_tabs(&mut self, closes: impl Fn(usize) -> bool) {
         let doomed: Vec<usize> = (0..self.tabs.len())
             .filter(|&index| closes(index))
             .collect();
-        let mut kept = 0;
+        let mut dirty = Vec::new();
         for &index in doomed.iter().rev() {
             match self.tabs[index].is_dirty() {
-                true => kept += 1,
+                true => dirty.push(self.tabs[index].buffer().path().to_owned()),
                 false => self.remove_tab(index),
             }
         }
         self.settle();
-        if kept > 0 {
-            self.say(format!(
-                "не закрыто вкладок с несохранёнными правками: {kept}; Ctrl+S - сохранить"
-            ));
+        if !dirty.is_empty() {
+            dirty.reverse();
+            self.ask_unsaved(false, dirty);
+        }
+    }
+
+    /// Закрывает вкладки файлов `paths` без вопроса о правках.
+    pub(super) fn drop_tabs(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            if let Some(index) = self.tab_of(path) {
+                self.remove_tab(index);
+            }
+        }
+        self.settle();
+    }
+
+    /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа
+    /// записи вкладки остаются.
+    pub(super) fn close_saved(&mut self, failed: bool) {
+        let closing = std::mem::take(&mut self.file_ops.closing);
+        if failed {
+            return;
+        }
+        let (clean, dirty): (Vec<PathBuf>, Vec<PathBuf>) = closing.into_iter().partition(|path| {
+            self.tab_of(path)
+                .is_some_and(|index| !self.tabs[index].is_dirty())
+        });
+        self.file_ops.closing = dirty;
+        if !clean.is_empty() {
+            self.drop_tabs(&clean);
         }
     }
 
@@ -359,21 +372,10 @@ impl App {
         self.sideways.stop();
         (self.mouse.dragging, self.mouse.grabbed) = (false, None);
         self.mouse.clicks.reset();
-        self.file_ops.doomed = None;
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self.find.asking(&[Ask::Find]) {
             self.dismiss();
         }
-        // Гаснет только предупреждение о закрытии прежней вкладки: остальные сообщения ждут
-        // действия пользователя.
-        if self.notice.as_deref() == Some(TAB_UNSAVED) {
-            self.notice = None;
-        }
-        let shown = self
-            .tabs
-            .get(self.active)
-            .map(|editor| editor.buffer().path());
-        (self.file_ops.closing).take_if(|path| Some(path.as_path()) != shown);
         self.guard.acted();
         self.shown = self.tabs.get(self.active).map_or(0.0, Editor::top);
         self.scrolled = None;
@@ -392,7 +394,6 @@ impl App {
     /// каталог раскрывается или сворачивается, файл открывается. Шапка переключает дерево
     /// и список, кнопка в ней создаёт файл; кнопка подвала открывает настройки.
     pub(super) fn pick(&mut self) {
-        self.file_ops.doomed = None;
         match self.mouse.hot {
             paint::Target::Footer => self.open_setup(0),
             paint::Target::Head(paint::HeadSpot::Add) => self.ask_create(),

@@ -64,6 +64,7 @@ pub use hits::{Hits, Layer, Tip, Zone};
 pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon, kind as file_kind};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
+pub use modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use pdf::{PdfPages, PdfStrip};
 pub use popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
 pub use text::cursor_column;
@@ -157,8 +158,8 @@ pub enum Target {
     Footer,
     /// Строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
     Welcome(usize),
-    /// Кнопка окошка вопроса.
-    Question(usize),
+    /// Место модального окошка.
+    Modal(ModalSpot),
     /// Строка списка поиска по проекту.
     Line(usize),
     /// Кнопка окошка поиска по файлу: 0 - к предыдущему, 1 - к следующему, 2 - закрыть.

@@ -37,8 +37,16 @@ pub struct Job {
 pub enum Written {
     /// Отметка записанного или отвергнутого файла.
     Stamped(PathBuf, Option<Stamp>),
-    /// По каждому файлу: состояние редактора, попавшее на диск, либо текст ошибки.
-    Saved(Vec<(PathBuf, Result<u64, String>)>),
+    /// По каждому файлу: состояние редактора, попавшее на диск, либо отказ.
+    Saved(Vec<(PathBuf, Result<u64, Refused>)>),
+}
+
+/// Почему файл не записан.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// Файл на диске изменён вне редактора: запись затёрла бы чужое.
+    Changed,
+    Failed(String),
 }
 
 /// Пишет файлы `jobs` в фоновом потоке: отметку каждого записанного или отвергнутого файла
@@ -60,21 +68,18 @@ pub fn spawn(jobs: Vec<Job>, proxy: Proxy<Written>) -> JoinHandle<()> {
 }
 
 /// Пишет файл задания и возвращает записанное состояние текста. Файл на диске не тот, что
-/// редактор читал или писал, - отказ: запись затёрла бы чужие изменения. Отметку вызывающий
-/// обновляет, и повторное сохранение пишет.
-fn save(job: &Job) -> Result<u64, String> {
+/// редактор читал или писал, - отказ: запись затёрла бы чужие изменения; писать ли поверх,
+/// спрашивает вызывающий.
+fn save(job: &Job) -> Result<u64, Refused> {
     let path = job.snapshot.path();
     let now = stamp(path);
     if now.is_some() && job.known.is_some() && now != job.known {
-        return Err(format!(
-            "{} изменён на диске вне редактора: Ctrl+S ещё раз запишет поверх",
-            path.display()
-        ));
+        return Err(Refused::Changed);
     }
 
-    write(&job.snapshot)
-        .map(|()| job.state)
-        .map_err(|error| format!("не удалось сохранить {}: {error}", path.display()))
+    write(&job.snapshot).map(|()| job.state).map_err(|error| {
+        Refused::Failed(format!("не удалось сохранить {}: {error}", path.display()))
+    })
 }
 
 /// Номер записи в имени временного файла.
@@ -201,7 +206,7 @@ mod tests {
         fs::remove_dir_all(&directory).unwrap();
 
         assert_eq!(unchanged, Ok(7));
-        assert!(refused.unwrap_err().contains("изменён на диске"));
+        assert_eq!(refused, Err(Refused::Changed));
         assert_eq!(text, "чужое, длиннее");
     }
 

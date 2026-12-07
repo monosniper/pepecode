@@ -1,0 +1,469 @@
+//! Модальные окошки: несохранённые правки при закрытии вкладок и окна, удаление в корзину;
+//! клавиши и нажатия всех окошек, включая вопрос о файле на диске.
+
+use std::path::{Path, PathBuf};
+
+use winit::{
+    event_loop::ActiveEventLoop,
+    keyboard::{Key, NamedKey},
+};
+
+use super::{App, Next};
+use crate::paint::{self, Focus, ModalSpot, Role};
+
+/// Кнопки окошка несохранённых правок.
+const DISCARD: usize = 0;
+const CANCEL: usize = 1;
+const SAVE: usize = 2;
+
+/// Подпись под списком, когда клавиши у флажков.
+const LIST_NOTE: &str = "Enter не нажимает кнопку: Tab - к кнопке";
+
+/// О чём спрашивает окошко.
+pub(super) enum Kind {
+    /// Закрытие окна (`exit`) или вкладок с несохранёнными правками: файлы и флажки "сохранить".
+    Unsaved {
+        exit: bool,
+        files: Vec<(PathBuf, bool)>,
+    },
+    /// Убрать путь в корзину; `dir` - каталог.
+    Trash(PathBuf, bool),
+}
+
+pub(super) struct Modal {
+    pub(super) kind: Kind,
+    pub(super) focus: Focus,
+}
+
+/// Окошко с готовыми текстами для отрисовки.
+pub(super) struct View {
+    pub(super) width: f32,
+    pub(super) warning: bool,
+    pub(super) title: &'static str,
+    pub(super) close: bool,
+    pub(super) name: String,
+    pub(super) text: &'static str,
+    /// Имя, каталог, флажок.
+    pub(super) checks: Vec<(String, String, bool)>,
+    pub(super) buttons: Vec<(String, Role)>,
+    pub(super) focus: Focus,
+}
+
+impl View {
+    /// Рисует окошко на холсте `canvas`.
+    pub(super) fn paint(
+        &self,
+        painter: &mut paint::Painter,
+        canvas: &mut paint::Canvas,
+        scale: f32,
+    ) {
+        let checks: Vec<paint::Check> = (self.checks.iter())
+            .map(|(name, dir, on)| paint::Check { name, dir, on: *on })
+            .collect();
+        let buttons: Vec<(&str, Role)> = (self.buttons.iter())
+            .map(|(label, role)| (label.as_str(), *role))
+            .collect();
+        let dialog = paint::Dialog {
+            width: self.width,
+            warning: self.warning,
+            title: self.title,
+            close: self.close,
+            name: &self.name,
+            text: self.text,
+            checks: &checks,
+            note: if matches!(self.focus, Focus::Row(_)) {
+                LIST_NOTE
+            } else {
+                ""
+            },
+            buttons: &buttons,
+            focus: self.focus,
+        };
+        painter.modal(canvas, scale, &dialog);
+    }
+}
+
+/// Что сделать по клавише в окошке.
+#[derive(Debug, PartialEq)]
+pub(super) enum Act {
+    Stay,
+    /// Выбор сдвинулся.
+    Moved(Focus),
+    Press(usize),
+    Toggle(usize),
+}
+
+/// Клавиша `key` в окошке со строками `rows` и кнопками `buttons`; `cancel` - кнопка Esc.
+/// Tab ходит по списку и кнопкам, стрелки - внутри списка или ряда кнопок, Enter нажимает
+/// выбранную кнопку, пробел - кнопку или флажок.
+pub(super) fn key(
+    focus: Focus,
+    key: &Key,
+    shift: bool,
+    (rows, buttons, cancel): (usize, usize, Option<usize>),
+) -> Act {
+    let list = usize::from(rows > 0);
+    let stops = buttons + list;
+    let stop = match focus {
+        Focus::Row(_) => 0,
+        Focus::Button(index) => index + list,
+    };
+    let to_stop = |stop: usize| match stop < list {
+        true => Focus::Row(0),
+        false => Focus::Button(stop - list),
+    };
+    let named = match key {
+        Key::Named(named) => *named,
+        Key::Character(text) if text == " " => NamedKey::Space,
+        _ => return Act::Stay,
+    };
+    match (named, focus) {
+        (NamedKey::Escape, _) => cancel.map_or(Act::Stay, Act::Press),
+        (NamedKey::Tab, _) if stops > 0 => {
+            let step = if shift { stops - 1 } else { 1 };
+            Act::Moved(to_stop((stop + step) % stops))
+        }
+        (NamedKey::ArrowLeft, Focus::Button(index)) if buttons > 0 => {
+            Act::Moved(Focus::Button((index + buttons - 1) % buttons))
+        }
+        (NamedKey::ArrowRight, Focus::Button(index)) if buttons > 0 => {
+            Act::Moved(Focus::Button((index + 1) % buttons))
+        }
+        (NamedKey::ArrowUp, Focus::Row(row)) => Act::Moved(Focus::Row(row.saturating_sub(1))),
+        (NamedKey::ArrowDown, Focus::Row(row)) => Act::Moved(Focus::Row((row + 1).min(rows - 1))),
+        (NamedKey::Space, Focus::Row(row)) => Act::Toggle(row),
+        (NamedKey::Space | NamedKey::Enter, Focus::Button(index)) => Act::Press(index),
+        _ => Act::Stay,
+    }
+}
+
+/// Что выбрано в окошке несохранённых правок.
+#[derive(Debug, PartialEq)]
+enum Decision {
+    Cancel,
+    /// Правки всех файлов пропадают.
+    Discard,
+    /// Записать отмеченные файлы, правки остальных пропадают.
+    Save(Vec<PathBuf>, Vec<PathBuf>),
+}
+
+fn decide(files: &[(PathBuf, bool)], button: usize) -> Decision {
+    let (on, off): (Vec<_>, Vec<_>) = files.iter().partition(|(_, on)| *on);
+    let paths =
+        |files: Vec<&(PathBuf, bool)>| files.into_iter().map(|(path, _)| path.clone()).collect();
+    match button {
+        CANCEL => Decision::Cancel,
+        SAVE if !on.is_empty() => Decision::Save(paths(on), paths(off)),
+        DISCARD | SAVE => Decision::Discard,
+        _ => Decision::Cancel,
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Надпись основной кнопки окошка несохранённых правок по флажкам.
+fn save_label(exit: bool, files: &[(PathBuf, bool)]) -> String {
+    let verb = if exit { "выйти" } else { "закрыть" };
+    let total = files.len();
+    let on = files.iter().filter(|(_, on)| *on).count();
+    match (on, total - on) {
+        (0, _) if exit => "Выйти без сохранения".into(),
+        (0, _) => "Закрыть без сохранения".into(),
+        (1, 0) => format!("Сохранить и {verb}"),
+        (on, 0) => format!("Сохранить {on} и {verb}"),
+        (on, 1) => {
+            let skipped = files.iter().find(|(_, on)| !on).map(|(path, _)| path);
+            format!(
+                "Сохранить {on}, без {}",
+                skipped.map(|path| file_name(path)).unwrap_or_default()
+            )
+        }
+        (on, _) => format!("Сохранить {on} из {total}"),
+    }
+}
+
+impl Modal {
+    /// Строк списка, кнопок и кнопка Esc.
+    fn shape(&self) -> (usize, usize, Option<usize>) {
+        match &self.kind {
+            Kind::Unsaved { files, .. } => (files.len(), 3, Some(CANCEL)),
+            Kind::Trash(..) => (0, 2, Some(0)),
+        }
+    }
+
+    pub(super) fn view(&self, root: &Path) -> View {
+        match &self.kind {
+            Kind::Unsaved { exit, files } => View {
+                width: 560.0,
+                warning: false,
+                title: match exit {
+                    true => "Сохранить изменения перед выходом?",
+                    false => "Сохранить изменения перед закрытием?",
+                },
+                close: true,
+                name: String::new(),
+                text: "несохранённые правки пропадут",
+                checks: (files.iter())
+                    .map(|(path, on)| {
+                        let dir = path
+                            .parent()
+                            .map(|dir| dir.strip_prefix(root).unwrap_or(dir));
+                        let dir = dir.map(|dir| dir.display().to_string()).unwrap_or_default();
+                        (file_name(path), dir, *on)
+                    })
+                    .collect(),
+                buttons: vec![
+                    ("Не сохранять".into(), Role::Danger),
+                    ("Отменить".into(), Role::Secondary),
+                    (save_label(*exit, files), Role::Primary),
+                ],
+                focus: self.focus,
+            },
+            Kind::Trash(path, dir) => View {
+                width: 480.0,
+                warning: false,
+                title: "Убрать в корзину?",
+                close: true,
+                name: file_name(path),
+                text: match dir {
+                    true => "уберётся в корзину со всем содержимым",
+                    false => "уберётся в корзину",
+                },
+                checks: Vec::new(),
+                buttons: vec![
+                    ("Отменить".into(), Role::Secondary),
+                    ("В корзину".into(), Role::Primary),
+                ],
+                focus: self.focus,
+            },
+        }
+    }
+}
+
+impl App {
+    /// Окошко о несохранённых правках файлов `paths` при закрытии окна (`exit`) или вкладок.
+    pub(super) fn ask_unsaved(&mut self, exit: bool, paths: Vec<PathBuf>) {
+        // Повторное закрытие окна не сбрасывает уже отмеченное.
+        if exit
+            && matches!(
+                &self.modal,
+                Some(Modal {
+                    kind: Kind::Unsaved { exit: true, .. },
+                    ..
+                })
+            )
+        {
+            return;
+        }
+        let files = paths.into_iter().map(|path| (path, true)).collect();
+        self.open_modal(Kind::Unsaved { exit, files }, Focus::Button(SAVE));
+    }
+
+    /// Окошко удаления `path` в корзину.
+    pub(super) fn ask_trash(&mut self, path: PathBuf, dir: bool) {
+        self.open_modal(Kind::Trash(path, dir), Focus::Button(1));
+    }
+
+    fn open_modal(&mut self, kind: Kind, focus: Focus) {
+        self.menu = None;
+        self.modal = Some(Modal { kind, focus });
+        self.redraw();
+    }
+
+    /// Окошко для отрисовки: окна либо вопрос о файле показанной вкладки.
+    pub(super) fn modal_view(&self) -> Option<View> {
+        self.modal
+            .as_ref()
+            .map(|modal| modal.view(self.tree.root()))
+    }
+
+    /// Клавиша при открытом окошке окна.
+    pub(super) fn modal_key(&mut self, pressed: &Key, event_loop: &ActiveEventLoop) {
+        let Some(modal) = &self.modal else {
+            return;
+        };
+        let shift = self.mouse.modifiers.shift_key();
+        match key(modal.focus, pressed, shift, modal.shape()) {
+            Act::Stay => {}
+            Act::Moved(focus) => {
+                if let Some(modal) = &mut self.modal {
+                    modal.focus = focus;
+                }
+                self.redraw();
+            }
+            Act::Press(button) => self.modal_press(button, event_loop),
+            Act::Toggle(row) => self.modal_toggle(row),
+        }
+    }
+
+    /// Нажатие в окошке: окна, если оно открыто, иначе вопроса о файле.
+    pub(super) fn modal_click(&mut self, spot: ModalSpot, event_loop: &ActiveEventLoop) {
+        if self.modal.is_none() {
+            if let ModalSpot::Button(button) = spot {
+                self.answer(button, event_loop);
+            }
+            return;
+        }
+        match spot {
+            ModalSpot::Button(button) => self.modal_press(button, event_loop),
+            ModalSpot::Check(row) => self.modal_toggle(row),
+            ModalSpot::Close => {
+                self.modal = None;
+                self.redraw();
+            }
+        }
+    }
+
+    fn modal_toggle(&mut self, row: usize) {
+        if let Some(Modal {
+            kind: Kind::Unsaved { files, .. },
+            ..
+        }) = &mut self.modal
+            && let Some((_, on)) = files.get_mut(row)
+        {
+            *on = !*on;
+        }
+        self.redraw();
+    }
+
+    fn modal_press(&mut self, button: usize, event_loop: &ActiveEventLoop) {
+        let Some(modal) = self.modal.take() else {
+            return;
+        };
+        self.redraw();
+        match modal.kind {
+            Kind::Trash(path, _) if button == 1 => self.trash_now(path),
+            Kind::Trash(..) => {}
+            Kind::Unsaved { exit, files } => match (decide(&files, button), exit) {
+                (Decision::Cancel, _) => {}
+                (Decision::Discard, true) => self.follow(Next::Exit, event_loop),
+                (Decision::Discard, false) => {
+                    let paths: Vec<PathBuf> = files.into_iter().map(|(path, _)| path).collect();
+                    self.drop_tabs(&paths);
+                }
+                (Decision::Save(on, _), true) => {
+                    let next = self.guard.quit(on);
+                    self.follow(next, event_loop);
+                }
+                (Decision::Save(on, off), false) => {
+                    self.drop_tabs(&off);
+                    self.file_ops.closing.extend(on.iter().cloned());
+                    let next = self.guard.save(Some(on));
+                    self.follow(next, event_loop);
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(marks: &[bool]) -> Vec<(PathBuf, bool)> {
+        let names = ["a.php", "b.php", "sessions.md"];
+        (names.iter().zip(marks))
+            .map(|(name, on)| (PathBuf::from(name), *on))
+            .collect()
+    }
+
+    #[test]
+    fn unsaved_buttons_follow_the_checks() {
+        let all = files(&[true, true, true]);
+        assert_eq!(decide(&all, CANCEL), Decision::Cancel);
+        assert_eq!(decide(&all, DISCARD), Decision::Discard);
+        let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            decide(&all, SAVE),
+            Decision::Save(paths(&["a.php", "b.php", "sessions.md"]), vec![])
+        );
+        let some = files(&[true, false, true]);
+        assert_eq!(
+            decide(&some, SAVE),
+            Decision::Save(paths(&["a.php", "sessions.md"]), paths(&["b.php"]))
+        );
+        // Без флажков основная кнопка - то же, что "Не сохранять".
+        assert_eq!(decide(&files(&[false, false]), SAVE), Decision::Discard);
+    }
+
+    #[test]
+    fn save_label_tells_what_will_be_saved() {
+        assert_eq!(
+            save_label(true, &files(&[true, true, true])),
+            "Сохранить 3 и выйти"
+        );
+        assert_eq!(save_label(false, &files(&[true])), "Сохранить и закрыть");
+        assert_eq!(
+            save_label(true, &files(&[true, true, false])),
+            "Сохранить 2, без sessions.md"
+        );
+        assert_eq!(
+            save_label(true, &files(&[true, false, false])),
+            "Сохранить 1 из 3"
+        );
+        assert_eq!(
+            save_label(true, &files(&[false, false])),
+            "Выйти без сохранения"
+        );
+        assert_eq!(
+            save_label(false, &files(&[false])),
+            "Закрыть без сохранения"
+        );
+    }
+
+    #[test]
+    fn keys_walk_the_list_and_buttons() {
+        let tab = Key::Named(NamedKey::Tab);
+        let enter = Key::Named(NamedKey::Enter);
+        let escape = Key::Named(NamedKey::Escape);
+        let space = Key::Character(" ".into());
+        let shape = (3, 3, Some(CANCEL));
+        // Enter нажимает выбранную кнопку, Esc - отмену.
+        assert_eq!(
+            key(Focus::Button(SAVE), &enter, false, shape),
+            Act::Press(SAVE)
+        );
+        assert_eq!(
+            key(Focus::Row(1), &escape, false, shape),
+            Act::Press(CANCEL)
+        );
+        // Tab: последняя кнопка - к списку, список - к первой кнопке; Shift+Tab - обратно.
+        assert_eq!(
+            key(Focus::Button(SAVE), &tab, false, shape),
+            Act::Moved(Focus::Row(0))
+        );
+        assert_eq!(
+            key(Focus::Row(2), &tab, false, shape),
+            Act::Moved(Focus::Button(0))
+        );
+        assert_eq!(
+            key(Focus::Row(0), &tab, true, shape),
+            Act::Moved(Focus::Button(SAVE))
+        );
+        // В списке Enter кнопку не нажимает, пробел переключает флажок, стрелки не выходят за край.
+        assert_eq!(key(Focus::Row(1), &enter, false, shape), Act::Stay);
+        assert_eq!(key(Focus::Row(1), &space, false, shape), Act::Toggle(1));
+        let down = Key::Named(NamedKey::ArrowDown);
+        assert_eq!(
+            key(Focus::Row(2), &down, false, shape),
+            Act::Moved(Focus::Row(2))
+        );
+        // Без списка Tab ходит по кнопкам по кругу, без кнопки отмены Esc ничего не делает.
+        let shape = (0, 2, None);
+        assert_eq!(
+            key(Focus::Button(1), &tab, false, shape),
+            Act::Moved(Focus::Button(0))
+        );
+        assert_eq!(key(Focus::Button(1), &escape, false, shape), Act::Stay);
+        let left = Key::Named(NamedKey::ArrowLeft);
+        assert_eq!(
+            key(Focus::Button(0), &left, false, shape),
+            Act::Moved(Focus::Button(1))
+        );
+    }
+}

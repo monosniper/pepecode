@@ -115,7 +115,6 @@ impl App {
 
     /// Insert в панели файлов: строка ввода имени нового файла или каталога.
     pub(super) fn ask_create(&mut self) {
-        self.file_ops.doomed = None;
         self.file_ops.target = self.base();
         self.find.prompt = Some(Prompt::new(Ask::Create, String::new()));
         self.redraw();
@@ -127,7 +126,6 @@ impl App {
             .tree
             .selected()
             .and_then(|row| self.tree.nodes().get(row));
-        self.file_ops.doomed = None;
         if let Some(node) = node {
             self.file_ops.target = node.path.clone();
             self.find.prompt = Some(Prompt::new(Ask::Rename, node.name().into_owned()));
@@ -187,14 +185,15 @@ impl App {
         });
     }
 
-    /// Delete в панели файлов: первое нажатие спрашивает, второе убирает выбранное в корзину.
-    /// Файл с несохранёнными правками не удаляется.
+    /// Delete в панели файлов: окошко спрашивает, убрать ли выбранное в корзину. Файл с
+    /// несохранёнными правками не удаляется.
     pub(super) fn trash(&mut self) {
         let node = self
             .tree
             .selected()
             .and_then(|row| self.tree.nodes().get(row));
-        let Some((path, name)) = node.map(|node| (node.path.clone(), node.name().into_owned()))
+        let Some((path, name, dir)) =
+            node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
         else {
             return;
         };
@@ -207,14 +206,11 @@ impl App {
                 "в \"{name}\" несохранённые правки: сначала сохраните или закройте вкладку"
             ));
         }
-        if self.file_ops.doomed.as_ref() != Some(&path) {
-            self.say(format!(
-                "убрать \"{name}\" в корзину? Delete ещё раз - убрать"
-            ));
-            self.file_ops.doomed = Some(path);
-            return;
-        }
-        self.file_ops.doomed = None;
+        self.ask_trash(path, dir);
+    }
+
+    /// Убирает `path` в корзину в фоновом потоке.
+    pub(super) fn trash_now(&mut self, path: PathBuf) {
         self.file(move || {
             let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
             match process::call("gio", &trash, None, None, LOCAL) {
@@ -325,8 +321,15 @@ impl App {
     }
 
     /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
-    pub(super) fn saved(&mut self, saved: Vec<(PathBuf, Result<u64, String>)>) -> Option<String> {
-        let (written, failure) = super::status::tally(saved);
+    pub(super) fn saved(
+        &mut self,
+        saved: Vec<(PathBuf, Result<u64, crate::save::Refused>)>,
+    ) -> Option<String> {
+        let (written, changed, failure) = super::status::tally(saved);
+        // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх.
+        for path in changed {
+            self.file_ops.disk.insert(path, super::disk::Disk::Changed);
+        }
         for (path, state) in written {
             // Вкладку закрыли, пока файл писался.
             let Some(index) = self.tab_of(&path) else {
@@ -370,18 +373,16 @@ fn failure(path: &Path, error: io::Error) -> String {
 pub(super) struct FileOps {
     /// Каталог, в котором строка ввода создаёт новое, либо путь, который она переименовывает.
     pub(super) target: PathBuf,
-    /// Путь, удаление которого ждёт второго нажатия Delete.
-    pub(super) doomed: Option<PathBuf>,
-    /// Вкладка файла с правками, закрытие которой уже предупредило: второе закрывает.
-    pub(super) closing: Option<PathBuf>,
+    /// Вкладки, которые закроются после записи их файлов.
+    pub(super) closing: Vec<PathBuf>,
     /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
     pub(super) stamps: HashMap<PathBuf, Stamp>,
     /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
     pub(super) writing: HashMap<PathBuf, std::time::Instant>,
     /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
     pub(super) disk: HashMap<PathBuf, super::disk::Disk>,
-    /// Выбранная кнопка вопроса о файле.
-    pub(super) answer_at: usize,
+    /// Выбранная кнопка вопроса о файле; `None` - основная.
+    pub(super) answer_at: Option<usize>,
 }
 
 #[cfg(test)]

@@ -1,55 +1,132 @@
-//! Окошко вопроса посреди редактора по доскам "Файл изменён на диске" и "Файл удалён":
-//! затемнение, поднятое окно 540 с тенью e2, значок и заголовок 16/22, пояснение 13/20 с
-//! переносом по измеренной ширине, кнопки справа - выбранная клавишами основная.
+//! Модальное окошко посреди окна по ДС (`pc-modal`): затемнение, поднятое окно с тенью e2,
+//! значок, заголовок 16/22 и кнопка закрытия, пояснение 13/20 с переносом по измеренной ширине
+//! (первой строкой может идти имя файла плашкой кода), список файлов с флажками, подпись и ряд
+//! кнопок: тихие и опасная слева, вторичная и основная справа, выбранная клавишами - в кольце.
 
 use winit::window::CursorIcon;
 
 use super::{
-    Area, Canvas, Face, Layer, Painter, Rect, Target, blend, button::Ghost, float::Lift, icons,
-    size,
+    Area, Canvas, FILL_HOVER, Face, Layer, Painter, Rect, Target, blend, button::Ghost,
+    float::Lift, icons, size,
 };
 
-/// Размеры доски при масштабе 1: ширина 540, поля 20/24/16, шапка 24, промежутки 8 и 20,
-/// строка пояснения 20, кнопки 32 с полями 16 через 8.
-const WIDTH: f32 = 540.0;
+/// Размеры доски при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка
+/// пояснения 20, строки списка 24 с полями 12, кнопки 32 (тихие 28) с полями 16 (12) через 8.
 const PAD_TOP: f32 = 20.0;
 const PAD_SIDE: f32 = 24.0;
 const PAD_BOTTOM: f32 = 16.0;
 const HEAD: f32 = 24.0;
 const HEAD_GAP: f32 = 8.0;
 const BODY_LINE: f32 = 20.0;
+const LIST_GAP: f32 = 12.0;
+const LIST_PAD: f32 = 12.0;
+const ROW: f32 = 24.0;
+const CHECK: f32 = 16.0;
+const NOTE_GAP: f32 = 8.0;
+const NOTE: f32 = 16.0;
 const FOOT_GAP: f32 = 20.0;
 const BUTTON: f32 = 32.0;
-const BUTTON_PAD: f32 = 16.0;
+const BUTTON_SMALL: f32 = 28.0;
 const BUTTON_GAP: f32 = 8.0;
 
-/// Вопрос для отрисовки: заголовок, имя файла, пояснение после него, кнопки.
-pub type Dialog<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
+/// Вид кнопки окошка.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Role {
+    /// Без подложки, слева (`pc-btn-quiet`).
+    Quiet,
+    /// Без подложки, красная надпись, слева (`pc-btn-danger-quiet`).
+    Danger,
+    /// С рамкой, справа (`pc-btn-secondary`).
+    Secondary,
+    /// Залитая, справа; клавиша Enter на ней, когда она выбрана (`pc-btn-primary`).
+    Primary,
+}
 
-/// Где стоит окошко, строки пояснения и кнопки.
+impl Role {
+    fn left(self) -> bool {
+        matches!(self, Role::Quiet | Role::Danger)
+    }
+}
+
+/// Что выбрано клавишами: строка списка или кнопка.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Focus {
+    Row(usize),
+    Button(usize),
+}
+
+/// Место в окошке для карты кадра.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModalSpot {
+    Button(usize),
+    /// Строка списка с флажком.
+    Check(usize),
+    /// Кнопка закрытия в шапке.
+    Close,
+}
+
+/// Строка списка: имя файла, каталог приглушённо, флажок.
+pub struct Check<'a> {
+    pub name: &'a str,
+    pub dir: &'a str,
+    pub on: bool,
+}
+
+/// Окошко для отрисовки.
+pub struct Dialog<'a> {
+    /// Ширина при масштабе 1.
+    pub width: f32,
+    /// Значок предупреждения перед заголовком.
+    pub warning: bool,
+    pub title: &'a str,
+    /// Есть кнопка закрытия: окошко закрывается и по Esc.
+    pub close: bool,
+    /// Имя файла плашкой кода в начале пояснения; пустое - без плашки.
+    pub name: &'a str,
+    pub text: &'a str,
+    pub checks: &'a [Check<'a>],
+    /// Подпись под списком приглушённо; пустая - без неё.
+    pub note: &'a str,
+    pub buttons: &'a [(&'a str, Role)],
+    pub focus: Focus,
+}
+
+/// Где стоят части окошка.
 struct Place {
     rect: Rect,
-    /// Строки пояснения: первая начинается после имени файла.
+    /// Строки пояснения: первая начинается после плашки имени.
     lines: Vec<String>,
-    /// Ширина плашки имени файла.
+    /// Ширина плашки имени, ноль - без неё.
     chip: f32,
-    /// Левый и правый край каждой кнопки.
-    buttons: Vec<(f32, f32)>,
-    /// Верх ряда кнопок.
-    foot: i32,
+    /// Верх рамки списка.
+    list: i32,
+    /// Верх подписи.
+    note: i32,
+    /// Место каждой кнопки.
+    buttons: Vec<Rect>,
+    /// Клавиша Enter на выбранной основной кнопке.
+    enter: bool,
+}
+
+/// Ширина места под клавишу Enter на кнопке и отступ до неё.
+fn enter_room(painter: &mut Painter, scale: f32) -> f32 {
+    painter.kbd_width("Enter", scale) + 6.0 * scale
 }
 
 impl Painter {
-    fn place(&mut self, scale: f32, (_, name, text, buttons): Dialog, area: Area) -> Place {
-        let width = (WIDTH * scale)
+    fn place(&mut self, scale: f32, dialog: &Dialog, area: Area) -> Place {
+        let width = (dialog.width * scale)
             .min(area.width as f32 - 16.0 * scale)
             .max(0.0);
         let room = width - 2.0 * PAD_SIDE * scale;
-        let chip = self.measure(Face::Mono, name, scale) + 8.0 * scale;
+        let chip = match dialog.name.is_empty() {
+            true => 0.0,
+            false => self.measure(Face::Mono, dialog.name, scale) + 8.0 * scale,
+        };
         // Пояснение переносится по словам; первая строка - после плашки имени.
         let mut lines = vec![String::new()];
-        let mut used = chip + 4.0 * scale;
-        for word in text.split_inclusive(' ') {
+        let mut used = if chip > 0.0 { chip + 4.0 * scale } else { 0.0 };
+        for word in dialog.text.split_inclusive(' ') {
             let wide = self.measure(Face::Body, word, scale);
             if used + wide > room && !lines.last().is_some_and(String::is_empty) {
                 lines.push(String::new());
@@ -58,23 +135,69 @@ impl Painter {
             lines.last_mut().expect("строк хотя бы одна").push_str(word);
             used += wide;
         }
-        let body = lines.len() as f32 * BODY_LINE * scale;
-        let height = (PAD_TOP + HEAD + HEAD_GAP + FOOT_GAP + BUTTON + PAD_BOTTOM) * scale + body;
+        if chip == 0.0 && dialog.text.is_empty() {
+            lines.clear();
+        }
+        let mut height =
+            (PAD_TOP + HEAD + HEAD_GAP) * scale + lines.len() as f32 * BODY_LINE * scale;
+        let list = height;
+        if !dialog.checks.is_empty() {
+            height +=
+                (LIST_GAP + 2.0 * LIST_PAD) * scale + dialog.checks.len() as f32 * ROW * scale;
+        }
+        let note = height + NOTE_GAP * scale;
+        if !dialog.note.is_empty() {
+            height += (NOTE_GAP + NOTE) * scale;
+        }
+        height += (FOOT_GAP + BUTTON + PAD_BOTTOM) * scale;
         let left = ((area.width as f32 - width) / 2.0).max(0.0);
         let top = ((area.height as f32 - height) / 3.0).max(0.0) as i32;
         let foot = top + (height - (PAD_BOTTOM + BUTTON) * scale) as i32;
-        // Кнопки прижаты к правому краю.
-        let mut right = left + width - PAD_SIDE * scale;
-        let mut places: Vec<(f32, f32)> = (buttons.iter().rev())
-            .map(|label| {
-                let size = self.measure(Face::Strong, label, scale) + 2.0 * BUTTON_PAD * scale;
-                let place = (right - size, right);
-                right -= size + BUTTON_GAP * scale;
-
-                place
+        let enter = matches!(dialog.focus, Focus::Button(index)
+            if dialog.buttons.get(index).is_some_and(|(_, role)| *role == Role::Primary));
+        let enter_room = enter_room(self, scale);
+        let mut sizes: Vec<f32> = (dialog.buttons.iter().enumerate())
+            .map(|(index, (label, role))| {
+                let pad = if role.left() { 12.0 } else { 16.0 };
+                let kbd = match enter && dialog.focus == Focus::Button(index) {
+                    true => enter_room,
+                    false => 0.0,
+                };
+                self.measure(Face::Strong, label, scale) + 2.0 * pad * scale + kbd
             })
             .collect();
-        places.reverse();
+        // Тихие и опасная - от левого края, остальные прижаты к правому.
+        let mut places = vec![
+            Rect {
+                left: 0.0,
+                top: foot,
+                width: 0.0,
+                height: 0
+            };
+            sizes.len()
+        ];
+        let mut from = left + PAD_SIDE * scale;
+        let mut to = left + width - PAD_SIDE * scale;
+        for (index, (_, role)) in dialog.buttons.iter().enumerate() {
+            if role.left() {
+                places[index].left = from;
+                from += sizes[index] + BUTTON_GAP * scale;
+            }
+        }
+        for (index, (_, role)) in dialog.buttons.iter().enumerate().rev() {
+            if !role.left() {
+                places[index].left = to - sizes[index];
+                to -= sizes[index] + BUTTON_GAP * scale;
+            }
+        }
+        for ((place, width), (_, role)) in
+            places.iter_mut().zip(sizes.drain(..)).zip(dialog.buttons)
+        {
+            let tall = if role.left() { BUTTON_SMALL } else { BUTTON };
+            place.width = width;
+            place.height = size(tall, scale);
+            place.top = foot + ((BUTTON - tall) / 2.0 * scale) as i32;
+        }
 
         Place {
             rect: Rect {
@@ -85,19 +208,30 @@ impl Painter {
             },
             lines,
             chip,
+            list: top + (list + LIST_GAP * scale) as i32,
+            note: top + note as i32,
             buttons: places,
-            foot,
+            enter,
         }
     }
 
-    /// Рисует окошко над затемнённым редактором: кнопка `focused` выбрана клавишами (основная,
-    /// в кольце фокуса), под указателем - подсвечена.
-    pub fn question(&mut self, canvas: &mut Canvas, scale: f32, dialog: Dialog, focused: usize) {
+    /// Кольцо фокуса (`focus-ring`) вокруг места `rect` со скруглением `radius` на поверхности
+    /// `surface`.
+    fn focus_ring(&self, canvas: &mut Canvas, scale: f32, rect: Rect, radius: f32, surface: u32) {
+        let ring = 3.0 * scale;
+        let outer = rect.height + 2 * ring as usize;
+        let glow = (rect.left - ring, rect.right() + ring);
+        let top = rect.top - ring as i32;
+        canvas.round(glow, top, outer, radius + ring, self.theme.accent);
+        let gap = (rect.left - 1.0, rect.right() + 1.0);
+        canvas.round(gap, rect.top - 1, rect.height + 2, radius + 1.0, surface);
+    }
+
+    /// Рисует окошко `dialog` над затемнённым холстом: под ним ничего не нажимается.
+    pub fn modal(&mut self, canvas: &mut Canvas, scale: f32, dialog: &Dialog) {
         let theme = self.theme;
         let place = self.place(scale, dialog, canvas.area);
-        let (title, name, _, buttons) = dialog;
         let canvas = &mut canvas.above(Layer::Modal);
-        // Затемнённый редактор под окошком не нажимается.
         let whole = Rect {
             left: 0.0,
             top: 0,
@@ -107,100 +241,252 @@ impl Painter {
         self.surface(canvas, whole);
         self.scrim(canvas, scale, Some((place.rect, Lift::High)));
         self.float(canvas, scale, place.rect, Lift::High);
-        let Rect { left, top, .. } = place.rect;
+        let Rect {
+            left, top, width, ..
+        } = place.rect;
         let x = left + PAD_SIDE * scale;
         let head = top + (PAD_TOP * scale) as i32;
         let head_tall = size(HEAD, scale);
-        let sign_top = Face::Icon.centered(head, head_tall, scale);
-        self.sign(canvas, scale, icons::WARNING, x, sign_top, theme.warning);
-        let title_left = x + self.sign_width(scale, icons::WARNING) + 8.0 * scale;
+        let mut title_left = x;
+        if dialog.warning {
+            let sign_top = Face::Icon.centered(head, head_tall, scale);
+            self.sign(canvas, scale, icons::WARNING, x, sign_top, theme.warning);
+            title_left += self.sign_width(scale, icons::WARNING) + 8.0 * scale;
+        }
         let title_top = Face::Dialog.centered(head, head_tall, scale);
-        self.write(
-            canvas,
-            scale,
-            Face::Dialog,
-            title,
-            (title_left, title_top),
-            theme.text,
-        );
+        let at = (title_left, title_top);
+        self.write(canvas, scale, Face::Dialog, dialog.title, at, theme.text);
+        if dialog.close {
+            let ghost = Ghost {
+                rect: Rect {
+                    left: left + width - (PAD_SIDE - 4.0 + HEAD) * scale,
+                    top: head,
+                    width: HEAD * scale,
+                    height: head_tall,
+                },
+                radius: 4.0,
+                surface: theme.raised,
+                target: Target::Modal(ModalSpot::Close),
+            };
+            self.icon_button(canvas, scale, icons::CLOSE, ghost, false);
+        }
         let line = size(BODY_LINE, scale);
         let body = head + (head_tall as f32 + HEAD_GAP * scale) as i32;
-        // Имя файла - плашкой кода, пояснение - следом.
-        let chip_top = body + (line as i32 - size(18.0, scale) as i32) / 2;
-        let fill = blend(theme.raised, theme.text, super::FILL_HOVER);
-        canvas.round(
-            (x, x + place.chip),
-            chip_top,
-            size(18.0, scale),
-            4.0 * scale,
-            fill,
-        );
-        let name_top = Face::Mono.centered(body, line, scale);
-        self.write(
-            canvas,
-            scale,
-            Face::Mono,
-            name,
-            (x + 4.0 * scale, name_top),
-            theme.text,
-        );
+        if place.chip > 0.0 {
+            let chip_top = body + (line as i32 - size(18.0, scale) as i32) / 2;
+            let fill = blend(theme.raised, theme.text, FILL_HOVER);
+            let span = (x, x + place.chip);
+            canvas.round(span, chip_top, size(18.0, scale), 4.0 * scale, fill);
+            let name_top = Face::Mono.centered(body, line, scale);
+            let at = (x + 4.0 * scale, name_top);
+            self.write(canvas, scale, Face::Mono, dialog.name, at, theme.text);
+        }
         for (index, text) in place.lines.iter().enumerate() {
             let y = body + (index * line) as i32;
-            let from = if index == 0 {
-                x + place.chip + 4.0 * scale
-            } else {
-                x
+            let from = match index == 0 && place.chip > 0.0 {
+                true => x + place.chip + 4.0 * scale,
+                false => x,
             };
             let at = (from, Face::Body.centered(y, line, scale));
             self.write(canvas, scale, Face::Body, text.trim_end(), at, theme.muted);
         }
-        let tall = size(BUTTON, scale);
-        for (index, (&(from, to), label)) in place.buttons.iter().zip(buttons).enumerate() {
-            let hovered = self.hover == Target::Question(index);
+        if !dialog.checks.is_empty() {
+            self.checks(
+                canvas,
+                scale,
+                dialog,
+                (x, place.list),
+                width - 2.0 * PAD_SIDE * scale,
+            );
+        }
+        if !dialog.note.is_empty() {
+            let at = (
+                x,
+                Face::Caption.centered(place.note, size(NOTE, scale), scale),
+            );
+            self.write(canvas, scale, Face::Caption, dialog.note, at, theme.dim);
+        }
+        for (index, (rect, &(label, role))) in place.buttons.iter().zip(dialog.buttons).enumerate()
+        {
+            let target = Target::Modal(ModalSpot::Button(index));
+            let hovered = self.hover == target;
             let radius = 6.0 * scale;
-            let button = Rect {
-                left: from,
-                top: place.foot,
-                width: to - from,
-                height: tall,
-            };
-            let color = match index == focused {
-                true => {
-                    let target = Target::Question(index);
-                    self.hit(canvas, button, target, CursorIcon::Pointer);
-                    let ring = 3.0 * scale;
-                    let glow = (from - ring, to + ring);
-                    let outer = tall + 2 * ring as usize;
-                    canvas.round(
-                        glow,
-                        place.foot - ring as i32,
-                        outer,
-                        radius + ring,
-                        theme.accent,
-                    );
-                    let gap = (from - 1.0, to + 1.0);
-                    canvas.round(gap, place.foot - 1, tall + 2, radius + 1.0, theme.raised);
-                    let fill = if hovered {
-                        theme.primary_hover
-                    } else {
-                        theme.primary
-                    };
-                    canvas.round((from, to), place.foot, tall, radius, fill);
-                    theme.on_primary
-                }
-                false => {
+            let focused = dialog.focus == Focus::Button(index);
+            if focused {
+                self.focus_ring(canvas, scale, *rect, radius, theme.raised);
+            }
+            let span = (rect.left, rect.right());
+            let color = match role {
+                Role::Quiet | Role::Danger => {
                     let ghost = Ghost {
-                        rect: button,
+                        rect: *rect,
                         radius: 6.0,
                         surface: theme.raised,
-                        target: Target::Question(index),
+                        target,
                     };
-                    self.ghost(canvas, scale, ghost, false, theme.text)
+                    let color = self.ghost(canvas, scale, ghost, false, theme.text);
+                    if role == Role::Danger {
+                        theme.error
+                    } else {
+                        color
+                    }
+                }
+                Role::Secondary => {
+                    self.hit(canvas, *rect, target, CursorIcon::Pointer);
+                    canvas.round(span, rect.top, rect.height, radius, theme.control);
+                    let fill = match hovered {
+                        true => blend(theme.raised, theme.text, FILL_HOVER),
+                        false => theme.raised,
+                    };
+                    let inner = (rect.left + 1.0, rect.right() - 1.0);
+                    canvas.round(inner, rect.top + 1, rect.height - 2, radius - 1.0, fill);
+                    theme.text
+                }
+                Role::Primary => {
+                    self.hit(canvas, *rect, target, CursorIcon::Pointer);
+                    let fill = match hovered {
+                        true => theme.primary_hover,
+                        false => theme.primary,
+                    };
+                    canvas.round(span, rect.top, rect.height, radius, fill);
+                    theme.on_primary
                 }
             };
-            let text_top = Face::Strong.centered(place.foot, tall, scale);
-            let at = (from + BUTTON_PAD * scale, text_top);
-            self.write(canvas, scale, Face::Strong, *label, at, color);
+            let pad = if role.left() { 12.0 } else { 16.0 } * scale;
+            let text_top = Face::Strong.centered(rect.top, rect.height, scale);
+            let at = (rect.left + pad, text_top);
+            let wrote = self.write(canvas, scale, Face::Strong, label, at, color);
+            if focused && place.enter && role == Role::Primary {
+                let fill = if hovered {
+                    theme.primary_hover
+                } else {
+                    theme.primary
+                };
+                let spot = (at.0 + wrote + 6.0 * scale, rect.top, rect.height);
+                self.enter_key(canvas, scale, spot, fill);
+            }
+        }
+    }
+
+    /// Клавиша Enter на основной кнопке: обводка и надпись цветом надписи кнопки, приглушённо.
+    fn enter_key(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (x, top, height): (f32, i32, usize),
+        fill: u32,
+    ) {
+        let theme = self.theme;
+        let width = self.kbd_width("Enter", scale);
+        let tall = size(18.0, scale);
+        let y = top + (height as i32 - tall as i32) / 2;
+        let edge = blend(fill, theme.on_primary, 0xb3);
+        canvas.round((x, x + width), y, tall, 4.0 * scale, edge);
+        canvas.round(
+            (x + 1.0, x + width - 1.0),
+            y + 1,
+            tall - 2,
+            3.0 * scale,
+            fill,
+        );
+        let pad = (width - self.measure(Face::Small, "Enter", scale)) / 2.0;
+        let at = (x + pad, Face::Small.centered(y, tall, scale));
+        self.write(canvas, scale, Face::Small, "Enter", at, edge);
+    }
+
+    /// Список файлов с флажками в рамке (`rb-files`) с верхом `top` и шириной `width`.
+    fn checks(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        dialog: &Dialog,
+        (x, top): (f32, i32),
+        width: f32,
+    ) {
+        let theme = self.theme;
+        let pad = LIST_PAD * scale;
+        let row = size(ROW, scale);
+        let height = dialog.checks.len() * row + 2 * pad as usize;
+        let span = (x, x + width);
+        canvas.round(span, top, height, 10.0 * scale, theme.hair);
+        let inner = (x + 1.0, x + width - 1.0);
+        canvas.round(inner, top + 1, height - 2, 9.0 * scale, theme.inset);
+        let check = size(CHECK, scale);
+        for (index, item) in dialog.checks.iter().enumerate() {
+            let y = top + pad as i32 + (index * row) as i32;
+            let rect = Rect {
+                left: x + pad - 8.0 * scale,
+                top: y,
+                width: width - 2.0 * pad + 16.0 * scale,
+                height: row,
+            };
+            let target = Target::Modal(ModalSpot::Check(index));
+            self.hit(canvas, rect, target, CursorIcon::Pointer);
+            let hovered = self.hover == target;
+            if hovered {
+                let fill = blend(theme.inset, theme.text, FILL_HOVER);
+                let span = (rect.left, rect.right());
+                canvas.round(span, rect.top, rect.height, 4.0 * scale, fill);
+            }
+            let box_left = x + pad;
+            let box_top = y + (row as i32 - check as i32) / 2;
+            let place = Rect {
+                left: box_left,
+                top: box_top,
+                width: check as f32,
+                height: check,
+            };
+            let under = if hovered {
+                blend(theme.inset, theme.text, FILL_HOVER)
+            } else {
+                theme.inset
+            };
+            if dialog.focus == Focus::Row(index) {
+                self.focus_ring(canvas, scale, place, 4.0 * scale, under);
+            }
+            let span = (box_left, box_left + check as f32);
+            if item.on {
+                let fill = if hovered {
+                    theme.primary_hover
+                } else {
+                    theme.primary
+                };
+                canvas.round(span, box_top, check, 4.0 * scale, fill);
+                let sign = self.sign_width(scale, icons::CHECK);
+                let sign_left = box_left + (check as f32 - sign) / 2.0;
+                let sign_top = Face::Icon.centered(box_top, check, scale);
+                self.sign(
+                    canvas,
+                    scale,
+                    icons::CHECK,
+                    sign_left,
+                    sign_top,
+                    theme.on_primary,
+                );
+            } else {
+                let edge = if hovered { theme.dim } else { theme.control };
+                canvas.round(span, box_top, check, 4.0 * scale, edge);
+                let inner = (box_left + 1.0, box_left + check as f32 - 1.0);
+                canvas.round(inner, box_top + 1, check - 2, 3.0 * scale, theme.inset);
+            }
+            let text_left = box_left + check as f32 + 8.0 * scale;
+            let text_top = Face::Body.centered(y, row, scale);
+            let end = x + width - pad;
+            let wrote = self.write(
+                canvas,
+                scale,
+                Face::Body,
+                item.name,
+                (text_left, text_top),
+                theme.text,
+            );
+            let dir_left = text_left + wrote + 6.0 * scale;
+            if !item.dir.is_empty()
+                && dir_left + self.measure(Face::Caption, item.dir, scale) <= end
+            {
+                let at = (dir_left, Face::Caption.centered(y, row, scale));
+                self.write(canvas, scale, Face::Caption, item.dir, at, theme.dim);
+            }
         }
     }
 }
@@ -209,45 +495,114 @@ impl Painter {
 mod tests {
     use super::*;
 
-    #[test]
-    fn buttons_are_hit_where_they_are_drawn_and_text_wraps() {
-        let mut painter = Painter::new();
-        let area = Area {
+    fn area() -> Area {
+        Area {
             left: 0,
             top: 0,
             width: 1000,
             height: 700,
-        };
+        }
+    }
+
+    #[test]
+    fn buttons_are_hit_where_they_are_drawn_and_text_wraps() {
+        let mut painter = Painter::new();
         let long = "изменён на диске; во вкладке несохранённые правки, и их можно записать поверх или взять текст с диска вместо них.";
-        let dialog = (
-            "Файл изменён на диске",
-            "SessionService.php",
-            long,
-            &["Взять с диска", "Записать мои"][..],
-        );
-        let place = painter.place(1.0, dialog, area);
+        let dialog = Dialog {
+            width: 540.0,
+            warning: true,
+            title: "Файл изменён на диске",
+            close: false,
+            name: "SessionService.php",
+            text: long,
+            checks: &[],
+            note: "",
+            buttons: &[
+                ("Взять с диска", Role::Quiet),
+                ("Записать мои", Role::Primary),
+            ],
+            focus: Focus::Button(1),
+        };
+        let place = painter.place(1.0, &dialog, area());
         assert!(place.lines.len() >= 2);
-        assert_eq!(place.rect.width, WIDTH);
-        let (from, to) = place.buttons[1];
-        assert_eq!(to, place.rect.left + WIDTH - PAD_SIDE);
+        assert_eq!(place.rect.width, 540.0);
+        // Основная прижата к правому краю, тихая - к левому.
+        let primary = place.buttons[1];
+        assert_eq!(primary.right(), place.rect.left + 540.0 - PAD_SIDE);
+        assert_eq!(place.buttons[0].left, place.rect.left + PAD_SIDE);
         let mut pixels = vec![0; 1000 * 700];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 1000);
-        let text = Target::Zone(super::super::Zone::Pane);
         painter.zone(&canvas, super::super::Zone::Pane, CursorIcon::Text);
-        painter.question(&mut canvas, 1.0, dialog, 1);
-        let y = f64::from(place.foot) + 10.0;
+        painter.modal(&mut canvas, 1.0, &dialog);
+        let y = f64::from(primary.top) + 10.0;
         let hit = |x: f32| painter.hits().at((f64::from(x), y)).map(|hit| hit.target);
-        assert_eq!(hit(from + 5.0), Some(Target::Question(1)));
-        assert_eq!(hit(place.buttons[0].0 + 5.0), Some(Target::Question(0)));
+        let button = |index| Some(Target::Modal(ModalSpot::Button(index)));
+        assert_eq!(hit(primary.left + 5.0), button(1));
+        assert_eq!(hit(place.buttons[0].left + 5.0), button(0));
         // Мимо кнопок, и даже мимо окошка, редактор под затемнением не нажимается.
         let float = Some(Target::Zone(super::super::Zone::Float));
-        assert_eq!(hit(from - 4.0), float);
+        assert_eq!(hit(primary.left - 30.0), float);
         assert_eq!(hit(2.0), float);
-        assert_ne!(hit(2.0), Some(text));
-        // Внутри окна - заливка поднятой поверхности, кнопка выбрана основной.
+        // Внутри окна - заливка поднятой поверхности, основная кнопка залита.
         let inside = pixels[(place.rect.top as usize + 4) * 1000 + place.rect.left as usize + 40];
         assert_eq!(inside, painter.theme.raised);
-        let button = pixels[(place.foot as usize + 2) * 1000 + from as usize + 2];
-        assert_eq!(button, painter.theme.primary);
+        let fill = pixels[(primary.top as usize + 2) * 1000 + primary.left as usize + 2];
+        assert_eq!(fill, painter.theme.primary);
+    }
+
+    #[test]
+    fn checks_are_rows_under_the_text_and_close_sits_in_the_head() {
+        let mut painter = Painter::new();
+        let checks = [
+            Check {
+                name: "a.php",
+                dir: "app",
+                on: true,
+            },
+            Check {
+                name: "b.php",
+                dir: "",
+                on: false,
+            },
+        ];
+        let dialog = Dialog {
+            width: 560.0,
+            warning: false,
+            title: "Сохранить изменения перед выходом?",
+            close: true,
+            name: "",
+            text: "несохранённые правки пропадут",
+            checks: &checks,
+            note: "Enter не нажимает кнопку: Tab - к кнопке",
+            buttons: &[
+                ("Не сохранять", Role::Danger),
+                ("Отменить", Role::Secondary),
+                ("Сохранить и выйти", Role::Primary),
+            ],
+            focus: Focus::Row(1),
+        };
+        let place = painter.place(1.0, &dialog, area());
+        let mut pixels = vec![0; 1000 * 700];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, 1000);
+        painter.modal(&mut canvas, 1.0, &dialog);
+        let x = f64::from(place.rect.left + 100.0);
+        let at = |y: i32| painter.hits().at((x, f64::from(y))).map(|hit| hit.target);
+        let row = |index| Some(Target::Modal(ModalSpot::Check(index)));
+        let first = place.list + LIST_PAD as i32;
+        assert_eq!(at(first + 4), row(0));
+        assert_eq!(at(first + ROW as i32 + 4), row(1));
+        // Список, подпись и кнопки не налезают друг на друга.
+        let list_end = first + 2 * ROW as i32 + LIST_PAD as i32;
+        assert!(place.note >= list_end);
+        assert!(place.buttons[2].top >= place.note + NOTE as i32);
+        let close = place.rect.left + place.rect.width - PAD_SIDE;
+        let head = f64::from(place.rect.top) + f64::from(PAD_TOP) + 10.0;
+        let hit = painter
+            .hits()
+            .at((f64::from(close), head))
+            .map(|hit| hit.target);
+        assert_eq!(hit, Some(Target::Modal(ModalSpot::Close)));
+        // Без выбранной основной кнопки клавиши Enter на ней нет.
+        assert!(!place.enter);
     }
 }

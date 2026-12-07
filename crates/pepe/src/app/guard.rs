@@ -2,17 +2,29 @@
 
 use std::path::PathBuf;
 
-const UNSAVED: &str =
-    "есть несохранённые правки: Ctrl+S - сохранить, закрыть ещё раз - выйти без сохранения";
-const CLOSING: &str = "окно закроется, когда файл запишется";
+const CLOSING: &str = "окно закроется, когда файлы запишутся";
+
+/// Какие файлы писать: `None` - все с несохранёнными правками.
+pub(super) type Scope = Option<Vec<PathBuf>>;
 
 /// Что делать после запроса закрыть окно или конца записи файла.
 #[derive(Debug, PartialEq)]
 pub(super) enum Next {
     Stay,
-    /// Начать запись файлов с несохранёнными правками: всех либо одного этого.
-    Save(Option<PathBuf>),
+    /// Начать запись файлов с несохранёнными правками.
+    Save(Scope),
+    /// Спросить о несохранённых правках.
+    Ask,
     Exit,
+}
+
+/// Чего ждёт закрытие окна.
+#[derive(Debug, PartialEq)]
+enum Quit {
+    /// Закрыть просили во время записи: после неё правки проверяются заново.
+    Check,
+    /// Выбор сделан в окошке: окно закрывается после удачной записи.
+    Confirmed,
 }
 
 /// Запись файла и закрытие окна: следит, чтобы правки не терялись молча.
@@ -20,27 +32,34 @@ pub(super) enum Next {
 pub(super) struct Guard {
     /// Идёт запись файла.
     saving: bool,
-    /// За время записи запрошено ещё одно сохранение: всех файлов либо одного.
-    resave: Option<Option<PathBuf>>,
+    /// За время записи запрошено ещё одно сохранение.
+    resave: Option<Scope>,
     /// Окно закроется, как только завершится запись.
-    quitting: bool,
-    /// Показано предупреждение о несохранённых правках.
-    warned: bool,
+    quitting: Option<Quit>,
     /// Ошибка последней записи.
     pub(super) failure: Option<String>,
 }
 
+/// Два запроса записи в один: все файлы поглощают любой список, списки сливаются.
+fn merge(before: Scope, after: Scope) -> Scope {
+    let (mut before, after) = (before?, after?);
+    for path in after {
+        if !before.contains(&path) {
+            before.push(path);
+        }
+    }
+
+    Some(before)
+}
+
 impl Guard {
-    /// Запрос сохранения всех файлов (`only` - `None`) либо одного: записи идут по одной,
-    /// повторный запрос ждёт конца текущей. Отложенные запросы о разных файлах сливаются в
-    /// запись всех.
-    pub(super) fn save(&mut self, only: Option<PathBuf>) -> Next {
+    /// Запрос сохранения: записи идут по одной, повторный запрос ждёт конца текущей.
+    pub(super) fn save(&mut self, only: Scope) -> Next {
         if !std::mem::replace(&mut self.saving, true) {
             return Next::Save(only);
         }
         self.resave = Some(match self.resave.take() {
-            Some(before) if before == only => only,
-            Some(_) => None,
+            Some(before) => merge(before, only),
             None => only,
         });
 
@@ -51,52 +70,54 @@ impl Guard {
     pub(super) fn saved(&mut self, failure: Option<String>, dirty: bool) -> Next {
         self.saving = false;
         if failure.is_some() {
-            // После отказа записи закрытие снова начинается с предупреждения.
-            (self.quitting, self.warned) = (false, false);
-            // Повторное сохранение, нажатое до отказа, не пишет в обход него.
+            // После отказа записи окно не закрывается, отложенное сохранение не пишет в обход
+            // отказа.
+            self.quitting = None;
             self.resave = None;
         }
         self.failure = failure;
-        // Правок не осталось - предупреждать не о чем.
-        self.warned &= dirty;
         if let Some(only) = self.resave.take() {
             self.save(only)
-        } else if std::mem::take(&mut self.quitting) {
-            self.close(dirty)
         } else {
-            Next::Stay
+            match self.quitting.take() {
+                Some(Quit::Check) => self.close(dirty),
+                Some(Quit::Confirmed) => Next::Exit,
+                None => Next::Stay,
+            }
         }
     }
 
-    /// Запрос закрыть окно: идущая запись дожидается, первое закрытие с правками только
-    /// предупреждает.
+    /// Запрос закрыть окно: идущая запись дожидается, правки - вопрос.
     pub(super) fn close(&mut self, dirty: bool) -> Next {
         if self.saving {
-            self.quitting = true;
-        } else if dirty && !self.warned {
-            self.warned = true;
+            self.quitting.get_or_insert(Quit::Check);
+            Next::Stay
+        } else if dirty {
+            Next::Ask
         } else {
-            return Next::Exit;
+            Next::Exit
         }
-
-        Next::Stay
     }
 
-    /// Действие пользователя: предупреждение гаснет, отложенное закрытие отменяется.
-    /// Возвращает, изменилась ли строка статуса.
+    /// Ответ окошка: записать `save` и закрыть окно; пустой список - закрыть сразу.
+    pub(super) fn quit(&mut self, save: Vec<PathBuf>) -> Next {
+        if save.is_empty() {
+            return Next::Exit;
+        }
+        self.quitting = Some(Quit::Confirmed);
+
+        self.save(Some(save))
+    }
+
+    /// Действие пользователя: отложенное закрытие отменяется. Возвращает, изменилась ли строка
+    /// статуса.
     pub(super) fn acted(&mut self) -> bool {
-        std::mem::take(&mut self.warned) | std::mem::take(&mut self.quitting)
+        self.quitting.take().is_some()
     }
 
     /// Сообщение, которое занимает строку статуса целиком.
     pub(super) fn notice(&self) -> Option<&'static str> {
-        if self.quitting {
-            Some(CLOSING)
-        } else if self.warned {
-            Some(UNSAVED)
-        } else {
-            None
-        }
+        self.quitting.as_ref().map(|_| CLOSING)
     }
 }
 
@@ -108,26 +129,24 @@ mod tests {
         Some("отказ".into())
     }
 
-    #[test]
-    fn close_warns_once_about_unsaved_edits() {
-        let mut guard = Guard::default();
+    fn one(name: &str) -> Scope {
+        Some(vec![PathBuf::from(name)])
+    }
 
-        assert_eq!(guard.close(false), Next::Exit);
-        assert_eq!(guard.close(true), Next::Stay);
-        assert_eq!(guard.notice(), Some(UNSAVED));
-        assert_eq!(guard.close(true), Next::Exit);
-        // Действие между закрытиями возвращает предупреждение.
+    #[test]
+    fn close_with_unsaved_edits_asks() {
         let mut guard = Guard::default();
-        guard.close(true);
-        assert!(guard.acted());
+        assert_eq!(guard.close(false), Next::Exit);
+        assert_eq!(guard.close(true), Next::Ask);
+        assert_eq!(guard.close(true), Next::Ask);
         assert_eq!(guard.notice(), None);
-        assert_eq!(guard.close(true), Next::Stay);
+        // "Не сохранять" и "сохранить ничего" закрывают сразу.
+        assert_eq!(guard.quit(Vec::new()), Next::Exit);
     }
 
     #[test]
     fn saves_run_one_at_a_time() {
         let mut guard = Guard::default();
-
         assert_eq!(guard.save(None), Next::Save(None));
         assert_eq!(guard.save(None), Next::Stay);
         assert_eq!(guard.save(None), Next::Stay);
@@ -137,81 +156,67 @@ mod tests {
     }
 
     #[test]
-    fn delayed_save_keeps_its_scope() {
-        let one = || Some(PathBuf::from("a"));
+    fn delayed_saves_merge_their_files() {
         let mut guard = Guard::default();
         guard.save(None);
-        guard.save(one());
-        assert_eq!(guard.saved(None, true), Next::Save(one()));
-        guard.save(one());
-        guard.save(Some(PathBuf::from("b")));
-        assert_eq!(guard.saved(None, true), Next::Save(None));
-        guard.save(one());
+        guard.save(one("a"));
+        assert_eq!(guard.saved(None, true), Next::Save(one("a")));
+        guard.save(one("a"));
+        guard.save(one("b"));
+        let both = Some(vec![PathBuf::from("a"), PathBuf::from("b")]);
+        assert_eq!(guard.saved(None, true), Next::Save(both));
+        guard.save(one("a"));
         guard.save(None);
         assert_eq!(guard.saved(None, true), Next::Save(None));
+    }
+
+    #[test]
+    fn confirmed_quit_exits_after_the_save_even_with_skipped_files() {
+        let mut guard = Guard::default();
+        assert_eq!(guard.quit(vec!["a".into()]), Next::Save(one("a")));
+        assert_eq!(guard.notice(), Some(CLOSING));
+        // Файл без флажка остался с правками - окно всё равно закрывается.
+        assert_eq!(guard.saved(None, true), Next::Exit);
+        // Идущая запись: выбранные файлы ждут её, выход - после них.
+        let mut guard = Guard::default();
+        guard.save(None);
+        assert_eq!(guard.quit(vec!["a".into()]), Next::Stay);
+        assert_eq!(guard.saved(None, true), Next::Save(one("a")));
+        assert_eq!(guard.saved(None, true), Next::Exit);
+        // Действие пользователя отменяет выход.
+        let mut guard = Guard::default();
+        guard.quit(vec!["a".into()]);
+        assert!(guard.acted());
+        assert_eq!(guard.saved(None, false), Next::Stay);
     }
 
     #[test]
     fn close_waits_for_a_running_save() {
         let mut guard = Guard::default();
         guard.save(None);
-
         assert_eq!(guard.close(true), Next::Stay);
         assert_eq!(guard.notice(), Some(CLOSING));
-        assert_eq!(guard.close(true), Next::Stay);
         assert_eq!(guard.saved(None, false), Next::Exit);
-        // Закрыть, сохранить по подсказке: после удачной записи предупреждение гаснет,
-        // а во время ожидания закрытия показано именно ожидание.
-        let mut guard = Guard::default();
-        guard.close(true);
-        guard.save(None);
-        assert_eq!(guard.saved(None, false), Next::Stay);
-        assert_eq!(guard.notice(), None);
-        guard.close(true);
-        guard.close(true);
-        guard.save(None);
-        guard.close(true);
-        assert_eq!(guard.notice(), Some(CLOSING));
-        // Правки, сделанные после снимка, не теряются: вместо выхода - предупреждение.
+        // Правки, сделанные после снимка, не теряются: вместо выхода - вопрос.
         let mut guard = Guard::default();
         guard.save(None);
         guard.close(true);
-        assert_eq!(guard.saved(None, true), Next::Stay);
-        assert_eq!(guard.notice(), Some(UNSAVED));
-        // Повторный Ctrl+S перед закрытием: выход только после второй записи.
-        let mut guard = Guard::default();
-        guard.save(None);
-        guard.save(None);
-        guard.close(true);
-        assert_eq!(guard.saved(None, true), Next::Save(None));
-        assert_eq!(guard.saved(None, false), Next::Exit);
-        // Действие пользователя отменяет отложенное закрытие.
-        let mut guard = Guard::default();
-        guard.save(None);
-        guard.close(true);
-        assert!(guard.acted());
-        assert_eq!(guard.saved(None, false), Next::Stay);
+        assert_eq!(guard.saved(None, true), Next::Ask);
     }
 
     #[test]
-    fn failed_save_never_lets_the_window_close_silently() {
-        // Закрыть, сохранить по подсказке, отказ записи: следующее закрытие предупреждает заново.
+    fn failed_save_never_lets_the_window_close() {
         let mut guard = Guard::default();
-        guard.close(true);
-        guard.save(None);
-        assert_eq!(guard.saved(failure(), true), Next::Stay);
-        assert_eq!(guard.close(true), Next::Stay);
-        assert_eq!(guard.notice(), Some(UNSAVED));
-        // Закрытие во время записи, отказ: окно остаётся, предупреждение впереди.
-        let mut guard = Guard::default();
-        guard.save(None);
-        guard.close(true);
+        guard.quit(vec!["a".into()]);
         assert_eq!(guard.saved(failure(), true), Next::Stay);
         assert_eq!(guard.notice(), None);
         assert_eq!(guard.failure, failure());
-        assert_eq!(guard.close(true), Next::Stay);
-        // Старая ошибка не заслоняет предупреждение и гаснет после удачной записи.
-        assert_eq!(guard.notice(), Some(UNSAVED));
+        let mut guard = Guard::default();
+        guard.save(None);
+        guard.close(true);
+        guard.save(None);
+        assert_eq!(guard.saved(failure(), true), Next::Stay);
+        // Ошибка гаснет после удачной записи.
         guard.save(None);
         guard.saved(None, false);
         assert_eq!(guard.failure, None);
