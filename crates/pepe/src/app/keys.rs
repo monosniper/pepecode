@@ -496,6 +496,31 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_letters_edit_an_ordinary_php_tab() {
+        let (mut app, _events) = with_tab("dup.php", "<?php\n$a = 1;\n");
+        app.apply_silently(
+            Command::Move {
+                motion: Motion::Lines(1),
+                select: false,
+            },
+            Follow::Reveal,
+        );
+        app.chord('d', false, false);
+        assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n");
+        app.chord('d', true, false);
+        assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
+        app.chord('z', false, false);
+        assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n");
+        app.chord('z', true, false);
+        assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
+        app.chord('z', false, false);
+        app.chord('y', false, false);
+        assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
+        app.chord('a', false, false);
+        assert!(app.tabs[0].selection().is_some());
+    }
+
+    #[test]
     fn paste_after_edit_is_dropped() {
         let (mut app, _events) = with_tab("paste.txt", "abc");
         app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
