@@ -300,7 +300,7 @@ impl Painter {
                 FieldSpot {
                     rect: frame.field,
                     text: frame.text,
-                    face: Face::Code,
+                    face: Face::Plain,
                     frame: Some(Frame {
                         radius: 6.0,
                         under: self.theme.raised,
@@ -412,14 +412,14 @@ impl Painter {
                 faint,
             );
             let x = x + 24.0 * scale;
-            let top = Face::Code.centered(y, tall, scale);
+            let top = Face::Plain.centered(y, tall, scale);
             let room = sides.1 - 8.0 * scale - x;
-            let name = self.fit(Face::Code, row.name, room, scale);
-            let wrote = self.write(list, scale, Face::Code, &*name, (x, top), theme.text);
+            let name = self.fit(Face::Plain, row.name, room, scale);
+            let wrote = self.write(list, scale, Face::Plain, &*name, (x, top), theme.text);
             let marks: Vec<usize> = (row.pieces.iter())
                 .flat_map(|&(from, to)| from..to)
                 .collect();
-            self.underline(list, scale, Face::Code, (&name, &marks), (x, top));
+            self.underline(list, scale, Face::Plain, (&name, &marks), (x, top));
             let from = x + wrote + 8.0 * scale;
             let dir = self.fit_start(Face::Small, row.dir, sides.1 - 8.0 * scale - from, scale);
             let top = Face::Small.centered(y, tall, scale);

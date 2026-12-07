@@ -50,6 +50,7 @@ pub(super) enum Act {
     Theme,
     Style,
     FontSize,
+    CodeSize,
     OpenSettings,
     Language(usize),
     Gitlab,
@@ -192,6 +193,12 @@ impl App {
                         "Весь интерфейс крупнее или мельче вместе с ним · от 8 до 40",
                         Control::Stepper(size.to_string()),
                         Act::FontSize,
+                    ),
+                    row(
+                        "Размер шрифта кода",
+                        "Только текст в редакторе · Ctrl+колесо, Ctrl+0 - как у интерфейса",
+                        Control::Stepper(now.code_size().to_string()),
+                        Act::CodeSize,
                     ),
                     row(
                         "Свои цвета поверх темы",
@@ -440,16 +447,20 @@ impl App {
 
                 ("syntax".to_owned(), next(&names, &now.syntax_name))
             }
-            Act::FontSize => {
+            Act::FontSize | Act::CodeSize => {
                 let step = match card {
                     Some(0) => -1,
                     Some(_) => 1,
                     None => step,
                 };
-                let size = (now.zoom * paint::FONT_SIZE).round() + step as f32;
+                let (key, now) = match act {
+                    Act::FontSize => ("font_size", (now.zoom * paint::FONT_SIZE).round()),
+                    _ => ("code_size", now.code_size()),
+                };
+                let size = now + step as f32;
                 let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
 
-                ("font_size".into(), size.to_string())
+                (key.into(), size.to_string())
             }
             Act::OpenSettings => return self.open_settings(),
             Act::Language(module) => (
@@ -534,23 +545,24 @@ impl App {
         self.redraw();
     }
 
-    /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
-    /// событием `Tuned`.
-    /// Ctrl+колесо над текстом: кегль на `step` пунктов крупнее или мельче (`None` - по
-    /// умолчанию, Ctrl+0); сразу на экране и в файле настроек, как кнопки размера.
+    /// Ctrl+колесо над текстом: размер кода на `step` пунктов крупнее или мельче (`None` -
+    /// как у интерфейса, Ctrl+0); сразу на экране и в файле настроек. Интерфейс не меняется.
     pub(super) fn zoom_code(&mut self, step: Option<i32>) {
-        let now = self.split.zoom * paint::FONT_SIZE;
-        let size = step.map_or(paint::FONT_SIZE, |step| code_size(now, step));
+        let now = self.settings.code_size();
+        let ui = (self.settings.zoom * paint::FONT_SIZE).round();
+        let size = step.map_or(ui, |step| code_size(now, step));
         if size == now.round() && step.is_some() {
             return;
         }
-        (self.split.zoom, self.settings.zoom) = (size / paint::FONT_SIZE, size / paint::FONT_SIZE);
-        self.painter.forget_rows();
-        self.say(format!("размер шрифта: {size}"));
-        self.store("font_size".into(), size.to_string());
+        self.settings.code_size = Some(size);
+        self.painter.set_code_zoom(self.settings.code_zoom());
+        self.say(format!("размер шрифта кода: {size}"));
+        self.store("code_size".into(), size.to_string());
         self.redraw();
     }
 
+    /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
+    /// событием `Tuned`.
     fn store(&mut self, key: String, value: String) {
         self.store_all(vec![(key, value)]);
     }
@@ -650,6 +662,7 @@ impl App {
             self.card_styles();
         }
         self.split.zoom = settings.zoom;
+        self.painter.set_code_zoom(self.settings.code_zoom());
         // Модуль со сменённой командой сервера готовит её заново.
         let forgotten = servers != settings.servers;
         (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
@@ -701,15 +714,15 @@ fn script(command: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
-/// Кегль после шага `step` от `now`: целые пункты в пределах `CODE_SIZES`.
+/// Размер кода после шага `step` от `now`: целые пункты в пределах `CODE_SIZES`.
 fn code_size(now: f32, step: i32) -> f32 {
     (now.round() + step as f32).clamp(*CODE_SIZES.start(), *CODE_SIZES.end())
 }
 
-/// Пределы кегля, до которых его меняет Ctrl+колесо.
+/// Пределы размера кода, до которых его меняет Ctrl+колесо.
 const CODE_SIZES: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 
+/// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
 fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, String> {
     let text = match fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),

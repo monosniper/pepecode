@@ -27,6 +27,11 @@ impl Labels {
     pub(super) fn next_frame(&mut self) {
         self.frame += 1;
     }
+
+    /// Забывает подписи начертания `face`: его кегль сменился.
+    pub(super) fn forget(&mut self, face: Face) {
+        self.laid[face as usize].clear();
+    }
 }
 
 /// Разложенная начертанием `face` подпись `text` из кэша; строка ключа выделяется только при

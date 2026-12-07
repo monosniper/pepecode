@@ -455,6 +455,7 @@ impl App {
             error: None,
         };
         app.painter.set_theme(app.settings.theme);
+        app.painter.set_code_zoom(app.settings.code_zoom());
 
         app
     }

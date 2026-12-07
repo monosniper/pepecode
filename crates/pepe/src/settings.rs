@@ -23,6 +23,10 @@ syntax = theme
 # Размер шрифта в пикселях, от 8 до 40. Вместе с ним масштабируется весь интерфейс.
 font_size = 13
 
+# Размер шрифта кода в редакторе, от 8 до 40; без него - как font_size. Его меняют Ctrl+колесо
+# и щипок над текстом, Ctrl+0 возвращает font_size; интерфейс при этом не меняется.
+# code_size = 13
+
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,
 # hover, active, shown, current, cursor, accent, selection, picked, primary, primary_hover,
@@ -73,6 +77,8 @@ pub struct Settings {
     pub syntax_name: String,
     /// Во сколько раз интерфейс крупнее исходного: размер шрифта, делённый на 14.
     pub zoom: f32,
+    /// Размер шрифта кода в пикселях; `None` - как у интерфейса.
+    pub code_size: Option<f32>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
     /// Свои команды запуска языковых серверов по тем же номерам; пустая - встроенная.
@@ -99,6 +105,18 @@ pub struct Check {
     pub enabled: bool,
 }
 
+impl Settings {
+    /// Размер шрифта кода в пикселях.
+    pub fn code_size(&self) -> f32 {
+        self.code_size.unwrap_or((self.zoom * FONT_SIZE).round())
+    }
+
+    /// Размер кода к размеру шрифта интерфейса.
+    pub fn code_zoom(&self) -> f32 {
+        self.code_size() / (self.zoom * FONT_SIZE)
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -106,6 +124,7 @@ impl Default for Settings {
             theme_name: "dark".into(),
             syntax_name: "theme".into(),
             zoom: 1.0,
+            code_size: None,
             languages: [true; Language::MODULES.len()],
             servers: Default::default(),
             gitlab: String::new(),
@@ -220,6 +239,14 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
         "font_size" => match value.parse::<f32>() {
             Ok(size) if FONT_SIZES.contains(&size) => settings.zoom = size / FONT_SIZE,
             _ => return Err(format!("размер шрифта \"{value}\" не число от 8 до 40")),
+        },
+        "code_size" => match value.parse::<f32>() {
+            Ok(size) if FONT_SIZES.contains(&size) => settings.code_size = Some(size),
+            _ => {
+                return Err(format!(
+                    "размер шрифта кода \"{value}\" не число от 8 до 40"
+                ));
+            }
         },
         "claude" => settings.claude = value.to_owned(),
         "gitlab" => {
@@ -366,7 +393,11 @@ mod tests {
             parse("color.cursor = #ff0000  # красный\ntheme=light\n  font_size = 19.5 # крупнее\n");
 
         assert_eq!(problems, Vec::<String>::new());
-        assert_eq!(settings.zoom, 1.5);
+        assert_eq!((settings.zoom, settings.code_size), (1.5, None));
+        let code = parse("font_size = 16\ncode_size = 20\n").0;
+        assert_eq!(code.code_size, Some(20.0));
+        assert_eq!(code.code_zoom(), 20.0 / 16.0);
+        assert!(!parse("code_size = 99\n").1.is_empty());
         assert_eq!(settings.theme.cursor, 0xff0000);
         assert_eq!(
             settings.theme.background,

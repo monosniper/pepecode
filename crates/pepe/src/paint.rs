@@ -1,7 +1,14 @@
 //! Отрисовщик окна: шрифты, шейпинг и кэши разложенного, рисование глифов, кадр редактора,
 //! полоса прокрутки и строка статуса. Холст - `canvas`, текст редактора - `text`.
 
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use cosmic_text::{
     Attrs, AttrsList, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph, ShapeLine, Shaping,
@@ -180,6 +187,9 @@ const UI_FONT: &[u8] = include_bytes!("../assets/Onest.ttf");
 const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
 /// Кегль кода при масштабе 1: от него считается масштаб из размера шрифта в настройках.
 pub const FONT_SIZE: f32 = 13.0;
+/// Размер кода к размеру шрифта интерфейса (`Face::Code`). Общий на процесс: высоту строки кода
+/// спрашивают и без отрисовщика (`line_height`).
+static CODE_ZOOM: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 /// Высота строки кода при масштабе 1.
 const LINE_HEIGHT: f32 = 20.0;
 /// Высоты по токенам ДС при масштабе 1: строка дерева, списка и шапки (`size-row`), строка
@@ -207,8 +217,12 @@ fn size(pixels: f32, scale: f32) -> usize {
 /// Начертание текста по стилям шрифтов дизайн-системы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
-    /// Код и области интерфейса, разложенные в ячейках моноширинного шрифта (`code`).
+    /// Код в редакторе и области, разложенные в его ячейках (`code`): кегль следует за
+    /// размером кода.
     Code,
+    /// Моноширинный текст интерфейса кеглем кода по умолчанию: поле и имена файлов поиска по
+    /// проекту; за размером кода не следует.
+    Plain,
     /// Основной текст интерфейса: дерево, вкладки (`ui-body`).
     Body,
     /// Активная вкладка, имя проекта в заголовке (`ui-body-strong`).
@@ -234,8 +248,9 @@ pub enum Face {
 }
 
 impl Face {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Code,
+        Self::Plain,
         Self::Body,
         Self::Strong,
         Self::Caption,
@@ -252,7 +267,7 @@ impl Face {
     /// Семейство, кегль и высота строки при масштабе 1, вес.
     const fn spec(self) -> (&'static str, f32, f32, u16) {
         match self {
-            Self::Code => ("JetBrains Mono", FONT_SIZE, LINE_HEIGHT, 400),
+            Self::Code | Self::Plain => ("JetBrains Mono", FONT_SIZE, LINE_HEIGHT, 400),
             Self::Body => ("Onest", 13.0, 18.0, 400),
             Self::Strong => ("Onest", 13.0, 18.0, 560),
             Self::Caption => ("Onest", 12.0, 16.0, 400),
@@ -269,7 +284,16 @@ impl Face {
 
     /// Высота строки начертания в пикселях.
     pub fn line(self, scale: f32) -> usize {
-        size(self.spec().2, scale)
+        size(self.spec().2, scale * self.zoom())
+    }
+
+    /// Во сколько раз начертание крупнее своего кегля при масштабе интерфейса: у кода - размер
+    /// кода к размеру шрифта интерфейса.
+    fn zoom(self) -> f32 {
+        match self {
+            Self::Code => f32::from_bits(CODE_ZOOM.load(Ordering::Relaxed)),
+            _ => 1.0,
+        }
     }
 
     /// Верх строки начертания, стоящей посередине полосы с верхом `top` и высотой `height`.
@@ -700,6 +724,17 @@ impl Painter {
         self.rows.clear();
     }
 
+    /// Задаёт размер кода `zoom` к размеру шрифта интерфейса: код, его ячейка и строка
+    /// раскладываются заново, интерфейс не меняется.
+    pub fn set_code_zoom(&mut self, zoom: f32) {
+        if CODE_ZOOM.swap(zoom.to_bits(), Ordering::Relaxed) == zoom.to_bits() {
+            return;
+        }
+        self.rows.clear();
+        self.cell = (f32::NAN, 0.0);
+        self.labels.forget(Face::Code);
+    }
+
     /// Ширина символа в пикселях.
     pub fn cell_width(&mut self, scale: f32) -> f32 {
         if self.cell.0 != scale {
@@ -747,7 +782,7 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, face: Face) -> Lai
     let (family, size, _, weight) = face.spec();
     let font = Font {
         family,
-        size: size * scale,
+        size: size * scale * face.zoom(),
         line: face.line(scale) as f32,
         weight,
     };

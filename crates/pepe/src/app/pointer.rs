@@ -112,7 +112,7 @@ impl App {
     /// Колесо мыши или жест тачпада.
     pub(super) fn wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let target = self.wheel_target();
-        // Ctrl+колесо над текстом - кегль, как в IDEA; над картинкой и PDF - их масштаб.
+        // Ctrl+колесо над текстом - размер кода, как в IDEA; над картинкой и PDF - их масштаб.
         if self.mouse.modifiers.control_key() && target == WheelTarget::Text {
             let lines = match self.wheel(delta, phase) {
                 Wheel::Push(lines) => lines.signum() * ZOOM_LINES,

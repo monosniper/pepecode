@@ -129,7 +129,7 @@ impl App {
 
             return;
         }
-        // Ctrl+0 по месту клавиши - кегль по умолчанию.
+        // Ctrl+0 по месту клавиши - размер кода как у интерфейса.
         if ctrl && !shift && event.physical_key == PhysicalKey::Code(KeyCode::Digit0) {
             return self.zoom_code(None);
         }
