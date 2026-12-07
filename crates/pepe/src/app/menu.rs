@@ -8,7 +8,7 @@ use winit::keyboard::{Key, NamedKey};
 use super::{
     App, Follow,
     complete::Completing,
-    layout, pane, scale,
+    layout, scale,
     servers::{Places, Spot},
 };
 use crate::paint;
@@ -535,7 +535,7 @@ impl App {
 
     /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
     pub(super) fn tree_menu(&mut self) {
-        let paint::Hover::Row(row) = self.mouse.hot else {
+        let paint::Target::Row(row) = self.mouse.hot else {
             return;
         };
         let Some(node) = self.tree.nodes().get(row).filter(|_| !self.find.listing) else {
@@ -565,40 +565,24 @@ impl App {
     }
 
     /// Место открытого списка под указателем.
-    pub(super) fn menu_spot(&mut self) -> Option<paint::PopupSpot> {
-        let (menu, surface) = (self.menu.as_ref()?, self.surface.as_ref()?);
-        let window = surface.window();
-        let scale = scale(window, self.split);
-        let (area, point) = match menu.window {
-            true => {
-                let size = window.inner_size();
-                let area = paint::Area {
-                    left: 0,
-                    top: 0,
-                    width: size.width as usize,
-                    height: size.height as usize,
-                };
-
-                (area, (self.mouse.window.x, self.mouse.window.y))
-            }
-            false => (pane(window, self.split), (self.mouse.at.x, self.mouse.at.y)),
-        };
-        let painter = &mut self.painter;
-
-        menu.view(|view| painter.popup_at(point, scale, view, area))
-    }
-
-    /// Строка открытого списка под указателем.
-    pub(super) fn menu_row(&mut self) -> Option<usize> {
-        match self.menu_spot()? {
-            paint::PopupSpot::Row(row) => Some(row),
+    pub(super) fn menu_spot(&self) -> Option<paint::PopupSpot> {
+        match self.mouse.hot {
+            paint::Target::Popup(spot) if self.menu.is_some() => Some(spot),
             _ => None,
         }
     }
 
+    /// Строка открытого списка под указателем.
+    pub(super) fn menu_row(&self) -> Option<usize> {
+        match self.menu_spot()? {
+            paint::PopupSpot::Row(row) => Some(row),
+            paint::PopupSpot::Filter(_) => None,
+        }
+    }
+
     /// Указатель над открытым списком.
-    pub(super) fn over_menu(&mut self) -> bool {
-        self.menu_spot().is_some()
+    pub(super) fn over_menu(&self) -> bool {
+        self.menu.is_some() && (self.menu_spot().is_some() || self.mouse.zone == paint::Zone::Float)
     }
 
     /// Указатель двинулся над открытым списком: строка под ним становится выбранной.
@@ -803,14 +787,13 @@ impl App {
         if self.surface.is_none() {
             return false;
         }
-        let spot = self.menu_spot();
-        match spot {
+        match self.menu_spot() {
             Some(paint::PopupSpot::Filter(bit)) => {
                 self.toggle_usage(bit);
 
                 return true;
             }
-            Some(paint::PopupSpot::Inside) => return true,
+            None if self.over_menu() => return true,
             _ => {}
         }
         let row = self.menu_row();

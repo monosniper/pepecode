@@ -1,7 +1,9 @@
 //! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
+use winit::window::CursorIcon;
+
 use super::{
-    Area, Canvas, Face, Hover, Painter, Rect,
+    Area, Canvas, Face, Layer, Painter, Rect, Target,
     button::Ghost,
     draw_tinted,
     float::{FOOT, Lift},
@@ -94,8 +96,6 @@ pub enum PopupSpot {
     Row(usize),
     /// Переключатель вида мест в шапке с этим номером.
     Filter(usize),
-    /// В списке, но не на строке.
-    Inside,
 }
 
 /// Место частей списка.
@@ -203,40 +203,12 @@ impl Painter {
         }
     }
 
-    /// Что под точкой `point` во всплывающем списке `view`; `None` - мимо списка.
-    pub fn popup_at(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        view: &PopupView,
-        area: Area,
-    ) -> Option<PopupSpot> {
-        let frame = self.popup_frame(scale, view, area);
-        if !frame.rect.contains(point) {
-            return None;
-        }
-        if let Some(index) = frame
-            .filters
-            .iter()
-            .position(|button| button.contains(point))
-        {
-            return Some(PopupSpot::Filter(index));
-        }
-        let y = point.1 - f64::from(frame.list);
-        let inside = y >= 0.0 && y < (frame.shown * frame.row) as f64;
-        let row = (y / frame.row as f64 + view.scrolled) as usize;
-
-        Some(match inside && row < view.rows.len() {
-            true => PopupSpot::Row(row),
-            false => PopupSpot::Inside,
-        })
-    }
-
     /// Рисует всплывающий список `view`. Видно не больше `POPUP_ROWS` строк.
     pub fn popup(&mut self, canvas: &mut Canvas, scale: f32, view: PopupView) {
         let theme = self.theme;
         let frame = self.popup_frame(scale, &view, canvas.area);
         let rect = frame.rect;
+        let canvas = &mut canvas.above(Layer::Popup);
         self.float(canvas, scale, rect, Lift::Low);
         match view.look {
             Look::Places {
@@ -259,7 +231,6 @@ impl Painter {
                 // Нажатый переключатель - вид скрыт; под указателем - подсказка вместо имени.
                 for (index, ((label, on), button)) in filters.iter().zip(&frame.filters).enumerate()
                 {
-                    let lit = self.hover == Hover::Popup(PopupSpot::Filter(index));
                     let ghost = Ghost {
                         rect: Rect {
                             top: button.top + (3.0 * scale) as i32,
@@ -268,8 +239,9 @@ impl Painter {
                         },
                         radius: 4.0,
                         surface: theme.raised,
+                        target: Target::Popup(PopupSpot::Filter(index)),
                     };
-                    let color = self.ghost(canvas, scale, ghost, (lit, *on), theme.dim);
+                    let color = self.ghost(canvas, scale, ghost, *on, theme.dim);
                     let at = (
                         button.left + 6.0 * scale,
                         Face::Small.centered(button.top, button.height, scale),
@@ -336,6 +308,13 @@ impl Painter {
         let shown = view.rows.iter().enumerate().skip(first);
         for (index, row) in shown.take(frame.shown + 1) {
             let y = ((index - first) * frame.row) as i32 - hidden as i32;
+            let line = Rect {
+                top: y,
+                height: frame.row,
+                ..rect
+            };
+            let target = Target::Popup(PopupSpot::Row(index));
+            self.hit(canvas, line, target, CursorIcon::Pointer);
             self.popup_row(canvas, scale, &view, (&frame, y), (index, row));
         }
     }
@@ -594,16 +573,37 @@ mod tests {
         };
         let (inset, line) = (f64::from(INSET), f64::from(ROW));
         let list = 50.0 + inset;
-        let mut row = |y: f64, scrolled| painter.popup_at((120.0, y), 1.0, &view(scrolled), area);
-        assert_eq!(row(list + 0.5 * line, 0.0), Some(PopupSpot::Row(0)));
-        assert_eq!(row(list + 2.5 * line, 0.0), Some(PopupSpot::Row(2)));
+        let mut pixels = vec![0; 800 * 600];
+        let mut row = |(x, y): (f64, f64), scrolled| {
+            painter.begin();
+            let mut canvas = Canvas::new(&mut pixels, 800, area);
+            painter.popup(&mut canvas, 1.0, view(scrolled));
+            let hit = painter.hits().at((x, y));
+            hit.map(|hit| (hit.target, hit.layer))
+        };
+        let spot = |spot| Some((Target::Popup(spot), Layer::Popup));
+        assert_eq!(
+            row((120.0, list + 0.5 * line), 0.0),
+            spot(PopupSpot::Row(0))
+        );
+        assert_eq!(
+            row((120.0, list + 2.5 * line), 0.0),
+            spot(PopupSpot::Row(2))
+        );
         // Прокрутка на полторы строки: под той же точкой - строка на полторы ниже.
-        assert_eq!(row(list + 0.2 * line, 1.5), Some(PopupSpot::Row(1)));
-        assert_eq!(row(list + 0.6 * line, 1.5), Some(PopupSpot::Row(2)));
-        // Отступ над первой строкой - в списке, но не строка; выше и левее - мимо.
-        assert_eq!(row(51.0, 0.0), Some(PopupSpot::Inside));
-        assert_eq!(row(40.0, 0.0), None);
-        assert_eq!(painter.popup_at((10.0, 60.0), 1.0, &view(0.0), area), None);
+        assert_eq!(
+            row((120.0, list + 0.2 * line), 1.5),
+            spot(PopupSpot::Row(1))
+        );
+        assert_eq!(
+            row((120.0, list + 0.6 * line), 1.5),
+            spot(PopupSpot::Row(2))
+        );
+        // Отступ над первой строкой - поверхность списка; выше и левее - мимо.
+        let float = Some((Target::Zone(super::super::Zone::Float), Layer::Popup));
+        assert_eq!(row((120.0, 51.0), 0.0), float);
+        assert_eq!(row((120.0, 40.0), 0.0), None);
+        assert_eq!(row((10.0, 60.0), 0.0), None);
     }
 
     #[test]

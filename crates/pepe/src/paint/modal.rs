@@ -2,8 +2,11 @@
 //! затемнение, поднятое окно 540 с тенью e2, значок и заголовок 16/22, пояснение 13/20 с
 //! переносом по измеренной ширине, кнопки справа - выбранная клавишами основная.
 
+use winit::window::CursorIcon;
+
 use super::{
-    Area, Canvas, Face, Hover, Painter, Rect, blend, button::Ghost, float::Lift, icons, size,
+    Area, Canvas, Face, Layer, Painter, Rect, Target, blend, button::Ghost, float::Lift, icons,
+    size,
 };
 
 /// Размеры доски при масштабе 1: ширина 540, поля 20/24/16, шапка 24, промежутки 8 и 20,
@@ -87,30 +90,21 @@ impl Painter {
         }
     }
 
-    /// Кнопка окошка под точкой `point` редактора.
-    pub fn question_button(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        dialog: Dialog,
-        area: Area,
-    ) -> Option<usize> {
-        let place = self.place(scale, dialog, area);
-        let top = f64::from(place.foot);
-        if point.1 < top || point.1 >= top + f64::from(BUTTON * scale) {
-            return None;
-        }
-
-        (place.buttons.iter())
-            .position(|&(from, to)| point.0 >= f64::from(from) && point.0 < f64::from(to))
-    }
-
     /// Рисует окошко над затемнённым редактором: кнопка `focused` выбрана клавишами (основная,
     /// в кольце фокуса), под указателем - подсвечена.
     pub fn question(&mut self, canvas: &mut Canvas, scale: f32, dialog: Dialog, focused: usize) {
         let theme = self.theme;
         let place = self.place(scale, dialog, canvas.area);
         let (title, name, _, buttons) = dialog;
+        let canvas = &mut canvas.above(Layer::Modal);
+        // Затемнённый редактор под окошком не нажимается.
+        let whole = Rect {
+            left: 0.0,
+            top: 0,
+            width: canvas.area.width as f32,
+            height: canvas.area.height,
+        };
+        self.surface(canvas, whole);
         self.scrim(canvas, scale, Some((place.rect, Lift::High)));
         self.float(canvas, scale, place.rect, Lift::High);
         let Rect { left, top, .. } = place.rect;
@@ -162,10 +156,18 @@ impl Painter {
         }
         let tall = size(BUTTON, scale);
         for (index, (&(from, to), label)) in place.buttons.iter().zip(buttons).enumerate() {
-            let hovered = self.hover == Hover::Question(index);
+            let hovered = self.hover == Target::Question(index);
             let radius = 6.0 * scale;
+            let button = Rect {
+                left: from,
+                top: place.foot,
+                width: to - from,
+                height: tall,
+            };
             let color = match index == focused {
                 true => {
+                    let target = Target::Question(index);
+                    self.hit(canvas, button, target, CursorIcon::Pointer);
                     let ring = 3.0 * scale;
                     let glow = (from - ring, to + ring);
                     let outer = tall + 2 * ring as usize;
@@ -188,16 +190,12 @@ impl Painter {
                 }
                 false => {
                     let ghost = Ghost {
-                        rect: Rect {
-                            left: from,
-                            top: place.foot,
-                            width: to - from,
-                            height: tall,
-                        },
+                        rect: button,
                         radius: 6.0,
                         surface: theme.raised,
+                        target: Target::Question(index),
                     };
-                    self.ghost(canvas, scale, ghost, (hovered, false), theme.text)
+                    self.ghost(canvas, scale, ghost, false, theme.text)
                 }
             };
             let text_top = Face::Strong.centered(place.foot, tall, scale);
@@ -232,16 +230,20 @@ mod tests {
         assert_eq!(place.rect.width, WIDTH);
         let (from, to) = place.buttons[1];
         assert_eq!(to, place.rect.left + WIDTH - PAD_SIDE);
-        let y = f64::from(place.foot) + 10.0;
-        let hit = |painter: &mut Painter, x: f32| {
-            painter.question_button((f64::from(x), y), 1.0, dialog, area)
-        };
-        assert_eq!(hit(&mut painter, from + 5.0), Some(1));
-        assert_eq!(hit(&mut painter, place.buttons[0].0 + 5.0), Some(0));
-        assert_eq!(hit(&mut painter, from - 4.0), None);
         let mut pixels = vec![0; 1000 * 700];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 1000);
+        let text = Target::Zone(super::super::Zone::Pane);
+        painter.zone(&canvas, super::super::Zone::Pane, CursorIcon::Text);
         painter.question(&mut canvas, 1.0, dialog, 1);
+        let y = f64::from(place.foot) + 10.0;
+        let hit = |x: f32| painter.hits().at((f64::from(x), y)).map(|hit| hit.target);
+        assert_eq!(hit(from + 5.0), Some(Target::Question(1)));
+        assert_eq!(hit(place.buttons[0].0 + 5.0), Some(Target::Question(0)));
+        // Мимо кнопок, и даже мимо окошка, редактор под затемнением не нажимается.
+        let float = Some(Target::Zone(super::super::Zone::Float));
+        assert_eq!(hit(from - 4.0), float);
+        assert_eq!(hit(2.0), float);
+        assert_ne!(hit(2.0), Some(text));
         // Внутри окна - заливка поднятой поверхности, кнопка выбрана основной.
         let inside = pixels[(place.rect.top as usize + 4) * 1000 + place.rect.left as usize + 40];
         assert_eq!(inside, painter.theme.raised);

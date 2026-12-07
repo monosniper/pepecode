@@ -375,27 +375,14 @@ impl App {
         }
     }
 
-    /// Что на экране настроек под указателем.
-    pub(super) fn setup_spot(&mut self) -> Option<Spot> {
-        let (Some((section, picked)), Some(surface)) = (self.setup.shown, &self.surface) else {
-            return None;
-        };
-        let window = surface.window();
-        let (area, scale) = (pane(window, self.split), scale(window, self.split));
-        let rows = self.setup_rows(section);
-        let file = settings_file();
-        let form = paint::Form {
-            sections: &SECTIONS,
-            section,
-            rows: &rows,
-            picked,
-            scroll: self.setup.scroll,
-            file: &file,
-            editing: None,
-        };
-        let point = (self.mouse.at.x, self.mouse.at.y);
-
-        self.painter.form_spot(point, scale, &form, area)
+    /// Что на экране настроек под указателем; поле значения - часть своей строки.
+    pub(super) fn setup_spot(&self) -> Option<Spot> {
+        match self.mouse.hot {
+            _ if self.setup.shown.is_none() => None,
+            paint::Target::Form(spot) => Some(spot),
+            paint::Target::Field(row) => Some(Spot::Row(row, None)),
+            _ => None,
+        }
     }
 
     /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.

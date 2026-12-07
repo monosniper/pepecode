@@ -166,27 +166,9 @@ impl App {
         view.scroll.step(count, page, now)
     }
 
-    /// Указатель на кнопке распаковки показанного архива.
-    pub(super) fn over_unpack(&mut self) -> bool {
-        let Some((area, scale)) = self.pane_frame() else {
-            return false;
-        };
-        let point = (self.mouse.at.x, self.mouse.at.y);
-        let Some((_, view)) = self.shown_archive() else {
-            return false;
-        };
-        let label = view.button();
-
-        // Окошки и списки поверх вкладки забирают указатель себе.
-        self.pane_free()
-            && self
-                .painter
-                .archive_button(point, scale, area.width, &label)
-    }
-
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.
     pub(super) fn archive_click(&mut self) -> bool {
-        if !self.over_unpack() {
+        if self.mouse.hot != paint::Target::Unpack {
             return false;
         }
         self.unpack();
@@ -234,10 +216,5 @@ impl App {
             Ok(target) => self.done(format!("распаковано: {}", shown(&target))),
             Err(error) => self.fail(format!("не распаковано: {error}")),
         }
-    }
-
-    /// Подсветка кнопки распаковки под указателем.
-    pub(super) fn archive_hover(&mut self) -> Option<paint::Hover> {
-        self.over_unpack().then_some(paint::Hover::Unpack)
     }
 }

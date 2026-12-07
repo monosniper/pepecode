@@ -1,7 +1,10 @@
 //! Поле ввода - один элемент на все места: место на холсте, отрисовка текста с выделением и
 //! курсором, рамка по состоянию (`pc-field`: покой, наведение, фокус) и попадание указателя.
+//! Поле само оставляет своё место в карте кадра с текстовым указателем.
 
-use super::{Canvas, Face, Painter, Rect, blend, labels, size};
+use winit::window::CursorIcon;
+
+use super::{Canvas, Face, Painter, Rect, Target, blend, labels, size};
 
 /// Курсор поля - брусок шириной 2.
 const CARET: f32 = 2.0;
@@ -37,17 +40,18 @@ pub struct FieldSpot {
     pub frame: Option<Frame>,
 }
 
-/// Состояние поля: под указателем, в фокусе.
+/// Поле в карте кадра (`Target::Field`): на экране настроек - номер его строки, в остальных
+/// местах поле одно, 0; в фокусе ли оно.
 #[derive(Clone, Copy, Default)]
 pub struct Look {
-    pub lit: bool,
+    pub id: usize,
     pub focus: bool,
 }
 
 impl Painter {
-    /// Рисует поле `input` на месте `spot`: рамку по состоянию `look` (покой - `control`,
-    /// наведение - `dim`, фокус - `accent` с мягким кольцом), выделение на подложке, курсор -
-    /// только в фокусе.
+    /// Рисует поле `input` на месте `spot` и оставляет его в карте кадра: рамку по состоянию
+    /// (покой - `control`, под указателем - `dim`, фокус `look` - `accent` с мягким кольцом),
+    /// выделение на подложке, курсор - только в фокусе.
     pub(super) fn input_field(
         &mut self,
         canvas: &mut Canvas,
@@ -58,6 +62,23 @@ impl Painter {
     ) {
         let theme = self.theme;
         let rect = spot.rect;
+        let target = Target::Field(look.id);
+        self.hit(canvas, rect, target, CursorIcon::Text);
+        let area = canvas.area;
+        let (left, top) = (area.left as f32, area.top as i32);
+        let placed = FieldSpot {
+            rect: Rect {
+                left: rect.left + left,
+                top: rect.top + top,
+                ..rect
+            },
+            text: (spot.text.0 + left, spot.text.1),
+            ..spot
+        };
+        if !self.mute {
+            self.fields.push((look.id, placed));
+        }
+        let lit = self.hover == target;
         if let Some(frame) = spot.frame {
             let radius = frame.radius * scale;
             if look.focus {
@@ -70,7 +91,7 @@ impl Painter {
                     blend(frame.under, theme.accent, HALO_ALPHA),
                 );
             }
-            let edge = match (look.focus, look.lit) {
+            let edge = match (look.focus, lit) {
                 (true, _) => theme.accent,
                 (false, true) => theme.dim,
                 _ => theme.control,
@@ -120,6 +141,13 @@ impl Painter {
             let thick = (CARET * scale).round().max(1.0);
             clip.fill(caret, caret + thick, y, line, theme.cursor);
         }
+    }
+
+    /// Место поля `id` в пикселях окна, оставленное в прошлом кадре.
+    pub fn field_spot(&self, id: usize) -> Option<FieldSpot> {
+        (self.fields.iter().rev())
+            .find(|(at, _)| *at == id)
+            .map(|(_, spot)| *spot)
     }
 
     /// Символ поля `input` на месте `spot` у точки `point`: ближайшая граница, и за краями
@@ -230,11 +258,16 @@ mod tests {
     }
 
     #[test]
-    fn frame_follows_hover_and_focus() {
+    fn frame_follows_hover_and_focus_and_the_field_leaves_its_place() {
         let mut painter = Painter::new();
         let theme = painter.theme;
         let (width, height) = (200, 40);
-        let paint = |painter: &mut Painter, look: Look| {
+        let paint = |painter: &mut Painter, look: Look, lit: bool| {
+            painter.begin();
+            painter.hover(match lit {
+                true => Target::Field(look.id),
+                false => Target::Nothing,
+            });
             let mut pixels = vec![theme.raised; width * height];
             let area = Area {
                 left: 0,
@@ -263,21 +296,22 @@ mod tests {
             // Левая черта рамки посередине высоты и пиксель кольца фокуса левее неё.
             (pixels[20 * width + 10], pixels[20 * width + 8])
         };
-        let rest = paint(&mut painter, Look::default());
+        let rest = paint(&mut painter, Look::default(), false);
+        let hit = painter.hits().at((50.0, 20.0)).cloned();
+        assert_eq!(
+            hit.map(|hit| (hit.target, hit.icon)),
+            Some((Target::Field(0), CursorIcon::Text))
+        );
+        assert_eq!(painter.field_spot(0).map(|spot| spot.rect.left), Some(10.0));
         let lit = paint(
             &mut painter,
             Look {
-                lit: true,
+                id: 3,
                 focus: false,
             },
+            true,
         );
-        let focus = paint(
-            &mut painter,
-            Look {
-                lit: true,
-                focus: true,
-            },
-        );
+        let focus = paint(&mut painter, Look { id: 3, focus: true }, true);
         assert_eq!(rest, (theme.control, theme.raised));
         assert_eq!(lit.0, theme.dim);
         assert_eq!(focus.0, theme.accent);

@@ -320,35 +320,11 @@ impl App {
         }
     }
 
-    /// Кнопка полосы над просмотром под указателем.
-    pub(super) fn bar_action_under(&mut self) -> Option<usize> {
-        if self.mouse.zone != super::Zone::Bar || self.menu.is_some() || self.question().is_some() {
-            return None;
-        }
-        let window = self.surface.as_ref()?.window();
-        let (layout, scale) = (
-            super::layout(window, self.split),
-            super::scale(window, self.split),
-        );
-        let path = self.tabs.get(self.active)?.buffer().path().to_owned();
-        let texts = self.bar_texts(&path);
-        let bar = paint::ViewBar {
-            name: &texts.name,
-            facts: &[],
-            aside: "",
-            actions: &texts.actions,
-        };
-        let at = self.mouse.window;
-        let point = (at.x - layout.bar.left as f64, at.y - layout.bar.top as f64);
-
-        self.painter
-            .bar_action(point, scale, layout.bar.width, &bar)
-    }
-
     /// Нажатие на кнопку полосы над просмотром: у видео - внешний плеер. `true` - нажатие
     /// досталось кнопке.
     pub(super) fn bar_click(&mut self) -> bool {
-        if self.bar_action_under().is_none() {
+        let pressed = matches!(self.mouse.hot, paint::Target::Bar(_));
+        if !pressed || self.menu.is_some() || self.question().is_some() {
             return false;
         }
         if let Some(editor) = self.tabs.get(self.active)

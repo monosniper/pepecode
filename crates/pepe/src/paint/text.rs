@@ -451,10 +451,19 @@ impl Painter {
         let buffer = editor.buffer();
         let digits = digits(editor);
         let lit = match self.hover {
-            Hover::Sign(line) => Some(line),
+            Target::Sign(line) | Target::Fold(line) => Some(line),
             _ => None,
         };
         let self_hover = self.hover;
+        let whole = Rect {
+            left: 0.0,
+            top: 0,
+            width: width as f32,
+            height,
+        };
+        self.hit(canvas, whole, Target::Text, CursorIcon::Text);
+        // Знаки у номеров строк и плашки свёрнутого: места в карте после строк.
+        let mut spots = Vec::new();
         let Self {
             fonts,
             glyphs,
@@ -503,7 +512,31 @@ impl Painter {
                 cell,
                 height: line_height,
             };
-            let plate_lit = self_hover == Hover::Plate(index);
+            let plate_lit = self_hover == Target::Plate(index);
+            let line = |left: f32, right: f32| Rect {
+                left,
+                top: at.top,
+                width: right - left,
+                height: line_height,
+            };
+            let folds =
+                |folds: &[(usize, usize)]| folds.binary_search_by_key(&index, |fold| fold.0);
+            if folds(editor.folds()).is_ok() || folds(&decor.foldable).is_ok() {
+                let right = gutter - TEXT_PAD * scale;
+                spots.push((line(right - FOLD * scale, right), Target::Fold(index)));
+            }
+            let contract = (decor
+                .contracts
+                .binary_search_by_key(&index, |mark| mark.line))
+            .is_ok();
+            if contract || decor.ups.binary_search(&index).is_ok() {
+                let left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
+                spots.push((line(left, left + MARK * scale), Target::Sign(index)));
+            }
+            if let Some(more) = folded_more(editor, index) {
+                let (left, right) = plate_span(&at, &more, scale);
+                spots.push((line(left, right), Target::Plate(index)));
+            }
             backgrounds(canvas, &at, (editor, decor), (&theme, plate_lit), scale);
             let origin = at.gutter - shift + row.from_cell as f32 * cell;
             // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
@@ -548,6 +581,9 @@ impl Painter {
             let theme = (&theme, &mut *signs, lit == Some(index));
             margin(canvas, painter, &at, (editor, decor), theme, scale);
         }
+        for (rect, target) in spots {
+            self.hit(canvas, rect, target, CursorIcon::Pointer);
+        }
     }
 
     /// Левый край текста в редакторе `editor`.
@@ -560,99 +596,6 @@ impl Painter {
         let (_, scale, digits, cell) = self.rows_for;
 
         gutter_width(digits, scale, cell)
-    }
-
-    /// Строка метода, знак перехода к методу интерфейса которого стоит под точкой.
-    pub fn up_at(
-        &self,
-        (x, y): (f64, f64),
-        height: usize,
-        scale: f32,
-        editor: &Editor,
-        decor: &Decor,
-    ) -> Option<usize> {
-        let (line, _, _) = self.row(x, y, height, scale, editor)?;
-        let sign = self.sign_zone().contains(&x);
-
-        (sign && decor.ups.binary_search(&line).is_ok()).then_some(line)
-    }
-
-    /// Имя интерфейса или его метода, знак реализаций которого стоит под точкой.
-    pub fn contract_at(
-        &self,
-        (x, y): (f64, f64),
-        height: usize,
-        scale: f32,
-        editor: &Editor,
-        decor: &Decor,
-    ) -> Option<(usize, usize)> {
-        let (line, _, _) = self.row(x, y, height, scale, editor)?;
-        if !self.sign_zone().contains(&x) {
-            return None;
-        }
-        let at = decor.contracts.partition_point(|mark| mark.line < line);
-        let mark = decor.contracts.get(at).filter(|mark| mark.line == line)?;
-
-        Some((mark.line, mark.column))
-    }
-
-    /// Свёртка, знак которой стоит под точкой: точка на знаке в колонке номеров строк.
-    pub fn fold_at(
-        &self,
-        (x, y): (f64, f64),
-        height: usize,
-        scale: f32,
-        editor: &Editor,
-        decor: &Decor,
-    ) -> Option<(usize, usize)> {
-        let (line, _, _) = self.row(x, y, height, scale, editor)?;
-        let right = f64::from(self.laid_gutter() - TEXT_PAD * scale);
-        let sign = right - f64::from(FOLD * scale)..right;
-        let find = |folds: &'_ [(usize, usize)]| {
-            let at = folds.binary_search_by_key(&line, |fold| fold.0).ok()?;
-
-            folds.get(at).copied()
-        };
-        let (folded, foldable) = (find(editor.folds()), || find(&decor.foldable));
-
-        sign.contains(&x)
-            .then(|| folded.or_else(foldable))
-            .flatten()
-    }
-
-    /// Свёртка, плашка которой стоит под точкой: щелчок по ней разворачивает свёртку.
-    pub fn plate_at(
-        &self,
-        (x, y): (f64, f64),
-        height: usize,
-        scale: f32,
-        editor: &Editor,
-    ) -> Option<(usize, usize)> {
-        let (line, _, row) = self.row(x, y, height, scale, editor)?;
-        let more = folded_more(editor, line)?;
-        let cell = self.rows_for.3;
-        let at = OnScreen {
-            index: line,
-            top: 0,
-            row,
-            gutter: self.laid_gutter(),
-            shift: (editor.left() as f32 * cell).round(),
-            cell,
-            height: 0,
-        };
-        let (left, right) = plate_span(&at, &more, scale);
-        let folds = editor.folds();
-        let fold = folds.binary_search_by_key(&line, |fold| fold.0).ok()?;
-
-        (left..right).contains(&(x as f32)).then(|| folds[fold])
-    }
-
-    /// Место знаков интерфейса в колонке знаков, в пикселях по горизонтали.
-    pub(super) fn sign_zone(&self) -> std::ops::Range<f64> {
-        let scale = self.rows_for.1;
-        let left = f64::from(self.laid_gutter() - (MARK + GIT + FOLD + TEXT_PAD) * scale);
-
-        left..left + f64::from(MARK * scale)
     }
 
     /// Ближайшая к точке кадра высотой `height` граница между символами.
@@ -732,7 +675,7 @@ impl Painter {
 mod tests {
     #[test]
     fn folded_plate_is_hit_where_it_is_drawn() {
-        use crate::paint::{Decor, Painter, tests};
+        use crate::paint::{Decor, Painter, Target, tests};
         let mut editor = tests::editor("plate.php", "<?php\nfunction a() {\n    x();\n}\nb();\n");
         editor.apply(pepe_core::Command::Fold(1, 3));
         let mut painter = Painter::new();
@@ -751,23 +694,14 @@ mod tests {
         let cell = f64::from(painter.cell_width(1.0));
         // Конец текста "function a() {" и подпись после него - на плашке.
         let inside = gutter + 16.0 * cell;
-        assert_eq!(
-            painter.plate_at((inside, y), height, 1.0, &editor),
-            Some((1, 3))
-        );
-        assert_eq!(
-            painter.plate_at((gutter + cell, y), height, 1.0, &editor),
-            Some((1, 3))
-        );
+        let at = |x, y| painter.hits().at((x, y)).map(|hit| hit.target);
+        let (plate, text) = (Some(Target::Plate(1)), Some(Target::Text));
+        assert_eq!(at(inside, y), plate);
+        assert_eq!(at(gutter + cell, y), plate);
         // Правее подписи и на несвёрнутой строке плашки нет.
-        assert_eq!(
-            painter.plate_at((gutter + 60.0 * cell, y), height, 1.0, &editor),
-            None
-        );
-        assert_eq!(
-            painter.plate_at((gutter + cell, line * 2.5), height, 1.0, &editor),
-            None
-        );
+        assert_eq!(at(gutter + 60.0 * cell, y), text);
+        assert_eq!(at(gutter + cell, line * 2.5), text);
+        assert!(height > 0);
     }
 
     #[test]

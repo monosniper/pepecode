@@ -1,7 +1,7 @@
 //! Кнопки, которые что-то открывают: повторное нажатие на ту же кнопку закрывает открытое ею.
 
-use super::{App, Zone, prompt::Ask};
-use crate::paint::{Button, HeadSpot, Hover};
+use super::{App, prompt::Ask};
+use crate::paint::{Button, HeadSpot, Target};
 
 /// Нажимаемое место, открывшее окошко, меню, список или экран.
 #[derive(Clone, Copy, PartialEq)]
@@ -40,14 +40,12 @@ pub(super) fn closes(
 impl App {
     /// Нажимаемое место под указателем, которое может что-то открыть.
     pub(super) fn source_under(&self) -> Option<Source> {
-        if let Zone::Title(Some(button)) = self.mouse.zone {
-            return Some(Source::Title(button));
-        }
         match self.mouse.hot {
-            Hover::Head(spot) => Some(Source::Head(spot)),
-            Hover::Footer => Some(Source::Footer),
-            Hover::Tab(index, false) => Some(Source::Tab(index)),
-            Hover::Row(row) => Some(Source::Row(row)),
+            Target::Title(button) => Some(Source::Title(button)),
+            Target::Head(spot) => Some(Source::Head(spot)),
+            Target::Footer => Some(Source::Footer),
+            Target::Tab(index, false) => Some(Source::Tab(index)),
+            Target::Row(row) => Some(Source::Row(row)),
             _ => None,
         }
     }
@@ -116,7 +114,7 @@ mod tests {
     #[test]
     fn opener_is_remembered_and_forgotten_with_what_it_opened() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.mouse.hot = Hover::Footer;
+        app.mouse.hot = Target::Footer;
         app.toggling(|app| app.setup.shown = Some((0, 0)));
         assert!(app.opener == Some((Source::Footer, Opened::Setup)));
         // Повторное нажатие на ту же кнопку закрывает экран настроек.
@@ -124,7 +122,7 @@ mod tests {
         assert!(app.setup.shown.is_none() && app.opener.is_none());
         // Открытое клавишами другим местом не закрывается.
         app.setup.shown = Some((0, 0));
-        app.mouse.hot = Hover::Row(3);
+        app.mouse.hot = Target::Row(3);
         let mut acted = false;
         app.toggling(|_| acted = true);
         assert!(acted && app.setup.shown.is_some());

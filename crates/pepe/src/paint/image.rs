@@ -3,7 +3,11 @@
 
 use std::sync::{Arc, Weak};
 
-use super::{Canvas, Face, Hover, Painter, Rect, blend, button::Ghost, float::Lift, icons, size};
+use winit::window::CursorIcon;
+
+use super::{
+    Canvas, Face, Layer, Painter, Rect, Target, blend, button::Ghost, float::Lift, icons, size,
+};
 use crate::picture::Picture;
 
 /// Кнопки масштаба по порядку: мельче, проценты (вписать или 100%), крупнее, вписать.
@@ -81,14 +85,6 @@ impl Painter {
         ((room.0 as f32 / 2.0, room.1 as f32 / 2.0), radius)
     }
 
-    /// Указатель на кнопке проигрывания видео в области `room`.
-    pub fn play_at(point: (f64, f64), scale: f32, room: (usize, usize)) -> bool {
-        let ((x, y), radius) = Self::play_place(scale, room);
-        let (dx, dy) = (point.0 as f32 - x, point.1 as f32 - y);
-
-        dx.hypot(dy) <= radius
-    }
-
     /// Панель масштаба в области `room` и места её кнопок: внизу посередине.
     fn zoom_places(
         &mut self,
@@ -134,46 +130,22 @@ impl Painter {
         (frame, places)
     }
 
-    /// Кнопка масштаба под точкой `point` области `room`.
-    pub fn zoom_button(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        room: (usize, usize),
-    ) -> Option<usize> {
-        let (_, places) = self.zoom_places(scale, room);
-
-        places.iter().position(|place| place.contains(point))
-    }
-
     /// Панель масштаба с процентами `zoom` в области `room`: кнопки с подсветкой.
     fn zoom_dock(&mut self, canvas: &mut Canvas, scale: f32, room: (usize, usize), zoom: f32) {
         let theme = self.theme;
         let (frame, places) = self.zoom_places(scale, room);
+        let canvas = &mut canvas.above(Layer::Over);
         self.float(canvas, scale, frame, Lift::Low);
-        let hovered = self.hover;
-        let lit = |index| hovered == Hover::Zoom(index);
-        let ghost = |rect, radius| Ghost {
+        let ghost = |rect, radius, index| Ghost {
             rect,
             radius,
             surface: theme.raised,
+            target: Target::Zoom(index),
         };
         let [minus, percent, plus, fit] = places;
-        self.icon_button(
-            canvas,
-            scale,
-            icons::MINUS,
-            ghost(minus, 4.0),
-            (lit(0), false),
-        );
-        self.icon_button(canvas, scale, icons::ADD, ghost(plus, 4.0), (lit(2), false));
-        self.ghost(
-            canvas,
-            scale,
-            ghost(percent, 6.0),
-            (lit(1), false),
-            theme.text,
-        );
+        self.icon_button(canvas, scale, icons::MINUS, ghost(minus, 4.0, 0), false);
+        self.icon_button(canvas, scale, icons::ADD, ghost(plus, 4.0, 2), false);
+        self.ghost(canvas, scale, ghost(percent, 6.0, 1), false, theme.text);
         let label = format!("{:.0}%", zoom * 100.0);
         let wide = self.measure(Face::Mono, &label, scale);
         let x = percent.left + (percent.width - wide) / 2.0;
@@ -188,7 +160,7 @@ impl Painter {
             frame.height,
             hair,
         );
-        self.ghost(canvas, scale, ghost(fit, 4.0), (lit(3), false), theme.text);
+        self.ghost(canvas, scale, ghost(fit, 4.0, 3), false, theme.text);
         let x = fit.left + FIT_PAD * scale;
         let icon = Face::Icon.centered(fit.top, fit.height, scale);
         self.sign(canvas, scale, icons::FIT, x, icon, theme.text);
@@ -207,19 +179,15 @@ impl Painter {
             width: 2.0 * radius,
             height: (2.0 * radius) as usize,
         };
+        let canvas = &mut canvas.above(Layer::Over);
         self.float(canvas, scale, rect, Lift::Round);
         let ghost = Ghost {
             rect,
             radius: radius / scale,
             surface: theme.raised,
+            target: Target::Play,
         };
-        self.ghost(
-            canvas,
-            scale,
-            ghost,
-            (self.hover == Hover::Play, false),
-            theme.text,
-        );
+        self.ghost(canvas, scale, ghost, false, theme.text);
         // Треугольник 24 со сдвигом вправо на 4, как значок в макете.
         let half = 8.0 * scale;
         let left = x - half * 0.75 + 2.0 * scale;
@@ -293,6 +261,13 @@ impl Painter {
             }
         }
         canvas.blit((&self.scaled.pixels, room.0), room.1, 0, 0);
+        let whole = Rect {
+            left: 0.0,
+            top: 0,
+            width: room.0 as f32,
+            height: room.1,
+        };
+        self.hit(canvas, whole, Target::Picture, CursorIcon::Grab);
         // Черта вокруг картинки (`line-hair`), снаружи от неё.
         let scale_of = f64::from(zoom.scale);
         let left = room.0 as f64 / 2.0 - zoom.center.0 * scale_of;
@@ -337,22 +312,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zoom_buttons_and_play_are_hit_where_they_are_drawn() {
+    fn zoom_buttons_and_play_lie_above_the_picture() {
         let mut painter = Painter::new();
-        let room = (800, 500);
-        let (_, places) = painter.zoom_places(1.0, room);
+        let (width, height) = (800, 500);
+        let picture = Arc::new(crate::picture::Picture {
+            width: 2,
+            height: 2,
+            pixels: vec![0xff00_0000; 4],
+            frames: Vec::new(),
+        });
+        let mut pixels = vec![0; width * height];
+        let area = crate::paint::Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        let mut paint = |painter: &mut Painter, video| {
+            let shot = Shot {
+                picture: &picture,
+                zoom: crate::paint::Zoom {
+                    scale: 1.0,
+                    center: (1.0, 1.0),
+                },
+                frame: 0,
+                video,
+            };
+            painter.begin();
+            painter.image(
+                &mut Canvas::new(&mut pixels, width, area),
+                1.0,
+                height,
+                shot,
+            );
+        };
+        let at =
+            |painter: &Painter, point| painter.hits().at(point).map(|hit| (hit.target, hit.icon));
+        paint(&mut painter, false);
+        let (_, places) = painter.zoom_places(1.0, (width, height));
         for (index, place) in places.iter().enumerate() {
             let middle = (
                 f64::from(place.left + place.width / 2.0),
                 f64::from(place.top) + place.height as f64 / 2.0,
             );
-            assert_eq!(painter.zoom_button(middle, 1.0, room), Some(index));
+            let hit = painter.hits().at(middle).expect("кнопка масштаба");
+            assert_eq!((hit.target, hit.layer), (Target::Zoom(index), Layer::Over));
         }
-        assert_eq!(painter.zoom_button((10.0, 10.0), 1.0, room), None);
-        // Кнопка проигрывания - кругом посередине.
-        assert!(Painter::play_at((400.0, 250.0), 1.0, room));
-        assert!(Painter::play_at((420.0, 250.0), 1.0, room));
-        assert!(!Painter::play_at((440.0, 280.0), 1.0, room));
+        assert_eq!(
+            at(&painter, (10.0, 10.0)),
+            Some((Target::Picture, CursorIcon::Grab))
+        );
+        // Кнопка проигрывания - посередине кадра видео.
+        paint(&mut painter, true);
+        assert_eq!(
+            at(&painter, (400.0, 250.0)).map(|hit| hit.0),
+            Some(Target::Play)
+        );
+        assert_eq!(
+            at(&painter, (10.0, 10.0)).map(|hit| hit.0),
+            Some(Target::Picture)
+        );
     }
 
     #[test]

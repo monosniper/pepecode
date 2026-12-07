@@ -11,7 +11,7 @@ use std::{
 use pepe_core::Cursor;
 
 use super::{
-    App, Event, Zone,
+    App, Event,
     servers::{Asked, Kind, Places, Question, Spot, ask, send},
 };
 use crate::syntax::Language;
@@ -120,7 +120,7 @@ impl App {
     /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
     pub(super) fn point_link(&mut self) {
         let held = self.mouse.modifiers.control_key()
-            && self.mouse.zone == Zone::Pane
+            && self.mouse.hot == crate::paint::Target::Text
             && !self.mouse.dragging
             && !self.grepping();
         let editor = self
@@ -142,7 +142,7 @@ impl App {
         });
         if let Some((place, address)) = url {
             self.defs.hovering = None;
-            self.cancel(|asked| matches!(asked, Asked::Hover(..)));
+            self.cancel(|asked| matches!(asked, Asked::Target(..)));
             if self.defs.link.as_ref() != Some(&place) {
                 (self.defs.link, self.defs.url) = (Some(place), Some(address));
                 self.aim();
@@ -183,8 +183,8 @@ impl App {
             line: word.0,
             column: word.1,
         };
-        let question = Question::at(editor, language, Kind::Hover(word), at);
-        self.cancel(|asked| matches!(asked, Asked::Hover(..)));
+        let question = Question::at(editor, language, Kind::Target(word), at);
+        self.cancel(|asked| matches!(asked, Asked::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         if let Some(service) = self.lsp.ready(language, true) {
             send(service, question);

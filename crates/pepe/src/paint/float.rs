@@ -105,8 +105,12 @@ impl Painter {
     }
 
     /// Рисует поднятую поверхность `rect` возвышения `lift`: тень, кольцо `strong`, заливка
-    /// `raised` и верхний свет (в светлых темах - тёмная нижняя кромка).
+    /// `raised` и верхний свет (в светлых темах - тёмная нижняя кромка). Поверхность, кроме
+    /// плашки (`Lift::Chip`), закрывает в карте кадра всё, что под ней.
     pub(super) fn float(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Lift) {
+        if lift != Lift::Chip {
+            self.surface(canvas, rect);
+        }
         let theme = self.theme;
         let dark = self.dark();
         let radius = lift.radius_of(rect, scale);

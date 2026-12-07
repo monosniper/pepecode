@@ -21,13 +21,13 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     platform::wayland::WindowAttributesExtWayland,
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
-    window::{CursorIcon, ResizeDirection, Window, WindowId},
+    window::{CursorIcon, Window, WindowId},
 };
 
 use crate::{
     clipboard::Clipboard,
     git::Blames,
-    paint::{self, Area, Canvas, Painter},
+    paint::{self, Area, Canvas, Painter, Zone},
     picture::Picture,
     preview::Preview,
     proxy::Closed,
@@ -132,34 +132,6 @@ struct Split {
     /// Число рядов вкладок другой панели на экране и показан ли в ней файл не с текстом.
     other_rows: usize,
     other_viewer: bool,
-}
-
-/// Часть окна под указателем мыши.
-#[derive(Clone, Copy, PartialEq)]
-enum Zone {
-    /// Предпросмотр Markdown справа от редактора.
-    Aside,
-    /// Граница между текстом и предпросмотром Markdown, за которую её тянут.
-    AsideGrip,
-    /// Правая граница колонки авторов строк.
-    BlameGrip,
-    /// Край окна, за который меняют его размер.
-    Edge(ResizeDirection),
-    /// Заголовок окна; кнопка окна под указателем, если она есть.
-    Title(Option<paint::Button>),
-    Panel,
-    /// Граница панели файлов, за которую её тянут.
-    Grip,
-    /// Зазор между двумя панелями редактора, за который их делят.
-    PaneGrip,
-    /// Остров панели редактора, которая не принимает клавиши.
-    Other,
-    Tabs,
-    /// Полоса над просмотром файла не с текстом.
-    Bar,
-    Pane,
-    /// Строка статуса.
-    Status,
 }
 
 /// Что делать с областью просмотра после команды.
@@ -584,9 +556,6 @@ impl App {
         self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
         self.busy.spun = self.spin().map(|(frame, _)| frame);
         self.derive();
-        // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
-        self.point();
-        self.aim();
         let gliding = self.glide_lists(now) | self.pdf_step(now) | self.archive_step(now);
         // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
         let mut sideways = std::mem::replace(&mut self.sideways, Scroller::new(now));
@@ -779,6 +748,16 @@ impl App {
         surface.window().pre_present_notify();
         let mut frame = surface.buffer_mut()?;
         let stride = size.width as usize;
+        let window_area = paint::Area {
+            left: 0,
+            top: 0,
+            width: stride,
+            height: size.height as usize,
+        };
+        // Карта попаданий кадра: сначала части окна, поверх них - элементы по ходу отрисовки.
+        self.painter.begin();
+        let mut whole = Canvas::new(&mut frame, stride, window_area);
+        self.painter.regions(&mut whole, scale, &layout, maximized);
         // Экран настроек стоит на месте редактора.
         let editor = self
             .tabs
@@ -986,7 +965,10 @@ impl App {
                 picked: *step,
                 look: paint::Look::Menu { tall: false },
             };
+            // Шаги просмотра ветки только показывают ход работы.
+            self.painter.mute(true);
             self.painter.popup(&mut pane, scale, view);
+            self.painter.mute(false);
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
@@ -1005,15 +987,12 @@ impl App {
             }
         }
         let mut title = Canvas::new(&mut frame, stride, layout.title);
-        let hovered = match self.mouse.zone {
-            Zone::Title(button) => button,
-            _ => None,
-        };
         let heading = paint::Heading {
             project: &heading.0,
             branch: &heading.1,
+            checkout: self.review.base.is_none(),
         };
-        (self.painter).title(&mut title, scale, heading, hovered, maximized);
+        (self.painter).title(&mut title, scale, heading, maximized);
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
         let places = (
             self.active.saturating_sub(own.start),
@@ -1131,12 +1110,6 @@ impl App {
         };
         let mut bottom = Canvas::new(&mut frame, stride, layout.status);
         self.painter.status(&mut bottom, scale, &status);
-        let window_area = paint::Area {
-            left: 0,
-            top: 0,
-            width: stride,
-            height: size.height as usize,
-        };
         let mut whole = Canvas::new(&mut frame, stride, window_area);
         let other_layout = other_parts.as_ref().map(|(parts, _)| parts);
         self.painter
@@ -1152,7 +1125,9 @@ impl App {
                 actions: &other.bar.actions,
             };
             let mut strip = Canvas::new(&mut frame, stride, parts.bar);
+            self.painter.mute(true);
             self.painter.view_bar(&mut strip, scale, &bar);
+            self.painter.mute(false);
         }
         if layout.bar.height > 0
             && let Some(texts) = &bar_texts
@@ -1746,7 +1721,10 @@ impl ApplicationHandler<Event> for App {
                 let scrolling = self.drag_scroll(Instant::now());
                 let result = self.draw();
                 self.fail_on(result, event_loop);
-                // После кадра: место под указателем ищется по нарисованным строкам.
+                // После кадра: элемент под указателем - по только что собранной карте, место
+                // в тексте - по нарисованным строкам.
+                self.point();
+                self.aim();
                 self.drag();
                 if scrolling && let Some(surface) = &self.surface {
                     surface.window().request_redraw();
@@ -1827,14 +1805,14 @@ impl ApplicationHandler<Event> for App {
             }
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
+                // Указатель вне окна: после кадра под ним ничего нет.
+                self.mouse.window = winit::dpi::PhysicalPosition::new(-1.0, -1.0);
                 self.cancel_tab_drag();
                 self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
-                if matches!(self.mouse.zone, Zone::Title(Some(_)))
-                    || self.mouse.hot != paint::Hover::Nothing
-                {
-                    (self.mouse.zone, self.mouse.hot) = (Zone::Pane, paint::Hover::Nothing);
+                if self.mouse.hot != paint::Target::Nothing {
+                    (self.mouse.zone, self.mouse.hot) = (Zone::Pane, paint::Target::Nothing);
                     self.painter.hover(self.mouse.hot);
                     self.redraw();
                 }
@@ -1850,7 +1828,7 @@ impl ApplicationHandler<Event> for App {
                 button: MouseButton::Right,
                 ..
             } if self.mouse.zone == Zone::Other => {
-                self.focus_pane(None);
+                self.refocus(event_loop);
                 match self.mouse.zone {
                     Zone::Tabs => self.tab_menu(),
                     Zone::Pane if self.setup.shown.is_none() => self.open_menu(),

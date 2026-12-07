@@ -27,7 +27,7 @@ pub(super) enum Asked {
     Parent(PathBuf, String),
     /// Есть ли определение у слова под указателем: файл, номер текста, строка и границы
     /// слова в символах.
-    Hover(PathBuf, u64, (usize, usize, usize)),
+    Target(PathBuf, u64, (usize, usize, usize)),
     /// Вариантов дополнения для файла с этим номером текста.
     Complete(PathBuf, u64),
     /// Подсказки о слове под указателем: файл, номер его текста и слово.
@@ -181,7 +181,7 @@ pub(super) enum Kind {
     /// Мест определения, реализации или использования и точка их списка.
     Places(Places, Spot),
     /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
-    Hover((usize, usize, usize)),
+    Target((usize, usize, usize)),
     /// Определения интерфейса, названного в файле: ради знаков у методов класса.
     Parent(String),
     /// Вариантов дополнения.
@@ -194,7 +194,7 @@ impl Kind {
     pub(super) fn method(&self) -> &'static str {
         match self {
             Kind::Places(places, _) => places.method(),
-            Kind::Hover(_) | Kind::Parent(_) => "textDocument/definition",
+            Kind::Target(_) | Kind::Parent(_) => "textDocument/definition",
             Kind::Complete => "textDocument/completion",
             Kind::Info(_) => "textDocument/hover",
         }
@@ -466,7 +466,7 @@ impl App {
                 self.rest();
                 self.fail(format!("{failure}: Ctrl+B запустит его заново"));
             }
-            (Asked::Hover(file, revision, word), failure) => {
+            (Asked::Target(file, revision, word), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_hover(
                     file,
@@ -743,7 +743,7 @@ pub(super) fn send(service: &mut Service, question: Question) {
     let file = question.file;
     let asked = match question.kind {
         Kind::Places(method, at) => Asked::Places(file, revision, method, at),
-        Kind::Hover(word) => Asked::Hover(file, revision, word),
+        Kind::Target(word) => Asked::Target(file, revision, word),
         Kind::Parent(interface) => Asked::Parent(file, interface),
         Kind::Complete => Asked::Complete(file, revision),
         Kind::Info(word) => Asked::Info(file, revision, word),

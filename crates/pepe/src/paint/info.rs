@@ -1,7 +1,11 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, код с подсветкой и описание по
 //! разметке Markdown.
 
-use super::{Canvas, Face, Painter, Rect, draw_slanted, draw_tinted, float::Lift, icons, size};
+use winit::window::CursorIcon;
+
+use super::{
+    Canvas, Face, Layer, Painter, Rect, Target, draw_slanted, draw_tinted, float::Lift, icons, size,
+};
 use crate::{
     markdown::{Block, Kind},
     syntax::Span,
@@ -297,7 +301,7 @@ impl Painter {
         error: Option<(&str, bool)>,
     ) {
         self.info_links.clear();
-        self.info_card = None;
+        let canvas = &mut canvas.above(Layer::Over);
         let theme = self.theme;
         let (pad_y, pad_x) = (PAD.0 * scale, PAD.1 * scale);
         let icon = 24.0 * scale;
@@ -412,8 +416,8 @@ impl Painter {
             width,
             height,
         };
-        self.info_card = Some(rect);
         self.float(canvas, scale, rect, Lift::Low);
+        self.hit(canvas, rect, Target::Info, CursorIcon::Default);
         let mut y = top;
         let x = left + pad_x;
         let count = parts.len();
@@ -518,38 +522,31 @@ impl Painter {
             (color, slant),
         );
         if let Look::Link(url) = &piece.look {
-            let hovered = self.hover == super::Hover::InfoLink(self.info_links.len());
+            let target = Target::InfoLink(self.info_links.len());
+            let hovered = self.hover == target;
             let under = at.1 + body as i32 - size(2.0, scale) as i32;
             let thick = size(1.0, scale);
             let line = if hovered { theme.text } else { theme.info };
             canvas.fill(x, x + width, under, thick, line);
-            let area = canvas.area;
             let rect = Rect {
-                left: area.left as f32 + x,
-                top: area.top as i32 + at.1,
+                left: x,
+                top: at.1,
                 width,
                 height: body,
             };
-            self.info_links.push((rect, url.clone()));
+            self.hit(canvas, rect, target, CursorIcon::Pointer);
+            self.info_links.push(url.clone());
         }
     }
 
-    /// Подсказки на экране нет: её ссылок и места не осталось.
+    /// Подсказки на экране нет: её ссылок не осталось.
     pub fn forget_info(&mut self) {
         self.info_links.clear();
-        self.info_card = None;
     }
 
-    /// Ссылка описания подсказки под точкой окна `point`: номер и адрес.
-    pub fn info_link_at(&self, point: (f64, f64)) -> Option<(usize, &str)> {
-        (self.info_links.iter().enumerate())
-            .find(|(_, (rect, _))| rect.contains(point))
-            .map(|(index, (_, url))| (index, url.as_str()))
-    }
-
-    /// Стоит ли точка области редактора `point` на карточке подсказки.
-    pub fn on_info(&self, point: (f64, f64)) -> bool {
-        self.info_card.is_some_and(|card| card.contains(point))
+    /// Адрес ссылки описания подсказки с номером `index` (`Target::InfoLink`).
+    pub fn info_url(&self, index: usize) -> Option<&str> {
+        self.info_links.get(index).map(String::as_str)
     }
 }
 

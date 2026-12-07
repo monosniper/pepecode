@@ -3,7 +3,9 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Canvas, Face, Hover, Painter, Rect, float::Lift, size};
+use winit::window::CursorIcon;
+
+use super::{Canvas, Face, Painter, Rect, Target, float::Lift, size};
 use crate::picture::Picture;
 
 /// Страницы PDF для отрисовки.
@@ -47,6 +49,14 @@ impl Painter {
         let theme = self.theme;
         let height = canvas.area.height;
         canvas.fill(0.0, canvas.area.width as f32, 0, height, theme.inset);
+        // Страницы закрывают текст вкладки: под ними ничего не нажимается.
+        let whole = Rect {
+            left: 0.0,
+            top: 0,
+            width: canvas.area.width as f32,
+            height,
+        };
+        self.hit(canvas, whole, Target::Nothing, CursorIcon::Default);
         let mut part = canvas.part(0, 0, canvas.area.width, height);
         let top = top.round() as i64;
         let hair = size(1.0, scale);
@@ -122,7 +132,14 @@ impl Painter {
             if y + (tall + gap + label) as i64 <= 0 || y >= height as i64 {
                 continue;
             }
-            let (ring, color) = match (page == current, self.hover == Hover::Thumb(page)) {
+            let place = Rect {
+                left: left as f32,
+                top: y as i32,
+                width: right - left as f32,
+                height: tall + gap + label,
+            };
+            self.hit(&part, place, Target::Thumb(page), CursorIcon::Pointer);
+            let (ring, color) = match (page == current, self.hover == Target::Thumb(page)) {
                 (true, _) => (size(2.0, scale), theme.accent),
                 (false, true) => (hair, theme.dim),
                 _ => (hair, theme.hair),

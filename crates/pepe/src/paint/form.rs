@@ -2,8 +2,10 @@
 //! справа шапка раздела и колонка групп - карточки тем и стилей, строки 68 в рамке с
 //! переключателями, полями, кнопками и сегментами. Подписи - Onest по измеренной ширине.
 
+use winit::window::CursorIcon;
+
 use super::{
-    Area, Canvas, Face, FieldSpot, Hover, Input, Painter, Rect, blend,
+    Area, Canvas, Face, FieldSpot, Input, Painter, Rect, Target, blend,
     button::Ghost,
     field::{Frame as FieldFrame, Look},
     icons, size,
@@ -273,32 +275,6 @@ fn value_spot((from, to, top): (f32, f32, i32), scale: f32, under: u32) -> Field
 }
 
 impl Painter {
-    /// Поле значения под точкой `point` экрана настроек в области `area`: номер строки и место.
-    pub fn form_field<A>(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        form: &Form<A>,
-        area: Area,
-    ) -> Option<(usize, FieldSpot)> {
-        let frame = frame(area.width, scale);
-        if point.1 < f64::from(frame.body) {
-            return None;
-        }
-        let (placed, _) = plan(form.rows, frame.column, scale);
-        let right = frame.left + frame.column - ROW_PAD * scale;
-        let under = self.theme.background;
-        (form.rows.iter().zip(&placed).enumerate())
-            .filter(|(_, (row, _))| matches!(row.control, Control::Value(_)))
-            .map(|(index, (row, place))| {
-                let (from, to) = control_edges(self, &row.control, right, scale);
-                let top = frame.body + place.top - form.scroll;
-                let top = top as i32 + (place.height as i32 - size(CONTROL, scale) as i32) / 2;
-                (index, value_spot((from, to, top), scale, under))
-            })
-            .find(|(_, spot)| spot.rect.contains(point))
-    }
-
     /// Высота колонки раздела: по ней ограничивается сдвиг.
     pub fn form_height<A>(&mut self, scale: f32, rows: &[Field<A>], area: Area) -> f32 {
         let frame = frame(area.width, scale);
@@ -327,80 +303,13 @@ impl Painter {
         scroll.clamp(0.0, (total - view).max(0.0))
     }
 
-    /// Что стоит под точкой `point` экрана настроек в области `area`.
-    pub fn form_spot<A>(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        form: &Form<A>,
-        area: Area,
-    ) -> Option<Spot> {
-        let frame = frame(area.width, scale);
-        let (x, y) = (point.0 as f32, point.1 as f32);
-        if x < 0.0 || y < 0.0 || x >= area.width as f32 || y >= area.height as f32 {
-            return None;
-        }
-        if x < frame.nav {
-            let foot = area.height as f32 - FOOT * scale;
-            if y >= foot {
-                return Some(Spot::File);
-            }
-            let row = ((y - NAV_TOP * scale) / (NAV_ROW * scale)).floor();
-            return (row >= 0.0 && (row as usize) < form.sections.len())
-                .then_some(Spot::Section(row as usize));
-        }
-        if y < frame.body {
-            let close = area.width as f32 - 8.0 * scale - 24.0 * scale;
-            return (x >= close).then_some(Spot::Close);
-        }
-        let (placed, _) = plan(form.rows, frame.column, scale);
-        let at = y - frame.body + form.scroll;
-        let column_x = x - frame.left;
-        let (index, place) = placed
-            .iter()
-            .enumerate()
-            .find(|(_, place)| at >= place.top && at < place.top + place.height)?;
-        let row = &form.rows[index];
-        match &row.control {
-            Control::Group | Control::Note => None,
-            Control::Cards(cards, _) => {
-                let (per, (width, height)) = grid(cards, frame.column, scale);
-                let gap = CARD_GAP * scale;
-                let (column, line) = (column_x / (width + gap), (at - place.top) / (height + gap));
-                let inside = column_x >= 0.0
-                    && column_x - column.floor() * (width + gap) < width
-                    && (at - place.top) - line.floor() * (height + gap) < height;
-                let card = line.floor() as usize * per + column.floor() as usize;
-                (inside && (column.floor() as usize) < per && card < cards.len())
-                    .then_some(Spot::Row(index, Some(card)))
-            }
-            control => {
-                if column_x < 0.0 || column_x > frame.column {
-                    return None;
-                }
-                let right = frame.left + frame.column - ROW_PAD * scale;
-                let (from, to) = control_edges(self, control, right, scale);
-                // У значения с кнопками и сегментов нажимается только сам контрол.
-                match control {
-                    Control::Stepper(_) => (x >= from && x < to)
-                        .then(|| Spot::Row(index, Some(usize::from(x >= (from + to) / 2.0)))),
-                    Control::Segments(items, _) => segment_edges(self, items, from, scale)
-                        .iter()
-                        .position(|&(left, right)| x >= left && x < right)
-                        .map(|segment| Spot::Row(index, Some(segment))),
-                    _ => Some(Spot::Row(index, None)),
-                }
-            }
-        }
-    }
-
     /// Рисует экран настроек на месте редактора.
     pub fn form<A>(&mut self, canvas: &mut Canvas, scale: f32, form: &Form<A>) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let frame = frame(width, scale);
         let hover = match self.hover {
-            Hover::Form(spot) => Some(spot),
+            Target::Form(spot) => Some(spot),
             _ => None,
         };
         canvas.fill(0.0, width as f32, 0, height, theme.background);
@@ -420,6 +329,14 @@ impl Painter {
         for (index, name) in form.sections.iter().enumerate() {
             let y = (NAV_TOP * scale) as i32 + (index * row) as i32;
             let place = (pad - 6.0 * scale, frame.nav - pad + 6.0 * scale);
+            let line = Rect {
+                left: 0.0,
+                top: y,
+                width: frame.nav,
+                height: row,
+            };
+            let target = Target::Form(Spot::Section(index));
+            self.hit(canvas, line, target, CursorIcon::Pointer);
             let chosen = index == form.section;
             let fill = match () {
                 _ if chosen => Some(super::on_frame(&theme, super::FILL_SELECTED)),
@@ -439,6 +356,14 @@ impl Painter {
             self.write(canvas, scale, face, name, (pad + 2.0 * scale, top), color);
         }
         let foot = height as f32 - FOOT * scale;
+        let file_spot = Rect {
+            left: 0.0,
+            top: foot as i32,
+            width: frame.nav,
+            height: height.saturating_sub(foot as usize),
+        };
+        let target = Target::Form(Spot::File);
+        self.hit(canvas, file_spot, target, CursorIcon::Pointer);
         canvas.fill(0.0, frame.nav, foot as i32, size(1.0, scale), theme.hair);
         let caption_top = foot as i32 + (12.0 * scale) as i32;
         self.write(
@@ -508,7 +433,7 @@ impl Painter {
             let picked = index == form.picked;
             let part = match hover {
                 Some(Spot::Row(at, part)) if at == index => Some(part),
-                _ if self.hover == Hover::Field(index) => Some(None),
+                _ if self.hover == Target::Field(index) => Some(None),
                 _ => None,
             };
             let editing = form.editing.filter(|_| picked);
@@ -516,7 +441,7 @@ impl Painter {
                 &mut column,
                 scale,
                 frame,
-                (row, top, place),
+                (index, row, top, place),
                 (picked, part, editing),
             );
         }
@@ -559,9 +484,9 @@ impl Painter {
             rect: close,
             radius: 6.0,
             surface: theme.background,
+            target: Target::Form(Spot::Close),
         };
-        let lit = hover == Some(Spot::Close);
-        self.icon_button(canvas, scale, icons::CLOSE, ghost, (lit, false));
+        self.icon_button(canvas, scale, icons::CLOSE, ghost, false);
     }
 
     /// Строка раздела с верхом `top`: `picked` - выбрана клавишами, `part` - часть под
@@ -571,11 +496,13 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         frame: Frame,
-        (row, top, place): (&Field<A>, f32, &Placed),
+        (index, row, top, place): (usize, &Field<A>, f32, &Placed),
         (picked, part, editing): (bool, Option<Option<usize>>, Option<Input>),
     ) {
         let theme = self.theme;
         let lit = part.is_some();
+        let pointer = CursorIcon::Pointer;
+        let spot = |part| Target::Form(Spot::Row(index, part));
         match &row.control {
             Control::Group => {
                 let y = top as i32;
@@ -596,17 +523,24 @@ impl Painter {
             Control::Cards(cards, selected) => {
                 let (per, (width, height)) = grid(cards, frame.column, scale);
                 let gap = CARD_GAP * scale;
-                for (index, card) in cards.iter().enumerate() {
-                    let x = frame.left + (index % per) as f32 * (width + gap);
-                    let y = top + (index / per) as f32 * (height + gap);
-                    let hovered = part == Some(Some(index));
-                    let focus = picked && index == *selected;
+                for (at, card) in cards.iter().enumerate() {
+                    let x = frame.left + (at % per) as f32 * (width + gap);
+                    let y = top + (at / per) as f32 * (height + gap);
+                    let place = Rect {
+                        left: x,
+                        top: y as i32,
+                        width,
+                        height: height as usize,
+                    };
+                    self.hit(canvas, place, spot(Some(at)), pointer);
+                    let hovered = part == Some(Some(at));
+                    let focus = picked && at == *selected;
                     self.card(
                         canvas,
                         scale,
                         card,
                         (x, y, width, height),
-                        (index == *selected, hovered, focus),
+                        (at == *selected, hovered, focus),
                     );
                 }
             }
@@ -627,6 +561,44 @@ impl Painter {
                 let left = frame.left + ROW_PAD * scale;
                 let right = frame.left + frame.column - ROW_PAD * scale;
                 let (from, to) = control_edges(self, control, right, scale);
+                let control_top = y + (tall as i32 - size(CONTROL, scale) as i32) / 2;
+                let high = size(CONTROL, scale);
+                // У значения с кнопками и сегментов нажимается только сам контрол.
+                match control {
+                    Control::Stepper(_) => {
+                        let half = (to - from) / 2.0;
+                        for part in 0..2 {
+                            let place = Rect {
+                                left: from + part as f32 * half,
+                                top: control_top,
+                                width: half,
+                                height: high,
+                            };
+                            self.hit(canvas, place, spot(Some(part)), pointer);
+                        }
+                    }
+                    Control::Segments(items, _) => {
+                        let edges = segment_edges(self, items, from, scale);
+                        for (part, (left, right)) in edges.into_iter().enumerate() {
+                            let place = Rect {
+                                left,
+                                top: control_top,
+                                width: right - left,
+                                height: high,
+                            };
+                            self.hit(canvas, place, spot(Some(part)), pointer);
+                        }
+                    }
+                    _ => {
+                        let place = Rect {
+                            left: frame.left,
+                            top: y,
+                            width: frame.column,
+                            height: tall,
+                        };
+                        self.hit(canvas, place, spot(None), pointer);
+                    }
+                }
                 let room = (from - left - 16.0 * scale).max(0.0);
                 let label = self.fit(Face::Body, &row.label, room, scale).into_owned();
                 match row.caption.is_empty() {
@@ -653,7 +625,6 @@ impl Painter {
                         );
                     }
                 }
-                let control_top = y + (tall as i32 - size(CONTROL, scale) as i32) / 2;
                 if let Control::Value(value) = control {
                     let spot = value_spot((from, to, control_top), scale, theme.background);
                     let input = editing.unwrap_or(Input {
@@ -661,7 +632,10 @@ impl Painter {
                         caret: None,
                         selection: None,
                     });
-                    let look = Look { lit, focus: picked };
+                    let look = Look {
+                        id: index,
+                        focus: picked,
+                    };
                     return self.input_field(canvas, scale, spot, input, look);
                 }
                 self.control(
@@ -1117,22 +1091,21 @@ mod tests {
             file: "~/.config/pepe/settings.conf",
             editing: None,
         };
-        let area = Area {
-            left: 0,
-            top: 0,
-            width: 1150,
-            height: 800,
-        };
         let mut painter = Painter::new();
-        let spot = |painter: &mut Painter, x: f32, y: f32| {
-            painter.form_spot((f64::from(x), f64::from(y)), 1.0, &form, area)
+        let mut pixels = vec![0; 1150 * 800];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, 1150);
+        painter.form(&mut canvas, 1.0, &form);
+        assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
+        let target = |x: f32, y: f32| {
+            (painter.hits().at((f64::from(x), f64::from(y)))).map(|hit| hit.target)
         };
-        assert_eq!(
-            spot(&mut painter, 40.0, NAV_TOP + 30.0),
-            Some(Spot::Section(1))
-        );
-        assert_eq!(spot(&mut painter, 40.0, 790.0), Some(Spot::File));
-        assert_eq!(spot(&mut painter, 1140.0, 10.0), Some(Spot::Close));
+        let spot = |x: f32, y: f32| match target(x, y) {
+            Some(Target::Form(spot)) => Some(spot),
+            _ => None,
+        };
+        assert_eq!(spot(40.0, NAV_TOP + 30.0), Some(Spot::Section(1)));
+        assert_eq!(spot(40.0, 790.0), Some(Spot::File));
+        assert_eq!(spot(1140.0, 10.0), Some(Spot::Close));
         let frame = frame(1150, 1.0);
         let (placed, _) = plan(&rows, frame.column, 1.0);
         let cards_top = HEAD + placed[1].top;
@@ -1140,43 +1113,27 @@ mod tests {
         let (per, (width, height)) = grid(&[], frame.column, 1.0);
         assert_eq!(per, 5);
         let second = cards_top + height + CARD_GAP + 5.0;
-        assert_eq!(
-            spot(&mut painter, frame.left + 5.0, second),
-            Some(Spot::Row(1, Some(5)))
-        );
+        assert_eq!(spot(frame.left + 5.0, second), Some(Spot::Row(1, Some(5))));
         // Промежуток между карточками - мимо.
-        assert_eq!(
-            spot(&mut painter, frame.left + width + 4.0, cards_top + 5.0),
-            None
-        );
+        assert_eq!(spot(frame.left + width + 4.0, cards_top + 5.0), None);
         let stepper = HEAD + placed[2].top + 34.0;
         let right = frame.left + frame.column - ROW_PAD;
+        assert_eq!(spot(right - 10.0, stepper), Some(Spot::Row(2, Some(1))));
         assert_eq!(
-            spot(&mut painter, right - 10.0, stepper),
-            Some(Spot::Row(2, Some(1)))
-        );
-        assert_eq!(
-            spot(&mut painter, right - STEPPER + 10.0, stepper),
+            spot(right - STEPPER + 10.0, stepper),
             Some(Spot::Row(2, Some(0)))
         );
-        assert_eq!(spot(&mut painter, frame.left + 30.0, stepper), None);
+        assert_eq!(spot(frame.left + 30.0, stepper), None);
         let segments = HEAD + placed[3].top + 34.0;
-        assert_eq!(
-            spot(&mut painter, right - 20.0, segments),
-            Some(Spot::Row(3, Some(1)))
-        );
-        // Поле значения: текстовое место у правого края строки, мимо него - нет поля.
+        assert_eq!(spot(right - 20.0, segments), Some(Spot::Row(3, Some(1))));
+        // Поле значения у правого края строки; мимо него - сама строка.
         let value = HEAD + placed[4].top + 34.0;
-        let field = |painter: &mut Painter, x: f32| {
-            (painter.form_field((f64::from(x), f64::from(value)), 1.0, &form, area))
-                .map(|(row, spot)| (row, spot.rect.right()))
-        };
-        assert_eq!(field(&mut painter, right - 10.0), Some((4, right)));
-        assert_eq!(field(&mut painter, frame.left + 30.0), None);
-        let mut pixels = vec![0; 1150 * 800];
-        let mut canvas = crate::paint::tests::whole(&mut pixels, 1150);
-        painter.form(&mut canvas, 1.0, &form);
-        assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
+        assert_eq!(target(right - 10.0, value), Some(Target::Field(4)));
+        assert_eq!(
+            painter.field_spot(4).map(|spot| spot.rect.right()),
+            Some(right)
+        );
+        assert_eq!(spot(frame.left + 30.0, value), Some(Spot::Row(4, None)));
     }
 
     #[test]

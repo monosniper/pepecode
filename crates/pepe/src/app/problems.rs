@@ -11,7 +11,10 @@ use pepe_core::Cursor;
 use serde_json::Value;
 
 use super::App;
-use crate::lsp;
+use crate::{
+    lsp,
+    paint::{Start, Target},
+};
 
 /// Ошибка или предупреждение сервера или своей проверки в файле.
 #[derive(Clone, Debug, PartialEq)]
@@ -133,10 +136,10 @@ impl App {
         self.remerge(&file);
     }
 
-    /// Нажатие у правого края на отметку строки с ошибкой: курсор встаёт к первой ошибке этой
-    /// строки, строка - в середину экрана. `false` - отметки под указателем нет.
+    /// Нажатие на отметку строки с ошибкой: курсор встаёт к первой ошибке этой строки,
+    /// строка - в середину экрана. `false` - отметки под указателем нет.
     pub(super) fn mark_click(&mut self) -> bool {
-        let Some(line) = self.mark_under() else {
+        let Target::Mark(line) = self.mouse.hot else {
             return false;
         };
         let editor = &self.tabs[self.active];
@@ -153,38 +156,13 @@ impl App {
         true
     }
 
-    /// Строка отметки ошибки у правого края под указателем: ошибки раньше предупреждений,
-    /// затем ближняя к указателю.
-    pub(super) fn mark_under(&self) -> Option<usize> {
-        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
-        if self.mouse.at.x < crate::paint::bar_left(area.width, scale) as f64 {
-            return None;
-        }
-        let (_, starts) = self.problems.underlined.get(editor.buffer().path())?;
-        let reach = f64::from(3.0 * scale);
-        let top = |line| f64::from(crate::paint::mark_top(line, area.height, scale, editor));
-        let y = self.mouse.at.y;
-        // Отметки идут по строкам, их высота с номером строки не убывает.
-        let first = starts.partition_point(|&(line, _)| top(line) < y - reach);
-        let hit = (starts[first..].iter())
-            .map(|&(line, error)| (line, error, (top(line) - y).abs()))
-            .take_while(|&(line, ..)| top(line) <= y + reach);
-
-        hit.min_by(|(_, a, near), (_, b, far)| (b.cmp(a)).then(near.total_cmp(far)))
-            .map(|(line, ..)| line)
-    }
-
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
     pub(super) fn point_problem(&mut self) {
-        let over = self.pane_free();
+        let over = self.pane_free() && self.mouse.hot == Target::Text;
+        let marked = (self.mouse.tip.as_ref()).map(|tip| (tip.text.to_string(), tip.error));
         let tip = self
             .pointed(self.mouse.at.y)
-            .filter(|_| over)
+            .filter(|_| over && marked.is_none())
             .and_then(|cursor| {
                 let editor = self.tabs.get(self.active)?;
                 // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
@@ -203,7 +181,8 @@ impl App {
                 let error = found.iter().any(|problem| problem.error);
 
                 (!found.is_empty()).then(|| (text.join(" · "), error))
-            });
+            })
+            .or(marked);
         if tip.as_ref().map(|(text, _)| text.as_str())
             != self.problems.tip.as_ref().map(|tip| tip.text.as_str())
         {
@@ -244,18 +223,28 @@ pub(super) struct Tip {
 /// Места ошибок файла для отрисовки: строка, начало и конец в символах, ошибка ли это.
 pub(super) type Underlines = Arc<Vec<(usize, usize, usize, bool)>>;
 
-/// Строки начал замечаний и ошибка ли это: отметки у полосы прокрутки.
-pub(super) type Starts = Arc<Vec<(usize, bool)>>;
+/// Строки начал замечаний: отметки у полосы прокрутки.
+pub(super) type Starts = Arc<Vec<Start>>;
 
-/// Строки начал замечаний `problems`, не дальше последней строки `last`, без повторов.
+/// Строки начал замечаний `problems`, не дальше последней строки `last`, по одной на строку:
+/// ошибка ли среди них есть и их тексты, ошибки первыми.
 pub(super) fn starts(problems: &[Problem], last: usize) -> Starts {
-    let mut starts: Vec<(usize, bool)> = (problems.iter())
-        .map(|problem| (problem.start.line.min(last), problem.error))
-        .collect();
-    starts.sort_unstable();
-    starts.dedup();
+    let mut sorted: Vec<&Problem> = problems.iter().collect();
+    sorted.sort_by_key(|problem| (problem.start.line.min(last), !problem.error));
+    let starts = sorted.chunk_by(|a, b| a.start.line.min(last) == b.start.line.min(last));
+    let starts = starts.map(|line| {
+        let texts: Vec<&str> = line
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
+        Start {
+            line: line[0].start.line.min(last),
+            error: line[0].error,
+            text: texts.join(" · ").into(),
+        }
+    });
 
-    Arc::new(starts)
+    Arc::new(starts.collect())
 }
 
 /// Места ошибок `problems` файла для отрисовки: строка, начало и конец в символах и
@@ -426,8 +415,22 @@ mod tests {
             message: String::new(),
         };
         assert_eq!(underlines(std::slice::from_ref(&far), 2).len(), 2);
-        // Отметка у полосы - одна, по началу замечания.
-        assert_eq!(*starts(&[far.clone(), far], 2), [(1, true)]);
+        // Отметка у полосы - одна на строку, по началу замечаний; ошибки первыми.
+        let warning = Problem {
+            error: false,
+            message: "вторая".into(),
+            ..far.clone()
+        };
+        let far = Problem {
+            message: "первая".into(),
+            ..far
+        };
+        let start = Start {
+            line: 1,
+            error: true,
+            text: "первая · первая · вторая".into(),
+        };
+        assert_eq!(*starts(&[warning, far.clone(), far], 2), [start]);
     }
 
     #[test]

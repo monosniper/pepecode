@@ -1,7 +1,9 @@
 //! Вкладка архива: карточка (значок, имя, сведения, кнопка распаковки) и таблица файлов
 //! с шапкой "Имя / Размер".
 
-use super::{Area, Canvas, Face, Hover, Notice, Painter, Rect, icons, row_height, size};
+use winit::window::CursorIcon;
+
+use super::{Area, Canvas, Face, Notice, Painter, Rect, Target, icons, row_height, size};
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
 const MARGIN: f32 = 16.0;
@@ -65,23 +67,19 @@ impl Painter {
         }
     }
 
-    /// Указатель на кнопке распаковки в области шириной `width`.
-    pub fn archive_button(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        width: usize,
-        label: &str,
-    ) -> bool {
-        // Точка - от левого верхнего угла области редактора, как и место кнопки.
-        self.unpack_place(scale, width, label).contains(point)
-    }
-
     /// Рисует вкладку архива `sheet` во всю область `canvas`.
     pub fn archive(&mut self, canvas: &mut Canvas, scale: f32, sheet: ArchiveSheet) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
+        // Вкладка архива закрывает текст: под ней ничего не нажимается.
+        let whole = Rect {
+            left: 0.0,
+            top: 0,
+            width: width as f32,
+            height,
+        };
+        self.hit(canvas, whole, Target::Nothing, CursorIcon::Default);
         let margin = MARGIN * scale;
         let (left, right) = (margin, width as f32 - margin);
         let ring = size(1.0, scale);
@@ -131,7 +129,8 @@ impl Painter {
         );
         // Кнопка распаковки (`pc-btn-primary`): под указателем ярче.
         let button = self.unpack_place(scale, width, sheet.button);
-        let fill = match self.hover == Hover::Unpack {
+        self.hit(canvas, button, Target::Unpack, CursorIcon::Pointer);
+        let fill = match self.hover == Target::Unpack {
             true => theme.primary_hover,
             false => theme.primary,
         };
@@ -252,8 +251,10 @@ mod tests {
         // Кнопка - справа в карточке, посередине её высоты.
         assert!(left > 300.0 && top == 16 + (60 - 28) / 2);
         let inside = (f64::from(left) + 5.0, f64::from(top) + 5.0);
-        assert!(painter.archive_button(inside, 1.0, 600, label));
-        assert!(!painter.archive_button((1.0, 1.0), 1.0, 600, label));
+        let at = |point| painter.hits().at(point).map(|hit| hit.target);
+        assert_eq!(at(inside), Some(Target::Unpack));
+        // Мимо кнопки вкладка архива закрывает текст под ней.
+        assert_eq!(at((1.0, 1.0)), Some(Target::Nothing));
         // Строки таблицы - под карточкой и шапкой, до нижнего поля.
         let area = Area {
             left: 0,

@@ -12,9 +12,9 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
-use super::{App, Follow, Zone, layout, pane, scale, servers::Places, text_height};
+use super::{App, Follow, layout, pane, scale, servers::Places, text_height};
 use crate::{
-    paint,
+    paint::{self, Zone},
     scroll::{TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
 };
 
@@ -60,9 +60,6 @@ const ZOOM_LINES: f64 = 3.0;
 /// Доля щипка на один пункт кегля.
 const PINCH_STEP: f64 = 0.08;
 
-/// Ширина полосы у края окна, за которую меняют его размер.
-const EDGE: f32 = 5.0;
-
 /// Кому достаётся колесо.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum WheelTarget {
@@ -90,7 +87,8 @@ impl App {
     /// Кому достаётся колесо. Над предпросмотром окошка поиска по проекту оно листает
     /// редактор, как обычно: показанная вкладка - это и есть предпросмотр.
     fn wheel_target(&mut self) -> WheelTarget {
-        let pane = self.mouse.zone == Zone::Pane;
+        // Окошки посреди редактора листаются и над своей поверхностью, и над редактором вокруг.
+        let pane = matches!(self.mouse.zone, Zone::Pane | Zone::Float);
         let long_menu = (self.menu.as_ref()).is_some_and(|menu| menu.count() > super::menu::FEW);
         let zone = self.mouse.zone;
         match zone {
@@ -100,6 +98,7 @@ impl App {
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
             Zone::Bar => WheelTarget::Nothing,
+            Zone::Float if self.branch_popup() => WheelTarget::Nothing,
             Zone::Pane if self.setup.shown.is_some() => WheelTarget::Setup,
             _ if self.setup.shown.is_some() || self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if self.shown_picture().is_some() => WheelTarget::Picture,
@@ -263,7 +262,7 @@ impl App {
         }
     }
 
-    /// Нажатие левой кнопки.
+    /// Нажатие левой кнопки: срабатывает элемент под указателем по карте кадра.
     pub(super) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
         // Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
         // список закрываются нажатием мимо, и оно срабатывает как обычное.
@@ -280,22 +279,30 @@ impl App {
         {
             return;
         }
-        // Щелчок по ссылке в подсказке о слове открывает её браузером.
-        let window = (self.mouse.window.x, self.mouse.window.y);
-        if self.mouse.zone == Zone::Pane
-            && let Some((_, url)) = self.painter.info_link_at(window)
-        {
-            let url = url.to_owned();
-            return self.open_url(&url);
+        match self.mouse.hot {
+            // Щелчок по ссылке в подсказке о слове открывает её браузером.
+            paint::Target::InfoLink(index) => {
+                if let Some(url) = self.painter.info_url(index).map(str::to_owned) {
+                    self.open_url(&url);
+                }
+                return;
+            }
+            paint::Target::Question(button) => return self.answer(button, event_loop),
+            _ => {}
         }
-        let question = self.question().is_some();
         match self.mouse.zone {
             Zone::Edge(direction) => return self.resize_window(direction),
             // Предпросмотр нажатий не принимает: его правят в тексте слева.
-            Zone::Aside => return,
+            Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => return,
             Zone::AsideGrip => return self.mouse.sizing = true,
             Zone::BlameGrip => return self.mouse.blame_sizing = true,
-            Zone::Title(button) => return self.title_press(button, event_loop),
+            Zone::Title => {
+                let button = match self.mouse.hot {
+                    paint::Target::Title(button) => Some(button),
+                    _ => None,
+                };
+                return self.title_press(button, event_loop);
+            }
             // Двойное нажатие на границе возвращает панели ширину по умолчанию.
             Zone::Grip if self.mouse.grip_clicks.press(Instant::now(), Zone::Grip) > 1 => {
                 self.split.panel = super::PANEL_WIDTH;
@@ -313,7 +320,7 @@ impl App {
             }
             // Нажатие в другой панели отдаёт ей клавиши и срабатывает уже в ней.
             Zone::Other => {
-                self.focus_pane(None);
+                self.refocus(event_loop);
                 if self.mouse.zone == Zone::Other {
                     return;
                 }
@@ -321,30 +328,29 @@ impl App {
             }
             Zone::Panel => return self.pick(),
             Zone::Tabs => return self.tab(),
-            Zone::Bar => return,
-            Zone::Status => return,
             Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
-            // Пока на экране вопрос о файле, текст под ним не нажимается.
-            Zone::Pane if question => {
-                if let paint::Hover::Question(button) = self.mouse.hot {
-                    self.answer(button, event_loop);
-                }
-                return;
-            }
             Zone::Pane => self.focus(false),
         }
         if self.mark_click() {
             return;
         }
-        // Полоса могла появиться или пропасть под неподвижным указателем.
-        self.hover(self.over_bar());
-        if self.mouse.hovered {
+        if self.over_bar() {
+            self.hover(true);
             self.mouse.clicks.reset();
             self.grab();
         } else {
             self.mouse.dragging = self.click();
         }
+    }
+
+    /// Клавиши переходят к другой панели; кадр рисуется сразу, чтобы карта попаданий и место
+    /// под указателем были уже о ней.
+    pub(super) fn refocus(&mut self, event_loop: &ActiveEventLoop) {
+        self.focus_pane(None);
+        let result = self.draw();
+        self.fail_on(result, event_loop);
+        self.point();
     }
 
     /// Отпускание левой кнопки: кончаются все жесты. Отпускание над предпросмотром тоже
@@ -353,7 +359,7 @@ impl App {
         if self.mouse.panning.take().is_some() {
             self.aim();
         }
-        self.mouse.input_drag = false;
+        self.mouse.input_drag = None;
         self.peek_release();
         (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
         self.mouse.blame_sizing = false;
@@ -411,17 +417,12 @@ impl App {
         self.redraw();
     }
 
-    /// Стоит ли указатель на полосе прокрутки.
+    /// Стоит ли указатель на полосе прокрутки или отметке на ней.
     pub(super) fn over_bar(&self) -> bool {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
-            return false;
-        };
-        let window = surface.window();
-        let (size, scale) = (pane(window, self.split), scale(window, self.split));
-
-        self.mouse.at.x >= paint::bar_left(size.width, scale) as f64
-            && (0.0..text_height(window, self.split)).contains(&self.mouse.at.y)
-            && paint::thumb(size.height, scale, editor).is_some()
+        matches!(
+            self.mouse.hot,
+            paint::Target::Scrollbar | paint::Target::Mark(_)
+        )
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё: она видна, пока он на ней.
@@ -434,269 +435,43 @@ impl App {
         }
     }
 
-    /// Часть окна под указателем и его место относительно редактора: считаются заново после
-    /// движения мыши и смены раскладки окна.
+    /// Часть окна, элемент под указателем, его вид, подсказка и место указателя относительно
+    /// редактора: по карте прошлого кадра, заново после движения мыши и после кадра.
     pub(super) fn point(&mut self) {
         let Some(surface) = &self.surface else {
             return;
         };
         let window = surface.window();
-        let (layout, at) = (layout(window, self.split), self.mouse.window);
-        let scale = scale(window, self.split);
-        let size = window.inner_size();
-        let zone =
-            if let Some(direction) =
-                edge(at, (size.width, size.height), scale).filter(|_| !window.is_maximized())
-            {
-                Zone::Edge(direction)
-            } else if at.y < layout.title.height as f64 {
-                let (project, branch) = self.heading();
-                let heading = paint::Heading {
-                    project: &project,
-                    branch: &branch,
-                };
-                let button = (self.painter).title_button(at.x, layout.title.width, scale, heading);
-                // В окне просмотра ветку не переключают.
-                Zone::Title(button.filter(|button| {
-                    *button != paint::Button::Branch || self.review.base.is_none()
-                }))
-            } else if at.y >= layout.status.top as f64 {
-                Zone::Status
-            } else if paint::on_grip(at.x, layout.panel, scale) {
-                Zone::Grip
-            } else if at.x < (layout.panel.left + layout.panel.width) as f64 {
-                Zone::Panel
-            } else if paint::pane_gap(&layout)
-                .is_some_and(|(from, gap)| (from as f64..(from + gap) as f64).contains(&at.x))
-            {
-                Zone::PaneGrip
-            } else if layout.other.width > 0
-                && (layout.other.left as f64..(layout.other.left + layout.other.width) as f64)
-                    .contains(&at.x)
-            {
-                Zone::Other
-            } else if layout.island && at.x >= (layout.sheet.left + layout.sheet.width) as f64 {
-                // Зазор между островами - граница предпросмотра.
-                match at.x < layout.preview.left as f64 {
-                    true => Zone::AsideGrip,
-                    false => Zone::Aside,
-                }
-            } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
-                Zone::Tabs
-            } else if at.y < layout.pane.top as f64 && layout.bar.height > 0 {
-                Zone::Bar
-            } else if layout.blame.width > 0
-                && paint::on_edge(at.x - layout.blame.left as f64, layout.blame.width, scale)
-            {
-                Zone::BlameGrip
-            } else if paint::on_edge(at.x - layout.pane.left as f64, layout.pane.width, scale)
-                && layout.preview.width > 0
-            {
-                Zone::AsideGrip
-            } else if layout.preview.width > 0 && at.x >= layout.preview.left as f64 {
-                Zone::Aside
-            } else {
-                Zone::Pane
-            };
-        // Подсветка кнопки окна и границы панелей следует за указателем.
-        let lit = |zone| matches!(zone, Zone::Title(_) | Zone::Grip | Zone::PaneGrip);
+        let layout = layout(window, self.split);
+        let at = (self.mouse.window.x, self.mouse.window.y);
+        let hits = self.painter.hits();
+        let zone = hits.zone(at).unwrap_or(Zone::Pane);
+        let (hot, icon, tip) = hits.at(at).map_or_else(
+            || (paint::Target::Nothing, CursorIcon::Default, None),
+            |hit| (hit.target, hit.icon, hit.tip.clone()),
+        );
+        let hot = match hot {
+            paint::Target::Zone(_) => paint::Target::Nothing,
+            hot => hot,
+        };
+        // Подсветка границ панелей следует за указателем.
+        let lit = |zone| matches!(zone, Zone::Grip | Zone::PaneGrip);
         let old = std::mem::replace(&mut self.mouse.zone, zone);
         if old != zone && (lit(old) || lit(zone)) {
             window.request_redraw();
         }
         self.mouse.at = PhysicalPosition::new(
-            at.x - layout.pane.left as f64,
-            at.y - layout.pane.top as f64,
+            at.0 - layout.pane.left as f64,
+            at.1 - layout.pane.top as f64,
         );
-        let (hot, pointing) = self.under(&layout, scale);
-        self.mouse.pointing = pointing;
+        (self.mouse.aimed, self.mouse.tip) = (icon, tip);
         if std::mem::replace(&mut self.mouse.hot, hot) != hot {
             self.painter.hover(hot);
             self.redraw();
         }
     }
 
-    /// Нажимаемое место под указателем: что подсветить и нужна ли руке-указателю рука.
-    fn under(&mut self, layout: &paint::Layout, scale: f32) -> (paint::Hover, bool) {
-        use paint::Hover;
-        let at = self.mouse.window;
-        // Поле ввода: рамка подсвечена, указатель текстовый.
-        if let Some((id, ..)) = self.field_under() {
-            return (Hover::Field(id), false);
-        }
-        // Окошко веток поверх окна: строка под указателем подсвечена.
-        if let Some(row) = self.branch_under() {
-            return (Hover::Line(row), true);
-        }
-        // Меню поверх окна забирает указатель над своими строками где угодно.
-        if self.menu.as_ref().is_some_and(|menu| menu.window) && self.menu_row().is_some() {
-            return (Hover::Nothing, true);
-        }
-        match self.mouse.zone {
-            Zone::Title(button) => (Hover::Nothing, button.is_some()),
-            Zone::Bar => match self.bar_action_under() {
-                Some(button) => (Hover::Bar(button), true),
-                None => (Hover::Nothing, false),
-            },
-            Zone::Panel => {
-                let panel = layout.panel;
-                let (x, y) = (at.x - panel.left as f64, at.y - panel.top as f64);
-                if self.painter.on_footer(x, y, panel.height, scale) {
-                    return (Hover::Footer, true);
-                }
-                let line = paint::row_height(scale) as f64;
-                let head = self.head_height(scale) as f64;
-                if y < head {
-                    let spot =
-                        (self.painter).head_at((x, y), panel.width, scale, self.head().view());
-                    return (spot.map_or(Hover::Nothing, Hover::Head), spot.is_some());
-                }
-                let row = match self.find.listing {
-                    true => self.find.hits_scroll.row_at(y - head, line),
-                    false => paint::tree_row(y - head, scale, &self.tree),
-                };
-                let rows = match self.find.listing {
-                    true => self.find.hits.len(),
-                    false => self.tree.nodes().len(),
-                };
-
-                (Hover::Row(row), row < rows)
-            }
-            Zone::Tabs | Zone::Other => match self.tab_hit() {
-                Some((index, close)) => (Hover::Tab(index, close), true),
-                None => (Hover::Nothing, false),
-            },
-            Zone::Pane => {
-                let (pane, point) = (layout.pane, (self.mouse.at.x, self.mouse.at.y));
-                // Ссылка в описании подсказки о слове: подсветка и рука.
-                if let Some((link, _)) = self.painter.info_link_at((at.x, at.y)) {
-                    return (Hover::InfoLink(link), true);
-                }
-                if self.find.asking(&[super::Ask::Find])
-                    && let Some(button) = self.painter.findbar_at(point, scale, pane)
-                {
-                    return (button.map_or(Hover::Nothing, Hover::Find), button.is_some());
-                }
-                // Кнопка проигрывания видео: подсветка и рука.
-                if self.play_under() {
-                    return (Hover::Play, true);
-                }
-                // Кнопка масштаба картинки: подсветка и рука.
-                if let Some(button) = self.zoom_button_under() {
-                    return (Hover::Zoom(button), true);
-                }
-                // Миниатюра страницы PDF: подсветка и рука.
-                if let Some(page) = self.thumb_under() {
-                    return (Hover::Thumb(page), true);
-                }
-                // Кнопка распаковки во вкладке архива: подсветка и рука.
-                if let Some(hover) = self.archive_hover() {
-                    return (hover, true);
-                }
-                if self.listing_modal() {
-                    let top = self.find.hits_scroll.top();
-                    let count = self.find.hits.len();
-                    let row = (self.painter)
-                        .finder_at(point, scale, (pane, true, count), top)
-                        .flatten();
-                    let hover = row.map_or(Hover::Nothing, Hover::Line);
-
-                    return (hover, row.is_some());
-                }
-                if self.grepping() {
-                    let top = self.find.grep.scroll.top();
-                    let count = self.find.grep.entries().len();
-                    let row = (self.painter)
-                        .finder_at(point, scale, (pane, false, count), top)
-                        .flatten()
-                        // В пустом списке на месте первой строки - подсказка о близком имени.
-                        .filter(|&row| {
-                            row < count.max(usize::from(self.find.grep.guess.is_some()))
-                        });
-                    let hover = row.map_or(Hover::Nothing, Hover::Line);
-
-                    return (hover, row.is_some());
-                }
-                if let Some(question) = self.question() {
-                    let parts = (
-                        question.title,
-                        question.name.as_str(),
-                        question.text,
-                        question.buttons,
-                    );
-                    let button = self.painter.question_button(point, scale, parts, pane);
-
-                    return (
-                        button.map_or(Hover::Nothing, Hover::Question),
-                        button.is_some(),
-                    );
-                }
-                if self.menu.is_some() {
-                    return match self.menu_spot() {
-                        Some(spot @ paint::PopupSpot::Filter(_)) => (Hover::Popup(spot), true),
-                        spot => (
-                            Hover::Nothing,
-                            matches!(spot, Some(paint::PopupSpot::Row(_))),
-                        ),
-                    };
-                }
-                if self.setup.shown.is_some() {
-                    let spot = self.setup_spot();
-
-                    return (spot.map_or(Hover::Nothing, Hover::Form), spot.is_some());
-                }
-                if self.is_welcome() {
-                    let row = paint::welcome_row(&mut self.painter, point, pane, scale)
-                        .filter(|&row| row <= self.session.recent.len());
-
-                    return (row.map_or(Hover::Nothing, Hover::Welcome), row.is_some());
-                }
-
-                // Знак свёртки и реализаций подсвечен, если над ним не стоит окошко.
-                if let Some(line) = self.sign_under().filter(|_| self.pane_free()) {
-                    return (Hover::Sign(line), true);
-                }
-                // Плашка свёрнутого: щелчок по ней разворачивает свёртку.
-                if let Some((line, _)) = self.plate_under().filter(|_| self.pane_free()) {
-                    return (Hover::Plate(line), true);
-                }
-
-                (Hover::Nothing, self.mark_under().is_some())
-            }
-            _ => (Hover::Nothing, false),
-        }
-    }
-
-    /// Свёртка, плашка которой стоит под указателем.
-    fn plate_under(&self) -> Option<(usize, usize)> {
-        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
-        let window = surface.window();
-        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-        let at = (self.mouse.at.x, self.mouse.at.y);
-
-        (editor.buffer().is_supported())
-            .then(|| self.painter.plate_at(at, height, scale, editor))
-            .flatten()
-    }
-
-    /// Строка, знак свёртки или реализаций которой стоит под указателем.
-    fn sign_under(&self) -> Option<usize> {
-        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.active)?);
-        let window = surface.window();
-        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-        let at = (self.mouse.at.x, self.mouse.at.y);
-        let decor = self.signs(editor);
-        let painter = &self.painter;
-
-        (painter
-            .fold_at(at, height, scale, editor, &decor)
-            .map(|(line, _)| line))
-        .or_else(|| (painter.contract_at(at, height, scale, editor, &decor)).map(|(line, _)| line))
-        .or_else(|| painter.up_at(at, height, scale, editor, &decor))
-    }
-
-    /// Вид указателя: текстовый над текстом и полями ввода, стрелка над полосой прокрутки, вкладками и панелью,
-    /// двойная стрелка на границе панели.
+    /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(super) fn aim(&mut self) {
         let grabbing = self.mouse.tab_drag.is_some_and(|drag| drag.moving);
         if grabbing
@@ -705,7 +480,6 @@ impl App {
         {
             surface.window().set_cursor(CursorIcon::Grabbing);
         }
-        // Посреди жеста вид указателя не меняется.
         if grabbing
             || self.mouse.dragging
             || self.mouse.grabbed.is_some()
@@ -716,38 +490,12 @@ impl App {
         {
             return;
         }
-        // Над знаками свёртки и реализаций в колонке номеров строк указатель - рука.
-        let folding = self.sign_under().is_some() || self.plate_under().is_some();
-        // Под окошком поиска по проекту основной редактор не нарисован: над предпросмотром
-        // указатель текстовый, над остальным - стрелка.
-        let (grepping, peek) = (self.grepping(), self.over_peek());
-        let folding = folding && !grepping;
-        let picture = self.over_picture();
-        let icon = match self.mouse.zone {
-            Zone::Edge(direction) => CursorIcon::from(direction),
-            Zone::Grip | Zone::PaneGrip | Zone::AsideGrip | Zone::BlameGrip => CursorIcon::EwResize,
-            _ if matches!(self.mouse.hot, paint::Hover::Field(_)) => CursorIcon::Text,
-            _ if self.mouse.pointing => CursorIcon::Pointer,
+        let icon = match self.mouse.hot {
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
-            Zone::Pane if self.mouse.panning.is_some() => CursorIcon::Grabbing,
-            Zone::Pane if picture => CursorIcon::Grab,
-            Zone::Pane if peek => CursorIcon::Text,
-            Zone::Pane if folding && self.setup.shown.is_none() => CursorIcon::Pointer,
+            _ if self.mouse.panning.is_some() => CursorIcon::Grabbing,
             // Над словом-ссылкой указатель - рука.
-            Zone::Pane if self.defs.link.is_some() && !self.mouse.hovered => CursorIcon::Pointer,
-            // Над картинкой и файлом без текста выделять нечего.
-            Zone::Pane
-                if !self.mouse.hovered
-                    && self.setup.shown.is_none()
-                    && !self.grepping()
-                    && self.tabs.get(self.active).is_some_and(|editor| {
-                        editor.buffer().is_supported()
-                            && super::view::ViewKind::of(editor.buffer().path()).edits_text()
-                    }) =>
-            {
-                CursorIcon::Text
-            }
-            _ => CursorIcon::Default,
+            paint::Target::Text if self.defs.link.is_some() => CursorIcon::Pointer,
+            _ => self.mouse.aimed,
         };
         if std::mem::replace(&mut self.mouse.icon, icon) != icon
             && let Some(surface) = &self.surface
@@ -812,52 +560,10 @@ impl App {
     /// в то же место выделяет слово. Возвращает, начинается ли протяжка.
     pub(super) fn click(&mut self) -> bool {
         self.file_ops.doomed = None;
-        // Щелчок по знаку в колонке номеров строк сворачивает или разворачивает код.
-        if let Some(surface) = &self.surface
-            && let Some(editor) = self.tabs.get(self.active)
-        {
-            let window = surface.window();
-            let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-            let at = (self.mouse.at.x, self.mouse.at.y);
-            let decor = self.signs(editor);
-            // Щелчок по знаку у метода, реализующего метод интерфейса, ведёт к этому методу.
-            if let Some(line) = self.painter.up_at(at, height, scale, editor, &decor) {
-                let parsed = self.known.get(editor.buffer().path());
-                let target =
-                    parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.line == line).cloned());
-                self.mouse.clicks.reset();
-                if let Some(up) = target {
-                    self.go(up.file, Some(up.at));
-                }
+        if self.sign_click() {
+            self.mouse.clicks.reset();
 
-                return false;
-            }
-            // Щелчок по знаку у интерфейса или его метода показывает реализации.
-            if let Some((line, column)) =
-                self.painter.contract_at(at, height, scale, editor, &decor)
-            {
-                self.mouse.clicks.reset();
-                let cursor = Cursor { line, column };
-                self.apply_silently(
-                    Command::Place {
-                        cursor,
-                        select: false,
-                    },
-                    Follow::Stay,
-                );
-                let spot = (at.0, at.1 + paint::line_height(scale) as f64 / 2.0);
-                self.define(Places::Implementation, Some(spot));
-
-                return false;
-            }
-            let fold = (self.painter.fold_at(at, height, scale, editor, &decor))
-                .or_else(|| self.painter.plate_at(at, height, scale, editor));
-            if let Some((head, last)) = fold {
-                self.mouse.clicks.reset();
-                self.apply_silently(Command::Fold(head, last), Follow::Stay);
-
-                return false;
-            }
+            return false;
         }
         let Some(cursor) = self.pointed(self.mouse.at.y) else {
             self.mouse.clicks.reset();
@@ -888,6 +594,69 @@ impl App {
         }
 
         !double
+    }
+
+    /// Нажатие на знак у номера строки или на плашку свёрнутого: знак у метода, реализующего
+    /// метод интерфейса, ведёт к этому методу; знак у интерфейса или его метода показывает
+    /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
+    fn sign_click(&mut self) -> bool {
+        let Some(editor) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let decor = self.signs(editor);
+        let find = |folds: &[(usize, usize)], line| {
+            let at = folds.binary_search_by_key(&line, |fold| fold.0).ok()?;
+
+            folds.get(at).copied()
+        };
+        match self.mouse.hot {
+            paint::Target::Sign(line) if decor.ups.binary_search(&line).is_ok() => {
+                let parsed = self.known.get(editor.buffer().path());
+                let target =
+                    parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.line == line).cloned());
+                if let Some(up) = target {
+                    self.go(up.file, Some(up.at));
+                }
+            }
+            paint::Target::Sign(line) => {
+                let at = decor.contracts.partition_point(|mark| mark.line < line);
+                let Some(mark) = decor.contracts.get(at).filter(|mark| mark.line == line) else {
+                    return false;
+                };
+                let cursor = Cursor {
+                    line: mark.line,
+                    column: mark.column,
+                };
+                self.apply_silently(
+                    Command::Place {
+                        cursor,
+                        select: false,
+                    },
+                    Follow::Stay,
+                );
+                let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
+                let at = (self.mouse.at.x, self.mouse.at.y);
+                let spot = (at.0, at.1 + paint::line_height(scale) as f64 / 2.0);
+                self.define(Places::Implementation, Some(spot));
+            }
+            paint::Target::Fold(line) => {
+                let Some((head, last)) =
+                    find(editor.folds(), line).or_else(|| find(&decor.foldable, line))
+                else {
+                    return false;
+                };
+                self.apply_silently(Command::Fold(head, last), Follow::Stay);
+            }
+            paint::Target::Plate(line) => {
+                let Some((head, last)) = find(editor.folds(), line) else {
+                    return false;
+                };
+                self.apply_silently(Command::Fold(head, last), Follow::Stay);
+            }
+            _ => return false,
+        }
+
+        true
     }
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
@@ -1010,25 +779,6 @@ fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
     (10.0 + over.abs() / unit * 15.0).min(300.0).copysign(over)
 }
 
-/// Край окна размером `size` под точкой `at`, за который меняют размер окна.
-fn edge(at: PhysicalPosition<f64>, size: (u32, u32), scale: f32) -> Option<ResizeDirection> {
-    let band = f64::from(EDGE * scale);
-    let (west, east) = (at.x < band, at.x >= f64::from(size.0) - band);
-    let (north, south) = (at.y < band, at.y >= f64::from(size.1) - band);
-
-    match (north, south, west, east) {
-        (true, _, true, _) => Some(ResizeDirection::NorthWest),
-        (true, _, _, true) => Some(ResizeDirection::NorthEast),
-        (_, true, true, _) => Some(ResizeDirection::SouthWest),
-        (_, true, _, true) => Some(ResizeDirection::SouthEast),
-        (true, ..) => Some(ResizeDirection::North),
-        (_, true, ..) => Some(ResizeDirection::South),
-        (_, _, true, _) => Some(ResizeDirection::West),
-        (_, _, _, true) => Some(ResizeDirection::East),
-        _ => None,
-    }
-}
-
 /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
 pub(super) struct Mouse {
     /// Указатель мыши в пикселях от левого верхнего угла окна.
@@ -1039,8 +789,10 @@ pub(super) struct Mouse {
     /// Вид указателя, выставленный окну.
     pub(super) icon: CursorIcon,
     /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
-    pub(super) hot: paint::Hover,
-    pub(super) pointing: bool,
+    pub(super) hot: paint::Target,
+    /// Вид указателя над местом под ним по карте кадра и подсказка этого места.
+    pub(super) aimed: CursorIcon,
+    pub(super) tip: Option<paint::Tip>,
     /// Левая кнопка мыши зажата после нажатия в тексте.
     pub(super) dragging: bool,
     /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
@@ -1070,9 +822,9 @@ pub(super) struct Mouse {
     /// умолчанию.
     pub(super) grip_clicks: Clicks<Zone>,
     pub(super) modifiers: ModifiersState,
-    /// Протяжка выделения в поле ввода окошка и нажатия в нём: второе подряд в то же место
+    /// Поле ввода, в котором тянут выделение, и нажатия в нём: второе подряд в то же место
     /// выделяет слово.
-    pub(super) input_drag: bool,
+    pub(super) input_drag: Option<usize>,
     pub(super) input_clicks: Clicks<usize>,
     /// Нажатая вкладка, которую можно протянуть в другое место.
     pub(super) tab_drag: Option<super::panes::TabDrag>,
@@ -1085,8 +837,9 @@ impl Default for Mouse {
             at: PhysicalPosition::default(),
             zone: Zone::Pane,
             icon: CursorIcon::Text,
-            hot: paint::Hover::Nothing,
-            pointing: false,
+            hot: paint::Target::Nothing,
+            aimed: CursorIcon::Default,
+            tip: None,
             dragging: false,
             dragged: None,
             grabbed: None,
@@ -1102,7 +855,7 @@ impl Default for Mouse {
             title_clicks: Clicks::default(),
             grip_clicks: Clicks::default(),
             modifiers: ModifiersState::empty(),
-            input_drag: false,
+            input_drag: None,
             input_clicks: Clicks::default(),
             tab_drag: None,
         }
@@ -1142,24 +895,5 @@ mod tests {
         assert_eq!(clicks.press(at(300) + DOUBLE_CLICK, 6), 1);
         clicks.reset();
         assert_eq!(clicks.press(at(5000), 6), 1);
-    }
-
-    #[test]
-    fn window_edges_resize_and_corners_go_both_ways() {
-        let at = |x, y| PhysicalPosition::new(x, y);
-        let size = (1000, 500);
-        assert_eq!(
-            edge(at(2.0, 2.0), size, 1.0),
-            Some(ResizeDirection::NorthWest)
-        );
-        assert_eq!(
-            edge(at(998.0, 250.0), size, 1.0),
-            Some(ResizeDirection::East)
-        );
-        assert_eq!(
-            edge(at(500.0, 497.0), size, 1.0),
-            Some(ResizeDirection::South)
-        );
-        assert_eq!(edge(at(500.0, 250.0), size, 1.0), None);
     }
 }

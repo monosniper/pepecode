@@ -1,7 +1,9 @@
 //! Общие части вкладок просмотра: полоса над просмотром (имя, сведения, кнопки), пилюля
 //! сведений в углу и надпись посреди просмотра (нетекстовый файл, ход и ошибки загрузки).
 
-use super::{Canvas, Face, Hover, Painter, Rect, float::Lift, size};
+use winit::window::CursorIcon;
+
+use super::{Canvas, Face, Painter, Rect, Target, float::Lift, size};
 
 /// Высота полосы над просмотром (`size-head`).
 pub const VIEW_BAR: f32 = 36.0;
@@ -69,19 +71,6 @@ impl Painter {
         places
     }
 
-    /// Кнопка полосы `bar` шириной `width` под точкой `point` (от левого верхнего угла полосы).
-    pub fn bar_action(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        width: usize,
-        bar: &ViewBar,
-    ) -> Option<usize> {
-        let places = self.bar_places(scale, width, bar);
-
-        places.iter().position(|place| place.contains(point))
-    }
-
     /// Рисует полосу `bar` во всю область `canvas`: черта снизу, кнопки с подсветкой.
     pub fn view_bar(&mut self, canvas: &mut Canvas, scale: f32, bar: &ViewBar) {
         let theme = self.theme;
@@ -142,7 +131,8 @@ impl Painter {
             }
         }
         for (index, (place, &(sign, label))) in places.iter().zip(bar.actions).enumerate() {
-            if self.hover == Hover::Bar(index) {
+            self.hit(canvas, *place, Target::Bar(index), CursorIcon::Pointer);
+            if self.hover == Target::Bar(index) {
                 let edges = (place.left, place.right());
                 canvas.round(edges, place.top, place.height, 4.0 * scale, theme.hover);
             }
@@ -244,11 +234,12 @@ mod tests {
             f64::from(place.left + place.width / 2.0),
             f64::from(place.top) + 12.0,
         );
-        assert_eq!(painter.bar_action(middle, 1.0, 800, &bar), Some(0));
-        assert_eq!(painter.bar_action((20.0, 18.0), 1.0, 800, &bar), None);
         let mut pixels = vec![0; 800 * 36];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 800);
         painter.view_bar(&mut canvas, 1.0, &bar);
+        let at = |point| painter.hits().at(point).map(|hit| hit.target);
+        assert_eq!(at(middle), Some(Target::Bar(0)));
+        assert_eq!(at((20.0, 18.0)), None);
         painter.view_pill(&mut canvas, 1.0, "1 × 1 · PNG");
         let notice = Notice {
             sign: icons::BINARY,

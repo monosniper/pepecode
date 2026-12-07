@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::{App, view::PictureView};
-use crate::paint::{self, Zoom};
+use crate::paint::{Target, Zoom};
 
 /// Пределы масштаба и шаг кнопки.
 pub(super) const LEAST: f32 = 0.02;
@@ -118,75 +118,28 @@ impl App {
         true
     }
 
-    /// Кнопка масштаба под указателем.
-    pub(super) fn zoom_button_under(&mut self) -> Option<usize> {
-        let (path, _) = self.shown_picture()?;
-        // У кадра видео панели масштаба нет.
-        if self.picture_view(path)?.video.is_some() {
-            return None;
-        }
-        let (room, scale) = self.picture_room()?;
-        if !self.pane_free() {
-            return None;
-        }
-        let point = (self.mouse.at.x, self.mouse.at.y);
-
-        self.painter.zoom_button(point, scale, room)
-    }
-
-    /// Указатель над картинкой, мимо кнопок: её можно тянуть.
-    pub(super) fn over_picture(&mut self) -> bool {
-        let Some((room, _)) = self.picture_room() else {
-            return false;
-        };
-        let inside = self.mouse.at.y >= 0.0 && self.mouse.at.y < room.1 as f64;
-
-        self.shown_picture().is_some()
-            && self.pane_free()
-            && inside
-            && self.zoom_button_under().is_none()
-            && !self.play_under()
-    }
-
-    /// Указатель на кнопке проигрывания показанного видео.
-    pub(super) fn play_under(&mut self) -> bool {
-        let Some((path, _)) = self.shown_picture() else {
-            return false;
-        };
-        let Some((room, scale)) = self.picture_room() else {
-            return false;
-        };
-        let point = (self.mouse.at.x, self.mouse.at.y);
-
-        self.picture_view(path)
-            .is_some_and(|view| view.video.is_some())
-            && self.pane_free()
-            && paint::Painter::play_at(point, scale, room)
-    }
-
     /// Нажатие над картинкой: кнопка масштаба срабатывает, мимо кнопок - начинается сдвиг.
     /// `true` - нажатие досталось картинке.
     pub(super) fn picture_press(&mut self) -> bool {
-        // Кнопка проигрывания видео открывает его системным плеером.
-        if self.play_under() {
-            if let Some((path, _)) = self.shown_picture()
-                && let Err(error) = crate::process::open(path.as_os_str())
-            {
-                self.fail(error);
-            }
-            return true;
-        }
         let middle = self.middle();
-        match self.zoom_button_under() {
-            Some(0) => self.zoom_by(1.0 / STEP, middle),
-            Some(1) => self.zoom_toggle(),
-            Some(2) => self.zoom_by(STEP, middle),
-            Some(_) => self.zoom_fit(),
-            None if self.over_picture() => {
+        match self.mouse.hot {
+            // Кнопка проигрывания видео открывает его системным плеером.
+            Target::Play => {
+                if let Some((path, _)) = self.shown_picture()
+                    && let Err(error) = crate::process::open(path.as_os_str())
+                {
+                    self.fail(error);
+                }
+            }
+            Target::Zoom(0) => self.zoom_by(1.0 / STEP, middle),
+            Target::Zoom(1) => self.zoom_toggle(),
+            Target::Zoom(2) => self.zoom_by(STEP, middle),
+            Target::Zoom(_) => self.zoom_fit(),
+            Target::Picture => {
                 self.mouse.panning = Some((self.mouse.at.x, self.mouse.at.y));
                 self.aim();
             }
-            None => return false,
+            _ => return false,
         }
 
         true

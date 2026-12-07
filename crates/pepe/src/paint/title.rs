@@ -1,7 +1,9 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
 //! редактор.
 
-use super::{Canvas, Face, Painter, Rect, blend, button::Ghost, icons};
+use winit::window::CursorIcon;
+
+use super::{Canvas, Face, Painter, Rect, Target, blend, button::Ghost, icons};
 use crate::picture::Picture;
 
 /// Высота заголовка (`size-titlebar`).
@@ -41,6 +43,8 @@ pub fn title_height(scale: f32) -> usize {
 pub struct Heading<'a> {
     pub project: &'a str,
     pub branch: &'a str,
+    /// Ветку можно переключить: кнопка ветки нажимается.
+    pub checkout: bool,
 }
 
 impl Painter {
@@ -74,39 +78,13 @@ impl Painter {
         self.heading_places(scale, heading)[1].0
     }
 
-    /// Кнопка заголовка шириной `width` под точкой `x`.
-    pub fn title_button(
-        &mut self,
-        x: f64,
-        width: usize,
-        scale: f32,
-        heading: Heading,
-    ) -> Option<Button> {
-        let x = x as f32;
-        let [project, branch] = self.heading_places(scale, heading);
-        if (project.0..project.1).contains(&x) {
-            return Some(Button::Project);
-        }
-        if (branch.0..branch.1).contains(&x) {
-            return Some(Button::Branch);
-        }
-
-        (WINDOW.into_iter().enumerate()).find_map(|(index, button)| {
-            let center = window_center(index, width, scale);
-            ((x - center).abs() <= ROUND * scale / 2.0).then_some(button)
-        })
-    }
-
     /// Рисует заголовок: кнопки проекта (значок приложения, имя, стрелка) и ветки слева, кнопки
-    /// окна справа; `hovered` - кнопка под указателем, `maximized` - окно развёрнуто.
-    pub fn title(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        heading: Heading,
-        hovered: Option<Button>,
-        maximized: bool,
-    ) {
+    /// окна справа; `maximized` - окно развёрнуто.
+    pub fn title(&mut self, canvas: &mut Canvas, scale: f32, heading: Heading, maximized: bool) {
+        let hovered = match self.hover {
+            Target::Title(button) => Some(button),
+            _ => None,
+        };
         let theme = self.theme;
         let (width, height) = (canvas.area.width, canvas.area.height);
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
@@ -129,14 +107,12 @@ impl Painter {
                     },
                     radius: 6.0,
                     surface: theme.chrome,
+                    target: match kind == Button::Branch && !heading.checkout {
+                        true => Target::Nothing,
+                        false => Target::Title(kind),
+                    },
                 };
-                self.ghost(
-                    canvas,
-                    scale,
-                    ghost,
-                    (hovered == Some(kind), false),
-                    theme.muted,
-                );
+                self.ghost(canvas, scale, ghost, false, theme.muted);
             }
         }
         let icon_top = Face::Icon.centered(0, height, scale);
@@ -193,6 +169,13 @@ impl Painter {
                 false => super::FILL_HOVER,
             };
             let half = round as f32 / 2.0;
+            let place = Rect {
+                left: center - half,
+                top: round_top,
+                width: round as f32,
+                height: round,
+            };
+            self.hit(canvas, place, Target::Title(button), CursorIcon::Pointer);
             let fill = super::on_frame(&theme, alpha);
             canvas.round((center - half, center + half), round_top, round, half, fill);
             let color = if hovered == Some(button) {
@@ -315,25 +298,65 @@ mod tests {
     }
 
     #[test]
-    fn buttons_stand_at_their_places() {
+    fn buttons_leave_their_places_in_the_map() {
         let mut painter = Painter::new();
         let heading = Heading {
             project: "core",
             branch: "main",
+            checkout: true,
         };
-        let at = |painter: &mut Painter, x| painter.title_button(x, 1000, 1.0, heading);
-        assert_eq!(at(&mut painter, 999.0), None);
-        assert_eq!(at(&mut painter, 1000.0 - 16.0), Some(Button::Close));
-        assert_eq!(at(&mut painter, 1000.0 - 52.0), Some(Button::Maximize));
-        assert_eq!(at(&mut painter, 1000.0 - 88.0), Some(Button::Minimize));
-        assert_eq!(at(&mut painter, 1000.0 - 34.0), None);
-        assert_eq!(at(&mut painter, 2.0), None);
-        assert_eq!(at(&mut painter, 10.0), Some(Button::Project));
+        let (width, height) = (1000, title_height(1.0));
+        let mut pixels = vec![0; width * height];
+        let area = super::super::Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        let middle = height as f64 / 2.0;
+        let mut at = |painter: &mut Painter, heading, x| {
+            painter.begin();
+            painter.title(
+                &mut Canvas::new(&mut pixels, width, area),
+                1.0,
+                heading,
+                false,
+            );
+            painter.hits().at((x, middle)).map(|hit| hit.target)
+        };
+        assert_eq!(at(&mut painter, heading, 999.0), None);
+        assert_eq!(
+            at(&mut painter, heading, 1000.0 - 16.0),
+            Some(Target::Title(Button::Close))
+        );
+        assert_eq!(
+            at(&mut painter, heading, 1000.0 - 52.0),
+            Some(Target::Title(Button::Maximize))
+        );
+        assert_eq!(
+            at(&mut painter, heading, 1000.0 - 88.0),
+            Some(Target::Title(Button::Minimize))
+        );
+        assert_eq!(at(&mut painter, heading, 1000.0 - 34.0), None);
+        assert_eq!(at(&mut painter, heading, 2.0), None);
+        assert_eq!(
+            at(&mut painter, heading, 10.0),
+            Some(Target::Title(Button::Project))
+        );
+        assert_eq!(at(&mut painter, heading, 500.0), None);
         let [project, branch] = painter.heading_places(1.0, heading);
-        let middle = f64::from(branch.0 + branch.1) / 2.0;
-        assert_eq!(at(&mut painter, middle), Some(Button::Branch));
+        let middle_x = f64::from(branch.0 + branch.1) / 2.0;
+        assert_eq!(
+            at(&mut painter, heading, middle_x),
+            Some(Target::Title(Button::Branch))
+        );
         assert!(project.1 < branch.0);
-        assert_eq!(at(&mut painter, 500.0), None);
+        // Ветку не переключают: её кнопка не нажимается.
+        let fixed = Heading {
+            checkout: false,
+            ..heading
+        };
+        assert_eq!(at(&mut painter, fixed, middle_x), None);
         // Без ветки её кнопки нет.
         let alone = Heading {
             branch: "",

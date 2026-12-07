@@ -5,11 +5,7 @@ use pepe_core::is_word;
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::{Zone, prompt::Ask};
-use crate::{
-    fuzzy::byte,
-    paint::{self, FieldSpot},
-};
+use crate::{fuzzy::byte, paint::Target};
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,93 +34,13 @@ pub(super) enum Keyed {
 }
 
 impl super::App {
-    /// Поле ввода под указателем: номер для подсветки (на экране настроек - строка), место и
-    /// точка указателя в его системе.
-    pub(super) fn field_under(&mut self) -> Option<(usize, FieldSpot, (f64, f64))> {
-        self.field_near()
-            .filter(|(_, spot, point)| spot.rect.contains(*point))
-    }
-
-    /// Поле ввода, к которому относится указатель, где бы он ни был: протяжка выделения
-    /// продолжается и за краями поля.
-    fn field_near(&mut self) -> Option<(usize, FieldSpot, (f64, f64))> {
-        let window = self.surface.as_ref()?.window();
-        let (pane, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
-        let layout = super::layout(window, self.split);
-        let at = (self.mouse.at.x, self.mouse.at.y);
-        let in_pane = self.mouse.zone == Zone::Pane;
-        let ask = self.find.prompt.as_ref().map(|prompt| prompt.ask);
-        match ask {
-            // Окошко веток - под заголовком окна поверх всего.
-            Some(Ask::Branch | Ask::Checkout) => {
-                let size = window.inner_size();
-                let title = layout.title.height;
-                let area = (
-                    size.width as usize,
-                    (size.height as usize).saturating_sub(title),
-                );
-                let (left, lines) = self.branch_lines();
-                let spot = (self.painter).branches_field(scale, area, (left, lines.len()));
-                let point = (self.mouse.window.x, self.mouse.window.y - title as f64);
-                Some((0, spot, point))
-            }
-            Some(Ask::Find) if in_pane => Some((0, self.painter.findbar_field(scale, pane), at)),
-            Some(ask @ (Ask::Grep | Ask::File)) if in_pane => {
-                let count = self.find.hits.len();
-                let spot = (self.painter).finder_field(scale, (pane, ask == Ask::File, count));
-                Some((0, spot, at))
-            }
-            _ if self.setup.shown.is_some() && in_pane => {
-                let (section, picked) = self.setup.shown?;
-                let rows = self.setup_rows(section);
-                let file = super::setup::settings_file();
-                let form = paint::Form {
-                    sections: &super::setup::SECTIONS,
-                    section,
-                    rows: &rows,
-                    picked,
-                    scroll: self.setup.scroll,
-                    file: &file,
-                    editing: None,
-                };
-                let (row, spot) = self.painter.form_field(at, scale, &form, pane)?;
-                Some((row, spot, at))
-            }
-            Some(_) if self.mouse.zone == Zone::Status && self.status_prompt().is_some() => {
-                let line = self.status_line();
-                let status = paint::Status {
-                    path: &line.path,
-                    problems: (0, 0),
-                    text: &line.text,
-                    notice: None,
-                    job: None,
-                    input: None,
-                    items: &line.items,
-                    served: line.served,
-                    position: &line.position,
-                };
-                let spot = (self.painter).status_spot(layout.status.width, scale, &status);
-                let point = (
-                    self.mouse.window.x - layout.status.left as f64,
-                    self.mouse.window.y - layout.status.top as f64,
-                );
-                Some((0, spot, point))
-            }
-            _ => None,
-        }
-    }
-
-    /// Символ открытой строки ввода у указателя; `within` - только над самим полем.
-    fn field_point(&mut self, within: bool) -> Option<usize> {
-        let (_, spot, point) = match within {
-            true => self.field_under()?,
-            false => self.field_near()?,
-        };
+    /// Символ открытой строки ввода в поле `id` у указателя: по месту поля в карте кадра,
+    /// за краями поля - ближайший.
+    fn field_point(&mut self, id: usize) -> Option<usize> {
+        let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
         let input = self.find.prompt.as_ref()?.field.input();
+        let point = (self.mouse.window.x, self.mouse.window.y);
 
         self.painter.field_hit(scale, spot, input, point)
     }
@@ -132,7 +48,10 @@ impl super::App {
     /// Нажатие в поле ввода: курсор под указатель (с Shift - выделение до него), второе
     /// нажатие подряд выделяет слово, третье - всё. `true` - нажатие досталось полю.
     pub(super) fn input_click(&mut self) -> bool {
-        let Some(at) = self.field_point(true) else {
+        let Target::Field(id) = self.mouse.hot else {
+            return false;
+        };
+        let Some(at) = self.field_point(id) else {
             return false;
         };
         let count = self.mouse.input_clicks.press(std::time::Instant::now(), at);
@@ -144,7 +63,7 @@ impl super::App {
         if let Some(peek) = &mut self.find.grep.peek {
             peek.focused = false;
         }
-        self.mouse.input_drag = count == 1;
+        self.mouse.input_drag = (count == 1).then_some(id);
         self.redraw();
 
         true
@@ -152,10 +71,10 @@ impl super::App {
 
     /// Указатель двинулся при зажатой кнопке в поле ввода: выделение тянется за ним.
     pub(super) fn input_pull(&mut self) {
-        if !self.mouse.input_drag {
+        let Some(id) = self.mouse.input_drag else {
             return;
-        }
-        if let Some(at) = self.field_point(false)
+        };
+        if let Some(at) = self.field_point(id)
             && let Some(prompt) = &mut self.find.prompt
         {
             prompt.field.place(at, true);

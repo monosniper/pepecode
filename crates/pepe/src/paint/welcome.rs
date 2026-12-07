@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use super::{Area, Canvas, Face, Hover, Painter, blend, icons, size, title::shrink};
+use winit::window::CursorIcon;
+
+use super::{Area, Canvas, Face, Painter, Rect, Target, blend, icons, size, title::shrink};
 
 /// Размеры доски при масштабе 1: колонка 680 с полями 24, отступ сверху 48, знак 88, кнопка
 /// 32 через 116 от верха, заголовок списка через 184, строки 52 через 218 (поиска проекта
@@ -36,34 +38,6 @@ pub fn welcome_fit(height: usize, scale: f32) -> usize {
     (room / (ROW * scale)).max(0.0) as usize
 }
 
-/// Строка стартового экрана под точкой: ноль - кнопка "Открыть папку", дальше недавние
-/// проекты по порядку (номер с единицы).
-pub fn welcome_row(
-    painter: &mut Painter,
-    point: (f64, f64),
-    area: Area,
-    scale: f32,
-) -> Option<usize> {
-    let (x, y) = (point.0 as f32, point.1 as f32);
-    let (left, top) = origin(area.width, scale);
-    let (from, to) = painter.open_button(left, scale);
-    let button = top + BUTTON_TOP * scale;
-    if x >= from && x < to && y >= button && y < button + BUTTON * scale {
-        return Some(0);
-    }
-    let rows = top + ROWS_TOP * scale;
-    let (row_left, row_right) = (
-        left - 8.0 * scale,
-        left - 8.0 * scale + (COLUMN - 32.0) * scale,
-    );
-    if y < rows || x < row_left || x >= row_right || y >= area.height as f32 {
-        return None;
-    }
-    let row = ((y - rows) / (ROW * scale)) as usize;
-
-    (row < welcome_fit(area.height, scale)).then_some(row + 1)
-}
-
 impl Painter {
     /// Края кнопки "Открыть папку" с левым краем `left`.
     fn open_button(&mut self, left: f32, scale: f32) -> (f32, f32) {
@@ -92,7 +66,7 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         let (left, top) = origin(width, scale);
         let pointed = match self.hover {
-            Hover::Welcome(row) => Some(row),
+            Target::Welcome(row) => Some(row),
             _ => None,
         };
         // Знак: значок приложения 88.
@@ -136,6 +110,13 @@ impl Painter {
         let (from, to) = self.open_button(left, scale);
         let button_top = (top + BUTTON_TOP * scale) as i32;
         let tall = size(BUTTON, scale);
+        let button = Rect {
+            left: from,
+            top: button_top,
+            width: to - from,
+            height: tall,
+        };
+        self.hit(canvas, button, Target::Welcome(0), CursorIcon::Pointer);
         let fill = match pointed == Some(0) {
             true => theme.primary_hover,
             false => theme.primary,
@@ -225,6 +206,18 @@ impl Painter {
         );
         for (index, (path, label)) in recent.iter().enumerate() {
             let y = (top + ROWS_TOP * scale) as i32 + (index * row) as i32;
+            let line = Rect {
+                left: place.0,
+                top: y,
+                width: place.1 - place.0,
+                height: row,
+            };
+            self.hit(
+                canvas,
+                line,
+                Target::Welcome(index + 1),
+                CursorIcon::Pointer,
+            );
             let fill = match () {
                 _ if picked == index + 1 => Some(blend(theme.background, theme.accent, 0x29)),
                 _ if pointed == Some(index + 1) => {
@@ -280,38 +273,32 @@ mod tests {
             height: 600,
         };
         let (left, top) = origin(area.width, 1.0);
-        let at = |painter: &mut Painter, x: f32, y: f32| {
-            welcome_row(painter, (f64::from(x), f64::from(y)), area, 1.0)
-        };
-        assert_eq!(
-            at(&mut painter, left + 10.0, top + BUTTON_TOP + 10.0),
-            Some(0)
-        );
-        // Правее кнопки - мимо.
-        assert_eq!(
-            at(&mut painter, left + 600.0, top + BUTTON_TOP + 10.0),
-            None
-        );
-        assert_eq!(at(&mut painter, left + 10.0, top + ROWS_TOP + 5.0), Some(1));
-        assert_eq!(
-            at(&mut painter, left + 300.0, top + ROWS_TOP + ROW + 5.0),
-            Some(2)
-        );
         // Высоты хватает на пять строк: шестой нет.
         assert_eq!(welcome_fit(600, 1.0), 5);
-        assert_eq!(
-            at(&mut painter, left + 10.0, top + ROWS_TOP + 5.0 * ROW + 5.0),
-            None
-        );
         assert_eq!(welcome_fit(100, 1.0), 0);
-
-        let recent = [
-            ("/p/a".into(), "~/a".to_owned()),
-            ("/p/b".into(), "~/b".to_owned()),
-        ];
+        let recent: Vec<(PathBuf, String)> = (0..7)
+            .map(|index| (format!("/p/{index}").into(), format!("~/{index}")))
+            .collect();
         let mut pixels = vec![0; 1150 * 600];
         let mut canvas = Canvas::new(&mut pixels, 1150, area);
         painter.welcome(&mut canvas, 1.0, &recent, 2);
+        let at = |x: f32, y: f32| {
+            let hit = painter.hits().at((f64::from(x), f64::from(y)));
+            hit.map(|hit| hit.target)
+        };
+        assert_eq!(
+            at(left + 10.0, top + BUTTON_TOP + 10.0),
+            Some(Target::Welcome(0))
+        );
+        // Правее кнопки - мимо.
+        assert_eq!(at(left + 600.0, top + BUTTON_TOP + 10.0), None);
+        assert_eq!(
+            at(left + 10.0, top + ROWS_TOP + 5.0),
+            Some(Target::Welcome(1))
+        );
+        let second = top + ROWS_TOP + ROW + 5.0;
+        assert_eq!(at(left + 300.0, second), Some(Target::Welcome(2)));
+        assert_eq!(at(left + 10.0, top + ROWS_TOP + 5.0 * ROW + 5.0), None);
         // Выбрана вторая строка: её подложка есть, у первой - нет.
         let pixel = |row: usize| {
             pixels[(top + ROWS_TOP + ROW * row as f32 + 2.0) as usize * 1150 + left as usize]

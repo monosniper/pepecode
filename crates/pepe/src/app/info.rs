@@ -52,11 +52,11 @@ impl App {
     /// слове спросят, когда указатель на нём постоит.
     pub(super) fn linger(&mut self) {
         // Указатель на карточке подсказки: она остаётся, по её ссылкам можно щёлкнуть.
-        let over = (self.mouse.at.x, self.mouse.at.y);
-        if self.hint.info.is_some()
-            && self.mouse.zone == super::Zone::Pane
-            && self.painter.on_info(over)
-        {
+        let over = matches!(
+            self.mouse.hot,
+            paint::Target::Info | paint::Target::InfoLink(_)
+        );
+        if self.hint.info.is_some() && over {
             return;
         }
         let calm = self.pane_free()

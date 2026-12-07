@@ -2,8 +2,8 @@
 //! ввода, счётчик найденного, кнопки к предыдущему, следующему и закрытия.
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Hover, Painter, Rect, button::Ghost, field::Look, float::Lift,
-    icons, size,
+    Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, button::Ghost, field::Look,
+    float::Lift, icons, size,
 };
 
 /// Размеры при масштабе 1 (`pc-search.is-floating`): ширина и высота окошка, поля слева и
@@ -68,27 +68,9 @@ impl Painter {
         }
     }
 
-    /// Кнопка окошка под точкой `point` редактора: 0 - к предыдущему, 1 - к следующему,
-    /// 2 - закрыть; `Some(None)` - в окошке, но не на кнопке; `None` - мимо окошка.
-    pub fn findbar_at(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        area: Area,
-    ) -> Option<Option<usize>> {
-        let parts = self.findbar_parts(scale, area);
-
-        (parts.frame.contains(point)).then(|| {
-            parts
-                .buttons
-                .iter()
-                .position(|button| button.contains(point))
-        })
-    }
-
     /// Строка ввода окошка: от значка поиска до счётчика по всей высоте окошка, без своей
     /// рамки.
-    pub fn findbar_field(&mut self, scale: f32, area: Area) -> FieldSpot {
+    fn findbar_field(&mut self, scale: f32, area: Area) -> FieldSpot {
         let parts = self.findbar_parts(scale, area);
         let (left, width) = parts.field;
 
@@ -116,15 +98,13 @@ impl Painter {
         let theme = self.theme;
         let parts = self.findbar_parts(scale, canvas.area);
         let frame = parts.frame;
+        let canvas = &mut canvas.above(Layer::Over);
         self.float(canvas, scale, frame, Lift::Low);
         let icon_top = Face::Icon.centered(frame.top, frame.height, scale);
         let icon = frame.left + LEFT * scale;
         self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
         let spot = self.findbar_field(scale, canvas.area);
-        let look = Look {
-            lit: false,
-            focus: true,
-        };
+        let look = Look { id: 0, focus: true };
         self.input_field(canvas, scale, spot, input, look);
         let (text, color) = match counter {
             None => (String::new(), theme.dim),
@@ -146,13 +126,13 @@ impl Painter {
         let rule_top = frame.top + (frame.height as i32 - tall as i32) / 2;
         canvas.fill(rule, rule + ring as f32, rule_top, tall, self.raised_hair());
         for (index, (&sign, &button)) in BUTTONS.iter().zip(&parts.buttons).enumerate() {
-            let lit = self.hover == Hover::Find(index);
             let ghost = Ghost {
                 rect: button,
                 radius: 4.0,
                 surface: theme.raised,
+                target: Target::Find(index),
             };
-            self.icon_button(canvas, scale, sign, ghost, (lit, false));
+            self.icon_button(canvas, scale, sign, ghost, false);
         }
     }
 }
@@ -162,42 +142,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn findbar_buttons_and_field_are_hit_where_they_are_drawn() {
+    fn findbar_buttons_field_and_surface_are_in_the_map_above_the_editor() {
         let mut painter = Painter::new();
+        let (width, height) = (1000, 600);
         let area = Area {
             left: 0,
             top: 0,
-            width: 1000,
-            height: 600,
+            width,
+            height,
         };
         let parts = painter.findbar_parts(1.0, area);
+        let input = super::super::Input {
+            text: "поиск",
+            caret: Some(0),
+            selection: None,
+        };
+        let mut pixels = vec![0; width * height];
+        let mut canvas = Canvas::new(&mut pixels, width, area);
+        painter.zone(
+            &canvas,
+            super::super::Zone::Pane,
+            winit::window::CursorIcon::Text,
+        );
+        painter.findbar(&mut canvas, 1.0, input, None);
         let middle = |rect: Rect| {
             (
                 f64::from(rect.left + rect.width / 2.0),
                 f64::from(rect.top) + rect.height as f64 / 2.0,
             )
         };
+        let at = |painter: &Painter, point| {
+            let hit = painter.hits().at(point);
+            hit.map(|hit| (hit.target, hit.layer))
+        };
         for (index, &button) in parts.buttons.iter().enumerate() {
             assert_eq!(
-                painter.findbar_at(middle(button), 1.0, area),
-                Some(Some(index))
+                at(&painter, middle(button)),
+                Some((Target::Find(index), Layer::Over))
             );
         }
         let y = middle(parts.frame).1;
-        // В окошке, но на счётчике - не кнопка; мимо окошка - `None`.
+        // В окошке на счётчике - его поверхность, мимо окошка - редактор.
         let counter = f64::from(parts.counter.0 + 2.0);
-        assert_eq!(painter.findbar_at((counter, y), 1.0, area), Some(None));
-        assert_eq!(painter.findbar_at((5.0, y), 1.0, area), None);
+        let float = Target::Zone(super::super::Zone::Float);
+        assert_eq!(at(&painter, (counter, y)), Some((float, Layer::Over)));
+        let pane = Target::Zone(super::super::Zone::Pane);
+        assert_eq!(at(&painter, (5.0, y)), Some((pane, Layer::Base)));
         assert!(parts.frame.right() <= 1000.0 - AWAY);
-        let input = super::super::Input {
-            text: "поиск",
-            caret: Some(0),
-            selection: None,
-        };
         let cell = painter.measure(Face::Mono, "п", 1.0);
         let x = f64::from(parts.field.0 + 2.0 * cell);
-        let field = painter.findbar_field(1.0, area);
+        assert_eq!(at(&painter, (x, y)), Some((Target::Field(0), Layer::Over)));
+        let field = painter.field_spot(0).expect("поле окошка");
         assert_eq!(painter.field_hit(1.0, field, input, (x, y)), Some(2));
-        assert!(field.rect.contains((x, y)) && !field.rect.contains((counter, y)));
     }
 }

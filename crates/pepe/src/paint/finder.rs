@@ -2,8 +2,10 @@
 //! проекту - строка запроса, список найденного по файлам и предпросмотр файла выбранной
 //! строки.
 
+use winit::window::CursorIcon;
+
 use super::{
-    Area, Canvas, Face, FieldSpot, Hover, Painter, Rect, draw_tinted,
+    Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, Zone, draw_tinted,
     field::{Frame, Look},
     float::{FOOT, Lift},
     icons, labels, size,
@@ -238,45 +240,9 @@ impl Painter {
         }
     }
 
-    /// Строка списка (номер среди всех) под точкой `point` редактора; `None` - мимо окна,
-    /// `Some(None)` - в окне, но не на строке списка.
-    pub fn finder_at(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        (area, compact, count): (Area, bool, usize),
-        scrolled: f64,
-    ) -> Option<Option<usize>> {
-        let (rect, list, pitch, shown) = match compact {
-            true => {
-                let frame = self.files_frame(scale, area, count);
-                let pitch = size(TALL + ROW_GAP, scale);
-                (frame.rect, frame.list, pitch, frame.shown)
-            }
-            false => {
-                let frame = self.grep_frame(scale, area);
-                let list = Rect {
-                    top: frame.list.top + size(LIST_PAD, scale) as i32,
-                    ..frame.list
-                };
-                let row = size(ROW, scale);
-                (frame.rect, list.top, row, frame.rows)
-            }
-        };
-        if !rect.contains(point) {
-            return None;
-        }
-        let y = point.1 - f64::from(list);
-        let inside = y >= 0.0 && y < (shown * pitch) as f64;
-        let inside =
-            inside && (compact || x_inside_list(point.0, self.grep_frame(scale, area).list));
-
-        Some(inside.then(|| (y / pitch as f64 + scrolled) as usize))
-    }
-
     /// Поле запроса окна поиска файла (`compact`, со списком из `count` строк) или поиска по
     /// проекту в редакторе `area`.
-    pub fn finder_field(
+    fn finder_field(
         &mut self,
         scale: f32,
         (area, compact, count): (Area, bool, usize),
@@ -310,11 +276,6 @@ impl Painter {
         }
     }
 
-    /// Стоит ли точка `point` редактора над предпросмотром окна поиска по проекту.
-    pub fn over_preview(&mut self, point: (f64, f64), scale: f32, area: Area) -> bool {
-        self.grep_frame(scale, area).peek.contains(point)
-    }
-
     /// Область текста предпросмотра окна поиска по проекту в редакторе `area` (от его левого
     /// верхнего угла). `None` - места под предпросмотр нет.
     pub fn peek_area(&mut self, scale: f32, area: Area) -> Option<Area> {
@@ -333,6 +294,7 @@ impl Painter {
         let theme = self.theme;
         let frame = self.files_frame(scale, canvas.area, view.count);
         let rect = frame.rect;
+        let canvas = &mut canvas.above(Layer::Modal);
         self.float(canvas, scale, rect, Lift::High);
         // Верхняя строка: название окна и его клавиша.
         let pad = 6.0 * scale;
@@ -357,10 +319,7 @@ impl Painter {
         let icon = rect.left + 16.0 * scale;
         self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
         let spot = self.finder_field(scale, (canvas.area, true, view.count));
-        let look = Look {
-            lit: false,
-            focus: true,
-        };
+        let look = Look { id: 0, focus: true };
         self.input_field(canvas, scale, spot, view.input, look);
         let ring = size(1.0, scale);
         let rule = query + (height - ring) as i32;
@@ -389,8 +348,14 @@ impl Painter {
         for (place, index) in rows.enumerate() {
             let row = (view.row_at)(index);
             let y = (place * pitch) as i32 - hidden as i32;
+            let line = Rect {
+                top: y,
+                height: pitch,
+                ..rect
+            };
+            self.hit(list, line, Target::Line(index), CursorIcon::Pointer);
             let picked = index == view.picked;
-            let fill = match (picked, self.hover == Hover::Line(index)) {
+            let fill = match (picked, self.hover == Target::Line(index)) {
                 (true, _) => Some(self.raised_picked()),
                 (false, true) => Some(self.raised_hover()),
                 _ => None,
@@ -449,6 +414,16 @@ impl Painter {
         let theme = self.theme;
         let frame = self.grep_frame(scale, canvas.area);
         let rect = frame.rect;
+        let canvas = &mut canvas.above(Layer::Modal);
+        // Затемнённый редактор вокруг окна не наводится; нажатие мимо окна закрывает его и
+        // срабатывает как обычное.
+        let whole = Rect {
+            left: 0.0,
+            top: 0,
+            width: canvas.area.width as f32,
+            height: canvas.area.height,
+        };
+        self.hit(canvas, whole, Target::Nothing, CursorIcon::Default);
         self.float(canvas, scale, rect, Lift::High);
         // Шапка: название и клавиша.
         let head = size(HEAD, scale);
@@ -464,7 +439,7 @@ impl Painter {
         );
         let spot = self.finder_field(scale, (canvas.area, false, view.count));
         let look = Look {
-            lit: self.hover == Hover::Field(0),
+            id: 0,
             focus: view.focus,
         };
         self.input_field(canvas, scale, spot, view.input, look);
@@ -554,8 +529,14 @@ impl Painter {
         let rows = first.min(view.count)..(first + frame.rows + 1).min(view.count);
         for (place, index) in rows.enumerate() {
             let y = (place * row) as i32 - hidden as i32;
+            let line = Rect {
+                top: y,
+                height: row,
+                ..list
+            };
+            self.hit(canvas_list, line, Target::Line(index), CursorIcon::Pointer);
             let picked = index == view.picked;
-            let fill = match (picked, self.hover == Hover::Line(index)) {
+            let fill = match (picked, self.hover == Target::Line(index)) {
                 (true, _) => Some(self.raised_picked()),
                 (false, true) => Some(self.raised_hover()),
                 _ => None,
@@ -691,7 +672,14 @@ impl Painter {
         };
         // Подсказка (`pc-pal-hint`): значок, текст, близкое имя и действие.
         let height = size(32.0, scale);
-        let fill = match self.hover == Hover::Line(0) {
+        let place = Rect {
+            left,
+            top,
+            width: right - left,
+            height,
+        };
+        self.hit(canvas, place, Target::Line(0), CursorIcon::Pointer);
+        let fill = match self.hover == Target::Line(0) {
             true => self.raised_active(),
             false => self.raised_hover(),
         };
@@ -748,10 +736,21 @@ impl Painter {
         };
         let background = self.theme.background;
         // Нижние углы предпросмотра - углы окна.
-        let mut part = canvas.part(left, top, width, height);
+        let mut above = canvas.above(Layer::Modal);
+        let mut part = above.part(left, top, width, height);
         part.fill(0.0, width as f32, 0, height, background);
+        self.zone(&part, Zone::Pane, CursorIcon::Text);
+        let whole = Rect {
+            left: 0.0,
+            top: 0,
+            width: width as f32,
+            height,
+        };
+        self.hit(&part, whole, Target::Peek, CursorIcon::Text);
         self.swap_peek();
+        self.mute = true;
         self.text(&mut part, scale, editor, decor, caret);
+        self.mute = false;
         self.swap_peek();
     }
 
@@ -780,11 +779,6 @@ impl Painter {
     }
 }
 
-/// Лежит ли `x` в колонке списка `list`.
-fn x_inside_list(x: f64, list: Rect) -> bool {
-    x >= f64::from(list.left) && x < f64::from(list.right())
-}
-
 /// Сколько символов строки пропустить слева, чтобы найденное `found` поместилось в `room`
 /// ячеек вместе с десятком символов после него; начало найденного не пропускается.
 pub(super) fn skip(found: (usize, usize), room: usize) -> usize {
@@ -800,46 +794,89 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finder_row_follows_the_fractional_scroll() {
+    fn finder_rows_follow_the_fractional_scroll_and_the_window_covers_the_editor() {
         let mut painter = Painter::new();
+        let (width, height) = (1300, 800);
         let area = Area {
             left: 0,
             top: 0,
-            width: 1300,
-            height: 800,
+            width,
+            height,
+        };
+        let mut pixels = vec![0; width * height];
+        let input = super::super::Input {
+            text: "",
+            caret: Some(0),
+            selection: None,
+        };
+        let row = |_| GrepRow::File {
+            name: "a.rs",
+            dir: "src",
+            count: 1,
+        };
+        let mut grep = |painter: &mut Painter, top| {
+            let view = GrepView {
+                input,
+                focus: true,
+                count: 100,
+                row_at: &row,
+                top,
+                picked: 0,
+                status: "",
+                empty: "",
+                guess: None,
+                more: "",
+                place: None,
+            };
+            painter.begin();
+            let mut canvas = Canvas::new(&mut pixels, width, area);
+            painter.zone(&canvas, Zone::Pane, CursorIcon::Text);
+            painter.grep(&mut canvas, 1.0, view);
         };
         let frame = painter.grep_frame(1.0, area);
         let line = ROW as f64;
         let list = f64::from(frame.list.top) + f64::from(LIST_PAD);
         let x = f64::from(frame.list.left) + 50.0;
-        let mut at = |y: f64, top| painter.finder_at((x, list + y), 1.0, (area, false, 100), top);
-        assert_eq!(at(0.5 * line, 0.0), Some(Some(0)));
-        assert_eq!(at(1.5 * line, 0.0), Some(Some(1)));
+        let at =
+            |painter: &Painter, (x, y): (f64, f64)| painter.hits().at((x, y)).map(|hit| hit.target);
+        grep(&mut painter, 0.0);
+        assert_eq!(at(&painter, (x, list + 0.5 * line)), Some(Target::Line(0)));
+        assert_eq!(at(&painter, (x, list + 1.5 * line)), Some(Target::Line(1)));
+        // Шапка - поверхность окна; мимо окна затемнённый редактор не наводится, но остаётся
+        // частью окна под указателем.
+        let head = (x, f64::from(frame.rect.top) + 5.0);
+        assert_eq!(at(&painter, head), Some(Target::Zone(Zone::Float)));
+        assert_eq!(at(&painter, (1.0, list)), Some(Target::Nothing));
+        assert_eq!(painter.hits().zone((1.0, list)), Some(Zone::Pane));
         // Прокрутка на 2.5 строки: под той же точкой - строка на 2.5 ниже.
-        assert_eq!(at(0.6 * line, 2.5), Some(Some(3)));
-        // Поле запроса - в окне, но не строка списка; мимо окна - `None`.
-        assert_eq!(at(-20.0, 0.0), Some(None));
+        grep(&mut painter, 2.5);
+        assert_eq!(at(&painter, (x, list + 0.6 * line)), Some(Target::Line(3)));
         assert_eq!(
-            painter.finder_at((1.0, list), 1.0, (area, false, 100), 0.0),
-            None
+            painter.hits().at((x, list)).map(|hit| hit.layer),
+            Some(Layer::Modal)
         );
         // Окно поиска файла: строки по 36 с промежутком 1.
+        let file = |_| FileRow {
+            name: "a.rs",
+            dir: "src",
+            pieces: &[],
+        };
+        let view = FilesView {
+            input,
+            count: 3,
+            row_at: &file,
+            top: 0.0,
+            picked: 0,
+            empty: "",
+            total: "",
+        };
+        painter.begin();
+        painter.files(&mut Canvas::new(&mut pixels, width, area), 1.0, view);
         let files = painter.files_frame(1.0, area, 3);
         assert_eq!(files.shown, 3);
         let y = f64::from(files.list) + 37.0 * 1.5;
         let x = f64::from(files.rect.left) + 50.0;
-        assert_eq!(
-            painter.finder_at((x, y), 1.0, (area, true, 3), 0.0),
-            Some(Some(1))
-        );
-        assert!(painter.over_preview(
-            (
-                f64::from(frame.peek.left) + 5.0,
-                f64::from(frame.peek.top) + 5.0
-            ),
-            1.0,
-            area
-        ));
+        assert_eq!(at(&painter, (x, y)), Some(Target::Line(1)));
     }
 
     #[test]

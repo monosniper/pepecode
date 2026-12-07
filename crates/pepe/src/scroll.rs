@@ -47,11 +47,6 @@ impl List {
         self.top
     }
 
-    /// Номер строки под точкой `y` от верха списка при строке высотой `line`.
-    pub fn row_at(&self, y: f64, line: f64) -> usize {
-        (y / line + self.top).max(0.0) as usize
-    }
-
     /// Колесо или тачпад в момент `now` над списком из `count` строк, `page` видимых; `true` -
     /// нужен кадр.
     pub fn wheel(&mut self, wheel: Wheel, now: Instant, count: usize, page: usize) -> bool {
@@ -247,7 +242,6 @@ mod tests {
         // Пальцы двигают сразу и дробно.
         list.wheel(Wheel::Drag(-0.25), later, 10, 4);
         assert_eq!(list.top(), 5.75);
-        assert_eq!(list.row_at(10.0, 20.0), 6);
         list.show(0, 4);
         assert_eq!(list.top(), 0.0);
     }

@@ -1,28 +1,39 @@
 //! Кнопка без рамки (`pc-btn-ghost`) - один элемент на все места: подложка по состоянию (под
-//! указателем `fill-hover`, включённая `fill-active`) и цвет знака или надписи на ней. Попадание -
-//! место кнопки (`Rect::contains`), подсветка - `Hover` отрисовщика, рука - при нём же.
+//! указателем `fill-hover`, включённая `fill-active`) и цвет знака или надписи на ней. Кнопка
+//! сама оставляет своё место в карте кадра с рукой; подсвечена, когда она под указателем.
 
-use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, blend};
+use winit::window::CursorIcon;
 
-/// Место кнопки: прямоугольник, скругление при масштабе 1 и цвет поверхности под кнопкой.
+use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, Target, blend};
+
+/// Место кнопки: прямоугольник, скругление при масштабе 1, цвет поверхности под кнопкой и что
+/// это за кнопка в карте кадра.
 #[derive(Clone, Copy)]
 pub(super) struct Ghost {
     pub rect: Rect,
     pub radius: f32,
     pub surface: u32,
+    pub target: Target,
 }
 
 impl Painter {
-    /// Рисует подложку кнопки `ghost` под указателем (`lit`) или включённой (`on`); возвращает
-    /// цвет её знака или надписи: `text` у подсвеченной и включённой, `rest` у остальных.
+    /// Рисует подложку кнопки `ghost` под указателем или включённой (`on`) и оставляет её
+    /// в карте кадра; возвращает цвет её знака или надписи: `text` у подсвеченной и включённой,
+    /// `rest` у остальных.
     pub(super) fn ghost(
-        &self,
+        &mut self,
         canvas: &mut Canvas,
         scale: f32,
         ghost: Ghost,
-        (lit, on): (bool, bool),
+        on: bool,
         rest: u32,
     ) -> u32 {
+        // Кнопка без действия (`Target::Nothing`) в карту не попадает и не подсвечивается.
+        let live = ghost.target != Target::Nothing;
+        if live {
+            self.hit(canvas, ghost.rect, ghost.target, CursorIcon::Pointer);
+        }
+        let lit = live && self.hover == ghost.target;
         let alpha = match (lit, on) {
             (_, true) => FILL_ACTIVE,
             (true, false) => FILL_HOVER,
@@ -48,9 +59,9 @@ impl Painter {
         scale: f32,
         sign: char,
         ghost: Ghost,
-        state: (bool, bool),
+        on: bool,
     ) {
-        let color = self.ghost(canvas, scale, ghost, state, self.theme.dim);
+        let color = self.ghost(canvas, scale, ghost, on, self.theme.dim);
         let rect = ghost.rect;
         let width = self.sign_width(scale, sign);
         let x = rect.left + (rect.width - width) / 2.0;
@@ -65,8 +76,8 @@ mod tests {
     use crate::paint::Area;
 
     #[test]
-    fn ghost_fills_only_when_lit_or_on() {
-        let painter = Painter::new();
+    fn ghost_fills_only_when_lit_or_on_and_leaves_its_place() {
+        let mut painter = Painter::new();
         let theme = painter.theme;
         let (width, height) = (40, 30);
         let area = Area {
@@ -84,15 +95,24 @@ mod tests {
             },
             radius: 4.0,
             surface: theme.raised,
+            target: Target::Footer,
         };
-        let paint = |state| {
+        let mut paint = |(lit, on)| {
+            let hover = if lit { Target::Footer } else { Target::Nothing };
+            painter.hover(hover);
+            painter.begin();
             let mut pixels = vec![theme.raised; width * height];
             let color = painter.ghost(
                 &mut Canvas::new(&mut pixels, width, area),
                 1.0,
                 ghost,
-                state,
+                on,
                 theme.dim,
+            );
+            let hit = painter.hits().at((20.0, 15.0)).cloned();
+            assert_eq!(
+                hit.map(|hit| (hit.target, hit.icon)),
+                Some((Target::Footer, CursorIcon::Pointer))
             );
             (color, pixels[15 * width + 20])
         };

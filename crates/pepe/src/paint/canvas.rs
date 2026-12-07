@@ -16,6 +16,8 @@ pub struct Canvas<'a> {
     /// Ширина кадра.
     pub(super) stride: usize,
     pub(super) area: Area,
+    /// Слой, в котором лежат оставленные в карте кадра места.
+    pub(super) layer: super::Layer,
 }
 
 impl<'a> Canvas<'a> {
@@ -27,6 +29,17 @@ impl<'a> Canvas<'a> {
             pixels,
             stride,
             area,
+            layer: super::Layer::Base,
+        }
+    }
+
+    /// Вся область в слое `layer`: окошко поверх нарисованного.
+    pub fn above(&mut self, layer: super::Layer) -> Canvas<'_> {
+        Canvas {
+            pixels: &mut *self.pixels,
+            stride: self.stride,
+            area: self.area,
+            layer,
         }
     }
 
@@ -45,6 +58,7 @@ impl<'a> Canvas<'a> {
             pixels: &mut *self.pixels,
             stride: self.stride,
             area,
+            layer: self.layer,
         }
     }
 

@@ -25,7 +25,10 @@ use pepe_core::{Command, Cursor, Query};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{App, Event, Follow, pointer::Clicks, prompt::Ask};
-use crate::process::LOCAL;
+use crate::{
+    paint::{Target, Zone},
+    process::LOCAL,
+};
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
@@ -368,13 +371,8 @@ impl App {
     }
 
     /// Стоит ли указатель над предпросмотром.
-    pub(super) fn over_peek(&mut self) -> bool {
-        let Some((area, scale)) = self.pane_frame() else {
-            return false;
-        };
-        let point = (self.mouse.at.x, self.mouse.at.y);
-
-        self.grepping() && self.painter.over_preview(point, scale, area)
+    pub(super) fn over_peek(&self) -> bool {
+        self.grepping() && self.mouse.hot == Target::Peek
     }
 
     /// Сколько строк видно в предпросмотре и ширина его области, пока окошко открыто.
@@ -414,14 +412,15 @@ impl App {
     /// Место в тексте предпросмотра под указателем (граница символов) и символ под ним.
     pub(super) fn peek_spot(&mut self) -> (Option<Cursor>, Option<Cursor>) {
         let mut found = || {
-            let (area, scale) = self.pane_frame()?;
-            let crate::paint::Area {
-                left, top, height, ..
-            } = self.painter.peek_area(scale, area)?;
+            let scale = self.pane_frame()?.1;
+            let peek = self.painter.hits().find(Target::Peek)?.rect;
             let editor = self.tabs.get(self.active)?;
-            let (x, y) = (self.mouse.at.x - left as f64, self.mouse.at.y - top as f64);
+            let (x, y) = (
+                self.mouse.window.x - f64::from(peek.left),
+                self.mouse.window.y - f64::from(peek.top),
+            );
 
-            Some(self.painter.peek_locate((x, y), height, scale, editor))
+            Some(self.painter.peek_locate((x, y), peek.height, scale, editor))
         };
 
         found().unwrap_or((None, None))
@@ -431,15 +430,12 @@ impl App {
     /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие
     /// досталось окошку.
     pub(super) fn grep_click(&mut self) -> bool {
-        let Some((area, scale)) = self.pane_frame() else {
-            return false;
-        };
-        let point = (self.mouse.at.x, self.mouse.at.y);
         let entries = self.find.grep.entries();
-        let top = self.find.grep.scroll.top();
-        let at = (self.mouse.zone == super::Zone::Pane)
-            .then(|| (self.painter).finder_at(point, scale, (area, false, entries.len()), top))
-            .flatten();
+        let at = match self.mouse.hot {
+            Target::Line(row) => Some(Some(row)),
+            _ if self.mouse.zone == Zone::Float => Some(None),
+            _ => None,
+        };
         // Строка файла выбирает его первую найденную строку.
         let at = at.map(|row| {
             row.map(|row| match entries.get(row) {
@@ -447,9 +443,8 @@ impl App {
                 None => usize::MAX,
             })
         });
-        let over_peek = self.painter.over_preview(point, scale, area);
         match at {
-            _ if over_peek && self.mouse.zone == super::Zone::Pane => return self.peek_click(),
+            _ if self.mouse.hot == Target::Peek => return self.peek_click(),
             // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
             Some(Some(_)) if self.find.grep.lines.is_empty() && self.find.grep.guess.is_some() => {
                 self.take_guess();

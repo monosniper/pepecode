@@ -391,13 +391,7 @@ impl App {
 
     /// Нажатие на стартовом экране открывает строку под указателем.
     pub(super) fn greet_click(&mut self) {
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let window = surface.window();
-        let (area, scale) = (pane(window, self.split), scale(window, self.split));
-        let point = (self.mouse.at.x, self.mouse.at.y);
-        if let Some(row) = paint::welcome_row(&mut self.painter, point, area, scale)
+        if let paint::Target::Welcome(row) = self.mouse.hot
             && row <= self.session.recent.len()
         {
             self.session.picked = row;

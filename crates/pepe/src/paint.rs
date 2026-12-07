@@ -15,6 +15,7 @@ use cosmic_text::{
     SwashCache, Wrap, fontdb,
 };
 use pepe_core::{Cursor, Editor};
+use winit::window::CursorIcon;
 
 use crate::{
     picture::Picture,
@@ -33,6 +34,7 @@ mod findbar;
 mod finder;
 mod float;
 mod form;
+mod hits;
 pub mod icons;
 mod image;
 mod info;
@@ -52,12 +54,13 @@ pub use branches::{BranchLine, BranchesView};
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
 pub use chrome::{
-    Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, on_edge, on_grip,
-    pane_gap, panel_width, row_height, tree_page, tree_row,
+    Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, pane_gap, panel_width,
+    row_height, tree_page,
 };
 pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Spot};
+pub use hits::{Hits, Layer, Tip, Zone};
 pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
@@ -67,7 +70,7 @@ pub use text::cursor_column;
 use text::{Row, rows_from};
 pub use title::{Button, Heading, title_height};
 pub use viewer::{Notice, VIEW_BAR, ViewBar};
-pub use welcome::{welcome_fit, welcome_row};
+pub use welcome::welcome_fit;
 
 /// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
 /// и высота в строках пикселей. Одно и то же место берут и отрисовка, и попадание указателя.
@@ -137,11 +140,13 @@ pub struct Job<'a> {
     pub turn: usize,
 }
 
-/// Нажимаемое место под указателем: оно подсвечено.
+/// Элемент карты попаданий кадра: что под указателем подсвечено и что сработает при нажатии.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Hover {
+pub enum Target {
     #[default]
     Nothing,
+    /// Часть окна целиком.
+    Zone(Zone),
     /// Сегмент или кнопка шапки панели файлов.
     Head(HeadSpot),
     /// Строка дерева или списка панели, номер в дереве или списке.
@@ -168,14 +173,30 @@ pub enum Hover {
     Play,
     /// Миниатюра страницы PDF.
     Thumb(usize),
-    /// Знак свёртки или реализаций у строки файла с этим номером.
+    /// Знак реализаций или перехода к методу интерфейса у строки файла с этим номером.
     Sign(usize),
+    /// Знак свёртки у строки файла с этим номером.
+    Fold(usize),
     /// Плашка свёрнутого у строки файла с этим номером.
     Plate(usize),
     /// Место во всплывающем списке.
     Popup(PopupSpot),
     /// Место на экране настроек.
     Form(form::Spot),
+    /// Кнопка заголовка окна.
+    Title(Button),
+    /// Текст предпросмотра окошка поиска по проекту.
+    Peek,
+    /// Карточка подсказки о слове.
+    Info,
+    /// Текст редактора с клавишами: текст, колонка номеров и знаков.
+    Text,
+    /// Полоса прокрутки редактора.
+    Scrollbar,
+    /// Отметка замечаний у строки с этим номером на полосе прокрутки.
+    Mark(usize),
+    /// Картинка во вкладке: её тянут.
+    Picture,
     /// Ссылка в описании подсказки о слове, по порядку.
     InfoLink(usize),
     /// Поле ввода: на экране настроек - номер его строки, в остальных местах поле одно, 0.
@@ -320,6 +341,8 @@ const THUMB_WIDTH: f32 = 6.0;
 /// от краёв полосы.
 const MARK_THICK: f32 = 2.0;
 const PROBLEM_MARK: f32 = 4.0;
+/// Сколько пикселей над и под отметкой замечания ещё ловят указатель, при масштабе 1.
+const MARK_REACH: f32 = 2.0;
 const CARET_MARK_INSET: f32 = 2.0;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
@@ -343,12 +366,20 @@ pub struct Decor {
     pub link: Option<(usize, usize, usize)>,
     /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
     pub problems: Arc<Vec<(usize, usize, usize, bool)>>,
-    /// Строки начал замечаний и ошибка ли это: отметки у полосы прокрутки.
-    pub starts: Arc<Vec<(usize, bool)>>,
+    /// Строки начал замечаний: отметки у полосы прокрутки с подсказкой.
+    pub starts: Arc<Vec<Start>>,
     /// Подпись после конца строки с этим номером.
     pub note: Option<(usize, String)>,
     /// Изменённые строки, по порядку: их фон подкрашен.
     pub changed: Arc<Vec<usize>>,
+}
+
+/// Строка, с которой начинаются замечания: среди них есть ошибка, их тексты через точку.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Start {
+    pub line: usize,
+    pub error: bool,
+    pub text: Arc<str>,
 }
 
 pub struct Painter {
@@ -381,17 +412,21 @@ pub struct Painter {
     /// Значок приложения, уменьшенный для стартового экрана.
     logo_scaled: Option<(usize, Vec<u32>)>,
     /// Нажимаемое место под указателем.
-    hover: Hover,
+    hover: Target,
+    /// Карта попаданий кадра.
+    hits: Hits,
+    /// Рисуется другая панель редактора: её элементы в карту не попадают.
+    mute: bool,
+    /// Поля ввода кадра в пикселях окна: место для попадания в символ.
+    fields: Vec<(usize, FieldSpot)>,
     /// Разложенный документ предпросмотра Markdown.
     document: markdown::Document,
     /// Нарисованная область картинки.
     scaled: image::Scaled,
     /// Маски теней по их ключу.
     shadows: Vec<(ShadowKey, canvas::Mask)>,
-    /// Ссылки описания нарисованной подсказки: место в окне и адрес.
-    info_links: Vec<(Rect, String)>,
-    /// Карточка нарисованной подсказки в области редактора.
-    info_card: Option<Rect>,
+    /// Адреса ссылок описания нарисованной подсказки по порядку.
+    info_links: Vec<String>,
 }
 
 /// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
@@ -434,9 +469,11 @@ impl Painter {
             favicon: None,
             favicon_scaled: None,
             info_links: Vec::new(),
-            info_card: None,
             logo_scaled: None,
-            hover: Hover::Nothing,
+            hover: Target::Nothing,
+            hits: Hits::default(),
+            mute: false,
+            fields: Vec::new(),
             document: markdown::Document::default(),
             scaled: image::Scaled::default(),
             shadows: Vec::new(),
@@ -487,9 +524,11 @@ impl Painter {
         scale: f32,
         parts: (Option<&Editor>, &Decor, Option<Shot>, Option<&Notice>),
     ) {
-        let hover = std::mem::replace(&mut self.hover, Hover::Nothing);
+        let hover = std::mem::replace(&mut self.hover, Target::Nothing);
         self.swap_other();
+        self.mute = true;
         self.pane(canvas, scale, parts, false);
+        self.mute = false;
         self.swap_other();
         self.hover = hover;
     }
@@ -631,17 +670,14 @@ impl Painter {
         }
         if let Some(input) = status.input {
             let spot = self.status_spot(width, scale, status);
-            let look = field::Look {
-                lit: self.hover == Hover::Field(0),
-                focus: true,
-            };
+            let look = field::Look { id: 0, focus: true };
             self.input_field(canvas, scale, spot, input, look);
         }
     }
 
     /// Поле ввода строки статуса шириной `width` на месте сообщения, после подписи
     /// `status.text` и до пунктов справа (`size-inline-control`, утоплено, в рамке).
-    pub fn status_spot(&mut self, width: usize, scale: f32, status: &Status) -> FieldSpot {
+    fn status_spot(&mut self, width: usize, scale: f32, status: &Status) -> FieldSpot {
         let (gap, pad) = (STATUS_GAP * scale, FIELD_PAD * scale);
         let left =
             STATUS_LEFT * scale + self.measure(Face::Caption, status.text, scale) + 2.0 * pad;
@@ -703,7 +739,7 @@ impl Painter {
     /// Рисует у правого края отметку строки курсора и отметки строк с ошибками и
     /// предупреждениями: место отметки по высоте отвечает месту строки в файле. Видны всегда, и
     /// когда полоса прокрутки скрыта.
-    pub fn marks(&self, canvas: &mut Canvas, scale: f32, editor: &Editor, decor: &Decor) {
+    pub fn marks(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, decor: &Decor) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let right = width as f32;
@@ -711,14 +747,37 @@ impl Painter {
         let inset = CARET_MARK_INSET * scale;
         let caret = mark_top(editor.cursor().line, height, scale, editor);
         let track = bar_left(width, scale) as f32;
+        if thumb(height, scale, editor).is_some() {
+            let bar = Rect {
+                left: track,
+                top: 0,
+                width: right - track,
+                height,
+            };
+            self.hit(canvas, bar, Target::Scrollbar, CursorIcon::Pointer);
+        }
         canvas.fill(track + inset, right - inset, caret, thick, theme.accent);
-        // Ошибки поверх предупреждений.
+        // Ошибки поверх предупреждений; отметка ловит указатель на полосу шире себя.
+        let reach = size(MARK_REACH, scale);
         for error in [false, true] {
-            let lines = decor.starts.iter().filter(|start| start.1 == error);
-            for &(line, _) in lines {
+            let lines = decor.starts.iter().filter(|start| start.error == error);
+            for start in lines {
                 let color = if error { theme.error } else { theme.warning };
-                let top = mark_top(line, height, scale, editor);
-                canvas.fill(right - PROBLEM_MARK * scale, right, top, thick, color);
+                let top = mark_top(start.line, height, scale, editor);
+                let left = right - PROBLEM_MARK * scale;
+                canvas.fill(left, right, top, thick, color);
+                let place = Rect {
+                    left,
+                    top: top - reach as i32,
+                    width: right - left,
+                    height: thick + 2 * reach,
+                };
+                let tip = hits::Tip {
+                    text: start.text.clone(),
+                    error,
+                };
+                let target = Target::Mark(start.line);
+                self.hit_tip(canvas, place, target, CursorIcon::Pointer, Some(tip));
             }
         }
     }
@@ -731,8 +790,13 @@ impl Painter {
         laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
     }
 
+    /// Рисуемое дальше не оставляет мест в карте кадра (`true`): оно о другой панели.
+    pub fn mute(&mut self, mute: bool) {
+        self.mute = mute;
+    }
+
     /// Задаёт нажимаемое место под указателем: оно рисуется подсвеченным.
-    pub fn hover(&mut self, hover: Hover) {
+    pub fn hover(&mut self, hover: Target) {
         self.hover = hover;
     }
 
@@ -1823,11 +1887,15 @@ mod tests {
         render(&mut painter, (&editor, &decor), (WIDTH, 4, 1.0), false);
         let height = tall(4);
         // Номера 44, знак реализаций 18, git-полоса 8, свёртка 14, отступ 6.
-        let fold = |x| painter.fold_at((x, 10.0), height, 1.0, &editor, &decor);
-        assert_eq!(fold(77.0), Some((0, 2)));
-        assert_eq!((fold(69.0), fold(85.0)), (None, None));
-        let up = |x| painter.up_at((x, 30.0), height, 1.0, &editor, &decor);
-        assert_eq!((up(53.0), up(43.0), up(63.0)), (Some(1), None, None));
+        assert!(height > 30);
+        let at = |x, y| painter.hits().at((x, y)).map(|hit| (hit.target, hit.icon));
+        let (sign, text) = (CursorIcon::Pointer, CursorIcon::Text);
+        assert_eq!(at(77.0, 10.0), Some((Target::Fold(0), sign)));
+        assert_eq!(at(69.0, 10.0), Some((Target::Text, text)));
+        assert_eq!(at(85.0, 10.0), Some((Target::Text, text)));
+        assert_eq!(at(53.0, 30.0), Some((Target::Sign(1), sign)));
+        assert_eq!(at(43.0, 30.0), Some((Target::Text, text)));
+        assert_eq!(at(63.0, 30.0), Some((Target::Text, text)));
         assert_eq!(painter.gutter(&editor, 1.0), 90.0);
     }
 
@@ -2248,6 +2316,7 @@ mod tests {
                         let target = (editor.top() + step) % lines;
                         editor.apply(Command::Scroll(target - editor.top()));
                         let started = Instant::now();
+                        painter.begin();
                         painter.pane(
                             &mut whole(&mut pixels, width),
                             1.0,
@@ -2274,6 +2343,7 @@ mod tests {
                     }
                     editor.apply(Command::Shift(step));
                     let started = Instant::now();
+                    painter.begin();
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,
@@ -2297,6 +2367,7 @@ mod tests {
                     let target = (editor.top() + page) % lines;
                     editor.apply(Command::Scroll(target - editor.top()));
                     let started = Instant::now();
+                    painter.begin();
                     painter.pane(
                         &mut whole(&mut pixels, width),
                         1.0,

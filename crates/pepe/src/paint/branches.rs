@@ -1,7 +1,9 @@
 //! Окошко выбора ветки под кнопкой ветки в заголовке: строка набора, группы веток, подвал.
 
+use winit::window::CursorIcon;
+
 use super::{
-    Canvas, Face, FieldSpot, Hover, Input, Painter, Rect,
+    Canvas, Face, FieldSpot, Input, Layer, Painter, Rect, Target,
     field::Look,
     float::{FOOT, Lift},
     icons, size,
@@ -70,31 +72,8 @@ impl Painter {
         }
     }
 
-    /// Строка окошка веток под точкой `point` холста размером `area`: `Some(None)` - на окошке,
-    /// но не на строке; `None` - мимо окошка.
-    pub fn branches_at(
-        &self,
-        point: (f64, f64),
-        scale: f32,
-        area: (usize, usize),
-        (left, count, top): (f32, usize, f64),
-    ) -> Option<Option<usize>> {
-        let frame = self.branches_frame(scale, area, (left, count));
-        if !frame.rect.contains(point) {
-            return None;
-        }
-        let y = point.1 - f64::from(frame.list);
-        let row = size(ROW, scale) as f64;
-        let index = (y / row + top).floor();
-
-        Some(
-            (y >= 0.0 && y < frame.shown as f64 * row && index >= 0.0 && (index as usize) < count)
-                .then_some(index as usize),
-        )
-    }
-
     /// Строка набора окошка веток на холсте размером `area`: без своей рамки.
-    pub fn branches_field(
+    fn branches_field(
         &self,
         scale: f32,
         area: (usize, usize),
@@ -123,6 +102,7 @@ impl Painter {
         let area = (canvas.area.width, canvas.area.height);
         let frame = self.branches_frame(scale, area, (view.left, view.lines.len()));
         let rect = frame.rect;
+        let canvas = &mut canvas.above(Layer::Popup);
         self.float(canvas, scale, rect, Lift::High);
         // Строка набора: значок ветки, поле, черта под ней.
         let query = size(QUERY, scale);
@@ -134,10 +114,7 @@ impl Painter {
             let hint = (spot.text.0, Face::Body.centered(rect.top, query, scale));
             self.write(canvas, scale, Face::Body, "Ветка", hint, theme.dim);
         }
-        let look = Look {
-            lit: false,
-            focus: true,
-        };
+        let look = Look { id: 0, focus: true };
         self.input_field(canvas, scale, spot, view.input, look);
         let ring = size(1.0, scale);
         canvas.fill(
@@ -175,7 +152,14 @@ impl Painter {
                     );
                 }
                 BranchLine::Branch(name, current) => {
-                    let fill = match (index == view.picked, self.hover == Hover::Line(index)) {
+                    let line = Rect {
+                        left: sides.0,
+                        top: y,
+                        width: sides.1 - sides.0,
+                        height: row,
+                    };
+                    self.hit(list, line, Target::Line(index), CursorIcon::Pointer);
+                    let fill = match (index == view.picked, self.hover == Target::Line(index)) {
                         (true, _) => Some(self.raised_picked()),
                         (false, true) => Some(self.raised_hover()),
                         _ => None,
@@ -224,20 +208,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn branch_rows_are_hit_where_they_are_drawn() {
-        let painter = Painter::new();
-        let area = (1000, 800);
+    fn branch_rows_and_the_whole_popup_cover_the_window() {
+        let mut painter = Painter::new();
+        let (width, height) = (1000, 800);
+        let mut pixels = vec![0; width * height];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+        // Под окошком - строки дерева.
+        for y in (0..height).step_by(24) {
+            let row = Rect {
+                left: 0.0,
+                top: y as i32,
+                width: width as f32,
+                height: 24,
+            };
+            painter.hit(&canvas, row, Target::Row(y / 24), CursorIcon::Pointer);
+        }
+        let mut lines: Vec<BranchLine> = vec![BranchLine::Group("Локальные")];
+        lines.extend((0..9).map(|_| BranchLine::Branch("main", false)));
+        let view = |top| BranchesView {
+            left: 150.0,
+            input: Input {
+                text: "",
+                caret: Some(0),
+                selection: None,
+            },
+            lines: &lines,
+            top,
+            picked: 0,
+            counter: "веток: 9",
+        };
+        painter.branches(&mut canvas, 1.0, view(0.0));
+        let at =
+            |painter: &Painter, x: f64, y: f64| painter.hits().at((x, y)).map(|hit| hit.target);
         // Окошко под кнопкой с левым краем 150: строки 24 под строкой набора 40 и отступом 4.
-        let at = |x: f64, y: f64| painter.branches_at((x, y), 1.0, area, (150.0, 10, 0.0));
-        assert_eq!(at(200.0, 44.0 + 5.0), Some(Some(0)));
-        assert_eq!(at(200.0, 44.0 + 24.0 * 3.0 + 1.0), Some(Some(3)));
-        assert_eq!(at(200.0, 20.0), Some(None));
-        assert_eq!(at(100.0, 50.0), None);
-        assert_eq!(at(200.0 + 420.0, 50.0), None);
-        // Прокрученный список: под первой видимой строкой - строка верха.
         assert_eq!(
-            painter.branches_at((200.0, 49.0), 1.0, area, (150.0, 30, 5.0)),
-            Some(Some(5))
+            at(&painter, 200.0, 44.0 + 24.0 + 5.0),
+            Some(Target::Line(1))
         );
+        assert_eq!(
+            at(&painter, 200.0, 44.0 + 24.0 * 3.0 + 1.0),
+            Some(Target::Line(3))
+        );
+        // Шапка группы, строка набора и подвал - поверхность окошка: дерево под ней не
+        // наводится.
+        let float = Some(Target::Zone(crate::paint::Zone::Float));
+        assert_eq!(at(&painter, 200.0, 44.0 + 5.0), float);
+        assert_eq!(at(&painter, 200.0, 20.0), Some(Target::Field(0)));
+        let frame = painter.branches_frame(1.0, (width, height), (150.0, lines.len()));
+        let foot = f64::from(frame.rect.top) + frame.rect.height as f64 - 5.0;
+        assert_eq!(at(&painter, 200.0, foot), float);
+        assert_eq!(at(&painter, 100.0, 50.0), Some(Target::Row(2)));
+        assert_eq!(at(&painter, 200.0 + 420.0, 50.0), Some(Target::Row(2)));
+        // Прокрученный список: под первой видимой строкой - строка верха.
+        painter.begin();
+        painter.branches(&mut canvas, 1.0, view(5.0));
+        assert_eq!(at(&painter, 200.0, 49.0), Some(Target::Line(5)));
     }
 }

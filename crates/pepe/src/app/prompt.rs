@@ -415,26 +415,11 @@ impl App {
     /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
     /// и закрывают окошко. `true` - нажатие досталось окошку.
     pub(super) fn findbar_click(&mut self) -> bool {
-        let finding = self.find.asking(&[Ask::Find]);
-        let Some(surface) = self
-            .surface
-            .as_ref()
-            .filter(|_| finding && self.mouse.zone == super::Zone::Pane)
-        else {
-            return false;
-        };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
-        let point = (self.mouse.at.x, self.mouse.at.y);
-        match self.painter.findbar_at(point, scale, area) {
-            Some(Some(0)) => self.jump(-1),
-            Some(Some(1)) => self.jump(1),
-            Some(Some(_)) => self.dismiss(),
-            Some(None) => {}
-            None => return false,
+        match self.mouse.hot {
+            paint::Target::Find(0) => self.jump(-1),
+            paint::Target::Find(1) => self.jump(1),
+            paint::Target::Find(_) => self.dismiss(),
+            _ => return false,
         }
 
         true
@@ -489,6 +474,7 @@ impl App {
         let heading = paint::Heading {
             project: &project,
             branch: &branch,
+            checkout: true,
         };
         let left = self.painter.branch_left(scale, heading);
         let checkout = self.find.asking(&[Ask::Checkout]);
@@ -508,64 +494,20 @@ impl App {
     /// Нажатие при открытом окошке веток: строка переключает ветку, нажатие мимо закрывает
     /// окошко. `true` - нажатие досталось окошку.
     pub(super) fn branch_click(&mut self) -> bool {
-        let Some(window) = self
-            .surface
-            .as_ref()
-            .filter(|_| self.branch_popup())
-            .map(|surface| surface.window())
-        else {
+        if !self.branch_popup() {
             return false;
-        };
-        let size = window.inner_size();
-        let scale = super::scale(window, self.split);
-        let title = super::layout(window, self.split).title.height;
-        let (left, lines) = self.branch_lines();
-        let point = (self.mouse.window.x, self.mouse.window.y - title as f64);
-        let area = (
-            size.width as usize,
-            (size.height as usize).saturating_sub(title),
-        );
-        let top = self.find.hits_scroll.top();
-        match self
-            .painter
-            .branches_at(point, scale, area, (left, lines.len(), top))
-        {
-            Some(Some(row)) => {
-                if lines.get(row).is_some_and(|(_, branch)| branch.is_some()) {
-                    self.pick_hit(row);
-                }
-                true
-            }
-            Some(None) => true,
-            None => {
+        }
+        match self.mouse.hot {
+            paint::Target::Line(row) => self.pick_hit(row),
+            _ if self.mouse.zone == paint::Zone::Float => {}
+            _ => {
                 self.dismiss();
-                false
+
+                return false;
             }
         }
-    }
 
-    /// Строка окошка веток под указателем.
-    pub(super) fn branch_under(&mut self) -> Option<usize> {
-        let window = self
-            .surface
-            .as_ref()
-            .filter(|_| self.branch_popup())?
-            .window();
-        let size = window.inner_size();
-        let scale = super::scale(window, self.split);
-        let title = super::layout(window, self.split).title.height;
-        let (left, lines) = self.branch_lines();
-        let point = (self.mouse.window.x, self.mouse.window.y - title as f64);
-        let area = (
-            size.width as usize,
-            (size.height as usize).saturating_sub(title),
-        );
-        let top = self.find.hits_scroll.top();
-        let row = self
-            .painter
-            .branches_at(point, scale, area, (left, lines.len(), top))??;
-
-        lines[row].1.is_some().then_some(row)
+        true
     }
 
     /// Открыт поиск файла по имени: его список - в окошке посреди редактора.
@@ -576,32 +518,19 @@ impl App {
     /// Нажатие при открытом окошке поиска файла: строка открывается, нажатие мимо
     /// закрывает окошко. `true` - нажатие досталось окошку.
     pub(super) fn list_click(&mut self) -> bool {
-        let Some(surface) = self.surface.as_ref().filter(|_| self.listing_modal()) else {
+        if !self.listing_modal() {
             return false;
-        };
-        let window = surface.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
-        let point = (self.mouse.at.x, self.mouse.at.y);
-        let at = (self.mouse.zone == super::Zone::Pane)
-            .then(|| {
-                let count = self.find.hits.len();
-                let top = self.find.hits_scroll.top();
-                (self.painter).finder_at(point, scale, (area, true, count), top)
-            })
-            .flatten();
-        match at {
-            Some(Some(index)) => {
+        }
+        match self.mouse.hot {
+            paint::Target::Line(index) => {
                 if index < self.find.hits.len() {
                     self.find.hit = index;
                     self.open_hit(false);
                     self.dismiss();
                 }
             }
-            Some(None) => {}
-            None => {
+            _ if self.mouse.zone == paint::Zone::Float => {}
+            _ => {
                 self.dismiss();
 
                 return false;

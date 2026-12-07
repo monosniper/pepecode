@@ -389,51 +389,29 @@ impl App {
     }
 
     /// Нажатие в панели файлов: панель принимает клавиши, строка под указателем выбирается;
-    /// каталог раскрывается или сворачивается, файл открывается.
+    /// каталог раскрывается или сворачивается, файл открывается. Шапка переключает дерево
+    /// и список, кнопка в ней создаёт файл; кнопка подвала открывает настройки.
     pub(super) fn pick(&mut self) {
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let window = surface.window();
-        let scale = scale(window, self.split);
         self.file_ops.doomed = None;
-        // Нижняя строка панели - кнопка настроек.
-        let panel = layout(window, self.split).panel;
-        // Высота от верха панели: над ней заголовок окна.
-        let at = self.mouse.window.y - panel.top as f64;
-        let panel = panel.height;
-        if at >= panel.saturating_sub(paint::footer_height(scale)) as f64 {
-            if self.mouse.hot == paint::Hover::Footer {
-                self.open_setup(0);
+        match self.mouse.hot {
+            paint::Target::Footer => self.open_setup(0),
+            paint::Target::Head(paint::HeadSpot::Add) => self.ask_create(),
+            paint::Target::Head(paint::HeadSpot::Segment(0)) => {
+                self.find.listing = false;
+                self.redraw();
             }
-            return;
-        }
-        // Шапка переключает дерево и список, кнопка в ней создаёт файл.
-        let above = self.head_height(scale) as f64;
-        if at < above {
-            return match self.mouse.hot {
-                paint::Hover::Head(paint::HeadSpot::Add) => self.ask_create(),
-                paint::Hover::Head(paint::HeadSpot::Segment(0)) => {
-                    self.find.listing = false;
-                    self.redraw();
+            paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
+            paint::Target::Row(row) if self.find.listing => self.pick_hit(row),
+            paint::Target::Row(row) => {
+                self.focus(true);
+                if row < self.tree.nodes().len() {
+                    self.tree.select(row);
+                    self.enter(row);
                 }
-                paint::Hover::Head(_) if self.review.base.is_some() => self.review(true),
-                _ => {}
-            };
+                self.redraw();
+            }
+            _ => {}
         }
-        let (y, row) = (at - above, paint::row_height(scale) as f64);
-        if self.find.listing {
-            let row = (self.find.hits_scroll).row_at(y, row);
-
-            return self.pick_hit(row);
-        }
-        let row = paint::tree_row(y, scale, &self.tree);
-        self.focus(true);
-        if row < self.tree.nodes().len() {
-            self.tree.select(row);
-            self.enter(row);
-        }
-        self.redraw();
     }
 
     /// Раскрывает или сворачивает каталог в строке `row`; файл открывает и отдаёт клавиши ему.
@@ -603,32 +581,15 @@ impl App {
 
     /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
     /// стоит ли указатель на её знаке закрытия.
-    pub(super) fn tab_hit(&mut self) -> Option<(usize, bool)> {
-        let window = self.surface.as_ref()?.window();
-        let scale = scale(window, self.split);
-        let (len, right) = (self.tabs.len(), self.panes.right(self.active));
-        let own = (layout(window, self.split).tabs, self.panes.span(right, len));
-        let own = (own.0, own.1, self.active, self.tab_top);
-        let other = other_layout(window, self.split).map(|other| {
-            let span = self.panes.span(!right, len);
-            (other.tabs, span, self.panes.other, self.panes.other_top)
-        });
-        let (x, y) = (self.mouse.window.x, self.mouse.window.y);
-        let (area, span, shown, top) = std::iter::once(own).chain(other).find(|(area, ..)| {
-            let (left, top) = (area.left as f64, area.top as f64);
-            (left..left + area.width as f64).contains(&x)
-                && (top..top + area.height as f64).contains(&y)
-        })?;
-        let point = (x - area.left as f64, y - area.top as f64);
-        let shown = shown.saturating_sub(span.start);
-        let tabs = &self.tabs[span.clone()];
-        let hit = (self.painter).tab_at(point, scale, tabs, (area.width, top), shown);
-
-        hit.map(|(index, close)| (span.start + index, close))
+    pub(super) fn tab_hit(&self) -> Option<(usize, bool)> {
+        match self.mouse.hot {
+            paint::Target::Tab(index, close) => Some((index, close)),
+            _ => None,
+        }
     }
 
     /// Вкладка под указателем.
-    pub(super) fn tab_under(&mut self) -> Option<usize> {
+    pub(super) fn tab_under(&self) -> Option<usize> {
         self.tab_hit().map(|(index, _)| index)
     }
 

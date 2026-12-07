@@ -319,27 +319,12 @@ impl App {
         view.scroll.wheel(wheel, Instant::now(), count, page)
     }
 
-    /// Миниатюра под указателем.
-    pub(super) fn thumb_under(&mut self) -> Option<usize> {
-        let frame = self.pdf_frame()?;
-        if !self.pane_free()
-            || self.mouse.at.x < frame.strip as f64
-            || self.mouse.at.y >= frame.view as f64
-        {
-            return None;
-        }
-        let view = self.shown_pdf()?;
-        let placed = view.thumbs_placed(frame);
-        let y = self.mouse.at.y + view.strip.top() * frame.line as f64;
-
-        placed
-            .iter()
-            .position(|&(top, height)| y >= top as f64 && y < (top + height + frame.line) as f64)
-    }
-
     /// Нажатие на миниатюру: документ встаёт на начало её страницы. `true` - нажатие ей.
     pub(super) fn thumb_click(&mut self) -> bool {
-        let (Some(page), Some(frame)) = (self.thumb_under(), self.pdf_frame()) else {
+        let crate::paint::Target::Thumb(page) = self.mouse.hot else {
+            return false;
+        };
+        let Some(frame) = self.pdf_frame() else {
             return false;
         };
         let Some(view) = self.shown_pdf_mut() else {
