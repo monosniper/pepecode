@@ -209,15 +209,22 @@ impl App {
                 ]
             }
             LANGUAGES => {
-                let languages = Language::MODULES.iter().enumerate();
-                let switches = languages.map(|(module, name)| {
+                let switch = |module: usize| {
                     let on = now.languages[module];
                     let state = language_state(&self.lsp, module, on);
+                    let name = Language::MODULES[module];
 
-                    row(name, state, Control::Toggle(on), Act::Language(module))
-                });
-                let mut rows = vec![group("Языки", "подсветка и языковой сервер")];
-                rows.extend(switches);
+                    row(name, state, Control::Tile(on), Act::Language(module))
+                };
+                let (served, plain): (Vec<usize>, Vec<usize>) = (0..Language::MODULES.len())
+                    .partition(|&module| crate::lsp::has_server(module));
+                let mut rows = vec![group(
+                    "С языковым сервером",
+                    "переходы, использования, ошибки",
+                )];
+                rows.extend(served.into_iter().map(switch));
+                rows.push(group("Только подсветка", ""));
+                rows.extend(plain.into_iter().map(switch));
                 rows.push(note("Сервер даёт переход к определению (Ctrl+B), к реализации (Ctrl+Alt+B) и использования (Alt+F7)."));
                 rows.push(note("Сервера нет - редактор ставит его сам."));
 
@@ -683,11 +690,11 @@ pub(super) fn settings_file() -> String {
 fn language_state(lsp: &super::servers::Servers, module: usize, on: bool) -> &'static str {
     match (on, lsp.provided.get(&module)) {
         (false, _) => "выключен",
-        _ if !crate::lsp::has_server(module) => "только подсветка",
-        _ if lsp.providing.contains(&module) => "готовлю языковой сервер…",
+        _ if !crate::lsp::has_server(module) => "",
+        _ if lsp.providing.contains(&module) => "готовлю сервер…",
         (_, Some(command)) if command.is_empty() => "только подсветка",
         (_, Some(command)) if lsp.services.contains_key(command) => "сервер запущен",
-        _ => "сервер запустится с первым открытым файлом",
+        _ => "сервер - с первым файлом",
     }
 }
 
@@ -882,16 +889,13 @@ mod tests {
         let php = Language::Php.module();
         let mut lsp = super::super::servers::Servers::default();
         assert_eq!(language_state(&lsp, php, false), "выключен");
-        assert_eq!(
-            language_state(&lsp, php, true),
-            "сервер запустится с первым открытым файлом"
-        );
+        assert_eq!(language_state(&lsp, php, true), "сервер - с первым файлом");
         lsp.providing.insert(php);
-        assert_eq!(language_state(&lsp, php, true), "готовлю языковой сервер…");
+        assert_eq!(language_state(&lsp, php, true), "готовлю сервер…");
         lsp.providing.clear();
         lsp.provided.insert(php, Vec::new());
         assert_eq!(language_state(&lsp, php, true), "только подсветка");
         let markdown = Language::Markdown.module();
-        assert_eq!(language_state(&lsp, markdown, true), "только подсветка");
+        assert_eq!(language_state(&lsp, markdown, true), "");
     }
 }
