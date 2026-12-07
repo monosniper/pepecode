@@ -1,9 +1,9 @@
-//! Предпросмотр CSV справа от текста: таблица, строки вровень со строками текста, первая
-//! строка - закреплённая шапка.
+//! Предпросмотр CSV справа от текста: таблица с колонкой номеров и волосяной сеткой, строки
+//! вровень со строками текста, первая строка - закреплённая шапка.
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Face, Painter, blend, line_height};
+use super::{Area, Canvas, Face, Painter, line_height, size};
 use crate::{
     preview::{NARROW, Shape, cells},
     syntax::Class,
@@ -20,30 +20,38 @@ fn column_of(line: &str, separator: char, column: usize) -> usize {
         .count()
 }
 
+/// Поля ячейки и колонки номеров строк по бокам, в пикселях при масштабе 1.
+const CELL_PAD: f32 = 8.0;
+/// Черта строки курсора у левого края.
+const CARET_BAR: f32 = 2.0;
+
 impl Painter {
     /// Рисует таблицу файла `editor` в области `canvas`: строка `n` таблицы стоит там же, где
-    /// строка `n` текста, шапка - сверху поверх; строка курсора выделена, таблица сдвинута
-    /// вбок так, чтобы колонка курсора была видна.
+    /// строка `n` текста, шапка - сверху поверх; слева колонка номеров строк на `inset`,
+    /// между ячейками волосяные черты, строка курсора выделена, таблица сдвинута вбок так,
+    /// чтобы колонка курсора была видна.
     pub fn table(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, shape: &Shape) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
-        canvas.fill(0.0, scale.max(1.0), 0, height, theme.shown);
         let buffer = editor.buffer();
         let line_text = |index: usize| buffer.line(index, 0..buffer.line_len(index)).to_string();
-        let (cell, line) = (self.cell_width(scale), line_height(scale));
+        let (cell, line) = (self.measure(Face::Mono, "0", scale), line_height(scale));
+        let digits = buffer.line_count().max(1).ilog10() as usize + 1;
+        let numbers = digits as f32 * cell + 2.0 * CELL_PAD * scale;
         let Shape { separator, widths } = shape;
         let separator = *separator;
         // Первая колонка слева - та, после которой колонка курсора помещается целиком.
         let cursor = editor.cursor();
         let wanted = column_of(&line_text(cursor.line), separator, cursor.column);
-        let room = (width as f32 / cell) as usize;
+        let pad = 2.0 * CELL_PAD * scale / cell;
+        let room = ((width as f32 - numbers) / cell) as usize;
         let mut first = 0;
         let span = |from: usize, to: usize, widths: &[usize]| {
             widths[from..=to.min(widths.len().saturating_sub(1))]
                 .iter()
-                .map(|width| width + 2)
-                .sum::<usize>()
+                .map(|width| *width as f32 + pad)
+                .sum::<f32>() as usize
         };
         while first < wanted && !widths.is_empty() && span(first, wanted, widths) > room {
             first += 1;
@@ -51,6 +59,8 @@ impl Painter {
         let top = editor.top();
         let offset = (top * line as f64).round() as i64;
         let rows = height.div_ceil(line) + 1;
+        canvas.fill(0.0, numbers, 0, height, theme.inset);
+        let hair = size(1.0, scale);
         // Видимые ряды, как у текста: свёрнутые строки пропущены.
         let start = (top.floor() as usize).max(1);
         for row in start..(start + rows).min(editor.rows()) {
@@ -64,65 +74,94 @@ impl Painter {
                 canvas,
                 scale,
                 (&text, index, y),
-                (shape, first),
+                (shape, first, numbers),
                 cursor.line,
             );
         }
         // Шапка - первая строка файла, закреплена сверху.
         if buffer.line_count() > 0 {
             let header = line_text(0);
-            self.table_row(canvas, scale, (&header, 0, 0), (shape, first), usize::MAX);
+            let at = (shape, first, numbers);
+            self.table_row(canvas, scale, (&header, 0, 0), at, usize::MAX);
         }
+        canvas.fill(numbers, numbers + hair as f32, 0, height, theme.hair);
+        // Черта между текстом и предпросмотром.
+        canvas.fill(0.0, hair as f32, 0, height, theme.hair);
     }
 
-    /// Строка таблицы `index` с текстом `text` и верхом `y`, с колонки `first`: строка `0` -
-    /// шапка, строка курсора `cursor` выделена, чётные - на лёгкой подложке. Числа - вправо
-    /// и цветом чисел, как в таблицах.
+    /// Строка таблицы `index` с текстом `text` и верхом `y`, с колонки `first` правее колонки
+    /// номеров шириной `numbers`: строка `0` - шапка (`ui-label`, без номера), строка курсора
+    /// `cursor` - на `current` с чертой `accent` слева. Ячейки - `code-small`, числа вправо
+    /// и цветом чисел.
     fn table_row(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (text, index, y): (&str, usize, i32),
-        (shape, first): (&Shape, usize),
+        (shape, first, numbers): (&Shape, usize, f32),
         cursor: usize,
     ) {
         let theme = self.theme;
         let width = canvas.area.width as f32;
-        let (cell, line) = (self.cell_width(scale), line_height(scale));
+        let (cell, line) = (self.measure(Face::Mono, "0", scale), line_height(scale));
+        let hair = size(1.0, scale);
         let header = index == 0;
+        let pad = CELL_PAD * scale;
         let fill = match () {
-            _ if header => Some(theme.shown),
-            _ if index == cursor => Some(theme.selection),
-            _ if index.is_multiple_of(2) => Some(blend(theme.background, theme.shown, 90)),
+            _ if header => Some(theme.background),
+            _ if index == cursor => Some(theme.current),
             _ => None,
         };
         if let Some(fill) = fill {
             canvas.fill(0.0, width, y, line, fill);
         }
-        let mut x = cell;
+        let (numbers_fill, number_color) = match index == cursor {
+            true => (theme.current, theme.accent),
+            false => (theme.inset, theme.dim),
+        };
+        canvas.fill(0.0, numbers, y, line, numbers_fill);
+        if index == cursor {
+            canvas.fill(0.0, size(CARET_BAR, scale) as f32, y, line, theme.accent);
+        }
+        if !header {
+            let number = index.to_string();
+            let wide = self.measure(Face::Small, &number, scale);
+            let at = (numbers - pad - wide, Face::Small.centered(y, line, scale));
+            self.write(canvas, scale, Face::Small, &number, at, number_color);
+        }
+        canvas.fill(
+            numbers,
+            width,
+            y + line as i32 - hair as i32,
+            hair,
+            theme.hair,
+        );
+        let face = if header { Face::Label } else { Face::Mono };
+        let text_top = face.centered(y, line, scale);
+        let mut x = numbers + pad;
         for (column, value) in cells(text, shape.separator).iter().enumerate().skip(first) {
             if x >= width {
                 break;
             }
-            let size = shape.widths.get(column).copied().unwrap_or(NARROW);
-            let shown: String = match value.chars().count() > size {
-                true => value.chars().take(size - 1).chain(['…']).collect(),
+            let size_of = shape.widths.get(column).copied().unwrap_or(NARROW);
+            let shown: String = match value.chars().count() > size_of {
+                true => value.chars().take(size_of - 1).chain(['…']).collect(),
                 false => value.clone(),
             };
             let number = !header && !value.is_empty() && value.trim().parse::<f64>().is_ok();
             let at = match number {
-                true => x + size as f32 * cell - self.measure(Face::Code, &shown, scale),
+                true => x + size_of as f32 * cell - self.measure(face, &shown, scale),
                 false => x,
             };
             let color = match (header, number) {
-                (true, _) => theme.syntax[Class::Keyword.index()],
+                (true, _) => theme.muted,
                 (_, true) => theme.syntax[Class::NUMBER.index()],
                 _ => theme.text,
             };
-            self.write(canvas, scale, Face::Code, &shown, (at, y), color);
-            x += (size + 2) as f32 * cell;
-            let rule = x - cell;
-            canvas.fill(rule, rule + scale.max(1.0), y, line, theme.shown);
+            self.write(canvas, scale, face, &shown, (at, text_top), color);
+            x += size_of as f32 * cell + 2.0 * pad;
+            let rule = x - pad;
+            canvas.fill(rule, rule + hair as f32, y, line, theme.hair);
         }
     }
 }

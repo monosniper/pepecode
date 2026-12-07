@@ -58,6 +58,28 @@ pub struct Layout {
     pub preview: Area,
     /// Строка статуса: снизу, во всю ширину.
     pub status: Area,
+    /// Полоса над просмотром файла не с текстом, над редактором; без неё высота нулевая.
+    pub bar: Area,
+}
+
+impl Layout {
+    /// Та же раскладка с полосой над просмотром: она встаёт на место отступа над текстом,
+    /// редактор - под ней.
+    pub fn with_view_bar(mut self, scale: f32) -> Self {
+        let top = self.sheet.top;
+        let bottom = self.pane.top + self.pane.height;
+        let height = super::size(super::VIEW_BAR, scale).min(bottom - top);
+        self.bar = Area {
+            left: self.pane.left,
+            top,
+            width: self.pane.width,
+            height,
+        };
+        self.pane.top = top + height;
+        self.pane.height = bottom - self.pane.top;
+
+        self
+    }
 }
 
 /// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана), вкладках
@@ -104,6 +126,7 @@ pub fn layout(
         pane: area(island.min(width) + blame, text, editor, below),
         preview: area(island.min(width) + blame + editor, text, aside, below),
         status: area(0, height - status, width, status),
+        bar: area(island.min(width), title + tabs, 0, 0),
     }
 }
 
@@ -786,6 +809,14 @@ mod tests {
         assert_eq!((panel.width, pane.left, pane.width), (0, 6, 988));
         assert_eq!((pane.top, pane.height), (140, 398));
         // Предпросмотр Markdown делит место редактора пополам.
+        // Полоса просмотра 36 встаёт на место отступа над текстом.
+        let Layout { bar, pane, .. } =
+            layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0).with_view_bar(1.0);
+        assert_eq!(
+            (bar.left, bar.top, bar.width, bar.height),
+            (272, 74, 722, 36)
+        );
+        assert_eq!((pane.top, pane.height), (110, 428));
         let Layout { pane, preview, .. } = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5);
         assert_eq!((pane.width, preview.left, preview.width), (494, 500, 494));
         // Границу панели тянут за зазор справа от неё.

@@ -23,7 +23,7 @@ mod findbar;
 mod finder;
 mod float;
 mod form;
-mod icons;
+pub mod icons;
 mod image;
 mod info;
 mod labels;
@@ -34,9 +34,10 @@ mod popup;
 mod table;
 mod text;
 mod title;
+mod viewer;
 mod welcome;
 
-pub use archive::archive_rows;
+pub use archive::{ArchiveSheet, archive_rows};
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
 pub use chrome::{
@@ -53,6 +54,7 @@ pub use popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
 pub use text::cursor_column;
 use text::{Row, rows_from};
 pub use title::{Button, Heading, title_height};
+pub use viewer::{Notice, VIEW_BAR, ViewBar};
 pub use welcome::{welcome_fit, welcome_row};
 
 /// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
@@ -129,8 +131,10 @@ pub enum Hover {
     Find(usize),
     /// Кнопка распаковки во вкладке архива.
     Unpack,
-    /// Кнопка масштаба картинки: 0 - мельче, 1 - вписать или 100%, 2 - крупнее.
+    /// Кнопка масштаба картинки: 0 - мельче, 1 - вписать или 100%, 2 - крупнее, 3 - вписать.
     Zoom(usize),
+    /// Кнопка полосы над просмотром.
+    Bar(usize),
     /// Кнопка проигрывания видео.
     Play,
     /// Миниатюра страницы PDF.
@@ -247,8 +251,6 @@ const INLINE: f32 = 20.0;
 const FIELD_PAD: f32 = 6.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
-/// Надпись на месте текста файла, который не читается как текст.
-const UNSUPPORTED: &str = "формат файла не поддерживается";
 /// Ширина полосы прокрутки у правого края кадра и ширина ползунка посередине неё.
 const BAR_WIDTH: f32 = 14.0;
 const THUMB_WIDTH: f32 = 6.0;
@@ -359,13 +361,13 @@ impl Painter {
         }
     }
 
-    /// Рисует редактор: текст файла (или картинку по `shot`, или надпись `note` посреди
+    /// Рисует редактор: текст файла (или картинку по `shot`, или надпись `notice` посреди
     /// вкладки не с текстом); `caret` - рисовать ли курсор.
     pub fn pane(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        (editor, decor, shot, note): (Option<&Editor>, &Decor, Option<Shot>, Option<&str>),
+        (editor, decor, shot, notice): (Option<&Editor>, &Decor, Option<Shot>, Option<&Notice>),
         caret: bool,
     ) {
         self.labels.next_frame();
@@ -380,20 +382,9 @@ impl Painter {
                 self.image(canvas, scale, height, shot);
             }
             Some(_) => {
-                let note = note.unwrap_or(UNSUPPORTED);
-                let laid =
-                    labels::label(&mut self.labels, &mut self.fonts, Face::Code, note, scale);
-                let left = ((width as f32 - laid.width) / 2.0).max(0.0);
-                let top = (height as i32 - line_height(scale) as i32) / 2;
-                draw(
-                    canvas,
-                    &mut self.fonts,
-                    &mut self.glyphs,
-                    laid,
-                    left,
-                    top,
-                    theme.dim,
-                );
+                if let Some(notice) = notice {
+                    self.notice(canvas, scale, notice);
+                }
             }
             None => {}
         }
@@ -1820,29 +1811,30 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_file_shows_a_message_instead_of_text() {
+    fn unsupported_file_shows_its_notice_instead_of_text() {
         let path = std::env::temp_dir().join(format!("pepe-paint-{}-binary", std::process::id()));
         std::fs::write(&path, [0xff]).unwrap();
         let editor = Editor::new(Buffer::open(&path).unwrap());
         std::fs::remove_file(&path).unwrap();
-        let pixels = paint(&editor, 6);
+        let height = 200;
+        let mut pixels = vec![0; WIDTH * height];
+        let mut canvas = tests::whole(&mut pixels, WIDTH);
+        let notice = Notice {
+            sign: icons::BINARY,
+            error: false,
+            title: "двоичный файл".into(),
+            detail: "1 Б".into(),
+        };
+        let mut painter = Painter::new();
+        let parts = (Some(&editor), &Decor::default(), None, Some(&notice));
+        painter.pane(&mut canvas, 1.0, parts, true);
 
-        // Номера строк и курсора нет, надпись стоит посередине области текста.
-        assert!(
-            area(&pixels, 0, 0..WIDTH)
-                .iter()
-                .all(|&pixel| pixel == BACKGROUND)
-        );
-        assert!(
-            area(&pixels, 2, 0..40)
-                .iter()
-                .all(|&pixel| pixel == BACKGROUND)
-        );
-        assert!(
-            area(&pixels, 2, 40..WIDTH - 40)
-                .iter()
-                .any(|&pixel| pixel != BACKGROUND)
-        );
+        // Номеров строк и курсора нет: верх и левый край пусты, надпись - посередине.
+        let row = |y: usize| &pixels[y * WIDTH..(y + 1) * WIDTH];
+        assert!(row(2).iter().all(|&pixel| pixel == BACKGROUND));
+        assert!((0..height).all(|y| row(y)[..40].iter().all(|&pixel| pixel == BACKGROUND)));
+        let drawn = (height / 3..2 * height / 3).any(|y| row(y).iter().any(|&p| p != BACKGROUND));
+        assert!(drawn);
     }
 
     #[test]

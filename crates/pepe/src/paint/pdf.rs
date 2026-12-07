@@ -1,8 +1,9 @@
-//! Страницы PDF на месте текста вкладки.
+//! Страницы PDF на месте текста вкладки: листы на `inset` с чертой вокруг, справа полоса
+//! миниатюр с номерами.
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Canvas, Face, Hover, Painter, line_height};
+use super::{Canvas, Face, Hover, Painter, size};
 use crate::picture::Picture;
 
 /// Страницы PDF для отрисовки.
@@ -33,8 +34,8 @@ pub struct PdfStrip<'a> {
 }
 
 impl Painter {
-    /// Рисует страницы `pages`. Страница без картинки нужной ширины - белый лист с номером,
-    /// пока она рисуется.
+    /// Рисует страницы `pages` на `inset` с чертой вокруг каждой. Страница без картинки нужной
+    /// ширины - белый лист с номером, пока она рисуется.
     pub fn pdf(&mut self, canvas: &mut Canvas, scale: f32, pages: PdfPages) {
         let PdfPages {
             placed,
@@ -45,25 +46,35 @@ impl Painter {
         } = pages;
         let theme = self.theme;
         let height = canvas.area.height;
-        canvas.fill(0.0, canvas.area.width as f32, 0, height, theme.background);
+        canvas.fill(0.0, canvas.area.width as f32, 0, height, theme.inset);
         let mut part = canvas.part(0, 0, canvas.area.width, height);
         let top = top.round() as i64;
+        let hair = size(1.0, scale);
         for (page, &(at, tall)) in placed.iter().enumerate() {
             let y = at as i64 - top;
             if y + tall as i64 <= 0 || y >= height as i64 {
                 continue;
             }
+            let ring = (left - hair) as f32;
+            let outer = (ring, (left + width + hair) as f32);
+            part.fill(
+                outer.0,
+                outer.1,
+                y as i32 - hair as i32,
+                tall + 2 * hair,
+                theme.hair,
+            );
             let picture = drawn.get(&page).filter(|(drawn, _)| *drawn == width);
             let Some((_, picture)) = picture else {
                 part.fill(left as f32, (left + width) as f32, y as i32, tall, 0xffffff);
                 let page_label = format!("стр. {}", page + 1);
-                let text_width = self.measure(Face::Code, &page_label, scale);
+                let text_width = self.measure(Face::Small, &page_label, scale);
                 let x = left as f32 + (width as f32 - text_width) / 2.0;
-                let middle = y as i32 + (tall / 2) as i32 - line_height(scale) as i32 / 2;
+                let middle = Face::Small.centered(y as i32, tall, scale);
                 self.write(
                     &mut part,
                     scale,
-                    Face::Code,
+                    Face::Small,
                     &page_label,
                     (x, middle),
                     0x808080,
@@ -75,8 +86,9 @@ impl Painter {
         }
     }
 
-    /// Рисует полосу миниатюр `strip` до правого края области: текущая страница в рамке,
-    /// под указателем - подсвечена.
+    /// Рисует полосу миниатюр `strip` до правого края области на фоне острова с чертой
+    /// слева: у каждой миниатюры черта, у текущей страницы - кольцо 2 `accent`, под
+    /// указателем - черта ярче; номер под миниатюрой.
     pub fn pdf_strip(&mut self, canvas: &mut Canvas, scale: f32, strip: PdfStrip) {
         let PdfStrip {
             placed,
@@ -89,40 +101,32 @@ impl Painter {
         } = strip;
         let theme = self.theme;
         let height = canvas.area.height;
-        let line = line_height(scale);
+        let label = Face::Small.line(scale);
+        let gap = size(4.0, scale);
         let right = canvas.area.width as f32;
-        canvas.fill(left as f32, right, 0, height, theme.chrome);
-        canvas.fill(
-            left as f32,
-            left as f32 + scale.max(1.0),
-            0,
-            height,
-            theme.shown,
-        );
+        canvas.fill(left as f32, right, 0, height, theme.background);
+        let hair = size(1.0, scale);
+        canvas.fill(left as f32, (left + hair) as f32, 0, height, theme.hair);
         let mut part = canvas.part(0, 0, canvas.area.width, height);
         let x = left + pad;
         let top = top.round() as i64;
         for (page, &(at, tall)) in placed.iter().enumerate() {
             let y = at as i64 - top;
-            if y + (tall + line) as i64 <= 0 || y >= height as i64 {
+            if y + (tall + gap + label) as i64 <= 0 || y >= height as i64 {
                 continue;
             }
-            // Рамка текущей страницы и подсветка под указателем.
-            let frame = match (page == current, self.hover == Hover::Thumb(page)) {
-                (true, _) => Some(theme.cursor),
-                (false, true) => Some(theme.active),
-                _ => None,
+            let (ring, color) = match (page == current, self.hover == Hover::Thumb(page)) {
+                (true, _) => (size(2.0, scale), theme.accent),
+                (false, true) => (hair, theme.dim),
+                _ => (hair, theme.hair),
             };
-            if let Some(color) = frame {
-                let border = (2.0 * scale).max(1.0);
-                part.fill(
-                    x as f32 - border,
-                    (x + width) as f32 + border,
-                    y as i32 - border as i32,
-                    tall + 2 * border as usize,
-                    color,
-                );
-            }
+            part.fill(
+                (x - ring) as f32,
+                (x + width + ring) as f32,
+                y as i32 - ring as i32,
+                tall + 2 * ring,
+                color,
+            );
             match thumbs.get(&page) {
                 Some(picture) => {
                     let rows = picture.height.min(tall);
@@ -131,7 +135,7 @@ impl Painter {
                 None => part.fill(x as f32, (x + width) as f32, y as i32, tall, 0xffffff),
             }
             let number = (page + 1).to_string();
-            let text_width = self.measure(Face::Code, &number, scale);
+            let text_width = self.measure(Face::Small, &number, scale);
             let middle = x as f32 + (width as f32 - text_width) / 2.0;
             let color = if page == current {
                 theme.text
@@ -141,9 +145,9 @@ impl Painter {
             self.write(
                 &mut part,
                 scale,
-                Face::Code,
+                Face::Small,
                 &number,
-                (middle, (y + tall as i64) as i32 + 2),
+                (middle, (y + (tall + gap) as i64) as i32),
                 color,
             );
         }

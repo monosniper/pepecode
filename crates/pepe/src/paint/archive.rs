@@ -1,110 +1,225 @@
-//! Вкладка архива: заголовок, строка о содержимом, кнопка распаковки и список файлов.
+//! Вкладка архива: карточка (значок, имя, сведения, кнопка распаковки) и таблица файлов
+//! с шапкой "Имя / Размер".
 
-use super::{Area, Canvas, Face, Hover, Painter, Rect, line_height};
+use super::{Area, Canvas, Face, Hover, Notice, Painter, Rect, icons, row_height, size};
 
-/// Строка, с которой начинается список файлов: под заголовком, строкой о содержимом и кнопкой.
-const LIST: usize = 5;
+/// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
+const MARGIN: f32 = 16.0;
+const BETWEEN: f32 = 12.0;
+/// Карточка: поля, плашка значка, промежуток до подписей, скругление (`radius-lg`).
+const CARD_PAD: f32 = 12.0;
+const BADGE: f32 = 36.0;
+const RADIUS: f32 = 10.0;
+/// Кнопка распаковки: высота и поля.
+const BUTTON: f32 = 28.0;
+const BUTTON_PAD: f32 = 12.0;
+/// Поля строк таблицы и промежуток значка и имени.
+const CELL_PAD: f32 = 12.0;
+const ICON_GAP: f32 = 6.0;
 
-/// Сколько строк списка архива помещается в области `area`.
+/// Что рисуется во вкладке архива.
+pub struct ArchiveSheet<'a> {
+    pub name: &'a str,
+    pub summary: &'a str,
+    pub button: &'a str,
+    /// Файлы: путь и подпись размера.
+    pub entries: &'a [(String, String)],
+    /// Прокрутка таблицы в строках.
+    pub top: f64,
+    /// Надпись на месте таблицы: список читается или не прочитан.
+    pub notice: Option<&'a Notice>,
+}
+
+/// Высота карточки при масштабе `scale`.
+fn card_height(scale: f32) -> usize {
+    2 * size(CARD_PAD, scale) + size(BADGE, scale)
+}
+
+/// Верх строк таблицы: под карточкой и шапкой таблицы.
+fn list_top(scale: f32) -> usize {
+    size(MARGIN, scale) + card_height(scale) + size(BETWEEN, scale) + row_height(scale)
+}
+
+/// Сколько строк таблицы архива помещается в области `area`.
 pub fn archive_rows(area: Area, scale: f32) -> usize {
-    let line = line_height(scale);
+    let room = area
+        .height
+        .saturating_sub(list_top(scale) + size(MARGIN, scale));
 
-    (area.height / line).saturating_sub(LIST + 1)
+    room / row_height(scale)
 }
 
 impl Painter {
-    /// Кнопка распаковки с подписью `label`.
-    fn unpack_place(&mut self, scale: f32, label: &str) -> Rect {
-        let (cell, line) = (self.cell_width(scale), line_height(scale));
+    /// Кнопка распаковки с подписью `label` в области шириной `width`: справа в карточке.
+    fn unpack_place(&mut self, scale: f32, width: usize, label: &str) -> Rect {
+        let wide = self.measure(Face::Body, label, scale) + 2.0 * BUTTON_PAD * scale;
+        let right = width as f32 - (MARGIN + CARD_PAD) * scale;
+        let tall = size(BUTTON, scale);
+        let card = card_height(scale);
 
         Rect {
-            left: 2.0 * cell,
-            top: (3 * line - line / 4) as i32,
-            width: (label.chars().count() + 4) as f32 * cell,
-            height: line + line / 2,
+            left: right - wide,
+            top: (size(MARGIN, scale) + (card - tall) / 2) as i32,
+            width: wide,
+            height: tall,
         }
     }
 
-    /// Указатель на кнопке распаковки.
-    pub fn archive_button(&mut self, point: (f64, f64), scale: f32, label: &str) -> bool {
+    /// Указатель на кнопке распаковки в области шириной `width`.
+    pub fn archive_button(
+        &mut self,
+        point: (f64, f64),
+        scale: f32,
+        width: usize,
+        label: &str,
+    ) -> bool {
         // Точка - от левого верхнего угла области редактора, как и место кнопки.
-        self.unpack_place(scale, label).contains(point)
+        self.unpack_place(scale, width, label).contains(point)
     }
 
-    /// Рисует вкладку архива `title`: строка `summary`, кнопка `button`, файлы `entries` (путь
-    /// и подпись размера), прокрученные до `top` строк.
-    pub fn archive(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (title, summary, button): (&str, &str, &str),
-        entries: &[(String, String)],
-        top: f64,
-    ) {
+    /// Рисует вкладку архива `sheet` во всю область `canvas`.
+    pub fn archive(&mut self, canvas: &mut Canvas, scale: f32, sheet: ArchiveSheet) {
         let theme = self.theme;
-        let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let height = canvas.area.height;
-        let width = canvas.area.width;
+        let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
-        let x = 2.0 * cell;
-        self.write(
-            canvas,
-            scale,
-            Face::Code,
-            title,
-            (x, (line / 2) as i32),
-            theme.text,
-        );
-
-        let y = (line / 2 + line) as i32;
-        self.write(canvas, scale, Face::Code, summary, (x, y), theme.dim);
-        // Кнопка: под указателем ярче.
-        let Rect {
-            left,
-            top: top_at,
-            width: button_width,
-            height: button_height,
-        } = self.unpack_place(scale, button);
-        let lit = self.hover == Hover::Unpack;
-        let fill = match lit {
-            true => theme.active,
-            false => theme.selection,
+        let margin = MARGIN * scale;
+        let (left, right) = (margin, width as f32 - margin);
+        let ring = size(1.0, scale);
+        let radius = RADIUS * scale;
+        // Карточка: кольцо `strong`.
+        let card = card_height(scale);
+        let top = size(MARGIN, scale) as i32;
+        let framed = |canvas: &mut Canvas, top: i32, tall: usize, color| {
+            canvas.round((left, right), top, tall, radius, color);
+            let inner = (left + ring as f32, right - ring as f32);
+            let fill = theme.background;
+            canvas.round(
+                inner,
+                top + ring as i32,
+                tall - 2 * ring,
+                radius - 1.0,
+                fill,
+            );
         };
+        framed(canvas, top, card, theme.strong);
+        let badge = size(BADGE, scale);
+        let x = left + 16.0 * scale;
+        let badge_top = top + size(CARD_PAD, scale) as i32;
         canvas.round(
-            (left, left + button_width),
-            top_at,
-            button_height,
-            4.0 * scale,
-            fill,
+            (x, x + badge as f32),
+            badge_top,
+            badge,
+            6.0 * scale,
+            theme.hover,
         );
-
-        let middle = top_at + (button_height - line) as i32 / 2;
+        let icon = self.sign_width(scale, icons::ARCHIVE);
+        let icon_top = Face::Icon.centered(badge_top, badge, scale);
+        let at = x + (badge as f32 - icon) / 2.0;
+        self.sign(canvas, scale, icons::ARCHIVE, at, icon_top, theme.muted);
+        let x = x + badge as f32 + 12.0 * scale;
+        let lines = Face::Strong.line(scale) + size(2.0, scale) + Face::Small.line(scale);
+        let y = badge_top + (badge as i32 - lines as i32) / 2;
+        self.write(canvas, scale, Face::Strong, sheet.name, (x, y), theme.text);
+        let y = y + (Face::Strong.line(scale) + size(2.0, scale)) as i32;
         self.write(
             canvas,
             scale,
-            Face::Code,
-            button,
-            (left + 2.0 * cell, middle),
-            theme.text,
+            Face::Small,
+            sheet.summary,
+            (x, y),
+            theme.muted,
         );
-        // Список файлов: размер справа, путь слева.
-        let from = LIST * line;
-        let rows = height.saturating_sub(from);
-        let mut part = canvas.part(0, from, width, rows);
-        let (first, hidden) = super::rows_from(top, line);
-        for (row, (path, shown)) in entries.iter().enumerate().skip(first).take(rows / line + 2) {
-            let y = ((row - first) * line) as i32 - hidden as i32;
-            let text_width = self.measure(Face::Code, shown, scale);
-            let aside = width as f32 - text_width - 2.0 * cell;
-            self.write(&mut part, scale, Face::Code, shown, (aside, y), theme.dim);
+        // Кнопка распаковки (`pc-btn-primary`): под указателем ярче.
+        let button = self.unpack_place(scale, width, sheet.button);
+        let fill = match self.hover == Hover::Unpack {
+            true => theme.primary_hover,
+            false => theme.primary,
+        };
+        let edges = (button.left, button.right());
+        canvas.round(edges, button.top, button.height, 6.0 * scale, fill);
+        let y = Face::Body.centered(button.top, button.height, scale);
+        let at = (button.left + BUTTON_PAD * scale, y);
+        self.write(
+            canvas,
+            scale,
+            Face::Body,
+            sheet.button,
+            at,
+            theme.on_primary,
+        );
+        // Таблица: кольцо `hair`, шапка с чертой снизу.
+        let table = top + (card + size(BETWEEN, scale)) as i32;
+        let bottom = height as i32 - size(MARGIN, scale) as i32;
+        if bottom <= table {
+            return;
+        }
+        let tall = (bottom - table) as usize;
+        framed(canvas, table, tall, theme.hair);
+        let row = row_height(scale);
+        let pad = CELL_PAD * scale;
+        let head = Face::Label.centered(table, row, scale);
+        self.write(
+            canvas,
+            scale,
+            Face::Label,
+            "Имя",
+            (left + pad, head),
+            theme.dim,
+        );
+        let wide = self.measure(Face::Label, "Размер", scale);
+        let size_right = right - pad;
+        let at = (size_right - wide, head);
+        self.write(canvas, scale, Face::Label, "Размер", at, theme.dim);
+        let rule = table + row as i32;
+        canvas.fill(
+            left + ring as f32,
+            right - ring as f32,
+            rule,
+            ring,
+            theme.hair,
+        );
+        let from = (rule + ring as i32).max(0) as usize;
+        let rows = (bottom as usize).saturating_sub(from + ring);
+        let mut part = canvas.part(left as usize + ring, from, (right - left) as usize, rows);
+        if let Some(notice) = sheet.notice {
+            self.notice(&mut part, scale, notice);
+            return;
+        }
+        let pad = pad - ring as f32;
+        let size_right = size_right - left - ring as f32;
+        let (first, hidden) = super::rows_from(sheet.top, row);
+        let count = (rows + hidden).div_ceil(row);
+        for (index, (path, shown)) in sheet.entries.iter().enumerate().skip(first).take(count) {
+            let y = ((index - first) * row) as i32 - hidden as i32;
+            let (folder, name) = match path.rfind('/') {
+                Some(at) => path.split_at(at + 1),
+                None => ("", path.as_str()),
+            };
+            let sign = icons::file(name);
+            let icon_top = Face::Icon.centered(y, row, scale);
+            self.sign(&mut part, scale, sign, pad, icon_top, theme.dim);
+            let mut x = pad + self.sign_width(scale, sign) + ICON_GAP * scale;
+            let text_top = Face::Body.centered(y, row, scale);
+            x += self.write(
+                &mut part,
+                scale,
+                Face::Body,
+                folder,
+                (x, text_top),
+                theme.dim,
+            );
             self.write(
                 &mut part,
                 scale,
-                Face::Code,
-                path.as_str(),
-                (x, y),
+                Face::Body,
+                name,
+                (x, text_top),
                 theme.text,
             );
+            let wide = self.measure(Face::Small, shown, scale);
+            let small_top = Face::Small.centered(y, row, scale);
+            let at = (size_right - wide, small_top);
+            self.write(&mut part, scale, Face::Small, shown, at, theme.muted);
         }
     }
 }
@@ -122,12 +237,33 @@ mod tests {
             ("src/a.txt".to_owned(), "5 Б".to_owned()),
             ("b.txt".to_owned(), "2.0 КБ".to_owned()),
         ];
-        let texts = ("Архив ZIP · a.zip", "файлов: 2", "Распаковать в папку a/");
-        painter.archive(&mut canvas, 1.0, texts, &entries, 0.0);
+        let sheet = ArchiveSheet {
+            name: "a.zip",
+            summary: "ZIP · 2 файла",
+            button: "Распаковать в папку a/",
+            entries: &entries,
+            top: 0.0,
+            notice: None,
+        };
+        painter.archive(&mut canvas, 1.0, sheet);
         assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
-        let Rect { left, top, .. } = painter.unpack_place(1.0, texts.2);
+        let label = "Распаковать в папку a/";
+        let Rect { left, top, .. } = painter.unpack_place(1.0, 600, label);
+        // Кнопка - справа в карточке, посередине её высоты.
+        assert!(left > 300.0 && top == 16 + (60 - 28) / 2);
         let inside = (f64::from(left) + 5.0, f64::from(top) + 5.0);
-        assert!(painter.archive_button(inside, 1.0, texts.2));
-        assert!(!painter.archive_button((1.0, 1.0), 1.0, texts.2));
+        assert!(painter.archive_button(inside, 1.0, 600, label));
+        assert!(!painter.archive_button((1.0, 1.0), 1.0, 600, label));
+        // Строки таблицы - под карточкой и шапкой, до нижнего поля.
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 600,
+            height: 400,
+        };
+        assert_eq!(
+            archive_rows(area, 1.0),
+            (400 - (16 + 60 + 12 + 24) - 16) / 24
+        );
     }
 }

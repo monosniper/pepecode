@@ -24,6 +24,12 @@ pub const CLOSE: char = '\u{ea76}';
 pub const FILTER: char = '\u{eaf1}';
 pub const FILTER_ON: char = '\u{ebce}';
 pub const INFO: char = '\u{ea74}';
+pub const EXTERNAL: char = '\u{eb14}';
+pub const MINUS: char = '\u{eb3b}';
+pub const FIT: char = '\u{eb4c}';
+pub const ARCHIVE: char = '\u{ea98}';
+pub const BINARY: char = '\u{eae8}';
+pub const MEDIA: char = '\u{eaea}';
 const FILE: char = '\u{ea7b}';
 
 /// Иконки по имени файла целиком (без учёта регистра): имена и знак.

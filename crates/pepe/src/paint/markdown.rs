@@ -54,7 +54,7 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
         // Черта между текстом и предпросмотром.
-        canvas.fill(0.0, scale.max(1.0), 0, height, theme.shown);
+        canvas.fill(0.0, scale.max(1.0), 0, height, theme.hair);
         let (cell, line) = (self.cell_width(scale), line_height(scale) as f32);
         let same = (self.document.key.as_ref()).is_some_and(|(blocks, known, size)| {
             Arc::ptr_eq(blocks, found) && *known == width && *size == scale.to_bits()
@@ -96,8 +96,8 @@ impl Painter {
             }
             let x = left + laid.indent * cell;
             let fill = match laid.kind {
-                Kind::Code => Some(theme.chrome),
-                Kind::Row(true) => Some(theme.shown),
+                Kind::Code => Some(theme.inset),
+                Kind::Row(true) => Some(theme.hover),
                 _ => None,
             };
             if let Some(fill) = fill {
@@ -138,7 +138,7 @@ impl Painter {
                 };
                 let span = laid_run.width;
                 if style.code {
-                    canvas.fill(at, at + span, top, tall, theme.shown);
+                    canvas.fill(at, at + span, top, tall, theme.inset);
                 }
                 draw(canvas, fonts, glyphs, laid_run, at, top, paint);
                 if style.link || style.strike {

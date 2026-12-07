@@ -47,17 +47,34 @@ impl ArchiveView {
         }
     }
 
-    /// Строка о содержимом: число файлов и размер, либо почему списка нет.
-    pub(super) fn summary(&self) -> String {
-        match &self.listing {
-            None => "читаю содержимое…".into(),
-            Some(Ok(listing)) => format!(
-                "файлов: {} · {}",
-                listing.count,
-                archive::size(listing.size)
-            ),
-            Some(Err(error)) => format!("Предпросмотр недоступен: {error}"),
+    /// Сведения об архиве объёмом `bytes`: формат, объём, число файлов и размер после
+    /// распаковки.
+    pub(super) fn summary(&self, bytes: Option<u64>) -> String {
+        let mut facts = vec![self.format.name().to_owned()];
+        facts.extend(bytes.map(archive::size));
+        if let Some(Ok(listing)) = &self.listing {
+            let noun = crate::util::plural(listing.count, ["файл", "файла", "файлов"]);
+            facts.push(format!("{} {noun}", listing.count));
+            facts.push(format!("{} после распаковки", archive::size(listing.size)));
         }
+
+        facts.join(" · ")
+    }
+
+    /// Надпись на месте таблицы: список читается или не прочитан.
+    pub(super) fn notice(&self) -> Option<paint::Notice> {
+        let (error, title, detail) = match &self.listing {
+            None => (false, "читаю содержимое…", ""),
+            Some(Err(error)) => (true, "архив не читается", error.as_str()),
+            Some(Ok(_)) => return None,
+        };
+
+        Some(paint::Notice {
+            sign: paint::icons::ARCHIVE,
+            error,
+            title: title.into(),
+            detail: detail.into(),
+        })
     }
 
     pub(super) fn entries(&self) -> &[(String, String)] {
@@ -151,10 +168,9 @@ impl App {
 
     /// Указатель на кнопке распаковки показанного архива.
     pub(super) fn over_unpack(&mut self) -> bool {
-        let Some(surface) = self.surface.as_ref() else {
+        let Some((area, scale)) = self.pane_frame() else {
             return false;
         };
-        let scale = super::scale(surface.window(), self.split);
         let point = (self.mouse.at.x, self.mouse.at.y);
         let Some((_, view)) = self.shown_archive() else {
             return false;
@@ -162,7 +178,10 @@ impl App {
         let label = view.button();
 
         // Окошки и списки поверх вкладки забирают указатель себе.
-        self.pane_free() && self.painter.archive_button(point, scale, &label)
+        self.pane_free()
+            && self
+                .painter
+                .archive_button(point, scale, area.width, &label)
     }
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.

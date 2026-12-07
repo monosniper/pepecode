@@ -92,6 +92,7 @@ impl App {
             _ if self.listing_modal() && pane => WheelTarget::Finder,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
+            Zone::Bar => WheelTarget::Nothing,
             _ if self.setup.shown.is_some() || self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if self.shown_picture().is_some() => WheelTarget::Picture,
             Zone::Pane if self.shown_archive().is_some() => WheelTarget::Archive,
@@ -215,6 +216,7 @@ impl App {
             || (self.grepping() && self.grep_click())
             || self.findbar_click()
             || self.list_click()
+            || self.bar_click()
             || self.archive_click()
             || self.thumb_click()
             || self.picture_press()
@@ -238,6 +240,7 @@ impl App {
             Zone::Grip => return self.mouse.resizing = true,
             Zone::Panel => return self.pick(),
             Zone::Tabs => return self.tab(),
+            Zone::Bar => return,
             Zone::Status => return,
             Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
@@ -380,6 +383,8 @@ impl App {
                 Zone::Panel
             } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
                 Zone::Tabs
+            } else if at.y < layout.pane.top as f64 && layout.bar.height > 0 {
+                Zone::Bar
             } else if layout.blame.width > 0
                 && paint::on_edge(at.x - layout.blame.left as f64, layout.blame.width, scale)
             {
@@ -421,6 +426,10 @@ impl App {
         }
         match self.mouse.zone {
             Zone::Title(button) => (Hover::Nothing, button.is_some()),
+            Zone::Bar => match self.bar_action_under() {
+                Some(button) => (Hover::Bar(button), true),
+                None => (Hover::Nothing, false),
+            },
             Zone::Panel => {
                 let panel = layout.panel;
                 let (x, y) = (at.x - panel.left as f64, at.y - panel.top as f64);

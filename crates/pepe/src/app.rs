@@ -121,6 +121,8 @@ struct Split {
     preview: bool,
     /// Доля места редактора под предпросмотром Markdown; её меняют, таская границу.
     share: f32,
+    /// Показан файл не с текстом: над ним полоса просмотра.
+    viewer: bool,
 }
 
 /// Часть окна под указателем мыши.
@@ -140,6 +142,8 @@ enum Zone {
     /// Граница панели файлов, за которую её тянут.
     Grip,
     Tabs,
+    /// Полоса над просмотром файла не с текстом.
+    Bar,
     Pane,
     /// Строка статуса.
     Status,
@@ -402,6 +406,7 @@ impl App {
                 blame_width: BLAME,
                 preview: false,
                 share: 0.5,
+                viewer: false,
             },
             kept: PANEL_WIDTH,
             browsing: false,
@@ -555,6 +560,7 @@ impl App {
             .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
         self.split.preview =
             self.preview_shown && previewed && self.setup.shown.is_none() && !self.grepping();
+        self.split.viewer = self.viewing();
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -636,6 +642,15 @@ impl App {
             Some(index) if index != self.active => self.decor(&self.tabs[index]),
             _ => shown_decor.clone(),
         };
+        // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
+        let behind_path = match from {
+            Some(index) => self.tabs.get(index),
+            None => self.tabs.get(self.active).filter(|_| !grepping),
+        }
+        .map(|editor| editor.buffer().path().to_owned());
+        let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));
+        let pill = behind_path.as_deref().and_then(|path| self.pill_of(path));
+        let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };
@@ -682,12 +697,7 @@ impl App {
         self.painter.pane(
             &mut pane,
             scale,
-            (
-                behind,
-                &behind_decor,
-                shot,
-                behind.and_then(|editor| view::note_of(&self.views, editor.buffer().path())),
-            ),
+            (behind, &behind_decor, shot, notice.as_ref()),
             self.caret && !grepping,
         );
         // PDF - страницы на месте текста.
@@ -724,11 +734,20 @@ impl App {
                 .file_name()
                 .map(|name| name.to_string_lossy())
                 .unwrap_or_default();
-            let title = format!("Архив {} · {name}", view.format.name());
-            let texts = (title.as_str(), view.summary(), view.button());
-            let texts = (texts.0, texts.1.as_str(), texts.2.as_str());
-            let top = view.scroll.top();
-            (self.painter).archive(&mut pane, scale, texts, view.entries(), top);
+            let bytes = self.file_ops.stamps.get(path).map(|(_, bytes)| *bytes);
+            let (summary, button, notice) = (view.summary(bytes), view.button(), view.notice());
+            let sheet = paint::ArchiveSheet {
+                name: &name,
+                summary: &summary,
+                button: &button,
+                entries: view.entries(),
+                top: view.scroll.top(),
+                notice: notice.as_ref(),
+            };
+            self.painter.archive(&mut pane, scale, sheet);
+        }
+        if let Some(pill) = &pill {
+            self.painter.view_pill(&mut pane, scale, pill);
         }
         if let Some(editor) = behind
             && bar != 0
@@ -968,14 +987,28 @@ impl App {
         };
         let mut bottom = Canvas::new(&mut frame, stride, layout.status);
         self.painter.status(&mut bottom, scale, &status);
-        let whole = paint::Area {
+        let window_area = paint::Area {
             left: 0,
             top: 0,
             width: stride,
             height: size.height as usize,
         };
-        let mut whole = Canvas::new(&mut frame, stride, whole);
+        let mut whole = Canvas::new(&mut frame, stride, window_area);
         self.painter.islands(&mut whole, scale, &layout);
+        if layout.bar.height > 0
+            && let Some(texts) = &bar_texts
+        {
+            let facts: Vec<&str> = texts.facts.iter().map(String::as_str).collect();
+            let bar = paint::ViewBar {
+                name: &texts.name,
+                facts: &facts,
+                aside: &texts.aside,
+                actions: &texts.actions,
+            };
+            let mut strip = Canvas::new(&mut frame, stride, layout.bar);
+            self.painter.view_bar(&mut strip, scale, &bar);
+        }
+        let mut whole = Canvas::new(&mut frame, stride, window_area);
         if grepping {
             self.painter.grep_scrim(&mut whole, scale, layout.pane);
         }
@@ -1700,7 +1733,7 @@ fn scale(window: &Window, split: Split) -> f32 {
 fn layout(window: &Window, split: Split) -> paint::Layout {
     let size = window.inner_size();
 
-    paint::layout(
+    let layout = paint::layout(
         size.width as usize,
         size.height as usize,
         scale(window, split),
@@ -1708,7 +1741,12 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         split.tab_rows,
         split.blame,
         if split.preview { split.share } else { 0.0 },
-    )
+    );
+
+    match split.viewer {
+        true => layout.with_view_bar(scale(window, split)),
+        false => layout,
+    }
 }
 
 /// Редактор в окне: всё правее панели файлов и ниже вкладок.

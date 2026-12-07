@@ -82,6 +82,14 @@ impl App {
         self.redraw();
     }
 
+    /// Кнопка "Вписать": картинка вписана целиком.
+    fn zoom_fit(&mut self) {
+        if let Some(view) = self.shown_picture_mut() {
+            view.zoom = None;
+        }
+        self.redraw();
+    }
+
     /// Клавиша над картинкой: `+` и `=` - крупнее, `-` - мельче, `0` - вписать или 100%.
     /// `true` - клавиша масштаба.
     pub(super) fn zoom_key(&mut self, text: &str) -> bool {
@@ -112,7 +120,11 @@ impl App {
 
     /// Кнопка масштаба под указателем.
     pub(super) fn zoom_button_under(&mut self) -> Option<usize> {
-        self.shown_picture()?;
+        let (path, _) = self.shown_picture()?;
+        // У кадра видео панели масштаба нет.
+        if self.picture_view(path)?.video.is_some() {
+            return None;
+        }
         let (room, scale) = self.picture_room()?;
         if !self.pane_free() {
             return None;
@@ -168,7 +180,8 @@ impl App {
         match self.zoom_button_under() {
             Some(0) => self.zoom_by(1.0 / STEP, middle),
             Some(1) => self.zoom_toggle(),
-            Some(_) => self.zoom_by(STEP, middle),
+            Some(2) => self.zoom_by(STEP, middle),
+            Some(_) => self.zoom_fit(),
             None if self.over_picture() => {
                 self.mouse.panning = Some((self.mouse.at.x, self.mouse.at.y));
                 self.aim();

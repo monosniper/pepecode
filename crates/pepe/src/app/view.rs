@@ -9,13 +9,20 @@ use std::{
 };
 
 use super::{App, archives::ArchiveView, pdfview::PdfView};
-use crate::{paint::Zoom, picture::Picture};
+use crate::{
+    archive,
+    paint::{self, Notice, Zoom, icons},
+    picture::Picture,
+    util::plural,
+};
 
 /// Вид вкладки вместо текста.
 pub(super) enum View {
     Picture(PictureView),
     /// Видео без кадра: кадр готовится (`None`) или не получен (текст ошибки).
     Frame(Option<String>),
+    /// Картинка или PDF не прочитались: текст ошибки.
+    Broken(String),
     /// В коробке: вид PDF в разы крупнее остальных.
     Pdf(Box<PdfView>),
     Archive(ArchiveView),
@@ -60,13 +67,43 @@ pub(super) fn pdf_of<'a>(views: &'a Views, path: &Path) -> Option<&'a PdfView> {
     views.get(path)?.as_pdf()
 }
 
-/// Надпись посреди вкладки `path` без текста и без картинки: ход или отказ кадра видео.
-pub(super) fn note_of<'a>(views: &'a Views, path: &Path) -> Option<&'a str> {
+/// Надпись посреди вкладки `path` без текста и без картинки: ход или отказ кадра видео,
+/// отказ картинки или PDF.
+pub(super) fn note_of(views: &Views, path: &Path) -> Option<Notice> {
+    let notice = |sign, error, title: &str, detail: &str| Notice {
+        sign,
+        error,
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+    };
+
     match views.get(path)? {
-        View::Frame(None) => Some("достаю кадр…"),
-        View::Frame(Some(error)) => Some(error),
+        View::Frame(None) => Some(notice(icons::MEDIA, false, "достаю кадр…", "")),
+        View::Frame(Some(error)) => Some(notice(icons::MEDIA, true, "кадр не получен", error)),
+        View::Broken(error) => {
+            let title = match ViewKind::of(path) {
+                ViewKind::Pdf => "pdf не читается",
+                _ => "картинка не читается",
+            };
+            Some(notice(icons::MEDIA, true, title, error))
+        }
         _ => None,
     }
+}
+
+/// Подписи полосы над просмотром.
+pub(super) struct BarTexts {
+    pub(super) name: String,
+    pub(super) facts: Vec<String>,
+    pub(super) aside: String,
+    pub(super) actions: Vec<(char, &'static str)>,
+}
+
+/// Расширение файла `path` прописными: "PNG".
+fn format_of(path: &Path) -> String {
+    (path.extension())
+        .map(|extension| extension.to_string_lossy().to_uppercase())
+        .unwrap_or_default()
 }
 
 pub(super) fn archive_of<'a>(views: &'a Views, path: &Path) -> Option<&'a ArchiveView> {
@@ -168,7 +205,10 @@ impl App {
                 self.views.insert(path, View::Picture(view));
                 self.redraw();
             }
-            Err(error) => self.say(format!("{}: {error}", path.display())),
+            Err(error) => {
+                self.say(format!("{}: {error}", path.display()));
+                self.views.insert(path, View::Broken(error));
+            }
         }
     }
 
@@ -190,6 +230,134 @@ impl App {
                 self.views.insert(path, View::Frame(Some(error)));
             }
         }
+    }
+
+    /// Показан файл не с текстом: над ним полоса просмотра.
+    pub(super) fn viewing(&self) -> bool {
+        let opaque =
+            (self.tabs.get(self.active)).is_some_and(|editor| !editor.buffer().is_supported());
+
+        opaque && self.setup.shown.is_none() && !self.grepping()
+    }
+
+    /// Размер файла `path` на диске по отметке, прочитанной при открытии.
+    fn bytes_of(&self, path: &Path) -> Option<String> {
+        let (_, bytes) = self.file_ops.stamps.get(path)?;
+
+        Some(archive::size(*bytes))
+    }
+
+    /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла -
+    /// его формат и размер.
+    pub(super) fn notice_of(&self, path: &Path) -> Option<Notice> {
+        if let Some(notice) = note_of(&self.views, path) {
+            return Some(notice);
+        }
+        if ViewKind::of(path) != ViewKind::Text {
+            return None;
+        }
+        let facts = [format_of(path), self.bytes_of(path).unwrap_or_default()];
+        let facts: Vec<_> = facts.into_iter().filter(|fact| !fact.is_empty()).collect();
+
+        Some(Notice {
+            sign: icons::BINARY,
+            error: false,
+            title: "двоичный файл".into(),
+            detail: facts.join(" · "),
+        })
+    }
+
+    /// Пилюля сведений о картинке или кадре видео `path`: размер, формат, кадры, объём.
+    pub(super) fn pill_of(&self, path: &Path) -> Option<String> {
+        let view = self.picture_view(path)?;
+        let picture = &view.picture;
+        let mut facts = vec![format!("{} × {}", picture.width, picture.height)];
+        match &view.video {
+            Some(info) => facts.push(info.clone()),
+            None => facts.push(format_of(path)),
+        }
+        let frames = picture.frames.len();
+        if frames > 1 {
+            let noun = plural(frames, ["кадр", "кадра", "кадров"]);
+            facts.push(format!("{frames} {noun}"));
+        }
+        facts.extend(self.bytes_of(path));
+        facts.retain(|fact| !fact.is_empty());
+
+        Some(facts.join(" · "))
+    }
+
+    /// Подписи полосы над просмотром файла `path`: имя, папка, у PDF - число страниц,
+    /// объём и текущая страница, у видео - кнопка внешнего плеера.
+    pub(super) fn bar_texts(&self, path: &Path) -> BarTexts {
+        let name = (path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let root = self.tree.root();
+        let folder = (path.parent())
+            .map(|dir| dir.strip_prefix(root).unwrap_or(dir).display().to_string())
+            .unwrap_or_default();
+        let mut facts = vec![folder];
+        let mut aside = String::new();
+        if let Some(view) = self.pdf(path) {
+            let count = view.document.pages.len();
+            let noun = plural(count, ["страница", "страницы", "страниц"]);
+            facts.push(format!("{count} {noun}"));
+            facts.extend(self.bytes_of(path));
+            aside = format!("стр. {} из {count}", view.current + 1);
+        }
+        let video = (self.picture_view(path)).is_some_and(|view| view.video.is_some());
+        let actions = match video || ViewKind::of(path) == ViewKind::Video {
+            true => vec![(icons::EXTERNAL, "Открыть в плеере")],
+            false => Vec::new(),
+        };
+
+        BarTexts {
+            name,
+            facts,
+            aside,
+            actions,
+        }
+    }
+
+    /// Кнопка полосы над просмотром под указателем.
+    pub(super) fn bar_action_under(&mut self) -> Option<usize> {
+        if self.mouse.zone != super::Zone::Bar || self.menu.is_some() || self.question().is_some() {
+            return None;
+        }
+        let window = self.surface.as_ref()?.window();
+        let (layout, scale) = (
+            super::layout(window, self.split),
+            super::scale(window, self.split),
+        );
+        let path = self.tabs.get(self.active)?.buffer().path().to_owned();
+        let texts = self.bar_texts(&path);
+        let bar = paint::ViewBar {
+            name: &texts.name,
+            facts: &[],
+            aside: "",
+            actions: &texts.actions,
+        };
+        let at = self.mouse.window;
+        let point = (at.x - layout.bar.left as f64, at.y - layout.bar.top as f64);
+
+        self.painter
+            .bar_action(point, scale, layout.bar.width, &bar)
+    }
+
+    /// Нажатие на кнопку полосы над просмотром: у видео - внешний плеер. `true` - нажатие
+    /// досталось кнопке.
+    pub(super) fn bar_click(&mut self) -> bool {
+        if self.bar_action_under().is_none() {
+            return false;
+        }
+        if let Some(editor) = self.tabs.get(self.active)
+            && let Err(error) = crate::video::play(editor.buffer().path())
+        {
+            self.say(error);
+        }
+
+        true
     }
 
     pub(super) fn picture_view(&self, path: &Path) -> Option<&PictureView> {
@@ -262,15 +430,23 @@ mod tests {
         let buffer = ViewKind::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         app.show(buffer);
-        assert_eq!(note_of(&app.views, &path), Some("достаю кадр…"));
+        let title = |app: &App| note_of(&app.views, &path).map(|notice| notice.title);
+        assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));
         app.video(
             path.clone(),
             Err("нет ffprobe (пакет ffmpeg)".into()),
             String::new(),
         );
+        let failed = note_of(&app.views, &path).unwrap();
+        assert!(failed.error && failed.title == "кадр не получен");
+        assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
+        // Нетекстовый файл без вида - формат и размер по отметке диска.
+        let font = PathBuf::from("/fonts/a.woff2");
+        app.file_ops.stamps.insert(font.clone(), (None, 15_872));
+        let binary = app.notice_of(&font).unwrap();
         assert_eq!(
-            note_of(&app.views, &path),
-            Some("нет ffprobe (пакет ffmpeg)")
+            (binary.title.as_str(), binary.detail.as_str()),
+            ("двоичный файл", "WOFF2 · 15.5 КБ")
         );
     }
 

@@ -21,8 +21,12 @@ use crate::{
 const WIDEST: f32 = 1400.0;
 /// Сколько страниц вокруг видимых остаются нарисованными.
 const AROUND: usize = 2;
-/// Ширина миниатюры при масштабе 1, в пикселях.
-const THUMB: f32 = 112.0;
+/// Ширина миниатюры и полосы миниатюр при масштабе 1, в пикселях (`pdf-th`, `pdf-thumbs`).
+const THUMB: f32 = 92.0;
+const STRIP: f32 = 172.0;
+/// Промежуток между страницами (`space-4`) и под номером миниатюры (`space-3`).
+const PAGE_GAP: f32 = 16.0;
+const THUMB_GAP: f32 = 16.0;
 /// Сколько миниатюр вокруг видимых в полосе остаются нарисованными.
 const THUMBS_AROUND: usize = 10;
 /// Строк прокрутки на нажатие стрелки.
@@ -114,11 +118,14 @@ impl PdfView {
             let (line, shown) = (frame.line as f64, self.strip.top() * frame.line as f64);
             let bottom = (top + height + frame.line) as f64;
             if (top as f64) < shown {
-                self.strip
-                    .jump(top.saturating_sub(frame.pad) as f64 / line, count, rows);
+                self.strip.jump(
+                    top.saturating_sub(frame.thumb_gap) as f64 / line,
+                    count,
+                    rows,
+                );
             } else if bottom > shown + frame.view as f64 {
                 self.strip.jump(
-                    (bottom + frame.pad as f64 - frame.view as f64) / line,
+                    (bottom + frame.thumb_gap as f64 - frame.view as f64) / line,
                     count,
                     rows,
                 );
@@ -205,13 +212,16 @@ pub(super) struct Frame {
     pub(super) line: usize,
     pub(super) strip: usize,
     pub(super) thumb: usize,
+    /// Отступ миниатюр от левого края полосы: они стоят посередине.
     pub(super) pad: usize,
+    /// Промежуток под номером миниатюры.
+    pub(super) thumb_gap: usize,
 }
 
 impl Frame {
     /// Промежуток между миниатюрами: под каждой - номер страницы.
     pub(super) fn thumb_gap(&self) -> usize {
-        self.line + self.pad
+        self.line + self.thumb_gap
     }
 }
 
@@ -225,7 +235,10 @@ impl App {
                     .insert(path, super::view::View::Pdf(Box::new(view)));
                 self.redraw();
             }
-            Err(error) => self.say(format!("{}: {error}", path.display())),
+            Err(error) => {
+                self.say(format!("{}: {error}", path.display()));
+                self.views.insert(path, super::view::View::Broken(error));
+            }
         }
     }
 
@@ -240,14 +253,16 @@ impl App {
     pub(super) fn pdf_frame(&mut self) -> Option<Frame> {
         let (area, scale) = self.pane_frame()?;
         let (cell, line) = (self.painter.cell_width(scale), paint::line_height(scale));
-        let (thumb, pad) = ((THUMB * scale) as usize, cell as usize);
-        let strip = area.width.saturating_sub(thumb + 2 * pad);
+        let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
+        let pad = column.saturating_sub(thumb) / 2;
+        let strip = area.width.saturating_sub(column);
         let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;
 
         Some(Frame {
             left: strip.saturating_sub(width) / 2,
             width,
-            gap: line / 2,
+            gap: (PAGE_GAP * scale) as usize,
+            thumb_gap: (THUMB_GAP * scale) as usize,
             view: area.height,
             line,
             strip,

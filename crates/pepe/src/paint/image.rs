@@ -1,12 +1,27 @@
-//! Картинка во вкладке: масштаб, сдвиг и кнопки масштаба внизу справа.
+//! Картинка во вкладке: масштаб, сдвиг, панель масштаба внизу посередине и кнопка
+//! проигрывания над кадром видео.
 
 use std::sync::{Arc, Weak};
 
-use super::{Canvas, Face, Hover, Painter, Rect, blend, line_height};
+use super::{Canvas, Face, Hover, Painter, Rect, blend, float::Lift, icons, size};
 use crate::picture::Picture;
 
-/// Кнопки масштаба по порядку: мельче, вписать или 100%, крупнее.
-pub const ZOOM_BUTTONS: usize = 3;
+/// Кнопки масштаба по порядку: мельче, проценты (вписать или 100%), крупнее, вписать.
+pub const ZOOM_BUTTONS: usize = 4;
+/// Панель масштаба (`vw-dock`): высота, отступ снизу, поля, промежуток между кнопками.
+const DOCK: f32 = 36.0;
+const DOCK_BOTTOM: f32 = 16.0;
+const DOCK_PAD: f32 = 4.0;
+const DOCK_GAP: f32 = 2.0;
+/// Кнопка-значок 24, поле процентов 52x28, поля кнопки "Вписать", черта с полями 4.
+const DOCK_BUTTON: f32 = 24.0;
+const PERCENT: (f32, f32) = (52.0, 28.0);
+const FIT_PAD: f32 = 8.0;
+const FIT_GAP: f32 = 6.0;
+const RULE: f32 = 9.0;
+const FIT: &str = "Вписать";
+/// Кнопка проигрывания: диаметр.
+const PLAY: f32 = 64.0;
 
 /// Масштаб картинки и её точка (в пикселях картинки), стоящая в середине области.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,7 +76,9 @@ pub struct Shot<'a> {
 impl Painter {
     /// Середина и радиус кнопки проигрывания в области `room`.
     fn play_place(scale: f32, room: (usize, usize)) -> ((f32, f32), f32) {
-        ((room.0 as f32 / 2.0, room.1 as f32 / 2.0), 32.0 * scale)
+        let radius = (size(PLAY, scale) / 2) as f32;
+
+        ((room.0 as f32 / 2.0, room.1 as f32 / 2.0), radius)
     }
 
     /// Указатель на кнопке проигрывания видео в области `room`.
@@ -72,39 +89,143 @@ impl Painter {
         dx.hypot(dy) <= radius
     }
 
-    /// Кнопки масштаба в области шириной `width` и высотой текста `height`.
-    fn zoom_places(&mut self, scale: f32, (width, height): (usize, usize)) -> [Rect; ZOOM_BUTTONS] {
-        let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let sizes = [3.0, 7.0, 3.0].map(|cells| cells * cell);
-        let total: f32 = sizes.iter().sum();
-        let mut left = width as f32 - total - 2.0 * cell;
-        let top = height as i32 - (line * 2) as i32;
-        sizes.map(|size| {
+    /// Панель масштаба в области `room` и места её кнопок: внизу посередине.
+    fn zoom_places(
+        &mut self,
+        scale: f32,
+        (width, height): (usize, usize),
+    ) -> (Rect, [Rect; ZOOM_BUTTONS]) {
+        let dock = size(DOCK, scale);
+        let button = size(DOCK_BUTTON, scale);
+        let fit = 2.0 * FIT_PAD * scale
+            + self.sign_width(scale, icons::FIT)
+            + FIT_GAP * scale
+            + self.measure(Face::Caption, FIT, scale);
+        let gap = DOCK_GAP * scale;
+        let widths = [button as f32, PERCENT.0 * scale, button as f32, fit];
+        let inner: f32 = widths.iter().sum::<f32>() + 2.0 * gap + RULE * scale;
+        let total = inner + 2.0 * DOCK_PAD * scale;
+        let top = height as i32 - (size(DOCK_BOTTOM, scale) + dock) as i32;
+        let frame = Rect {
+            left: ((width as f32 - total) / 2.0).round(),
+            top,
+            width: total,
+            height: dock,
+        };
+        let mut left = frame.left + DOCK_PAD * scale;
+        let places = [0, 1, 2, 3].map(|index| {
+            let tall = match index {
+                1 => size(PERCENT.1, scale),
+                _ => button,
+            };
+            if index == 3 {
+                left += RULE * scale - gap;
+            }
             let place = Rect {
                 left,
-                top,
-                width: size,
-                height: line + line / 2,
+                top: top + (dock as i32 - tall as i32) / 2,
+                width: widths[index],
+                height: tall,
             };
-            left += size;
+            left += widths[index] + gap;
             place
-        })
+        });
+
+        (frame, places)
     }
 
-    /// Кнопка масштаба под точкой `point` области шириной `width` и высотой текста `height`.
+    /// Кнопка масштаба под точкой `point` области `room`.
     pub fn zoom_button(
         &mut self,
         point: (f64, f64),
         scale: f32,
         room: (usize, usize),
     ) -> Option<usize> {
-        let places = self.zoom_places(scale, room);
+        let (_, places) = self.zoom_places(scale, room);
 
         places.iter().position(|place| place.contains(point))
     }
 
-    /// Рисует картинку в области высотой `height` по `shot` ближайшим пикселем, и кнопки
-    /// масштаба.
+    /// Панель масштаба с процентами `zoom` в области `room`: кнопки с подсветкой.
+    fn zoom_dock(&mut self, canvas: &mut Canvas, scale: f32, room: (usize, usize), zoom: f32) {
+        let theme = self.theme;
+        let (frame, places) = self.zoom_places(scale, room);
+        self.float(canvas, scale, frame, Lift::Low);
+        let hovered = self.hover;
+        let lit = |index| hovered == Hover::Zoom(index);
+        let (minus, plus) = ((lit(0), false), (lit(2), false));
+        self.icon_button(canvas, scale, icons::MINUS, places[0], minus);
+        self.icon_button(canvas, scale, icons::ADD, places[2], plus);
+        let [_, percent, _, fit] = places;
+        let hover = self.raised_hover();
+        if lit(1) {
+            let edges = (percent.left, percent.right());
+            canvas.round(edges, percent.top, percent.height, 6.0 * scale, hover);
+        }
+        let label = format!("{:.0}%", zoom * 100.0);
+        let wide = self.measure(Face::Mono, &label, scale);
+        let x = percent.left + (percent.width - wide) / 2.0;
+        let y = Face::Mono.centered(percent.top, percent.height, scale);
+        self.write(canvas, scale, Face::Mono, &label, (x, y), theme.text);
+        let rule = fit.left - (RULE * scale) / 2.0 - DOCK_GAP * scale / 2.0;
+        let hair = self.raised_hair();
+        canvas.fill(
+            rule,
+            rule + size(1.0, scale) as f32,
+            frame.top,
+            frame.height,
+            hair,
+        );
+        if lit(3) {
+            canvas.round(
+                (fit.left, fit.right()),
+                fit.top,
+                fit.height,
+                4.0 * scale,
+                hover,
+            );
+        }
+        let x = fit.left + FIT_PAD * scale;
+        let icon = Face::Icon.centered(fit.top, fit.height, scale);
+        self.sign(canvas, scale, icons::FIT, x, icon, theme.text);
+        let x = x + self.sign_width(scale, icons::FIT) + FIT_GAP * scale;
+        let y = Face::Caption.centered(fit.top, fit.height, scale);
+        self.write(canvas, scale, Face::Caption, FIT, (x, y), theme.text);
+    }
+
+    /// Кнопка проигрывания посреди области `room`: круг на `raised` с тенью и треугольник.
+    fn play_button(&mut self, canvas: &mut Canvas, scale: f32, room: (usize, usize)) {
+        let theme = self.theme;
+        let ((x, y), radius) = Self::play_place(scale, room);
+        let rect = Rect {
+            left: x - radius,
+            top: (y - radius) as i32,
+            width: 2.0 * radius,
+            height: (2.0 * radius) as usize,
+        };
+        self.float(canvas, scale, rect, Lift::Round);
+        if self.hover == Hover::Play {
+            let fill = self.raised_hover();
+            canvas.round(
+                (rect.left, rect.right()),
+                rect.top,
+                rect.height,
+                radius,
+                fill,
+            );
+        }
+        // Треугольник 24 со сдвигом вправо на 4, как значок в макете.
+        let half = 8.0 * scale;
+        let left = x - half * 0.75 + 2.0 * scale;
+        for row in 0..(2.0 * half) as i32 {
+            let off = (row as f32 + 0.5 - half).abs();
+            let length = 1.5 * half * (1.0 - off / half);
+            canvas.fill(left, left + length, (y - half) as i32 + row, 1, theme.text);
+        }
+    }
+
+    /// Рисует картинку в области высотой `height` по `shot` ближайшим пикселем на `inset`
+    /// с чертой вокруг, кнопку проигрывания у кадра видео и панель масштаба.
     pub(super) fn image(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: Shot) {
         let picture = shot.picture;
         let drawn = Arc::downgrade(picture);
@@ -131,7 +252,7 @@ impl Painter {
             scaled.key = Some(key);
             let pixels = &mut scaled.pixels;
             pixels.clear();
-            pixels.resize(room.0 * room.1, theme.background);
+            pixels.resize(room.0 * room.1, theme.inset);
             let step = 1.0 / f64::from(zoom.scale);
             let left = zoom.center.0 - room.0 as f64 / 2.0 * step;
             let top = zoom.center.1 - room.1 as f64 / 2.0 * step;
@@ -160,77 +281,31 @@ impl Painter {
                 for (target, column) in row.iter_mut().zip(columns) {
                     if let Some(column) = column {
                         let pixel = line[*column];
-                        *target = blend(theme.background, pixel & 0xff_ffff, pixel >> 24);
+                        *target = blend(theme.inset, pixel & 0xff_ffff, pixel >> 24);
                     }
                 }
             }
         }
         canvas.blit((&self.scaled.pixels, room.0), room.1, 0, 0);
-        // Кнопка проигрывания видео: круг с треугольником посередине.
-        if shot.video {
-            let ((x, y), radius) = Self::play_place(scale, room);
-            let lit = self.hover == Hover::Play;
-            let fill = if lit { 0x000000 } else { 0x202020 };
-            let edge = (x - radius - 1.0, x + radius + 1.0);
-            let top = (y - radius) as i32;
-            canvas.round(
-                edge,
-                top - 1,
-                (2.0 * radius) as usize + 2,
-                radius + 1.0,
-                0xffffff,
-            );
-            canvas.round(
-                (x - radius, x + radius),
-                top,
-                (2.0 * radius) as usize,
-                radius,
-                fill,
-            );
-            let (half, left) = (radius * 0.45, x - radius * 0.3);
-            for row in 0..(2.0 * half) as i32 {
-                let off = (row as f32 - half).abs();
-                let length = radius * 0.85 * (1.0 - off / half);
-                canvas.fill(left, left + length, (y - half) as i32 + row, 1, 0xffffff);
-            }
-        }
-        // Кнопки масштаба: мельче, проценты, крупнее.
-        let percent = format!("{:.0}%", zoom.scale * 100.0);
-        let labels = ["−", percent.as_str(), "+"];
-        let places = self.zoom_places(scale, room);
-        let (first, last) = (places[0], places[ZOOM_BUTTONS - 1]);
-        let line = line_height(scale);
-        let radius = 5.0 * scale;
-        let edges = (first.left, last.right());
-        canvas.round(
-            (edges.0 - 1.0, edges.1 + 1.0),
-            first.top - 1,
-            first.height + 2,
-            radius + 1.0,
-            theme.dim,
+        // Черта вокруг картинки (`line-hair`), снаружи от неё.
+        let scale_of = f64::from(zoom.scale);
+        let left = room.0 as f64 / 2.0 - zoom.center.0 * scale_of;
+        let top = room.1 as f64 / 2.0 - zoom.center.1 * scale_of;
+        let (right, bottom) = (
+            left + size.0 as f64 * scale_of,
+            top + size.1 as f64 * scale_of,
         );
-        canvas.round(edges, first.top, first.height, radius, theme.chrome);
-        for (index, place) in places.into_iter().enumerate() {
-            let Rect {
-                left,
-                top,
-                width,
-                height,
-            } = place;
-            if self.hover == Hover::Zoom(index) {
-                let fill = theme.active;
-                canvas.round(
-                    (left + 2.0, left + width - 2.0),
-                    top + 2,
-                    height.saturating_sub(4),
-                    3.0 * scale,
-                    fill,
-                );
-            }
-            let text_width = self.measure(Face::Code, labels[index], scale);
-            let x = left + (width - text_width) / 2.0;
-            let y = top + (height - line) as i32 / 2;
-            self.write(canvas, scale, Face::Code, labels[index], (x, y), theme.text);
+        let hair = theme.hair;
+        let (l, r) = ((left - 1.0) as f32, (right + 1.0) as f32);
+        canvas.fill(l, r, top as i32 - 1, 1, hair);
+        canvas.fill(l, r, bottom.ceil() as i32, 1, hair);
+        let tall = (bottom.ceil() - top.floor()).max(0.0) as usize;
+        canvas.fill(l, l + 1.0, top as i32, tall, hair);
+        canvas.fill(r - 1.0, r, top as i32, tall, hair);
+        if shot.video {
+            self.play_button(canvas, scale, room);
+        } else {
+            self.zoom_dock(canvas, scale, room, zoom.scale);
         }
     }
 }
@@ -245,7 +320,7 @@ mod tests {
     fn zoom_buttons_and_play_are_hit_where_they_are_drawn() {
         let mut painter = Painter::new();
         let room = (800, 500);
-        let places = painter.zoom_places(1.0, room);
+        let (_, places) = painter.zoom_places(1.0, room);
         for (index, place) in places.iter().enumerate() {
             let middle = (
                 f64::from(place.left + place.width / 2.0),
@@ -271,7 +346,7 @@ mod tests {
             frames: Vec::new(),
         };
         let picture = Arc::new(picture);
-        // Масштаб 100: в области 400x200 картинка 200x100 по центру, кнопки - внизу справа.
+        // Масштаб 100: в области 400x200 картинка 200x100 по центру, панель - внизу.
         let shot = Shot {
             picture: &picture,
             zoom: Zoom {
@@ -284,10 +359,10 @@ mod tests {
         let mut pixels = vec![0; 400 * 200];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 400);
         painter.image(&mut canvas, 1.0, 200, shot);
-        let background = painter.theme.background;
+        let inset = painter.theme.inset;
         assert_eq!(pixels[100 * 400 + 150], 0xff0000);
-        assert_eq!(pixels[100 * 400 + 250], blend(background, 0x0000ff, 0x80));
-        assert_eq!(pixels[100 * 400 + 20], background);
+        assert_eq!(pixels[100 * 400 + 250], blend(inset, 0x0000ff, 0x80));
+        assert_eq!(pixels[100 * 400 + 20], inset);
         // Другая картинка с тем же видом рисуется заново.
         let green = Arc::new(crate::picture::Picture {
             width: 2,

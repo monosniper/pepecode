@@ -13,6 +13,10 @@ pub enum Lift {
     Low,
     /// Окна поиска (`shadow-e2`, `radius-xl`).
     High,
+    /// Пилюля сведений просмотра (`shadow-e1`, `radius-md`).
+    Chip,
+    /// Круглая кнопка проигрывания видео (`shadow-e2`): скругление - половина высоты.
+    Round,
 }
 
 impl Lift {
@@ -21,14 +25,23 @@ impl Lift {
         match self {
             Lift::Low => 10.0,
             Lift::High => 12.0,
+            Lift::Chip | Lift::Round => 6.0,
+        }
+    }
+
+    /// Скругление поверхности `rect` при масштабе `scale`.
+    fn radius_of(self, rect: Rect, scale: f32) -> f32 {
+        match self {
+            Lift::Round => rect.height as f32 / 2.0,
+            _ => self.radius() * scale,
         }
     }
 
     /// Тени по токенам: сдвиг вниз, размытие, непрозрачность в тёмной и в светлой теме.
     fn shadows(self) -> [(f32, f32, u32, u32); 2] {
         match self {
-            Lift::Low => [(4.0, 16.0, 0x66, 0x1c), (1.0, 2.0, 0x59, 0x14)],
-            Lift::High => [(16.0, 40.0, 0x8c, 0x2e), (2.0, 6.0, 0x66, 0x1a)],
+            Lift::Low | Lift::Chip => [(4.0, 16.0, 0x66, 0x1c), (1.0, 2.0, 0x59, 0x14)],
+            Lift::High | Lift::Round => [(16.0, 40.0, 0x8c, 0x2e), (2.0, 6.0, 0x66, 0x1a)],
         }
     }
 }
@@ -96,7 +109,7 @@ impl Painter {
     pub(super) fn float(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Lift) {
         let theme = self.theme;
         let dark = self.dark();
-        let radius = lift.radius() * scale;
+        let radius = lift.radius_of(rect, scale);
         let (left, right, top, height) = (rect.left, rect.right(), rect.top, rect.height);
         let color = if dark { 0 } else { LIGHT_SHADOW };
         let key = (rect, lift, scale, dark);
@@ -139,7 +152,7 @@ impl Painter {
         let alpha = if self.dark() { SCRIM.0 } else { SCRIM.1 };
         let hole = hole.map(|(rect, lift)| {
             let shape = (rect.left, rect.right());
-            (shape, rect.top, rect.height, lift.radius() * scale)
+            (shape, rect.top, rect.height, lift.radius_of(rect, scale))
         });
         canvas.scrim((0, alpha), hole);
     }
