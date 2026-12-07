@@ -55,6 +55,10 @@ impl App {
     }
 
     pub(super) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
+        // Escape отменяет протяжку вкладки.
+        if self.mouse.tab_drag.is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
+            return self.cancel_tab_drag();
+        }
         self.mouse.clicks.reset();
         self.problems.tip = None;
         self.hide_info();

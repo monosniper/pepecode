@@ -191,7 +191,74 @@ impl Panes {
 
         true
     }
+
+    /// Бросок вкладки `index` в ряд правой (`right`) или левой панели перед вкладкой `slot`
+    /// общего ряда (`slot` - конец панели): внутри панели меняется порядок, в другую панель
+    /// вкладка переезжает; при одной панели бросок в правую создаёт её. Вкладка показывается,
+    /// клавиши переходят к ней. `false` - ничего не изменилось.
+    pub(super) fn drop_tab<T>(
+        &mut self,
+        tabs: &mut Vec<T>,
+        active: &mut usize,
+        index: usize,
+        right: bool,
+        slot: usize,
+    ) -> bool {
+        if index >= tabs.len() {
+            return false;
+        }
+        // Место вкладки в ряду без неё.
+        let place = slot - usize::from(index < slot);
+        let moved = match self.cut.is_some() && self.right(index) != right {
+            true if self.carry(tabs, active, index, Some(right)) => *active,
+            true => return false,
+            false if self.cut.is_none() && right => {
+                return self.carry(tabs, active, index, Some(true));
+            }
+            false if place == index => return false,
+            false => index,
+        };
+        let tab = tabs.remove(moved);
+        tabs.insert(place, tab);
+        let shift = |at: usize| match at == moved {
+            true => place,
+            false => {
+                let at = at - usize::from(at > moved);
+                at + usize::from(at >= place)
+            }
+        };
+        (*active, self.other) = (shift(*active), shift(self.other));
+        self.focus(active, place);
+
+        true
+    }
 }
+
+/// Куда бросят вкладку, которую тянут мышью.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum TabDrop {
+    /// В ряд правой (`right`) или левой панели перед вкладкой `slot` общего ряда.
+    Row { right: bool, slot: usize },
+    /// На правую часть редактора при одной панели: вкладка встанет в новую правую.
+    Split,
+}
+
+/// Вкладка, нажатая мышью: её можно протянуть в другое место.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TabDrag {
+    /// Номер вкладки в общем ряду и точка окна, где её нажали.
+    pub(super) index: usize,
+    pub(super) from: (f64, f64),
+    /// Указатель ушёл от точки нажатия дальше порога: идёт протяжка.
+    pub(super) moving: bool,
+    pub(super) target: Option<TabDrop>,
+}
+
+/// Полоса вкладок, панель (`true` - правая), место броска в общем ряду и метка места.
+type DropSlot = (paint::Area, bool, usize, Option<(f32, usize)>);
+
+/// Путь указателя при масштабе 1, после которого нажатая вкладка начинает тянуться.
+pub(super) const TAB_DRAG_START: f64 = 5.0;
 
 impl App {
     /// Раскладка окна по двум панелям: доля левой, какая раскладывается, что показано в другой.
@@ -233,6 +300,121 @@ impl App {
         self.focus(false);
         self.settle();
         self.arrange();
+    }
+
+    /// Нажатая вкладка идёт за указателем: дальше порога начинается протяжка, цель броска
+    /// следует за указателем.
+    pub(super) fn pull_tab(&mut self) {
+        let Some(mut drag) = self.mouse.tab_drag else {
+            return;
+        };
+        let Some(window) = self.surface.as_ref().map(|surface| surface.window()) else {
+            return;
+        };
+        let at = self.mouse.window;
+        let far = f64::from(scale(window, self.split)) * TAB_DRAG_START;
+        drag.moving |= (at.x - drag.from.0).hypot(at.y - drag.from.1) > far;
+        if !drag.moving {
+            return;
+        }
+        let target = self.tab_target(drag.index);
+        let changed = !self
+            .mouse
+            .tab_drag
+            .is_some_and(|old| old.moving && old.target == target);
+        drag.target = target;
+        self.mouse.tab_drag = Some(drag);
+        if changed {
+            self.aim();
+            self.redraw();
+        }
+    }
+
+    /// Куда встанет вкладка `index`, если бросить её под указателем.
+    fn tab_target(&mut self, index: usize) -> Option<TabDrop> {
+        let len = self.tabs.len();
+        if let Some((_, right, slot, _)) = self.tab_slot().filter(|_| len > 0) {
+            return Some(TabDrop::Row { right, slot });
+        }
+        let window = self.surface.as_ref()?.window();
+        let (x, y) = (self.mouse.window.x, self.mouse.window.y);
+        let inside = |area: paint::Area| {
+            (area.left as f64..(area.left + area.width) as f64).contains(&x)
+                && (area.top as f64..(area.top + area.height) as f64).contains(&y)
+        };
+        let sheet = layout(window, self.split).sheet;
+        let half = sheet.left as f64 + sheet.width as f64 / 2.0;
+        (self.panes.cut.is_none() && len > 1 && index < len && inside(sheet) && x >= half)
+            .then_some(TabDrop::Split)
+    }
+
+    /// Ряд вкладок под указателем: его полоса, панель (`true` - правая), место броска в общем
+    /// ряду и метка места.
+    pub(super) fn tab_slot(&mut self) -> Option<DropSlot> {
+        let window = self.surface.as_ref()?.window();
+        let scale = scale(window, self.split);
+        let (len, right) = (self.tabs.len(), self.panes.right(self.active));
+        let own = layout(window, self.split).tabs;
+        let own = (
+            own,
+            right,
+            self.panes.span(right, len),
+            self.active,
+            self.tab_top,
+        );
+        let other = other_layout(window, self.split).map(|other| {
+            let span = self.panes.span(!right, len);
+            (
+                other.tabs,
+                !right,
+                span,
+                self.panes.other,
+                self.panes.other_top,
+            )
+        });
+        let (x, y) = (self.mouse.window.x, self.mouse.window.y);
+        let (area, right, span, shown, top) =
+            std::iter::once(own).chain(other).find(|(area, ..)| {
+                let (left, top) = (area.left as f64, area.top as f64);
+                (left..left + area.width as f64).contains(&x)
+                    && (top..top + area.height as f64).contains(&y)
+            })?;
+        let point = (x - area.left as f64, y - area.top as f64);
+        let shown = shown.saturating_sub(span.start);
+        let tabs = &self.tabs[span.clone()];
+        let (slot, mark) = (self.painter).tab_slot(point, scale, tabs, (area.width, top), shown);
+
+        Some((area, right, span.start + slot, mark))
+    }
+
+    /// Отпускание кнопки бросает протянутую вкладку в цель.
+    pub(super) fn drop_dragged_tab(&mut self) {
+        let Some(drag) = self.mouse.tab_drag.take() else {
+            return;
+        };
+        if !drag.moving {
+            return;
+        }
+        let (right, slot) = match drag.target {
+            Some(TabDrop::Row { right, slot }) => (right, slot),
+            Some(TabDrop::Split) => (true, self.tabs.len()),
+            None => (false, drag.index),
+        };
+        let (tabs, active) = (&mut self.tabs, &mut self.active);
+        if drag.target.is_some() && self.panes.drop_tab(tabs, active, drag.index, right, slot) {
+            self.focus(false);
+            self.settle();
+        }
+        self.arrange();
+        self.redraw();
+    }
+
+    /// Протяжка вкладки отменяется: вкладка остаётся на месте.
+    pub(super) fn cancel_tab_drag(&mut self) {
+        if self.mouse.tab_drag.take().is_some_and(|drag| drag.moving) {
+            self.arrange();
+            self.redraw();
+        }
     }
 
     /// Показывает файл `path` в соседней панели с курсором на месте `place` (`utf16` - место из
@@ -502,5 +684,40 @@ mod tests {
         assert!(!panes.carry(&mut tabs, &mut active, 3, Some(true)));
         let (mut tabs, mut panes, mut active) = (vec!['a'], Panes::default(), 0);
         assert!(!panes.carry(&mut tabs, &mut active, 0, None));
+    }
+
+    #[test]
+    fn dropped_tab_takes_its_slot_in_its_own_or_the_other_pane() {
+        // Одна панель: вкладка a встаёт за c, показанной остаётся она.
+        let (mut tabs, mut panes, mut active) = (vec!['a', 'b', 'c', 'd'], Panes::default(), 0);
+        assert!(panes.drop_tab(&mut tabs, &mut active, 0, false, 3));
+        assert_eq!(tabs, ['b', 'c', 'a', 'd']);
+        assert_eq!((panes.cut, active), (None, 2));
+        // Влево, в начало ряда; бросок на своё же место ничего не меняет.
+        assert!(panes.drop_tab(&mut tabs, &mut active, 3, false, 0));
+        assert_eq!(tabs, ['d', 'b', 'c', 'a']);
+        assert_eq!(active, 0);
+        assert!(!panes.drop_tab(&mut tabs, &mut active, 1, false, 1));
+        assert!(!panes.drop_tab(&mut tabs, &mut active, 1, false, 2));
+        // Бросок на правую часть при одной панели: вкладка одна в новой правой.
+        assert!(panes.drop_tab(&mut tabs, &mut active, 1, true, 4));
+        assert_eq!(tabs, ['d', 'c', 'a', 'b']);
+        assert_eq!((panes.cut, active, panes.other), (Some(3), 3, 0));
+        // Из левой в правую перед b: правая показывает её, левая - свою d.
+        assert!(panes.drop_tab(&mut tabs, &mut active, 1, true, 3));
+        assert_eq!(tabs, ['d', 'a', 'c', 'b']);
+        assert_eq!((panes.cut, active, panes.other), (Some(2), 2, 0));
+        // Порядок внутри правой панели не трогает левую.
+        assert!(panes.drop_tab(&mut tabs, &mut active, 3, true, 2));
+        assert_eq!(tabs, ['d', 'a', 'b', 'c']);
+        assert_eq!((panes.cut, active, panes.other), (Some(2), 2, 0));
+        // Из правой в левую на её начало: клавиши уходят в левую, правая показывает c.
+        assert!(panes.drop_tab(&mut tabs, &mut active, 2, false, 0));
+        assert_eq!(tabs, ['b', 'd', 'a', 'c']);
+        assert_eq!((panes.cut, active, panes.other), (Some(3), 0, 3));
+        // Последняя вкладка правой в середину левой: правая закрывается.
+        assert!(panes.drop_tab(&mut tabs, &mut active, 3, false, 1));
+        assert_eq!(tabs, ['b', 'c', 'd', 'a']);
+        assert_eq!((panes.cut, active), (None, 1));
     }
 }
