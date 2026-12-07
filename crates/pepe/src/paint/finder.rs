@@ -319,7 +319,11 @@ impl Painter {
         let icon = rect.left + 16.0 * scale;
         self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
         let spot = self.finder_field(scale, (canvas.area, true, view.count));
-        let look = Look { id: 0, focus: true };
+        let look = Look {
+            id: 0,
+            focus: true,
+            error: false,
+        };
         self.input_field(canvas, scale, spot, view.input, look);
         let ring = size(1.0, scale);
         let rule = query + (height - ring) as i32;
@@ -441,6 +445,7 @@ impl Painter {
         let look = Look {
             id: 0,
             focus: view.focus,
+            error: false,
         };
         self.input_field(canvas, scale, spot, view.input, look);
         let field = spot.rect;

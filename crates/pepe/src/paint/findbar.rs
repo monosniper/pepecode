@@ -104,7 +104,11 @@ impl Painter {
         let icon = frame.left + LEFT * scale;
         self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
         let spot = self.findbar_field(scale, canvas.area);
-        let look = Look { id: 0, focus: true };
+        let look = Look {
+            id: 0,
+            focus: true,
+            error: false,
+        };
         self.input_field(canvas, scale, spot, input, look);
         let (text, color) = match counter {
             None => (String::new(), theme.dim),

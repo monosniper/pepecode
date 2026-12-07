@@ -390,12 +390,12 @@ impl App {
 
     /// Нажатие в панели файлов: панель принимает клавиши, строка под указателем выбирается;
     /// каталог раскрывается или сворачивается, файл открывается. Шапка переключает дерево
-    /// и список, кнопка в ней создаёт файл; кнопка подвала открывает настройки.
+    /// и список, кнопка в ней открывает меню нового; кнопка подвала открывает настройки.
     pub(super) fn pick(&mut self) {
         self.file_ops.doomed = None;
         match self.mouse.hot {
             paint::Target::Footer => self.open_setup(0),
-            paint::Target::Head(paint::HeadSpot::Add) => self.ask_create(),
+            paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => {
                 self.find.listing = false;
                 self.redraw();
@@ -473,7 +473,8 @@ impl App {
             };
         }
         match key {
-            NamedKey::Insert => return self.ask_create(),
+            NamedKey::Insert => return self.ask_create(false),
+            NamedKey::F6 if self.mouse.modifiers.shift_key() => return self.ask_rename(),
             NamedKey::F2 => return self.ask_rename(),
             // Удержание Delete не считается вторым нажатием.
             NamedKey::Delete if repeat => return,

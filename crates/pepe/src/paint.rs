@@ -54,8 +54,8 @@ pub use branches::{BranchLine, BranchesView};
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
 pub use chrome::{
-    Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, pane_gap, panel_width,
-    row_height, tree_page,
+    Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, TreeEdit, footer_height, layout, pane_gap,
+    panel_width, row_height, tree_page,
 };
 pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
@@ -673,7 +673,11 @@ impl Painter {
         }
         if let Some(input) = status.input {
             let spot = self.status_spot(width, scale, status);
-            let look = field::Look { id: 0, focus: true };
+            let look = field::Look {
+                id: 0,
+                focus: true,
+                error: false,
+            };
             self.input_field(canvas, scale, spot, input, look);
         }
     }

@@ -41,17 +41,18 @@ pub struct FieldSpot {
 }
 
 /// Поле в карте кадра (`Target::Field`): на экране настроек - номер его строки, в остальных
-/// местах поле одно, 0; в фокусе ли оно.
+/// местах поле одно, 0; в фокусе ли оно; с ошибкой ли (рамка `error`).
 #[derive(Clone, Copy, Default)]
 pub struct Look {
     pub id: usize,
     pub focus: bool,
+    pub error: bool,
 }
 
 impl Painter {
     /// Рисует поле `input` на месте `spot` и оставляет его в карте кадра: рамку по состоянию
-    /// (покой - `control`, под указателем - `dim`, фокус `look` - `accent` с мягким кольцом),
-    /// выделение на подложке, курсор - только в фокусе.
+    /// (покой - `control`, под указателем - `dim`, фокус `look` - `accent` с мягким кольцом,
+    /// ошибка - `error`), выделение на подложке, курсор - только в фокусе.
     pub(super) fn input_field(
         &mut self,
         canvas: &mut Canvas,
@@ -81,6 +82,10 @@ impl Painter {
         let lit = self.hover == target;
         if let Some(frame) = spot.frame {
             let radius = frame.radius * scale;
+            let tone = match look.error {
+                true => theme.error,
+                false => theme.accent,
+            };
             if look.focus {
                 let halo = size(HALO, scale);
                 canvas.round(
@@ -88,11 +93,11 @@ impl Painter {
                     rect.top - halo as i32,
                     rect.height + 2 * halo,
                     radius + halo as f32,
-                    blend(frame.under, theme.accent, HALO_ALPHA),
+                    blend(frame.under, tone, HALO_ALPHA),
                 );
             }
-            let edge = match (look.focus, lit) {
-                (true, _) => theme.accent,
+            let edge = match (look.focus || look.error, lit) {
+                (true, _) => tone,
                 (false, true) => theme.dim,
                 _ => theme.control,
             };
@@ -308,10 +313,19 @@ mod tests {
             Look {
                 id: 3,
                 focus: false,
+                error: false,
             },
             true,
         );
-        let focus = paint(&mut painter, Look { id: 3, focus: true }, true);
+        let focus = paint(
+            &mut painter,
+            Look {
+                id: 3,
+                focus: true,
+                error: false,
+            },
+            true,
+        );
         assert_eq!(rest, (theme.control, theme.raised));
         assert_eq!(lit.0, theme.dim);
         assert_eq!(focus.0, theme.accent);

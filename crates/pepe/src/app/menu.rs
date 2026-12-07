@@ -86,6 +86,8 @@ pub(super) enum TreeAction {
     /// Открыть файл в соседней панели редактора.
     Aside,
     Create,
+    /// Новая папка.
+    Folder,
     Rename,
     Delete,
 }
@@ -95,7 +97,8 @@ impl TreeAction {
         match self {
             Self::Aside => ("Открыть в соседней панели", "Shift+Enter"),
             Self::Create => ("Новый файл", "Insert"),
-            Self::Rename => ("Переименовать", "F2"),
+            Self::Folder => ("Новая папка", ""),
+            Self::Rename => ("Переименовать", "Shift+F6"),
             Self::Delete => ("Удалить", "Delete"),
         }
     }
@@ -547,6 +550,7 @@ impl App {
         let actions: Vec<TreeAction> = [
             TreeAction::Aside,
             TreeAction::Create,
+            TreeAction::Folder,
             TreeAction::Rename,
             TreeAction::Delete,
         ]
@@ -560,6 +564,29 @@ impl App {
             })
             .collect();
         let at = (self.mouse.window.x, self.mouse.window.y);
+        self.menu = Some(Menu::new(at, rows, Kind::Tree(actions)).over_window());
+        self.redraw();
+    }
+
+    /// Кнопка "+" в шапке панели файлов: меню "Новый файл / Новая папка" под ней.
+    pub(super) fn add_menu(&mut self) {
+        let Some(button) = (self.painter.hits())
+            .find(paint::Target::Head(paint::HeadSpot::Add))
+            .map(|hit| hit.rect)
+        else {
+            return;
+        };
+        let actions = vec![TreeAction::Create, TreeAction::Folder];
+        let rows = (actions.iter())
+            .map(|action| {
+                let (label, hint) = action.label();
+                Item::plain(label, hint)
+            })
+            .collect();
+        let at = (
+            f64::from(button.left),
+            f64::from(button.top) + button.height as f64,
+        );
         self.menu = Some(Menu::new(at, rows, Kind::Tree(actions)).over_window());
         self.redraw();
     }
@@ -854,7 +881,8 @@ impl App {
             },
             Kind::Tree(actions) => match actions.get(item) {
                 Some(TreeAction::Aside) => self.open_aside_picked(),
-                Some(TreeAction::Create) => self.ask_create(),
+                Some(TreeAction::Create) => self.ask_create(false),
+                Some(TreeAction::Folder) => self.ask_create(true),
                 Some(TreeAction::Rename) => self.ask_rename(),
                 Some(TreeAction::Delete) => self.trash(),
                 None => {}
