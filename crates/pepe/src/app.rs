@@ -851,6 +851,8 @@ impl App {
         } else if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.session.recent, self.session.picked);
+        } else if self.tabs.is_empty() {
+            self.painter.empty_editor(&mut pane, scale);
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
         if let Some((input, counter)) = finding {
