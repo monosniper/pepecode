@@ -58,7 +58,7 @@ pub fn welcome_fit(height: usize, scale: f32) -> usize {
 
 impl Painter {
     /// Рисует значок приложения стороной `side` с левым верхним углом `at`; `quiet` -
-    /// бесцветным и приглушённым: серым с сжатой яркостью, почти наполовину видимым.
+    /// серым и на треть видимым, как в макете.
     fn logo(&mut self, canvas: &mut Canvas, side: usize, (left, top): (f32, f32), quiet: bool) {
         let stale = (self.logo_scaled.as_ref()).is_none_or(|(known, _)| *known != side);
         if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
@@ -76,11 +76,9 @@ impl Painter {
                 let (mut color, mut alpha) = (pixel & 0xff_ffff, pixel >> 24);
                 if quiet {
                     let channel = |shift: u32| (color >> shift) & 0xff;
-                    let gray = (channel(16) * 77 + channel(8) * 150 + channel(0) * 29) >> 8;
-                    // Серый с сжатой яркостью: черты морды и пятачок едва отличаются от круга,
-                    // а не темнеют пятнами.
-                    let soft = 170 + (gray as i32 - 170) * 3 / 10;
-                    (color, alpha) = (soft as u32 * 0x01_0101, alpha * 45 / 100);
+                    // Как в макете: `filter: grayscale(1); opacity: .35`.
+                    let gray = (channel(16) * 2126 + channel(8) * 7152 + channel(0) * 722) / 10_000;
+                    (color, alpha) = (gray * 0x01_0101, alpha * 35 / 100);
                 }
                 *target = blend(*target, color, alpha);
             }
