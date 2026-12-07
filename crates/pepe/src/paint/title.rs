@@ -199,7 +199,7 @@ fn window_center(index: usize, width: usize, scale: f32) -> f32 {
 
 /// Картинка, уменьшенная до квадрата `side`: каждый пиксель - среднее по своему участку
 /// исходной картинки с учётом прозрачности. Пиксели 0xAARRGGBB.
-fn shrink(picture: &Picture, side: usize) -> Vec<u32> {
+pub(super) fn shrink(picture: &Picture, side: usize) -> Vec<u32> {
     let mut pixels = Vec::with_capacity(side * side);
     for y in 0..side {
         let rows = y * picture.height / side

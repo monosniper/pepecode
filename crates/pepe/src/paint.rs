@@ -201,10 +201,14 @@ pub enum Face {
     Query,
     /// Заголовок окна поиска по проекту (Onest 14/20, 600).
     Title,
+    /// Заголовок окошка вопроса (`ui-dialog`: Onest 16/22, 600).
+    Dialog,
+    /// Знак "PepeCode" стартового экрана (`ui-display`: Onest 28/32, 600).
+    Display,
 }
 
 impl Face {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Code,
         Self::Body,
         Self::Strong,
@@ -215,6 +219,8 @@ impl Face {
         Self::Mono,
         Self::Query,
         Self::Title,
+        Self::Dialog,
+        Self::Display,
     ];
 
     /// Семейство, кегль и высота строки при масштабе 1, вес.
@@ -230,6 +236,8 @@ impl Face {
             Self::Mono => ("JetBrains Mono", 12.0, 18.0, 400),
             Self::Query => ("JetBrains Mono", 15.0, 20.0, 400),
             Self::Title => ("Onest", 14.0, 20.0, 600),
+            Self::Dialog => ("Onest", 16.0, 22.0, 600),
+            Self::Display => ("Onest", 28.0, 32.0, 600),
         }
     }
 
@@ -315,6 +323,8 @@ pub struct Painter {
     /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
     favicon: Option<Picture>,
     favicon_scaled: Option<(usize, Vec<u32>)>,
+    /// Значок приложения, уменьшенный для стартового экрана.
+    logo_scaled: Option<(usize, Vec<u32>)>,
     /// Нажимаемое место под указателем.
     hover: Hover,
     /// Разложенный документ предпросмотра Markdown.
@@ -362,6 +372,7 @@ impl Painter {
             broken: Arc::default(),
             favicon: None,
             favicon_scaled: None,
+            logo_scaled: None,
             hover: Hover::Nothing,
             document: markdown::Document::default(),
             scaled: image::Scaled::default(),
@@ -598,7 +609,7 @@ impl Painter {
 
     /// Задаёт значок приложения в заголовке окна.
     pub fn favicon(&mut self, picture: Picture) {
-        (self.favicon, self.favicon_scaled) = (Some(picture), None);
+        (self.favicon, self.favicon_scaled, self.logo_scaled) = (Some(picture), None, None);
     }
 
     /// Задаёт файлы с ошибками: их имена во вкладках подчёркиваются волной.
