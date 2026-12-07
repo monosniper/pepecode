@@ -91,11 +91,11 @@ fn action(read: &Read, dirty: bool) -> Action {
 /// Окошко вопроса о файле: заголовок, пояснение и кнопки.
 pub(super) struct Question {
     pub(super) title: &'static str,
+    /// Имя файла вкладки: пояснение идёт после него.
+    pub(super) name: String,
     pub(super) text: &'static str,
     pub(super) buttons: &'static [&'static str],
 }
-
-const UNSAVED: &str = "Во вкладке есть несохранённые правки.";
 
 /// Сколько после начала записи файла его события диска считаются своими.
 pub(super) const OWN: Duration = Duration::from_secs(2);
@@ -314,7 +314,13 @@ impl App {
         let editor = self.tabs.get(self.active)?;
         let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
-        Some(ask(*disk, editor.is_dirty()))
+        let name = editor
+            .buffer()
+            .path()
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+
+        Some(ask(*disk, editor.is_dirty(), name.unwrap_or_default()))
     }
 
     /// Клавиша при открытом вопросе: стрелки и Tab выбирают кнопку, Enter нажимает её.
@@ -375,26 +381,29 @@ impl App {
 }
 
 /// Вопрос о файле, с которым на диске случилось `disk`; `dirty` - есть несохранённые правки.
-fn ask(disk: Disk, dirty: bool) -> Question {
+fn ask(disk: Disk, dirty: bool, name: String) -> Question {
     match (disk, dirty) {
         (Disk::Changed, dirty) => Question {
             title: "Файл изменён на диске",
+            name,
             text: if dirty {
-                UNSAVED
+                "изменён на диске, а во вкладке несохранённые правки: взять текст с диска или записать свой поверх."
             } else {
-                "Правок во вкладке нет."
+                "изменён на диске, правок во вкладке нет."
             },
-            buttons: &["Загрузить с диска", "Записать мой текст"],
+            buttons: &["Взять с диска", "Записать мои"],
         },
         (Disk::Deleted, true) => Question {
             title: "Файл удалён на диске",
-            text: UNSAVED,
-            buttons: &["Закрыть вкладку", "Сохранить мой текст"],
+            name,
+            text: "удалён на диске, а во вкладке несохранённые правки: закрыть её без них или сохранить файл заново.",
+            buttons: &["Закрыть вкладку", "Сохранить заново"],
         },
         (Disk::Deleted, false) => Question {
             title: "Файл удалён на диске",
-            text: "Вкладка закроется.",
-            buttons: &["ОК"],
+            name,
+            text: "удалён на диске, вкладка закроется.",
+            buttons: &["Закрыть вкладку"],
         },
     }
 }
@@ -501,8 +510,8 @@ mod tests {
             (Disk::Deleted, false, &[Reply::Close]),
         ];
         for (disk, dirty, replies) in cases {
-            let Question { text, buttons, .. } = ask(disk, dirty);
-            assert_eq!(text == UNSAVED, dirty);
+            let Question { text, buttons, .. } = ask(disk, dirty, "a.php".into());
+            assert_eq!(text.contains("несохранённые правки"), dirty);
             assert_eq!(buttons.len(), replies.len());
             for (button, expected) in replies.iter().enumerate() {
                 assert_eq!(

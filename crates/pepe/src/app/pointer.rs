@@ -537,7 +537,12 @@ impl App {
                     return (hover, row.is_some());
                 }
                 if let Some(question) = self.question() {
-                    let parts = (question.title, question.text, question.buttons);
+                    let parts = (
+                        question.title,
+                        question.name.as_str(),
+                        question.text,
+                        question.buttons,
+                    );
                     let button = self.painter.question_button(point, scale, parts, pane);
 
                     return (

@@ -887,7 +887,12 @@ impl App {
         }
         if let Some(question) = &question {
             let focused = self.file_ops.answer_at.min(question.buttons.len() - 1);
-            let parts = (question.title, question.text, question.buttons);
+            let parts = (
+                question.title,
+                question.name.as_str(),
+                question.text,
+                question.buttons,
+            );
             self.painter.question(&mut pane, scale, parts, focused);
         }
         if let Some((step, rows)) = &steps {
