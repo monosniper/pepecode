@@ -425,7 +425,9 @@ fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<HashSet<usize>>
     let _ = fs::remove_dir_all(&place);
     let diff = diff.ok()?.said;
 
-    Some(crate::git::changed(&diff).into_iter().collect())
+    let count = crate::syntax::lines(text.as_bytes()).count();
+
+    Some(crate::git::touched(&diff, count).into_iter().collect())
 }
 
 /// Запускает проверку `check` по файлам `paths` и читает её замечания: файл, строка (от нуля)

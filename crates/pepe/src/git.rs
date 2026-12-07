@@ -217,7 +217,29 @@ pub fn statuses(listed: &str) -> Vec<(&str, &str)> {
 /// Строки, добавленные или изменённые в новой версии файла, по выводу `git diff -U0`: номера
 /// с нуля, по порядку.
 pub fn changed(diff: &str) -> Vec<usize> {
-    let hunks = diff.lines().filter_map(|line| {
+    let hunks =
+        hunks(diff).map(|(start, count)| start.saturating_sub(1)..start.saturating_sub(1) + count);
+
+    hunks.flatten().collect()
+}
+
+/// Строки нового текста из `count` строк, которых коснулась правка по выводу `git diff -U0`:
+/// изменённые и добавленные, а у чистого удаления после строки `c` - соседние `c` и `c + 1`
+/// (с единицы), в начале файла - первая. Для проверок только изменённого.
+pub fn touched(diff: &str, count: usize) -> Vec<usize> {
+    let lines = hunks(diff).flat_map(|(start, added)| match added {
+        0 => start.saturating_sub(1)..start + 1,
+        _ => start.saturating_sub(1)..start.saturating_sub(1) + added,
+    });
+    let mut lines: Vec<usize> = lines.filter(|&line| line < count.max(1)).collect();
+    lines.dedup();
+
+    lines
+}
+
+/// Участки вывода `git diff -U0`: начало (с единицы) и число строк в новом тексте.
+fn hunks(diff: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    diff.lines().filter_map(|line| {
         // Заголовок участка: `@@ -старое +начало,число @@`; число 1, если его нет.
         let new = line
             .strip_prefix("@@ ")?
@@ -225,12 +247,9 @@ pub fn changed(diff: &str) -> Vec<usize> {
             .nth(1)?
             .strip_prefix('+')?;
         let (start, count) = new.split_once(',').unwrap_or((new, "1"));
-        let (start, count) = (start.parse::<usize>().ok()?, count.parse::<usize>().ok()?);
 
-        Some(start.saturating_sub(1)..start.saturating_sub(1) + count)
-    });
-
-    hunks.flatten().collect()
+        Some((start.parse::<usize>().ok()?, count.parse::<usize>().ok()?))
+    })
 }
 
 #[cfg(test)]
@@ -345,6 +364,19 @@ mod tests {
         assert!(changed("").is_empty());
         let diff = "@@ -3,0 +4,2 @@\n+a\n+b\n@@ -10 +12 @@\n-x\n+y\n@@ -20,3 +23,0 @@\n";
         assert_eq!(changed(diff), [3, 4, 11]);
+    }
+
+    #[test]
+    fn pure_deletions_touch_their_neighbour_lines() {
+        // Удалена строка после третьей: изменёнными считаются третья и четвёртая (2 и 3).
+        assert_eq!(touched("@@ -4 +3,0 @@\n-x\n", 10), [2, 3]);
+        // Удалена первая строка: соседняя - новая первая.
+        assert_eq!(touched("@@ -1 +0,0 @@\n-x\n", 10), [0]);
+        // Удаление в конце файла не выходит за его строки; изменённые остаются как были.
+        assert_eq!(touched("@@ -6 +5,0 @@\n-x\n", 5), [4]);
+        assert_eq!(touched("@@ -3 +3,2 @@\n-a\n+b\n+c\n", 10), [2, 3]);
+        // Полосы изменённых строк удаление не красит.
+        assert!(changed("@@ -4 +3,0 @@\n-x\n").is_empty());
     }
 
     #[test]
