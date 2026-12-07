@@ -83,7 +83,7 @@ const BLINK: Duration = Duration::from_millis(530);
 const BAR_HOLD: Duration = Duration::from_secs(1);
 const BAR_FADE: Duration = Duration::from_millis(200);
 /// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
-const PANEL_WIDTH: f32 = 260.0;
+const PANEL_WIDTH: f32 = 272.0;
 const PANEL_MIN: f32 = 120.0;
 /// Ширина колонки авторов строк в пикселях до масштабирования.
 const BLAME: f32 = 190.0;
@@ -141,6 +141,8 @@ enum Zone {
     Grip,
     Tabs,
     Pane,
+    /// Строка статуса.
+    Status,
 }
 
 /// Что делать с областью просмотра после команды.
@@ -590,8 +592,7 @@ impl App {
         let now = Instant::now();
         let gliding = self.tick(now);
         let bar = self.bar(now);
-        let (status, welcome) = (self.status(), self.is_welcome());
-        let aside = self.aside();
+        let (status, welcome) = (self.status_line(), self.is_welcome());
         let status_input = self.status_prompt().is_some();
         let setup =
             (self.setup.shown).map(|(section, row)| (section, row, self.setup_rows(section)));
@@ -604,7 +605,7 @@ impl App {
             let path = editor.buffer().path();
             Some((path.to_owned(), self.frame_now(path)?.0))
         });
-        let heading = self.title();
+        let heading = self.heading();
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = (self.hint.info.as_ref())
             .map(|info| info.word)
@@ -669,10 +670,7 @@ impl App {
             .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
             .map(|(_, index)| index);
         self.shown_frame = animation;
-        let room = (
-            layout.pane.width,
-            paint::text_height(layout.pane.height, scale),
-        );
+        let room = (layout.pane.width, layout.pane.height);
         let shot = shown_picture.map(|view| paint::Shot {
             picture: &view.picture,
             zoom: view.zoom_in(room),
@@ -689,13 +687,6 @@ impl App {
                 behind.and_then(|editor| view::note_of(&self.views, editor.buffer().path())),
             ),
             self.caret && !grepping,
-            (
-                &status,
-                &aside,
-                (self.find.prompt.as_ref())
-                    .filter(|_| status_input)
-                    .map(|prompt| prompt.field.input()),
-            ),
         );
         // PDF - страницы на месте текста.
         let pdf = behind.and_then(|editor| view::pdf_of(&self.views, editor.buffer().path()));
@@ -875,17 +866,24 @@ impl App {
             Zone::Title(button) => button,
             _ => None,
         };
-        self.painter
-            .title(&mut title, scale, &heading, hovered, maximized);
+        let heading = paint::Heading {
+            project: &heading.0,
+            branch: &heading.1,
+        };
+        (self.painter).title(&mut title, scale, heading, hovered, maximized);
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
-        self.painter
-            .tabs(&mut tabs, scale, &self.tabs, self.active, self.tab_top);
+        let places = (self.active, self.tab_top);
+        let marked = &self.review.reviewed;
+        (self.painter).tabs(&mut tabs, scale, &self.tabs, places, !self.browsing, marked);
         if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
             let mut column = Canvas::new(&mut frame, stride, layout.blame);
             self.painter.authors(&mut column, scale, blames, editor);
         }
-        // Дерево и список занимают панель между шапкой просмотра и кнопкой настроек.
-        let above = head.len() * paint::row_height(scale);
+        // Дерево и список занимают панель между шапкой и подвалом.
+        let above = match head.segments.is_empty() {
+            true => 0,
+            false => paint::footer_height(scale),
+        };
         let below = paint::footer_height(scale);
         let inner = paint::Area {
             top: layout.panel.top + above,
@@ -918,17 +916,36 @@ impl App {
             );
         }
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
-        self.painter.header(&mut panel, scale, &head);
+        self.painter.header(&mut panel, scale, head.view());
         self.painter.footer(&mut panel, scale);
+        let problems =
+            (shown_decor.problems.iter()).fold((0, 0), |(errors, warnings), place| match place.3 {
+                true => (errors + 1, warnings),
+                false => (errors, warnings + 1),
+            });
+        let status = paint::Status {
+            path: &status.path,
+            problems,
+            text: &status.text,
+            input: (self.find.prompt.as_ref())
+                .filter(|_| status_input)
+                .map(|prompt| prompt.field.input()),
+            items: &status.items,
+            served: status.served,
+            position: &status.position,
+        };
+        let mut bottom = Canvas::new(&mut frame, stride, layout.status);
+        self.painter.status(&mut bottom, scale, &status);
+        let whole = paint::Area {
+            left: 0,
+            top: 0,
+            width: stride,
+            height: size.height as usize,
+        };
+        let mut whole = Canvas::new(&mut frame, stride, whole);
+        self.painter.islands(&mut whole, scale, &layout);
         // Меню над панелью и вкладками - поверх всего окна.
         if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
-            let whole = paint::Area {
-                left: 0,
-                top: 0,
-                width: stride,
-                height: size.height as usize,
-            };
-            let mut whole = Canvas::new(&mut frame, stride, whole);
             menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
         }
         frame.present()?;
@@ -1474,9 +1491,10 @@ impl ApplicationHandler<Event> for App {
                 };
                 let window = surface.window();
                 if self.mouse.resizing {
-                    let scale = f64::from(scale(window, self.split));
-                    let half = (f64::from(window.inner_size().width) / scale / 2.0) as f32;
-                    self.split.panel = ((position.x / scale) as f32).min(half).max(PANEL_MIN);
+                    let scale = scale(window, self.split);
+                    let half = window.inner_size().width as f32 / scale / 2.0;
+                    let width = paint::panel_width(position.x, scale);
+                    self.split.panel = width.min(half).max(PANEL_MIN);
                     window.request_redraw();
                 }
                 if self.mouse.blame_sizing {
@@ -1632,10 +1650,10 @@ fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
     }
 }
 
-/// Высота области текста в окне, в пикселях: всё, что выше строки статуса, включая неполную
-/// нижнюю строку - по ней можно кликнуть, и автопрокрутка с неё не начинается.
+/// Высота области текста в окне, в пикселях, включая неполную нижнюю строку: по ней можно
+/// кликнуть, и автопрокрутка с неё не начинается.
 fn text_height(window: &Window, split: Split) -> f64 {
-    paint::text_height(pane(window, split).height, scale(window, split)) as f64
+    pane(window, split).height as f64
 }
 
 /// Масштаб интерфейса: масштаб окна, умноженный на размер шрифта из настроек.

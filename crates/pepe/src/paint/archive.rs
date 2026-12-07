@@ -1,6 +1,6 @@
 //! Вкладка архива: заголовок, строка о содержимом, кнопка распаковки и список файлов.
 
-use super::{Area, Canvas, Face, Hover, Painter, Rect, line_height, text_height};
+use super::{Area, Canvas, Face, Hover, Painter, Rect, line_height};
 
 /// Строка, с которой начинается список файлов: под заголовком, строкой о содержимом и кнопкой.
 const LIST: usize = 5;
@@ -9,7 +9,7 @@ const LIST: usize = 5;
 pub fn archive_rows(area: Area, scale: f32) -> usize {
     let line = line_height(scale);
 
-    (text_height(area.height, scale) / line).saturating_sub(LIST + 1)
+    (area.height / line).saturating_sub(LIST + 1)
 }
 
 impl Painter {
@@ -43,7 +43,7 @@ impl Painter {
     ) {
         let theme = self.theme;
         let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let height = text_height(canvas.area.height, scale);
+        let height = canvas.area.height;
         let width = canvas.area.width;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
         let x = 2.0 * cell;

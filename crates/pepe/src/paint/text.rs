@@ -376,7 +376,7 @@ impl Painter {
             *rows_for = laid_for;
         }
         let line_height = line_height(scale);
-        let status_top = text_height(height, scale);
+        let status_top = height;
         let (first, hidden) = origin(editor, scale);
         let count = (status_top + hidden)
             .div_ceil(line_height)
@@ -567,7 +567,7 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<(usize, f32, &Row)> {
-        if y < 0.0 || y as usize >= text_height(height, scale) {
+        if y < 0.0 || y as usize >= height {
             return None;
         }
         let (first, hidden) = origin(editor, scale);

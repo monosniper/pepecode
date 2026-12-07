@@ -23,10 +23,8 @@ impl super::App {
         let (area, scale) = self.pane_frame()?;
         let point = (self.mouse.at.x, self.mouse.at.y);
         let input = prompt.field.input();
-        if self.mouse.zone != super::Zone::Pane {
-            return None;
-        }
         match prompt.ask {
+            _ if !matches!(self.mouse.zone, super::Zone::Pane | super::Zone::Status) => None,
             Ask::Find => self.painter.findbar_input(point, scale, area, input),
             Ask::Grep | Ask::File | Ask::Symbol => {
                 let compact = prompt.ask != Ask::Grep;
@@ -34,17 +32,30 @@ impl super::App {
                     .finder_input(point, scale, (area, compact), input)
             }
             // Остальные строки ввода - в строке статуса, следом за подписью.
-            _ => {
-                let top = crate::paint::text_height(area.height, scale) as f64;
-                if point.1 < top || point.1 >= area.height as f64 {
-                    return None;
-                }
-                let (status, aside) = (self.status(), self.aside());
-                let (left, room) = (self.painter).status_field(area.width, scale, &status, &aside);
+            _ if self.mouse.zone == super::Zone::Status => {
+                let line = self.status_line();
+                let status = crate::paint::Status {
+                    path: &line.path,
+                    problems: (0, 0),
+                    text: &line.text,
+                    input: Some(input),
+                    items: &line.items,
+                    served: line.served,
+                    position: &line.position,
+                };
+                let width = self.surface.as_ref()?.window().inner_size().width as usize;
+                let (left, room) = self.painter.status_field(width, scale, &status);
                 let cell = self.painter.cell_width(scale);
 
-                Some(crate::paint::input_at(input, point.0, left, room, cell))
+                Some(crate::paint::input_at(
+                    input,
+                    self.mouse.window.x,
+                    left,
+                    room,
+                    cell,
+                ))
             }
+            _ => None,
         }
     }
 

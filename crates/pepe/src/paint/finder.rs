@@ -1,9 +1,7 @@
 //! Окошки поиска посреди редактора: по проекту - строка ввода, список найденных строк
 //! и предпросмотр файла выбранной строки; файла и символа - строка ввода и список.
 
-use super::{
-    Area, Canvas, Face, Hover, Painter, draw_tinted, icons, labels::label, line_height, text_height,
-};
+use super::{Area, Canvas, Face, Hover, Painter, draw_tinted, icons, labels::label, line_height};
 
 /// Наибольшая ширина окошка в ячейках и поля окошка от краёв редактора в строках.
 const WIDTH: usize = 120;
@@ -59,7 +57,7 @@ impl Painter {
             .saturating_sub(4)
             .min(WIDTH);
         let width = columns as f32 * cell;
-        let lines = text_height(area.height, scale) / line;
+        let lines = area.height / line;
         let body = lines.saturating_sub(2 * MARGIN + HEAD + 1);
         // Окошко без предпросмотра (поиск файла и символа) - весь его рост под список, но не
         // выше 20 строк.

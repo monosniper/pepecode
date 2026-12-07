@@ -391,22 +391,20 @@ impl App {
             }
             return;
         }
-        // Шапка возвращает дерево на место списка; над деревом она открывает список проектов,
-        // а в окне просмотра - список изменённых файлов.
-        let row = paint::row_height(scale) as f64;
-        let above = self.head_rows() as f64 * row;
+        // Шапка переключает дерево и список, кнопка в ней создаёт файл.
+        let above = self.head_height(scale) as f64;
         if at < above {
-            return match (
-                std::mem::take(&mut self.find.listing),
-                self.review.base.is_some(),
-            ) {
-                (true, _) => self.redraw(),
-                (false, true) => self.review(true),
-                (false, false) if at >= row => self.ask(Ask::Checkout),
-                (false, false) => self.project_menu(),
+            return match self.mouse.hot {
+                paint::Hover::Head(paint::HeadSpot::Add) => self.ask_create(),
+                paint::Hover::Head(paint::HeadSpot::Segment(0)) => {
+                    self.find.listing = false;
+                    self.redraw();
+                }
+                paint::Hover::Head(_) if self.review.base.is_some() => self.review(true),
+                _ => {}
             };
         }
-        let y = at - above;
+        let (y, row) = (at - above, paint::row_height(scale) as f64);
         if self.find.listing {
             let row = (self.find.hits_scroll).row_at(y, row);
 
@@ -531,7 +529,7 @@ impl App {
             let height = layout(window, self.split).panel.height;
             let scale = scale(window, self.split);
             // Сверху панели - шапка просмотра, внизу - подвал с кнопкой настроек.
-            let taken = self.head_rows() * paint::row_height(scale) + paint::footer_height(scale);
+            let taken = self.head_height(scale) + paint::footer_height(scale);
 
             paint::tree_page(height.saturating_sub(taken), scale)
         })
@@ -558,7 +556,8 @@ impl App {
         let width = layout(window, self.split).tabs.width;
         let rows = self.painter.tab_rows(scale, &self.tabs, width);
         let page = rows.min(paint::TAB_ROWS);
-        let show = show.then(|| (self.painter).tab_row(self.active, scale, &self.tabs, width));
+        // Ряд показанной вкладки - нижний.
+        let show = show.then_some(rows - 1);
         let top = tab_top(self.tab_top, shift, rows, page, show);
         self.split.tab_rows = page;
 
@@ -575,7 +574,13 @@ impl App {
             self.mouse.window.x - tabs.left as f64,
             self.mouse.window.y - tabs.top as f64,
         );
-        let hit = (self.painter).tab_at(point, scale, &self.tabs, tabs.width, self.tab_top);
+        let hit = (self.painter).tab_at(
+            point,
+            scale,
+            &self.tabs,
+            (tabs.width, self.tab_top),
+            self.active,
+        );
 
         hit.map(|(index, _)| index)
     }
@@ -591,7 +596,8 @@ impl App {
             self.mouse.window.x - tabs.left as f64,
             self.mouse.window.y - tabs.top as f64,
         );
-        let hit = (self.painter).tab_at(point, scale, &self.tabs, width, self.tab_top);
+        let hit =
+            (self.painter).tab_at(point, scale, &self.tabs, (width, self.tab_top), self.active);
         self.focus(false);
         match hit {
             Some((index, true)) => self.close(index),

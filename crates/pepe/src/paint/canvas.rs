@@ -137,6 +137,33 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+
+    /// Закрашивает цветом `color` квадрат со стороной `radius` от точки `center` в сторону
+    /// `toward` (знаки по осям) вне круга радиуса `radius` с центром в ней: скруглённый угол
+    /// снаружи и вогнутый угол изнутри; край сглажен на ширину пикселя.
+    pub(super) fn fillet(
+        &mut self,
+        (x, y): (f32, f32),
+        radius: f32,
+        (right, down): (f32, f32),
+        color: u32,
+    ) {
+        let (x0, x1) = (x.min(x + right * radius), x.max(x + right * radius));
+        let (y0, y1) = (y.min(y + down * radius), y.max(y + down * radius));
+        let first = x0.floor().max(0.0) as usize;
+        let last = (x1.ceil().max(0.0) as usize).min(self.area.width);
+        for row in y0.floor().max(0.0) as usize..y1.ceil().max(0.0) as usize {
+            let Some(pixels) = self.row(row).get_mut(first..last.max(first)) else {
+                continue;
+            };
+            let rise = row as f32 + 0.5 - y;
+            for (column, pixel) in pixels.iter_mut().enumerate() {
+                let run = (first + column) as f32 + 0.5 - x;
+                let outside = (run.hypot(rise) - radius + 0.5).clamp(0.0, 1.0);
+                *pixel = blend(*pixel, color, (outside * 255.0) as u32);
+            }
+        }
+    }
 }
 
 /// Смешивает цвета 0x00RRGGBB; `alpha` от 0 (`under`) до 255 (`over`).

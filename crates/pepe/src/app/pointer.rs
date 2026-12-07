@@ -230,9 +230,15 @@ impl App {
             Zone::AsideGrip => return self.mouse.sizing = true,
             Zone::BlameGrip => return self.mouse.blame_sizing = true,
             Zone::Title(button) => return self.title_press(button, event_loop),
+            // Двойное нажатие на границе возвращает панели ширину по умолчанию.
+            Zone::Grip if self.mouse.grip_clicks.press(Instant::now(), ()) > 1 => {
+                self.split.panel = super::PANEL_WIDTH;
+                return self.redraw();
+            }
             Zone::Grip => return self.mouse.resizing = true,
             Zone::Panel => return self.pick(),
             Zone::Tabs => return self.tab(),
+            Zone::Status => return,
             Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
             // Пока на экране вопрос о файле, текст под ним не нажимается.
@@ -296,6 +302,8 @@ impl App {
         let now = Instant::now();
         let double = self.mouse.title_clicks.press(now, ()) > 1;
         match button {
+            Some(paint::Button::Project) => return self.project_menu(),
+            Some(paint::Button::Branch) => return self.ask(super::Ask::Checkout),
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
             Some(paint::Button::Close) => {
@@ -348,31 +356,43 @@ impl App {
         let (layout, at) = (layout(window, self.split), self.mouse.window);
         let scale = scale(window, self.split);
         let size = window.inner_size();
-        let zone = if let Some(direction) =
-            edge(at, (size.width, size.height), scale).filter(|_| !window.is_maximized())
-        {
-            Zone::Edge(direction)
-        } else if at.y < layout.title.height as f64 {
-            Zone::Title(paint::title_button(at.x, layout.title.width, scale))
-        } else if paint::on_grip(at.x, layout.panel.width, scale) {
-            Zone::Grip
-        } else if at.x < layout.panel.width as f64 {
-            Zone::Panel
-        } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
-            Zone::Tabs
-        } else if layout.blame.width > 0
-            && paint::on_grip(at.x - layout.blame.left as f64, layout.blame.width, scale)
-        {
-            Zone::BlameGrip
-        } else if paint::on_grip(at.x - layout.pane.left as f64, layout.pane.width, scale)
-            && layout.preview.width > 0
-        {
-            Zone::AsideGrip
-        } else if layout.preview.width > 0 && at.x >= layout.preview.left as f64 {
-            Zone::Aside
-        } else {
-            Zone::Pane
-        };
+        let zone =
+            if let Some(direction) =
+                edge(at, (size.width, size.height), scale).filter(|_| !window.is_maximized())
+            {
+                Zone::Edge(direction)
+            } else if at.y < layout.title.height as f64 {
+                let (project, branch) = self.heading();
+                let heading = paint::Heading {
+                    project: &project,
+                    branch: &branch,
+                };
+                let button = (self.painter).title_button(at.x, layout.title.width, scale, heading);
+                // В окне просмотра ветку не переключают.
+                Zone::Title(button.filter(|button| {
+                    *button != paint::Button::Branch || self.review.base.is_none()
+                }))
+            } else if at.y >= layout.status.top as f64 {
+                Zone::Status
+            } else if paint::on_grip(at.x, layout.panel, scale) {
+                Zone::Grip
+            } else if at.x < (layout.panel.left + layout.panel.width) as f64 {
+                Zone::Panel
+            } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
+                Zone::Tabs
+            } else if layout.blame.width > 0
+                && paint::on_edge(at.x - layout.blame.left as f64, layout.blame.width, scale)
+            {
+                Zone::BlameGrip
+            } else if paint::on_edge(at.x - layout.pane.left as f64, layout.pane.width, scale)
+                && layout.preview.width > 0
+            {
+                Zone::AsideGrip
+            } else if layout.preview.width > 0 && at.x >= layout.preview.left as f64 {
+                Zone::Aside
+            } else {
+                Zone::Pane
+            };
         // Подсветка кнопки окна следует за указателем.
         let titled = |zone| matches!(zone, Zone::Title(_));
         let old = std::mem::replace(&mut self.mouse.zone, zone);
@@ -408,21 +428,33 @@ impl App {
                     return (Hover::Footer, true);
                 }
                 let line = paint::row_height(scale) as f64;
-                let head = self.head_rows() as f64 * line;
+                let head = self.head_height(scale) as f64;
                 if y < head {
-                    return (Hover::Header((y / line) as usize), true);
+                    let spot =
+                        (self.painter).head_at((x, y), panel.width, scale, self.head().view());
+                    return (spot.map_or(Hover::Nothing, Hover::Head), spot.is_some());
                 }
                 let row = match self.find.listing {
                     true => self.find.hits_scroll.row_at(y - head, line),
                     false => paint::tree_row(y - head, scale, &self.tree),
                 };
+                let rows = match self.find.listing {
+                    true => self.find.hits.len(),
+                    false => self.tree.nodes().len(),
+                };
 
-                (Hover::Row(row), false)
+                (Hover::Row(row), row < rows)
             }
             Zone::Tabs => {
                 let tabs = layout.tabs;
                 let point = (at.x - tabs.left as f64, at.y - tabs.top as f64);
-                let hit = (self.painter).tab_at(point, scale, &self.tabs, tabs.width, self.tab_top);
+                let hit = (self.painter).tab_at(
+                    point,
+                    scale,
+                    &self.tabs,
+                    (tabs.width, self.tab_top),
+                    self.active,
+                );
 
                 match hit {
                     Some((index, close)) => (Hover::Tab(index, close), true),
@@ -873,6 +905,8 @@ pub(super) struct Mouse {
     pub(super) clicks: Clicks<Cursor>,
     /// Нажатия в заголовке окна: второе подряд разворачивает окно.
     pub(super) title_clicks: Clicks<()>,
+    /// Нажатия на границе панели файлов: двойное возвращает ширину по умолчанию.
+    pub(super) grip_clicks: Clicks<()>,
     pub(super) modifiers: ModifiersState,
     /// Протяжка выделения в поле ввода окошка и нажатия в нём: второе подряд в то же место
     /// выделяет слово.
@@ -899,6 +933,7 @@ impl Default for Mouse {
             panning: None,
             clicks: Clicks::default(),
             title_clicks: Clicks::default(),
+            grip_clicks: Clicks::default(),
             modifiers: ModifiersState::empty(),
             input_drag: false,
             input_clicks: Clicks::default(),

@@ -230,7 +230,7 @@ impl App {
         self.redraw();
     }
 
-    /// Щелчок по имени проекта над деревом: недавние проекты (открываются в этом окне) и выбор
+    /// Щелчок по кнопке проекта в заголовке: недавние проекты (открываются в этом окне) и выбор
     /// папки (она открывается в новом окне).
     pub(super) fn project_menu(&mut self) {
         let root = self.tree.root();
@@ -244,14 +244,12 @@ impl App {
             .map(|(path, label)| ((label.clone(), "в этом окне".to_owned()), path.clone()))
             .unzip();
         rows.push(("Открыть папку…".into(), "в новом окне · Ctrl+O".into()));
-        // Список встаёт под строкой с именем проекта, у точки нажатия.
+        // Список встаёт под заголовком, у точки нажатия.
         let Some(surface) = &self.surface else {
             return;
         };
-        let window = surface.window();
-        let panel = layout(window, self.split).panel;
-        let line = paint::row_height(scale(window, self.split)) as f64;
-        let at = (self.mouse.window.x, panel.top as f64 + line);
+        let top = layout(surface.window(), self.split).title.height;
+        let at = (self.mouse.window.x, top as f64);
         self.menu = Some(Menu::new(at, rows, Kind::Projects(projects)).over_window());
         self.redraw();
     }

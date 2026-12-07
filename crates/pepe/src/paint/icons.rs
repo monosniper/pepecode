@@ -6,12 +6,13 @@ pub const FAMILY: &str = "Symbols Nerd Font Mono";
 
 pub const CHEVRON_RIGHT: char = '\u{eab6}';
 pub const CHEVRON_DOWN: char = '\u{eab4}';
-pub const CLOSE: char = '\u{ea76}';
 pub const SETTINGS: char = '\u{e615}';
-/// Точка на вкладке файла с несохранёнными правками.
-pub const DIRTY: char = '\u{ea71}';
 pub const FOLDER: char = '\u{ea83}';
 pub const FOLDER_OPEN: char = '\u{eaf7}';
+pub const ADD: char = '\u{ea60}';
+pub const ERROR: char = '\u{ea87}';
+pub const WARNING: char = '\u{ea6c}';
+pub const BRANCH: char = '\u{f418}';
 const FILE: char = '\u{ea7b}';
 
 /// Иконки по имени файла целиком (без учёта регистра): имена и знак.
@@ -107,12 +108,14 @@ mod tests {
         let ui = [
             CHEVRON_RIGHT,
             CHEVRON_DOWN,
-            CLOSE,
             SETTINGS,
-            DIRTY,
             FOLDER,
             FOLDER_OPEN,
             FILE,
+            ADD,
+            ERROR,
+            WARNING,
+            BRANCH,
         ];
         for sign in files.chain(ui) {
             assert!(painter.has_glyph(sign), "нет знака {sign:?}");

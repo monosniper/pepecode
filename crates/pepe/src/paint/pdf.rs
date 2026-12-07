@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Canvas, Face, Hover, Painter, line_height, text_height};
+use super::{Canvas, Face, Hover, Painter, line_height};
 use crate::picture::Picture;
 
 /// Страницы PDF для отрисовки.
@@ -44,7 +44,7 @@ impl Painter {
             top,
         } = pages;
         let theme = self.theme;
-        let height = text_height(canvas.area.height, scale);
+        let height = canvas.area.height;
         canvas.fill(0.0, canvas.area.width as f32, 0, height, theme.background);
         let mut part = canvas.part(0, 0, canvas.area.width, height);
         let top = top.round() as i64;
@@ -88,7 +88,7 @@ impl Painter {
             current,
         } = strip;
         let theme = self.theme;
-        let height = text_height(canvas.area.height, scale);
+        let height = canvas.area.height;
         let line = line_height(scale);
         let right = canvas.area.width as f32;
         canvas.fill(left as f32, right, 0, height, theme.chrome);

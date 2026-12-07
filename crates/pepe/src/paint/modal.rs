@@ -1,6 +1,6 @@
 //! Окошко вопроса посреди редактора: заголовок, пояснение и кнопки.
 
-use super::{Area, Canvas, Face, Hover, Painter, line_height, text_height};
+use super::{Area, Canvas, Face, Hover, Painter, line_height};
 
 /// Строки окошка: отступ, заголовок, пояснение, отступ, кнопки, отступ.
 const ROWS: usize = 6;
@@ -39,7 +39,7 @@ impl Painter {
         let width = (inner + 2 * MARGIN) as f32 * cell;
         let height = ROWS * line_height(scale);
         let left = ((area.width as f32 - width) / 2.0).max(0.0);
-        let top = ((text_height(area.height, scale) as i32 - height as i32) / 3).max(0);
+        let top = ((area.height as i32 - height as i32) / 3).max(0);
         // Кнопки прижаты к правому краю.
         let mut right = left + width - MARGIN as f32 * cell;
         let mut places: Vec<(f32, f32)> = buttons

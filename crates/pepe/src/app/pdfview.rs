@@ -248,7 +248,7 @@ impl App {
             left: strip.saturating_sub(width) / 2,
             width,
             gap: line / 2,
-            view: paint::text_height(area.height, scale),
+            view: area.height,
             line,
             strip,
             thumb,

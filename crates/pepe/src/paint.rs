@@ -1,5 +1,5 @@
-//! Отрисовщик окна: шрифты, шейпинг и кэши разложенного, рисование глифов, кадр редактора
-//! со строкой статуса и полосой прокрутки. Холст - `canvas`, текст редактора - `text`.
+//! Отрисовщик окна: шрифты, шейпинг и кэши разложенного, рисование глифов, кадр редактора,
+//! полоса прокрутки и строка статуса. Холст - `canvas`, текст редактора - `text`.
 
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
@@ -39,7 +39,8 @@ pub use archive::archive_rows;
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
 pub use chrome::{
-    Layout, TAB_ROWS, footer_height, layout, on_grip, row_height, tree_page, tree_row,
+    Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, on_edge, on_grip, panel_width,
+    row_height, tree_page, tree_row,
 };
 pub use finder::{FinderView, Row as FoundRow};
 pub use form::{Card, Control, Field, Spot};
@@ -49,7 +50,7 @@ pub use pdf::{PdfPages, PdfStrip};
 pub use popup::{POPUP_ROWS, PopupView, widest};
 use text::{Row, rows_from};
 pub use text::{cursor_column, gutter_cells};
-pub use title::{Button, title_button, title_height};
+pub use title::{Button, Heading, title_height};
 pub use welcome::{welcome_fit, welcome_row};
 
 /// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
@@ -99,13 +100,32 @@ pub fn input_at(input: Input, x: f64, left: f32, room: usize, cell: f32) -> usiz
     (input.start(room) + column).min(input.text.chars().count())
 }
 
+/// Строка статуса для отрисовки.
+#[derive(Clone, Copy)]
+pub struct Status<'a> {
+    /// Путь показанного файла от корня проекта.
+    pub path: &'a str,
+    /// Ошибки и предупреждения в показанном файле.
+    pub problems: (usize, usize),
+    /// Сообщение, фоновая работа или подпись строки ввода.
+    pub text: &'a str,
+    /// Строка ввода: стоит следом за `text`.
+    pub input: Option<Input<'a>>,
+    /// Пункты справа перед позицией: язык и сервер, кодировка, перевод строки, отступ.
+    pub items: &'a [String],
+    /// Работает ли языковой сервер показанного файла: точка перед первым пунктом.
+    pub served: bool,
+    /// Позиция курсора или её замена у вкладки не с текстом.
+    pub position: &'a str,
+}
+
 /// Нажимаемое место под указателем: оно подсвечено.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Hover {
     #[default]
     Nothing,
-    /// Строка шапки панели файлов.
-    Header(usize),
+    /// Сегмент или кнопка шапки панели файлов.
+    Head(HeadSpot),
     /// Строка дерева или списка панели, номер в дереве или списке.
     Row(usize),
     /// Вкладка; `true` - указатель на её знаке закрытия.
@@ -143,6 +163,16 @@ const ROW: f32 = 24.0;
 const STATUS: f32 = 24.0;
 const HEAD: f32 = 36.0;
 
+/// Подложки на раме поверх `chrome` (доли `text` из 255): под указателем (`fill-hover`),
+/// нажатое и включённое (`fill-active`).
+const FILL_HOVER: u32 = 0x0d;
+const FILL_ACTIVE: u32 = 0x29;
+
+/// Подложка на раме: `text` долей `alpha` поверх `chrome`.
+fn on_frame(theme: &Theme, alpha: u32) -> u32 {
+    blend(theme.chrome, theme.text, alpha)
+}
+
 /// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
 fn size(pixels: f32, scale: f32) -> usize {
     ((pixels * scale).round() as usize).max(1)
@@ -159,16 +189,22 @@ pub enum Face {
     Strong,
     /// Строка статуса и подписи (`ui-caption`).
     Caption,
+    /// Сегменты переключателей (`ui-label`).
+    Label,
+    /// Счётчики, git-буквы, даты в колонке авторов (`code-micro`).
+    Small,
     /// Знаки шрифта иконок.
     Icon,
 }
 
 impl Face {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Code,
         Self::Body,
         Self::Strong,
         Self::Caption,
+        Self::Label,
+        Self::Small,
         Self::Icon,
     ];
 
@@ -179,6 +215,8 @@ impl Face {
             Self::Body => ("Onest", 13.0, 18.0, 400),
             Self::Strong => ("Onest", 13.0, 18.0, 560),
             Self::Caption => ("Onest", 12.0, 16.0, 400),
+            Self::Label => ("Onest", 12.0, 16.0, 560),
+            Self::Small => ("JetBrains Mono", 11.0, 16.0, 400),
             Self::Icon => (icons::FAMILY, 14.0, LINE_HEIGHT, 400),
         }
     }
@@ -205,8 +243,9 @@ const FOLD: f32 = 1.5;
 const MARK_LEFT: f32 = 4.0;
 const MARK: f32 = 2.0;
 const CURSOR_WIDTH: f32 = 2.0;
-/// Отступ текста строки статуса от краёв.
-const STATUS_LEFT: f32 = 8.0;
+/// Отступ текста строки статуса от краёв и промежуток между её пунктами.
+const STATUS_LEFT: f32 = 12.0;
+const STATUS_GAP: f32 = 12.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
 /// Надпись на месте текста файла, который не читается как текст.
@@ -314,34 +353,31 @@ impl Painter {
     }
 
     /// Рисует редактор: текст файла (или картинку по `shot`, или надпись `note` посреди
-    /// вкладки не с текстом) и под ним строку статуса: слева `status` и следом поле `input`,
-    /// справа `aside`; `caret` - рисовать ли курсор.
+    /// вкладки не с текстом); `caret` - рисовать ли курсор.
     pub fn pane(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (editor, decor, shot, note): (Option<&Editor>, &Decor, Option<Shot>, Option<&str>),
         caret: bool,
-        (status, aside, input): (&str, &str, Option<Input>),
     ) {
         self.labels.next_frame();
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
-        let status_top = text_height(height, scale) as i32;
         match editor {
             Some(editor) if editor.buffer().is_supported() => {
                 self.text(canvas, scale, editor, decor, caret);
             }
             Some(_) if let Some(shot) = shot => {
-                self.image(canvas, scale, status_top as usize, shot);
+                self.image(canvas, scale, height, shot);
             }
             Some(_) => {
                 let note = note.unwrap_or(UNSUPPORTED);
                 let laid =
                     labels::label(&mut self.labels, &mut self.fonts, Face::Code, note, scale);
                 let left = ((width as f32 - laid.width) / 2.0).max(0.0);
-                let top = (status_top - line_height(scale) as i32) / 2;
+                let top = (height as i32 - line_height(scale) as i32) / 2;
                 draw(
                     canvas,
                     &mut self.fonts,
@@ -354,47 +390,108 @@ impl Painter {
             }
             None => {}
         }
-        let status_height = size(STATUS, scale);
-        canvas.fill(0.0, width as f32, status_top, status_height, theme.chrome);
-        let text_top = Face::Caption.centered(status_top, status_height, scale);
-        let left = STATUS_LEFT * scale;
+    }
+
+    /// Рисует строку статуса во всю ширину окна: слева путь файла, счётчики замечаний и
+    /// сообщение (при строке ввода - её подпись и поле), справа пункты и позиция курсора.
+    pub fn status(&mut self, canvas: &mut Canvas, scale: f32, status: &Status) {
+        let theme = self.theme;
+        let Area { width, height, .. } = canvas.area;
+        canvas.fill(0.0, width as f32, 0, height, theme.chrome);
+        let top = Face::Caption.centered(0, height, scale);
+        let icon_top = Face::Icon.centered(0, height, scale);
+        let (pad, gap) = (STATUS_LEFT * scale, STATUS_GAP * scale);
+        let mut left = pad;
+        if !status.path.is_empty() {
+            left += self.write(
+                canvas,
+                scale,
+                Face::Caption,
+                status.path,
+                (left, top),
+                theme.dim,
+            );
+            left += gap;
+        }
+        let (errors, warnings) = status.problems;
+        let counters = [
+            (errors, icons::ERROR, theme.error),
+            (warnings, icons::WARNING, theme.warning),
+        ];
+        for (count, sign, color) in counters.into_iter().filter(|counter| counter.0 > 0) {
+            self.sign(canvas, scale, sign, left, icon_top, color);
+            left += self.sign_width(scale, sign) + 4.0 * scale;
+            let count = count.to_string();
+            left += self.write(
+                canvas,
+                scale,
+                Face::Caption,
+                count,
+                (left, top),
+                theme.muted,
+            );
+            left += gap;
+        }
         self.write(
             canvas,
             scale,
             Face::Caption,
-            status,
-            (left, text_top),
+            status.text,
+            (left, top),
             theme.muted,
         );
-        // Справа - то, что относится к выделению.
-        let right = width as f32 - self.measure(Face::Caption, aside, scale) - left;
+        let mut right = width as f32 - pad;
+        right -= self.measure(Face::Caption, status.position, scale);
         self.write(
             canvas,
             scale,
             Face::Caption,
-            aside,
-            (right, text_top),
-            theme.muted,
+            status.position,
+            (right, top),
+            theme.accent,
         );
-        if let Some(input) = input {
-            let (left, room) = self.status_field(width, scale, status, aside);
-            let top = Face::Code.centered(status_top, status_height, scale);
-            self.input(canvas, scale, (left, top), room, input);
+        for (index, item) in status.items.iter().enumerate().rev() {
+            right -= gap + self.measure(Face::Caption, item, scale);
+            self.write(
+                canvas,
+                scale,
+                Face::Caption,
+                item,
+                (right, top),
+                theme.muted,
+            );
+            // Работающий языковой сервер - зелёная точка перед первым пунктом.
+            if index == 0 && status.served {
+                let side = size(6.0, scale);
+                let dot = right - 6.0 * scale - side as f32;
+                let dot_top = (height as i32 - side as i32) / 2;
+                canvas.round(
+                    (dot, dot + side as f32),
+                    dot_top,
+                    side,
+                    side as f32,
+                    theme.success,
+                );
+            }
+        }
+        if let Some(input) = status.input {
+            let (field, room) = self.status_field(width, scale, status);
+            let top = Face::Code.centered(0, height, scale);
+            self.input(canvas, scale, (field, top), room, input);
         }
     }
 
-    /// Поле ввода в строке статуса шириной `width` после подписи `status`: его левый край и
-    /// сколько символов в нём помещается до правой части `aside`.
-    pub fn status_field(
-        &mut self,
-        width: usize,
-        scale: f32,
-        status: &str,
-        aside: &str,
-    ) -> (f32, usize) {
+    /// Поле ввода в строке статуса шириной `width` после подписи `status.text`: его левый край
+    /// и сколько символов в нём помещается до пунктов справа.
+    pub fn status_field(&mut self, width: usize, scale: f32, status: &Status) -> (f32, usize) {
         let cell = self.cell_width(scale);
-        let left = STATUS_LEFT * scale + self.measure(Face::Caption, status, scale);
-        let right = width as f32 - self.measure(Face::Caption, aside, scale) - 2.0 * cell;
+        let gap = STATUS_GAP * scale;
+        let left = STATUS_LEFT * scale + self.measure(Face::Caption, status.text, scale);
+        let items = (status.items.iter())
+            .map(|item| self.measure(Face::Caption, item, scale) + gap)
+            .sum::<f32>();
+        let position = self.measure(Face::Caption, status.position, scale);
+        let right = width as f32 - STATUS_LEFT * scale - position - items - 2.0 * cell;
 
         (left, ((right - left) / cell).max(1.0) as usize)
     }
@@ -569,8 +666,8 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, face: Face) -> Lai
     // Basic берёт ширины глифов из исходного начертания вариативного шрифта, без веса: подписи
     // интерфейса раскладываются полным шейпингом, они в кэше.
     let shaping = match face {
-        Face::Body | Face::Strong | Face::Caption => Shaping::Advanced,
-        Face::Code | Face::Icon => Shaping::Basic,
+        Face::Body | Face::Strong | Face::Caption | Face::Label => Shaping::Advanced,
+        Face::Code | Face::Small | Face::Icon => Shaping::Basic,
     };
     let line = ShapeLine::new(fonts, &text, &attrs, shaping, TAB_WIDTH)
         .layout(
@@ -713,7 +810,7 @@ pub fn bar_left(width: usize, scale: f32) -> usize {
 /// Масштаб тот же, что у ползунка (`thumb`): высота делится на все ряды прокрутки и ряды
 /// экрана, поэтому строка с отметкой, когда она видна, стоит внутри ползунка на своём месте.
 pub fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) -> i32 {
-    let text = text_height(height, scale) as f64;
+    let text = height as f64;
     let visible = text / line_height(scale) as f64;
     let rows = (editor.rows().saturating_sub(1)) as f64 + visible;
     let y = editor.row_of(line) as f64 / rows.max(1.0) * text;
@@ -724,7 +821,7 @@ pub fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) -> i32 
 /// Верх и длина ползунка в редакторе высотой `height`, в пикселях: ход ползунка по области текста
 /// отвечает прокрутке от первой строки до последней. `None`, если прокручивать нечего.
 pub fn thumb(height: usize, scale: f32, editor: &Editor) -> Option<(f64, f64)> {
-    let height = text_height(height, scale) as f64;
+    let height = height as f64;
     let rows = height / line_height(scale) as f64;
     let last = (editor.rows() - 1) as f64;
     let length = (height * rows / (last + rows)).max(f64::from(THUMB_MIN * scale));
@@ -738,7 +835,7 @@ pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
     let Some((top, length)) = thumb(height, scale, editor) else {
         return 0.0;
     };
-    let travel = text_height(height, scale) as f64 - length;
+    let travel = height as f64 - length;
     let last = (editor.rows() - 1) as f64;
 
     (y.clamp(0.0, travel) - top) / travel * last
@@ -746,17 +843,12 @@ pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
 
 /// Число строк текста, целиком помещающихся в кадр высотой `height`, не меньше одной.
 pub fn page(height: usize, scale: f32) -> usize {
-    (text_height(height, scale) / line_height(scale)).max(1)
+    (height / line_height(scale)).max(1)
 }
 
 /// Высота строки кода.
 pub fn line_height(scale: f32) -> usize {
     Face::Code.line(scale)
-}
-
-/// Высота области текста в редакторе высотой `height`: всё выше строки статуса.
-pub fn text_height(height: usize, scale: f32) -> usize {
-    height.saturating_sub(size(STATUS, scale))
 }
 
 #[cfg(test)]
@@ -773,15 +865,14 @@ mod tests {
     const SELECTION: u32 = Theme::DARK.selection;
     const TEXT: u32 = Theme::DARK.text;
     const DIM: u32 = Theme::DARK.dim;
-    const MUTED: u32 = Theme::DARK.muted;
     const THUMB: u32 = Theme::DARK.thumb;
 
     const WIDTH: usize = 400;
     const ROW: usize = LINE_HEIGHT as usize;
 
-    /// Высота кадра в `rows` рядов, последний из которых - строка статуса.
+    /// Высота кадра в `rows` строк текста.
     fn tall(rows: usize) -> usize {
-        ROW * (rows - 1) + STATUS as usize
+        ROW * rows
     }
 
     #[test]
@@ -834,7 +925,6 @@ mod tests {
             scale,
             (Some(editor), decor, None, None),
             caret,
-            (" статус", "", None),
         );
 
         pixels
@@ -849,18 +939,20 @@ mod tests {
             caret: 200,
             selection: Some((190, 200)),
         };
-        let mut pixels = vec![0; WIDTH * tall(4)];
-        painter.pane(
-            &mut whole(&mut pixels, WIDTH),
-            1.0,
-            (None, &Decor::default(), None, None),
-            false,
-            (" Имя: ", "ищу…", Some(input)),
-        );
-        let top = text_height(tall(4), 1.0);
-        let status = &pixels[top * WIDTH..(top + ROW) * WIDTH];
+        let items = ["ищу…".to_owned()];
+        let status = Status {
+            path: "",
+            problems: (0, 0),
+            text: "Имя: ",
+            input: Some(input),
+            items: &items,
+            served: false,
+            position: "",
+        };
+        let mut pixels = vec![0; WIDTH * 24];
+        painter.status(&mut whole(&mut pixels, WIDTH), 1.0, &status);
         let columns = |color| {
-            let mut columns: Vec<usize> = (status.iter().enumerate())
+            let mut columns: Vec<usize> = (pixels.iter().enumerate())
                 .filter(|&(_, &pixel)| pixel == color)
                 .map(|(at, _)| at % WIDTH)
                 .collect();
@@ -868,10 +960,10 @@ mod tests {
             columns.dedup();
             columns
         };
-        let (left, room) = painter.status_field(WIDTH, 1.0, " Имя: ", "ищу…");
+        let (left, room) = painter.status_field(WIDTH, 1.0, &status);
         let cell = painter.cell_width(1.0);
         let caret = columns(painter.theme.cursor);
-        assert_eq!(caret, [(left + (room - 1) as f32 * cell) as usize]);
+        assert_eq!(caret, [(left + (room - 1) as f32 * cell).round() as usize]);
         assert!(
             *caret.last().unwrap() < WIDTH - painter.measure(Face::Caption, "ищу…", 1.0) as usize
         );
@@ -910,9 +1002,6 @@ mod tests {
                 .iter()
                 .all(|&pixel| pixel == BACKGROUND)
         );
-        assert!(area(&pixels, 3, 0..WIDTH).contains(&MUTED));
-        // Строка статуса на раме, не на фоне текста.
-        assert_eq!(area(&pixels, 3, 0..WIDTH).last(), Some(&Theme::DARK.chrome));
     }
 
     #[test]
@@ -1032,20 +1121,19 @@ mod tests {
                     cursor: Cursor { line, column },
                     select: false,
                 });
-                let mut pixels = vec![0; WIDTH * tall(6)];
+                let mut pixels = vec![0; WIDTH * tall(5)];
                 painter.pane(
                     &mut whole(&mut pixels, WIDTH),
                     1.0,
                     (Some(editor), &Decor::default(), None, None),
                     true,
-                    (" статус", "", None),
                 );
                 let row = &pixels[line * ROW * WIDTH..][..WIDTH];
                 let x = row.iter().position(|&pixel| pixel == CURSOR).unwrap();
                 let y = (line * ROW + ROW / 2) as f64;
 
                 assert_eq!(
-                    painter.locate(x as f64, y, tall(6), 1.0, editor),
+                    painter.locate(x as f64, y, tall(5), 1.0, editor),
                     Some(Cursor { line, column })
                 );
 
@@ -1072,13 +1160,12 @@ mod tests {
             cursor: Cursor { line: 1, column: 0 },
             select: false,
         });
-        let mut pixels = vec![0; WIDTH * tall(6)];
+        let mut pixels = vec![0; WIDTH * tall(5)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
         let ink = (plain[0] - 4..WIDTH)
             .find(|&x| (0..ROW).any(|y| pixels[y * WIDTH + x] != BACKGROUND))
@@ -1107,14 +1194,13 @@ mod tests {
         let stops = cursor_columns(&mut editor, &mut painter, 3, 10);
         editor.apply(Command::Scroll(2.5));
         painter.pane(
-            &mut whole(&mut vec![0; WIDTH * tall(6)], WIDTH),
+            &mut whole(&mut vec![0; WIDTH * tall(5)], WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
         // Строка 3 при прокрутке на 2.5 строки занимает пиксели с 11 по 32.
-        let locate = |x: f64| painter.locate(x, 20.0, tall(6), 1.0, &editor).unwrap();
+        let locate = |x: f64| painter.locate(x, 20.0, tall(5), 1.0, &editor).unwrap();
         let (left, right) = (stops[6] as f64, stops[7] as f64);
 
         assert_eq!(locate(left + 1.0), Cursor { line: 3, column: 6 });
@@ -1122,7 +1208,7 @@ mod tests {
         assert_eq!(locate(0.0), Cursor { line: 3, column: 0 });
         assert_eq!(
             painter
-                .locate(left, 5.0, tall(6), 1.0, &editor)
+                .locate(left, 5.0, tall(5), 1.0, &editor)
                 .unwrap()
                 .line,
             2
@@ -1145,13 +1231,12 @@ mod tests {
         };
         place(1, 3, false);
         place(3, 2, true);
-        let mut pixels = vec![0; WIDTH * tall(6)];
+        let mut pixels = vec![0; WIDTH * tall(5)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
         // Колонки кадра, закрашенные выделением в верхнем ряду пикселей строки `line`.
         let selected = |line: usize| -> Vec<usize> {
@@ -1213,16 +1298,15 @@ mod tests {
         let mut painter = Painter::new();
         let line = |painter: &Painter, editor: &Editor| {
             painter
-                .locate(60.0, 90.0, tall(6), 1.0, editor)
+                .locate(60.0, 90.0, tall(5), 1.0, editor)
                 .map(|cursor| cursor.line)
         };
-        let mut pixels = vec![0; WIDTH * tall(6)];
+        let mut pixels = vec![0; WIDTH * tall(5)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
         assert_eq!(line(&painter, &editor), Some(4));
 
@@ -1233,7 +1317,6 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
         assert_eq!(line(&painter, &editor), Some(11));
     }
@@ -1293,7 +1376,7 @@ mod tests {
         // Клик попадает в символ с учётом сдвига.
         let x = f64::from(gutter as f32 + 3.0 * cell + 1.0);
         assert_eq!(
-            painter.cell(x, 5.0, tall(4), 1.0, &editor),
+            painter.cell(x, 5.0, tall(3), 1.0, &editor),
             Some(Cursor {
                 line: 0,
                 column: 250
@@ -1368,11 +1451,10 @@ mod tests {
         let mut painter = Painter::new();
         let paint = |painter: &mut Painter, editor: &Editor| {
             painter.pane(
-                &mut whole(&mut vec![0; WIDTH * tall(4)], WIDTH),
+                &mut whole(&mut vec![0; WIDTH * tall(3)], WIDTH),
                 1.0,
                 (Some(editor), &Decor::default(), None, None),
                 true,
-                (" статус", "", None),
             );
         };
         editor.apply(Command::Shift(100.0));
@@ -1384,7 +1466,7 @@ mod tests {
         paint(&mut fresh, &editor);
 
         for x in [60.0, 200.0, 399.0] {
-            let cell = |painter: &Painter| painter.cell(x, 5.0, tall(4), 1.0, &editor);
+            let cell = |painter: &Painter| painter.cell(x, 5.0, tall(3), 1.0, &editor);
             assert_eq!(cell(&painter), cell(&fresh), "точка {x}");
         }
     }
@@ -1395,11 +1477,10 @@ mod tests {
         let mut painter = Painter::new();
         let paint = |painter: &mut Painter, editor: &Editor| {
             painter.pane(
-                &mut whole(&mut vec![0; WIDTH * tall(4)], WIDTH),
+                &mut whole(&mut vec![0; WIDTH * tall(3)], WIDTH),
                 1.0,
                 (Some(editor), &Decor::default(), None, None),
                 true,
-                (" статус", "", None),
             );
         };
         editor.apply(Command::Shift(72.0));
@@ -1413,8 +1494,8 @@ mod tests {
             for y in [5.0, 30.0] {
                 let found = |painter: &Painter| {
                     (
-                        painter.locate(x, y, tall(4), 1.0, &editor),
-                        painter.cell(x, y, tall(4), 1.0, &editor),
+                        painter.locate(x, y, tall(3), 1.0, &editor),
+                        painter.cell(x, y, tall(3), 1.0, &editor),
                     )
                 };
                 assert_eq!(found(&painter), found(&fresh), "точка {x}, {y}");
@@ -1422,7 +1503,7 @@ mod tests {
         }
         // За концом короткой строки, уехавшей за левый край, - её последний символ.
         assert_eq!(
-            painter.cell(300.0, 30.0, tall(4), 1.0, &editor),
+            painter.cell(300.0, 30.0, tall(3), 1.0, &editor),
             Some(Cursor { line: 1, column: 2 })
         );
     }
@@ -1440,13 +1521,12 @@ mod tests {
             select: true,
         });
         editor.apply(Command::Shift(28.5));
-        let mut pixels = vec![0; WIDTH * tall(4)];
+        let mut pixels = vec![0; WIDTH * tall(3)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
         let row = &pixels[..WIDTH];
 
@@ -1458,7 +1538,6 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
         let row = &pixels[..WIDTH];
         assert!(!row.contains(&SELECTION) && !row.contains(&CURSOR));
@@ -1490,13 +1569,12 @@ mod tests {
             },
             select: false,
         });
-        let mut pixels = vec![0; WIDTH * tall(4)];
+        let mut pixels = vec![0; WIDTH * tall(3)];
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
 
         assert!(!pixels.contains(&CURSOR));
@@ -1509,7 +1587,7 @@ mod tests {
         let stops = cursor_columns(&mut editor, &mut painter, 0, 7);
         let cell = |x: usize| {
             painter
-                .cell(x as f64, 5.0, tall(6), 1.0, &editor)
+                .cell(x as f64, 5.0, tall(5), 1.0, &editor)
                 .unwrap()
                 .column
         };
@@ -1526,13 +1604,12 @@ mod tests {
         let editor = editor("outside", "текст");
         let mut painter = Painter::new();
         painter.pane(
-            &mut whole(&mut vec![0; WIDTH * tall(4)], WIDTH),
+            &mut whole(&mut vec![0; WIDTH * tall(3)], WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
-        let locate = |x, y| painter.locate(x, y, tall(4), 1.0, &editor);
+        let locate = |x, y| painter.locate(x, y, tall(3), 1.0, &editor);
 
         assert_eq!(locate(0.0, 0.0), Some(Cursor { line: 0, column: 0 }));
         assert_eq!(locate(399.0, 10.0), Some(Cursor { line: 0, column: 5 }));
@@ -1573,7 +1650,6 @@ mod tests {
                 scale,
                 (Some(&editor), &Decor::default(), None, None),
                 true,
-                (" статус", "", None),
             );
             let mut edge = pixels[..WIDTH * 20]
                 .chunks(WIDTH)
@@ -1592,10 +1668,9 @@ mod tests {
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
-            (" статус", "", None),
         );
 
-        assert!(pixels.iter().all(|&pixel| pixel != BACKGROUND));
+        assert!(pixels.iter().all(|&pixel| pixel != 0));
     }
 
     #[test]
@@ -1616,8 +1691,8 @@ mod tests {
 
     #[test]
     fn thumb_travels_the_text_height_and_follows_the_pointer() {
-        // 13 строк текста и строка статуса; файл в 100 строк.
-        let (height, text) = (tall(14), (ROW * 13) as f64);
+        // 13 строк текста; файл в 100 строк.
+        let (height, text) = (tall(13), (ROW * 13) as f64);
         let mut editor = editor("thumb", &"строка\n".repeat(99));
         let (top, length) = thumb(height, 1.0, &editor).unwrap();
         assert_eq!((top, length), (0.0, text * 13.0 / 112.0));
@@ -1637,8 +1712,8 @@ mod tests {
         let one = self::editor("thumb-one", "строка");
         assert_eq!(thumb(height, 1.0, &one), None);
         // В окне ниже наименьшего ползунка его тоже нет.
-        assert_eq!(thumb(tall(2), 1.0, &long), None);
-        assert_eq!(thumb_scroll(5.0, tall(2), 1.0, &long), 0.0);
+        assert_eq!(thumb(tall(1), 1.0, &long), None);
+        assert_eq!(thumb_scroll(5.0, tall(1), 1.0, &long), 0.0);
     }
 
     #[test]
@@ -1652,7 +1727,7 @@ mod tests {
         let (top, left) = (top as usize, bar_left(WIDTH, 1.0) + BAR_INSET as usize);
 
         assert_eq!(pixels[..top * WIDTH], plain[..top * WIDTH]);
-        assert_eq!(pixels[ROW * 11 * WIDTH..], plain[ROW * 11 * WIDTH..]);
+        assert_eq!(pixels[ROW * 12 * WIDTH..], plain[ROW * 12 * WIDTH..]);
         // Концы ползунка скруглены: угол не закрашен, строка ниже скругления закрашена целиком.
         assert_eq!(pixels[top * WIDTH + left], plain[top * WIDTH + left]);
         let row = (top + 4) * WIDTH..(top + 5) * WIDTH;
@@ -1806,7 +1881,7 @@ mod tests {
 
     #[test]
     fn page_counts_whole_text_rows() {
-        assert_eq!(page(1013, 1.0), 49);
+        assert_eq!(page(1013, 1.0), 50);
         assert_eq!(page(10, 1.0), 1);
     }
 
@@ -1891,7 +1966,6 @@ mod tests {
                             1.0,
                             (Some(&editor), &decor, None, None),
                             true,
-                            (" статус", "", None),
                         );
 
                         started.elapsed().as_secs_f64() * 1e3
@@ -1918,7 +1992,6 @@ mod tests {
                         1.0,
                         (Some(&editor), &decor, None, None),
                         true,
-                        (" статус", "", None),
                     );
 
                     started.elapsed().as_secs_f64() * 1e3
@@ -1942,7 +2015,6 @@ mod tests {
                         1.0,
                         (Some(&editor), &decor, None, None),
                         true,
-                        (" статус", "", None),
                     );
 
                     started.elapsed().as_secs_f64() * 1e3
@@ -1976,7 +2048,6 @@ mod tests {
                             1.0,
                             (Some(&editor), &decor, None, None),
                             true,
-                            (" статус", "", None),
                         );
 
                         started.elapsed().as_secs_f64() * 1e3

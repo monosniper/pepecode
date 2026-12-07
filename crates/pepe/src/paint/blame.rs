@@ -2,7 +2,7 @@
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Face, Painter, line_height, text_height};
+use super::{Area, Canvas, Face, Painter, line_height};
 use crate::git::Blames;
 
 impl Painter {
@@ -15,7 +15,7 @@ impl Painter {
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
         let (first, hidden) = super::rows_from(top, line_height);
-        let rows = (text_height(height, scale) + hidden).div_ceil(line_height);
+        let rows = (height + hidden).div_ceil(line_height);
         let fit = ((width as f32 / cell) as usize).saturating_sub(2);
         let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));
         for (place, line) in shown.enumerate() {
@@ -28,14 +28,5 @@ impl Painter {
             let y = (place * line_height) as i32 - hidden as i32;
             self.write(canvas, scale, Face::Code, text, (cell, y), theme.dim);
         }
-        // Под колонкой продолжается строка статуса.
-        let status = text_height(height, scale);
-        canvas.fill(
-            0.0,
-            width as f32,
-            status as i32,
-            height - status,
-            theme.chrome,
-        );
     }
 }

@@ -262,6 +262,20 @@ impl App {
         }
     }
 
+    /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
+    /// просматривается. Без проекта кнопок нет.
+    pub(super) fn heading(&self) -> (String, String) {
+        let Some(name) = self.tree.root().file_name().filter(|_| self.has_project()) else {
+            return (String::new(), String::new());
+        };
+        let branch = match (&self.review.label, self.review.base.is_some()) {
+            (Some(label), true) => label.clone(),
+            _ => self.review.head.clone(),
+        };
+
+        (name.to_string_lossy().into_owned(), branch)
+    }
+
     /// Заголовок окна: имя каталога проекта.
     pub(super) fn title(&self) -> String {
         match self.tree.root().file_name() {

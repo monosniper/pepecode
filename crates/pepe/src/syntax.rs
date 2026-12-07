@@ -311,6 +311,39 @@ impl Language {
         })
     }
 
+    /// Название языка для людей: в строке статуса.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Php => "PHP",
+            Self::JavaScript => "JavaScript",
+            Self::TypeScript => "TypeScript",
+            Self::Tsx => "TSX",
+            Self::Rust => "Rust",
+            Self::Html => "HTML",
+            Self::Json => "JSON",
+            Self::Css => "CSS",
+            Self::Sql => "SQL",
+            Self::Markdown => "Markdown",
+            Self::Yaml => "YAML",
+            Self::Shell => "Shell",
+            Self::Make => "Makefile",
+            Self::Toml => "TOML",
+            Self::Xml => "XML",
+            Self::Python => "Python",
+            Self::Go => "Go",
+            Self::Ini => "INI",
+            Self::Java => "Java",
+            Self::C => "C",
+            Self::Cpp => "C++",
+            Self::Lua => "Lua",
+            Self::Diff => "Diff",
+            Self::Graphql => "GraphQL",
+            Self::Ruby => "Ruby",
+            Self::Twig => "Twig",
+            Self::Po => "gettext",
+        }
+    }
+
     /// Имя языка, каким его знают языковые серверы.
     pub fn id(self) -> &'static str {
         match self {

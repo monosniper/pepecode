@@ -60,50 +60,37 @@ const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
 const SPIN: Duration = Duration::from_millis(120);
 
 impl App {
-    /// Сколько строк в шапке панели файлов: для попадания указателя.
-    pub(super) fn head_rows(&self) -> usize {
-        self.head().len()
+    /// Высота шапки панели файлов: без проекта шапки нет.
+    pub(super) fn head_height(&self, scale: f32) -> usize {
+        match self.has_project() {
+            true => crate::paint::footer_height(scale),
+            false => 0,
+        }
     }
 
-    /// Строки шапки панели файлов. В окне просмотра - что просматривается и сколько файлов
-    /// изменено; над списком на месте дерева - как вернуть дерево. Иначе шапки нет.
-    pub(super) fn head(&self) -> Vec<String> {
-        let Some(label) = self
-            .review
-            .label
-            .as_ref()
-            .filter(|_| self.review.base.is_some())
-        else {
-            // Над списком на месте дерева - что это за список и как вернуть дерево.
-            return match self.find.listing {
-                true => vec![
-                    format!("Список: {}", self.find.hits.len()),
-                    "‹ к дереву проекта · Esc".into(),
-                ],
-                // Над деревом - имя проекта: щелчок по нему открывает список проектов.
-                false => match self.tree.root().file_name() {
-                    Some(name) => {
-                        let project = format!("{} ▾", name.to_string_lossy());
-                        // Вторая строка - текущая ветка: щелчок по ней открывает переключение.
-                        let branch = (!self.review.head.is_empty())
-                            .then(|| format!("ветка: {} ▾", self.review.head));
-
-                        std::iter::once(project).chain(branch).collect()
-                    }
-                    None => Vec::new(),
-                },
-            };
+    /// Шапка панели файлов: дерево проекта и, в окне просмотра, изменённые файлы; над списком
+    /// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта
+    /// шапки нет.
+    pub(super) fn head(&self) -> PanelHead {
+        if !self.has_project() {
+            return PanelHead::default();
+        }
+        let files = ("Файлы".to_owned(), None);
+        let reviewed = self.review.label.is_some() && self.review.base.is_some();
+        let second = match reviewed {
+            true => ("Изменения".to_owned(), Some(self.review.reviewed_files)),
+            false => ("Список".to_owned(), Some(self.find.hits.len())),
         };
-        let view = if self.find.listing {
-            "только изменённые"
-        } else {
-            "весь проект"
+        let segments = match reviewed || self.find.listing {
+            true => vec![files, second],
+            false => vec![files],
         };
 
-        vec![
-            label.clone(),
-            format!("изменено файлов: {} · {view}", self.review.reviewed_files),
-        ]
+        PanelHead {
+            segments,
+            on: usize::from(self.find.listing),
+            add: !reviewed && !self.find.listing,
+        }
     }
 
     /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
@@ -130,32 +117,6 @@ impl App {
         Some((frame as usize, since + SPIN * (frame + 1)))
     }
 
-    /// Правая часть строки статуса: сколько выделено символов и строк.
-    /// При строке ввода - подпись фоновой работы.
-    pub(super) fn aside(&self) -> String {
-        if self.status_prompt().is_some() {
-            return self.work();
-        }
-        let Some(editor) = self
-            .tabs
-            .get(self.active)
-            .filter(|_| self.find.prompt.is_none())
-        else {
-            return String::new();
-        };
-        let Some((start, end)) = editor.selection() else {
-            return String::new();
-        };
-        let lines = end.line - start.line + 1;
-        let lines = if lines > 1 {
-            format!(", строк: {lines}")
-        } else {
-            String::new()
-        };
-
-        format!("выделено: {}{lines}", editor.selected_len())
-    }
-
     /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
     /// файлов и символов.
     pub(super) fn status_prompt(&self) -> Option<&Prompt> {
@@ -179,66 +140,126 @@ impl App {
         })
     }
 
-    /// Левая часть строки статуса. При строке ввода - только её подпись: поле рисуется следом.
-    pub(super) fn status(&self) -> String {
-        if let Some(prompt) = self.status_prompt() {
-            return format!(" {}: ", prompt.ask.label());
-        }
+    /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
+    /// следом), справа - фоновая работа.
+    pub(super) fn status_line(&self) -> StatusLine {
         let work = self.work();
+        if let Some(prompt) = self.status_prompt() {
+            return StatusLine {
+                text: format!("{}: ", prompt.ask.label()),
+                items: Some(work)
+                    .filter(|work| !work.is_empty())
+                    .into_iter()
+                    .collect(),
+                ..StatusLine::default()
+            };
+        }
         let work = Some(work.as_str()).filter(|work| !work.is_empty());
-        let parts: Vec<&str> = (self.guard.failure.as_deref())
-            .into_iter()
-            .chain(work)
-            .collect();
-        let tail: String = parts.iter().map(|part| format!(" · {part}")).collect();
-        let editor = match (
-            self.guard.notice().or(self.notice.as_deref()),
-            self.tabs.get(self.active),
-        ) {
-            (Some(notice), _) => {
-                let work = work.map_or(String::new(), |work| format!(" · {work}"));
-                return format!(" {notice}{work}");
-            }
-            (None, Some(editor)) => editor,
-            (None, None) if parts.is_empty() => return String::new(),
-            (None, None) => return format!(" {}", parts.join(" · ")),
+        let notice = self.guard.notice().or(self.notice.as_deref());
+        let failure = self.guard.failure.as_deref().filter(|_| notice.is_none());
+        let text: Vec<&str> = notice.into_iter().chain(failure).chain(work).collect();
+        let mut line = StatusLine {
+            text: text.join(" · "),
+            ..StatusLine::default()
+        };
+        let Some(editor) = self.tabs.get(self.active) else {
+            return line;
         };
         let path = editor.buffer().path();
-        let path = path
-            .strip_prefix(self.tree.root())
-            .unwrap_or(path)
-            .display();
+        let path = path.strip_prefix(self.tree.root()).unwrap_or(path);
+        let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+        line.path = parts.join(" / ");
         if let Some(view) = self.pdf(editor.buffer().path()) {
             let pages = view.document.pages.len();
-
-            return format!(" {path} · стр. {} из {pages}{tail}", view.current + 1);
+            line.position = format!("стр. {} из {pages}", view.current + 1);
+            return line;
         }
         if !editor.buffer().is_supported() {
             let view = self.picture_view(editor.buffer().path());
             let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
-            let size = view.map_or(String::new(), |view| {
+            line.position = view.map_or(String::new(), |view| {
                 let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
                 let video =
                     (view.video.as_ref()).map_or(String::new(), |info| format!(" · {info}"));
                 let picture = &view.picture;
-                format!(" · {}x{}{video}{percent}", picture.width, picture.height)
+                format!("{}x{}{video}{percent}", picture.width, picture.height)
             });
-
-            return format!(" {path}{size}{tail}");
+            return line;
         }
+        if let Some((start, end)) = editor.selection().filter(|_| self.find.prompt.is_none()) {
+            let lines = end.line - start.line + 1;
+            let lines = match lines {
+                1 => String::new(),
+                lines => format!(", строк: {lines}"),
+            };
+            line.items
+                .push(format!("выделено: {}{lines}", editor.selected_len()));
+        }
+        if let Some(language) = self.language(self.active) {
+            let server = (self.lsp.provided.get(&language.module()))
+                .filter(|command| (self.lsp.services.get(*command)).is_some_and(|it| it.ready))
+                .and_then(|command| server_name(command));
+            line.served = server.is_some();
+            line.items.push(match server {
+                Some(server) => format!("{} · {server}", language.title()),
+                None => language.title().to_owned(),
+            });
+        }
+        let ending = match editor.buffer().line_break() {
+            "\r\n" => "CRLF",
+            "\r" => "CR",
+            _ => "LF",
+        };
+        let indent = match editor.indent_unit() {
+            "\t" => "Таб".to_owned(),
+            spaces => spaces.len().to_string(),
+        };
+        line.items.push(format!("UTF-8 · {ending} · {indent}"));
+        let cursor = editor.cursor();
+        line.position = format!("{}:{}", cursor.line + 1, cursor.column + 1);
 
-        format!(
-            " {path}{} · {}:{} · строк: {}{tail}",
-            if editor.is_dirty() {
-                " · не сохранён"
-            } else {
-                ""
-            },
-            editor.cursor().line + 1,
-            editor.cursor().column + 1,
-            editor.buffer().line_count(),
-        )
+        line
     }
+}
+
+/// Шапка панели файлов: надписи переключателя со счётчиками, включённый, есть ли кнопка
+/// нового файла.
+#[derive(Default)]
+pub(super) struct PanelHead {
+    pub(super) segments: Vec<(String, Option<usize>)>,
+    pub(super) on: usize,
+    pub(super) add: bool,
+}
+
+impl PanelHead {
+    pub(super) fn view(&self) -> crate::paint::Head<'_> {
+        crate::paint::Head {
+            segments: &self.segments,
+            on: self.on,
+            add: self.add,
+        }
+    }
+}
+
+/// Тексты строки статуса, из которых рисуется `paint::Status`.
+#[derive(Default)]
+pub(super) struct StatusLine {
+    pub(super) path: String,
+    pub(super) text: String,
+    pub(super) items: Vec<String>,
+    pub(super) served: bool,
+    pub(super) position: String,
+}
+
+/// Имя языкового сервера по команде запуска: имя файла последнего слова не ключа.
+fn server_name(command: &[std::ffi::OsString]) -> Option<String> {
+    let word = command
+        .iter()
+        .rev()
+        .find(|word| !word.to_string_lossy().starts_with('-'))?;
+    let name = std::path::Path::new(word).file_name()?;
+
+    Some(name.to_string_lossy().into_owned())
 }
 
 /// Что идёт в фоне - для хвоста строки статуса.

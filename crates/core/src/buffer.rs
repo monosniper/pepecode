@@ -86,6 +86,11 @@ impl Buffer {
         &self.path
     }
 
+    /// Перевод строки файла.
+    pub fn line_break(&self) -> &'static str {
+        self.line_break
+    }
+
     /// Число переводов строки плюс один: пустой файл - одна строка, `"a\n"` - две.
     pub fn line_count(&self) -> usize {
         self.text.len_lines()

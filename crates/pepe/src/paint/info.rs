@@ -1,6 +1,6 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, текст докблока и код с подсветкой.
 
-use super::{Canvas, Face, Painter, draw_tinted, line_height, text_height};
+use super::{Canvas, Face, Painter, draw_tinted, line_height};
 use crate::syntax::Span;
 
 /// Наибольшее число строк подсказки: остальное обрезается.
@@ -85,7 +85,7 @@ impl Painter {
         let width = ((widest + 2) as f32 * cell).min(canvas.area.width as f32);
         let height = count * line + line / 2;
         let left = (at.0 as f32).min(canvas.area.width as f32 - width).max(0.0);
-        let bottom = text_height(canvas.area.height, scale) as i32;
+        let bottom = canvas.area.height as i32;
         let below = at.1 as i32 + 2;
         let top = if below + height as i32 <= bottom {
             below

@@ -35,7 +35,7 @@ impl App {
             super::scale(window, self.split),
         );
 
-        Some(((area.width, paint::text_height(area.height, scale)), scale))
+        Some(((area.width, area.height), scale))
     }
 
     /// Масштаб показанной картинки: заданный или вписанный целиком.

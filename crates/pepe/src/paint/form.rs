@@ -1,6 +1,6 @@
 //! Экран настроек: разделы слева, строки выбранного раздела справа.
 
-use super::{Area, Canvas, Face, Painter, line_height, text_height};
+use super::{Area, Canvas, Face, Painter, line_height};
 
 /// Чем управляет строка экрана.
 pub enum Control {
@@ -102,8 +102,8 @@ impl Painter {
     ) -> Option<Spot> {
         let (cell, line) = (f64::from(self.cell_width(scale)), line_height(scale) as f64);
         let (column, at) = (point.0 / cell, (point.1 / line) as usize);
-        let lines = text_height(area.height, scale) / line_height(scale);
-        // Строка статуса и всё ниже неё - не экран.
+        let lines = area.height / line_height(scale);
+        // Ниже редактора - не экран.
         if at >= lines {
             return None;
         }
@@ -153,7 +153,7 @@ impl Painter {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let (line, cell) = (line_height(scale), self.cell_width(scale));
-        let bottom = text_height(height, scale);
+        let bottom = height;
         let fits = |row: usize| (row + 1) * line <= bottom;
         let aside = (SECTIONS_LEFT + SECTIONS_WIDTH) * cell;
         canvas.fill(0.0, aside, 0, bottom, theme.chrome);
@@ -235,7 +235,7 @@ impl Painter {
     fn sections(&mut self, canvas: &mut Canvas, scale: f32, sections: &[&str], section: usize) {
         let theme = self.theme;
         let (line, cell) = (line_height(scale), self.cell_width(scale));
-        let bottom = text_height(canvas.area.height, scale);
+        let bottom = canvas.area.height;
         let aside = (SECTIONS_LEFT + SECTIONS_WIDTH) * cell;
         for (index, name) in sections.iter().enumerate() {
             let row = TOP + index;

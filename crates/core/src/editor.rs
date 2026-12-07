@@ -441,6 +441,11 @@ impl Editor {
         )
     }
 
+    /// Шаг отступа у строки курсора: им отступает Enter.
+    pub fn indent_unit(&self) -> &'static str {
+        self.indent(self.cursor.line, usize::MAX).1
+    }
+
     /// Отступ строки `line` до символа `column` и шаг отступа файла: таб, если в отступе
     /// таб, иначе четыре пробела.
     fn indent(&self, line: usize, column: usize) -> (String, &'static str) {
@@ -823,6 +828,18 @@ const QUOTES: [char; 3] = ['"', '\'', '`'];
 mod tests {
     use super::*;
     use crate::buffer::tests::buffer;
+
+    #[test]
+    fn indent_unit_follows_the_cursor_line() {
+        let mut editor = Editor::new(buffer("indent", "\tif\n    x\n"));
+        assert_eq!(editor.indent_unit(), "\t");
+        editor.apply(Command::Move {
+            motion: Motion::Lines(1),
+            select: false,
+        });
+        assert_eq!(editor.indent_unit(), "    ");
+        assert_eq!(editor.buffer().line_break(), "\n");
+    }
 
     #[test]
     fn scroll_stays_within_the_file() {

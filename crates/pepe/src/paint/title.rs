@@ -1,47 +1,104 @@
-//! Заголовок окна: имя проекта и кнопки окна. Рамку окна рисует сам редактор.
+//! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
+//! редактор.
 
-use super::{Canvas, Face, Painter, blend};
+use super::{Canvas, Face, Painter, blend, icons};
 use crate::picture::Picture;
 
-/// Высота заголовка (`size-titlebar`) и ширина кнопки окна.
+/// Высота заголовка (`size-titlebar`).
 const HEIGHT: f32 = 38.0;
-const BUTTON: f32 = 46.0;
-/// Сторона значка приложения в заголовке и отступ от него до названия.
+/// Кнопки проекта и ветки: левый край первой, высота, отступы внутри, промежуток между частями
+/// и между кнопками, сторона значка приложения.
+const LEFT: f32 = 4.0;
+const BUTTON: f32 = 28.0;
+const PAD: f32 = 8.0;
+const GAP: f32 = 6.0;
 const ICON: f32 = 20.0;
-const ICON_GAP: f32 = 8.0;
+/// Круглые кнопки окна: сторона, шаг между центрами, отступ от правого края.
+const ROUND: f32 = 24.0;
+const STEP: f32 = 36.0;
+const RIGHT: f32 = 4.0;
 
-/// Кнопка окна в заголовке.
+/// Кнопка заголовка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Button {
+    /// Проект: список проектов.
+    Project,
+    /// Ветка: переключение ветки.
+    Branch,
     Minimize,
     Maximize,
     Close,
 }
 
-const BUTTONS: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
+const WINDOW: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
 
 pub fn title_height(scale: f32) -> usize {
     super::size(HEIGHT, scale)
 }
 
-/// Кнопка окна под точкой `x` заголовка шириной `width`.
-pub fn title_button(x: f64, width: usize, scale: f32) -> Option<Button> {
-    let size = f64::from(BUTTON * scale);
-    let from_right = (width as f64 - x) / size;
-
-    (0.0..3.0)
-        .contains(&from_right)
-        .then(|| BUTTONS[2 - from_right as usize])
+/// Что написано на кнопках проекта и ветки; пустое имя - кнопки нет.
+#[derive(Clone, Copy)]
+pub struct Heading<'a> {
+    pub project: &'a str,
+    pub branch: &'a str,
 }
 
 impl Painter {
-    /// Рисует заголовок: `text` посередине, кнопки окна справа; `hovered` - кнопка под
-    /// указателем, `maximized` - окно развёрнуто.
+    /// Левый и правый край кнопок проекта и ветки; у отсутствующей кнопки края совпадают.
+    fn heading_places(&mut self, scale: f32, heading: Heading) -> [(f32, f32); 2] {
+        let project = match heading.project {
+            "" => 0.0,
+            name => {
+                let name = self.measure(Face::Strong, name, scale);
+                let chevron = self.sign_width(scale, icons::CHEVRON_DOWN);
+                (2.0 * PAD + ICON + 2.0 * GAP) * scale + name + chevron
+            }
+        };
+        let branch = match heading.branch {
+            "" => 0.0,
+            name => {
+                let name = self.measure(Face::Body, name, scale);
+                let signs = self.sign_width(scale, icons::BRANCH)
+                    + self.sign_width(scale, icons::CHEVRON_DOWN);
+                (2.0 * PAD + 2.0 * GAP) * scale + name + signs
+            }
+        };
+        let left = LEFT * scale;
+        let second = left + project + GAP * scale;
+
+        [(left, left + project), (second, second + branch)]
+    }
+
+    /// Кнопка заголовка шириной `width` под точкой `x`.
+    pub fn title_button(
+        &mut self,
+        x: f64,
+        width: usize,
+        scale: f32,
+        heading: Heading,
+    ) -> Option<Button> {
+        let x = x as f32;
+        let [project, branch] = self.heading_places(scale, heading);
+        if (project.0..project.1).contains(&x) {
+            return Some(Button::Project);
+        }
+        if (branch.0..branch.1).contains(&x) {
+            return Some(Button::Branch);
+        }
+
+        (WINDOW.into_iter().enumerate()).find_map(|(index, button)| {
+            let center = window_center(index, width, scale);
+            ((x - center).abs() <= ROUND * scale / 2.0).then_some(button)
+        })
+    }
+
+    /// Рисует заголовок: кнопки проекта (значок приложения, имя, стрелка) и ветки слева, кнопки
+    /// окна справа; `hovered` - кнопка под указателем, `maximized` - окно развёрнуто.
     pub fn title(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        text: &str,
+        heading: Heading,
         hovered: Option<Button>,
         maximized: bool,
     ) {
@@ -53,38 +110,91 @@ impl Painter {
         if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
             self.favicon_scaled = Some((side, shrink(picture, side)));
         }
-        let text_width = self.measure(Face::Strong, text, scale);
-        // Значок и название стоят вместе посередине заголовка.
-        let icon = (self.favicon_scaled.as_ref()).map_or(0.0, |_| side as f32 + ICON_GAP * scale);
-        let start = ((width as f32 - icon - text_width) / 2.0).max(0.0);
-        if let Some((_, pixels)) = &self.favicon_scaled {
-            let (left, top) = (start as usize, height.saturating_sub(side) / 2);
-            for (y, source) in pixels.chunks_exact(side).enumerate() {
-                let row = canvas.row(top + y);
-                for (x, &pixel) in source.iter().enumerate() {
-                    if let Some(target) = row.get_mut(left + x) {
-                        *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);
+        let [project, branch] = self.heading_places(scale, heading);
+        let button = super::size(BUTTON, scale);
+        let button_top = (height as i32 - button as i32) / 2;
+        let lit = super::on_frame(&theme, super::FILL_HOVER);
+        for (place, kind) in [(project, Button::Project), (branch, Button::Branch)] {
+            if hovered == Some(kind) && place.1 > place.0 {
+                canvas.round(place, button_top, button, 6.0 * scale, lit);
+            }
+        }
+        let icon_top = Face::Icon.centered(0, height, scale);
+        if project.1 > project.0 {
+            let left = project.0 + PAD * scale;
+            if let Some((_, pixels)) = &self.favicon_scaled {
+                let (x, top) = (left as usize, height.saturating_sub(side) / 2);
+                for (y, source) in pixels.chunks_exact(side).enumerate() {
+                    let row = canvas.row(top + y);
+                    for (column, &pixel) in source.iter().enumerate() {
+                        if let Some(target) = row.get_mut(x + column) {
+                            *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);
+                        }
                     }
                 }
             }
+            let at = (
+                left + (ICON + GAP) * scale,
+                Face::Strong.centered(0, height, scale),
+            );
+            let name = self.write(canvas, scale, Face::Strong, heading.project, at, theme.text);
+            let chevron = at.0 + name + GAP * scale;
+            self.sign(
+                canvas,
+                scale,
+                icons::CHEVRON_DOWN,
+                chevron,
+                icon_top,
+                theme.muted,
+            );
         }
-        let (left, top) = (start + icon, Face::Strong.centered(0, height, scale));
-        self.write(canvas, scale, Face::Strong, text, (left, top), theme.muted);
-        let size = BUTTON * scale;
-        for (index, button) in BUTTONS.into_iter().enumerate() {
-            let left = width as f32 - (3 - index) as f32 * size;
-            let lit = hovered == Some(button);
-            let color = if lit {
-                canvas.fill(left, left + size, 0, height, theme.hover);
-
+        if branch.1 > branch.0 {
+            let left = branch.0 + PAD * scale;
+            self.sign(canvas, scale, icons::BRANCH, left, icon_top, theme.muted);
+            let left = left + self.sign_width(scale, icons::BRANCH) + GAP * scale;
+            let at = (left, Face::Body.centered(0, height, scale));
+            let name = self.write(canvas, scale, Face::Body, heading.branch, at, theme.muted);
+            let chevron = left + name + GAP * scale;
+            self.sign(
+                canvas,
+                scale,
+                icons::CHEVRON_DOWN,
+                chevron,
+                icon_top,
+                theme.muted,
+            );
+        }
+        let round = super::size(ROUND, scale);
+        let round_top = (height as i32 - round as i32) / 2;
+        for (index, button) in WINDOW.into_iter().enumerate() {
+            let center = window_center(index, width, scale);
+            let alpha = match hovered == Some(button) {
+                true => super::FILL_ACTIVE,
+                false => super::FILL_HOVER,
+            };
+            let half = round as f32 / 2.0;
+            let fill = super::on_frame(&theme, alpha);
+            canvas.round((center - half, center + half), round_top, round, half, fill);
+            let color = if hovered == Some(button) {
                 theme.text
             } else {
                 theme.muted
             };
-            let (x, y) = (left + size / 2.0, height as f32 / 2.0);
-            glyph(canvas, button, maximized, (x, y), scale, color);
+            glyph(
+                canvas,
+                button,
+                maximized,
+                (center, height as f32 / 2.0),
+                scale,
+                color,
+            );
         }
     }
+}
+
+/// Середина кнопки окна номер `index` слева направо в заголовке шириной `width`.
+fn window_center(index: usize, width: usize, scale: f32) -> f32 {
+    width as f32 - (RIGHT + ROUND / 2.0 + (2 - index) as f32 * STEP) * scale
 }
 
 /// Картинка, уменьшенная до квадрата `side`: каждый пиксель - среднее по своему участку
@@ -128,7 +238,7 @@ fn glyph(
     scale: f32,
     color: u32,
 ) {
-    let half = (5.0 * scale).round();
+    let half = (4.0 * scale).round();
     let thick = scale.round().max(1.0);
     let (x, y) = center;
     let square = |canvas: &mut Canvas, left: f32, top: f32, side: f32| {
@@ -153,14 +263,17 @@ fn glyph(
             square(canvas, x - half, y - half + shift, side);
         }
         Button::Maximize => square(canvas, x - half, y - half, 2.0 * half),
-        Button::Close => {
-            // Две диагонали по пикселю.
-            for step in 0..(2.0 * half) as i32 {
-                let offset = step as f32 - half;
-                for (px, py) in [(x + offset, y + offset), (x - offset - 1.0, y + offset)] {
-                    canvas.fill(px, px + thick, py as i32, thick as usize, color);
-                }
-            }
+        _ => cross(canvas, center, half, scale, color),
+    }
+}
+
+/// Крест из двух диагоналей толщиной в пиксель с центром в `center`, полуширина `half`.
+pub(super) fn cross(canvas: &mut Canvas, (x, y): (f32, f32), half: f32, scale: f32, color: u32) {
+    let thick = scale.round().max(1.0);
+    for step in 0..(2.0 * half) as i32 {
+        let offset = step as f32 - half;
+        for (px, py) in [(x + offset, y + offset), (x - offset - 1.0, y + offset)] {
+            canvas.fill(px, px + thick, py as i32, thick as usize, color);
         }
     }
 }
@@ -182,16 +295,31 @@ mod tests {
     }
 
     #[test]
-    fn buttons_stand_at_the_right_edge() {
-        assert_eq!(title_button(999.0, 1000, 1.0), Some(Button::Close));
-        assert_eq!(
-            title_button(1000.0 - 47.0, 1000, 1.0),
-            Some(Button::Maximize)
-        );
-        assert_eq!(
-            title_button(1000.0 - 100.0, 1000, 1.0),
-            Some(Button::Minimize)
-        );
-        assert_eq!(title_button(500.0, 1000, 1.0), None);
+    fn buttons_stand_at_their_places() {
+        let mut painter = Painter::new();
+        let heading = Heading {
+            project: "core",
+            branch: "main",
+        };
+        let at = |painter: &mut Painter, x| painter.title_button(x, 1000, 1.0, heading);
+        assert_eq!(at(&mut painter, 999.0), None);
+        assert_eq!(at(&mut painter, 1000.0 - 16.0), Some(Button::Close));
+        assert_eq!(at(&mut painter, 1000.0 - 52.0), Some(Button::Maximize));
+        assert_eq!(at(&mut painter, 1000.0 - 88.0), Some(Button::Minimize));
+        assert_eq!(at(&mut painter, 1000.0 - 34.0), None);
+        assert_eq!(at(&mut painter, 2.0), None);
+        assert_eq!(at(&mut painter, 10.0), Some(Button::Project));
+        let [project, branch] = painter.heading_places(1.0, heading);
+        let middle = f64::from(branch.0 + branch.1) / 2.0;
+        assert_eq!(at(&mut painter, middle), Some(Button::Branch));
+        assert!(project.1 < branch.0);
+        assert_eq!(at(&mut painter, 500.0), None);
+        // Без ветки её кнопки нет.
+        let alone = Heading {
+            branch: "",
+            ..heading
+        };
+        let [_, none] = painter.heading_places(1.0, alone);
+        assert_eq!(none.0, none.1);
     }
 }
