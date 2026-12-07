@@ -542,6 +542,18 @@ mod tests {
     }
 
     #[test]
+    fn typed_letters_are_marked_in_branch_names() {
+        let (mut app, _events) = crate::app::tests::headless();
+        app.find.prompt = Some(super::super::prompt::Prompt::new(Ask::Checkout, "8".into()));
+        app.branched(Some(vec!["feature/DP-5820".into(), "main".into()]));
+        let names: Vec<_> = (app.find.hits.iter())
+            .filter(|hit| !matches!(hit.aim, super::super::prompt::Aim::Title))
+            .map(|hit| (hit.label.as_str(), hit.pieces.clone()))
+            .collect();
+        assert_eq!(names, [("feature/DP-5820", vec![(12, 13)])]);
+    }
+
+    #[test]
     fn next_change_jumps_between_starts_of_changed_runs_in_a_circle() {
         let changed = [2, 3, 4, 10, 11, 20];
         assert_eq!(next_change(&changed, 0, 1), Some(2));

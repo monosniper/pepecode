@@ -49,20 +49,21 @@ impl App {
         self.remerge_many([file]);
     }
 
-    /// Сводит ошибки файлов `files`; список файлов с ошибками пересобирается один раз, если
-    /// хоть один файл в него вошёл или из него вышел.
+    /// Сводит ошибки файлов `files`; список файлов с замечаниями пересобирается один раз, если
+    /// хоть один файл в него вошёл, вышел или сменил худший уровень.
     pub(super) fn remerge_many<'a>(&mut self, files: impl IntoIterator<Item = &'a Path>) {
         let mut changed = false;
         for file in files {
             changed |= self.merge(file);
         }
         if changed {
-            self.problems.broken = Arc::new(self::broken(&self.problems.merged));
+            self.problems.flagged = Arc::new(flagged(&self.problems.merged));
         }
         self.redraw();
     }
 
-    /// Сводит ошибки файла `file`; `true` - файл вошёл в список файлов с ошибками или вышел.
+    /// Сводит ошибки файла `file`; `true` - файл вошёл в список файлов с замечаниями, вышел
+    /// или сменил худший уровень.
     fn merge(&mut self, file: &Path) -> bool {
         let buffer = self.tab_of(file).map(|index| self.tabs[index].buffer());
         let served = (self.problems.served.values())
@@ -78,9 +79,8 @@ impl App {
             });
         let own = self.checks.checked.get(file).into_iter().flatten().cloned();
         let all: Vec<Problem> = served.chain(own).collect();
-        let was_broken = (self.problems.merged.get(file))
-            .is_some_and(|list| list.iter().any(|problem| problem.error));
-        let broken = all.iter().any(|problem| problem.error);
+        let was = self.problems.merged.get(file).map(|list| worst(list));
+        let now = (!all.is_empty()).then(|| worst(&all));
         if all.is_empty() {
             self.problems.merged.remove(file);
         } else {
@@ -88,7 +88,7 @@ impl App {
         }
         self.underline(file);
 
-        was_broken != broken
+        was != now
     }
 
     /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
@@ -205,9 +205,9 @@ pub(super) struct Problems {
     /// Подчёркивания ошибок открытых вкладок: считаются, когда ошибки меняются, а не на
     /// каждом кадре.
     pub(super) underlined: HashMap<PathBuf, (Underlines, Starts)>,
-    /// Файлы с ошибками (не только предупреждениями) по порядку путей: для отметок у вкладок
-    /// и в дереве.
-    pub(super) broken: Arc<Vec<PathBuf>>,
+    /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка: для волны у
+    /// вкладок и в дереве.
+    pub(super) flagged: Arc<Vec<(PathBuf, bool)>>,
     pub(super) tip: Option<Tip>,
 }
 
@@ -284,15 +284,19 @@ pub(super) fn underlines(problems: &[Problem], last: usize) -> Underlines {
     Arc::new(lines)
 }
 
-/// Файлы, в которых есть ошибки (не только предупреждения), по порядку путей.
-pub(super) fn broken(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<PathBuf> {
-    let broken = problems
-        .iter()
-        .filter(|(_, list)| list.iter().any(|problem| problem.error));
-    let mut broken: Vec<PathBuf> = broken.map(|(file, _)| file.clone()).collect();
-    broken.sort_unstable();
+/// Худший уровень замечаний: `true` - есть ошибка, иначе одни предупреждения.
+fn worst(problems: &[Problem]) -> bool {
+    problems.iter().any(|problem| problem.error)
+}
 
-    broken
+/// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка.
+pub(super) fn flagged(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<(PathBuf, bool)> {
+    let mut flagged: Vec<_> = (problems.iter())
+        .map(|(file, list)| (file.clone(), worst(list)))
+        .collect();
+    flagged.sort_unstable();
+
+    flagged
 }
 
 /// Предел строки и столбца из уведомления сервера: дальше - "до конца".
@@ -341,7 +345,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn broken_files_follow_merged_problems() {
+    fn flagged_files_follow_merged_problems_by_the_worst_level() {
         let (mut app, _events) = crate::app::tests::headless();
         let error = Problem {
             start: Cursor { line: 0, column: 0 },
@@ -351,12 +355,27 @@ mod tests {
         };
         let (a, b) = (PathBuf::from("/p/a.php"), PathBuf::from("/p/b.php"));
         app.checks.checked.insert(b.clone(), vec![error.clone()]);
-        app.checks.checked.insert(a.clone(), vec![error]);
+        app.checks.checked.insert(a.clone(), vec![error.clone()]);
         app.remerge_many([b.as_path(), a.as_path()]);
-        assert_eq!(*app.problems.broken, vec![a.clone(), b.clone()]);
+        assert_eq!(
+            *app.problems.flagged,
+            vec![(a.clone(), true), (b.clone(), true)]
+        );
         app.checks.checked.remove(&a);
         app.remerge(&a);
-        assert_eq!(*app.problems.broken, vec![b]);
+        assert_eq!(*app.problems.flagged, vec![(b.clone(), true)]);
+        // Замечание своей проверки - предупреждение: файл с одним им отмечен жёлтым.
+        let warning = Problem::noted("phpcs", 0, 0, "длинная строка");
+        app.checks.checked.insert(a.clone(), vec![warning.clone()]);
+        app.remerge(&a);
+        assert_eq!(
+            *app.problems.flagged,
+            vec![(a.clone(), false), (b.clone(), true)]
+        );
+        // Ошибка уходит, предупреждение остаётся: уровень файла падает.
+        app.checks.checked.insert(b.clone(), vec![warning]);
+        app.remerge(&b);
+        assert_eq!(*app.problems.flagged, vec![(a, false), (b, false)]);
     }
 
     #[test]

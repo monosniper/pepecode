@@ -46,17 +46,17 @@ impl Painter {
         let span = span(blames);
         for (place, line) in shown.enumerate() {
             let y = (place * line_height) as i32 - hidden as i32;
-            // Подложка по давности правки; строка, ещё не записанная в историю, - самая свежая.
-            let fresh = match blames.get(line) {
-                Some(Some(written)) => freshness(written.time, span),
-                _ => 1.0,
-            };
-            let tint = blend(theme.blame_old, theme.blame_new, (fresh * 255.0) as u32);
-            canvas.fill(0.0, width as f32, y, line_height, tint);
+            let written = blames.get(line).and_then(Option::as_ref);
+            // Подложка по давности правки только у строки со сведениями blame.
+            if let Some(written) = written {
+                let fresh = freshness(written.time, span);
+                let tint = blend(theme.blame_old, theme.blame_new, (fresh * 255.0) as u32);
+                canvas.fill(0.0, width as f32, y, line_height, tint);
+            }
             if line == editor.cursor().line {
                 canvas.fill(0.0, width as f32, y, line_height, theme.current);
             }
-            let Some(Some(written)) = blames.get(line) else {
+            let Some(written) = written else {
                 continue;
             };
             let day = date(written.time);
@@ -133,5 +133,41 @@ mod tests {
                 "строка {row}"
             );
         }
+    }
+
+    #[test]
+    fn line_without_blame_has_no_tint() {
+        let mut painter = Painter::new();
+        let editor = super::super::tests::editor("untinted", "a\nb\nc");
+        let at = |time| {
+            Some(std::sync::Arc::new(crate::git::Blame {
+                author: "Мария Котова".into(),
+                time,
+                summary: String::new(),
+                label: "М. Котова".into(),
+            }))
+        };
+        let blames = vec![at(0), at(1000 * 86_400), None];
+        let line = line_height(1.0);
+        let (width, height) = (160, 4 * line);
+        let mut pixels = vec![0; width * height];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        painter.authors(
+            &mut Canvas::new(&mut pixels, width, area),
+            1.0,
+            &blames,
+            &editor,
+        );
+        let ground = painter.theme.background;
+        let pixel = |row: usize| pixels[row * line * width + 1];
+        // Свежая правка на подложке; строка без сведений и строка после конца - на фоне.
+        assert_ne!(pixel(1), ground);
+        assert_eq!(pixel(2), ground);
+        assert_eq!(pixel(3), ground);
     }
 }

@@ -61,7 +61,7 @@ pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Spot};
 pub use hits::{Hits, Layer, Tip, Zone};
-pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon};
+pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon, kind as file_kind};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use pdf::{PdfPages, PdfStrip};
@@ -404,8 +404,9 @@ pub struct Painter {
     /// Масштаб и разложенные при нём иконки.
     signs: (f32, HashMap<char, Laid>),
     theme: Theme,
-    /// Файлы с ошибками по порядку путей: их имена во вкладках и в дереве подчёркнуты волной.
-    broken: Arc<Vec<std::path::PathBuf>>,
+    /// Файлы с замечаниями по порядку путей и есть ли ошибка: их имена во вкладках и в дереве
+    /// подчёркнуты волной цвета худшего уровня.
+    flagged: Arc<Vec<(std::path::PathBuf, bool)>>,
     /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
     favicon: Option<Picture>,
     favicon_scaled: Option<(usize, Vec<u32>)>,
@@ -465,7 +466,7 @@ impl Painter {
             labels: labels::Labels::default(),
             signs: (0.0, HashMap::new()),
             theme: Theme::DARK,
-            broken: Arc::default(),
+            flagged: Arc::default(),
             favicon: None,
             favicon_scaled: None,
             info_links: Vec::new(),
@@ -805,9 +806,35 @@ impl Painter {
         (self.favicon, self.favicon_scaled, self.logo_scaled) = (Some(picture), None, None);
     }
 
-    /// Задаёт файлы с ошибками: их имена во вкладках подчёркиваются волной.
-    pub fn broken(&mut self, broken: Arc<Vec<std::path::PathBuf>>) {
-        self.broken = broken;
+    /// Цвет значка файла с именем `name`: цвет его типа из темы, у прочих - `plain`.
+    fn file_color(&self, name: &str, plain: u32) -> u32 {
+        icons::kind(name).map_or(plain, |kind| self.theme.files[kind as usize])
+    }
+
+    /// Задаёт файлы с замечаниями и есть ли среди них ошибка.
+    pub fn flagged(&mut self, flagged: Arc<Vec<(std::path::PathBuf, bool)>>) {
+        self.flagged = flagged;
+    }
+
+    /// Цвет волны под именем `path` по худшему замечанию: ошибка - красный, одни
+    /// предупреждения - жёлтый; у каталога (`dir`) - по файлам внутри. Без замечаний - `None`.
+    fn wave_color(&self, path: &std::path::Path, dir: bool) -> Option<u32> {
+        // Пути по порядку: файлы каталога идут подряд сразу за ним.
+        let first = self
+            .flagged
+            .partition_point(|(file, _)| file.as_path() < path);
+        let inside = self.flagged[first..]
+            .iter()
+            .take_while(|(file, _)| file == path || dir && file.starts_with(path));
+        let error = inside.fold(None, |worst: Option<bool>, &(_, error)| {
+            Some(worst.unwrap_or(false) || error)
+        })?;
+
+        Some(if error {
+            self.theme.error
+        } else {
+            self.theme.warning
+        })
     }
 
     /// Меняет цвета интерфейса.
@@ -2001,6 +2028,25 @@ mod tests {
 
             assert!(edge.any(|&pixel| pixel != BACKGROUND), "масштаб {scale}");
         }
+    }
+
+    #[test]
+    fn wave_takes_the_color_of_the_worst_problem() {
+        let mut painter = Painter::new();
+        let path = std::path::PathBuf::from;
+        painter.flagged(Arc::new(vec![
+            (path("/p/a/x.php"), false),
+            (path("/p/a/y.php"), true),
+            (path("/p/b/z.php"), false),
+        ]));
+        let color = |file: &str, dir| painter.wave_color(std::path::Path::new(file), dir);
+        let theme = painter.theme;
+        assert_eq!(color("/p/a/x.php", false), Some(theme.warning));
+        assert_eq!(color("/p/a/y.php", false), Some(theme.error));
+        assert_eq!(color("/p/a", true), Some(theme.error));
+        assert_eq!(color("/p/b", true), Some(theme.warning));
+        assert_eq!(color("/p/c.php", false), None);
+        assert_eq!(color("/p/a/x", true), None);
     }
 
     #[test]

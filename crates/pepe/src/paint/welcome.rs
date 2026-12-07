@@ -1,5 +1,6 @@
 //! Стартовый экран по доске "Стартовый экран": колонка 680 посередине области редактора -
-//! знак и имя, кнопка "Открыть папку" и недавние проекты строками 52.
+//! знак и имя, кнопка "Открыть папку" и недавние проекты строками 52. Пустой редактор проекта
+//! по доске EmptyEditor: приглушённый знак и сочетания.
 
 use std::path::PathBuf;
 
@@ -24,6 +25,22 @@ const BOTTOM: f32 = 24.0;
 const OPEN: &str = "Открыть папку";
 const OPEN_KEY: &str = "Ctrl+O";
 
+/// Пустой редактор при масштабе 1: знак 56, промежутки между знаком, заголовком и сочетаниями
+/// 16, строки сочетаний 18 через 8, колонки через 24.
+const QUIET_LOGO: f32 = 56.0;
+const EMPTY_GAP: f32 = 16.0;
+const KEY_ROW: f32 = 18.0;
+const KEY_ROW_GAP: f32 = 8.0;
+const KEY_COLUMN_GAP: f32 = 24.0;
+/// Сочетания пустого редактора: действие и клавиши.
+const EMPTY_KEYS: [(&str, &str); 5] = [
+    ("Найти файл", "Ctrl+Shift+N"),
+    ("Поиск по проекту", "Ctrl+Shift+F"),
+    ("Дерево проекта", "Alt+1"),
+    ("Ветки", "Ctrl+Shift+G"),
+    ("Настройки", "Ctrl+,"),
+];
+
 /// Левый край текста колонки и верх экрана в области шириной `width`.
 fn origin(width: usize, scale: f32) -> (f32, f32) {
     let column = (COLUMN * scale).min(width as f32);
@@ -39,6 +56,77 @@ pub fn welcome_fit(height: usize, scale: f32) -> usize {
 }
 
 impl Painter {
+    /// Рисует значок приложения стороной `side` с левым верхним углом `at`; `quiet` - серым
+    /// и на треть видимым.
+    fn logo(&mut self, canvas: &mut Canvas, side: usize, (left, top): (f32, f32), quiet: bool) {
+        let stale = (self.logo_scaled.as_ref()).is_none_or(|(known, _)| *known != side);
+        if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
+            self.logo_scaled = Some((side, shrink(picture, side)));
+        }
+        let Some((_, pixels)) = &self.logo_scaled else {
+            return;
+        };
+        for (y, source) in pixels.chunks_exact(side).enumerate() {
+            let row = canvas.row(top as usize + y);
+            for (column, &pixel) in source.iter().enumerate() {
+                let Some(target) = row.get_mut(left as usize + column) else {
+                    continue;
+                };
+                let (mut color, mut alpha) = (pixel & 0xff_ffff, pixel >> 24);
+                if quiet {
+                    let channel = |shift: u32| (color >> shift) & 0xff;
+                    let gray = (channel(16) * 77 + channel(8) * 150 + channel(0) * 29) >> 8;
+                    (color, alpha) = (gray * 0x01_0101, alpha * 35 / 100);
+                }
+                *target = blend(*target, color, alpha);
+            }
+        }
+    }
+
+    /// Рисует пустой редактор проекта посередине области: приглушённый знак, "Нет открытых
+    /// файлов" и сочетания действий. Пункты не нажимаются.
+    pub fn empty_editor(&mut self, canvas: &mut Canvas, scale: f32) {
+        let theme = self.theme;
+        let Area { width, height, .. } = canvas.area;
+        let gap = EMPTY_GAP * scale;
+        let (row, row_gap) = (size(KEY_ROW, scale), KEY_ROW_GAP * scale);
+        let side = size(QUIET_LOGO, scale);
+        let title = "Нет открытых файлов";
+        let title_height = Face::Title.line(scale) as f32;
+        let keys_height = EMPTY_KEYS.len() as f32 * (row as f32 + row_gap) - row_gap;
+        let total = side as f32 + gap + title_height + gap + keys_height;
+        let mut y = ((height as f32 - total) / 2.0).max(0.0);
+        let center = width as f32 / 2.0;
+        self.logo(canvas, side, (center - side as f32 / 2.0, y), true);
+        y += side as f32 + gap;
+        let title_left = center - self.measure(Face::Title, title, scale) / 2.0;
+        self.write(
+            canvas,
+            scale,
+            Face::Title,
+            title,
+            (title_left, y as i32),
+            theme.text,
+        );
+        y += title_height + gap;
+        let label_width = (EMPTY_KEYS.iter())
+            .map(|(label, _)| self.measure(Face::Body, label, scale))
+            .fold(0.0, f32::max);
+        let key_width = (EMPTY_KEYS.iter())
+            .map(|(_, key)| self.kbd_width(key, scale))
+            .fold(0.0, f32::max);
+        let left = center - (label_width + KEY_COLUMN_GAP * scale + key_width) / 2.0;
+        let right = left + label_width + KEY_COLUMN_GAP * scale + key_width;
+        for (label, key) in EMPTY_KEYS {
+            let top = y as i32;
+            let at = (left, Face::Body.centered(top, row, scale));
+            self.write(canvas, scale, Face::Body, label, at, theme.muted);
+            let key_left = right - self.kbd_width(key, scale);
+            self.kbd(canvas, scale, key, (key_left, top, row));
+            y += row as f32 + row_gap;
+        }
+    }
+
     /// Края кнопки "Открыть папку" с левым краем `left`.
     fn open_button(&mut self, left: f32, scale: f32) -> (f32, f32) {
         let pad = BUTTON_PAD * scale;
@@ -70,21 +158,7 @@ impl Painter {
             _ => None,
         };
         // Знак: значок приложения 88.
-        let side = size(LOGO, scale);
-        let stale = (self.logo_scaled.as_ref()).is_none_or(|(known, _)| *known != side);
-        if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
-            self.logo_scaled = Some((side, shrink(picture, side)));
-        }
-        if let Some((_, pixels)) = &self.logo_scaled {
-            for (y, source) in pixels.chunks_exact(side).enumerate() {
-                let row = canvas.row(top as usize + y);
-                for (column, &pixel) in source.iter().enumerate() {
-                    if let Some(target) = row.get_mut(left as usize + column) {
-                        *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);
-                    }
-                }
-            }
-        }
+        self.logo(canvas, size(LOGO, scale), (left, top), false);
         let name_left = left + (LOGO + 12.0) * scale;
         let name_top = top as i32 + (17.0 * scale) as i32;
         self.write(
@@ -305,5 +379,25 @@ mod tests {
         };
         assert_ne!(pixel(1), 0);
         assert_eq!(pixel(0), 0);
+    }
+
+    #[test]
+    fn empty_editor_is_painted_in_the_middle() {
+        let mut painter = Painter::new();
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 600,
+        };
+        let mut pixels = vec![0; 800 * 600];
+        painter.empty_editor(&mut Canvas::new(&mut pixels, 800, area), 1.0);
+        let drawn = |rows: std::ops::Range<usize>| {
+            pixels[rows.start * 800..rows.end * 800]
+                .iter()
+                .any(|&pixel| pixel != 0)
+        };
+        assert!(drawn(200..400));
+        assert!(!drawn(0..100) && !drawn(500..600));
     }
 }

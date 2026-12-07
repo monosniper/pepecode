@@ -33,6 +33,8 @@ font_size = 13
 # on_primary, thumb, thumb_hover, found, found_current, changed, changed_word, removed,
 # removed_word, error, error_tint, warning, warning_tint, success, info, info_tint, added,
 # modified, deleted, untracked, conflict, blame_new, blame_old,
+# значки типов файлов - file.php, file.script, file.json, file.markdown, file.style,
+# file.markup, file.rust, file.config, file.sql, file.image, file.archive, file.shell,
 # а для подсветки синтаксиса - вид: keyword, string, comment, function, type, constant,
 # property, tag, namespace, punctuation, operator, variable.parameter...
 # color.cursor = #fcaccb

@@ -470,22 +470,10 @@ impl Painter {
                 (text_left, text_top),
                 color,
             );
-            // Имя файла с ошибками подчёркнуто волной.
-            let path = editor.buffer().path();
-            if self
-                .broken
-                .binary_search_by(|file| file.as_path().cmp(path))
-                .is_ok()
-            {
+            // Имя файла с замечаниями подчёркнуто волной.
+            if let Some(color) = self.wave_color(editor.buffer().path(), false) {
                 let bottom = text_top + Face::Body.line(scale) as i32;
-                super::wave(
-                    canvas,
-                    text_left,
-                    text_left + named,
-                    bottom,
-                    scale,
-                    theme.error,
-                );
+                super::wave(canvas, text_left, text_left + named, bottom, scale, color);
             }
         }
         // Показанная вкладка срастается с листом вогнутыми углами снизу, над ней - черта.
@@ -649,7 +637,8 @@ impl Painter {
                 Some(name) => {
                     let sign = icons::file(&name);
                     let top = Face::Icon.centered(y, row_height, scale);
-                    self.sign(canvas, scale, sign, left, top, theme.dim);
+                    let color = self.file_color(&name, theme.dim);
+                    self.sign(canvas, scale, sign, left, top, color);
 
                     left + (ICON + GAP) * scale
                 }
@@ -722,7 +711,11 @@ impl Painter {
                 };
                 self.sign(canvas, scale, chevron, left, icon_top, theme.dim);
             }
-            self.sign(canvas, scale, sign, left + step, icon_top, theme.dim);
+            let color = match node.dir {
+                true => theme.dim,
+                false => self.file_color(&name, theme.dim),
+            };
+            self.sign(canvas, scale, sign, left + step, icon_top, color);
             let changed = marked.contains(&node.path);
             let color = if changed { theme.modified } else { theme.text };
             let (text_left, text_top) = (
@@ -752,23 +745,10 @@ impl Painter {
                 );
                 self.write(canvas, scale, Face::Small, "M", at, theme.modified);
             }
-            // Файл с ошибками и каталоги над ним подчёркнуты волной.
-            // Пути по порядку: файлы каталога идут подряд сразу за ним.
-            let first = self.broken.partition_point(|file| *file < node.path);
-            let broken = self
-                .broken
-                .get(first)
-                .is_some_and(|file| *file == node.path || node.dir && file.starts_with(&node.path));
-            if broken {
+            // Файл с замечаниями и каталоги над ним подчёркнуты волной.
+            if let Some(color) = self.wave_color(&node.path, node.dir) {
                 let bottom = text_top + Face::Body.line(scale) as i32;
-                super::wave(
-                    canvas,
-                    text_left,
-                    text_left + named,
-                    bottom,
-                    scale,
-                    theme.error,
-                );
+                super::wave(canvas, text_left, text_left + named, bottom, scale, color);
             }
         }
     }
@@ -822,8 +802,14 @@ impl Painter {
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let side = super::size(BUTTON, scale);
         let top = (height - side) as i32 / 2;
+        // Переключатель из одного варианта не показывается.
+        let shown = if head.segments.len() > 1 {
+            head.segments
+        } else {
+            &[]
+        };
         let places = self.segments(scale, head);
-        for (index, ((label, count), place)) in head.segments.iter().zip(places).enumerate() {
+        for (index, ((label, count), place)) in shown.iter().zip(places).enumerate() {
             let ghost = Ghost {
                 rect: Rect {
                     left: place.0,

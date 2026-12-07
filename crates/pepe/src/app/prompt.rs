@@ -444,16 +444,16 @@ impl App {
     /// Показывает список в панели файлов вместо дерева; список поиска файла - в
     /// окошке посреди редактора.
     pub(super) fn offer(&mut self, mut hits: Vec<Hit>) {
-        let modal = self.listing_modal();
-        // Окошко подсвечивает в именах куски набранного: они ищутся раз на список, а не в кадре.
-        if let Some(prompt) = self.find.prompt.as_ref().filter(|_| modal) {
+        let (modal, popup) = (self.listing_modal(), self.branch_popup());
+        // Окошки подсвечивают куски набранного - в имени файла, в имени ветки целиком: они
+        // ищутся раз на список, а не в кадре.
+        if let Some(prompt) = self.find.prompt.as_ref().filter(|_| modal || popup) {
             let query = fuzzy::Query::new(&prompt.field.text);
             for hit in &mut hits {
-                let found = query.find(hit.parts("").0);
-                hit.pieces = found.map_or(Vec::new(), |found| found.marks);
+                let text = if popup { &hit.label } else { hit.parts("").0 };
+                hit.pieces = query.find(text).map_or(Vec::new(), |found| found.marks);
             }
         }
-        let popup = self.branch_popup();
         (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal && !popup);
         self.find.hits_scroll.reset();
         if self.split.panel == 0.0 && !modal && !popup {

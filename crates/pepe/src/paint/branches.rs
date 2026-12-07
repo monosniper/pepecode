@@ -21,8 +21,8 @@ const INSET: f32 = 4.0;
 pub enum BranchLine<'a> {
     /// Шапка группы.
     Group(&'a str),
-    /// Ветка; `true` - текущая.
-    Branch(&'a str, bool),
+    /// Ветка; `true` - текущая; совпавшие с набранным символы имени.
+    Branch(&'a str, bool, &'a [usize]),
 }
 
 /// Окошко веток для отрисовки.
@@ -151,7 +151,7 @@ impl Painter {
                         theme.muted,
                     );
                 }
-                BranchLine::Branch(name, current) => {
+                BranchLine::Branch(name, current, marks) => {
                     let line = Rect {
                         left: sides.0,
                         top: y,
@@ -177,6 +177,7 @@ impl Painter {
                     let name = self.fit(Face::Body, name, room, scale);
                     let top = Face::Body.centered(y, row, scale);
                     self.write(list, scale, Face::Body, &*name, (x, top), theme.text);
+                    self.underline(list, scale, Face::Body, (&name, marks), (x, top));
                     if current {
                         let at = (
                             sides.1 - pad - mark_width,
@@ -224,7 +225,7 @@ mod tests {
             painter.hit(&canvas, row, Target::Row(y / 24), CursorIcon::Pointer);
         }
         let mut lines: Vec<BranchLine> = vec![BranchLine::Group("Локальные")];
-        lines.extend((0..9).map(|_| BranchLine::Branch("main", false)));
+        lines.extend((0..9).map(|_| BranchLine::Branch("main", false, &[])));
         let view = |top| BranchesView {
             left: 150.0,
             input: Input {

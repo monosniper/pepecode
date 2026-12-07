@@ -769,7 +769,7 @@ impl App {
             Some(index) => self.tabs.get(index),
             None => editor.filter(|_| !grepping),
         };
-        self.painter.broken(Arc::clone(&self.problems.broken));
+        self.painter.flagged(Arc::clone(&self.problems.flagged));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         let shown_picture =
             behind.and_then(|editor| view::picture_of(&self.views, editor.buffer().path()));
@@ -830,6 +830,8 @@ impl App {
         } else if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.session.recent, self.session.picked);
+        } else if self.tabs.is_empty() {
+            self.painter.empty_editor(&mut pane, scale);
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
         if let Some((input, counter)) = finding {
@@ -1162,9 +1164,16 @@ impl App {
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
-            let lines: Vec<paint::BranchLine> = (lines.iter())
-                .map(|(label, branch)| match branch {
-                    Some(current) => paint::BranchLine::Branch(label, *current),
+            let marks: Vec<Vec<usize>> = (self.find.hits.iter())
+                .map(|hit| {
+                    (hit.pieces.iter())
+                        .flat_map(|&(from, to)| from..to)
+                        .collect()
+                })
+                .collect();
+            let lines: Vec<paint::BranchLine> = (lines.iter().zip(&marks))
+                .map(|((label, branch), marks)| match branch {
+                    Some(current) => paint::BranchLine::Branch(label, *current, marks),
                     None => paint::BranchLine::Group(label),
                 })
                 .collect();
