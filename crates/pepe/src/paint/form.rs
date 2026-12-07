@@ -2,7 +2,12 @@
 //! справа шапка раздела и колонка групп - карточки тем и стилей, строки 68 в рамке с
 //! переключателями, полями, кнопками и сегментами. Подписи - Onest по измеренной ширине.
 
-use super::{Area, Canvas, Face, Hover, Painter, blend, icons, size};
+use super::{
+    Area, Canvas, Face, FieldSpot, Hover, Input, Painter, Rect, blend,
+    button::Ghost,
+    field::{Frame as FieldFrame, Look},
+    icons, size,
+};
 
 /// Чем управляет строка экрана.
 pub enum Control {
@@ -73,6 +78,8 @@ pub struct Form<'a, A> {
     /// Сдвиг колонки вверх, в пикселях.
     pub scroll: f32,
     pub file: &'a str,
+    /// Правка значения выбранной строки: текст, курсор и выделение её поля.
+    pub editing: Option<Input<'a>>,
 }
 
 /// Размеры по доскам при масштабе 1: разделы 272 (строка 24, поля 12 и 8), подвал разделов
@@ -248,7 +255,50 @@ fn ringed(
     );
 }
 
+/// Поле значения между краями `from` и `to` с верхом `top`.
+fn value_spot((from, to, top): (f32, f32, i32), scale: f32, under: u32) -> FieldSpot {
+    let pad = CONTROL_PAD * scale;
+
+    FieldSpot {
+        rect: Rect {
+            left: from,
+            top,
+            width: to - from,
+            height: size(CONTROL, scale),
+        },
+        text: (from + pad, (to - from - 2.0 * pad).max(0.0)),
+        face: Face::Body,
+        frame: Some(FieldFrame { radius: 6.0, under }),
+    }
+}
+
 impl Painter {
+    /// Поле значения под точкой `point` экрана настроек в области `area`: номер строки и место.
+    pub fn form_field<A>(
+        &mut self,
+        point: (f64, f64),
+        scale: f32,
+        form: &Form<A>,
+        area: Area,
+    ) -> Option<(usize, FieldSpot)> {
+        let frame = frame(area.width, scale);
+        if point.1 < f64::from(frame.body) {
+            return None;
+        }
+        let (placed, _) = plan(form.rows, frame.column, scale);
+        let right = frame.left + frame.column - ROW_PAD * scale;
+        let under = self.theme.background;
+        (form.rows.iter().zip(&placed).enumerate())
+            .filter(|(_, (row, _))| matches!(row.control, Control::Value(_)))
+            .map(|(index, (row, place))| {
+                let (from, to) = control_edges(self, &row.control, right, scale);
+                let top = frame.body + place.top - form.scroll;
+                let top = top as i32 + (place.height as i32 - size(CONTROL, scale) as i32) / 2;
+                (index, value_spot((from, to, top), scale, under))
+            })
+            .find(|(_, spot)| spot.rect.contains(point))
+    }
+
     /// Высота колонки раздела: по ней ограничивается сдвиг.
     pub fn form_height<A>(&mut self, scale: f32, rows: &[Field<A>], area: Area) -> f32 {
         let frame = frame(area.width, scale);
@@ -458,9 +508,17 @@ impl Painter {
             let picked = index == form.picked;
             let part = match hover {
                 Some(Spot::Row(at, part)) if at == index => Some(part),
+                _ if self.hover == Hover::Field(index) => Some(None),
                 _ => None,
             };
-            self.form_row(&mut column, scale, frame, (row, top, place), (picked, part));
+            let editing = form.editing.filter(|_| picked);
+            self.form_row(
+                &mut column,
+                scale,
+                frame,
+                (row, top, place),
+                (picked, part, editing),
+            );
         }
         // Шапка поверх колонки: имя раздела, кнопка закрытия.
         canvas.fill(
@@ -497,39 +555,13 @@ impl Painter {
             width: side,
             height: side as usize,
         };
-        self.form_button(
-            canvas,
-            scale,
-            icons::CLOSE,
-            close,
-            hover == Some(Spot::Close),
-        );
-    }
-
-    /// Кнопка-значок на фоне острова: под указателем - подложка `fill-hover`.
-    fn form_button(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        sign: char,
-        rect: super::Rect,
-        lit: bool,
-    ) {
-        let theme = self.theme;
-        if lit {
-            let fill = blend(theme.background, theme.text, super::FILL_HOVER);
-            canvas.round(
-                (rect.left, rect.right()),
-                rect.top,
-                rect.height,
-                6.0 * scale,
-                fill,
-            );
-        }
-        let x = rect.left + (rect.width - self.sign_width(scale, sign)) / 2.0;
-        let y = Face::Icon.centered(rect.top, rect.height, scale);
-        let color = if lit { theme.text } else { theme.dim };
-        self.sign(canvas, scale, sign, x, y, color);
+        let ghost = Ghost {
+            rect: close,
+            radius: 6.0,
+            surface: theme.background,
+        };
+        let lit = hover == Some(Spot::Close);
+        self.icon_button(canvas, scale, icons::CLOSE, ghost, (lit, false));
     }
 
     /// Строка раздела с верхом `top`: `picked` - выбрана клавишами, `part` - часть под
@@ -540,7 +572,7 @@ impl Painter {
         scale: f32,
         frame: Frame,
         (row, top, place): (&Field<A>, f32, &Placed),
-        (picked, part): (bool, Option<Option<usize>>),
+        (picked, part, editing): (bool, Option<Option<usize>>, Option<Input>),
     ) {
         let theme = self.theme;
         let lit = part.is_some();
@@ -622,6 +654,16 @@ impl Painter {
                     }
                 }
                 let control_top = y + (tall as i32 - size(CONTROL, scale) as i32) / 2;
+                if let Control::Value(value) = control {
+                    let spot = value_spot((from, to, control_top), scale, theme.background);
+                    let input = editing.unwrap_or(Input {
+                        text: value,
+                        caret: None,
+                        selection: None,
+                    });
+                    let look = Look { lit, focus: picked };
+                    return self.input_field(canvas, scale, spot, input, look);
+                }
                 self.control(
                     canvas,
                     scale,
@@ -702,32 +744,6 @@ impl Painter {
                     dot as usize,
                     dot / 2.0,
                     knob,
-                );
-            }
-            // Поле: щелчок открывает строку ввода значения.
-            Control::Value(value) => {
-                let fill = if lit {
-                    blend(theme.inset, theme.text, super::FILL_HOVER)
-                } else {
-                    theme.inset
-                };
-                ringed(
-                    canvas,
-                    (from, to),
-                    (top, tall),
-                    (radius, ring),
-                    (edge, fill),
-                );
-                let text_top = Face::Body.centered(top, tall, scale);
-                let room = to - from - 2.0 * pad;
-                let shown = self.fit(Face::Body, value, room, scale).into_owned();
-                self.write(
-                    canvas,
-                    scale,
-                    Face::Body,
-                    &shown,
-                    (from + pad, text_top),
-                    theme.text,
                 );
             }
             Control::Button(label) => {
@@ -1089,6 +1105,7 @@ mod tests {
                 vec!["Изменённые строки".into(), "Весь проект".into()],
                 0,
             )),
+            row(Control::Value("git.example.ru".into())),
         ];
         let sections = ["Вид", "Языки"];
         let form = Form {
@@ -1098,6 +1115,7 @@ mod tests {
             picked: 1,
             scroll: 0.0,
             file: "~/.config/pepe/settings.conf",
+            editing: None,
         };
         let area = Area {
             left: 0,
@@ -1147,6 +1165,14 @@ mod tests {
             spot(&mut painter, right - 20.0, segments),
             Some(Spot::Row(3, Some(1)))
         );
+        // Поле значения: текстовое место у правого края строки, мимо него - нет поля.
+        let value = HEAD + placed[4].top + 34.0;
+        let field = |painter: &mut Painter, x: f32| {
+            (painter.form_field((f64::from(x), f64::from(value)), 1.0, &form, area))
+                .map(|(row, spot)| (row, spot.rect.right()))
+        };
+        assert_eq!(field(&mut painter, right - 10.0), Some((4, right)));
+        assert_eq!(field(&mut painter, frame.left + 30.0), None);
         let mut pixels = vec![0; 1150 * 800];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 1150);
         painter.form(&mut canvas, 1.0, &form);

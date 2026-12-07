@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Weak};
 
-use super::{Canvas, Face, Hover, Painter, Rect, blend, float::Lift, icons, size};
+use super::{Canvas, Face, Hover, Painter, Rect, blend, button::Ghost, float::Lift, icons, size};
 use crate::picture::Picture;
 
 /// Кнопки масштаба по порядку: мельче, проценты (вписать или 100%), крупнее, вписать.
@@ -153,15 +153,27 @@ impl Painter {
         self.float(canvas, scale, frame, Lift::Low);
         let hovered = self.hover;
         let lit = |index| hovered == Hover::Zoom(index);
-        let (minus, plus) = ((lit(0), false), (lit(2), false));
-        self.icon_button(canvas, scale, icons::MINUS, places[0], minus);
-        self.icon_button(canvas, scale, icons::ADD, places[2], plus);
-        let [_, percent, _, fit] = places;
-        let hover = self.raised_hover();
-        if lit(1) {
-            let edges = (percent.left, percent.right());
-            canvas.round(edges, percent.top, percent.height, 6.0 * scale, hover);
-        }
+        let ghost = |rect, radius| Ghost {
+            rect,
+            radius,
+            surface: theme.raised,
+        };
+        let [minus, percent, plus, fit] = places;
+        self.icon_button(
+            canvas,
+            scale,
+            icons::MINUS,
+            ghost(minus, 4.0),
+            (lit(0), false),
+        );
+        self.icon_button(canvas, scale, icons::ADD, ghost(plus, 4.0), (lit(2), false));
+        self.ghost(
+            canvas,
+            scale,
+            ghost(percent, 6.0),
+            (lit(1), false),
+            theme.text,
+        );
         let label = format!("{:.0}%", zoom * 100.0);
         let wide = self.measure(Face::Mono, &label, scale);
         let x = percent.left + (percent.width - wide) / 2.0;
@@ -176,15 +188,7 @@ impl Painter {
             frame.height,
             hair,
         );
-        if lit(3) {
-            canvas.round(
-                (fit.left, fit.right()),
-                fit.top,
-                fit.height,
-                4.0 * scale,
-                hover,
-            );
-        }
+        self.ghost(canvas, scale, ghost(fit, 4.0), (lit(3), false), theme.text);
         let x = fit.left + FIT_PAD * scale;
         let icon = Face::Icon.centered(fit.top, fit.height, scale);
         self.sign(canvas, scale, icons::FIT, x, icon, theme.text);
@@ -204,16 +208,18 @@ impl Painter {
             height: (2.0 * radius) as usize,
         };
         self.float(canvas, scale, rect, Lift::Round);
-        if self.hover == Hover::Play {
-            let fill = self.raised_hover();
-            canvas.round(
-                (rect.left, rect.right()),
-                rect.top,
-                rect.height,
-                radius,
-                fill,
-            );
-        }
+        let ghost = Ghost {
+            rect,
+            radius: radius / scale,
+            surface: theme.raised,
+        };
+        self.ghost(
+            canvas,
+            scale,
+            ghost,
+            (self.hover == Hover::Play, false),
+            theme.text,
+        );
         // Треугольник 24 со сдвигом вправо на 4, как значок в макете.
         let half = 8.0 * scale;
         let left = x - half * 0.75 + 2.0 * scale;

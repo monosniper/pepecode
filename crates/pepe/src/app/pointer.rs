@@ -267,8 +267,8 @@ impl App {
     pub(super) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
         // Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
         // список закрываются нажатием мимо, и оно срабатывает как обычное.
-        if self.branch_click()
-            || self.input_click()
+        if self.input_click()
+            || self.branch_click()
             || (self.grepping() && self.grep_click())
             || self.findbar_click()
             || self.list_click()
@@ -519,6 +519,10 @@ impl App {
     fn under(&mut self, layout: &paint::Layout, scale: f32) -> (paint::Hover, bool) {
         use paint::Hover;
         let at = self.mouse.window;
+        // Поле ввода: рамка подсвечена, указатель текстовый.
+        if let Some((id, ..)) = self.field_under() {
+            return (Hover::Field(id), false);
+        }
         // Окошко веток поверх окна: строка под указателем подсвечена.
         if let Some(row) = self.branch_under() {
             return (Hover::Line(row), true);
@@ -690,7 +694,7 @@ impl App {
         .or_else(|| painter.up_at(at, height, scale, editor, &decor))
     }
 
-    /// Вид указателя: текстовый над текстом, стрелка над полосой прокрутки, вкладками и панелью,
+    /// Вид указателя: текстовый над текстом и полями ввода, стрелка над полосой прокрутки, вкладками и панелью,
     /// двойная стрелка на границе панели.
     pub(super) fn aim(&mut self) {
         // Посреди жеста вид указателя не меняется.
@@ -713,6 +717,7 @@ impl App {
         let icon = match self.mouse.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
             Zone::Grip | Zone::PaneGrip | Zone::AsideGrip | Zone::BlameGrip => CursorIcon::EwResize,
+            _ if matches!(self.mouse.hot, paint::Hover::Field(_)) => CursorIcon::Text,
             _ if self.mouse.pointing => CursorIcon::Pointer,
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             Zone::Pane if self.mouse.panning.is_some() => CursorIcon::Grabbing,

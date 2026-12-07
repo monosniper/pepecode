@@ -1,9 +1,15 @@
-//! Строка ввода как обычное поле: курсор, выделение, правка. Позиции - номера символов.
+//! Поле ввода - один элемент на все строки ввода: курсор, выделение, правка, клавиши, мышь.
+//! Позиции - номера символов.
 
 use pepe_core::is_word;
 
-use super::prompt::Ask;
-use crate::fuzzy::byte;
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use super::{Zone, prompt::Ask};
+use crate::{
+    fuzzy::byte,
+    paint::{self, FieldSpot},
+};
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,64 +22,129 @@ pub(super) enum Step {
     End,
 }
 
+/// Что клавиша сделала с полем.
+#[derive(Debug, PartialEq)]
+pub(super) enum Keyed {
+    /// Клавиша не поля.
+    Passed,
+    /// Сдвинулись курсор или выделение.
+    Moved,
+    /// Изменился текст.
+    Edited,
+    /// Ctrl+C, Ctrl+X (`true`): выделенное - в буфер обмена.
+    Copy(bool),
+    /// Ctrl+V: текст из буфера обмена - на место выделения.
+    Paste,
+}
+
 impl super::App {
-    /// Символ поля ввода окошка (поиска по файлу, по проекту, файла, символа) под указателем.
-    fn input_point(&mut self) -> Option<usize> {
-        let prompt = self.find.prompt.as_ref()?;
-        let (area, scale) = self.pane_frame()?;
-        let point = (self.mouse.at.x, self.mouse.at.y);
-        let input = prompt.field.input();
-        match prompt.ask {
-            _ if !matches!(self.mouse.zone, super::Zone::Pane | super::Zone::Status) => None,
-            Ask::Find => self.painter.findbar_input(point, scale, area, input),
-            Ask::Grep | Ask::File => {
-                let compact = prompt.ask != Ask::Grep;
-                let count = self.find.hits.len();
-                self.painter
-                    .finder_input(point, scale, (area, compact, count), input)
+    /// Поле ввода под указателем: номер для подсветки (на экране настроек - строка), место и
+    /// точка указателя в его системе.
+    pub(super) fn field_under(&mut self) -> Option<(usize, FieldSpot, (f64, f64))> {
+        self.field_near()
+            .filter(|(_, spot, point)| spot.rect.contains(*point))
+    }
+
+    /// Поле ввода, к которому относится указатель, где бы он ни был: протяжка выделения
+    /// продолжается и за краями поля.
+    fn field_near(&mut self) -> Option<(usize, FieldSpot, (f64, f64))> {
+        let window = self.surface.as_ref()?.window();
+        let (pane, scale) = (
+            super::pane(window, self.split),
+            super::scale(window, self.split),
+        );
+        let layout = super::layout(window, self.split);
+        let at = (self.mouse.at.x, self.mouse.at.y);
+        let in_pane = self.mouse.zone == Zone::Pane;
+        let ask = self.find.prompt.as_ref().map(|prompt| prompt.ask);
+        match ask {
+            // Окошко веток - под заголовком окна поверх всего.
+            Some(Ask::Branch | Ask::Checkout) => {
+                let size = window.inner_size();
+                let title = layout.title.height;
+                let area = (
+                    size.width as usize,
+                    (size.height as usize).saturating_sub(title),
+                );
+                let (left, lines) = self.branch_lines();
+                let spot = (self.painter).branches_field(scale, area, (left, lines.len()));
+                let point = (self.mouse.window.x, self.mouse.window.y - title as f64);
+                Some((0, spot, point))
             }
-            // Остальные строки ввода - в строке статуса, следом за подписью.
-            _ if self.mouse.zone == super::Zone::Status => {
+            Some(Ask::Find) if in_pane => Some((0, self.painter.findbar_field(scale, pane), at)),
+            Some(ask @ (Ask::Grep | Ask::File)) if in_pane => {
+                let count = self.find.hits.len();
+                let spot = (self.painter).finder_field(scale, (pane, ask == Ask::File, count));
+                Some((0, spot, at))
+            }
+            _ if self.setup.shown.is_some() && in_pane => {
+                let (section, picked) = self.setup.shown?;
+                let rows = self.setup_rows(section);
+                let file = super::setup::settings_file();
+                let form = paint::Form {
+                    sections: &super::setup::SECTIONS,
+                    section,
+                    rows: &rows,
+                    picked,
+                    scroll: self.setup.scroll,
+                    file: &file,
+                    editing: None,
+                };
+                let (row, spot) = self.painter.form_field(at, scale, &form, pane)?;
+                Some((row, spot, at))
+            }
+            Some(_) if self.mouse.zone == Zone::Status && self.status_prompt().is_some() => {
                 let line = self.status_line();
-                let status = crate::paint::Status {
+                let status = paint::Status {
                     path: &line.path,
                     problems: (0, 0),
                     text: &line.text,
                     notice: None,
                     job: None,
-                    input: Some(input),
+                    input: None,
                     items: &line.items,
                     served: line.served,
                     position: &line.position,
                 };
-                let width = self.surface.as_ref()?.window().inner_size().width as usize;
-                let x = self.mouse.window.x;
-
-                Some(self.painter.status_input_at(width, scale, &status, x))
+                let spot = (self.painter).status_spot(layout.status.width, scale, &status);
+                let point = (
+                    self.mouse.window.x - layout.status.left as f64,
+                    self.mouse.window.y - layout.status.top as f64,
+                );
+                Some((0, spot, point))
             }
             _ => None,
         }
     }
 
-    /// Нажатие в поле ввода окошка: курсор под указатель (с Shift - выделение до него),
-    /// второе нажатие подряд в то же место выделяет слово. `true` - нажатие досталось полю.
+    /// Символ открытой строки ввода у указателя; `within` - только над самим полем.
+    fn field_point(&mut self, within: bool) -> Option<usize> {
+        let (_, spot, point) = match within {
+            true => self.field_under()?,
+            false => self.field_near()?,
+        };
+        let scale = self.pane_frame()?.1;
+        let input = self.find.prompt.as_ref()?.field.input();
+
+        self.painter.field_hit(scale, spot, input, point)
+    }
+
+    /// Нажатие в поле ввода: курсор под указатель (с Shift - выделение до него), второе
+    /// нажатие подряд выделяет слово, третье - всё. `true` - нажатие досталось полю.
     pub(super) fn input_click(&mut self) -> bool {
-        let Some(at) = self.input_point() else {
+        let Some(at) = self.field_point(true) else {
             return false;
         };
-        let double = self.mouse.input_clicks.press(std::time::Instant::now(), at) > 1;
-        let select = self.mouse.modifiers.shift_key();
+        let count = self.mouse.input_clicks.press(std::time::Instant::now(), at);
+        let extend = self.mouse.modifiers.shift_key();
         if let Some(prompt) = &mut self.find.prompt {
-            match double {
-                true => prompt.field.select_word(at),
-                false => prompt.field.place(at, select),
-            }
+            prompt.field.press(at, count, extend);
         }
         // Клавиши - у поля, а не у редактора предпросмотра.
         if let Some(peek) = &mut self.find.grep.peek {
             peek.focused = false;
         }
-        self.mouse.input_drag = !double;
+        self.mouse.input_drag = count == 1;
         self.redraw();
 
         true
@@ -84,7 +155,7 @@ impl super::App {
         if !self.mouse.input_drag {
             return;
         }
-        if let Some(at) = self.input_point()
+        if let Some(at) = self.field_point(false)
             && let Some(prompt) = &mut self.find.prompt
         {
             prompt.field.place(at, true);
@@ -116,7 +187,7 @@ impl Field {
     pub(super) fn input(&self) -> crate::paint::Input<'_> {
         crate::paint::Input {
             text: &self.text,
-            caret: self.caret,
+            caret: Some(self.caret),
             selection: self.selection(),
         }
     }
@@ -199,6 +270,67 @@ impl Field {
             self.anchor = None;
         }
         self.caret = at.min(self.len());
+    }
+
+    /// Нажатие мыши на символ `at`, `count`-е подряд: первое ставит курсор (с `extend` -
+    /// выделение от прежнего места), второе выделяет слово, третье - всё.
+    pub(super) fn press(&mut self, at: usize, count: usize, extend: bool) {
+        match count {
+            0 | 1 => self.place(at, extend),
+            2 => self.select_word(at),
+            _ => self.select_all(),
+        }
+    }
+
+    /// Клавиша `key` с набранным `text`, буквой сочетания `letter` и зажатыми `modifiers`:
+    /// стрелки, Home и End (с Ctrl - по словам, с Shift - выделяя), Backspace и Delete (с Ctrl
+    /// - слово), Ctrl+A, ввод текста; Ctrl+C, Ctrl+X, Ctrl+V - решает владелец буфера обмена.
+    pub(super) fn key(
+        &mut self,
+        key: &Key,
+        text: Option<&str>,
+        letter: Option<char>,
+        modifiers: ModifiersState,
+    ) -> Keyed {
+        let ctrl = modifiers.control_key();
+        let step = match key {
+            Key::Named(NamedKey::ArrowLeft) if ctrl => Some(Step::WordLeft),
+            Key::Named(NamedKey::ArrowLeft) => Some(Step::Left),
+            Key::Named(NamedKey::ArrowRight) if ctrl => Some(Step::WordRight),
+            Key::Named(NamedKey::ArrowRight) => Some(Step::Right),
+            Key::Named(NamedKey::Home) => Some(Step::Home),
+            Key::Named(NamedKey::End) => Some(Step::End),
+            _ => None,
+        };
+        if let Some(step) = step {
+            self.go(step, modifiers.shift_key());
+            return Keyed::Moved;
+        }
+        match (key, text) {
+            (Key::Named(NamedKey::Backspace), _) => self.erase(true, ctrl),
+            (Key::Named(NamedKey::Delete), _) => self.erase(false, ctrl),
+            _ if ctrl => {
+                return match letter {
+                    Some('a') => {
+                        self.select_all();
+                        Keyed::Moved
+                    }
+                    Some(letter @ ('c' | 'x')) => Keyed::Copy(letter == 'x'),
+                    Some('v') => Keyed::Paste,
+                    _ => Keyed::Passed,
+                };
+            }
+            (_, Some(text))
+                if !modifiers.alt_key()
+                    && !modifiers.super_key()
+                    && !text.chars().any(char::is_control) =>
+            {
+                self.insert(text)
+            }
+            _ => return Keyed::Passed,
+        }
+
+        Keyed::Edited
     }
 
     pub(super) fn select_all(&mut self) {
@@ -312,6 +444,76 @@ mod tests {
         let mut field = Field::new("a - b".into());
         field.select_word(2);
         assert_eq!((field.caret, field.anchor), (2, None));
+    }
+
+    #[test]
+    fn presses_place_then_take_a_word_then_everything() {
+        let mut field = Field::new("раз два".into());
+        field.press(5, 1, false);
+        assert_eq!((field.caret, field.selection()), (5, None));
+        field.press(1, 1, true);
+        assert_eq!(field.selection(), Some((1, 5)));
+        field.press(5, 2, false);
+        assert_eq!(field.selected_text().as_deref(), Some("два"));
+        field.press(5, 3, false);
+        assert_eq!(field.selected_text().as_deref(), Some("раз два"));
+    }
+
+    #[test]
+    fn keys_move_select_and_edit() {
+        let none = ModifiersState::empty();
+        let (ctrl, shift) = (ModifiersState::CONTROL, ModifiersState::SHIFT);
+        let named = Key::Named;
+        let mut field = Field::new("раз два".into());
+        let key = |field: &mut Field, key: Key, modifiers| field.key(&key, None, None, modifiers);
+        assert_eq!(key(&mut field, named(NamedKey::Home), none), Keyed::Moved);
+        assert_eq!(
+            key(&mut field, named(NamedKey::ArrowRight), ctrl | shift),
+            Keyed::Moved
+        );
+        assert_eq!(field.selected_text().as_deref(), Some("раз"));
+        assert_eq!(
+            key(&mut field, named(NamedKey::Delete), none),
+            Keyed::Edited
+        );
+        assert_eq!(field.text, " два");
+        key(&mut field, named(NamedKey::End), none);
+        assert_eq!(
+            key(&mut field, named(NamedKey::Backspace), ctrl),
+            Keyed::Edited
+        );
+        assert_eq!(field.text, " ");
+        key(&mut field, named(NamedKey::ArrowLeft), shift);
+        assert_eq!(field.selection(), Some((0, 1)));
+        assert_eq!(
+            field.key(&Key::Character("ж".into()), Some("ж"), None, none),
+            Keyed::Edited
+        );
+        assert_eq!((field.text.as_str(), field.caret), ("ж", 1));
+        let letter = |field: &mut Field, letter: char| {
+            field.key(
+                &Key::Character(letter.to_string().into()),
+                None,
+                Some(letter),
+                ctrl,
+            )
+        };
+        assert_eq!(letter(&mut field, 'a'), Keyed::Moved);
+        assert_eq!(field.selection(), Some((0, 1)));
+        assert_eq!(letter(&mut field, 'c'), Keyed::Copy(false));
+        assert_eq!(letter(&mut field, 'x'), Keyed::Copy(true));
+        assert_eq!(letter(&mut field, 'v'), Keyed::Paste);
+        assert_eq!(letter(&mut field, 'q'), Keyed::Passed);
+        // Сочетание с Ctrl текст не набирает, Escape - не клавиша поля.
+        assert_eq!(
+            field.key(&Key::Character("q".into()), Some("q"), None, ctrl),
+            Keyed::Passed
+        );
+        assert_eq!(
+            key(&mut field, named(NamedKey::Escape), none),
+            Keyed::Passed
+        );
+        assert_eq!(field.text, "ж");
     }
 
     #[test]

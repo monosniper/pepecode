@@ -1,7 +1,8 @@
 //! Окошко выбора ветки под кнопкой ветки в заголовке: строка набора, группы веток, подвал.
 
 use super::{
-    Canvas, Face, Hover, Input, Painter, Rect,
+    Canvas, Face, FieldSpot, Hover, Input, Painter, Rect,
+    field::Look,
     float::{FOOT, Lift},
     icons, size,
 };
@@ -92,6 +93,30 @@ impl Painter {
         )
     }
 
+    /// Строка набора окошка веток на холсте размером `area`: без своей рамки.
+    pub fn branches_field(
+        &self,
+        scale: f32,
+        area: (usize, usize),
+        (left, count): (f32, usize),
+    ) -> FieldSpot {
+        let rect = self.branches_frame(scale, area, (left, count)).rect;
+        let field_left = rect.left + 40.0 * scale;
+
+        FieldSpot {
+            rect: Rect {
+                height: size(QUERY, scale),
+                ..rect
+            },
+            text: (
+                field_left,
+                (rect.right() - 14.0 * scale - field_left).max(0.0),
+            ),
+            face: Face::Mono,
+            frame: None,
+        }
+    }
+
     /// Рисует окошко веток у верхнего края холста (под заголовком окна).
     pub fn branches(&mut self, canvas: &mut Canvas, scale: f32, view: BranchesView) {
         let theme = self.theme;
@@ -104,20 +129,16 @@ impl Painter {
         let icon = rect.left + 14.0 * scale;
         let icon_top = Face::Icon.centered(rect.top, query, scale);
         self.sign(canvas, scale, icons::BRANCH, icon, icon_top, theme.dim);
-        let field_left = rect.left + 40.0 * scale;
-        let field_top = Face::Mono.centered(rect.top, query, scale);
-        let field_width = (rect.right() - 14.0 * scale - field_left).max(0.0);
+        let spot = self.branches_field(scale, area, (view.left, view.lines.len()));
         if view.input.text.is_empty() {
-            let hint = (field_left, Face::Body.centered(rect.top, query, scale));
+            let hint = (spot.text.0, Face::Body.centered(rect.top, query, scale));
             self.write(canvas, scale, Face::Body, "Ветка", hint, theme.dim);
         }
-        self.field(
-            canvas,
-            scale,
-            Face::Mono,
-            (field_left, field_top, field_width),
-            view.input,
-        );
+        let look = Look {
+            lit: false,
+            focus: true,
+        };
+        self.input_field(canvas, scale, spot, view.input, look);
         let ring = size(1.0, scale);
         canvas.fill(
             rect.left,

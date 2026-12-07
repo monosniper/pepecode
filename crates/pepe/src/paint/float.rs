@@ -1,10 +1,7 @@
 //! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
-//! поиска по проекту; общие части окошек: клавиша-подсказка, подвал с клавишами, поле ввода по
-//! измеренной ширине, кнопка-значок.
+//! поиска по проекту; общие части окошек: клавиша-подсказка, подвал с клавишами.
 
-use super::{
-    Canvas, FILL_ACTIVE, FILL_HOVER, Face, Input, Painter, Rect, blend, canvas::Mask, labels, size,
-};
+use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, blend, canvas::Mask, size};
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,8 +65,6 @@ const FOOT_PAD: f32 = 12.0;
 const FOOT_GAP: f32 = 12.0;
 /// Сколько масок тени помнит отрисовщик: окошек на экране одновременно немного.
 const SHADOWS: usize = 4;
-/// Курсор поля - брусок шириной 2.
-const CARET: f32 = 2.0;
 
 /// Яркость цвета 0x00RRGGBB от 0 до 255.
 fn luma(color: u32) -> u32 {
@@ -238,114 +233,6 @@ impl Painter {
         let right = rect.right() - pad - width;
         self.write(canvas, scale, Face::Caption, aside, (right, top), theme.dim);
     }
-
-    /// Сдвиг текста поля шириной `width` влево: курсор всегда виден.
-    fn field_shift(&mut self, face: Face, scale: f32, width: f32, input: Input) -> f32 {
-        let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
-        let at = stop(&laid.stops, input.caret);
-
-        (at + CARET * scale - width).max(0.0)
-    }
-
-    /// Рисует текст поля `input` моноширинным начертанием `face` с левого края `x` и верха
-    /// строки начертания `y`, не шире `width`: выделение на подложке, курсор - брусок 2.
-    pub(super) fn field(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        face: Face,
-        (x, y, width): (f32, i32, f32),
-        input: Input,
-    ) {
-        let theme = self.theme;
-        let shift = self.field_shift(face, scale, width, input);
-        let line = face.line(scale);
-        let left = x.max(0.0);
-        let mut clip = canvas.part(left as usize, 0, width.ceil() as usize, usize::MAX);
-        let origin = x - left.floor() - shift;
-        let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
-        let stops = laid.stops.clone();
-        if let Some((from, to)) = input.selection {
-            let (from, to) = (stop(&stops, from), stop(&stops, to));
-            clip.fill(origin + from, origin + to, y, line, theme.selection);
-        }
-        let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
-        super::draw(
-            &mut clip,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            origin,
-            y,
-            theme.text,
-        );
-        let caret = origin + stop(&stops, input.caret);
-        let thick = (CARET * scale).round().max(1.0);
-        clip.fill(caret, caret + thick, y, line, theme.cursor);
-    }
-
-    /// Символ поля `input` (как в `field`) у точки `dx` от левого края поля: ближайшая граница.
-    pub(super) fn field_at(
-        &mut self,
-        face: Face,
-        scale: f32,
-        width: f32,
-        input: Input,
-        dx: f64,
-    ) -> usize {
-        let shift = self.field_shift(face, scale, width, input);
-        let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
-        let x = dx as f32 + shift;
-        let count = input.text.chars().count();
-
-        (0..=count)
-            .min_by(|&a, &b| {
-                let (a, b) = (stop(&laid.stops, a) - x, stop(&laid.stops, b) - x);
-                a.abs().total_cmp(&b.abs())
-            })
-            .unwrap_or(0)
-    }
-
-    /// Рисует кнопку-значок `sign` в квадрате `rect`: под указателем (`lit`) - подложка и
-    /// цвет текста, включённая (`on`) - подложка `fill-active`.
-    pub(super) fn icon_button(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        sign: char,
-        rect: Rect,
-        (lit, on): (bool, bool),
-    ) {
-        let theme = self.theme;
-        let fill = match (lit, on) {
-            (_, true) => Some(self.raised_active()),
-            (true, false) => Some(self.raised_hover()),
-            _ => None,
-        };
-        if let Some(fill) = fill {
-            canvas.round(
-                (rect.left, rect.right()),
-                rect.top,
-                rect.height,
-                4.0 * scale,
-                fill,
-            );
-        }
-        let width = self.sign_width(scale, sign);
-        let x = rect.left + (rect.width - width) / 2.0;
-        let y = Face::Icon.centered(rect.top, rect.height, scale);
-        let color = if lit || on { theme.text } else { theme.dim };
-        self.sign(canvas, scale, sign, x, y, color);
-    }
-}
-
-/// Граница символа `index` по границам `stops` разложенной строки; за концом - её конец.
-fn stop(stops: &[f32], index: usize) -> f32 {
-    stops
-        .get(index)
-        .or(stops.last())
-        .copied()
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -378,27 +265,6 @@ mod tests {
         assert!((0x7c..=0x80).contains(&(at(&pixels, 2, 2) & 0xff)));
         // Угол дыры скруглён: его самый край затемнён.
         assert!(at(&pixels, 20, 20) & 0xff < 0xff);
-    }
-
-    #[test]
-    fn field_keeps_the_caret_in_view_and_hits_the_nearest_boundary() {
-        let mut painter = Painter::new();
-        let text = "a".repeat(100);
-        let input = |caret| Input {
-            text: &text,
-            caret,
-            selection: None,
-        };
-        let cell = painter.measure(Face::Mono, "a", 1.0);
-        assert_eq!(painter.field_shift(Face::Mono, 1.0, 50.0, input(0)), 0.0);
-        let shift = painter.field_shift(Face::Mono, 1.0, 50.0, input(100));
-        assert!(shift > 0.0 && 100.0 * cell - shift <= 50.0);
-        assert_eq!(
-            painter.field_at(Face::Mono, 1.0, 500.0, input(0), f64::from(3.4 * cell)),
-            3
-        );
-        let end = painter.field_at(Face::Mono, 1.0, 50.0, input(100), 49.0);
-        assert!((97..=100).contains(&end));
     }
 }
 

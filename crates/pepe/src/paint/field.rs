@@ -1,0 +1,286 @@
+//! Поле ввода - один элемент на все места: место на холсте, отрисовка текста с выделением и
+//! курсором, рамка по состоянию (`pc-field`: покой, наведение, фокус) и попадание указателя.
+
+use super::{Canvas, Face, Painter, Rect, blend, labels, size};
+
+/// Курсор поля - брусок шириной 2.
+const CARET: f32 = 2.0;
+/// Мягкое кольцо фокуса вокруг рамки (`snout-row`): ширина и доля `accent`.
+const HALO: f32 = 3.0;
+const HALO_ALPHA: u32 = 0x29;
+
+/// Поле ввода для отрисовки: текст, курсор (`None` - поле не правится) и выделение, номера
+/// символов.
+#[derive(Clone, Copy)]
+pub struct Input<'a> {
+    pub text: &'a str,
+    pub caret: Option<usize>,
+    pub selection: Option<(usize, usize)>,
+}
+
+/// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем (по нему - кольцо фокуса).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub radius: f32,
+    pub under: u32,
+}
+
+/// Место поля на холсте.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldSpot {
+    /// Где поле принимает указатель; у поля в рамке - сама рамка.
+    pub rect: Rect,
+    /// Левый край и ширина текста; текст стоит посередине `rect` по высоте.
+    pub text: (f32, f32),
+    pub face: Face,
+    /// `None` - строка набора окошка без своей рамки.
+    pub frame: Option<Frame>,
+}
+
+/// Состояние поля: под указателем, в фокусе.
+#[derive(Clone, Copy, Default)]
+pub struct Look {
+    pub lit: bool,
+    pub focus: bool,
+}
+
+impl Painter {
+    /// Рисует поле `input` на месте `spot`: рамку по состоянию `look` (покой - `control`,
+    /// наведение - `dim`, фокус - `accent` с мягким кольцом), выделение на подложке, курсор -
+    /// только в фокусе.
+    pub(super) fn input_field(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        spot: FieldSpot,
+        input: Input,
+        look: Look,
+    ) {
+        let theme = self.theme;
+        let rect = spot.rect;
+        if let Some(frame) = spot.frame {
+            let radius = frame.radius * scale;
+            if look.focus {
+                let halo = size(HALO, scale);
+                canvas.round(
+                    (rect.left - halo as f32, rect.right() + halo as f32),
+                    rect.top - halo as i32,
+                    rect.height + 2 * halo,
+                    radius + halo as f32,
+                    blend(frame.under, theme.accent, HALO_ALPHA),
+                );
+            }
+            let edge = match (look.focus, look.lit) {
+                (true, _) => theme.accent,
+                (false, true) => theme.dim,
+                _ => theme.control,
+            };
+            canvas.round(
+                (rect.left, rect.right()),
+                rect.top,
+                rect.height,
+                radius,
+                edge,
+            );
+            let ring = size(1.0, scale);
+            canvas.round(
+                (rect.left + ring as f32, rect.right() - ring as f32),
+                rect.top + ring as i32,
+                rect.height.saturating_sub(2 * ring),
+                (radius - ring as f32).max(0.0),
+                theme.inset,
+            );
+        }
+        let face = spot.face;
+        let (x, width) = spot.text;
+        let y = face.centered(rect.top, rect.height, scale);
+        let shift = self.field_shift(face, scale, width, input);
+        let line = face.line(scale);
+        let left = x.max(0.0);
+        let mut clip = canvas.part(left as usize, 0, width.ceil() as usize, usize::MAX);
+        let origin = x - left.floor() - shift;
+        let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
+        let stops = laid.stops.clone();
+        if let Some((from, to)) = input.selection {
+            let (from, to) = (stop(&stops, from), stop(&stops, to));
+            clip.fill(origin + from, origin + to, y, line, theme.selection);
+        }
+        let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
+        super::draw(
+            &mut clip,
+            &mut self.fonts,
+            &mut self.glyphs,
+            laid,
+            origin,
+            y,
+            theme.text,
+        );
+        if let Some(caret) = input.caret.filter(|_| look.focus) {
+            let caret = origin + stop(&stops, caret);
+            let thick = (CARET * scale).round().max(1.0);
+            clip.fill(caret, caret + thick, y, line, theme.cursor);
+        }
+    }
+
+    /// Символ поля `input` на месте `spot` у точки `point`: ближайшая граница, и за краями
+    /// поля - по горизонтали.
+    pub fn field_hit(
+        &mut self,
+        scale: f32,
+        spot: FieldSpot,
+        input: Input,
+        point: (f64, f64),
+    ) -> Option<usize> {
+        let (left, width) = spot.text;
+        let shift = self.field_shift(spot.face, scale, width, input);
+        let laid = labels::label(
+            &mut self.labels,
+            &mut self.fonts,
+            spot.face,
+            input.text,
+            scale,
+        );
+        let x = (point.0 - f64::from(left)) as f32 + shift;
+        let count = input.text.chars().count();
+
+        (0..=count).min_by(|&a, &b| {
+            let (a, b) = (stop(&laid.stops, a) - x, stop(&laid.stops, b) - x);
+            a.abs().total_cmp(&b.abs())
+        })
+    }
+
+    /// Сдвиг текста поля шириной `width` влево: курсор всегда виден.
+    fn field_shift(&mut self, face: Face, scale: f32, width: f32, input: Input) -> f32 {
+        let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
+        let at = stop(&laid.stops, input.caret.unwrap_or(0));
+
+        (at + CARET * scale - width).max(0.0)
+    }
+}
+
+/// Граница символа `index` по границам `stops` разложенной строки; за концом - её конец.
+fn stop(stops: &[f32], index: usize) -> f32 {
+    stops
+        .get(index)
+        .or(stops.last())
+        .copied()
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paint::Area;
+
+    fn spot(width: f32) -> FieldSpot {
+        FieldSpot {
+            rect: Rect {
+                left: 10.0,
+                top: 0,
+                width: width + 20.0,
+                height: 28,
+            },
+            text: (20.0, width),
+            face: Face::Mono,
+            frame: Some(Frame {
+                radius: 6.0,
+                under: 0,
+            }),
+        }
+    }
+
+    #[test]
+    fn field_keeps_the_caret_in_view_and_hits_the_nearest_boundary() {
+        let mut painter = Painter::new();
+        let text = "a".repeat(100);
+        let input = |caret| Input {
+            text: &text,
+            caret: Some(caret),
+            selection: None,
+        };
+        let cell = painter.measure(Face::Mono, "a", 1.0);
+        assert_eq!(painter.field_shift(Face::Mono, 1.0, 50.0, input(0)), 0.0);
+        let shift = painter.field_shift(Face::Mono, 1.0, 50.0, input(100));
+        assert!(shift > 0.0 && 100.0 * cell - shift <= 50.0);
+        let x = 20.0 + f64::from(3.4 * cell);
+        assert_eq!(
+            painter.field_hit(1.0, spot(500.0), input(0), (x, 5.0)),
+            Some(3)
+        );
+        let end = painter.field_hit(1.0, spot(50.0), input(100), (69.0, 5.0));
+        assert!(end.is_some_and(|end| (97..=100).contains(&end)));
+        // Левее текста - его начало, правее - конец.
+        assert_eq!(
+            painter.field_hit(1.0, spot(500.0), input(0), (12.0, 5.0)),
+            Some(0)
+        );
+        assert_eq!(
+            painter.field_hit(1.0, spot(500.0), input(0), (-50.0, 5.0)),
+            Some(0)
+        );
+        let short = Input {
+            text: "ab",
+            caret: Some(0),
+            selection: None,
+        };
+        assert_eq!(
+            painter.field_hit(1.0, spot(500.0), short, (400.0, 90.0)),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn frame_follows_hover_and_focus() {
+        let mut painter = Painter::new();
+        let theme = painter.theme;
+        let (width, height) = (200, 40);
+        let paint = |painter: &mut Painter, look: Look| {
+            let mut pixels = vec![theme.raised; width * height];
+            let area = Area {
+                left: 0,
+                top: 0,
+                width,
+                height,
+            };
+            let mut spot = spot(100.0);
+            spot.rect.top = 6;
+            spot.frame = Some(Frame {
+                radius: 6.0,
+                under: theme.raised,
+            });
+            let input = Input {
+                text: "",
+                caret: Some(0),
+                selection: None,
+            };
+            painter.input_field(
+                &mut Canvas::new(&mut pixels, width, area),
+                1.0,
+                spot,
+                input,
+                look,
+            );
+            // Левая черта рамки посередине высоты и пиксель кольца фокуса левее неё.
+            (pixels[20 * width + 10], pixels[20 * width + 8])
+        };
+        let rest = paint(&mut painter, Look::default());
+        let lit = paint(
+            &mut painter,
+            Look {
+                lit: true,
+                focus: false,
+            },
+        );
+        let focus = paint(
+            &mut painter,
+            Look {
+                lit: true,
+                focus: true,
+            },
+        );
+        assert_eq!(rest, (theme.control, theme.raised));
+        assert_eq!(lit.0, theme.dim);
+        assert_eq!(focus.0, theme.accent);
+        assert_ne!(focus.1, theme.raised);
+    }
+}

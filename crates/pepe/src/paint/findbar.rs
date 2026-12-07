@@ -1,7 +1,10 @@
 //! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: значок поиска, строка
 //! ввода, счётчик найденного, кнопки к предыдущему, следующему и закрытия.
 
-use super::{Area, Canvas, Face, Hover, Painter, Rect, float::Lift, icons, size};
+use super::{
+    Area, Canvas, Face, FieldSpot, Hover, Painter, Rect, button::Ghost, field::Look, float::Lift,
+    icons, size,
+};
 
 /// Размеры при масштабе 1 (`pc-search.is-floating`): ширина и высота окошка, поля слева и
 /// справа, отступ от верха и от полосы прокрутки, кнопка-значок, промежуток.
@@ -83,22 +86,22 @@ impl Painter {
         })
     }
 
-    /// Символ строки ввода окошка под точкой `point`; `None` - мимо неё.
-    pub fn findbar_input(
-        &mut self,
-        point: (f64, f64),
-        scale: f32,
-        area: Area,
-        input: super::Input,
-    ) -> Option<usize> {
+    /// Строка ввода окошка: от значка поиска до счётчика по всей высоте окошка, без своей
+    /// рамки.
+    pub fn findbar_field(&mut self, scale: f32, area: Area) -> FieldSpot {
         let parts = self.findbar_parts(scale, area);
         let (left, width) = parts.field;
-        let inside = parts.frame.contains(point)
-            && point.0 >= f64::from(left) - 4.0
-            && point.0 < f64::from(left + width);
-        let dx = point.0 - f64::from(left);
 
-        inside.then(|| self.field_at(Face::Mono, scale, width, input, dx))
+        FieldSpot {
+            rect: Rect {
+                left: left - 4.0 * scale,
+                width: width + 4.0 * scale,
+                ..parts.frame
+            },
+            text: (left, width),
+            face: Face::Mono,
+            frame: None,
+        }
     }
 
     /// Рисует окошко: набранное в поле `input` и счётчик `counter`: номер выделенного
@@ -117,9 +120,12 @@ impl Painter {
         let icon_top = Face::Icon.centered(frame.top, frame.height, scale);
         let icon = frame.left + LEFT * scale;
         self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
-        let (left, width) = parts.field;
-        let top = Face::Mono.centered(frame.top, frame.height, scale);
-        self.field(canvas, scale, Face::Mono, (left, top, width), input);
+        let spot = self.findbar_field(scale, canvas.area);
+        let look = Look {
+            lit: false,
+            focus: true,
+        };
+        self.input_field(canvas, scale, spot, input, look);
         let (text, color) = match counter {
             None => (String::new(), theme.dim),
             Some((_, 0)) => (WIDEST.to_owned(), theme.error),
@@ -141,7 +147,12 @@ impl Painter {
         canvas.fill(rule, rule + ring as f32, rule_top, tall, self.raised_hair());
         for (index, (&sign, &button)) in BUTTONS.iter().zip(&parts.buttons).enumerate() {
             let lit = self.hover == Hover::Find(index);
-            self.icon_button(canvas, scale, sign, button, (lit, false));
+            let ghost = Ghost {
+                rect: button,
+                radius: 4.0,
+                surface: theme.raised,
+            };
+            self.icon_button(canvas, scale, sign, ghost, (lit, false));
         }
     }
 }
@@ -180,12 +191,13 @@ mod tests {
         assert!(parts.frame.right() <= 1000.0 - AWAY);
         let input = super::super::Input {
             text: "поиск",
-            caret: 0,
+            caret: Some(0),
             selection: None,
         };
         let cell = painter.measure(Face::Mono, "п", 1.0);
         let x = f64::from(parts.field.0 + 2.0 * cell);
-        assert_eq!(painter.findbar_input((x, y), 1.0, area, input), Some(2));
-        assert_eq!(painter.findbar_input((counter, y), 1.0, area, input), None);
+        let field = painter.findbar_field(1.0, area);
+        assert_eq!(painter.field_hit(1.0, field, input, (x, y)), Some(2));
+        assert!(field.rect.contains((x, y)) && !field.rect.contains((counter, y)));
     }
 }

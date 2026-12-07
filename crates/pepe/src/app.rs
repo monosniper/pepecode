@@ -76,7 +76,7 @@ use status::Work;
 /// Пустое поле ввода.
 const EMPTY: paint::Input = paint::Input {
     text: "",
-    caret: 0,
+    caret: Some(0),
     selection: None,
 };
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
@@ -821,6 +821,9 @@ impl App {
                 picked: *row,
                 scroll: self.setup.scroll,
                 file,
+                editing: (self.find.prompt.as_ref())
+                    .filter(|prompt| prompt.ask == Ask::Gitlab)
+                    .map(|prompt| prompt.field.input()),
             };
             self.painter.form(&mut pane, scale, &form);
         } else if welcome {
@@ -893,6 +896,7 @@ impl App {
             };
             let view = paint::GrepView {
                 input,
+                focus: !(self.find.grep.peek.as_ref()).is_some_and(|peek| peek.focused),
                 count: entries.len(),
                 row_at: &row,
                 top: self.find.grep.scroll.top(),

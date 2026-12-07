@@ -2,7 +2,9 @@
 //! затемнение, поднятое окно 540 с тенью e2, значок и заголовок 16/22, пояснение 13/20 с
 //! переносом по измеренной ширине, кнопки справа - выбранная клавишами основная.
 
-use super::{Area, Canvas, Face, Hover, Painter, Rect, blend, float::Lift, icons, size};
+use super::{
+    Area, Canvas, Face, Hover, Painter, Rect, blend, button::Ghost, float::Lift, icons, size,
+};
 
 /// Размеры доски при масштабе 1: ширина 540, поля 20/24/16, шапка 24, промежутки 8 и 20,
 /// строка пояснения 20, кнопки 32 с полями 16 через 8.
@@ -185,10 +187,17 @@ impl Painter {
                     theme.on_primary
                 }
                 false => {
-                    if hovered {
-                        canvas.round((from, to), place.foot, tall, radius, self.raised_hover());
-                    }
-                    theme.text
+                    let ghost = Ghost {
+                        rect: Rect {
+                            left: from,
+                            top: place.foot,
+                            width: to - from,
+                            height: tall,
+                        },
+                        radius: 6.0,
+                        surface: theme.raised,
+                    };
+                    self.ghost(canvas, scale, ghost, (hovered, false), theme.text)
                 }
             };
             let text_top = Face::Strong.centered(place.foot, tall, scale);

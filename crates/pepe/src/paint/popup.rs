@@ -1,7 +1,9 @@
 //! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
 use super::{
-    Area, Canvas, Face, Hover, Painter, Rect, draw_tinted,
+    Area, Canvas, Face, Hover, Painter, Rect,
+    button::Ghost,
+    draw_tinted,
     float::{FOOT, Lift},
     labels, size,
 };
@@ -258,20 +260,16 @@ impl Painter {
                 for (index, ((label, on), button)) in filters.iter().zip(&frame.filters).enumerate()
                 {
                     let lit = self.hover == Hover::Popup(PopupSpot::Filter(index));
-                    let fill = match (on, lit) {
-                        (true, _) => Some(self.raised_active()),
-                        (false, true) => Some(self.raised_hover()),
-                        _ => None,
+                    let ghost = Ghost {
+                        rect: Rect {
+                            top: button.top + (3.0 * scale) as i32,
+                            height: button.height - size(6.0, scale),
+                            ..*button
+                        },
+                        radius: 4.0,
+                        surface: theme.raised,
                     };
-                    let inner = (button.left, button.right());
-                    let (high, tall) = (
-                        button.top + (3.0 * scale) as i32,
-                        button.height - size(6.0, scale),
-                    );
-                    if let Some(fill) = fill {
-                        canvas.round(inner, high, tall, 4.0 * scale, fill);
-                    }
-                    let color = if *on { theme.text } else { theme.dim };
+                    let color = self.ghost(canvas, scale, ghost, (lit, *on), theme.dim);
                     let at = (
                         button.left + 6.0 * scale,
                         Face::Small.centered(button.top, button.height, scale),

@@ -20,7 +20,7 @@ use winit::{
 
 use super::{
     App, Event, Follow, Work,
-    input::{Field, Step},
+    input::{Field, Keyed},
     keys::shortcut,
 };
 use crate::{fuzzy, git, paint, process::LOCAL, review::Target, scroll::List};
@@ -194,7 +194,7 @@ impl App {
             }
         }
         let modifiers = self.mouse.modifiers;
-        let held = modifiers.control_key() || modifiers.alt_key() || modifiers.super_key();
+        let letter = shortcut(&event.logical_key, event.physical_key);
         let Some(prompt) = &mut self.find.prompt else {
             return;
         };
@@ -217,80 +217,58 @@ impl App {
             // Список под строкой ввода есть у быстрого открытия и выбора ветки.
             (Key::Named(NamedKey::ArrowDown), _) if listed => return self.step(1),
             (Key::Named(NamedKey::ArrowUp), _) if listed => return self.step(-1),
-            // Строка ввода - как обычное поле: курсор, выделение, правка.
-            (
-                Key::Named(
-                    key @ (NamedKey::ArrowLeft
-                    | NamedKey::ArrowRight
-                    | NamedKey::Home
-                    | NamedKey::End),
-                ),
-                _,
-            ) => {
-                let ctrl = modifiers.control_key();
-                let step = match key {
-                    NamedKey::ArrowLeft if ctrl => Step::WordLeft,
-                    NamedKey::ArrowLeft => Step::Left,
-                    NamedKey::ArrowRight if ctrl => Step::WordRight,
-                    NamedKey::ArrowRight => Step::Right,
-                    NamedKey::Home => Step::Home,
-                    _ => Step::End,
-                };
-                prompt.field.go(step, modifiers.shift_key());
+            // Сочетание, открывшее эту строку ввода, закрывает её.
+            _ if modifiers.control_key()
+                && letter
+                    .filter(|letter| !matches!(letter, 'a' | 'c' | 'x' | 'v'))
+                    .and_then(|letter| asked(letter, modifiers.shift_key()))
+                    == Some(prompt.ask) =>
+            {
+                return self.dismiss();
+            }
+            _ => {}
+        }
+        let text = event.text.as_deref();
+        match prompt
+            .field
+            .key(&event.logical_key, text, letter, modifiers)
+        {
+            Keyed::Passed => return,
+            Keyed::Moved => return self.redraw(),
+            Keyed::Edited => {}
+            Keyed::Copy(cut) => {
+                let text = prompt.field.selected_text();
+                match super::keys::exchange(
+                    if cut { 'x' } else { 'c' },
+                    self.pasting.is_some(),
+                    text.is_some(),
+                ) {
+                    super::keys::Exchange::Busy => {
+                        return self.say(super::keys::CLIPBOARD_BUSY.into());
+                    }
+                    super::keys::Exchange::Copy { cut } => {
+                        if let (Some(text), Some(clipboard)) = (text, &self.clipboard) {
+                            clipboard.copy(text);
+                            if cut {
+                                prompt.field.erase(true, false);
+                                self.refresh();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
                 return self.redraw();
             }
-            (Key::Named(NamedKey::Backspace), _) => {
-                prompt.field.erase(true, modifiers.control_key())
-            }
-            (Key::Named(NamedKey::Delete), _) => prompt.field.erase(false, modifiers.control_key()),
-            _ if modifiers.control_key() => {
-                match shortcut(&event.logical_key, event.physical_key) {
-                    Some('a') => {
-                        prompt.field.select_all();
-                        return self.redraw();
-                    }
-                    Some(letter @ ('c' | 'x')) => {
-                        let text = prompt.field.selected_text();
-                        match super::keys::exchange(letter, self.pasting.is_some(), text.is_some())
-                        {
-                            super::keys::Exchange::Busy => {
-                                return self.say(super::keys::CLIPBOARD_BUSY.into());
-                            }
-                            super::keys::Exchange::Copy { cut } => {
-                                if let (Some(text), Some(clipboard)) = (text, &self.clipboard) {
-                                    clipboard.copy(text);
-                                    if cut {
-                                        prompt.field.erase(true, false);
-                                        self.refresh();
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                        return self.redraw();
-                    }
-                    // Сочетание, открывшее эту строку ввода, закрывает её.
-                    Some(letter) if asked(letter, modifiers.shift_key()) == Some(prompt.ask) => {
-                        return self.dismiss();
-                    }
-                    // Ctrl+V: текст из буфера обмена встаёт на место выделения, когда придёт.
-                    Some('v') => {
-                        if self.pasting.is_some() {
-                            return self.say(super::keys::CLIPBOARD_BUSY.into());
-                        }
-                        if let Some(clipboard) = &self.clipboard {
-                            self.pasting = Some(super::Pasting::Prompt(prompt.id));
-                            clipboard.paste();
-                        }
-                        return;
-                    }
-                    _ => return,
+            Keyed::Paste => {
+                if self.pasting.is_some() {
+                    return self.say(super::keys::CLIPBOARD_BUSY.into());
                 }
+                if let Some(clipboard) = &self.clipboard {
+                    self.pasting = Some(super::Pasting::Prompt(prompt.id));
+                    clipboard.paste();
+                }
+                return;
             }
-            (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
-                prompt.field.insert(text)
-            }
-            _ => return,
         }
         self.refresh();
     }

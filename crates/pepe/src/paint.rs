@@ -18,8 +18,10 @@ use crate::{
 mod archive;
 mod blame;
 mod branches;
+mod button;
 mod canvas;
 mod chrome;
+mod field;
 mod findbar;
 mod finder;
 mod float;
@@ -46,6 +48,7 @@ pub use chrome::{
     Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, on_edge, on_grip,
     pane_gap, panel_width, row_height, tree_page, tree_row,
 };
+pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Spot};
 pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon};
@@ -81,14 +84,6 @@ impl Rect {
             && y >= f64::from(self.top)
             && y < f64::from(self.top) + self.height as f64
     }
-}
-
-/// Поле ввода для отрисовки: текст, курсор и выделение, номера символов.
-#[derive(Clone, Copy)]
-pub struct Input<'a> {
-    pub text: &'a str,
-    pub caret: usize,
-    pub selection: Option<(usize, usize)>,
 }
 
 /// Строка статуса для отрисовки.
@@ -176,6 +171,8 @@ pub enum Hover {
     Form(form::Spot),
     /// Ссылка в описании подсказки о слове, по порядку.
     InfoLink(usize),
+    /// Поле ввода: на экране настроек - номер его строки, в остальных местах поле одно, 0.
+    Field(usize),
 }
 
 const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
@@ -575,30 +572,18 @@ impl Painter {
             }
         }
         if let Some(input) = status.input {
-            // Поле на месте сообщения (`size-inline-control`): утоплено, в рамке `control`.
-            let (left, room) = self.status_field(width, scale, status);
-            let (pad, inline) = (FIELD_PAD * scale, size(INLINE, scale));
-            let top = (height as i32 - inline as i32) / 2;
-            let shape = (left - pad, left + room + pad);
-            canvas.round(shape, top, inline, 4.0 * scale, theme.control);
-            let ring = size(1.0, scale) as f32;
-            let inner = (shape.0 + ring, shape.1 - ring);
-            let inner_top = top + ring as i32;
-            canvas.round(
-                inner,
-                inner_top,
-                inline - 2 * ring as usize,
-                3.0 * scale,
-                theme.inset,
-            );
-            let text_top = Face::Mono.centered(0, height, scale);
-            self.field(canvas, scale, Face::Mono, (left, text_top, room), input);
+            let spot = self.status_spot(width, scale, status);
+            let look = field::Look {
+                lit: self.hover == Hover::Field(0),
+                focus: true,
+            };
+            self.input_field(canvas, scale, spot, input, look);
         }
     }
 
-    /// Текст поля ввода в строке статуса шириной `width` после подписи `status.text`: его
-    /// левый край и ширина до пунктов справа.
-    pub fn status_field(&mut self, width: usize, scale: f32, status: &Status) -> (f32, f32) {
+    /// Поле ввода строки статуса шириной `width` на месте сообщения, после подписи
+    /// `status.text` и до пунктов справа (`size-inline-control`, утоплено, в рамке).
+    pub fn status_spot(&mut self, width: usize, scale: f32, status: &Status) -> FieldSpot {
         let (gap, pad) = (STATUS_GAP * scale, FIELD_PAD * scale);
         let left =
             STATUS_LEFT * scale + self.measure(Face::Caption, status.text, scale) + 2.0 * pad;
@@ -607,20 +592,23 @@ impl Painter {
             .sum::<f32>();
         let position = self.measure(Face::Caption, status.position, scale);
         let right = width as f32 - STATUS_LEFT * scale - position - items - gap - pad;
+        let room = (right - left).max(1.0);
+        let (height, inline) = (size(STATUS, scale), size(INLINE, scale));
 
-        (left, (right - left).max(1.0))
-    }
-
-    /// Символ поля ввода строки статуса шириной `width` под точкой `x`.
-    pub fn status_input_at(&mut self, width: usize, scale: f32, status: &Status, x: f64) -> usize {
-        let (left, room) = self.status_field(width, scale, status);
-        let input = status.input.unwrap_or(Input {
-            text: "",
-            caret: 0,
-            selection: None,
-        });
-
-        self.field_at(Face::Mono, scale, room, input, x - f64::from(left))
+        FieldSpot {
+            rect: Rect {
+                left: left - pad,
+                top: (height as i32 - inline as i32) / 2,
+                width: room + 2.0 * pad,
+                height: inline,
+            },
+            text: (left, room),
+            face: Face::Mono,
+            frame: Some(field::Frame {
+                radius: 4.0,
+                under: self.theme.chrome,
+            }),
+        }
     }
 
     /// Рисует полосу прокрутки поверх редактора: волосяную черту у её левого края и ползунок
@@ -1089,7 +1077,7 @@ mod tests {
         let text = "a".repeat(200);
         let input = Input {
             text: &text,
-            caret: 200,
+            caret: Some(200),
             selection: Some((190, 200)),
         };
         let items = ["ищу…".to_owned()];
@@ -1106,16 +1094,23 @@ mod tests {
         };
         let mut pixels = vec![0; WIDTH * 24];
         painter.status(&mut whole(&mut pixels, WIDTH), 1.0, &status);
+        let spot = painter.status_spot(WIDTH, 1.0, &status);
+        let (left, room) = spot.text;
+        // Внутри рамки: курсор того же цвета, что и рамка в фокусе.
+        let inner = spot.rect.left as usize + 2..spot.rect.right() as usize - 2;
         let columns = |color| {
             let mut columns: Vec<usize> = (pixels.iter().enumerate())
-                .filter(|&(_, &pixel)| pixel == color)
+                .filter(|&(at, &pixel)| {
+                    pixel == color
+                        && inner.contains(&(at % WIDTH))
+                        && (6..18).contains(&(at / WIDTH))
+                })
                 .map(|(at, _)| at % WIDTH)
                 .collect();
             columns.sort_unstable();
             columns.dedup();
             columns
         };
-        let (left, room) = painter.status_field(WIDTH, 1.0, &status);
         let caret = columns(painter.theme.cursor);
         // Курсор в конце длинного текста - у правого края поля.
         assert!(
@@ -1124,8 +1119,8 @@ mod tests {
                 && caret[1] as f32 <= left + room
         );
         assert_eq!(
-            painter.status_input_at(WIDTH, 1.0, &status, f64::from(left + room)),
-            200
+            painter.field_hit(1.0, spot, input, (f64::from(left + room), 12.0)),
+            Some(200)
         );
         assert!(
             *caret.last().unwrap() < WIDTH - painter.measure(Face::Caption, "ищу…", 1.0) as usize

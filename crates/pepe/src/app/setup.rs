@@ -217,10 +217,13 @@ impl App {
                 rows
             }
             CONNECTIONS => {
-                let host = if now.gitlab.is_empty() {
-                    "не задан".to_owned()
-                } else {
-                    now.gitlab.clone()
+                // Пока значение правится, в поле - набранное.
+                let editing =
+                    (self.find.prompt.as_ref()).filter(|prompt| prompt.ask == Ask::Gitlab);
+                let host = match editing {
+                    Some(prompt) => prompt.field.text.clone(),
+                    None if now.gitlab.is_empty() => "не задан".to_owned(),
+                    None => now.gitlab.clone(),
                 };
                 let mut rows = vec![
                     group("GitLab", ""),
@@ -381,6 +384,7 @@ impl App {
             picked,
             scroll: self.setup.scroll,
             file: &file,
+            editing: None,
         };
         let point = (self.mouse.at.x, self.mouse.at.y);
 
@@ -392,11 +396,17 @@ impl App {
         let Some((section, _)) = self.setup.shown else {
             return;
         };
+        // Нажатие мимо правящегося поля значения записывает набранное.
+        if self.find.asking(&[Ask::Gitlab]) {
+            self.typed_setting();
+        }
         match self.setup_spot() {
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
                 self.setup.shown = Some((section, row));
                 self.tune(section, row, 1, part);
+                // Нажатие в поле значения ставит курсор под указатель.
+                self.input_click();
                 self.redraw();
             }
             Some(Spot::Close) => {

@@ -3,7 +3,8 @@
 //! строки.
 
 use super::{
-    Area, Canvas, Face, Hover, Painter, Rect, draw_tinted,
+    Area, Canvas, Face, FieldSpot, Hover, Painter, Rect, draw_tinted,
+    field::{Frame, Look},
     float::{FOOT, Lift},
     icons, labels, size,
 };
@@ -73,6 +74,8 @@ pub enum GrepRow<'a> {
 /// Окно поиска по проекту для отрисовки.
 pub struct GrepView<'a, 'r> {
     pub input: super::Input<'a>,
+    /// Клавиши у поля запроса, а не у предпросмотра.
+    pub focus: bool,
     pub count: usize,
     pub row_at: &'a dyn Fn(usize) -> GrepRow<'r>,
     pub top: f64,
@@ -271,32 +274,40 @@ impl Painter {
         Some(inside.then(|| (y / pitch as f64 + scrolled) as usize))
     }
 
-    /// Символ строки запроса окна под точкой `point`; `None` - мимо строки запроса.
-    pub fn finder_input(
+    /// Поле запроса окна поиска файла (`compact`, со списком из `count` строк) или поиска по
+    /// проекту в редакторе `area`.
+    pub fn finder_field(
         &mut self,
-        point: (f64, f64),
         scale: f32,
         (area, compact, count): (Area, bool, usize),
-        input: super::Input,
-    ) -> Option<usize> {
-        let (row, (left, width), face) = match compact {
+    ) -> FieldSpot {
+        match compact {
             true => {
                 let frame = self.files_frame(scale, area, count);
-                let query = Rect {
-                    top: frame.rect.top + size(NAME_ROW, scale) as i32,
-                    height: size(QUERY, scale),
-                    ..frame.rect
-                };
-                (query, frame.field, Face::Query)
+                FieldSpot {
+                    rect: Rect {
+                        top: frame.rect.top + size(NAME_ROW, scale) as i32,
+                        height: size(QUERY, scale),
+                        ..frame.rect
+                    },
+                    text: frame.field,
+                    face: Face::Query,
+                    frame: None,
+                }
             }
             false => {
                 let frame = self.grep_frame(scale, area);
-                (frame.field, frame.text, Face::Code)
+                FieldSpot {
+                    rect: frame.field,
+                    text: frame.text,
+                    face: Face::Code,
+                    frame: Some(Frame {
+                        radius: 6.0,
+                        under: self.theme.raised,
+                    }),
+                }
             }
-        };
-        let dx = point.0 - f64::from(left);
-
-        (row.contains(point)).then(|| self.field_at(face, scale, width, input, dx))
+        }
     }
 
     /// Стоит ли точка `point` редактора над предпросмотром окна поиска по проекту.
@@ -345,9 +356,12 @@ impl Painter {
         let icon_top = Face::Icon.centered(query, height, scale);
         let icon = rect.left + 16.0 * scale;
         self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
-        let (left, width) = frame.field;
-        let top = Face::Query.centered(query, height, scale);
-        self.field(canvas, scale, Face::Query, (left, top, width), view.input);
+        let spot = self.finder_field(scale, (canvas.area, true, view.count));
+        let look = Look {
+            lit: false,
+            focus: true,
+        };
+        self.input_field(canvas, scale, spot, view.input, look);
         let ring = size(1.0, scale);
         let rule = query + (height - ring) as i32;
         canvas.fill(rect.left, rect.right(), rule, ring, self.raised_hair());
@@ -448,36 +462,14 @@ impl Painter {
             "Ctrl+Shift+F",
             (x + wrote + 8.0 * scale, rect.top, head),
         );
-        // Поле запроса в фокусе: розовая рамка и мягкое кольцо.
-        let field = frame.field;
+        let spot = self.finder_field(scale, (canvas.area, false, view.count));
+        let look = Look {
+            lit: self.hover == Hover::Field(0),
+            focus: view.focus,
+        };
+        self.input_field(canvas, scale, spot, view.input, look);
+        let field = spot.rect;
         let ring = size(1.0, scale);
-        let halo = size(3.0, scale);
-        let soft = blend_on(theme.raised, theme.accent, 0x29);
-        let wide = (field.left - halo as f32, field.right() + halo as f32);
-        let radius = 6.0 * scale;
-        canvas.round(
-            wide,
-            field.top - halo as i32,
-            field.height + 2 * halo,
-            radius + halo as f32,
-            soft,
-        );
-        canvas.round(
-            (field.left, field.right()),
-            field.top,
-            field.height,
-            radius,
-            theme.accent,
-        );
-        let inner = (field.left + ring as f32, field.right() - ring as f32);
-        let inner_height = field.height - 2 * ring;
-        canvas.round(
-            inner,
-            field.top + ring as i32,
-            inner_height,
-            radius - 1.0,
-            theme.inset,
-        );
         let icon_top = Face::Icon.centered(field.top, field.height, scale);
         self.sign(
             canvas,
@@ -487,9 +479,6 @@ impl Painter {
             icon_top,
             theme.dim,
         );
-        let (left, width) = frame.text;
-        let top = Face::Code.centered(field.top, field.height, scale);
-        self.field(canvas, scale, Face::Code, (left, top, width), view.input);
         let status_width = self.measure(Face::Small, view.status, scale);
         let at = field.right() - 10.0 * scale - status_width;
         let top = Face::Small.centered(field.top, field.height, scale);
@@ -794,11 +783,6 @@ impl Painter {
 /// Лежит ли `x` в колонке списка `list`.
 fn x_inside_list(x: f64, list: Rect) -> bool {
     x >= f64::from(list.left) && x < f64::from(list.right())
-}
-
-/// Цвет `over` долей `alpha` поверх `under`.
-fn blend_on(under: u32, over: u32, alpha: u32) -> u32 {
-    super::blend(under, over, alpha)
 }
 
 /// Сколько символов строки пропустить слева, чтобы найденное `found` поместилось в `room`

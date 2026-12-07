@@ -1,7 +1,7 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
 //! редактор.
 
-use super::{Canvas, Face, Painter, blend, icons};
+use super::{Canvas, Face, Painter, Rect, blend, button::Ghost, icons};
 use crate::picture::Picture;
 
 /// Высота заголовка (`size-titlebar`).
@@ -118,10 +118,25 @@ impl Painter {
         let [project, branch] = self.heading_places(scale, heading);
         let button = super::size(BUTTON, scale);
         let button_top = (height as i32 - button as i32) / 2;
-        let lit = super::on_frame(&theme, super::FILL_HOVER);
         for (place, kind) in [(project, Button::Project), (branch, Button::Branch)] {
-            if hovered == Some(kind) && place.1 > place.0 {
-                canvas.round(place, button_top, button, 6.0 * scale, lit);
+            if place.1 > place.0 {
+                let ghost = Ghost {
+                    rect: Rect {
+                        left: place.0,
+                        top: button_top,
+                        width: place.1 - place.0,
+                        height: button,
+                    },
+                    radius: 6.0,
+                    surface: theme.chrome,
+                };
+                self.ghost(
+                    canvas,
+                    scale,
+                    ghost,
+                    (hovered == Some(kind), false),
+                    theme.muted,
+                );
             }
         }
         let icon_top = Face::Icon.centered(0, height, scale);

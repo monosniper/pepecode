@@ -126,7 +126,10 @@ impl App {
             self.find
                 .asking(&[Ask::Grep, Ask::Find, Ask::File, Ask::Checkout, Ask::Branch]);
 
-        self.find.prompt.as_ref().filter(|_| !modal)
+        // Значение настройки правится в поле на экране настроек.
+        let inline = self.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
+
+        self.find.prompt.as_ref().filter(|_| !modal && !inline)
     }
 
     /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.

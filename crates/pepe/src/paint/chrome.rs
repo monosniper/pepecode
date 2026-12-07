@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::{Editor, Tree};
 
-use super::{Area, Canvas, Face, Hover, Painter, Rect, icons};
+use super::{Area, Canvas, Face, Hover, Painter, Rect, button::Ghost, icons};
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
 const SPACE: f32 = 6.0;
@@ -799,23 +799,21 @@ impl Painter {
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let side = super::size(BUTTON, scale);
         let top = (height - side) as i32 / 2;
-        let radius = 6.0 * scale;
         let places = self.segments(scale, head);
         for (index, ((label, count), place)) in head.segments.iter().zip(places).enumerate() {
             let hovered = self.hover == Hover::Head(HeadSpot::Segment(index));
-            let color = if index == head.on {
-                let fill = super::on_frame(&theme, super::FILL_ACTIVE);
-                canvas.round(place, top, side, radius, fill);
-
-                theme.text
-            } else if hovered {
-                let fill = super::on_frame(&theme, super::FILL_HOVER);
-                canvas.round(place, top, side, radius, fill);
-
-                theme.text
-            } else {
-                theme.muted
+            let ghost = Ghost {
+                rect: Rect {
+                    left: place.0,
+                    top,
+                    width: place.1 - place.0,
+                    height: side,
+                },
+                radius: 6.0,
+                surface: theme.chrome,
             };
+            let state = (hovered, index == head.on);
+            let color = self.ghost(canvas, scale, ghost, state, theme.muted);
             let left = place.0 + SEGMENT_PAD * scale;
             let at = (left, Face::Label.centered(top, side, scale));
             let written = self.write(canvas, scale, Face::Label, label, at, color);
@@ -829,15 +827,18 @@ impl Painter {
         }
         if head.add {
             let left = Self::add_left(width, scale);
-            let place = (left, left + side as f32);
-            let color = if self.hover == Hover::Head(HeadSpot::Add) {
-                let fill = super::on_frame(&theme, super::FILL_HOVER);
-                canvas.round(place, top, side, 4.0 * scale, fill);
-
-                theme.text
-            } else {
-                theme.muted
+            let ghost = Ghost {
+                rect: Rect {
+                    left,
+                    top,
+                    width: side as f32,
+                    height: side,
+                },
+                radius: 4.0,
+                surface: theme.chrome,
             };
+            let lit = self.hover == Hover::Head(HeadSpot::Add);
+            let color = self.ghost(canvas, scale, ghost, (lit, false), theme.muted);
             let sign = left + (side as f32 - self.sign_width(scale, icons::ADD)) / 2.0;
             let sign_top = Face::Icon.centered(top, side, scale);
             self.sign(canvas, scale, icons::ADD, sign, sign_top, color);
@@ -858,14 +859,17 @@ impl Painter {
         let (left, right) = self.footer_button(scale);
         let side = super::size(BUTTON, scale);
         let button_top = top + (footer as i32 - side as i32) / 2;
-        let color = if lit {
-            let fill = super::on_frame(&theme, super::FILL_HOVER);
-            canvas.round((left, right), button_top, side, 4.0 * scale, fill);
-
-            theme.text
-        } else {
-            theme.muted
+        let ghost = Ghost {
+            rect: Rect {
+                left,
+                top: button_top,
+                width: right - left,
+                height: side,
+            },
+            radius: 4.0,
+            surface: theme.chrome,
         };
+        let color = self.ghost(canvas, scale, ghost, (lit, false), theme.muted);
         let sign_left = left + SEGMENT_PAD * scale;
         let sign_top = Face::Icon.centered(top, footer, scale);
         self.sign(canvas, scale, icons::SETTINGS, sign_left, sign_top, color);
