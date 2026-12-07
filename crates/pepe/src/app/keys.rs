@@ -124,6 +124,10 @@ impl App {
 
             return;
         }
+        // Ctrl+0 по месту клавиши - кегль по умолчанию.
+        if ctrl && !shift && event.physical_key == PhysicalKey::Code(KeyCode::Digit0) {
+            return self.zoom_code(None);
+        }
         // Ctrl+1 и Ctrl+2 по месту клавиши: клавиши - левой или правой панели редактора.
         if ctrl && !shift {
             let right = match event.physical_key {

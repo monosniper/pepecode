@@ -55,6 +55,11 @@ impl<T: PartialEq> Clicks<T> {
     }
 }
 
+/// Путь колеса или пальцев в строках на один пункт кегля.
+const ZOOM_LINES: f64 = 3.0;
+/// Доля щипка на один пункт кегля.
+const PINCH_STEP: f64 = 0.08;
+
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
 
@@ -106,7 +111,27 @@ impl App {
 
     /// Колесо мыши или жест тачпада.
     pub(super) fn wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        match self.wheel_target() {
+        let target = self.wheel_target();
+        // Ctrl+колесо над текстом - кегль, как в IDEA; над картинкой и PDF - их масштаб.
+        if self.mouse.modifiers.control_key() && target == WheelTarget::Text {
+            let lines = match self.wheel(delta, phase) {
+                Wheel::Push(lines) => lines.signum() * ZOOM_LINES,
+                Wheel::Drag(lines) => lines,
+                Wheel::Release => {
+                    self.mouse.zoom_drag = 0.0;
+                    return;
+                }
+            };
+            self.mouse.zoom_drag += lines;
+            let steps = (self.mouse.zoom_drag / ZOOM_LINES).trunc();
+            self.mouse.zoom_drag -= steps * ZOOM_LINES;
+            if steps != 0.0 {
+                // Колесо от себя (вверх) - крупнее.
+                self.zoom_code(Some(-steps as i32));
+            }
+            return;
+        }
+        match target {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
                 let (count, page) = (self.find.grep.entries().len(), self.finder_page());
@@ -218,6 +243,23 @@ impl App {
                     window.request_redraw();
                 }
             }
+        }
+    }
+
+    /// Щипок тачпада над текстом меняет кегль, как Ctrl+колесо.
+    pub(super) fn pinch(&mut self, delta: f64, phase: TouchPhase) {
+        if phase != TouchPhase::Moved {
+            self.mouse.pinch = 0.0;
+            return;
+        }
+        if self.wheel_target() != WheelTarget::Text {
+            return;
+        }
+        self.mouse.pinch += delta;
+        let steps = (self.mouse.pinch / PINCH_STEP).trunc();
+        self.mouse.pinch -= steps * PINCH_STEP;
+        if steps != 0.0 {
+            self.zoom_code(Some(steps as i32));
         }
     }
 
@@ -998,6 +1040,9 @@ pub(super) struct Mouse {
     pub(super) blame_sizing: bool,
     /// Тянут границу между панелями редактора.
     pub(super) pane_sizing: bool,
+    /// Путь колеса с Ctrl и щипка, ещё не набравший на пункт кегля.
+    pub(super) zoom_drag: f64,
+    pub(super) pinch: f64,
     /// Картинку тянут мышью: прошлое место указателя.
     pub(super) panning: Option<(f64, f64)>,
     /// Нажатия подряд в одно место текста.
@@ -1031,6 +1076,8 @@ impl Default for Mouse {
             sizing: false,
             blame_sizing: false,
             pane_sizing: false,
+            zoom_drag: 0.0,
+            pinch: 0.0,
             panning: None,
             clicks: Clicks::default(),
             title_clicks: Clicks::default(),

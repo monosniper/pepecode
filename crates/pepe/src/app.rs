@@ -1685,6 +1685,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.wheel_event(delta, phase),
+            WindowEvent::PinchGesture { delta, phase, .. } => self.pinch(delta, phase),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.key(event, event_loop);
             }

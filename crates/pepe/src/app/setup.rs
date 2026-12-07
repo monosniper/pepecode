@@ -526,6 +526,21 @@ impl App {
 
     /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
     /// событием `Tuned`.
+    /// Ctrl+колесо над текстом: кегль на `step` пунктов крупнее или мельче (`None` - по
+    /// умолчанию, Ctrl+0); сразу на экране и в файле настроек, как кнопки размера.
+    pub(super) fn zoom_code(&mut self, step: Option<i32>) {
+        let now = self.split.zoom * paint::FONT_SIZE;
+        let size = step.map_or(paint::FONT_SIZE, |step| code_size(now, step));
+        if size == now.round() && step.is_some() {
+            return;
+        }
+        (self.split.zoom, self.settings.zoom) = (size / paint::FONT_SIZE, size / paint::FONT_SIZE);
+        self.painter.forget_rows();
+        self.say(format!("размер шрифта: {size}"));
+        self.store("font_size".into(), size.to_string());
+        self.redraw();
+    }
+
     fn store(&mut self, key: String, value: String) {
         self.store_all(vec![(key, value)]);
     }
@@ -677,6 +692,14 @@ fn script(command: &str) -> Option<String> {
 }
 
 /// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
+/// Кегль после шага `step` от `now`: целые пункты в пределах `CODE_SIZES`.
+fn code_size(now: f32, step: i32) -> f32 {
+    (now.round() + step as f32).clamp(*CODE_SIZES.start(), *CODE_SIZES.end())
+}
+
+/// Пределы кегля, до которых его меняет Ctrl+колесо.
+const CODE_SIZES: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+
 fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, String> {
     let text = match fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
@@ -769,6 +792,16 @@ fn pickable(acts: &[Act], row: usize, step: isize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_size_steps_by_a_point_within_limits() {
+        assert_eq!(code_size(13.0, 1), 14.0);
+        assert_eq!(code_size(13.0, -1), 12.0);
+        assert_eq!(code_size(12.7, 1), 14.0);
+        assert_eq!(code_size(8.0, -1), 8.0);
+        assert_eq!(code_size(32.0, 3), 32.0);
+        assert_eq!(code_size(31.0, 5), 32.0);
+    }
 
     #[test]
     fn settings_are_written_over_the_template() {
