@@ -19,8 +19,8 @@ const INSET: f32 = 4.0;
 pub enum BranchLine<'a> {
     /// Шапка группы.
     Group(&'a str),
-    /// Ветка; `true` - текущая.
-    Branch(&'a str, bool),
+    /// Ветка; `true` - текущая; совпавшие с набранным символы имени.
+    Branch(&'a str, bool, &'a [usize]),
 }
 
 /// Окошко веток для отрисовки.
@@ -174,7 +174,7 @@ impl Painter {
                         theme.muted,
                     );
                 }
-                BranchLine::Branch(name, current) => {
+                BranchLine::Branch(name, current, marks) => {
                     let fill = match (index == view.picked, self.hover == Hover::Line(index)) {
                         (true, _) => Some(self.raised_picked()),
                         (false, true) => Some(self.raised_hover()),
@@ -193,6 +193,7 @@ impl Painter {
                     let name = self.fit(Face::Body, name, room, scale);
                     let top = Face::Body.centered(y, row, scale);
                     self.write(list, scale, Face::Body, &*name, (x, top), theme.text);
+                    self.underline(list, scale, Face::Body, (&name, marks), (x, top));
                     if current {
                         let at = (
                             sides.1 - pad - mark_width,
