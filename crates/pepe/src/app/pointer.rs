@@ -357,6 +357,7 @@ impl App {
         self.peek_release();
         (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
         self.mouse.blame_sizing = false;
+        self.drop_dragged_tab();
         if std::mem::take(&mut self.mouse.pane_sizing) {
             self.redraw();
         }
@@ -697,8 +698,16 @@ impl App {
     /// Вид указателя: текстовый над текстом и полями ввода, стрелка над полосой прокрутки, вкладками и панелью,
     /// двойная стрелка на границе панели.
     pub(super) fn aim(&mut self) {
+        let grabbing = self.mouse.tab_drag.is_some_and(|drag| drag.moving);
+        if grabbing
+            && std::mem::replace(&mut self.mouse.icon, CursorIcon::Grabbing) != CursorIcon::Grabbing
+            && let Some(surface) = &self.surface
+        {
+            surface.window().set_cursor(CursorIcon::Grabbing);
+        }
         // Посреди жеста вид указателя не меняется.
-        if self.mouse.dragging
+        if grabbing
+            || self.mouse.dragging
             || self.mouse.grabbed.is_some()
             || self.mouse.resizing
             || self.mouse.sizing
@@ -1065,6 +1074,8 @@ pub(super) struct Mouse {
     /// выделяет слово.
     pub(super) input_drag: bool,
     pub(super) input_clicks: Clicks<usize>,
+    /// Нажатая вкладка, которую можно протянуть в другое место.
+    pub(super) tab_drag: Option<super::panes::TabDrag>,
 }
 
 impl Default for Mouse {
@@ -1093,6 +1104,7 @@ impl Default for Mouse {
             modifiers: ModifiersState::empty(),
             input_drag: false,
             input_clicks: Clicks::default(),
+            tab_drag: None,
         }
     }
 }

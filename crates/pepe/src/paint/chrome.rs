@@ -343,6 +343,61 @@ impl Painter {
             .map(|(index, (_, _, right))| (index, x >= right - close))
     }
 
+    /// Место броска вкладки в точке (`x`, `y`) полосы, как у `tab_at`: номер вкладки, перед
+    /// которой встанет брошенная (число вкладок - в конец), и метка места - её середина от
+    /// левого края полосы и видимый ряд, если ряд на экране.
+    pub fn tab_slot(
+        &mut self,
+        (x, y): (f64, f64),
+        scale: f32,
+        tabs: &[Editor],
+        (width, top): (usize, usize),
+        active: usize,
+    ) -> (usize, Option<(f32, usize)>) {
+        let below = (y - f64::from(TABS_TOP * scale)).max(0.0);
+        let (x, row) = (x as f32, top + below as usize / super::size(TAB, scale));
+        let placed = self.tab_places(scale, tabs, width, active);
+        let half = scale / 2.0;
+        let in_row: Vec<_> = (placed.iter().enumerate())
+            .filter(|(_, (at, ..))| *at == row)
+            .collect();
+        let before = in_row
+            .iter()
+            .find(|(_, (_, left, right))| x < (left + right) / 2.0);
+        let (slot, mark) = match (before, in_row.last(), placed.last()) {
+            (Some(&(index, &(at, left, _))), ..) => (index, Some((left - half, at))),
+            (None, Some(&(index, &(at, _, right))), _) => (index + 1, Some((right + half, at))),
+            (None, None, Some(&(at, _, right))) => (tabs.len(), Some((right + half, at))),
+            (None, None, None) => (0, Some((SPACE * scale, row))),
+        };
+        let mark = mark.and_then(|(x, at)| {
+            let row = at.checked_sub(top).filter(|&row| row < TAB_ROWS)?;
+            Some((x, row))
+        });
+
+        (slot, mark)
+    }
+
+    /// Подсвечивает полосу вкладок, куда бросят вкладку, и метку места `mark` из `tab_slot`.
+    pub fn tab_mark(&mut self, canvas: &mut Canvas, scale: f32, mark: Option<(f32, usize)>) {
+        let theme = self.theme;
+        canvas.scrim((theme.accent, super::FILL_HOVER), None);
+        let Some((x, row)) = mark else {
+            return;
+        };
+        let (tab, above) = (super::size(TAB, scale), super::size(TABS_TOP, scale));
+        let inset = super::size(4.0, scale);
+        let thick = (2.0 * scale).round().max(1.0);
+        let top = (above + row * tab + inset) as i32;
+        let left = x - thick / 2.0;
+        canvas.fill(left, left + thick, top, tab - 2 * inset, theme.accent);
+    }
+
+    /// Подсвечивает место редактора, бросок вкладки на которое откроет её в новой панели.
+    pub fn drop_zone(&mut self, canvas: &mut Canvas) {
+        canvas.scrim((self.theme.accent, super::FILL_SELECTED), None);
+    }
+
     /// Рисует ряды вкладок начиная с ряда `top`: имена открытых файлов, вкладка `active` - на
     /// цвете листа и срастается с ним, черта над ней яркая, пока клавиши у редактора (`focused`).
     /// Вкладки - часть общего ряда с номера `first`: по нему подсветка под указателем.
@@ -1054,6 +1109,24 @@ mod tests {
             pane_gap(&layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None)),
             None
         );
+    }
+
+    #[test]
+    fn dropped_tab_slot_is_before_the_tab_whose_middle_is_right_of_the_pointer() {
+        let mut painter = Painter::new();
+        let tabs = [editor("a", ""), editor("b", "")];
+        let places = painter.tab_places(1.0, &tabs, 5000, 0);
+        let (left, right) = (places[1].1, places[1].2);
+        let slot = |painter: &mut Painter, x: f32| {
+            painter.tab_slot((f64::from(x), 10.0), 1.0, &tabs, (5000, 0), 0)
+        };
+        assert_eq!(slot(&mut painter, 0.0), (0, Some((places[0].1 - 0.5, 0))));
+        assert_eq!(slot(&mut painter, left + 1.0).0, 1);
+        assert_eq!(slot(&mut painter, right - 1.0), (2, Some((right + 0.5, 0))));
+        assert_eq!(slot(&mut painter, 4000.0).0, 2);
+        // Ниже рядов - в конец.
+        let below = painter.tab_slot((10.0, 200.0), 1.0, &tabs, (5000, 0), 0);
+        assert_eq!(below, (2, Some((right + 0.5, 0))));
     }
 
     #[test]

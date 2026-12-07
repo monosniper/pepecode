@@ -638,7 +638,16 @@ impl App {
         self.focus(false);
         match hit {
             Some((index, true)) => self.close(index),
-            Some((index, false)) => self.activate(index),
+            Some((index, false)) => {
+                self.activate(index);
+                let at = (self.mouse.window.x, self.mouse.window.y);
+                self.mouse.tab_drag = Some(super::panes::TabDrag {
+                    index: self.active,
+                    from: at,
+                    moving: false,
+                    target: None,
+                });
+            }
             None => {}
         }
     }

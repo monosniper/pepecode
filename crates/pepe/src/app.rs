@@ -639,6 +639,27 @@ impl App {
         let now = Instant::now();
         let gliding = self.tick(now);
         let bar = self.bar(now);
+        // Протягиваемая вкладка: полоса и метка места броска или место новой панели.
+        let target = (self.mouse.tab_drag)
+            .filter(|drag| drag.moving)
+            .and_then(|drag| drag.target);
+        let drop_row = match target {
+            Some(panes::TabDrop::Row { .. }) => {
+                self.tab_slot().map(|(area, .., mark)| (area, mark))
+            }
+            _ => None,
+        };
+        let drop_zone = (self.surface.as_ref())
+            .filter(|_| target == Some(panes::TabDrop::Split))
+            .map(|surface| {
+                let pane = layout(surface.window(), self.split).pane;
+                let half = pane.width / 2;
+                paint::Area {
+                    left: pane.left + half,
+                    width: pane.width - half,
+                    ..pane
+                }
+            });
         let branch_view = self.branch_popup().then(|| self.branch_lines());
         // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
         let len = self.tabs.len();
@@ -1014,7 +1035,7 @@ impl App {
                 video: view.video.is_some(),
             });
             let parts_of = (Some(editor), &other.decor, shot, other.notice.as_ref());
-            self.painter.pane(&mut sheet, scale, parts_of, false);
+            self.painter.other_pane(&mut sheet, scale, parts_of);
             let views = (&self.views, path, other.bytes);
             paint_views(
                 &mut self.painter,
@@ -1034,6 +1055,14 @@ impl App {
             );
             let others = &self.tabs[other_span.clone()];
             (self.painter).tabs(&mut tabs, scale, others, places, false, marked);
+        }
+        if let Some((area, mark)) = drop_row {
+            let mut strip = Canvas::new(&mut frame, stride, area);
+            self.painter.tab_mark(&mut strip, scale, mark);
+        }
+        if let Some(area) = drop_zone {
+            let mut zone = Canvas::new(&mut frame, stride, area);
+            self.painter.drop_zone(&mut zone);
         }
         if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
             let mut column = Canvas::new(&mut frame, stride, layout.blame);
@@ -1774,6 +1803,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.mouse.window = position;
                 self.point();
+                self.pull_tab();
                 if let Some(grip) = self.mouse.grabbed {
                     self.pull(grip);
                 } else if !self.mouse.dragging {
@@ -1797,6 +1827,7 @@ impl ApplicationHandler<Event> for App {
             }
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
+                self.cancel_tab_drag();
                 self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.

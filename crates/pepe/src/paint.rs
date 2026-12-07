@@ -361,6 +361,11 @@ pub struct Painter {
     /// Свои разложенные строки и их ключ у редактора предпросмотра поиска по проекту: он
     /// рисуется в том же кадре, что редактор под окошком.
     peek_rows: (HashMap<usize, Row>, LaidFor),
+    /// Разложенные строки и их ключ у другой панели редактора: попадание указателя считается
+    /// по `rows` панели с клавишами.
+    other_rows: (HashMap<usize, Row>, LaidFor),
+    /// `rows` разложены для правой панели.
+    rows_right: bool,
     /// Масштаб и ширина символа при нём.
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
@@ -419,6 +424,8 @@ impl Painter {
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0, 0.0),
             peek_rows: (HashMap::new(), (0, 0.0, 0, 0.0)),
+            other_rows: (HashMap::new(), (0, 0.0, 0, 0.0)),
+            rows_right: false,
             cell: (0.0, 0.0),
             labels: labels::Labels::default(),
             signs: (0.0, HashMap::new()),
@@ -463,6 +470,33 @@ impl Painter {
             }
             None => {}
         }
+    }
+
+    /// Клавиши у правой (`right`) или левой панели: её разложенные строки становятся основными.
+    pub fn side(&mut self, right: bool) {
+        if std::mem::replace(&mut self.rows_right, right) != right {
+            self.swap_other();
+        }
+    }
+
+    /// Рисует другую панель редактора: без курсора, подсветки под указателем и со своими
+    /// разложенными строками.
+    pub fn other_pane(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        parts: (Option<&Editor>, &Decor, Option<Shot>, Option<&Notice>),
+    ) {
+        let hover = std::mem::replace(&mut self.hover, Hover::Nothing);
+        self.swap_other();
+        self.pane(canvas, scale, parts, false);
+        self.swap_other();
+        self.hover = hover;
+    }
+
+    fn swap_other(&mut self) {
+        std::mem::swap(&mut self.rows, &mut self.other_rows.0);
+        std::mem::swap(&mut self.rows_for, &mut self.other_rows.1);
     }
 
     /// Рисует строку статуса во всю ширину окна: слева путь файла, счётчики замечаний и
