@@ -34,8 +34,6 @@ pub(super) enum Asked {
     Info(PathBuf, u64, super::info::Word),
     /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
-    /// Символов проекта по части имени.
-    Symbols(String),
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
@@ -434,7 +432,6 @@ impl App {
                     .map(|editor| editor.buffer().path().to_owned())
                     .collect();
                 open.iter().for_each(|path| self.resolve(path));
-                self.reask_symbols();
             }
 
             return;
@@ -459,7 +456,6 @@ impl App {
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.
                 (0..self.tabs.len()).for_each(|index| self.tell_server(index));
-                self.reask_symbols();
             }
             (Asked::Start, Some(failure)) => {
                 // Сервер, который не начал работу, останавливается и ждёт Ctrl+B, как упавший
@@ -498,11 +494,6 @@ impl App {
                 self.tokens_arrived(file, revision, tokens);
             }
             (Asked::Tokens(..), Some(failure)) => log!("семантическая подсветка: {failure}"),
-            (Asked::Symbols(query), None) => {
-                let result = message.get("result").unwrap_or(&Value::Null);
-                self.answered_symbols(&query, result);
-            }
-            (Asked::Symbols(_), Some(failure)) => self.say(failure),
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_parent(file, interface, places);

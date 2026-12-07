@@ -1,5 +1,5 @@
 //! Окошки поиска посреди редактора: по проекту - строка ввода, список найденных строк
-//! и предпросмотр файла выбранной строки; файла и символа - строка ввода и список.
+//! и предпросмотр файла выбранной строки; файла - строка ввода и список.
 
 use super::{Area, Canvas, Face, Hover, Painter, draw_tinted, icons, labels::label, line_height};
 
@@ -59,7 +59,7 @@ impl Painter {
         let width = columns as f32 * cell;
         let lines = area.height / line;
         let body = lines.saturating_sub(2 * MARGIN + HEAD + 1);
-        // Окошко без предпросмотра (поиск файла и символа) - весь его рост под список, но не
+        // Окошко без предпросмотра (поиск файла) - весь его рост под список, но не
         // выше 20 строк.
         let rows = match compact {
             true => body.clamp(1, 20),

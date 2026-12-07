@@ -232,8 +232,6 @@ impl App {
             // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
             'p' => self.ask(Ask::File),
             'n' if shift => self.ask(Ask::File),
-            // Ctrl+N - класс, метод или константа по части имени, как в IDEA.
-            'n' => self.ask(Ask::Symbol),
             'l' if shift => {
                 if self.has_project() {
                     self.list_chats();

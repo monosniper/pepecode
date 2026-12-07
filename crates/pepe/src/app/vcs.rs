@@ -191,7 +191,6 @@ impl App {
             }
             hits.push(Hit {
                 label: format!("{title} ({})", names.len()),
-                shown: None,
                 aim: super::prompt::Aim::Title,
                 pieces: Vec::new(),
             });
@@ -208,7 +207,6 @@ impl App {
 
                 Hit {
                     label: format!(" {mark} {name}"),
-                    shown: None,
                     aim,
                     pieces: Vec::new(),
                 }

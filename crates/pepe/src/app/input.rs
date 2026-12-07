@@ -26,7 +26,7 @@ impl super::App {
         match prompt.ask {
             _ if !matches!(self.mouse.zone, super::Zone::Pane | super::Zone::Status) => None,
             Ask::Find => self.painter.findbar_input(point, scale, area, input),
-            Ask::Grep | Ask::File | Ask::Symbol => {
+            Ask::Grep | Ask::File => {
                 let compact = prompt.ask != Ask::Grep;
                 self.painter
                     .finder_input(point, scale, (area, compact), input)

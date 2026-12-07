@@ -1,5 +1,5 @@
 //! Переходы по коду: вопросы языковому серверу о местах определения, реализации,
-//! использования, о слове под указателем, символах проекта и интерфейсах классов, и ответы
+//! использования, о слове под указателем и интерфейсах классов, и ответы
 //! на них. Сами серверы ведёт `servers`.
 
 use std::{
@@ -9,13 +9,12 @@ use std::{
 };
 
 use pepe_core::Cursor;
-use serde_json::{Value, json};
 
 use super::{
     App, Event, Zone,
     servers::{Asked, Kind, Places, Question, Spot, ask, send},
 };
-use crate::{lsp, syntax::Language};
+use crate::syntax::Language;
 
 /// Файл интерфейса и объявленные в нём методы.
 pub type Parent = (PathBuf, Methods);
@@ -69,48 +68,6 @@ impl App {
             ask(service);
         }
         self.rest();
-    }
-
-    /// Набранное в открытой строке поиска символа, о котором сервер не мог ответить, пока не
-    /// был готов, спрашивается снова.
-    pub(super) fn reask_symbols(&mut self) {
-        if self.find.asking(&[super::Ask::Symbol]) {
-            self.ask_symbols();
-        }
-    }
-
-    /// Спрашивает у языкового сервера символы проекта (`workspace/symbol`) по набранному
-    /// в строке ввода; ответ встаёт списком в панель. Сервер - языка показанного файла, а без
-    /// него - первый запущенный по вкладкам и порядку модулей.
-    pub(super) fn ask_symbols(&mut self) {
-        let Some(query) = (self.find.prompt.as_ref()).map(|prompt| prompt.field.text.clone())
-        else {
-            return;
-        };
-        if query.chars().count() < 2 {
-            return self.offer(Vec::new());
-        }
-        // Языки показанной вкладки, затем остальных вкладок по порядку, затем все по порядку
-        // модулей: сервер выбирается одинаково от вопроса к вопросу.
-        let tabs = std::iter::once(self.active).chain(0..self.tabs.len());
-        let open = (tabs.filter(|&index| index < self.tabs.len()))
-            .filter_map(|index| self.language(index))
-            .map(Language::module);
-        let command = (open.chain(0..Language::MODULES.len()))
-            .filter_map(|module| self.lsp.provided.get(&module))
-            .find(|command| self.lsp.services.contains_key(*command))
-            .cloned();
-        let Some(service) = command.and_then(|command| self.lsp.services.get_mut(&command)) else {
-            return self.say("языковой сервер не запущен: откройте файл языка".into());
-        };
-        if !service.ready {
-            return;
-        }
-        service.cancel(|asked| matches!(asked, Asked::Symbols(_)));
-        let id = service
-            .server
-            .request("workspace/symbol", json!({"query": query}));
-        service.asked.insert(id, Asked::Symbols(query));
     }
 
     /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
@@ -303,28 +260,6 @@ impl App {
         self.redraw();
     }
 
-    /// Символы проекта по части имени `query`: список в окошке, если его ещё ждут.
-    pub(super) fn answered_symbols(&mut self, query: &str, result: &Value) {
-        let asked = (self.find.prompt.as_ref()).is_some_and(|prompt| {
-            prompt.ask == super::prompt::Ask::Symbol && prompt.field.text == query
-        });
-        if !asked {
-            return;
-        }
-        let root = self.tree.root().to_owned();
-        let hits = symbols(result).into_iter().map(|(name, path, place)| {
-            let shown = path
-                .strip_prefix(&root)
-                .unwrap_or(&path)
-                .display()
-                .to_string();
-
-            super::Hit::symbol(name, shown, path, place)
-        });
-        self.offer(hits.collect());
-        self.redraw();
-    }
-
     /// Место интерфейса `interface`, названного в файле `file`: его методы читаются в фоне,
     /// итог приходит событием `Parented`.
     pub(super) fn answered_parent(
@@ -460,56 +395,6 @@ fn is_own_definition(
         && (places.iter()).all(|(place, at, _)| place == file && *at == line)
 }
 
-/// Символы из ответа на `workspace/symbol`: короткое имя с владельцем и видом, файл и место.
-/// Сначала те, чьё короткое имя короче: точное совпадение выше длинных имён с той же частью.
-fn symbols(result: &Value) -> Vec<(String, PathBuf, Cursor)> {
-    let kind = |number: u64| match number {
-        5 => "класс",
-        6 => "метод",
-        7 => "свойство",
-        8 => "поле",
-        9 => "конструктор",
-        10 => "перечисление",
-        11 => "интерфейс",
-        12 => "функция",
-        13 => "переменная",
-        14 => "константа",
-        22 => "значение",
-        23 => "структура",
-        _ => "",
-    };
-    let list = result.as_array().map(Vec::as_slice).unwrap_or_default();
-    let mut found: Vec<(String, PathBuf, Cursor)> = list
-        .iter()
-        .filter_map(|symbol| {
-            let name = symbol.get("name")?.as_str()?;
-            let place = lsp::locations(symbol.get("location")?).into_iter().next()?;
-            // Полное имя PHPantom - пространство имён, класс и член через `::`.
-            let short = name.rsplit(['\\', ':']).next().unwrap_or(name);
-            let owner = name
-                .rsplit_once("::")
-                .map(|(owner, _)| owner.rsplit('\\').next().unwrap_or(owner));
-            let what = kind(symbol.get("kind").and_then(Value::as_u64).unwrap_or(0));
-            let label = match owner {
-                Some(owner) => format!("{short}  {owner}  {what}"),
-                None => format!("{short}  {what}"),
-            };
-
-            Some((
-                label,
-                place.0,
-                Cursor {
-                    line: place.1,
-                    column: place.2,
-                },
-            ))
-        })
-        .collect();
-    found.sort_by_key(|(label, ..)| label.split_whitespace().next().map_or(0, str::len));
-
-    found
-}
-
 /// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
 fn constructs(editor: &pepe_core::Editor) -> bool {
     let cursor = editor.cursor();
@@ -594,25 +479,5 @@ mod tests {
         assert!(!after_new("$renew Fo"));
         assert!(!after_new("isnew Fo"));
         assert!(!after_new("$a = Fo"));
-    }
-
-    #[test]
-    fn workspace_symbols_get_short_names_and_owners() {
-        let answer = json!([
-            {"name": "Crm\\Service\\BotsService::VALIDATION_ERRORS_TYPE", "kind": 14,
-             "location": {"uri": "file:///p/Bots.php", "range": {"start": {"line": 52, "character": 18}, "end": {"line": 52, "character": 18}}}},
-            {"name": "Crm\\Service\\BotsService", "kind": 5,
-             "location": {"uri": "file:///p/Bots.php", "range": {"start": {"line": 3, "character": 6}, "end": {"line": 3, "character": 6}}}},
-        ]);
-        let found = symbols(&answer);
-        assert_eq!(found[0].0, "BotsService  класс");
-        assert_eq!(found[1].0, "VALIDATION_ERRORS_TYPE  BotsService  константа");
-        assert_eq!(
-            found[1].2,
-            Cursor {
-                line: 52,
-                column: 18
-            }
-        );
     }
 }

@@ -757,7 +757,7 @@ impl App {
             .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
         let tip = (self.problems.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
         info::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
-        // Поиск файла и символа - окошком посреди редактора, без предпросмотра.
+        // Поиск файла - окошком посреди редактора, без предпросмотра.
         if modal {
             let root_name = (self.tree.root().file_name())
                 .map_or(String::new(), |name| name.to_string_lossy().into_owned());

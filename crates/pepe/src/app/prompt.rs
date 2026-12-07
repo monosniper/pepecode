@@ -49,8 +49,6 @@ pub(super) enum Ask {
     Branch,
     /// Ветка, на которую переключается проект: локальная либо из origin.
     Checkout,
-    /// Класс, метод, свойство или константа проекта по части имени: у языкового сервера.
-    Symbol,
     /// Ссылка на merge request или pull request.
     Review,
     /// Сообщение Claude.
@@ -67,7 +65,6 @@ impl Ask {
             Ask::Find => "Найти",
             Ask::Grep => "Найти в проекте",
             Ask::File => "Файл",
-            Ask::Symbol => "Класс, метод, константа",
             Ask::Branch => "Показать ветку",
             Ask::Checkout => "Переключить ветку",
             Ask::Review => "Ссылка на merge request или pull request (Ctrl+V)",
@@ -105,8 +102,6 @@ impl Prompt {
 /// Строка списка: подпись и то, к чему она ведёт.
 pub struct Hit {
     pub(super) label: String,
-    /// Где лежит символ проекта: путь справа от его имени в окошке.
-    pub(super) shown: Option<String>,
     pub(super) aim: Aim,
     /// Куски набранного в имени (номера символов): считаются, когда список предложен.
     pub(super) pieces: Vec<(usize, usize)>,
@@ -118,8 +113,6 @@ pub enum Aim {
     File {
         path: PathBuf,
         place: Option<Cursor>,
-        /// Место - от языкового сервера: позиция в строке в единицах UTF-16.
-        served: bool,
     },
     /// Ветка; `remote` - есть только в origin.
     Branch { name: String, remote: bool },
@@ -132,42 +125,17 @@ impl Hit {
     pub(super) fn file(label: String, path: PathBuf, place: Option<Cursor>) -> Self {
         Self {
             label,
-            shown: None,
-            aim: Aim::File {
-                path,
-                place,
-                served: false,
-            },
+            aim: Aim::File { path, place },
             pieces: Vec::new(),
         }
     }
 
-    /// Строка о символе `name` проекта: он в файле `path` (от корня проекта - `shown`) на месте
-    /// `place`.
-    pub(super) fn symbol(name: String, shown: String, path: PathBuf, place: Cursor) -> Self {
-        Self {
-            label: name,
-            shown: Some(shown),
-            aim: Aim::File {
-                path,
-                place: Some(place),
-                served: true,
-            },
-            pieces: Vec::new(),
-        }
-    }
-
-    /// Имя строки в окошке поиска файла и символа и где оно лежит: у символа - то, что сервер
-    /// сказал о нём, и путь; у файла - имя и каталог (у файла в корне - `root_name`).
+    /// Имя файла строки в окошке поиска файла и каталог, где он лежит (у файла в корне -
+    /// `root_name`).
     pub(super) fn parts<'a>(&'a self, root_name: &'a str) -> (&'a str, &'a str) {
-        match &self.shown {
-            Some(shown) => (self.label.as_str(), shown.as_str()),
-            None => {
-                let (dir, name) = (self.label.rsplit_once('/')).unwrap_or(("", &self.label));
+        let (dir, name) = (self.label.rsplit_once('/')).unwrap_or(("", &self.label));
 
-                (name, if dir.is_empty() { root_name } else { dir })
-            }
-        }
+        (name, if dir.is_empty() { root_name } else { dir })
     }
 
     /// Файл, к которому ведёт строка, если она о файле.
@@ -232,10 +200,7 @@ impl App {
         let Some(prompt) = &mut self.find.prompt else {
             return;
         };
-        let listed = matches!(
-            prompt.ask,
-            Ask::File | Ask::Branch | Ask::Checkout | Ask::Symbol
-        );
+        let listed = matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
         match (&event.logical_key, &event.text) {
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
@@ -333,7 +298,6 @@ impl App {
         match self.find.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.seek(),
             Some(Ask::File | Ask::Branch | Ask::Checkout) => self.filter(),
-            Some(Ask::Symbol) => self.ask_symbols(),
             Some(Ask::Grep) => self.grep(),
             _ => {}
         }
@@ -345,7 +309,7 @@ impl App {
         match self.find.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.jump(if back { -1 } else { 1 }),
             Some(Ask::Grep) => self.open_line(self.find.grep.picked),
-            Some(Ask::File | Ask::Symbol) => {
+            Some(Ask::File) => {
                 self.open_hit();
                 self.dismiss();
             }
@@ -410,10 +374,7 @@ impl App {
                 self.end_peek(false);
             }
             self.find.found = Arc::default();
-            self.find.listing &= !matches!(
-                prompt.ask,
-                Ask::File | Ask::Branch | Ask::Checkout | Ask::Symbol
-            );
+            self.find.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
             self.redraw();
         }
     }
@@ -514,7 +475,7 @@ impl App {
         (at, self.find.found.len())
     }
 
-    /// Показывает список в панели файлов вместо дерева; список поиска файла или символа - в
+    /// Показывает список в панели файлов вместо дерева; список поиска файла - в
     /// окошке посреди редактора.
     pub(super) fn offer(&mut self, mut hits: Vec<Hit>) {
         let modal = self.listing_modal();
@@ -533,12 +494,12 @@ impl App {
         }
     }
 
-    /// Открыт поиск файла по имени или символа: его список - в окошке посреди редактора.
+    /// Открыт поиск файла по имени: его список - в окошке посреди редактора.
     pub(super) fn listing_modal(&self) -> bool {
-        self.find.asking(&[Ask::File, Ask::Symbol])
+        self.find.asking(&[Ask::File])
     }
 
-    /// Нажатие при открытом окошке поиска файла или символа: строка открывается, нажатие мимо
+    /// Нажатие при открытом окошке поиска файла: строка открывается, нажатие мимо
     /// закрывает окошко. `true` - нажатие досталось окошку.
     pub(super) fn list_click(&mut self) -> bool {
         let Some(surface) = self.surface.as_ref().filter(|_| self.listing_modal()) else {
@@ -621,7 +582,6 @@ impl App {
                 let hits = (names.into_iter())
                     .map(|name| Hit {
                         label: name.clone(),
-                        shown: None,
                         pieces: Vec::new(),
                         aim: Aim::Branch {
                             name: name.clone(),
@@ -710,18 +670,11 @@ impl App {
 
     /// Открывает выбранную строку списка: файл, а в нём найденное место.
     pub(super) fn open_hit(&mut self) {
-        let Some(Aim::File {
-            path,
-            place,
-            served,
-        }) = self.find.hits.get(self.find.hit).map(|hit| &hit.aim)
+        let Some(Aim::File { path, place }) = self.find.hits.get(self.find.hit).map(|hit| &hit.aim)
         else {
             return;
         };
-        match (place, served) {
-            (Some(place), true) => self.go_served(path.clone(), *place),
-            _ => self.go(path.clone(), *place),
-        }
+        self.go(path.clone(), *place);
     }
 }
 
@@ -863,7 +816,7 @@ impl Finder {
         self.ranked += 1;
     }
 
-    /// Строка `index` окошка поиска файла и символа: имя, где лежит, куски набранного.
+    /// Строка `index` окошка поиска файла: имя, где лежит, куски набранного.
     pub(super) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FoundRow<'a> {
         let hit = &self.hits[index];
         let (text, place) = hit.parts(root_name);
@@ -882,7 +835,7 @@ impl Finder {
         }
     }
 
-    /// Заголовок и строка состояния окошка поиска файла и символа.
+    /// Заголовок и строка состояния окошка поиска файла.
     pub(super) fn hit_heading(&self) -> (&'static str, String) {
         let title = (self.prompt.as_ref()).map_or(Ask::File.label(), |prompt| prompt.ask.label());
         let status = match self.hits.len() {
