@@ -677,9 +677,14 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
             nested(inner, parts(html, "raw_text", Some(element)), &mut classes);
         }
     }
-    // У строки одна свёртка: самая внешняя из начинающихся на ней.
+    // У строки одна свёртка: самая внешняя из начинающихся на ней. Из свёрток, кончающихся на
+    // одной строке, остаётся начинающаяся раньше: объявление со скобкой на следующей строке
+    // сворачивается вместе со скобкой.
     found.sort_by_key(|&(head, last)| (head, Reverse(last)));
     found.dedup_by_key(|fold| fold.0);
+    found.sort_by_key(|&(head, last)| (last, head));
+    found.dedup_by_key(|fold| fold.1);
+    found.sort_unstable();
     if language == Language::Twig {
         twig(text, &mut classes);
     }
@@ -1416,6 +1421,24 @@ mod tests {
             .unwrap()
             .folds;
         assert_eq!(folds, [(3, 5)]);
+    }
+
+    #[test]
+    fn declaration_and_its_brace_on_the_next_line_fold_once() {
+        // Класс и метод со скобкой на следующей строке: знак свёртки - на строке объявления.
+        let php = "<?php\nclass A\n{\n    public function b(): void\n    {\n        $c = 1;\n        \
+                   $d = 2;\n    }\n}\n";
+        let folds = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
+            .unwrap()
+            .folds;
+        assert_eq!(folds, [(1, 7), (3, 6)]);
+        // Скобка в той же строке: свёртка одна и так.
+        let php = "<?php\nclass A {\n    public function b(): void {\n        $c = 1;\n        \
+                   $d = 2;\n    }\n}\n";
+        let folds = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
+            .unwrap()
+            .folds;
+        assert_eq!(folds, [(1, 5), (2, 4)]);
     }
 
     #[test]
