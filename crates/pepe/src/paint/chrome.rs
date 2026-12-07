@@ -491,22 +491,10 @@ impl Painter {
                 (text_left, text_top),
                 color,
             );
-            // Имя файла с ошибками подчёркнуто волной.
-            let path = editor.buffer().path();
-            if self
-                .broken
-                .binary_search_by(|file| file.as_path().cmp(path))
-                .is_ok()
-            {
+            // Имя файла с замечаниями подчёркнуто волной.
+            if let Some(color) = self.wave_color(editor.buffer().path(), false) {
                 let bottom = text_top + Face::Body.line(scale) as i32;
-                super::wave(
-                    canvas,
-                    text_left,
-                    text_left + named,
-                    bottom,
-                    scale,
-                    theme.error,
-                );
+                super::wave(canvas, text_left, text_left + named, bottom, scale, color);
             }
         }
         // Показанная вкладка срастается с листом вогнутыми углами снизу, над ней - черта.
@@ -764,23 +752,10 @@ impl Painter {
                 );
                 self.write(canvas, scale, Face::Small, "M", at, theme.modified);
             }
-            // Файл с ошибками и каталоги над ним подчёркнуты волной.
-            // Пути по порядку: файлы каталога идут подряд сразу за ним.
-            let first = self.broken.partition_point(|file| *file < node.path);
-            let broken = self
-                .broken
-                .get(first)
-                .is_some_and(|file| *file == node.path || node.dir && file.starts_with(&node.path));
-            if broken {
+            // Файл с замечаниями и каталоги над ним подчёркнуты волной.
+            if let Some(color) = self.wave_color(&node.path, node.dir) {
                 let bottom = text_top + Face::Body.line(scale) as i32;
-                super::wave(
-                    canvas,
-                    text_left,
-                    text_left + named,
-                    bottom,
-                    scale,
-                    theme.error,
-                );
+                super::wave(canvas, text_left, text_left + named, bottom, scale, color);
             }
         }
     }

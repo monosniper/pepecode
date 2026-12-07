@@ -790,7 +790,7 @@ impl App {
             Some(index) => self.tabs.get(index),
             None => editor.filter(|_| !grepping),
         };
-        self.painter.broken(Arc::clone(&self.problems.broken));
+        self.painter.flagged(Arc::clone(&self.problems.flagged));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         let shown_picture =
             behind.and_then(|editor| view::picture_of(&self.views, editor.buffer().path()));
