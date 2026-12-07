@@ -10,7 +10,7 @@ use super::{
     App,
     prompt::{Ask, Prompt},
 };
-use crate::paint::Tone;
+use crate::{paint::Tone, save::Refused};
 
 /// Фоновая работа: пока она идёт, её подпись - в строке статуса.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -286,13 +286,20 @@ fn server_name(command: &[std::ffi::OsString]) -> Option<String> {
 /// Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло
 /// их молча.
 pub(super) fn tally(
-    saved: Vec<(PathBuf, Result<u64, String>)>,
-) -> (Vec<(PathBuf, u64)>, Option<String>) {
-    let (mut written, mut failures) = (Vec::new(), Vec::new());
+    saved: Vec<(PathBuf, Result<u64, Refused>)>,
+) -> (Vec<(PathBuf, u64)>, Vec<PathBuf>, Option<String>) {
+    let (mut written, mut changed, mut failures) = (Vec::new(), Vec::new(), Vec::new());
     for (path, result) in saved {
         match result {
             Ok(state) => written.push((path, state)),
-            Err(error) => {
+            Err(Refused::Changed) => {
+                failures.push(format!(
+                    "{} изменён на диске вне редактора: не записан",
+                    path.display()
+                ));
+                changed.push(path);
+            }
+            Err(Refused::Failed(error)) => {
                 log!("{error}");
                 failures.push(error);
             }
@@ -304,7 +311,7 @@ pub(super) fn tally(
         count => Some(format!("{}; не записано файлов: {count}", failures[0])),
     };
 
-    (written, failure)
+    (written, changed, failure)
 }
 
 #[cfg(test)]
@@ -347,17 +354,34 @@ mod tests {
     #[test]
     fn saving_results_name_the_first_failure_and_count_the_rest() {
         let ok = |name: &str, state| (PathBuf::from(name), Ok(state));
-        let bad = |name: &str, error: &str| (PathBuf::from(name), Err(error.to_owned()));
+        let bad =
+            |name: &str, error: &str| (PathBuf::from(name), Err(Refused::Failed(error.to_owned())));
         assert_eq!(
             tally(vec![ok("a", 1), ok("b", 2)]),
-            (vec![(PathBuf::from("a"), 1), (PathBuf::from("b"), 2)], None)
+            (
+                vec![(PathBuf::from("a"), 1), (PathBuf::from("b"), 2)],
+                vec![],
+                None
+            )
         );
         assert_eq!(
             tally(vec![ok("a", 1), bad("b", "нет места")]),
-            (vec![(PathBuf::from("a"), 1)], Some("нет места".into()))
+            (
+                vec![(PathBuf::from("a"), 1)],
+                vec![],
+                Some("нет места".into())
+            )
         );
-        let (written, failure) = tally(vec![bad("a", "нет прав"), bad("b", "нет места")]);
+        let (written, _, failure) = tally(vec![bad("a", "нет прав"), bad("b", "нет места")]);
         assert!(written.is_empty());
         assert_eq!(failure.as_deref(), Some("нет прав; не записано файлов: 2"));
+        // Изменённый на диске файл - отказ и вопрос о нём.
+        let changed = (PathBuf::from("c"), Err(Refused::Changed));
+        let (_, asked, failure) = tally(vec![changed]);
+        assert_eq!(asked, vec![PathBuf::from("c")]);
+        assert_eq!(
+            failure.as_deref(),
+            Some("c изменён на диске вне редактора: не записан")
+        );
     }
 }

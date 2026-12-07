@@ -74,6 +74,7 @@ impl App {
             return;
         }
         let route = route(Keys {
+            modal: self.modal.is_some(),
             menu: self.menu.as_ref().is_some_and(|menu| !menu.completing()),
             asking: self.question().is_some() && !self.browsing && self.find.prompt.is_none(),
             ctrl,
@@ -85,21 +86,16 @@ impl App {
             peeking: self.peeking(),
             prompt: self.find.prompt.is_some(),
         });
-        // Удаление ждёт второго нажатия Delete подряд: любая другая клавиша его отменяет.
-        let deleting = event.logical_key == Key::Named(NamedKey::Delete);
-        if !matches!(route, Route::Menu | Route::Question) && !deleting {
-            self.file_ops.doomed = None;
-        }
         match route {
             Route::Menu => {
                 let text = event.text.as_deref();
 
                 return self.menu_key(&event.logical_key, text, event.physical_key);
             }
+            Route::Modal => return self.modal_key(&event.logical_key, event_loop),
             Route::Question => return self.question_key(&event.logical_key, event_loop),
             Route::Panel => return self.toggle_panel(),
             Route::Permit(allowed) => {
-                self.file_ops.doomed = None;
                 // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
                 if !event.repeat {
                     self.permit(allowed);
@@ -463,6 +459,8 @@ pub(super) fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
 /// Что известно о нажатой клавише и о том, что сейчас ждёт клавиш.
 #[derive(Clone, Copy)]
 struct Keys<'a> {
+    /// Показано модальное окошко окна.
+    modal: bool,
     menu: bool,
     /// Показан вопрос о файле показанной вкладки.
     asking: bool,
@@ -481,6 +479,7 @@ struct Keys<'a> {
 /// Кто забирает клавишу.
 #[derive(Debug, PartialEq)]
 enum Route {
+    Modal,
     Menu,
     Question,
     Panel,
@@ -493,7 +492,7 @@ enum Route {
     Rest,
 }
 
-/// Порядок перехвата клавиши: открытый список, вопрос о файле (сочетания с Ctrl идут мимо
+/// Порядок перехвата клавиши: модальное окошко (забирает все клавиши), открытый список, вопрос о файле (сочетания с Ctrl идут мимо
 /// него, а правку под вопросом не пускает `editable`), панель файлов, ответ на запрос разрешения,
 /// предпросмотр поиска, строка ввода; остальное - сочетаниям и редактору.
 fn route(keys: Keys) -> Route {
@@ -504,6 +503,7 @@ fn route(keys: Keys) -> Route {
     };
 
     match answer.filter(|_| keys.ctrl && keys.permits) {
+        _ if keys.modal => Route::Modal,
         _ if keys.menu => Route::Menu,
         _ if keys.asking && !keys.ctrl => Route::Question,
         _ if keys.panel => Route::Panel,
@@ -611,6 +611,7 @@ mod tests {
             Key::Character("a".into()),
         );
         let idle = Keys {
+            modal: false,
             menu: false,
             asking: false,
             ctrl: false,
@@ -629,6 +630,14 @@ mod tests {
             ..idle
         };
         assert_eq!(route(all), Route::Menu);
+        // Окошко забирает всё, даже сочетания.
+        let modal = Keys {
+            modal: true,
+            menu: true,
+            ctrl: true,
+            ..idle
+        };
+        assert_eq!(route(modal), Route::Modal);
         // Вопрос забирает клавиши без Ctrl, сочетания идут дальше.
         assert_eq!(
             route(Keys {

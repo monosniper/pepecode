@@ -293,7 +293,7 @@ impl App {
                 }
                 return;
             }
-            paint::Target::Question(button) => return self.answer(button, event_loop),
+            paint::Target::Modal(spot) => return self.modal_click(spot, event_loop),
             _ => {}
         }
         match self.mouse.zone {
@@ -568,7 +568,6 @@ impl App {
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
     /// в то же место выделяет слово. Возвращает, начинается ли протяжка.
     pub(super) fn click(&mut self) -> bool {
-        self.file_ops.doomed = None;
         if self.sign_click() {
             self.mouse.clicks.reset();
 
