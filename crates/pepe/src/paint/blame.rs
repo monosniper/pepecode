@@ -4,11 +4,33 @@ use std::sync::Arc;
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Face, Painter, line_height};
+use super::{Area, Canvas, Face, Painter, blend, line_height};
 use crate::git::{Blames, date};
 
 /// Отступы подписей от краёв колонки и между автором и датой.
 const PAD: f32 = 6.0;
+
+/// Время самой старой и самой новой правки среди записанных строк файла.
+fn span(blames: &Blames) -> (u64, u64) {
+    let times = blames.iter().flatten().map(|written| written.time);
+
+    times.fold((u64::MAX, 0), |(old, new), time| {
+        (old.min(time), new.max(time))
+    })
+}
+
+/// Свежесть правки во время `time` среди правок файла `(самая старая, самая новая)`: 1 -
+/// самая новая, 0 - самая старая. Шкала - логарифм возраста в днях от самой новой правки: день
+/// и неделя различаются так же заметно, как год и пять лет.
+pub fn freshness(time: u64, (oldest, newest): (u64, u64)) -> f32 {
+    if newest <= oldest {
+        return 1.0;
+    }
+    let days = |seconds: u64| seconds as f32 / 86_400.0;
+    let age = days(newest.saturating_sub(time));
+
+    (1.0 - (1.0 + age).ln() / (1.0 + days(newest - oldest)).ln()).clamp(0.0, 1.0)
+}
 
 impl Painter {
     /// Рисует колонку авторов строк слева от редактора `editor`: у первой строки каждого куска
@@ -23,8 +45,16 @@ impl Painter {
         let rows = (height + hidden).div_ceil(line_height);
         let pad = PAD * scale;
         let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));
+        let span = span(blames);
         for (place, line) in shown.enumerate() {
             let y = (place * line_height) as i32 - hidden as i32;
+            // Подложка по давности правки; строка, ещё не записанная в историю, - самая свежая.
+            let fresh = match blames.get(line) {
+                Some(Some(written)) => freshness(written.time, span),
+                _ => 1.0,
+            };
+            let tint = blend(theme.blame_old, theme.blame_new, (fresh * 255.0) as u32);
+            canvas.fill(0.0, width as f32, y, line_height, tint);
             if line == editor.cursor().line {
                 canvas.fill(0.0, width as f32, y, line_height, theme.current);
             }
@@ -54,5 +84,25 @@ impl Painter {
             let at = (pad, Face::Caption.centered(y, line_height, scale));
             self.write(canvas, scale, Face::Caption, &*label, at, theme.dim);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn freshness_falls_by_the_log_of_age() {
+        const DAY: u64 = 86_400;
+        let span = (0, 1000 * DAY);
+        assert_eq!(freshness(1000 * DAY, span), 1.0);
+        assert_eq!(freshness(0, span), 0.0);
+        let week = freshness(993 * DAY, span);
+        let year = freshness(635 * DAY, span);
+        assert!(1.0 > week && week > year && year > 0.0);
+        // Неделя от свежей правки отнимает больше трети: шкала не линейная.
+        assert!(week < 0.75);
+        // Все правки файла в одно время - все свежие.
+        assert_eq!(freshness(5, (5, 5)), 1.0);
     }
 }

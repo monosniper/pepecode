@@ -28,7 +28,7 @@ font_size = 13
 # hover, active, shown, current, cursor, accent, selection, picked, primary, primary_hover,
 # on_primary, thumb, thumb_hover, found, found_current, changed, changed_word, removed,
 # removed_word, error, error_tint, warning, warning_tint, success, info, info_tint, added,
-# modified, deleted, untracked, conflict,
+# modified, deleted, untracked, conflict, blame_new, blame_old,
 # а для подсветки синтаксиса - вид: keyword, string, comment, function, type, constant,
 # property, tag, namespace, punctuation, operator, variable.parameter...
 # color.cursor = #fcaccb
