@@ -254,9 +254,9 @@ pub(super) fn backgrounds(
         let indent = (at.row.source.chars())
             .take_while(|sign| sign.is_whitespace())
             .count();
-        let pad = 4.0 * scale;
+        let pad = PLATE_PAD * scale;
         let left = at.stop(at.row.from + indent) - pad;
-        let right = at.stop(usize::MAX) + at.cell * (1 + more.chars().count()) as f32 + pad;
+        let right = plate_right(at.stop(usize::MAX), at.cell, &more, scale);
         let plate = blend(theme.background, theme.text, FILL_SELECTED);
         let inset = super::size(1.0, scale);
         canvas.round(
@@ -398,6 +398,23 @@ pub(super) fn margin(
 }
 
 /// Подпись о скрытых строках свёрнутой строки, если строка `index` свёрнута.
+/// Поле плашки свёрнутого вокруг текста строки и подписи о скрытых строках.
+const PLATE_PAD: f32 = 4.0;
+
+/// Правый край плашки свёрнутой строки, текст которой кончается в `end`, с подписью `more`
+/// через ячейку `cell` после него.
+fn plate_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
+    end + cell * (1 + more.chars().count()) as f32 + PLATE_PAD * scale
+}
+
+/// Левый край подписи строки, текст которой кончается в `end`: после плашки свёрнутого с
+/// подписью `folded`, если строка свёрнута.
+fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
+    let end = folded.map_or(end, |more| plate_right(end, cell, more, scale));
+
+    end + NOTE_GAP * cell
+}
+
 pub(super) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
     let at = (editor.folds())
         .binary_search_by_key(&index, |fold| fold.0)
@@ -510,7 +527,8 @@ impl Painter {
             if let Some((_, text)) = decor.note.as_ref().filter(|(line, _)| *line == index)
                 && ends
             {
-                let left = at.stop(usize::MAX) + NOTE_GAP * cell;
+                let folded = folded_more(editor, index);
+                let left = note_left(at.stop(usize::MAX), cell, folded.as_deref(), scale);
                 let laid = labels::label(labels, fonts, Face::Caption, text.as_str(), scale);
                 let top = Face::Caption.centered(at.top, line_height, scale);
                 draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
@@ -680,6 +698,17 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn note_of_a_folded_line_stands_after_its_plate() {
+        let (end, cell) = (100.0, 8.0);
+        let plate = super::plate_right(end, cell, "… 28 строк", 1.0);
+        assert!(super::note_left(end, cell, Some("… 28 строк"), 1.0) > plate);
+        assert_eq!(
+            super::note_left(end, cell, None, 1.0),
+            end + super::NOTE_GAP * cell
+        );
+    }
+
     use super::*;
 
     #[test]
