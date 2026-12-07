@@ -170,7 +170,7 @@ impl App {
         // Кнопка проигрывания видео открывает его системным плеером.
         if self.play_under() {
             if let Some((path, _)) = self.shown_picture()
-                && let Err(error) = crate::video::play(path)
+                && let Err(error) = crate::process::open(path.as_os_str())
             {
                 self.fail(error);
             }

@@ -251,6 +251,20 @@ pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
         .collect())
 }
 
+/// Открывает `target` (файл или ссылку) программой по умолчанию через `xdg-open`, не ожидая её.
+pub fn open(target: &OsStr) -> Result<(), String> {
+    let mut child = Command::new("xdg-open")
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("xdg-open: {error}"))?;
+    // Завершившийся xdg-open не остаётся висеть процессом-зомби.
+    std::thread::spawn(move || child.wait());
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

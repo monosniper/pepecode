@@ -1,12 +1,7 @@
 //! Видео во вкладке: кадр-превью и сведения через `ffmpeg` и `ffprobe`; проигрывает системный
 //! плеер.
 
-use std::{
-    ffi::OsStr,
-    path::Path,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::{ffi::OsStr, path::Path, time::Duration};
 
 use crate::{picture::Picture, process::output};
 
@@ -94,22 +89,10 @@ fn length(seconds: f64) -> String {
     }
 }
 
-/// Открывает видео программой по умолчанию.
-pub fn play(path: &Path) -> Result<(), String> {
-    let mut child = Command::new("xdg-open")
-        .arg(path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("xdg-open: {error}"))?;
-    // Завершившийся xdg-open не остаётся висеть процессом-зомби.
-    std::thread::spawn(move || child.wait());
-
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    use std::process::{Command, Stdio};
+
     use super::*;
 
     #[test]

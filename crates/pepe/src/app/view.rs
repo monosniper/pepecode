@@ -352,7 +352,7 @@ impl App {
             return false;
         }
         if let Some(editor) = self.tabs.get(self.active)
-            && let Err(error) = crate::video::play(editor.buffer().path())
+            && let Err(error) = crate::process::open(editor.buffer().path().as_os_str())
         {
             self.fail(error);
         }

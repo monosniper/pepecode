@@ -790,7 +790,10 @@ impl App {
         }
         // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
         if self.mouse.modifiers.control_key() && !double && !self.opening() {
-            self.define(Places::Definition, None);
+            match self.defs.url.clone() {
+                Some(url) => self.open_url(&url),
+                None => self.define(Places::Definition, None),
+            }
 
             return false;
         }

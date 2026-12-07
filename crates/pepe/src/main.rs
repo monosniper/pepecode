@@ -28,6 +28,7 @@ mod semantic;
 mod settings;
 mod syntax;
 mod theme;
+mod url;
 mod util;
 mod video;
 mod watch;

@@ -127,6 +127,35 @@ impl App {
             .tabs
             .get(self.active)
             .filter(|_| held && self.setup.shown.is_none());
+        // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
+        let url = editor.and_then(|editor| {
+            let cursor = self.pointed(self.mouse.at.y)?;
+            let buffer = editor.buffer();
+            let text = buffer.line(cursor.line, 0..buffer.line_len(cursor.line));
+            let (start, end) = crate::url::url_at(&text, cursor.column)?;
+            let address: String = text.chars().skip(start).take(end - start).collect();
+
+            Some((
+                (editor.buffer().path().to_owned(), (cursor.line, start, end)),
+                address,
+            ))
+        });
+        if let Some((place, address)) = url {
+            self.defs.hovering = None;
+            self.cancel(|asked| matches!(asked, Asked::Hover(..)));
+            if self.defs.link.as_ref() != Some(&place) {
+                (self.defs.link, self.defs.url) = (Some(place), Some(address));
+                self.aim();
+                self.redraw();
+            }
+            return;
+        }
+        if self.defs.url.take().is_some() {
+            self.defs.link = None;
+            self.aim();
+            self.redraw();
+        }
+        let editor = (self.tabs.get(self.active)).filter(|_| held && self.setup.shown.is_none());
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at.y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
@@ -159,6 +188,14 @@ impl App {
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         if let Some(service) = self.lsp.ready(language, true) {
             send(service, question);
+        }
+    }
+
+    /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
+    pub(super) fn open_url(&mut self, url: &str) {
+        match crate::process::open(std::ffi::OsStr::new(url)) {
+            Ok(()) => self.say(format!("открываю {url}")),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -435,6 +472,8 @@ pub(super) struct Defs {
     pub(super) link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.
     pub(super) hovering: Option<(usize, usize)>,
+    /// Адрес ссылки под указателем при зажатом Ctrl: `link` - её место.
+    pub(super) url: Option<String>,
 }
 
 #[cfg(test)]
