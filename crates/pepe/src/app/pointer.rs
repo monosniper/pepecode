@@ -330,6 +330,9 @@ impl App {
             Zone::Tabs => return self.tab(),
             Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
+            Zone::Pane if let paint::Target::Empty(item) = self.mouse.hot => {
+                return self.empty_click(item);
+            }
             Zone::Pane => self.focus(false),
         }
         if self.mark_click() {

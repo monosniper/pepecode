@@ -399,6 +399,19 @@ impl App {
         }
     }
 
+    /// Нажатие на пункт пустого редактора `item` (номер в `EMPTY_KEYS`): то же, что его
+    /// сочетание.
+    pub(super) fn empty_click(&mut self, item: usize) {
+        match item {
+            0 => self.ask(super::Ask::File),
+            1 => self.ask(super::Ask::Grep),
+            2 => self.toggle_panel(),
+            3 => self.ask(super::Ask::Checkout),
+            4 => self.open_setup(0),
+            _ => {}
+        }
+    }
+
     /// Открывает выбранную строку стартового экрана: первая - диалог выбора папки,
     /// остальные - недавние проекты.
     fn accept(&mut self) {
