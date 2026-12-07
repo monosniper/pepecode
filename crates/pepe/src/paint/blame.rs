@@ -1,7 +1,5 @@
 //! Колонка авторов строк слева от редактора.
 
-use std::sync::Arc;
-
 use pepe_core::Editor;
 
 use super::{Area, Canvas, Face, Painter, blend, line_height};
@@ -33,8 +31,8 @@ pub fn freshness(time: u64, (oldest, newest): (u64, u64)) -> f32 {
 }
 
 impl Painter {
-    /// Рисует колонку авторов строк слева от редактора `editor`: у первой строки каждого куска
-    /// одного коммита - автор и дата правки. `blames` - по записи на строку файла.
+    /// Рисует колонку авторов строк слева от редактора `editor`: у каждой строки - автор и дата
+    /// правки. `blames` - по записи на строку файла.
     pub fn authors(&mut self, canvas: &mut Canvas, scale: f32, blames: &Blames, editor: &Editor) {
         let top = editor.top();
         let theme = self.theme;
@@ -61,12 +59,6 @@ impl Painter {
             let Some(Some(written)) = blames.get(line) else {
                 continue;
             };
-            // Строки того же коммита, что и строка выше, без подписи.
-            let above = line.checked_sub(1).and_then(|above| blames.get(above));
-            if above.is_some_and(|above| above.as_ref().is_some_and(|it| Arc::ptr_eq(it, written)))
-            {
-                continue;
-            }
             let day = date(written.time);
             let day_width = self.measure(Face::Small, &day, scale);
             let day_left = width as f32 - pad - day_width;
@@ -104,5 +96,42 @@ mod tests {
         assert!(week < 0.75);
         // Все правки файла в одно время - все свежие.
         assert_eq!(freshness(5, (5, 5)), 1.0);
+    }
+
+    #[test]
+    fn every_line_of_one_commit_is_signed() {
+        let mut painter = Painter::new();
+        let editor = super::super::tests::editor("signed", "a\nb\nc\n");
+        let written = std::sync::Arc::new(crate::git::Blame {
+            author: "Мария Котова".into(),
+            time: 0,
+            summary: String::new(),
+            label: "М. Котова".into(),
+        });
+        let blames = vec![Some(written.clone()), Some(written.clone()), Some(written)];
+        let (width, height) = (160, 3 * line_height(1.0));
+        let mut pixels = vec![0; width * height];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        painter.authors(
+            &mut Canvas::new(&mut pixels, width, area),
+            1.0,
+            &blames,
+            &editor,
+        );
+        // Строка курсора - первая; у второй и третьей на подложке тоже есть подпись.
+        let line = line_height(1.0);
+        for row in 1..3 {
+            let rows = &pixels[row * line * width..(row + 1) * line * width];
+            let ground = rows[0];
+            assert!(
+                rows.iter().filter(|&&pixel| pixel != ground).count() > 20,
+                "строка {row}"
+            );
+        }
     }
 }
