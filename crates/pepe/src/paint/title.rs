@@ -9,8 +9,6 @@ const BUTTON: f32 = 46.0;
 /// Сторона значка приложения в заголовке и отступ от него до названия.
 const ICON: f32 = 20.0;
 const ICON_GAP: f32 = 8.0;
-/// Фон кнопки закрытия под указателем.
-const CLOSE_HOVER: u32 = 0xc42b1c;
 
 /// Кнопка окна в заголовке.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,18 +77,12 @@ impl Painter {
         for (index, button) in BUTTONS.into_iter().enumerate() {
             let left = width as f32 - (3 - index) as f32 * size;
             let lit = hovered == Some(button);
-            let color = match (lit, button) {
-                (true, Button::Close) => {
-                    canvas.fill(left, left + size, 0, height, CLOSE_HOVER);
+            let color = if lit {
+                canvas.fill(left, left + size, 0, height, theme.hover);
 
-                    0xffffff
-                }
-                (true, _) => {
-                    canvas.fill(left, left + size, 0, height, theme.shown);
-
-                    theme.text
-                }
-                (false, _) => theme.dim,
+                theme.text
+            } else {
+                theme.muted
             };
             let (x, y) = (left + size / 2.0, height as f32 / 2.0);
             glyph(canvas, button, maximized, (x, y), scale, color);

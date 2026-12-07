@@ -1,6 +1,6 @@
 //! Вкладка архива: заголовок, строка о содержимом, кнопка распаковки и список файлов.
 
-use super::{Area, Canvas, Hover, Painter, Rect, blend, line_height, text_height};
+use super::{Area, Canvas, Hover, Painter, Rect, line_height, text_height};
 
 /// Строка, с которой начинается список файлов: под заголовком, строкой о содержимом и кнопкой.
 const LIST: usize = 5;
@@ -60,7 +60,7 @@ impl Painter {
         } = self.unpack_place(scale, button);
         let lit = self.hover == Hover::Unpack;
         let fill = match lit {
-            true => blend(theme.selection, theme.text, super::HOVER_TEXT),
+            true => theme.active,
             false => theme.selection,
         };
         canvas.round(

@@ -1,6 +1,6 @@
 //! Окошко вопроса посреди редактора: заголовок, пояснение и кнопки.
 
-use super::{Area, Canvas, Hover, Painter, blend, line_height, text_height};
+use super::{Area, Canvas, Hover, Painter, line_height, text_height};
 
 /// Строки окошка: отступ, заголовок, пояснение, отступ, кнопки, отступ.
 const ROWS: usize = 6;
@@ -94,7 +94,7 @@ impl Painter {
         let place = self.place(scale, title, text, buttons, canvas.area);
         let (line, cell) = (line_height(scale), self.cell_width(scale));
         let (left, top, right) = (place.left, place.top, place.left + place.width);
-        canvas.framed((left, right), top, ROWS * line, theme.dim, theme.chrome);
+        canvas.framed((left, right), top, ROWS * line, theme.strong, theme.raised);
         let x = left + MARGIN as f32 * cell;
         for (row, text, color) in [(1, title, theme.text), (2, text, theme.dim)] {
             let y = top + (row * line) as i32;
@@ -105,7 +105,7 @@ impl Painter {
             let hovered = self.hover == Hover::Question(index);
             let fill = match (index == focused, hovered) {
                 (true, _) => theme.selection,
-                (false, true) => blend(theme.chrome, theme.selection, super::HOVER_BUTTON),
+                (false, true) => theme.active,
                 (false, false) => theme.shown,
             };
             canvas.round((from, to), y, line, 4.0 * scale, fill);

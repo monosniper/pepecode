@@ -218,7 +218,7 @@ impl Painter {
                 height,
             } = place;
             if self.hover == Hover::Zoom(index) {
-                let fill = blend(theme.chrome, theme.selection, super::HOVER_BUTTON);
+                let fill = theme.active;
                 canvas.round(
                     (left + 2.0, left + width - 2.0),
                     top + 2,

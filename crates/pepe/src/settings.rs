@@ -24,9 +24,14 @@ syntax = theme
 font_size = 14
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
-# background, chrome, text, dim, cursor, selection, shown, thumb, found, changed,
-# а для подсветки синтаксиса: keyword, string, comment, function, type, constant, property, tag.
-# color.cursor = #ffb454
+# background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,
+# hover, active, shown, current, cursor, accent, selection, picked, primary, primary_hover,
+# on_primary, thumb, thumb_hover, found, found_current, changed, changed_word, removed,
+# removed_word, error, error_tint, warning, warning_tint, success, info, info_tint, added,
+# modified, deleted, untracked, conflict,
+# а для подсветки синтаксиса - вид: keyword, string, comment, function, type, constant,
+# property, tag, namespace, punctuation, operator, variable.parameter...
+# color.cursor = #fcaccb
 
 # Модули языков: подсветка синтаксиса. Выключенный язык не разбирается вовсе.
 language.php = on

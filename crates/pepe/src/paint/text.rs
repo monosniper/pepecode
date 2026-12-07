@@ -261,11 +261,12 @@ pub(super) fn underlines(
     canvas: &mut Canvas,
     at: &OnScreen,
     problems: &[(usize, usize, usize, bool)],
+    theme: &Theme,
     scale: f32,
 ) {
     let found = &problems[problems.partition_point(|&(line, ..)| line < at.index)..];
     for &(_, from, to, error) in found.iter().take_while(|place| place.0 == at.index) {
-        let color = if error { ERROR_COLOR } else { WARNING_COLOR };
+        let color = if error { theme.error } else { theme.warning };
         let right = at
             .stop(to)
             .min(at.stop(usize::MAX))
@@ -315,7 +316,7 @@ pub(super) fn gutter(
             above,
             size as usize,
             size / 2.0,
-            MARK_COLOR,
+            theme.success,
         );
         let sign = labels::label(labels, fonts, if down { "↓" } else { "↑" }, scale);
         let x = left + (size - cell) / 2.0;
@@ -409,11 +410,11 @@ impl Painter {
                     from => buffer.line_byte(index, from),
                 };
 
-                (spans, base, &theme.syntax)
+                (spans, base, &theme)
             });
             let text_at = (origin, at.top);
             draw_tinted(canvas, fonts, glyphs, &row.text, text_at, theme.text, tint);
-            underlines(canvas, &at, &decor.problems, scale);
+            underlines(canvas, &at, &decor.problems, &theme, scale);
             // Подпись строки стоит после её конца, если конец строки попал в разложенное окно.
             if let Some((_, text)) = decor.note.as_ref().filter(|(line, _)| *line == index)
                 && buffer.line_len(index) <= row.from + row.limit

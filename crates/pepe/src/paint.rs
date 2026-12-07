@@ -4,15 +4,15 @@
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 use cosmic_text::{
-    Attrs, AttrsList, Family, FontSystem, Hinting, LayoutGlyph, ShapeLine, Shaping, SwashCache,
-    Wrap, fontdb,
+    Attrs, AttrsList, CacheKeyFlags, Family, FontSystem, Hinting, LayoutGlyph, ShapeLine, Shaping,
+    SwashCache, Wrap, fontdb,
 };
 use pepe_core::{Cursor, Editor};
 
 use crate::{
     picture::Picture,
     syntax::{Colors, Span},
-    theme::Theme,
+    theme::{BOLD, ITALIC, ROMAN, Theme},
 };
 
 mod archive;
@@ -141,20 +141,10 @@ const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}
 const GUTTER: &str = "     ";
 /// На сколько ширин символа левее правого края колонки номеров стоит знак свёртки.
 const FOLD: f32 = 1.5;
-/// Доли (из 255) смешивания для отклика под указателем: строка списка смещена к цвету
-/// выделения слабо, кнопка - сильно; кнопка на цвете выделения и миниатюра - к цвету текста.
-const HOVER_ROW: u32 = 110;
-const HOVER_BUTTON: u32 = 200;
-const HOVER_TEXT: u32 = 60;
 /// Знак реализаций: на сколько ширин символа левее правого края колонки он начинается
 /// и какой он ширины.
 const MARK_LEFT: f32 = 4.0;
 const MARK: f32 = 2.0;
-/// Цвет знака реализаций: зелёный в любой теме.
-const MARK_COLOR: u32 = 0x59a869;
-/// Волна под ошибкой и под предупреждением языкового сервера.
-pub(crate) const ERROR_COLOR: u32 = 0xe5484d;
-const WARNING_COLOR: u32 = 0xd9a420;
 const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
@@ -163,8 +153,6 @@ const UNSUPPORTED: &str = "формат файла не поддерживает
 /// Ширина полосы прокрутки у правого края кадра и отступ ползунка от её краёв.
 const BAR_WIDTH: f32 = 12.0;
 const BAR_INSET: f32 = 2.0;
-/// Непрозрачность полностью видимого ползунка, из 255.
-const THUMB_ALPHA: u32 = 110;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
 
@@ -310,10 +298,10 @@ impl Painter {
             line_height(scale),
             theme.chrome,
         );
-        self.write(canvas, scale, status, (0.0, status_top), theme.dim);
+        self.write(canvas, scale, status, (0.0, status_top), theme.muted);
         // Справа - то, что относится к выделению.
         let right = width as f32 - self.measure(aside, scale) - self.cell_width(scale);
-        self.write(canvas, scale, aside, (right, status_top), theme.dim);
+        self.write(canvas, scale, aside, (right, status_top), theme.muted);
         if let Some(input) = input {
             let (left, room) = self.status_field(width, scale, status, aside);
             self.input(canvas, scale, (left, status_top), room, input);
@@ -356,11 +344,7 @@ impl Painter {
                 let run = x as f32 + 0.5 - radius;
                 // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
                 let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
-                *pixel = blend(
-                    *pixel,
-                    theme.thumb,
-                    (alpha * THUMB_ALPHA / 255 * (cover * 256.0) as u32) >> 8,
-                );
+                *pixel = blend(*pixel, theme.thumb, (alpha * (cover * 256.0) as u32) >> 8);
             }
         }
     }
@@ -368,6 +352,7 @@ impl Painter {
     /// Рисует у правого края отметки строк с ошибками и предупреждениями: место отметки по
     /// высоте отвечает месту строки в файле. Видны всегда, и когда полоса прокрутки скрыта.
     pub fn marks(&self, canvas: &mut Canvas, scale: f32, editor: &Editor, decor: &Decor) {
+        let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let inset = BAR_INSET * scale;
         let (left, right) = (bar_left(width, scale) as f32 + inset, width as f32 - inset);
@@ -376,7 +361,7 @@ impl Painter {
         for error in [false, true] {
             let lines = decor.starts.iter().filter(|start| start.1 == error);
             for &(line, _) in lines {
-                let color = if error { ERROR_COLOR } else { WARNING_COLOR };
+                let color = if error { theme.error } else { theme.warning };
                 let top = mark_top(line, height, scale, editor);
                 canvas.fill(left, right, top, thick, color);
             }
@@ -562,8 +547,10 @@ fn draw(
 }
 
 /// Рисует разложенную строку от точки. `tint` - подсветка синтаксиса: участки
-/// строки файла, байт строки, с которого начинается разложенное окно, и цвета классов; глиф вне
-/// участков рисуется цветом `color`.
+/// строки файла, байт строки, с которого начинается разложенное окно, и тема с цветами и
+/// начертаниями видов; глиф вне участков рисуется цветом `color`. Курсив наклоняет глиф, а
+/// полужирный берёт вес вариативного шрифта: ширина глифа моноширинного шрифта от этого не
+/// меняется, раскладка остаётся прежней.
 fn draw_tinted(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,
@@ -571,20 +558,22 @@ fn draw_tinted(
     laid: &Laid,
     (left, top): (f32, i32),
     color: u32,
-    tint: Option<(&[Span], usize, &[u32; crate::syntax::SCOPES.len()])>,
+    tint: Option<(&[Span], usize, &Theme)>,
 ) {
     let mut span = 0;
     for glyph in &laid.glyphs {
         // Участок под глифом ищется с прошлого места: в тексте слева направо глифы идут
         // по порядку байтов.
-        let color = tint.map_or(color, |(spans, base, palette)| {
+        let (color, slant) = tint.map_or((color, ROMAN), |(spans, base, theme)| {
             let byte = (base + glyph.start) as u32;
             while spans.get(span).is_some_and(|&(_, end, _)| end <= byte) {
                 span += 1;
             }
             match spans.get(span) {
-                Some(&(start, _, class)) if start <= byte => palette[class.index()],
-                _ => color,
+                Some(&(start, _, class)) if start <= byte => {
+                    (theme.syntax[class.index()], theme.slant[class.index()])
+                }
+                _ => (color, ROMAN),
             }
         });
         // Глифы за левым или правым краем кадра не ищутся в кэше растров; запас в ширину глифа
@@ -594,7 +583,12 @@ fn draw_tinted(
         {
             continue;
         }
-        let physical = glyph.physical((left, top as f32 + laid.baseline), 1.0);
+        let mut physical = glyph.physical((left, top as f32 + laid.baseline), 1.0);
+        match slant {
+            ITALIC => physical.cache_key.flags |= CacheKeyFlags::FAKE_ITALIC,
+            BOLD => physical.cache_key.font_weight = fontdb::Weight::BOLD,
+            _ => {}
+        }
         let Some(image) = glyphs.get_image(fonts, physical.cache_key) else {
             continue;
         };
@@ -692,6 +686,7 @@ mod tests {
     const SELECTION: u32 = Theme::DARK.selection;
     const TEXT: u32 = Theme::DARK.text;
     const DIM: u32 = Theme::DARK.dim;
+    const MUTED: u32 = Theme::DARK.muted;
     const THUMB: u32 = Theme::DARK.thumb;
 
     const WIDTH: usize = 400;
@@ -821,8 +816,9 @@ mod tests {
                 .iter()
                 .all(|&pixel| pixel == BACKGROUND)
         );
-        assert!(area(&pixels, 3, 0..WIDTH).contains(&DIM));
-        assert!(!area(&pixels, 3, 0..WIDTH).contains(&BACKGROUND));
+        assert!(area(&pixels, 3, 0..WIDTH).contains(&MUTED));
+        // Строка статуса на раме, не на фоне текста.
+        assert_eq!(area(&pixels, 3, 0..WIDTH).last(), Some(&Theme::DARK.chrome));
     }
 
     #[test]
@@ -1570,7 +1566,7 @@ mod tests {
         assert!(
             pixels[row][left..WIDTH - BAR_INSET as usize]
                 .iter()
-                .all(|&pixel| pixel == blend(BACKGROUND, THUMB, THUMB_ALPHA))
+                .all(|&pixel| pixel == THUMB)
         );
         let mut hidden = plain.clone();
         Painter::new().bar(&mut whole(&mut hidden, WIDTH), 1.0, &editor, 0);
@@ -1643,7 +1639,11 @@ mod tests {
         let frame = |painter: &mut Painter, editor: &Editor, decor: &Decor| {
             render(painter, (editor, decor), (WIDTH, 3, 1.0), false)
         };
-        let keyword = Theme::DARK.syntax[0];
+        // Свой цвет слова: у Графита цвет ключевого слова совпадает с цветом строки статуса.
+        let keyword = 0x00ff00;
+        let mut theme = Theme::DARK;
+        theme.syntax[0] = keyword;
+        painter.set_theme(theme);
         assert!(!frame(&mut painter, &editor, &Decor::default()).contains(&keyword));
 
         // Слово `fn` стоит после 60 двухбайтовых букв: байты 120..122.

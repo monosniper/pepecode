@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::{Area, Canvas, Hover, Painter, blend, line_height, text_height};
+use super::{Area, Canvas, Hover, Painter, line_height, text_height};
 
 const OPEN: &str = "Открыть папку…    Ctrl+O";
 const HEADING: &str = "Недавние проекты";
@@ -79,7 +79,7 @@ impl Painter {
             if row == chosen {
                 canvas.fill(0.0, width, top, line_height, theme.selection);
             } else if pointed == Some(row) {
-                let lit = blend(theme.background, theme.selection, super::HOVER_ROW);
+                let lit = theme.hover;
                 canvas.fill(0.0, width, top, line_height, lit);
             }
             self.write(canvas, scale, text, (left, top), color);

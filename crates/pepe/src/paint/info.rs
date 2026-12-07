@@ -1,6 +1,6 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, текст докблока и код с подсветкой.
 
-use super::{Canvas, ERROR_COLOR, Painter, draw_tinted, line_height, text_height};
+use super::{Canvas, Painter, draw_tinted, line_height, text_height};
 use crate::syntax::Span;
 
 /// Наибольшее число строк подсказки: остальное обрезается.
@@ -92,18 +92,24 @@ impl Painter {
         } else {
             (at.1 as i32 - line as i32 - height as i32 - 2).max(0)
         };
-        canvas.framed((left, left + width), top, height, theme.dim, theme.chrome);
+        canvas.framed(
+            (left, left + width),
+            top,
+            height,
+            theme.strong,
+            theme.raised,
+        );
         let (x, mut y) = (left + cell, top + (line / 4) as i32);
         let color = match error {
-            Some((_, false)) => super::WARNING_COLOR,
-            _ => ERROR_COLOR,
+            Some((_, false)) => theme.warning,
+            _ => theme.error,
         };
         for text in &wrapped {
             self.write(canvas, scale, text, (x, y), color);
             y += line as i32;
         }
         for row in rows.iter().take(shown) {
-            let tint = row.code.then_some((row.colors, 0, &theme.syntax));
+            let tint = row.code.then_some((row.colors, 0, &theme));
             let laid = super::labels::label(&mut self.labels, &mut self.fonts, row.text, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw_tinted(canvas, fonts, glyphs, laid, (x, y), theme.text, tint);

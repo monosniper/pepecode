@@ -2,8 +2,7 @@
 //! и предпросмотр файла выбранной строки; файла и символа - строка ввода и список.
 
 use super::{
-    Area, Canvas, Hover, Painter, blend, draw_tinted, icons, labels::label, line_height,
-    text_height,
+    Area, Canvas, Hover, Painter, draw_tinted, icons, labels::label, line_height, text_height,
 };
 
 /// Наибольшая ширина окошка в ячейках и поля окошка от краёв редактора в строках.
@@ -170,7 +169,7 @@ impl Painter {
         let (cell, line) = (self.cell_width(scale), line_height(scale));
         let (left, right) = (frame.left, frame.left + frame.width);
         let height = Self::finder_height(&frame) * line;
-        canvas.framed((left, right), frame.top, height, theme.dim, theme.chrome);
+        canvas.framed((left, right), frame.top, height, theme.strong, theme.raised);
         let y = |row: usize| frame.top + (row * line) as i32;
         let x = left + cell;
         // Заголовок и состояние поиска справа.
@@ -205,18 +204,18 @@ impl Painter {
             for (place, row) in shown.map(row_at).enumerate() {
                 let (index, top) = (first + place, (place * line) as i32 - hidden);
                 if index == picked {
-                    canvas.fill(left, right, top, line, theme.selection);
+                    canvas.fill(left, right, top, line, theme.picked);
                 } else if self.hover == Hover::Line(index) {
-                    let lit = blend(theme.chrome, theme.selection, super::HOVER_ROW);
+                    let lit = theme.hover;
                     canvas.fill(left, right, top, line, lit);
                 }
                 // Справа значок типа файла и подпись места, текст строки - сколько влезет левее.
                 let width = self.measure(row.place, scale);
                 let file = right - width - cell;
                 self.write(canvas, scale, row.place, (file, top), theme.dim);
-                let (sign, tint) = icons::file(row.name);
+                let sign = icons::file(row.name);
                 let sign_at = file - 3.0 * cell;
-                self.sign(canvas, scale, sign, sign_at, top, tint.unwrap_or(theme.dim));
+                self.sign(canvas, scale, sign, sign_at, top, theme.dim);
                 let room = (((sign_at - x) / cell) as usize).saturating_sub(1);
                 // Найденное правее края: строка сдвинута влево, чтобы оно было видно.
                 let skip = skip(row.found, room);
@@ -231,11 +230,7 @@ impl Painter {
                         canvas.fill(from, to, top, line, theme.found);
                     }
                 }
-                let tint = Some((
-                    row.colors,
-                    crate::fuzzy::byte(row.text, skip),
-                    &theme.syntax,
-                ));
+                let tint = Some((row.colors, crate::fuzzy::byte(row.text, skip), &theme));
                 let laid = label(&mut self.labels, &mut self.fonts, &shown, scale);
                 let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
                 draw_tinted(canvas, fonts, glyphs, laid, (x, top), theme.text, tint);

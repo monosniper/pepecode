@@ -7,11 +7,8 @@ use std::{
 
 use pepe_core::{Editor, Tree};
 
-use super::{Area, Canvas, Hover, Painter, blend, draw, icons, labels::label, line_height};
+use super::{Area, Canvas, Hover, Painter, draw, icons, labels::label, line_height};
 
-/// Каталоги чужих библиотек внутри проекта и цвет, к которому смещено имя такого файла на вкладке.
-const LIBRARIES: [&str; 2] = ["vendor", "node_modules"];
-const FOREIGN: u32 = 0xe8825a;
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
 /// Левый и правый край кнопки настроек при ширине символа `cell`: значок в две ячейки с
@@ -167,8 +164,7 @@ impl Painter {
     }
 
     /// Рисует ряды вкладок начиная с ряда `top`: имена открытых файлов, вкладка `active`
-    /// выделена, имя файла не из проекта `root` написано своим цветом. У файла с несохранёнными
-    /// правками вместо знака закрытия точка.
+    /// выделена. У файла с несохранёнными правками вместо знака закрытия точка.
     pub fn tabs(
         &mut self,
         canvas: &mut Canvas,
@@ -176,7 +172,6 @@ impl Painter {
         tabs: &[Editor],
         active: usize,
         top: usize,
-        root: &Path,
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -196,44 +191,34 @@ impl Painter {
 
                 theme.text
             } else if hovered {
-                let lit = blend(theme.chrome, theme.background, super::HOVER_BUTTON);
+                let lit = theme.hover;
                 canvas.fill(left, right, row_top, row_height, lit);
 
                 theme.text
             } else {
-                theme.dim
+                theme.muted
             };
             let (name, top) = (name(editor), row_top + inset);
-            let (sign, tint) = icons::file(&name);
+            let sign = icons::file(&name);
             let mark = if editor.is_dirty() {
                 icons::DIRTY
             } else {
                 icons::CLOSE
             };
-            self.sign(canvas, scale, sign, left + cell, top, tint.unwrap_or(color));
+            self.sign(canvas, scale, sign, left + cell, top, color);
             // Знак закрытия под указателем - на подложке, ярче остального.
             let closing = self.hover == Hover::Tab(index, true);
             if closing {
                 let (from, to) = (right - 3.25 * cell, right - 0.75 * cell);
-                let lit = blend(theme.chrome, theme.selection, super::HOVER_BUTTON);
+                let lit = theme.active;
                 canvas.round((from, to), top, line_height(scale), 3.0 * scale, lit);
             }
             let sign_color = if closing { theme.text } else { color };
             self.sign(canvas, scale, mark, right - 3.0 * cell, top, sign_color);
-            // Имя файла не из проекта (чужая библиотека, файл вне каталога проекта) написано
-            // тёплым цветом: правка в нём - правка чужого кода.
             let path = editor.buffer().path();
-            let library =
-                |part: std::path::Component| LIBRARIES.iter().any(|name| part.as_os_str() == *name);
-            let foreign = !path.starts_with(root) || path.components().any(library);
-            let named = if foreign {
-                blend(color, FOREIGN, 170)
-            } else {
-                color
-            };
             let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, named);
+            draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, color);
             // Имя файла с ошибками подчёркнуто волной.
             if self
                 .broken
@@ -242,7 +227,7 @@ impl Painter {
             {
                 let (start, bottom) = (left + 4.0 * cell, top + line_height(scale) as i32);
                 let end = start + name.chars().count() as f32 * cell;
-                super::wave(canvas, start, end, bottom, scale, super::ERROR_COLOR);
+                super::wave(canvas, start, end, bottom, scale, theme.error);
             }
         }
     }
@@ -268,17 +253,17 @@ impl Painter {
         for (row, (text, path)) in rows.enumerate().skip(first).take(count) {
             let y = ((row - first) * line_height) as i32 - hidden as i32;
             if row == picked {
-                canvas.fill(0.0, width as f32, y, line_height, theme.selection);
+                canvas.fill(0.0, width as f32, y, line_height, theme.picked);
             } else if self.hover == Hover::Row(row) {
-                let lit = blend(theme.chrome, theme.selection, super::HOVER_ROW);
+                let lit = theme.hover;
                 canvas.fill(0.0, width as f32, y, line_height, lit);
             }
             // Строка о файле начинается с иконки его типа.
             let name = path.file_name().map(|name| name.to_string_lossy());
             let indent = match name {
                 Some(name) => {
-                    let (sign, tint) = icons::file(&name);
-                    self.sign(canvas, scale, sign, left, y, tint.unwrap_or(theme.dim));
+                    let sign = icons::file(&name);
+                    self.sign(canvas, scale, sign, left, y, theme.dim);
 
                     ROW_PADDING as f32 * left
                 }
@@ -313,17 +298,17 @@ impl Painter {
         for (row, node) in tree.nodes().iter().skip(first).take(count).enumerate() {
             let top = (row * line_height) as i32 - hidden as i32;
             if selected == Some(first + row) {
-                canvas.fill(0.0, width as f32, top, line_height, theme.selection);
+                canvas.fill(0.0, width as f32, top, line_height, theme.picked);
             } else if shown == Some(&node.path) {
                 canvas.fill(0.0, width as f32, top, line_height, theme.shown);
             } else if self.hover == Hover::Row(first + row) {
-                let lit = blend(theme.chrome, theme.selection, super::HOVER_ROW);
+                let lit = theme.hover;
                 canvas.fill(0.0, width as f32, top, line_height, lit);
             }
             let name = node.name();
-            let (sign, tint) = match (node.dir, node.open) {
-                (true, true) => (icons::FOLDER_OPEN, None),
-                (true, false) => (icons::FOLDER, None),
+            let sign = match (node.dir, node.open) {
+                (true, true) => icons::FOLDER_OPEN,
+                (true, false) => icons::FOLDER,
                 _ => icons::file(&name),
             };
             let left = (1 + node.depth * INDENT) as f32 * cell;
@@ -335,14 +320,7 @@ impl Painter {
                 };
                 self.sign(canvas, scale, chevron, left, top, theme.dim);
             }
-            self.sign(
-                canvas,
-                scale,
-                sign,
-                left + 2.0 * cell,
-                top,
-                tint.unwrap_or(theme.dim),
-            );
+            self.sign(canvas, scale, sign, left + 2.0 * cell, top, theme.dim);
             let laid = label(&mut self.labels, &mut self.fonts, &*name, scale);
             let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
             draw(
@@ -353,7 +331,7 @@ impl Painter {
                 left + ROW_PADDING as f32 * cell,
                 top,
                 if marked.contains(&node.path) {
-                    theme.changed
+                    theme.modified
                 } else {
                     theme.text
                 },
@@ -369,7 +347,7 @@ impl Painter {
                 let start = left + ROW_PADDING as f32 * cell;
                 let end = start + name.chars().count() as f32 * cell;
                 let bottom = top + line_height as i32;
-                super::wave(canvas, start, end, bottom, scale, super::ERROR_COLOR);
+                super::wave(canvas, start, end, bottom, scale, theme.error);
             }
         }
     }
@@ -390,7 +368,7 @@ impl Painter {
         );
         for (row, line) in lines.iter().enumerate() {
             if self.hover == Hover::Header(row) {
-                let lit = blend(theme.shown, theme.selection, super::HOVER_BUTTON);
+                let lit = theme.active;
                 let top = (row * line_height) as i32;
                 canvas.fill(0.0, canvas.area.width as f32, top, line_height, lit);
             }
@@ -556,14 +534,7 @@ mod tests {
             height: 30,
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
-        painter.tabs(
-            &mut Canvas::new(&mut pixels, WIDTH, area),
-            1.0,
-            &tabs,
-            1,
-            0,
-            Path::new("/"),
-        );
+        painter.tabs(&mut Canvas::new(&mut pixels, WIDTH, area), 1.0, &tabs, 1, 0);
         let name = tabs[0].buffer().path().file_name().unwrap().len();
         let width = ((name + TAB_PADDING) as f32 * painter.cell_width(1.0)) as usize;
 

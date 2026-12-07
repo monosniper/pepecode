@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Canvas, Hover, Painter, blend, line_height, text_height};
+use super::{Canvas, Hover, Painter, line_height, text_height};
 use crate::picture::Picture;
 
 /// Страницы PDF для отрисовки.
@@ -103,7 +103,7 @@ impl Painter {
             // Рамка текущей страницы и подсветка под указателем.
             let frame = match (page == current, self.hover == Hover::Thumb(page)) {
                 (true, _) => Some(theme.cursor),
-                (false, true) => Some(blend(theme.chrome, theme.text, super::HOVER_TEXT)),
+                (false, true) => Some(theme.active),
                 _ => None,
             };
             if let Some(color) = frame {

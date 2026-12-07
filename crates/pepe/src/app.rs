@@ -878,14 +878,8 @@ impl App {
         self.painter
             .title(&mut title, scale, &heading, hovered, maximized);
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
-        self.painter.tabs(
-            &mut tabs,
-            scale,
-            &self.tabs,
-            self.active,
-            self.tab_top,
-            self.tree.root(),
-        );
+        self.painter
+            .tabs(&mut tabs, scale, &self.tabs, self.active, self.tab_top);
         if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
             let mut column = Canvas::new(&mut frame, stride, layout.blame);
             self.painter.authors(&mut column, scale, blames, editor);

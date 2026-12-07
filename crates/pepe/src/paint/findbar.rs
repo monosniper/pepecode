@@ -1,7 +1,7 @@
 //! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: строка ввода, счётчик
 //! найденного и кнопки к предыдущему, следующему и закрытия.
 
-use super::{Area, Canvas, Hover, Painter, Rect, blend, line_height};
+use super::{Area, Canvas, Hover, Painter, Rect, line_height};
 
 /// Ширина строки ввода в ячейках, ширина кнопки и отступ окошка от краёв.
 const FIELD: f32 = 28.0;
@@ -103,7 +103,7 @@ impl Painter {
             radius + 1.0,
             theme.dim,
         );
-        canvas.round((left, left + width), top, height, radius, theme.chrome);
+        canvas.round((left, left + width), top, height, radius, theme.raised);
         let y = top + (height - line) as i32 / 2;
         // Строка ввода: набранное, а если оно длиннее поля - его конец.
         let field = (left + MARGIN * cell / 2.0, left + (MARGIN + FIELD) * cell);
@@ -111,7 +111,7 @@ impl Painter {
         let room = (FIELD - 1.0) as usize;
         self.input(canvas, scale, (left + MARGIN * cell, y), room, input);
         let color = match counter {
-            Some((_, 0)) => super::ERROR_COLOR,
+            Some((_, 0)) => theme.error,
             _ => theme.dim,
         };
         let counter = match counter {
@@ -127,7 +127,7 @@ impl Painter {
             let from = buttons + index as f32 * BUTTON * cell;
             let lit = self.hover == Hover::Find(index);
             if lit {
-                let fill = blend(theme.chrome, theme.selection, super::HOVER_BUTTON);
+                let fill = theme.active;
                 canvas.round((from, from + BUTTON * cell), y, line, 3.0 * scale, fill);
             }
             let width = self.measure(*sign, scale);

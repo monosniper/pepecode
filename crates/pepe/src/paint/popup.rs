@@ -98,7 +98,13 @@ impl Painter {
         } = self.popup_place(at, scale, (rows.len(), widest), canvas.area, files);
         let (line_height, cell) = (line_height(scale), self.cell_width(scale));
         let height = rows.len().min(POPUP_ROWS) * line_height;
-        canvas.framed((left, left + width), top, height, theme.dim, theme.chrome);
+        canvas.framed(
+            (left, left + width),
+            top,
+            height,
+            theme.strong,
+            theme.raised,
+        );
         // Строки - в части под рамкой: сдвинутая на долю строки за её края не выходит.
         let (first, hidden) = super::rows_from(scrolled, line_height);
         let hidden = hidden as i32;
@@ -109,14 +115,14 @@ impl Painter {
             let (text, hint) = (text.as_ref(), hint.as_ref());
             let y = ((row - first) * line_height) as i32 - hidden;
             if row == picked {
-                canvas.fill(left, left + width, y, line_height, theme.selection);
+                canvas.fill(left, left + width, y, line_height, theme.picked);
             }
             // Строка о месте в файле ("путь:строка") начинается со значка типа файла.
             let mut start = left + cell;
             if files {
                 let path = text.rsplit_once(':').map_or(text, |(path, _)| path);
-                let (sign, tint) = icons::file(path.rsplit('/').next().unwrap_or(path));
-                self.sign(canvas, scale, sign, start, y, tint.unwrap_or(theme.dim));
+                let sign = icons::file(path.rsplit('/').next().unwrap_or(path));
+                self.sign(canvas, scale, sign, start, y, theme.dim);
                 start += ICON_CELLS as f32 * cell;
             }
             // Буквы, совпавшие с быстрым поиском, - на подложке.
