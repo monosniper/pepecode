@@ -172,6 +172,8 @@ pub enum Hover {
     Popup(PopupSpot),
     /// Место на экране настроек.
     Form(form::Spot),
+    /// Ссылка в описании подсказки о слове, по порядку.
+    InfoLink(usize),
 }
 
 const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
@@ -358,6 +360,10 @@ pub struct Painter {
     scaled: image::Scaled,
     /// Маски теней по их ключу.
     shadows: Vec<(ShadowKey, canvas::Mask)>,
+    /// Ссылки описания нарисованной подсказки: место в окне и адрес.
+    info_links: Vec<(Rect, String)>,
+    /// Карточка нарисованной подсказки в области редактора.
+    info_card: Option<Rect>,
 }
 
 /// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
@@ -397,6 +403,8 @@ impl Painter {
             broken: Arc::default(),
             favicon: None,
             favicon_scaled: None,
+            info_links: Vec::new(),
+            info_card: None,
             logo_scaled: None,
             hover: Hover::Nothing,
             document: markdown::Document::default(),

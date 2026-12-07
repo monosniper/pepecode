@@ -51,6 +51,14 @@ impl App {
     /// Указатель двинулся: если он встал на другое слово, прежняя подсказка гаснет, а о новом
     /// слове спросят, когда указатель на нём постоит.
     pub(super) fn linger(&mut self) {
+        // Указатель на карточке подсказки: она остаётся, по её ссылкам можно щёлкнуть.
+        let over = (self.mouse.at.x, self.mouse.at.y);
+        if self.hint.info.is_some()
+            && self.mouse.zone == super::Zone::Pane
+            && self.painter.on_info(over)
+        {
+            return;
+        }
         let calm = self.pane_free()
             && !self.mouse.dragging
             && !self.mouse.modifiers.control_key()
@@ -174,8 +182,8 @@ fn markdown(result: &Value) -> String {
     }
 }
 
-/// Строки подсказки из разметки: код из блоков ``` раскрашен по языку файла, у текста убраны
-/// знаки разметки и длинные строки перенесены. Подряд идущие пустые строки схлопнуты.
+/// Строки подсказки из разметки: код из блоков ``` раскрашен по языку файла, текст остаётся
+/// разметкой Markdown. Подряд идущие пустые строки схлопнуты.
 fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     let mut lines: Vec<InfoLine> = Vec::new();
     let mut code: Option<Vec<String>> = None;
@@ -194,7 +202,8 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             }
             continue;
         }
-        let plain = raw.replace("**", "").replace('`', "");
+        // Разметку описания разбирает отрисовка.
+        let plain = raw.to_owned();
         // Эмодзи (PHPantom ставит 📦 перед пакетом) в шрифте редактора нет.
         let plain: String = plain.chars().filter(|sign| !is_emoji(*sign)).collect();
         let plain = match raw.contains('\u{1F4E6}') {
@@ -345,6 +354,7 @@ pub(super) fn paint_info(
     (info, tip): (Option<&Info>, Option<&super::problems::Tip>),
     at: Option<(f64, f64)>,
 ) {
+    painter.forget_info();
     let error = tip.map(|tip| (tip.text.as_str(), tip.error));
     if let (Some(info), Some(at)) = (info, at) {
         let rows: Vec<_> = (info.lines.iter())
@@ -378,9 +388,9 @@ mod tests {
         assert_eq!(
             texts,
             [
-                ("Находит сущность.", false),
+                ("Находит **сущность**.", false),
                 ("", false),
-                ("$id int", false),
+                ("**$id** `int`", false),
                 ("", false),
                 ("function find(int $id): ?Model;", true),
             ]

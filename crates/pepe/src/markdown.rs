@@ -48,11 +48,12 @@ pub struct Style {
     pub strike: bool,
 }
 
-/// Кусок текста одного вида.
+/// Кусок текста одного вида; у ссылки - её адрес.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub text: String,
     pub style: Style,
+    pub url: Option<String>,
 }
 
 /// Вид блока предпросмотра.
@@ -98,17 +99,19 @@ pub fn blocks(source: &str) -> Vec<Block> {
             runs: Vec::new(),
         });
     };
-    let push = |current: &mut Option<Block>, text: &str, style: Style| {
+    let mut url: Option<String> = None;
+    let push = |current: &mut Option<Block>, text: &str, style: Style, url: &Option<String>| {
         let block = current.get_or_insert_with(|| Block {
             kind: Kind::Paragraph,
             quoted: 0,
             runs: Vec::new(),
         });
         match block.runs.last_mut() {
-            Some(run) if run.style == style => run.text.push_str(text),
+            Some(run) if run.style == style && run.url == *url => run.text.push_str(text),
             _ => block.runs.push(Run {
                 text: text.to_owned(),
                 style,
+                url: url.clone(),
             }),
         }
     };
@@ -173,7 +176,7 @@ pub fn blocks(source: &str) -> Vec<Block> {
             }
             Event::Start(Tag::TableCell) => {
                 if cells > 0 {
-                    push(&mut current, CELL, Style::default());
+                    push(&mut current, CELL, Style::default(), &None);
                 }
                 cells += 1;
             }
@@ -183,23 +186,26 @@ pub fn blocks(source: &str) -> Vec<Block> {
             Event::End(TagEnd::Strong) => style.strong = false,
             Event::Start(Tag::Strikethrough) => style.strike = true,
             Event::End(TagEnd::Strikethrough) => style.strike = false,
-            Event::Start(Tag::Link { .. }) => style.link = true,
-            Event::End(TagEnd::Link) => style.link = false,
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                style.link = true;
+                url = Some(dest_url.into_string());
+            }
+            Event::End(TagEnd::Link) => (style.link, url) = (false, None),
             Event::Rule => {
                 start(&mut current, &mut blocks, Kind::Rule, quoted);
-                push(&mut current, "", Style::default());
+                push(&mut current, "", Style::default(), &None);
             }
-            Event::Text(text) => push(&mut current, &text, style),
+            Event::Text(text) => push(&mut current, &text, style, &url),
             Event::Code(text) => {
                 let code = Style {
                     code: true,
                     ..style
                 };
-                push(&mut current, &text, code);
+                push(&mut current, &text, code, &url);
             }
-            Event::SoftBreak => push(&mut current, " ", style),
-            Event::HardBreak => push(&mut current, "\n", style),
-            Event::Html(text) | Event::InlineHtml(text) => push(&mut current, &text, style),
+            Event::SoftBreak => push(&mut current, " ", style, &url),
+            Event::HardBreak => push(&mut current, "\n", style, &url),
+            Event::Html(text) | Event::InlineHtml(text) => push(&mut current, &text, style, &url),
             _ => {}
         }
     }

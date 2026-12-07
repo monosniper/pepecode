@@ -237,6 +237,14 @@ impl App {
         {
             return;
         }
+        // Щелчок по ссылке в подсказке о слове открывает её браузером.
+        let window = (self.mouse.window.x, self.mouse.window.y);
+        if self.mouse.zone == Zone::Pane
+            && let Some((_, url)) = self.painter.info_link_at(window)
+        {
+            let url = url.to_owned();
+            return self.open_url(&url);
+        }
         let question = self.question().is_some();
         match self.mouse.zone {
             Zone::Edge(direction) => return self.resize_window(direction),
@@ -508,6 +516,10 @@ impl App {
             },
             Zone::Pane => {
                 let (pane, point) = (layout.pane, (self.mouse.at.x, self.mouse.at.y));
+                // Ссылка в описании подсказки о слове: подсветка и рука.
+                if let Some((link, _)) = self.painter.info_link_at((at.x, at.y)) {
+                    return (Hover::InfoLink(link), true);
+                }
                 if self.find.asking(&[super::Ask::Find])
                     && let Some(button) = self.painter.findbar_at(point, scale, pane)
                 {

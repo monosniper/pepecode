@@ -609,6 +609,7 @@ mod tests {
                 crate::markdown::Run {
                     text: "раз два ".into(),
                     style: Style::default(),
+                    url: None,
                 },
                 crate::markdown::Run {
                     text: "три".into(),
@@ -616,6 +617,7 @@ mod tests {
                         strong: true,
                         ..Style::default()
                     },
+                    url: None,
                 },
             ],
         };
