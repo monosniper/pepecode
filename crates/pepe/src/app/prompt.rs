@@ -513,7 +513,9 @@ impl App {
         let point = (self.mouse.at.x, self.mouse.at.y);
         let at = (self.mouse.zone == super::Zone::Pane)
             .then(|| {
-                (self.painter).finder_at(point, scale, (area, true), self.find.hits_scroll.top())
+                let count = self.find.hits.len();
+                let top = self.find.hits_scroll.top();
+                (self.painter).finder_at(point, scale, (area, true, count), top)
             })
             .flatten();
         match at {
@@ -816,34 +818,34 @@ impl Finder {
         self.ranked += 1;
     }
 
-    /// Строка `index` окошка поиска файла: имя, где лежит, куски набранного.
-    pub(super) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FoundRow<'a> {
+    /// Строка `index` окна поиска файла: имя, каталог, куски набранного в имени.
+    pub(super) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FileRow<'a> {
         let hit = &self.hits[index];
-        let (text, place) = hit.parts(root_name);
-        let name = (hit.path())
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
+        let (name, dir) = hit.parts(root_name);
 
-        paint::FoundRow {
-            text,
-            colors: &[],
-            found: (0, 0),
-            pieces: &hit.pieces,
+        paint::FileRow {
             name,
-            place,
+            dir,
+            pieces: &hit.pieces,
         }
     }
 
-    /// Заголовок и строка состояния окошка поиска файла.
+    /// Надпись на месте пустого списка окна поиска файла и сводка в его подвале.
     pub(super) fn hit_heading(&self) -> (&'static str, String) {
-        let title = (self.prompt.as_ref()).map_or(Ask::File.label(), |prompt| prompt.ask.label());
-        let status = match self.hits.len() {
-            0 => String::new(),
-            count => format!("найдено: {count}"),
+        let typed = (self.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
+        let empty = match (self.files.is_empty(), typed) {
+            (true, _) => "читаю список файлов…",
+            (false, false) => "имя файла или его части: SesLoTe",
+            (false, true) => "ничего не найдено",
         };
+        let files = self.files.len();
+        let total = format!(
+            "{} из {files} {}",
+            self.hits.len(),
+            crate::util::plural(files, ["файла", "файлов", "файлов"])
+        );
 
-        (title, status)
+        (empty, total)
     }
 }
 

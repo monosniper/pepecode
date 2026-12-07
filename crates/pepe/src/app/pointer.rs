@@ -105,7 +105,7 @@ impl App {
         match self.wheel_target() {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.grep.lines.len(), self.finder_page());
+                let (count, page) = (self.find.grep.entries().len(), self.finder_page());
                 if self
                     .find
                     .grep
@@ -486,8 +486,9 @@ impl App {
                 }
                 if self.listing_modal() {
                     let top = self.find.hits_scroll.top();
+                    let count = self.find.hits.len();
                     let row = (self.painter)
-                        .finder_at(point, scale, (pane, true), top)
+                        .finder_at(point, scale, (pane, true, count), top)
                         .flatten();
                     let hover = row.map_or(Hover::Nothing, Hover::Line);
 
@@ -495,9 +496,11 @@ impl App {
                 }
                 if self.grepping() {
                     let top = self.find.grep.scroll.top();
+                    let count = self.find.grep.entries().len();
                     let row = (self.painter)
-                        .finder_at(point, scale, (pane, false), top)
-                        .flatten();
+                        .finder_at(point, scale, (pane, false, count), top)
+                        .flatten()
+                        .filter(|&row| row < count);
                     let hover = row.map_or(Hover::Nothing, Hover::Line);
 
                     return (hover, row.is_some());
@@ -512,9 +515,15 @@ impl App {
                     );
                 }
                 if self.menu.is_some() {
-                    let row = self.menu_row();
-
-                    return (Hover::Nothing, row.is_some());
+                    return match self.menu_spot() {
+                        Some(paint::PopupSpot::Filter) => {
+                            (Hover::Popup(paint::PopupSpot::Filter), true)
+                        }
+                        spot => (
+                            Hover::Nothing,
+                            matches!(spot, Some(paint::PopupSpot::Row(_))),
+                        ),
+                    };
                 }
                 if let Some((section, picked)) = self.setup.shown {
                     let rows = self.setup_rows(section);

@@ -16,6 +16,14 @@ pub const WARNING: char = '\u{ea6c}';
 pub const IMPL_DOWN: char = '\u{ea9d}';
 pub const IMPL_UP: char = '\u{eaa0}';
 pub const BRANCH: char = '\u{f418}';
+pub const SEARCH: char = '\u{ea6d}';
+pub const UP: char = '\u{eaa1}';
+pub const DOWN: char = '\u{ea9a}';
+pub const CLOSE: char = '\u{ea76}';
+/// Фильтр выключен и включён.
+pub const FILTER: char = '\u{eaf1}';
+pub const FILTER_ON: char = '\u{ebce}';
+pub const INFO: char = '\u{ea74}';
 const FILE: char = '\u{ea7b}';
 
 /// Иконки по имени файла целиком (без учёта регистра): имена и знак.
@@ -121,6 +129,13 @@ mod tests {
             IMPL_DOWN,
             IMPL_UP,
             BRANCH,
+            SEARCH,
+            UP,
+            DOWN,
+            CLOSE,
+            FILTER,
+            FILTER_ON,
+            INFO,
         ];
         for sign in files.chain(ui) {
             assert!(painter.has_glyph(sign), "нет знака {sign:?}");

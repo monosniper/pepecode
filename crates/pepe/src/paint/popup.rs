@@ -1,136 +1,528 @@
-//! Всплывающий список у точки редактора: меню, места, дополнение.
+//! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
-use super::{Area, Canvas, Face, Painter, Rect, chrome::ICON_CELLS, icons, line_height};
+use super::{
+    Area, Canvas, Face, Hover, Painter, Rect, draw_tinted,
+    float::{FOOT, Lift},
+    labels, size,
+};
+use crate::syntax::Span;
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub const POPUP_ROWS: usize = 15;
 
-/// Ширина всплывающего списка в знаках: самая длинная подпись вместе с пояснением.
-pub fn widest<L: AsRef<str>, H: AsRef<str>>(rows: &[(L, H)]) -> usize {
-    (rows.iter())
-        .map(|(label, hint)| label.as_ref().chars().count() + hint.as_ref().chars().count())
-        .max()
-        .unwrap_or(0)
+/// Размеры при масштабе 1: строка (`size-row`), строка с подписью в меню, отступ меню внутри,
+/// поля строки, промежуток между частями строки, шапка и строка набранного списка мест,
+/// наименьшая ширина меню, ширина списка мест и дополнения, значок и буква вида.
+const ROW: f32 = 24.0;
+const TALL: f32 = 40.0;
+const INSET: f32 = 4.0;
+const PAD: f32 = 8.0;
+const GAP: f32 = 8.0;
+const HEAD: f32 = 24.0;
+const MENU_MIN: f32 = 240.0;
+const PLACES: f32 = 440.0;
+const USAGES: f32 = 640.0;
+const COMPLETION: f32 = 360.0;
+const SIGN: f32 = 16.0;
+const BADGE: f32 = 18.0;
+/// Промежуток между подписью пункта меню и его клавишей.
+const KEY_GAP: f32 = 24.0;
+
+/// Знак в начале строки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sign {
+    None,
+    /// Значок шрифта иконок (тип файла).
+    Icon(char),
+    /// Буква вида варианта дополнения в рамке своего цвета.
+    Kind(char, u32),
+}
+
+/// Строка всплывающего списка.
+#[derive(Clone, Copy)]
+pub struct PopRow<'a> {
+    pub text: &'a str,
+    /// Вторая часть: путь места, пояснение варианта, подпись под пунктом меню.
+    pub sub: &'a str,
+    /// Клавиша пункта меню справа.
+    pub key: &'a str,
+    /// Совпавшие с набранным символы `text` и `sub`: подчёркнуты.
+    pub marks: (&'a [usize], &'a [usize]),
+    pub sign: Sign,
+    /// `text` - код: участки подсветки и найденное имя (символы).
+    pub code: Option<(&'a [Span], (usize, usize))>,
+}
+
+/// Вид всплывающего списка.
+#[derive(Clone, Copy)]
+pub enum Look<'a> {
+    /// Меню; `tall` - пункты с подписью под текстом.
+    Menu { tall: bool },
+    /// Места в файлах: шапка с заголовком и именем, внизу набранное и счётчик; `filter` -
+    /// переключатель скрытия использований через `$this`, `self::`, `static::` и включён ли
+    /// он; `wide` - строки с кодом.
+    Places {
+        title: &'a str,
+        name: &'a str,
+        typed: &'a str,
+        counter: &'a str,
+        filter: Option<bool>,
+        wide: bool,
+    },
+    /// Дополнение: подвал "Tab - вставить" и сводка вариантов.
+    Completion { summary: &'a str },
 }
 
 /// Всплывающий список для отрисовки.
-pub struct PopupView<'a, L, H> {
-    /// Точка, у которой стоит список.
+#[derive(Clone, Copy)]
+pub struct PopupView<'a> {
+    /// Точка, у которой стоит список: под ней, а если снизу мало места - над ней.
     pub at: (f64, f64),
     /// Прокрутка в строках, дробная.
     pub scrolled: f64,
-    /// Подпись и пояснение строк.
-    pub rows: &'a [(L, H)],
-    /// Ширина самой широкой строки в знаках.
-    pub widest: usize,
-    /// Выделенная строка.
+    pub rows: &'a [PopRow<'a>],
     pub picked: usize,
-    /// Строки - файлы: со значком типа.
-    pub files: bool,
-    /// Подсвеченные знаки строк.
-    pub marks: &'a [Vec<usize>],
+    pub look: Look<'a>,
+}
+
+/// Что под указателем во всплывающем списке.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PopupSpot {
+    /// Строка с этим номером среди видимых.
+    Row(usize),
+    /// Переключатель фильтра в шапке.
+    Filter,
+    /// В списке, но не на строке.
+    Inside,
+}
+
+/// Место частей списка.
+struct Frame {
+    rect: Rect,
+    /// Верх первой строки, её высота, сколько строк видно, левый и правый край строк.
+    list: i32,
+    row: usize,
+    shown: usize,
+    sides: (f32, f32),
+    /// Кнопка переключателя в шапке.
+    filter: Option<Rect>,
 }
 
 impl Painter {
-    /// Левый верхний угол и ширина всплывающего списка строк `rows` (подпись и пояснение справа)
-    /// у точки `at` в области `area`: список целиком остаётся внутри области.
-    fn popup_place(
-        &mut self,
-        at: (f64, f64),
-        scale: f32,
-        (count, widest): (usize, usize),
-        area: Area,
-        files: bool,
-    ) -> Rect {
-        let cell = self.cell_width(scale);
-        let icon = if files { ICON_CELLS } else { 0 };
-        let width = (widest + 5 + icon) as f32 * cell;
-        let height = count.min(POPUP_ROWS) * line_height(scale);
-        let left = (at.0 as f32).min(area.width as f32 - width).max(0.0);
-        let top = (at.1 as i32).min(area.height as i32 - height as i32).max(0);
+    fn popup_frame(&mut self, scale: f32, view: &PopupView, area: Area) -> Frame {
+        let count = view.rows.len();
+        let shown = count.min(POPUP_ROWS);
+        let (inset, pad) = (INSET * scale, PAD * scale);
+        let (row, width, above, below, sides) = match view.look {
+            Look::Menu { tall } => {
+                let widest = (view.rows.iter())
+                    .map(|row| {
+                        let text = self.measure(Face::Body, row.text, scale);
+                        let sub = self.measure(Face::Caption, row.sub, scale);
+                        let key = match row.key.is_empty() {
+                            true => 0.0,
+                            false => KEY_GAP * scale + self.measure(Face::Small, row.key, scale),
+                        };
 
-        Rect {
+                        text.max(sub) + key
+                    })
+                    .fold(0.0, f32::max);
+                let width = (widest + 2.0 * (pad + inset)).max(MENU_MIN * scale);
+                let row = size(if tall { TALL } else { ROW }, scale);
+
+                (row, width, inset, inset, inset)
+            }
+            Look::Places { wide, .. } => {
+                let width = if wide { USAGES } else { PLACES } * scale;
+                let head = HEAD * scale;
+
+                (size(ROW, scale), width, head, head + inset, inset)
+            }
+            Look::Completion { .. } => {
+                let foot = FOOT * scale;
+
+                (
+                    size(ROW, scale),
+                    COMPLETION * scale,
+                    inset,
+                    inset + foot,
+                    inset,
+                )
+            }
+        };
+        let width = width.min(area.width as f32);
+        let height = (above + below) as usize + shown * row;
+        let left = (view.at.0 as f32).min(area.width as f32 - width).max(0.0);
+        let line = super::line_height(scale) as i32;
+        let below_at = view.at.1 as i32;
+        let top = match below_at + height as i32 <= area.height as i32 {
+            true => below_at,
+            false => (below_at - line - height as i32).max(0),
+        };
+        let rect = Rect {
             left,
             top,
             width,
             height,
+        };
+        let filter = match view.look {
+            Look::Places {
+                filter: Some(_), ..
+            } => {
+                let side = size(ROW, scale) as f32;
+                Some(Rect {
+                    left: rect.right() - inset - side,
+                    top,
+                    width: side,
+                    height: side as usize,
+                })
+            }
+            _ => None,
+        };
+
+        Frame {
+            rect,
+            list: top + above as i32,
+            row,
+            shown,
+            sides: (left + sides, rect.right() - sides),
+            filter,
         }
     }
 
-    /// Строка всплывающего списка, открытого у точки `at`, под точкой `point`.
-    pub fn popup_row(
+    /// Что под точкой `point` во всплывающем списке `view`; `None` - мимо списка.
+    pub fn popup_at(
         &mut self,
         point: (f64, f64),
-        (at, scrolled): ((f64, f64), f64),
         scale: f32,
-        size: (usize, usize),
+        view: &PopupView,
         area: Area,
-        files: bool,
-    ) -> Option<usize> {
-        let place = self.popup_place(at, scale, size, area, files);
-        let line = line_height(scale) as f64;
-        let row = ((point.1 - f64::from(place.top)) / line + scrolled) as usize;
+    ) -> Option<PopupSpot> {
+        let frame = self.popup_frame(scale, view, area);
+        if !frame.rect.contains(point) {
+            return None;
+        }
+        if frame.filter.is_some_and(|button| button.contains(point)) {
+            return Some(PopupSpot::Filter);
+        }
+        let y = point.1 - f64::from(frame.list);
+        let inside = y >= 0.0 && y < (frame.shown * frame.row) as f64;
+        let row = (y / frame.row as f64 + view.scrolled) as usize;
 
-        (place.contains(point) && row < size.0).then_some(row)
+        Some(match inside && row < view.rows.len() {
+            true => PopupSpot::Row(row),
+            false => PopupSpot::Inside,
+        })
     }
 
     /// Рисует всплывающий список `view`. Видно не больше `POPUP_ROWS` строк.
-    pub fn popup<L: AsRef<str>, H: AsRef<str>>(
+    pub fn popup(&mut self, canvas: &mut Canvas, scale: f32, view: PopupView) {
+        let theme = self.theme;
+        let frame = self.popup_frame(scale, &view, canvas.area);
+        let rect = frame.rect;
+        self.float(canvas, scale, rect, Lift::Low);
+        match view.look {
+            Look::Places {
+                title,
+                name,
+                typed,
+                counter,
+                filter,
+                ..
+            } => {
+                let head = size(HEAD, scale);
+                let x = rect.left + 12.0 * scale;
+                let top = Face::Caption.centered(rect.top, head, scale);
+                let wrote = self.write(canvas, scale, Face::Caption, title, (x, top), theme.dim);
+                let at = (
+                    x + wrote + 6.0 * scale,
+                    Face::Mono.centered(rect.top, head, scale),
+                );
+                self.write(canvas, scale, Face::Mono, name, at, theme.muted);
+                if let (Some(on), Some(button)) = (filter, frame.filter) {
+                    let lit = self.hover == Hover::Popup(PopupSpot::Filter);
+                    let sign = if on {
+                        super::icons::FILTER_ON
+                    } else {
+                        super::icons::FILTER
+                    };
+                    self.icon_button(canvas, scale, sign, button, (lit, on));
+                    let key = "Alt+S";
+                    let x = button.left - 4.0 * scale - self.kbd_width(key, scale);
+                    self.kbd(canvas, scale, key, (x, rect.top, head));
+                    if on || lit {
+                        let note = "без $this->, self::, static::";
+                        let width = self.measure(Face::Caption, note, scale);
+                        let x = x - 8.0 * scale - width;
+                        self.write(canvas, scale, Face::Caption, note, (x, top), theme.dim);
+                    }
+                }
+                // Строка набранного: набранное и счётчик.
+                let bottom = rect.top + rect.height as i32 - head as i32;
+                let ring = size(1.0, scale);
+                canvas.fill(rect.left, rect.right(), bottom, ring, self.raised_hair());
+                let top = Face::Mono.centered(bottom, head, scale);
+                match typed.is_empty() {
+                    true => {
+                        let hint = "набор букв - фильтр";
+                        let top = Face::Caption.centered(bottom, head, scale);
+                        self.write(canvas, scale, Face::Caption, hint, (x, top), theme.dim);
+                    }
+                    false => {
+                        self.write(canvas, scale, Face::Mono, typed, (x, top), theme.text);
+                    }
+                }
+                let width = self.measure(Face::Caption, counter, scale);
+                let right = rect.right() - 12.0 * scale - width;
+                let top = Face::Caption.centered(bottom, head, scale);
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Caption,
+                    counter,
+                    (right, top),
+                    theme.dim,
+                );
+            }
+            Look::Completion { summary } => {
+                let foot = size(FOOT, scale);
+                let bottom = Rect {
+                    top: rect.top + (rect.height - foot) as i32,
+                    height: foot,
+                    ..rect
+                };
+                self.list_foot(canvas, scale, bottom, &[("Tab", "- вставить")], summary);
+            }
+            Look::Menu { .. } => {}
+        }
+        // Строки - в части под шапкой: сдвинутая на долю строки за её края не выходит.
+        let (first, hidden) = super::rows_from(view.scrolled, frame.row);
+        let mut part = canvas.part(
+            0,
+            frame.list.max(0) as usize,
+            canvas.area.width,
+            frame.shown * frame.row,
+        );
+        let canvas = &mut part;
+        let shown = view.rows.iter().enumerate().skip(first);
+        for (index, row) in shown.take(frame.shown + 1) {
+            let y = ((index - first) * frame.row) as i32 - hidden as i32;
+            self.popup_row(canvas, scale, &view, (&frame, y), (index, row));
+        }
+    }
+
+    /// Строка `row` с номером `index` списка `view` с верхом `y`.
+    fn popup_row(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        view: PopupView<L, H>,
+        view: &PopupView,
+        (frame, y): (&Frame, i32),
+        (index, row): (usize, &PopRow),
     ) {
-        let PopupView {
-            at,
-            scrolled,
-            rows,
-            widest,
-            picked,
-            files,
-            marks,
-        } = view;
         let theme = self.theme;
-        let Rect {
-            left, top, width, ..
-        } = self.popup_place(at, scale, (rows.len(), widest), canvas.area, files);
-        let (line_height, cell) = (line_height(scale), self.cell_width(scale));
-        let height = rows.len().min(POPUP_ROWS) * line_height;
-        canvas.framed(
-            (left, left + width),
-            top,
-            height,
-            theme.strong,
-            theme.raised,
+        let (left, right) = frame.sides;
+        let height = frame.row;
+        let picked = index == view.picked;
+        let radius = match view.look {
+            Look::Places { .. } => 6.0,
+            _ => 4.0,
+        } * scale;
+        if picked {
+            canvas.round((left, right), y, height, radius, self.raised_picked());
+        }
+        let pad = PAD * scale;
+        let mut x = left + pad;
+        let faint = if picked { theme.muted } else { theme.dim };
+        match row.sign {
+            Sign::None => {}
+            Sign::Icon(sign) => {
+                let top = Face::Icon.centered(y, height, scale);
+                let width = self.sign_width(scale, sign);
+                let at = x + (SIGN * scale - width) / 2.0;
+                self.sign(canvas, scale, sign, at, top, faint);
+                x += (SIGN + GAP) * scale;
+            }
+            Sign::Kind(letter, color) => {
+                let side = size(BADGE, scale);
+                let top = y + (height as i32 - side as i32) / 2;
+                let from = x - 2.0 * scale;
+                let ring = size(1.0, scale);
+                let edge = (from, from + side as f32);
+                canvas.round(edge, top, side, 4.0 * scale, color);
+                let inner = (from + ring as f32, from + (side - ring) as f32);
+                let fill = if picked {
+                    self.raised_picked()
+                } else {
+                    theme.raised
+                };
+                let inner_top = top + ring as i32;
+                canvas.round(inner, inner_top, side - 2 * ring, 3.0 * scale, fill);
+                let letter = letter.to_string();
+                let width = self.measure(Face::Small, &letter, scale);
+                let at = (
+                    from + (side as f32 - width) / 2.0,
+                    Face::Small.centered(top, side, scale),
+                );
+                self.write(canvas, scale, Face::Small, &letter, at, color);
+                x = from + side as f32 + GAP * scale;
+            }
+        }
+        match view.look {
+            Look::Menu { tall } => {
+                let key_width = self.measure(Face::Small, row.key, scale);
+                let key_at = right - pad - key_width;
+                if !row.key.is_empty() {
+                    let top = Face::Small.centered(y, height, scale);
+                    self.write(canvas, scale, Face::Small, row.key, (key_at, top), faint);
+                }
+                let room = key_at - x - if row.key.is_empty() { 0.0 } else { pad };
+                let (text_top, sub_top) = match tall && !row.sub.is_empty() {
+                    true => {
+                        let both = Face::Body.line(scale) + Face::Caption.line(scale);
+                        let top = y + (height as i32 - both as i32) / 2;
+                        (top, Some(top + Face::Body.line(scale) as i32))
+                    }
+                    false => (Face::Body.centered(y, height, scale), None),
+                };
+                let text = self.fit(Face::Body, row.text, room, scale);
+                self.write(canvas, scale, Face::Body, &*text, (x, text_top), theme.text);
+                self.underline(
+                    canvas,
+                    scale,
+                    Face::Body,
+                    (&text, row.marks.0),
+                    (x, text_top),
+                );
+                if let Some(top) = sub_top {
+                    let sub = self.fit_start(Face::Caption, row.sub, room, scale);
+                    self.write(canvas, scale, Face::Caption, &*sub, (x, top), faint);
+                }
+            }
+            Look::Places { .. } | Look::Completion { .. } => {
+                let completion = matches!(view.look, Look::Completion { .. });
+                let (face, sub_face) = match (completion, row.code.is_some()) {
+                    (true, _) => (Face::Mono, Face::Small),
+                    (false, true) => (Face::Mono, Face::Small),
+                    (false, false) => (Face::Body, Face::Small),
+                };
+                // Пояснение варианта - справа цветом типа, путь места - следом за текстом.
+                let sub_width = self.measure(sub_face, row.sub, scale);
+                let end = right - pad;
+                // Путь места уступает тексту, но не меньше двух пятых строки.
+                let room = end - x - GAP * scale;
+                let text_room = match completion {
+                    true => room - sub_width,
+                    false => room - sub_width.min(room * 0.4),
+                };
+                let text_room = text_room.max(0.0);
+                let top = face.centered(y, height, scale);
+                let wrote = match row.code {
+                    Some((spans, found)) => self.code_in_row(
+                        canvas,
+                        scale,
+                        (row.text, spans, found),
+                        (x, top),
+                        text_room,
+                    ),
+                    None => {
+                        let text = self.fit(face, row.text, text_room, scale);
+                        let wrote = self.write(canvas, scale, face, &*text, (x, top), theme.text);
+                        self.underline(canvas, scale, face, (&text, row.marks.0), (x, top));
+
+                        wrote
+                    }
+                };
+                let sub_top = sub_face.centered(y, height, scale);
+                match completion {
+                    true => {
+                        let color = theme.syntax[crate::syntax::Class::Type.index()];
+                        let at = (end - sub_width, sub_top);
+                        self.write(canvas, scale, sub_face, row.sub, at, color);
+                    }
+                    false => {
+                        let from = x + wrote + GAP * scale;
+                        let sub = self.fit_start(sub_face, row.sub, end - from, scale);
+                        self.write(canvas, scale, sub_face, &*sub, (from, sub_top), faint);
+                        let cut = sub.chars().count() < row.sub.chars().count();
+                        if !cut {
+                            let marks = (&*sub, row.marks.1);
+                            self.underline(canvas, scale, sub_face, marks, (from, sub_top));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Пишет строку кода `text` (участки подсветки `spans`, найденное `found` на подложке)
+    /// моноширинным мелким шрифтом не шире `room`; найденное правее края сдвигает строку
+    /// влево. Возвращает занятую ширину.
+    fn code_in_row(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (text, spans, found): (&str, &[Span], (usize, usize)),
+        (x, top): (f32, i32),
+        room: f32,
+    ) -> f32 {
+        let theme = self.theme;
+        let cell = self.measure(Face::Mono, "0", scale).max(1.0);
+        let fits = (room / cell) as usize;
+        let skip = super::finder::skip(found, fits);
+        let shown: String = text.chars().skip(skip).take(fits).collect();
+        let (from, to) = (
+            found.0.saturating_sub(skip),
+            found.1.saturating_sub(skip).min(fits),
         );
-        // Строки - в части под рамкой: сдвинутая на долю строки за её края не выходит.
-        let (first, hidden) = super::rows_from(scrolled, line_height);
-        let hidden = hidden as i32;
-        let mut part = canvas.part(0, top.max(0) as usize, canvas.area.width, height);
-        let canvas = &mut part;
-        let shown = rows.iter().enumerate().skip(first).take(POPUP_ROWS + 1);
-        for (row, (text, hint)) in shown {
-            let (text, hint) = (text.as_ref(), hint.as_ref());
-            let y = ((row - first) * line_height) as i32 - hidden;
-            if row == picked {
-                canvas.fill(left, left + width, y, line_height, theme.picked);
-            }
-            // Строка о месте в файле ("путь:строка") начинается со значка типа файла.
-            let mut start = left + cell;
-            if files {
-                let path = text.rsplit_once(':').map_or(text, |(path, _)| path);
-                let sign = icons::file(path.rsplit('/').next().unwrap_or(path));
-                self.sign(canvas, scale, sign, start, y, theme.dim);
-                start += ICON_CELLS as f32 * cell;
-            }
-            // Буквы, совпавшие с быстрым поиском, - на подложке.
-            for &mark in marks.get(row).map(Vec::as_slice).unwrap_or_default() {
-                let x = start + mark as f32 * cell;
-                canvas.fill(x, x + cell, y, line_height, theme.found);
-            }
-            self.write(canvas, scale, Face::Code, text, (start, y), theme.text);
-            let aside = left + width - (hint.chars().count() + 1) as f32 * cell;
-            self.write(canvas, scale, Face::Code, hint, (aside, y), theme.dim);
+        let line = Face::Mono.line(scale);
+        if to > from {
+            let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
+            canvas.round((from, to), top, line, 2.0 * scale, theme.found);
+        }
+        let base = text
+            .char_indices()
+            .nth(skip)
+            .map_or(text.len(), |(at, _)| at);
+        let laid = labels::label(&mut self.labels, &mut self.fonts, Face::Mono, &shown, scale);
+        let width = laid.width;
+        let tint = Some((spans, base, &theme));
+        draw_tinted(
+            canvas,
+            &mut self.fonts,
+            &mut self.glyphs,
+            laid,
+            (x, top),
+            theme.text,
+            tint,
+        );
+
+        width
+    }
+
+    /// Подчёркивает розовой чертой символы `marks` подписи `text` начертания `face`, написанной
+    /// от точки `at` (верх строки начертания).
+    pub(super) fn underline(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        face: Face,
+        (text, marks): (&str, &[usize]),
+        (x, top): (f32, i32),
+    ) {
+        if marks.is_empty() {
+            return;
+        }
+        let laid = labels::label(&mut self.labels, &mut self.fonts, face, text, scale);
+        let stops = &laid.stops;
+        let under = top + laid.baseline.round() as i32 + size(3.0, scale) as i32 - 1;
+        let thick = size(1.0, scale);
+        let count = text.chars().count();
+        for &mark in marks.iter().filter(|&&mark| mark < count) {
+            let (Some(&from), Some(&to)) = (stops.get(mark), stops.get(mark + 1)) else {
+                continue;
+            };
+            canvas.fill(x + from, x + to, under, thick, self.theme.accent);
         }
     }
 }
@@ -138,6 +530,10 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rows(count: usize) -> Vec<String> {
+        (0..count).map(|row| format!("строка {row}")).collect()
+    }
 
     #[test]
     fn popup_row_follows_the_fractional_scroll() {
@@ -148,23 +544,68 @@ mod tests {
             width: 800,
             height: 600,
         };
-        let rows: Vec<(String, &str)> = (0..40).map(|row| (format!("строка {row}"), "")).collect();
-        let size = (rows.len(), widest(&rows));
-        let line = line_height(1.0) as f64;
+        let texts = rows(40);
+        let rows: Vec<PopRow> = (texts.iter())
+            .map(|text| PopRow {
+                text,
+                sub: "",
+                key: "",
+                marks: (&[], &[]),
+                sign: Sign::None,
+                code: None,
+            })
+            .collect();
         let at = (100.0, 50.0);
-        let mut row = |y: f64, scrolled| {
-            painter.popup_row((120.0, y), (at, scrolled), 1.0, size, area, false)
+        let view = |scrolled| PopupView {
+            at,
+            scrolled,
+            rows: &rows,
+            picked: 0,
+            look: Look::Menu { tall: false },
         };
-        assert_eq!(row(50.0 + 0.5 * line, 0.0), Some(0));
-        assert_eq!(row(50.0 + 2.5 * line, 0.0), Some(2));
+        let (inset, line) = (f64::from(INSET), f64::from(ROW));
+        let list = 50.0 + inset;
+        let mut row = |y: f64, scrolled| painter.popup_at((120.0, y), 1.0, &view(scrolled), area);
+        assert_eq!(row(list + 0.5 * line, 0.0), Some(PopupSpot::Row(0)));
+        assert_eq!(row(list + 2.5 * line, 0.0), Some(PopupSpot::Row(2)));
         // Прокрутка на полторы строки: под той же точкой - строка на полторы ниже.
-        assert_eq!(row(50.0 + 0.2 * line, 1.5), Some(1));
-        assert_eq!(row(50.0 + 0.6 * line, 1.5), Some(2));
-        // Над списком и левее - мимо.
+        assert_eq!(row(list + 0.2 * line, 1.5), Some(PopupSpot::Row(1)));
+        assert_eq!(row(list + 0.6 * line, 1.5), Some(PopupSpot::Row(2)));
+        // Отступ над первой строкой - в списке, но не строка; выше и левее - мимо.
+        assert_eq!(row(51.0, 0.0), Some(PopupSpot::Inside));
         assert_eq!(row(40.0, 0.0), None);
-        assert_eq!(
-            painter.popup_row((10.0, 60.0), (at, 0.0), 1.0, size, area, false),
-            None
-        );
+        assert_eq!(painter.popup_at((10.0, 60.0), 1.0, &view(0.0), area), None);
+    }
+
+    #[test]
+    fn list_without_room_below_stands_above_the_point() {
+        let mut painter = Painter::new();
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 300,
+        };
+        let texts = rows(10);
+        let rows: Vec<PopRow> = (texts.iter())
+            .map(|text| PopRow {
+                text,
+                sub: "",
+                key: "Ctrl+W",
+                marks: (&[], &[]),
+                sign: Sign::None,
+                code: None,
+            })
+            .collect();
+        let view = PopupView {
+            at: (700.0, 250.0),
+            scrolled: 0.0,
+            rows: &rows,
+            picked: 0,
+            look: Look::Menu { tall: false },
+        };
+        let frame = painter.popup_frame(1.0, &view, area);
+        assert!(frame.rect.top + (frame.rect.height as i32) < 250);
+        assert!(frame.rect.right() <= 800.0 && frame.rect.width >= MENU_MIN);
     }
 }

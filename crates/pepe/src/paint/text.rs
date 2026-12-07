@@ -426,11 +426,7 @@ pub(super) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
 
 /// Слово "строка" в числе `count`.
 fn lines_word(count: usize) -> &'static str {
-    match (count % 10, count % 100) {
-        (1, hundred) if hundred != 11 => "строка",
-        (2..=4, hundred) if !(12..=14).contains(&hundred) => "строки",
-        _ => "строк",
-    }
+    crate::util::plural(count, ["строка", "строки", "строк"])
 }
 
 impl Painter {

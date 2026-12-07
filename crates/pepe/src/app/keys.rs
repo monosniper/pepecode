@@ -81,7 +81,11 @@ impl App {
             self.file_ops.doomed = None;
         }
         match route {
-            Route::Menu => return self.menu_key(&event.logical_key, event.text.as_deref()),
+            Route::Menu => {
+                let text = event.text.as_deref();
+
+                return self.menu_key(&event.logical_key, text, event.physical_key);
+            }
             Route::Question => return self.question_key(&event.logical_key, event_loop),
             Route::Panel => return self.toggle_panel(),
             Route::Permit(allowed) => {

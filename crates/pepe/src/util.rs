@@ -40,6 +40,16 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Форма слова для числа `count`: `forms` - для 1, для 2-4 и для 5 ("метод", "метода",
+/// "методов").
+pub fn plural(count: usize, forms: [&'static str; 3]) -> &'static str {
+    match (count % 10, count % 100) {
+        (1, hundred) if hundred != 11 => forms[0],
+        (2..=4, hundred) if !(12..=14).contains(&hundred) => forms[1],
+        _ => forms[2],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

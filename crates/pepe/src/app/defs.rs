@@ -351,13 +351,13 @@ impl App {
         let cursor = self.tabs[self.active].cursor().line;
         match is_own_definition(&places, (&file, cursor), method) {
             true => self.define(Places::References, at),
-            false => self.arrive(places, at),
+            false => self.arrive(places, method, at),
         }
     }
 
     /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
     /// во всплывающем списке у курсора; длинный список листается.
-    fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>, at: Spot) {
+    fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>, method: Places, at: Spot) {
         let cursor = |line, column| Cursor { line, column };
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
@@ -368,17 +368,30 @@ impl App {
             [] => self.say("ничего не найдено".into()),
             [(file, line, column)] => self.go_served(file.clone(), cursor(*line, *column)),
             _ => {
-                let root = self.tree.root().to_owned();
-                let named = places.into_iter().map(|(file, line, column)| {
-                    let name = file.strip_prefix(&root).unwrap_or(&file).display();
-
-                    (format!("{name}:{}", line + 1), file, cursor(line, column))
-                });
-                let named = named.collect();
-                self.choose_place(named, at);
+                let places = (places.into_iter())
+                    .map(|(file, line, column)| (file, cursor(line, column)))
+                    .collect();
+                let name = self.word_at_cursor();
+                self.choose_place(places, (method, name), at);
             }
         }
         self.redraw();
+    }
+}
+
+impl App {
+    /// Слово под курсором показанной вкладки: имя, о местах которого спрашивали.
+    fn word_at_cursor(&self) -> String {
+        let Some(editor) = self.tabs.get(self.active) else {
+            return String::new();
+        };
+        let (buffer, cursor) = (editor.buffer(), editor.cursor());
+        let word = (buffer.word_at(cursor.line, cursor.column))
+            .or_else(|| buffer.word_at(cursor.line, cursor.column.checked_sub(1)?));
+        match word {
+            Some((from, to)) => buffer.line(cursor.line, from..to).into_owned(),
+            None => String::new(),
+        }
     }
 }
 

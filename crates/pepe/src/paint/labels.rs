@@ -112,6 +112,34 @@ impl Painter {
         format!("{}…", &text[..ends[fits]]).into()
     }
 
+    /// Подпись `text`, укороченная с начала многоточием до ширины `room`: у пути важен конец.
+    pub(super) fn fit_start<'a>(
+        &mut self,
+        face: Face,
+        text: &'a str,
+        room: f32,
+        scale: f32,
+    ) -> Cow<'a, str> {
+        if self.measure(face, text, scale) <= room {
+            return text.into();
+        }
+        let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let (mut over, mut fits) = (0, starts.len());
+        while fits - over > 1 {
+            let middle = (fits + over) / 2;
+            let short = format!("…{}", &text[starts[middle]..]);
+            match self.measure(face, &short, scale) <= room {
+                true => fits = middle,
+                false => over = middle,
+            }
+        }
+
+        match starts.get(fits) {
+            Some(&at) => format!("…{}", &text[at..]).into(),
+            None => "…".into(),
+        }
+    }
+
     /// Ширина иконки `sign`.
     pub(super) fn sign_width(&mut self, scale: f32, sign: char) -> f32 {
         self.laid_sign(scale, sign).width

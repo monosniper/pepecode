@@ -166,6 +166,96 @@ impl<'a> Canvas<'a> {
     }
 }
 
+impl Canvas<'_> {
+    /// Тень под скруглённым прямоугольником `shape` (левый и правый край, верх, высота, радиус):
+    /// цвет `color` с непрозрачностью `alpha` у края, сдвинутый вниз на `drop` и размытый на
+    /// `blur` в обе стороны края. Пиксели под самим прямоугольником не трогаются: их закроет
+    /// то, что его отбрасывает.
+    pub(super) fn shadow(
+        &mut self,
+        ((left, right), top, height, radius): ((f32, f32), i32, usize, f32),
+        (drop, blur): (f32, f32),
+        (color, alpha): (u32, u32),
+    ) {
+        let bottom = top as f32 + height as f32;
+        let shape = Rounded::new((left, right), (top as f32, bottom), radius);
+        let cast = Rounded::new((left, right), (top as f32 + drop, bottom + drop), radius);
+        let blur = blur.max(1.0);
+        let rows = (top as f32 + drop - blur).floor() as i32..(bottom + drop + blur).ceil() as i32;
+        let (first, last) = ((left - blur).floor().max(0.0), right + blur);
+        let (first, last) = (
+            first as usize,
+            (last.ceil().max(0.0) as usize).min(self.area.width),
+        );
+        for y in rows.filter(|&y| y >= 0) {
+            let middle = y as f32 + 0.5;
+            let Some(pixels) = self.row(y as usize).get_mut(first..last.max(first)) else {
+                continue;
+            };
+            for (column, pixel) in pixels.iter_mut().enumerate() {
+                let point = ((first + column) as f32 + 0.5, middle);
+                if shape.distance(point) < -1.0 {
+                    continue;
+                }
+                let ramp = (0.5 - cast.distance(point) / (2.0 * blur)).clamp(0.0, 1.0);
+                let weight = ramp * ramp * (3.0 - 2.0 * ramp);
+                *pixel = blend(*pixel, color, (weight * alpha as f32) as u32);
+            }
+        }
+    }
+
+    /// Затемняет всю область цветом `color` с непрозрачностью `alpha`, кроме скруглённого
+    /// прямоугольника `hole` (левый и правый край, верх, высота, радиус): его край сглажен.
+    pub(super) fn scrim(
+        &mut self,
+        (color, alpha): (u32, u32),
+        hole: Option<((f32, f32), i32, usize, f32)>,
+    ) {
+        let hole = hole.map(|((left, right), top, height, radius)| {
+            let shape = (top as f32, top as f32 + height as f32);
+            (Rounded::new((left, right), shape, radius), shape)
+        });
+        for y in 0..self.area.height {
+            let middle = y as f32 + 0.5;
+            let crossed =
+                hole.filter(|(_, (top, bottom))| middle > top - 1.0 && middle < bottom + 1.0);
+            for (x, pixel) in self.row(y).iter_mut().enumerate() {
+                let cover = crossed.map_or(0.0, |(shape, _)| {
+                    (0.5 - shape.distance((x as f32 + 0.5, middle))).clamp(0.0, 1.0)
+                });
+                *pixel = blend(*pixel, color, ((1.0 - cover) * alpha as f32) as u32);
+            }
+        }
+    }
+}
+
+/// Скруглённый прямоугольник: расстояние от точки до его края, отрицательное внутри.
+#[derive(Clone, Copy)]
+struct Rounded {
+    center: (f32, f32),
+    half: (f32, f32),
+    radius: f32,
+}
+
+impl Rounded {
+    fn new((left, right): (f32, f32), (top, bottom): (f32, f32), radius: f32) -> Self {
+        let half = ((right - left) / 2.0, (bottom - top) / 2.0);
+
+        Self {
+            center: ((left + right) / 2.0, (top + bottom) / 2.0),
+            radius: radius.min(half.0).min(half.1).max(0.0),
+            half,
+        }
+    }
+
+    fn distance(&self, (x, y): (f32, f32)) -> f32 {
+        let run = (x - self.center.0).abs() - (self.half.0 - self.radius);
+        let rise = (y - self.center.1).abs() - (self.half.1 - self.radius);
+
+        run.max(0.0).hypot(rise.max(0.0)) + run.max(rise).min(0.0) - self.radius
+    }
+}
+
 /// Смешивает цвета 0x00RRGGBB; `alpha` от 0 (`under`) до 255 (`over`).
 pub fn blend(under: u32, over: u32, alpha: u32) -> u32 {
     // Вес от 0 до 256, чтобы делить сдвигом; красный и синий считаются одним умножением.

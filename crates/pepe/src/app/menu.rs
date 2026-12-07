@@ -5,7 +5,12 @@ use std::path::PathBuf;
 use pepe_core::{Command, Cursor};
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Follow, complete::Completing, layout, pane, scale, servers::Spot};
+use super::{
+    App, Follow,
+    complete::Completing,
+    layout, pane, scale,
+    servers::{Places, Spot},
+};
 use crate::paint;
 
 /// Действие меню по правой кнопке.
@@ -67,8 +72,14 @@ impl TabAction {
 pub(super) enum Kind {
     /// Меню по правой кнопке.
     Actions(Vec<Action>),
-    /// Места в файлах.
-    Places(Vec<(PathBuf, Cursor)>),
+    /// Места в файлах: ответ сервера на вопрос `method` об имени `name`; `id` - номер списка,
+    /// по нему находят его строки кода, прочитанные в фоне.
+    Places {
+        places: Vec<(PathBuf, Cursor)>,
+        method: Places,
+        name: String,
+        id: u64,
+    },
     /// Недавние проекты; строка за ними - выбор папки.
     Projects(Vec<PathBuf>),
     /// Меню вкладки с этим номером по правой кнопке.
@@ -81,7 +92,7 @@ pub(super) const FEW: usize = crate::paint::POPUP_ROWS;
 
 /// Номера символов `text`, совпавших с набранным `filter` (общий нечёткий поиск);
 /// `None` - не подходит.
-fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
+pub(super) fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
     let found = crate::fuzzy::find(filter, text)?;
 
     Some(
@@ -93,6 +104,58 @@ fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
     )
 }
 
+/// Обращение через сам объект или класс: текст строки перед именем кончается на `$this->`,
+/// `self::`, `static::` (PHP), `self.`, `Self::` (Rust), `this.` (JavaScript, TypeScript, Java).
+pub(super) fn through_self(before: &str) -> bool {
+    const OWN: [&str; 7] = [
+        "$this->", "$this?->", "self::", "static::", "self.", "Self::", "this.",
+    ];
+    let before = before.trim_end();
+    // `$self.` и `myself.` - не обращение к себе: перед словом не должно быть буквы.
+    OWN.iter().any(|own| {
+        before.strip_suffix(own).is_some_and(|rest| {
+            own.starts_with('$')
+                || !rest.ends_with(|sign: char| sign.is_alphanumeric() || "_$".contains(sign))
+        })
+    })
+}
+
+/// Строка всплывающего списка.
+#[derive(Clone, Default)]
+pub(super) struct Item {
+    pub(super) text: String,
+    /// Путь места, пояснение варианта, подпись под пунктом.
+    pub(super) sub: String,
+    /// Клавиша пункта меню.
+    pub(super) key: String,
+    pub(super) sign: Option<paint::Sign>,
+    /// `text` - строка кода места: участки подсветки и найденное имя (символы).
+    pub(super) code: Option<(Vec<crate::syntax::Span>, (usize, usize))>,
+    /// Место - обращение через сам объект или класс (`through_self`).
+    pub(super) own: bool,
+}
+
+impl Item {
+    /// Пункт меню с клавишей `key`.
+    pub(super) fn plain(text: impl Into<String>, key: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            key: key.into(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Строка кода места, прочитанная в фоне: номер строки списка, текст без отступа, участки
+/// подсветки, найденное имя и обращение ли это через сам объект.
+pub struct PlaceLine {
+    pub(super) row: usize,
+    pub(super) text: String,
+    pub(super) colors: Vec<crate::syntax::Span>,
+    pub(super) found: (usize, usize),
+    pub(super) own: bool,
+}
+
 /// Всплывающий список у точки редактора.
 pub(super) struct Menu {
     pub(super) at: (f64, f64),
@@ -101,33 +164,36 @@ pub(super) struct Menu {
     pub(super) kind: Kind,
     /// Прокрутка длинного списка.
     pub(super) scroll: crate::scroll::List,
-    /// Набранное для быстрого поиска по строкам, все строки (подпись и пояснение справа),
-    /// номера видимых строк среди всех и совпавшие буквы каждой видимой строки.
+    /// Набранное для быстрого поиска по строкам, все строки, номера видимых строк среди всех и
+    /// совпавшие буквы текста и второй части каждой видимой строки.
     pub(super) filter: String,
-    pub(super) all: Vec<(String, String)>,
+    pub(super) all: Vec<Item>,
     pub(super) origin: Vec<usize>,
-    pub(super) marks: Vec<Vec<usize>>,
-    /// Ширина списка в знаках по видимым строкам.
-    pub(super) widest: usize,
+    pub(super) marks: Vec<(Vec<usize>, Vec<usize>)>,
     /// `at` - от угла окна, и список рисуется поверх всего окна (меню над панелью и
     /// вкладками), а не от угла редактора.
     pub(super) window: bool,
+    /// Пункты с подписью под текстом.
+    pub(super) tall: bool,
+    /// Обращения через сам объект или класс скрыты (список использований).
+    pub(super) hide_own: bool,
 }
 
 impl Menu {
     /// Список вида `kind` со строками `rows` у точки `at`.
-    pub(super) fn new(at: (f64, f64), rows: Vec<(String, String)>, kind: Kind) -> Self {
+    pub(super) fn new(at: (f64, f64), rows: Vec<Item>, kind: Kind) -> Self {
         Self {
             at,
             picked: 0,
             origin: (0..rows.len()).collect(),
-            marks: vec![Vec::new(); rows.len()],
-            widest: paint::widest(&rows),
+            marks: vec![(Vec::new(), Vec::new()); rows.len()],
             all: rows,
             kind,
             scroll: crate::scroll::List::default(),
             filter: String::new(),
             window: false,
+            tall: false,
+            hide_own: false,
         }
     }
 
@@ -139,38 +205,46 @@ impl Menu {
         }
     }
 
-    /// Строки списка - места в файлах: у них значки типа файла.
-    pub(super) fn files(&self) -> bool {
-        matches!(self.kind, Kind::Places(_))
-    }
-
     /// Число видимых строк.
     pub(super) fn count(&self) -> usize {
         self.origin.len()
-    }
-
-    /// Видимые строки: подпись и пояснение.
-    pub(super) fn rows(&self) -> Vec<(&str, &str)> {
-        (self.origin.iter())
-            .map(|&index| (self.all[index].0.as_str(), self.all[index].1.as_str()))
-            .collect()
     }
 
     pub(super) fn completing(&self) -> bool {
         matches!(self.kind, Kind::Completion(_))
     }
 
-    /// Набранное для быстрого поиска изменилось: остаются подходящие строки (общий нечёткий
-    /// поиск), их порядок прежний; совпавшие буквы запоминаются.
-    fn refilter(&mut self) {
+    /// Список использований: у него есть переключатель скрытия обращений через сам объект.
+    fn usages(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Places {
+                method: Places::References,
+                ..
+            }
+        )
+    }
+
+    /// Набранное или переключатель изменились: остаются подходящие строки (общий нечёткий
+    /// поиск по тексту, а без совпадения - по второй части), их порядок прежний; совпавшие
+    /// буквы запоминаются.
+    pub(super) fn refilter(&mut self) {
         (self.origin, self.marks) = (Vec::new(), Vec::new());
         for (index, row) in self.all.iter().enumerate() {
-            if let Some(marks) = letters(&row.0, &self.filter) {
+            if self.hide_own && row.own {
+                continue;
+            }
+            let marks = match row.code.is_some() {
+                // В строке кода имя одно и то же у всех мест: набранное ищется в пути.
+                true => letters(&row.sub, &self.filter).map(|marks| (Vec::new(), marks)),
+                false => (letters(&row.text, &self.filter).map(|marks| (marks, Vec::new())))
+                    .or_else(|| letters(&row.sub, &self.filter).map(|marks| (Vec::new(), marks))),
+            };
+            if let Some(marks) = marks {
                 self.origin.push(index);
                 self.marks.push(marks);
             }
         }
-        self.widest = paint::widest(&self.rows());
         self.picked = 0;
         self.scroll.reset();
     }
@@ -180,9 +254,80 @@ impl Menu {
         self.origin.get(row).copied()
     }
 
-    /// Число строк и ширина списка: по ним считается его место.
-    pub(super) fn size(&self) -> (usize, usize) {
-        (self.count(), self.widest)
+    /// Строки кода мест пришли: встают в свои строки, скрытые обращения через сам объект
+    /// уходят из списка.
+    pub(super) fn place_lines(&mut self, lines: Vec<PlaceLine>) {
+        for line in lines {
+            if let Some(item) = self.all.get_mut(line.row) {
+                item.text = line.text;
+                item.code = Some((line.colors, line.found));
+                item.own = line.own;
+            }
+        }
+        let picked = self.original(self.picked);
+        self.refilter();
+        if let Some(row) =
+            picked.and_then(|picked| self.origin.iter().position(|&row| row == picked))
+        {
+            self.picked = row;
+        }
+    }
+
+    /// Вид списка для отрисовки и попадания указателя: отдаётся в `use`.
+    pub(super) fn view<R>(&self, using: impl FnOnce(&paint::PopupView) -> R) -> R {
+        let rows: Vec<paint::PopRow> = (self.origin.iter().zip(&self.marks))
+            .map(|(&index, marks)| {
+                let item = &self.all[index];
+                paint::PopRow {
+                    text: &item.text,
+                    sub: &item.sub,
+                    key: &item.key,
+                    marks: (&marks.0, &marks.1),
+                    sign: item.sign.unwrap_or(paint::Sign::None),
+                    code: (item.code.as_ref()).map(|(colors, found)| (colors.as_slice(), *found)),
+                }
+            })
+            .collect();
+        let (title, counter, summary);
+        let look = match &self.kind {
+            Kind::Places { method, name, .. } => {
+                title = format!(
+                    "{} · {}",
+                    match method {
+                        Places::Definition => "Определения",
+                        Places::Implementation => "Реализации",
+                        Places::References => "Использования",
+                    },
+                    self.all.len()
+                );
+                counter = match self.count() == self.all.len() {
+                    true => self.all.len().to_string(),
+                    false => format!("{} из {}", self.count(), self.all.len()),
+                };
+                paint::Look::Places {
+                    title: &title,
+                    name,
+                    typed: &self.filter,
+                    counter: &counter,
+                    filter: self.usages().then_some(self.hide_own),
+                    wide: self.all.iter().any(|item| item.code.is_some()),
+                }
+            }
+            Kind::Completion(completing) => {
+                summary = completing.summary();
+                paint::Look::Completion { summary: &summary }
+            }
+            _ => paint::Look::Menu { tall: self.tall },
+        };
+        let view = paint::PopupView {
+            at: self.at,
+            scrolled: self.scroll.top(),
+            rows: &rows,
+            picked: self.picked,
+            look,
+        };
+
+        using(&view)
     }
 }
 
@@ -222,7 +367,7 @@ impl App {
         let rows = (actions.iter())
             .map(|action| {
                 let (label, hint) = action.label();
-                (label.to_owned(), hint.to_owned())
+                Item::plain(label, hint)
             })
             .collect();
         let at = (self.mouse.at.x, self.mouse.at.y);
@@ -241,16 +386,34 @@ impl App {
             .filter(|(path, _)| path != root)
             .take(FEW);
         let (mut rows, projects): (Vec<_>, Vec<_>) = recent
-            .map(|(path, label)| ((label.clone(), "в этом окне".to_owned()), path.clone()))
+            .map(|(path, label)| {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                let item = Item {
+                    text: name.unwrap_or_else(|| label.clone()),
+                    sub: label.clone(),
+                    sign: Some(paint::Sign::Icon(crate::paint::FOLDER)),
+                    ..Item::default()
+                };
+
+                (item, path.clone())
+            })
             .unzip();
-        rows.push(("Открыть папку…".into(), "в новом окне · Ctrl+O".into()));
+        rows.push(Item {
+            sub: "в новом окне".into(),
+            sign: Some(paint::Sign::Icon(crate::paint::FOLDER_OPEN)),
+            ..Item::plain("Открыть папку…", "Ctrl+O")
+        });
         // Список встаёт под заголовком, у точки нажатия.
         let Some(surface) = &self.surface else {
             return;
         };
         let top = layout(surface.window(), self.split).title.height;
         let at = (self.mouse.window.x, top as f64);
-        self.menu = Some(Menu::new(at, rows, Kind::Projects(projects)).over_window());
+        let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
+        menu.tall = true;
+        self.menu = Some(menu);
         self.redraw();
     }
 
@@ -263,7 +426,7 @@ impl App {
         let rows = (TabAction::ALL.iter())
             .map(|action| {
                 let (label, hint) = action.label();
-                (label.to_owned(), hint.to_owned())
+                Item::plain(label, hint)
             })
             .collect();
         let at = (self.mouse.window.x, self.mouse.window.y);
@@ -284,8 +447,8 @@ impl App {
         x >= panel.left as f64 && x < (panel.left + panel.width) as f64 && (0.0..line).contains(&y)
     }
 
-    /// Строка открытого списка под указателем.
-    pub(super) fn menu_row(&mut self) -> Option<usize> {
+    /// Место открытого списка под указателем.
+    pub(super) fn menu_spot(&mut self) -> Option<paint::PopupSpot> {
         let (menu, surface) = (self.menu.as_ref()?, self.surface.as_ref()?);
         let window = surface.window();
         let scale = scale(window, self.split);
@@ -303,20 +466,22 @@ impl App {
             }
             false => (pane(window, self.split), (self.mouse.at.x, self.mouse.at.y)),
         };
+        let painter = &mut self.painter;
 
-        (self.painter).popup_row(
-            point,
-            (menu.at, menu.scroll.top()),
-            scale,
-            menu.size(),
-            area,
-            menu.files(),
-        )
+        menu.view(|view| painter.popup_at(point, scale, view, area))
     }
 
-    /// Указатель над строкой открытого списка.
+    /// Строка открытого списка под указателем.
+    pub(super) fn menu_row(&mut self) -> Option<usize> {
+        match self.menu_spot()? {
+            paint::PopupSpot::Row(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    /// Указатель над открытым списком.
     pub(super) fn over_menu(&mut self) -> bool {
-        self.menu_row().is_some()
+        self.menu_spot().is_some()
     }
 
     /// Указатель двинулся над открытым списком: строка под ним становится выбранной.
@@ -329,26 +494,107 @@ impl App {
         }
     }
 
-    /// Несколько мест определения: список у точки `at`, без неё - под курсором; выбранное
-    /// открывается.
-    pub(super) fn choose_place(&mut self, places: Vec<(String, PathBuf, Cursor)>, at: Spot) {
+    /// Несколько мест - ответ на вопрос `method` об имени `name`: список у точки `at`, без
+    /// неё - под курсором; выбранное открывается. Строки кода мест читаются в фоне и
+    /// дорисовываются по приходу.
+    pub(super) fn choose_place(
+        &mut self,
+        places: Vec<(PathBuf, Cursor)>,
+        (method, name): (Places, String),
+        at: Spot,
+    ) {
         let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {
             return;
         };
-        let (rows, places) = places
-            .into_iter()
-            .map(|(label, file, place)| ((label, String::new()), (file, place)))
-            .unzip();
+        let root = self.tree.root().to_owned();
+        let rows = (places.iter())
+            .map(|(file, place)| {
+                let shown = file.strip_prefix(&root).unwrap_or(file);
+                let name = shown
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                let dir = shown
+                    .parent()
+                    .map(|dir| dir.display().to_string())
+                    .unwrap_or_default();
+                let sub = match dir.is_empty() {
+                    true => format!(":{}", place.line + 1),
+                    false => format!("{dir}:{}", place.line + 1),
+                };
+                let sign =
+                    paint::Sign::Icon(crate::paint::file_icon(&name.clone().unwrap_or_default()));
+
+                Item {
+                    text: name.unwrap_or_default(),
+                    sub,
+                    sign: Some(sign),
+                    ..Item::default()
+                }
+            })
+            .collect();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (x, y) = at.unwrap_or((x, y));
-        self.menu = Some(Menu::new(
-            (x.max(0.0), y.max(0.0)),
-            rows,
-            Kind::Places(places),
-        ));
+        self.read_places(id, &places, &name);
+        let kind = Kind::Places {
+            places,
+            method,
+            name,
+            id,
+        };
+        self.menu = Some(Menu::new((x.max(0.0), y.max(0.0)), rows, kind));
         self.redraw();
+    }
+
+    /// Читает в фоне строки кода мест `places` списка `id` (открытые во вкладках - из их
+    /// текста): они приходят событием `PlaceLines`.
+    fn read_places(&mut self, id: u64, places: &[(PathBuf, Cursor)], name: &str) {
+        let known: Vec<Option<String>> = (places.iter())
+            .map(|(file, place)| {
+                let editor = &self.tabs[self.tab_of(file)?];
+                let buffer = editor.buffer();
+                (place.line < buffer.line_count()).then(|| {
+                    buffer
+                        .line(place.line, 0..buffer.line_len(place.line))
+                        .into_owned()
+                })
+            })
+            .collect();
+        let (places, name) = (places.to_vec(), name.chars().count());
+        let enabled = self.settings.languages;
+        self.proxy.clone().spawn(move || {
+            let mut files: std::collections::HashMap<PathBuf, Option<String>> = Default::default();
+            let lines = (places.iter().zip(known).enumerate())
+                .filter_map(|(row, ((file, place), known))| {
+                    let line = match known {
+                        Some(line) => line,
+                        None => {
+                            let text = files
+                                .entry(file.clone())
+                                .or_insert_with(|| std::fs::read_to_string(file).ok());
+                            text.as_deref()?.lines().nth(place.line)?.to_owned()
+                        }
+                    };
+
+                    Some(place_line(row, file, &line, place.column, (name, &enabled)))
+                })
+                .collect();
+
+            super::Event::PlaceLines(id, lines)
+        });
+    }
+
+    /// Строки кода мест списка `id` прочитаны: встают в список, если он ещё открыт.
+    pub(super) fn place_lines(&mut self, id: u64, lines: Vec<PlaceLine>) {
+        if let Some(menu) = &mut self.menu
+            && matches!(menu.kind, Kind::Places { id: open, .. } if open == id)
+        {
+            menu.place_lines(lines);
+            self.redraw();
+        }
     }
 
     /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
@@ -365,11 +611,23 @@ impl App {
     }
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
-    pub(super) fn menu_key(&mut self, key: &Key, text: Option<&str>) {
+    pub(super) fn menu_key(
+        &mut self,
+        key: &Key,
+        text: Option<&str>,
+        physical: winit::keyboard::PhysicalKey,
+    ) {
         let held = self.mouse.modifiers.control_key() || self.mouse.modifiers.alt_key();
         let Some(menu) = &mut self.menu else {
             return;
         };
+        // Alt+S в списке использований скрывает и возвращает обращения через сам объект.
+        if menu.usages()
+            && self.mouse.modifiers.alt_key()
+            && super::keys::shortcut(key, physical) == Some('s')
+        {
+            return self.toggle_own();
+        }
         // Набранное, пока список открыт, - быстрый поиск по его строкам.
         match (key, text) {
             (Key::Named(NamedKey::Backspace), _) if !menu.filter.is_empty() => {
@@ -419,6 +677,16 @@ impl App {
         if self.surface.is_none() {
             return false;
         }
+        let spot = self.menu_spot();
+        match spot {
+            Some(paint::PopupSpot::Filter) => {
+                self.toggle_own();
+
+                return true;
+            }
+            Some(paint::PopupSpot::Inside) => return true,
+            _ => {}
+        }
         let row = self.menu_row();
         // Повторное нажатие на имя проекта закрывает его список, а не открывает снова.
         let toggled = row.is_none()
@@ -438,6 +706,15 @@ impl App {
         row.is_some() || toggled
     }
 
+    /// Скрывает или возвращает в списке использований обращения через сам объект.
+    fn toggle_own(&mut self) {
+        if let Some(menu) = &mut self.menu {
+            menu.hide_own = !menu.hide_own;
+            menu.refilter();
+            self.redraw();
+        }
+    }
+
     /// Выполняет строку `row` списка, а без неё - выбранную клавишами.
     fn choose_item(&mut self, menu: Menu, row: Option<usize>) {
         let Some(item) = menu.original(row.unwrap_or(menu.picked)) else {
@@ -450,11 +727,11 @@ impl App {
                 Some(root) => self.switch_project(root.clone()),
                 None => self.choose(),
             },
-            Kind::Places(mut places) if item < places.len() => {
+            Kind::Places { mut places, .. } if item < places.len() => {
                 let (file, place) = places.swap_remove(item);
                 self.go_served(file, place);
             }
-            Kind::Places(_) => {}
+            Kind::Places { .. } => {}
             Kind::Tab(index) => {
                 if let Some(&action) = TabAction::ALL.get(item) {
                     self.close_tabs(|other| action.closes(index, other));
@@ -471,42 +748,43 @@ impl App {
     }
 }
 
-/// Слой всплывающего списка `menu` над редактором и строка его быстрого поиска.
+/// Слой всплывающего списка `menu` над редактором.
 pub(super) fn paint_menu(
     painter: &mut paint::Painter,
     pane: &mut paint::Canvas,
     scale: f32,
     menu: &Menu,
 ) {
-    // Длинный список виден окном с `top`.
-    let files = menu.files();
-    let view = paint::PopupView {
-        at: menu.at,
-        scrolled: menu.scroll.top(),
-        rows: &menu.rows(),
-        widest: menu.widest,
-        picked: menu.picked,
-        files,
-        marks: &menu.marks,
-    };
-    painter.popup(pane, scale, view);
-    // Набранное для быстрого поиска - строкой над списком.
-    if !menu.filter.is_empty() {
-        let line = paint::line_height(scale) as f64;
-        let found = format!("поиск: {}▏  ({})", menu.filter, menu.count());
-        let above = (menu.at.0, (menu.at.1 - line - 2.0).max(0.0));
-        let view = paint::PopupView {
-            at: above,
-            scrolled: 0.0,
-            rows: &[(found.as_str(), "")],
-            widest: found.chars().count(),
-            picked: usize::MAX,
-            files: false,
-            marks: &[],
-        };
-        painter.popup(pane, scale, view);
+    menu.view(|view| painter.popup(pane, scale, *view));
+}
+
+/// Строка кода места в строке `row` списка: `line` файла `file`, имя длиной `name` символов
+/// в позиции `units` (UTF-16, как считает сервер); подсветка - если модуль языка включён.
+fn place_line(
+    row: usize,
+    file: &std::path::Path,
+    line: &str,
+    units: usize,
+    (name, enabled): (usize, &[bool]),
+) -> PlaceLine {
+    let column = crate::lsp::column(line, units);
+    let indent = line.chars().take_while(|sign| sign.is_whitespace()).count();
+    let text: String = line.chars().skip(indent).take(MAX_CODE).collect::<String>();
+    let text = text.trim_end().to_owned();
+    let start = column.saturating_sub(indent);
+    let before: String = line.chars().take(column).collect();
+
+    PlaceLine {
+        row,
+        colors: super::grep::colors_of(file, &text, enabled),
+        found: (start, start + name),
+        own: through_self(&before),
+        text,
     }
 }
+
+/// Сколько символов строки кода места остаётся в списке.
+const MAX_CODE: usize = 300;
 
 #[cfg(test)]
 mod tests {
@@ -528,15 +806,67 @@ mod tests {
         assert_eq!(letters("Broadcasting.php:12", "bcp"), Some(vec![0, 5, 13]));
         assert_eq!(letters("abc", "ABC"), Some(vec![0, 1, 2]));
         assert_eq!(letters("abc", "abd"), None);
-        let rows = vec![
-            ("a/Foo.php:1".to_owned(), String::new()),
-            ("b/Bar.php:2".to_owned(), String::new()),
-        ];
-        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Places(Vec::new()));
+        let row = |text: &str, sub: &str| Item {
+            text: text.into(),
+            sub: sub.into(),
+            ..Item::default()
+        };
+        let rows = vec![row("Foo.php", "a:1"), row("Bar.php", "b:2")];
+        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Projects(Vec::new()));
         menu.filter = "bar".into();
         menu.refilter();
-        assert_eq!(menu.rows(), [("b/Bar.php:2", "")]);
-        assert_eq!(menu.original(0), Some(1));
+        assert_eq!(menu.origin, [1]);
+        assert_eq!(menu.marks[0], (vec![0, 1, 2], Vec::new()));
         assert_eq!(menu.original(1), None);
+        // Без совпадения в тексте набранное ищется во второй части.
+        menu.filter = "b2".into();
+        menu.refilter();
+        assert_eq!(menu.marks[0], (Vec::new(), vec![0, 2]));
+    }
+
+    #[test]
+    fn usages_through_the_object_itself_are_told_apart() {
+        assert!(through_self("        $this->"));
+        assert!(through_self("return self::"));
+        assert!(through_self("static::"));
+        assert!(through_self("$this?->"));
+        assert!(through_self("let x = self."));
+        assert!(through_self("Self::"));
+        assert!(through_self("this."));
+        assert!(!through_self("$this->tokens->"));
+        assert!(!through_self("$repo->"));
+        assert!(!through_self("Repo::"));
+        assert!(!through_self("myself."));
+        assert!(!through_self("$self."));
+        let place = place_line(
+            3,
+            std::path::Path::new("a.txt"),
+            "    $this->revokeAll();",
+            11,
+            (9, &[]),
+        );
+        assert_eq!(
+            (place.row, place.text.as_str(), place.found, place.own),
+            (3, "$this->revokeAll();", (7, 16), true)
+        );
+        // Фильтр прячет такие места, набранное фильтрует поверх.
+        let row = |sub: &str, own| Item {
+            sub: sub.into(),
+            code: Some((Vec::new(), (0, 1))),
+            own,
+            ..Item::default()
+        };
+        let rows = vec![
+            row("a/One.php:1", true),
+            row("b/Two.php:2", false),
+            row("c/Two.php:3", false),
+        ];
+        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Projects(Vec::new()));
+        menu.hide_own = true;
+        menu.refilter();
+        assert_eq!(menu.origin, [1, 2]);
+        menu.filter = "c".into();
+        menu.refilter();
+        assert_eq!(menu.origin, [2]);
     }
 }

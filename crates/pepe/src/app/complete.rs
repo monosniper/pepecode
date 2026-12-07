@@ -66,6 +66,8 @@ pub(super) struct Item {
     keyword: bool,
     /// Фраза кода, развёрнутая из сокращения.
     phrase: bool,
+    /// Вид по языковому серверу (`CompletionItemKind`); у слов файла его нет.
+    kind: Option<u64>,
     /// Правки в других местах файла (импорт класса): начало, конец и текст.
     edits: Vec<(Cursor, Cursor, String)>,
 }
@@ -78,6 +80,54 @@ pub(super) struct Completing {
     start: usize,
     /// Все подходящие варианты по порядку строк меню.
     items: Vec<Item>,
+    /// Набранное начало слова: его буквы подчёркнуты в вариантах.
+    typed: String,
+}
+
+/// Буква вида варианта, вид подсветки её цвета и формы его названия для сводки.
+fn kind_of(item: &Item) -> (char, Option<crate::syntax::Class>, [&'static str; 3]) {
+    use crate::syntax::Class;
+    match item.kind {
+        _ if item.phrase => ('s', Some(Class::String), ["фраза", "фразы", "фраз"]),
+        Some(2..=4) => ('m', Some(Class::Function), ["метод", "метода", "методов"]),
+        Some(5 | 10) => (
+            'p',
+            Some(Class::Property),
+            ["свойство", "свойства", "свойств"],
+        ),
+        Some(7 | 8 | 13 | 22) => ('t', Some(Class::Type), ["класс", "класса", "классов"]),
+        Some(20 | 21) => (
+            'c',
+            Some(Class::Constant),
+            ["константа", "константы", "констант"],
+        ),
+        Some(14) => (
+            'k',
+            Some(Class::Keyword),
+            ["слово языка", "слова языка", "слов языка"],
+        ),
+        Some(6) => ('v', None, ["переменная", "переменные", "переменных"]),
+        _ => ('w', None, ["слово", "слова", "слов"]),
+    }
+}
+
+impl Completing {
+    /// Сводка вариантов по видам в порядке первого появления: "4 метода · 1 константа".
+    pub(super) fn summary(&self) -> String {
+        let mut counts: Vec<([&str; 3], usize)> = Vec::new();
+        for item in &self.items {
+            let forms = kind_of(item).2;
+            match counts.iter_mut().find(|(known, _)| *known == forms) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((forms, 1)),
+            }
+        }
+        let parts: Vec<String> = (counts.into_iter())
+            .map(|(forms, count)| format!("{count} {}", crate::util::plural(count, forms)))
+            .collect();
+
+        parts.join(" · ")
+    }
 }
 
 impl App {
@@ -188,8 +238,9 @@ impl App {
             line,
             start,
             items,
+            typed: prefix,
         };
-        self.menu = Some(Menu::completion(at, completing));
+        self.menu = Some(Menu::completion(at, completing, &self.settings.theme));
         self.redraw();
     }
 
@@ -337,10 +388,18 @@ impl App {
 }
 
 impl Menu {
-    fn completion(at: (f64, f64), completing: Completing) -> Self {
-        let rows = rows(&completing);
+    fn completion(at: (f64, f64), completing: Completing, theme: &crate::theme::Theme) -> Self {
+        let rows = rows(&completing, theme);
+        let marks = (completing.items.iter())
+            .map(|item| {
+                let marks = super::menu::letters(&item.label, &completing.typed);
+                (marks.unwrap_or_default(), Vec::new())
+            })
+            .collect();
+        let mut menu = Self::new(at, rows, Kind::Completion(completing));
+        menu.marks = marks;
 
-        Self::new(at, rows, Kind::Completion(completing))
+        menu
     }
 }
 
@@ -428,13 +487,20 @@ fn place(cursor: Cursor, select: bool) -> Command {
     Command::Place { cursor, select }
 }
 
-/// Строки меню: подпись и пояснение варианта.
-fn rows(completing: &Completing) -> Vec<(String, String)> {
+/// Строки меню: буква вида, подпись и пояснение варианта.
+fn rows(completing: &Completing, theme: &crate::theme::Theme) -> Vec<super::menu::Item> {
     (completing.items.iter())
         .map(|item| {
             let hint = if item.phrase { PHRASE } else { &item.hint };
+            let (letter, class, _) = kind_of(item);
+            let color = class.map_or(theme.dim, |class| theme.syntax[class.index()]);
 
-            (item.label.clone(), hint.to_owned())
+            super::menu::Item {
+                text: item.label.clone(),
+                sub: hint.to_owned(),
+                sign: Some(crate::paint::Sign::Kind(letter, color)),
+                ..Default::default()
+            }
         })
         .collect()
 }
@@ -560,6 +626,7 @@ fn phrases(
             from: None,
             keyword: true,
             phrase: true,
+            kind: None,
             edits: Vec::new(),
         })
         .collect()
@@ -671,6 +738,7 @@ fn words(
             from: None,
             keyword: false,
             phrase: false,
+            kind: None,
             edits: Vec::new(),
         })
         .collect()
@@ -762,6 +830,7 @@ fn item(value: &Value) -> Option<Item> {
         // Вид 14 - ключевое слово.
         keyword: kind == Some(14),
         phrase: false,
+        kind,
         edits,
     })
 }
@@ -991,6 +1060,7 @@ mod tests {
                 from: None,
                 keyword: false,
                 phrase: false,
+                kind: None,
                 edits: Vec::new(),
             })
             .collect()

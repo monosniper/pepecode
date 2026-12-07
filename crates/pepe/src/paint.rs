@@ -21,6 +21,7 @@ mod canvas;
 mod chrome;
 mod findbar;
 mod finder;
+mod float;
 mod form;
 mod icons;
 mod image;
@@ -42,12 +43,13 @@ pub use chrome::{
     Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, on_edge, on_grip, panel_width,
     row_height, tree_page, tree_row,
 };
-pub use finder::{FinderView, Row as FoundRow};
+pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Spot};
+pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::{InfoRow, wrap};
 pub use pdf::{PdfPages, PdfStrip};
-pub use popup::{POPUP_ROWS, PopupView, widest};
+pub use popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
 pub use text::cursor_column;
 use text::{Row, rows_from};
 pub use title::{Button, Heading, title_height};
@@ -150,6 +152,8 @@ pub enum Hover {
     Thumb(usize),
     /// Знак свёртки или реализаций у строки файла с этим номером.
     Sign(usize),
+    /// Место во всплывающем списке.
+    Popup(PopupSpot),
 }
 
 const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
@@ -198,10 +202,16 @@ pub enum Face {
     Small,
     /// Знаки шрифта иконок.
     Icon,
+    /// Код в списках, подсказках и полях поиска (`code-small`).
+    Mono,
+    /// Поле запроса окна поиска файла (JetBrains Mono 15/20).
+    Query,
+    /// Заголовок окна поиска по проекту (Onest 14/20, 600).
+    Title,
 }
 
 impl Face {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::Code,
         Self::Body,
         Self::Strong,
@@ -209,6 +219,9 @@ impl Face {
         Self::Label,
         Self::Small,
         Self::Icon,
+        Self::Mono,
+        Self::Query,
+        Self::Title,
     ];
 
     /// Семейство, кегль и высота строки при масштабе 1, вес.
@@ -221,6 +234,9 @@ impl Face {
             Self::Label => ("Onest", 12.0, 16.0, 560),
             Self::Small => ("JetBrains Mono", 11.0, 16.0, 400),
             Self::Icon => (icons::FAMILY, 14.0, LINE_HEIGHT, 400),
+            Self::Mono => ("JetBrains Mono", 12.0, 18.0, 400),
+            Self::Query => ("JetBrains Mono", 15.0, 20.0, 400),
+            Self::Title => ("Onest", 14.0, 20.0, 600),
         }
     }
 
@@ -677,8 +693,8 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, face: Face) -> Lai
     // Basic берёт ширины глифов из исходного начертания вариативного шрифта, без веса: подписи
     // интерфейса раскладываются полным шейпингом, они в кэше.
     let shaping = match face {
-        Face::Body | Face::Strong | Face::Caption | Face::Label => Shaping::Advanced,
-        Face::Code | Face::Small | Face::Icon => Shaping::Basic,
+        Face::Body | Face::Strong | Face::Caption | Face::Label | Face::Title => Shaping::Advanced,
+        Face::Code | Face::Small | Face::Icon | Face::Mono | Face::Query => Shaping::Basic,
     };
     let line = ShapeLine::new(fonts, &text, &attrs, shaping, TAB_WIDTH)
         .layout(
@@ -1937,7 +1953,15 @@ mod tests {
             .chain('А'..='я')
             .chain(['Ё', 'ё', '…', '·'])
             .collect();
-        for face in [Face::Code, Face::Body, Face::Strong, Face::Caption] {
+        for face in [
+            Face::Code,
+            Face::Body,
+            Face::Strong,
+            Face::Caption,
+            Face::Mono,
+            Face::Query,
+            Face::Title,
+        ] {
             let laid = shape_with(&mut painter.fonts, &letters, 1.0, face);
             assert_eq!(laid.glyphs.len(), letters.chars().count(), "{face:?}");
             assert!(

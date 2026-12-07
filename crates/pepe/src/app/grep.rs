@@ -52,8 +52,6 @@ pub struct Line {
     pub(super) found: (usize, usize),
     /// Цвета подсветки синтаксиса строки: участки в байтах от начала `text`.
     pub(super) colors: Vec<crate::syntax::Span>,
-    /// Подпись места в окошке: имя файла и номер строки.
-    pub(super) place: String,
 }
 
 /// Вкладка, показанная в предпросмотре, и что было до окошка.
@@ -113,33 +111,98 @@ pub(super) struct Grep {
     pub(super) guess: Option<String>,
 }
 
-impl Grep {
-    /// Строка `index` окошка: найденная строка с подсветкой, имя файла и место.
-    pub(super) fn row(&self, index: usize) -> crate::paint::FoundRow<'_> {
-        let line = &self.lines[index];
-        let name = line.name.rsplit('/').next().unwrap_or(&line.name);
+/// Строка списка окошка: файл (номер его первой найденной строки и сколько их) или
+/// найденная строка.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Entry {
+    File(usize, usize),
+    Hit(usize),
+}
 
-        crate::paint::FoundRow {
-            text: &line.text,
-            colors: &line.colors,
-            found: line.found,
-            pieces: &[],
-            name,
-            place: &line.place,
+/// Строки списка по найденным строкам в файлах `paths` (по порядку, строки одного файла
+/// подряд): перед строками каждого файла - строка файла.
+pub(super) fn entries<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let mut last: Option<(&Path, usize)> = None;
+    for (index, path) in paths.enumerate() {
+        match last {
+            Some((file, header)) if file == path => {
+                if let Entry::File(_, count) = &mut entries[header] {
+                    *count += 1;
+                }
+            }
+            _ => {
+                last = Some((path, entries.len()));
+                entries.push(Entry::File(index, 1));
+            }
+        }
+        entries.push(Entry::Hit(index));
+    }
+
+    entries
+}
+
+impl Grep {
+    /// Строки списка окошка.
+    pub(super) fn entries(&self) -> Vec<Entry> {
+        entries(self.lines.iter().map(|line| line.path.as_path()))
+    }
+
+    /// Строка `entry` окошка: файл с числом найденного или найденная строка с подсветкой.
+    pub(super) fn row(&self, entry: Entry) -> crate::paint::GrepRow<'_> {
+        match entry {
+            Entry::File(first, count) => {
+                let name = &self.lines[first].name;
+                let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
+
+                crate::paint::GrepRow::File {
+                    name: file,
+                    dir,
+                    count,
+                }
+            }
+            Entry::Hit(index) => {
+                let line = &self.lines[index];
+
+                crate::paint::GrepRow::Hit {
+                    line: line.line,
+                    text: &line.text,
+                    colors: &line.colors,
+                    found: line.found,
+                }
+            }
         }
     }
 
-    /// Строка состояния окошка; `typed` - набрано ли что-то.
+    /// Номер строки списка с найденной строкой `index`.
+    pub(super) fn entry_of(entries: &[Entry], index: usize) -> usize {
+        (entries.iter())
+            .position(|&entry| entry == Entry::Hit(index))
+            .unwrap_or(0)
+    }
+
+    /// Сводка в поле запроса; `typed` - набрано ли что-то.
     pub(super) fn status(&self, typed: bool) -> String {
-        match (self.busy, self.lines.len(), self.more) {
-            (true, ..) => "ищу…".to_owned(),
-            (_, 0, _) if !typed => String::new(),
-            (_, 0, _) => match &self.guess {
-                Some(guess) => format!("ничего не найдено. Искать \"{guess}\"? Enter"),
-                None => "ничего не найдено".to_owned(),
-            },
-            (_, count, true) => format!("больше {count}, показаны первые"),
-            (_, count, false) => format!("найдено строк: {count}"),
+        let files = self.entries().len() - self.lines.len();
+        match (self.busy, self.lines.len()) {
+            (true, _) => "ищу…".to_owned(),
+            (_, 0) if !typed => String::new(),
+            (_, 0) => "нет совпадений".to_owned(),
+            (_, count) => format!(
+                "{count}{} {} · {files} {}",
+                if self.more { "+" } else { "" },
+                crate::util::plural(count, ["совпадение", "совпадения", "совпадений"]),
+                crate::util::plural(files, ["файл", "файла", "файлов"]),
+            ),
+        }
+    }
+
+    /// Надпись на месте пустого списка; `typed` - набрано ли что-то.
+    pub(super) fn empty(&self, typed: bool) -> &'static str {
+        match (self.busy, typed) {
+            (true, _) => "ищу…",
+            (_, false) => "что искать: текст в файлах проекта",
+            (_, true) => "ничего не найдено",
         }
     }
 
@@ -322,12 +385,7 @@ impl App {
         let (area, scale) = self.pane_frame()?;
         let crate::paint::Area { width, height, .. } = self.painter.peek_area(scale, area)?;
 
-        Some((
-            (height / crate::paint::line_height(scale))
-                .saturating_sub(1)
-                .max(1),
-            width,
-        ))
+        Some(((height / crate::paint::line_height(scale)).max(1), width))
     }
 
     /// Сколько строк текста видно в предпросмотре.
@@ -336,7 +394,9 @@ impl App {
             return 1;
         };
 
-        self.painter.finder_frame(scale, area, false).preview.max(1)
+        let line = crate::paint::line_height(scale);
+
+        (self.painter.peek_area(scale, area)).map_or(1, |peek| (peek.height / line).max(1))
     }
 
     /// Сколько строк списка видно в окошке.
@@ -345,9 +405,10 @@ impl App {
             return 1;
         };
 
-        (self.painter)
-            .finder_frame(scale, area, self.listing_modal())
-            .rows
+        let modal = self.listing_modal();
+        let count = self.find.hits.len();
+
+        self.painter.finder_page(scale, area, (modal, count))
     }
 
     /// Место в тексте предпросмотра под указателем (граница символов) и символ под ним.
@@ -374,11 +435,18 @@ impl App {
             return false;
         };
         let point = (self.mouse.at.x, self.mouse.at.y);
+        let entries = self.find.grep.entries();
+        let top = self.find.grep.scroll.top();
         let at = (self.mouse.zone == super::Zone::Pane)
-            .then(|| {
-                (self.painter).finder_at(point, scale, (area, false), self.find.grep.scroll.top())
-            })
+            .then(|| (self.painter).finder_at(point, scale, (area, false, entries.len()), top))
             .flatten();
+        // Строка файла выбирает его первую найденную строку.
+        let at = at.map(|row| {
+            row.map(|row| match entries.get(row) {
+                Some(Entry::File(first, _) | Entry::Hit(first)) => *first,
+                None => usize::MAX,
+            })
+        });
         let over_peek = self.painter.over_preview(point, scale, area);
         match at {
             _ if over_peek && self.mouse.zone == super::Zone::Pane => return self.peek_click(),
@@ -629,7 +697,8 @@ impl App {
     /// `page` видимых.
     pub(super) fn pick_line(&mut self, index: usize, page: usize) {
         self.find.grep.picked = index;
-        self.find.grep.scroll.show(index, page);
+        let row = Grep::entry_of(&self.find.grep.entries(), index);
+        self.find.grep.scroll.show(row, page);
         self.peek_line();
         self.redraw();
     }
@@ -666,29 +735,35 @@ impl App {
 /// Раскрашивает найденные строки по языкам их файлов, если модуль языка включён (`enabled`):
 /// каждая строка разбирается отдельно, без остального файла.
 fn tint(lines: &mut [Line], enabled: &[bool]) {
-    use crate::syntax::{Language, preview_colors};
     for line in lines {
-        let Some(language) = Language::of(&line.path).filter(|language| enabled[language.module()])
-        else {
-            continue;
-        };
-        // Код PHP без открывающего тега грамматика считает текстом страницы.
-        let prefix = if language == Language::Php {
-            "<?php "
-        } else {
-            ""
-        };
-        let source = format!("{prefix}{}", line.text);
-        let Some(colors) = preview_colors(language, source.as_bytes()) else {
-            continue;
-        };
-        let shift = prefix.len() as u32;
-        let first = colors.into_iter().next().unwrap_or_else(|| Arc::new([]));
-        line.colors = (first.iter().copied())
-            .filter(|&(start, ..)| start >= shift)
-            .map(|(start, end, class)| (start - shift, end - shift, class))
-            .collect();
+        line.colors = colors_of(&line.path, &line.text, enabled);
     }
+}
+
+/// Цвета подсветки строки `text` файла `path`, разобранной отдельно от файла, если модуль его
+/// языка включён (`enabled`): участки в байтах от начала строки.
+pub(super) fn colors_of(path: &Path, text: &str, enabled: &[bool]) -> Vec<crate::syntax::Span> {
+    use crate::syntax::{Language, preview_colors};
+    let Some(language) = Language::of(path).filter(|language| enabled[language.module()]) else {
+        return Vec::new();
+    };
+    // Код PHP без открывающего тега грамматика считает текстом страницы.
+    let prefix = if language == Language::Php {
+        "<?php "
+    } else {
+        ""
+    };
+    let source = format!("{prefix}{text}");
+    let Some(colors) = preview_colors(language, source.as_bytes()) else {
+        return Vec::new();
+    };
+    let shift = prefix.len() as u32;
+    let first = colors.into_iter().next().unwrap_or_else(|| Arc::new([]));
+
+    (first.iter().copied())
+        .filter(|&(start, ..)| start >= shift)
+        .map(|(start, end, class)| (start - shift, end - shift, class))
+        .collect()
 }
 
 /// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git
@@ -982,9 +1057,6 @@ fn found(
         _ => (format!("…{window}"), start - from + 1),
     };
 
-    let file = name.rsplit('/').next().unwrap_or(&name);
-    let place = format!("{file}:{}", line + 1);
-
     Line {
         path,
         name,
@@ -993,7 +1065,6 @@ fn found(
         text,
         found: (start, start + length),
         colors: Vec::new(),
-        place,
     }
 }
 
@@ -1075,14 +1146,41 @@ mod tests {
     fn status_tells_what_the_search_found() {
         let mut grep = Grep::default();
         assert_eq!(grep.status(false), "");
-        assert_eq!(grep.status(true), "ничего не найдено");
-        grep.guess = Some("revokeAll".into());
-        assert_eq!(
-            grep.status(true),
-            "ничего не найдено. Искать \"revokeAll\"? Enter"
-        );
+        assert_eq!(grep.status(true), "нет совпадений");
+        assert_eq!(grep.empty(true), "ничего не найдено");
+        let line = |path: &str| Line {
+            path: PathBuf::from(path),
+            name: path.into(),
+            line: 0,
+            column: 0,
+            text: String::new(),
+            found: (0, 0),
+            colors: Vec::new(),
+        };
+        grep.lines = vec![line("a"), line("a"), line("b")].into();
+        assert_eq!(grep.status(true), "3 совпадения · 2 файла");
+        grep.more = true;
+        assert_eq!(grep.status(true), "3+ совпадения · 2 файла");
         grep.busy = true;
         assert_eq!(grep.status(true), "ищу…");
+    }
+
+    #[test]
+    fn lines_of_one_file_go_under_its_row() {
+        let paths = ["a", "a", "b", "a"].map(Path::new);
+        assert_eq!(
+            entries(paths.into_iter()),
+            [
+                Entry::File(0, 2),
+                Entry::Hit(0),
+                Entry::Hit(1),
+                Entry::File(2, 1),
+                Entry::Hit(2),
+                Entry::File(3, 1),
+                Entry::Hit(3),
+            ]
+        );
+        assert_eq!(Grep::entry_of(&entries(paths.into_iter()), 2), 4);
     }
 
     #[test]

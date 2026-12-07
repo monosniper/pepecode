@@ -176,6 +176,8 @@ pub enum Event {
     Found(u64, Vec<(usize, usize, usize)>),
     /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
     Ranked(u64, Vec<String>),
+    /// Строки кода мест всплывающего списка: номер списка и строки.
+    PlaceLines(u64, Vec<menu::PlaceLine>),
     /// Строки, найденные поиском по проекту: номер запроса, строки, есть ли их больше и
     /// близкое имя из проекта, если не нашлось ничего.
     Grepped(u64, Vec<grep::Line>, bool, Option<String>),
@@ -762,26 +764,26 @@ impl App {
             let root_name = (self.tree.root().file_name())
                 .map_or(String::new(), |name| name.to_string_lossy().into_owned());
             let row = |index| self.find.hit_row(index, &root_name);
-            let (title, status) = self.find.hit_heading();
+            let (empty, total) = self.find.hit_heading();
             let input = self
                 .find
                 .prompt
                 .as_ref()
                 .map_or(EMPTY, |prompt| prompt.field.input());
-            let view = paint::FinderView {
-                title,
-                status: &status,
+            let view = paint::FilesView {
                 input,
                 count: self.find.hits.len(),
                 row_at: &row,
                 top: self.find.hits_scroll.top(),
                 picked: self.find.hit,
-                compact: true,
+                empty,
+                total: &total,
             };
-            self.painter.finder(&mut pane, scale, view);
+            self.painter.files(&mut pane, scale, view);
         }
         if grepping {
-            let row = |index| self.find.grep.row(index);
+            let entries = self.find.grep.entries();
+            let row = |index: usize| self.find.grep.row(entries[index]);
             let typed =
                 (self.find.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
             let status = self.find.grep.status(typed);
@@ -790,17 +792,43 @@ impl App {
                 .prompt
                 .as_ref()
                 .map_or(EMPTY, |prompt| prompt.field.input());
-            let view = paint::FinderView {
-                title: "Найти в проекте",
-                status: &status,
+            let line = self.find.grep.lines.get(self.find.grep.picked);
+            let place = line.map(|line| {
+                let (dir, name) = line
+                    .name
+                    .rsplit_once('/')
+                    .map_or(("", line.name.as_str()), |(dir, name)| (dir, name));
+                (dir, name, line.line + 1)
+            });
+            let dir = place.map(|(dir, ..)| {
+                if dir.is_empty() {
+                    String::new()
+                } else {
+                    format!("{dir}/")
+                }
+            });
+            let more = match self.find.grep.more {
+                true => format!("показаны первые {}", self.find.grep.lines.len()),
+                false => String::new(),
+            };
+            let view = paint::GrepView {
                 input,
-                count: self.find.grep.lines.len(),
+                count: entries.len(),
                 row_at: &row,
                 top: self.find.grep.scroll.top(),
-                picked: self.find.grep.picked,
-                compact: false,
+                picked: grep::Grep::entry_of(&entries, self.find.grep.picked),
+                status: &status,
+                empty: self.find.grep.empty(typed),
+                guess: self
+                    .find
+                    .grep
+                    .guess
+                    .as_deref()
+                    .filter(|_| entries.is_empty()),
+                more: &more,
+                place: place.map(|(_, name, line)| (dir.as_deref().unwrap_or(""), name, line)),
             };
-            self.painter.finder(&mut pane, scale, view);
+            self.painter.grep(&mut pane, scale, view);
             // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.
             let picked = self
                 .find
@@ -826,9 +854,15 @@ impl App {
             self.painter.question(&mut pane, scale, parts, focused);
         }
         if let Some((step, rows)) = &steps {
-            let rows: Vec<_> = rows
-                .iter()
-                .map(|(text, hint)| (text.as_str(), hint.as_str()))
+            let rows: Vec<_> = (rows.iter())
+                .map(|(text, hint)| paint::PopRow {
+                    text,
+                    sub: "",
+                    key: hint,
+                    marks: (&[], &[]),
+                    sign: paint::Sign::None,
+                    code: None,
+                })
                 .collect();
             let at = (
                 layout.pane.width as f64 * 0.25,
@@ -838,10 +872,8 @@ impl App {
                 at,
                 scrolled: 0.0,
                 rows: &rows,
-                widest: paint::widest(&rows),
                 picked: *step,
-                files: false,
-                marks: &[],
+                look: paint::Look::Menu { tall: false },
             };
             self.painter.popup(&mut pane, scale, view);
         }
@@ -944,6 +976,9 @@ impl App {
         };
         let mut whole = Canvas::new(&mut frame, stride, whole);
         self.painter.islands(&mut whole, scale, &layout);
+        if grepping {
+            self.painter.grep_scrim(&mut whole, scale, layout.pane);
+        }
         // Меню над панелью и вкладками - поверх всего окна.
         if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
             menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
@@ -1037,7 +1072,7 @@ impl App {
             .find
             .grep
             .scroll
-            .step(self.find.grep.lines.len(), page, now);
+            .step(self.find.grep.entries().len(), page, now);
         if let Some(menu) = &mut self.menu {
             gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
@@ -1310,6 +1345,7 @@ impl ApplicationHandler<Event> for App {
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Ranked(id, files) => return self.ranked(id, files),
+            Event::PlaceLines(id, lines) => return self.place_lines(id, lines),
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
             Event::Checked(checked) => return self.checked(checked),
             Event::Informed(id, info) => return self.informed(id, info),

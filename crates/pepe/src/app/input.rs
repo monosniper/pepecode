@@ -28,8 +28,9 @@ impl super::App {
             Ask::Find => self.painter.findbar_input(point, scale, area, input),
             Ask::Grep | Ask::File => {
                 let compact = prompt.ask != Ask::Grep;
+                let count = self.find.hits.len();
                 self.painter
-                    .finder_input(point, scale, (area, compact), input)
+                    .finder_input(point, scale, (area, compact, count), input)
             }
             // Остальные строки ввода - в строке статуса, следом за подписью.
             _ if self.mouse.zone == super::Zone::Status => {
