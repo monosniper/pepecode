@@ -1,6 +1,7 @@
 //! Экран настроек на месте редактора по доскам "Настройки": слева разделы и файл настроек,
-//! справа шапка раздела и колонка групп - карточки тем и стилей, строки 68 в рамке с
-//! переключателями, полями, кнопками и сегментами. Подписи - Onest по измеренной ширине.
+//! справа шапка раздела и группы по ширине окна: карточки тем и стилей, короткие переключатели
+//! сеткой в 1-4 колонки, строки 32 в рамке колонкой не шире 760 с полями, кнопками и сегментами.
+//! Подписи - Onest по измеренной ширине.
 
 use winit::window::CursorIcon;
 
@@ -19,6 +20,8 @@ pub enum Control {
     Note,
     /// Переключатель.
     Toggle(bool),
+    /// Переключатель коротким пунктом: подряд идущие встают сеткой.
+    Tile(bool),
     /// Поле со значением: щелчок или Enter - изменить.
     Value(String),
     /// Кнопка с надписью.
@@ -85,8 +88,9 @@ pub struct Form<'a, A> {
 }
 
 /// Размеры по доскам при масштабе 1: разделы 272 (строка 24, поля 12 и 8), подвал разделов
-/// 68, шапка 36, поля колонки 24/32, колонка не шире 760, строка 68 с полями 16, промежуток
-/// групп 24, карточки тем 134x158 и стилей 181x148 через 12.
+/// 68, шапка 36, поля содержимого 24/32, колонка строк не шире 760, строка 32 с полями 12,
+/// пункт сетки 28 шириной 240-340 через 12 и 2, не больше 4 в ряду, промежуток групп 24,
+/// карточки тем 134x158 и стилей 181x148 через 12.
 const NAV: f32 = 272.0;
 const NAV_PAD: f32 = 12.0;
 const NAV_ROW: f32 = 24.0;
@@ -96,16 +100,20 @@ const HEAD: f32 = 36.0;
 const BODY_TOP: f32 = 24.0;
 const BODY_SIDE: f32 = 32.0;
 const COLUMN: f32 = 760.0;
-const ROW: f32 = 68.0;
-const ROW_PAD: f32 = 16.0;
+const ROW: f32 = 32.0;
+const ROW_PAD: f32 = 12.0;
+const TILE: f32 = 28.0;
+const TILE_WIDTH: (f32, f32) = (240.0, 340.0);
+const TILE_GAP: (f32, f32) = (12.0, 2.0);
+const TILES: usize = 4;
 const GROUP_GAP: f32 = 24.0;
 const GROUP_HEAD: f32 = 26.0;
 const NOTE: f32 = 20.0;
 const THEME_CARD: (f32, f32) = (134.0, 158.0);
 const STYLE_CARD: (f32, f32) = (181.0, 148.0);
 const CARD_GAP: f32 = 12.0;
-/// Высота контрола в строке, переключатель 28x16, поле не уже 120, значение с кнопками 100.
-const CONTROL: f32 = 28.0;
+/// Высота контрола в строке (`control-sm`), переключатель 28x16, поле не уже 120, значение с кнопками 100.
+const CONTROL: f32 = 24.0;
 const SWITCH: (f32, f32) = (28.0, 16.0);
 const VALUE_MIN: f32 = 120.0;
 const STEPPER: f32 = 100.0;
@@ -116,6 +124,9 @@ const HAIR: u32 = 0x17;
 /// Место части экрана: где строка раздела и что в ней.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placed {
+    /// Сдвиг от левого края содержимого.
+    left: f32,
+    width: f32,
     top: f32,
     height: f32,
     /// Строка в рамке: первая и последняя в своей рамке.
@@ -126,7 +137,7 @@ struct Placed {
 #[derive(Clone, Copy)]
 struct Frame {
     nav: f32,
-    /// Левый край и ширина колонки, верх колонки (под шапкой).
+    /// Левый край и ширина содержимого, верх содержимого (под шапкой).
     left: f32,
     column: f32,
     body: f32,
@@ -135,7 +146,7 @@ struct Frame {
 fn frame(width: usize, scale: f32) -> Frame {
     let nav = (NAV * scale).min(width as f32 * 0.35);
     let side = BODY_SIDE * scale;
-    let column = (width as f32 - nav - 2.0 * side).clamp(0.0, COLUMN * scale);
+    let column = (width as f32 - nav - 2.0 * side).max(0.0);
 
     Frame {
         nav,
@@ -146,7 +157,20 @@ fn frame(width: usize, scale: f32) -> Frame {
 }
 
 fn framed(control: &Control) -> bool {
-    !matches!(control, Control::Group | Control::Note | Control::Cards(..))
+    !matches!(
+        control,
+        Control::Group | Control::Note | Control::Cards(..) | Control::Tile(_)
+    )
+}
+
+/// Колонок сетки пунктов и ширина пункта в содержимом шириной `column`.
+fn tiles(column: f32, scale: f32) -> (usize, f32) {
+    let (least, most) = (TILE_WIDTH.0 * scale, TILE_WIDTH.1 * scale);
+    let gap = TILE_GAP.0 * scale;
+    let per = (((column + gap) / (least + gap)).floor() as usize).clamp(1, TILES);
+    let width = ((column - (per - 1) as f32 * gap) / per as f32).clamp(0.0, most);
+
+    (per, width)
 }
 
 /// Карточек в ряду и размер карточки для колонки шириной `column`.
@@ -161,11 +185,32 @@ fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32)) {
     (per, (width, height))
 }
 
-/// Места строк `rows` в колонке шириной `column` от её верха и высота всей колонки.
+/// Места строк `rows` в содержимом шириной `column` от его верха и высота всего содержимого.
 fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<Placed>, f32) {
     let mut top = BODY_TOP * scale;
     let mut placed = Vec::with_capacity(rows.len());
+    let (per, tile) = tiles(column, scale);
+    // Первый пункт идущей сетки и её верх.
+    let mut run = (0, 0.0);
     for (index, row) in rows.iter().enumerate() {
+        if let Control::Tile(_) = row.control {
+            let after_tile = index > 0 && matches!(rows[index - 1].control, Control::Tile(_));
+            if !after_tile {
+                run = (index, top);
+            }
+            let at = index - run.0;
+            let line = (at / per) as f32;
+            let place = Placed {
+                left: (at % per) as f32 * (tile + TILE_GAP.0 * scale),
+                width: tile,
+                top: run.1 + line * (TILE + TILE_GAP.1) * scale,
+                height: TILE * scale,
+                framed: None,
+            };
+            top = place.top + place.height;
+            placed.push(place);
+            continue;
+        }
         let framed_here = framed(&row.control);
         let before = index.checked_sub(1).map(|at| framed(&rows[at].control));
         let after = rows.get(index + 1).map(|next| framed(&next.control));
@@ -182,11 +227,18 @@ fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<Placed>, f32) {
             }
             _ => ROW * scale,
         };
-        // Пояснение под рамкой отходит от неё.
-        if matches!(row.control, Control::Note) && before == Some(true) {
+        // Пояснение под рамкой или сеткой отходит от неё.
+        let under = index > 0 && matches!(rows[index - 1].control, Control::Tile(_));
+        if matches!(row.control, Control::Note) && (before == Some(true) || under) {
             top += 8.0 * scale;
         }
+        let width = match framed_here {
+            true => column.min(COLUMN * scale),
+            false => column,
+        };
         placed.push(Placed {
+            left: 0.0,
+            width,
             top,
             height,
             framed: framed_here.then_some((before != Some(true), after != Some(true))),
@@ -201,7 +253,7 @@ fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<Placed>, f32) {
 fn control_edges(painter: &mut Painter, control: &Control, right: f32, scale: f32) -> (f32, f32) {
     let pad = CONTROL_PAD * scale;
     let width = match control {
-        Control::Toggle(_) => SWITCH.0 * scale,
+        Control::Toggle(_) | Control::Tile(_) => SWITCH.0 * scale,
         Control::Value(value) => {
             (painter.measure(Face::Body, value, scale) + 2.0 * pad).max(VALUE_MIN * scale)
         }
@@ -412,7 +464,7 @@ impl Painter {
                     boxed = Some(top);
                 }
                 if last && let Some(from) = boxed.take() {
-                    let edges = (frame.left, frame.left + frame.column);
+                    let edges = (frame.left, frame.left + place.width);
                     let tall = (top + place.height - from).round() as usize;
                     let hair = blend(theme.background, theme.text, 0x26);
                     ringed(
@@ -548,18 +600,18 @@ impl Painter {
                 let y = top as i32;
                 let tall = place.height as usize;
                 let hair = size(1.0, scale);
+                let (x, wide) = (frame.left + place.left, place.width);
+                let left = x + ROW_PAD * scale;
+                let right = x + wide - ROW_PAD * scale;
                 if place.framed.is_some_and(|(first, _)| !first) {
                     let line = blend(theme.background, theme.text, HAIR);
-                    canvas.fill(
-                        frame.left + ROW_PAD * scale,
-                        frame.left + frame.column - ROW_PAD * scale,
-                        y,
-                        hair,
-                        line,
-                    );
+                    canvas.fill(left, right, y, hair, line);
                 }
-                let left = frame.left + ROW_PAD * scale;
-                let right = frame.left + frame.column - ROW_PAD * scale;
+                // Пункт сетки без рамки: под указателем - подложка.
+                if place.framed.is_none() && lit {
+                    let fill = blend(theme.background, theme.text, super::FILL_HOVER);
+                    canvas.round((x, x + wide), y, tall, 6.0 * scale, fill);
+                }
                 let (from, to) = control_edges(self, control, right, scale);
                 let control_top = y + (tall as i32 - size(CONTROL, scale) as i32) / 2;
                 let high = size(CONTROL, scale);
@@ -591,39 +643,29 @@ impl Painter {
                     }
                     _ => {
                         let place = Rect {
-                            left: frame.left,
+                            left: x,
                             top: y,
-                            width: frame.column,
+                            width: wide,
                             height: tall,
                         };
                         self.hit(canvas, place, spot(None), pointer);
                     }
                 }
+                // Подпись и мелко за ней пояснение или состояние - в одну строку.
                 let room = (from - left - 16.0 * scale).max(0.0);
                 let label = self.fit(Face::Body, &row.label, room, scale).into_owned();
-                match row.caption.is_empty() {
-                    true => {
-                        let at = (left, Face::Body.centered(y, tall, scale));
-                        self.write(canvas, scale, Face::Body, &label, at, theme.text);
-                    }
-                    false => {
-                        let block =
-                            Face::Body.line(scale) + size(2.0, scale) + Face::Caption.line(scale);
-                        let first = y + (tall as i32 - block as i32) / 2;
-                        self.write(canvas, scale, Face::Body, &label, (left, first), theme.text);
-                        let caption = self
-                            .fit(Face::Caption, &row.caption, room, scale)
-                            .into_owned();
-                        let second = first + (Face::Body.line(scale) + size(2.0, scale)) as i32;
-                        self.write(
-                            canvas,
-                            scale,
-                            Face::Caption,
-                            &caption,
-                            (left, second),
-                            theme.muted,
-                        );
-                    }
+                let at = (left, Face::Body.centered(y, tall, scale));
+                let used = self.write(canvas, scale, Face::Body, &label, at, theme.text);
+                let rest = room - used - 8.0 * scale;
+                if !row.caption.is_empty() && rest > 0.0 {
+                    let caption = self
+                        .fit(Face::Caption, &row.caption, rest, scale)
+                        .into_owned();
+                    let at = (
+                        left + used + 8.0 * scale,
+                        Face::Caption.centered(y, tall, scale),
+                    );
+                    self.write(canvas, scale, Face::Caption, &caption, at, theme.dim);
                 }
                 if let Control::Value(value) = control {
                     let spot = value_spot((from, to, control_top), scale, theme.background);
@@ -665,7 +707,7 @@ impl Painter {
         let pad = CONTROL_PAD * scale;
         let radius = 6.0 * scale;
         // Выбранный клавишами контрол - в кольце фокуса (`snout`).
-        if picked && !matches!(control, Control::Toggle(_)) {
+        if picked && !matches!(control, Control::Toggle(_) | Control::Tile(_)) {
             let glow = blend(theme.background, theme.accent, 0x29);
             canvas.round(
                 (from - 3.0 * scale, to + 3.0 * scale),
@@ -677,7 +719,7 @@ impl Painter {
         }
         let edge = if picked { theme.accent } else { theme.control };
         match control {
-            Control::Toggle(on) => {
+            Control::Toggle(on) | Control::Tile(on) => {
                 let (wide, high) = (SWITCH.0 * scale, size(SWITCH.1, scale));
                 let y = top + (tall as i32 - high as i32) / 2;
                 if picked {
@@ -1117,24 +1159,77 @@ mod tests {
         assert_eq!(spot(frame.left + 5.0, second), Some(Spot::Row(1, Some(5))));
         // Промежуток между карточками - мимо.
         assert_eq!(spot(frame.left + width + 4.0, cards_top + 5.0), None);
-        let stepper = HEAD + placed[2].top + 34.0;
-        let right = frame.left + frame.column - ROW_PAD;
+        let stepper = HEAD + placed[2].top + 16.0;
+        assert_eq!(placed[2].width, COLUMN);
+        let right = frame.left + COLUMN - ROW_PAD;
         assert_eq!(spot(right - 10.0, stepper), Some(Spot::Row(2, Some(1))));
         assert_eq!(
             spot(right - STEPPER + 10.0, stepper),
             Some(Spot::Row(2, Some(0)))
         );
         assert_eq!(spot(frame.left + 30.0, stepper), None);
-        let segments = HEAD + placed[3].top + 34.0;
+        let segments = HEAD + placed[3].top + 16.0;
         assert_eq!(spot(right - 20.0, segments), Some(Spot::Row(3, Some(1))));
         // Поле значения у правого края строки; мимо него - сама строка.
-        let value = HEAD + placed[4].top + 34.0;
+        let value = HEAD + placed[4].top + 16.0;
         assert_eq!(target(right - 10.0, value), Some(Target::Field(4)));
         assert_eq!(
             painter.field_spot(4).map(|spot| spot.rect.right()),
             Some(right)
         );
         assert_eq!(spot(frame.left + 30.0, value), Some(Spot::Row(4, None)));
+    }
+
+    #[test]
+    fn tiles_fill_columns_by_width_and_are_hit_whole() {
+        assert_eq!(tiles(200.0, 1.0), (1, 200.0));
+        assert_eq!(tiles(900.0, 1.0).0, 3);
+        assert_eq!(tiles(2200.0, 1.0), (4, TILE_WIDTH.1));
+        assert_eq!(tiles(2200.0, 2.0).0, 4);
+        let mut rows = vec![row(Control::Group)];
+        rows.extend((0..6).map(|at| row(Control::Tile(at % 2 == 0))));
+        rows.push(row(Control::Note));
+        let (per, width) = tiles(900.0, 1.0);
+        let (placed, _) = plan(&rows, 900.0, 1.0);
+        let first = placed[1].top;
+        assert_eq!(placed[1].left, 0.0);
+        assert_eq!(placed[2].left, width + TILE_GAP.0);
+        assert_eq!(placed[1 + per].top, first + TILE + TILE_GAP.1);
+        assert_eq!(placed[1 + per].left, 0.0);
+        assert_eq!(placed[7].top, placed[6].top + TILE + 8.0);
+        assert!(placed[1..7].iter().all(|place| place.framed.is_none()));
+
+        let sections = ["Языки"];
+        let form = Form {
+            sections: &sections,
+            section: 0,
+            rows: &rows,
+            picked: 1,
+            scroll: 0.0,
+            file: "",
+            editing: None,
+        };
+        let mut painter = Painter::new();
+        let wide = 900 + (NAV + 2.0 * BODY_SIDE) as usize;
+        let mut pixels = vec![0; wide * 600];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, wide);
+        painter.form(&mut canvas, 1.0, &form);
+        let left = NAV + BODY_SIDE;
+        let spot = |x: f32, y: f32| {
+            (painter.hits().at((f64::from(x), f64::from(y)))).map(|hit| hit.target)
+        };
+        let middle = HEAD + first + TILE / 2.0;
+        assert_eq!(
+            spot(left + 5.0, middle),
+            Some(Target::Form(Spot::Row(1, None)))
+        );
+        let second = left + width + TILE_GAP.0 + width - 5.0;
+        assert_eq!(spot(second, middle), Some(Target::Form(Spot::Row(2, None))));
+        let below = HEAD + first + TILE + TILE_GAP.1 + 5.0;
+        assert_eq!(
+            spot(left + 5.0, below),
+            Some(Target::Form(Spot::Row(1 + per, None)))
+        );
     }
 
     #[test]
