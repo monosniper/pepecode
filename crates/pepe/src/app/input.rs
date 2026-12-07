@@ -35,9 +35,8 @@ impl super::App {
             }
             // Остальные строки ввода - в строке статуса, следом за подписью.
             _ => {
-                let line = crate::paint::line_height(scale) as f64;
                 let top = crate::paint::text_height(area.height, scale) as f64;
-                if point.1 < top || point.1 >= top + line {
+                if point.1 < top || point.1 >= area.height as f64 {
                     return None;
                 }
                 let (status, aside) = (self.status(), self.aside());

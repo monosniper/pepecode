@@ -394,7 +394,7 @@ impl App {
     /// Нажимаемое место под указателем: что подсветить и нужна ли руке-указателю рука.
     fn under(&mut self, layout: &paint::Layout, scale: f32) -> (paint::Hover, bool) {
         use paint::Hover;
-        let (at, line) = (self.mouse.window, paint::line_height(scale) as f64);
+        let at = self.mouse.window;
         // Меню поверх окна забирает указатель над своими строками где угодно.
         if self.menu.as_ref().is_some_and(|menu| menu.window) && self.menu_row().is_some() {
             return (Hover::Nothing, true);
@@ -407,6 +407,7 @@ impl App {
                 if self.painter.on_footer(x, y, panel.height, scale) {
                     return (Hover::Footer, true);
                 }
+                let line = paint::row_height(scale) as f64;
                 let head = self.head_rows() as f64 * line;
                 if y < head {
                     return (Hover::Header((y / line) as usize), true);

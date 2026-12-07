@@ -38,7 +38,9 @@ mod welcome;
 pub use archive::archive_rows;
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
-pub use chrome::{Layout, TAB_ROWS, layout, on_grip, tree_page, tree_row};
+pub use chrome::{
+    Layout, TAB_ROWS, footer_height, layout, on_grip, row_height, tree_page, tree_row,
+};
 pub use finder::{FinderView, Row as FoundRow};
 pub use form::{Card, Control, Field, Spot};
 pub use image::{Shot, Zoom, fit_zoom};
@@ -135,6 +137,16 @@ const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
 pub const FONT_SIZE: f32 = 13.0;
 /// Высота строки кода при масштабе 1.
 const LINE_HEIGHT: f32 = 20.0;
+/// Высоты по токенам ДС при масштабе 1: строка дерева, списка и шапки (`size-row`), строка
+/// статуса (`size-statusbar`), ряд вкладок и подвал панели (`size-head`).
+const ROW: f32 = 24.0;
+const STATUS: f32 = 24.0;
+const HEAD: f32 = 36.0;
+
+/// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
+fn size(pixels: f32, scale: f32) -> usize {
+    ((pixels * scale).round() as usize).max(1)
+}
 
 /// Начертание текста по стилям шрифтов дизайн-системы.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +185,12 @@ impl Face {
 
     /// Высота строки начертания в пикселях.
     pub fn line(self, scale: f32) -> usize {
-        ((self.spec().2 * scale).round() as usize).max(1)
+        size(self.spec().2, scale)
+    }
+
+    /// Верх строки начертания, стоящей посередине полосы с верхом `top` и высотой `height`.
+    pub fn centered(self, top: i32, height: usize, scale: f32) -> i32 {
+        top + (height as i32 - self.line(scale) as i32) / 2
     }
 }
 const TAB_WIDTH: u16 = 4;
@@ -188,6 +205,8 @@ const FOLD: f32 = 1.5;
 const MARK_LEFT: f32 = 4.0;
 const MARK: f32 = 2.0;
 const CURSOR_WIDTH: f32 = 2.0;
+/// Отступ текста строки статуса от краёв.
+const STATUS_LEFT: f32 = 8.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
 /// Надпись на месте текста файла, который не читается как текст.
@@ -335,34 +354,32 @@ impl Painter {
             }
             None => {}
         }
-        canvas.fill(
-            0.0,
-            width as f32,
-            status_top,
-            line_height(scale),
-            theme.chrome,
-        );
+        let status_height = size(STATUS, scale);
+        canvas.fill(0.0, width as f32, status_top, status_height, theme.chrome);
+        let text_top = Face::Caption.centered(status_top, status_height, scale);
+        let left = STATUS_LEFT * scale;
         self.write(
             canvas,
             scale,
-            Face::Code,
+            Face::Caption,
             status,
-            (0.0, status_top),
+            (left, text_top),
             theme.muted,
         );
         // Справа - то, что относится к выделению.
-        let right = width as f32 - self.measure(Face::Code, aside, scale) - self.cell_width(scale);
+        let right = width as f32 - self.measure(Face::Caption, aside, scale) - left;
         self.write(
             canvas,
             scale,
-            Face::Code,
+            Face::Caption,
             aside,
-            (right, status_top),
+            (right, text_top),
             theme.muted,
         );
         if let Some(input) = input {
             let (left, room) = self.status_field(width, scale, status, aside);
-            self.input(canvas, scale, (left, status_top), room, input);
+            let top = Face::Code.centered(status_top, status_height, scale);
+            self.input(canvas, scale, (left, top), room, input);
         }
     }
 
@@ -376,8 +393,8 @@ impl Painter {
         aside: &str,
     ) -> (f32, usize) {
         let cell = self.cell_width(scale);
-        let left = status.chars().count() as f32 * cell;
-        let right = width as f32 - self.measure(Face::Code, aside, scale) - 2.0 * cell;
+        let left = STATUS_LEFT * scale + self.measure(Face::Caption, status, scale);
+        let right = width as f32 - self.measure(Face::Caption, aside, scale) - 2.0 * cell;
 
         (left, ((right - left) / cell).max(1.0) as usize)
     }
@@ -739,7 +756,7 @@ pub fn line_height(scale: f32) -> usize {
 
 /// Высота области текста в редакторе высотой `height`: всё выше строки статуса.
 pub fn text_height(height: usize, scale: f32) -> usize {
-    height.saturating_sub(line_height(scale))
+    height.saturating_sub(size(STATUS, scale))
 }
 
 #[cfg(test)]
@@ -761,6 +778,11 @@ mod tests {
 
     const WIDTH: usize = 400;
     const ROW: usize = LINE_HEIGHT as usize;
+
+    /// Высота кадра в `rows` рядов, последний из которых - строка статуса.
+    fn tall(rows: usize) -> usize {
+        ROW * (rows - 1) + STATUS as usize
+    }
 
     #[test]
     fn paragraph_breaks_become_spaces_of_the_same_byte_length() {
@@ -806,7 +828,7 @@ mod tests {
         (width, rows, scale): (usize, usize, f32),
         caret: bool,
     ) -> Vec<u32> {
-        let mut pixels = vec![0; width * ROW * rows];
+        let mut pixels = vec![0; width * tall(rows)];
         painter.pane(
             &mut whole(&mut pixels, width),
             scale,
@@ -827,7 +849,7 @@ mod tests {
             caret: 200,
             selection: Some((190, 200)),
         };
-        let mut pixels = vec![0; WIDTH * ROW * 4];
+        let mut pixels = vec![0; WIDTH * tall(4)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
@@ -835,7 +857,7 @@ mod tests {
             false,
             (" Имя: ", "ищу…", Some(input)),
         );
-        let top = text_height(ROW * 4, 1.0);
+        let top = text_height(tall(4), 1.0);
         let status = &pixels[top * WIDTH..(top + ROW) * WIDTH];
         let columns = |color| {
             let mut columns: Vec<usize> = (status.iter().enumerate())
@@ -850,7 +872,9 @@ mod tests {
         let cell = painter.cell_width(1.0);
         let caret = columns(painter.theme.cursor);
         assert_eq!(caret, [(left + (room - 1) as f32 * cell) as usize]);
-        assert!(*caret.last().unwrap() < WIDTH - painter.measure(Face::Code, "ищу…", 1.0) as usize);
+        assert!(
+            *caret.last().unwrap() < WIDTH - painter.measure(Face::Caption, "ищу…", 1.0) as usize
+        );
         assert!(!columns(painter.theme.selection).is_empty());
     }
 
@@ -1008,7 +1032,7 @@ mod tests {
                     cursor: Cursor { line, column },
                     select: false,
                 });
-                let mut pixels = vec![0; WIDTH * ROW * 6];
+                let mut pixels = vec![0; WIDTH * tall(6)];
                 painter.pane(
                     &mut whole(&mut pixels, WIDTH),
                     1.0,
@@ -1021,7 +1045,7 @@ mod tests {
                 let y = (line * ROW + ROW / 2) as f64;
 
                 assert_eq!(
-                    painter.locate(x as f64, y, ROW * 6, 1.0, editor),
+                    painter.locate(x as f64, y, tall(6), 1.0, editor),
                     Some(Cursor { line, column })
                 );
 
@@ -1048,7 +1072,7 @@ mod tests {
             cursor: Cursor { line: 1, column: 0 },
             select: false,
         });
-        let mut pixels = vec![0; WIDTH * ROW * 6];
+        let mut pixels = vec![0; WIDTH * tall(6)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
@@ -1083,14 +1107,14 @@ mod tests {
         let stops = cursor_columns(&mut editor, &mut painter, 3, 10);
         editor.apply(Command::Scroll(2.5));
         painter.pane(
-            &mut whole(&mut vec![0; WIDTH * ROW * 6], WIDTH),
+            &mut whole(&mut vec![0; WIDTH * tall(6)], WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", "", None),
         );
         // Строка 3 при прокрутке на 2.5 строки занимает пиксели с 11 по 32.
-        let locate = |x: f64| painter.locate(x, 20.0, ROW * 6, 1.0, &editor).unwrap();
+        let locate = |x: f64| painter.locate(x, 20.0, tall(6), 1.0, &editor).unwrap();
         let (left, right) = (stops[6] as f64, stops[7] as f64);
 
         assert_eq!(locate(left + 1.0), Cursor { line: 3, column: 6 });
@@ -1098,7 +1122,7 @@ mod tests {
         assert_eq!(locate(0.0), Cursor { line: 3, column: 0 });
         assert_eq!(
             painter
-                .locate(left, 5.0, ROW * 6, 1.0, &editor)
+                .locate(left, 5.0, tall(6), 1.0, &editor)
                 .unwrap()
                 .line,
             2
@@ -1121,7 +1145,7 @@ mod tests {
         };
         place(1, 3, false);
         place(3, 2, true);
-        let mut pixels = vec![0; WIDTH * ROW * 6];
+        let mut pixels = vec![0; WIDTH * tall(6)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
@@ -1189,10 +1213,10 @@ mod tests {
         let mut painter = Painter::new();
         let line = |painter: &Painter, editor: &Editor| {
             painter
-                .locate(60.0, 90.0, ROW * 6, 1.0, editor)
+                .locate(60.0, 90.0, tall(6), 1.0, editor)
                 .map(|cursor| cursor.line)
         };
-        let mut pixels = vec![0; WIDTH * ROW * 6];
+        let mut pixels = vec![0; WIDTH * tall(6)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
@@ -1269,7 +1293,7 @@ mod tests {
         // Клик попадает в символ с учётом сдвига.
         let x = f64::from(gutter as f32 + 3.0 * cell + 1.0);
         assert_eq!(
-            painter.cell(x, 5.0, ROW * 4, 1.0, &editor),
+            painter.cell(x, 5.0, tall(4), 1.0, &editor),
             Some(Cursor {
                 line: 0,
                 column: 250
@@ -1344,7 +1368,7 @@ mod tests {
         let mut painter = Painter::new();
         let paint = |painter: &mut Painter, editor: &Editor| {
             painter.pane(
-                &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
+                &mut whole(&mut vec![0; WIDTH * tall(4)], WIDTH),
                 1.0,
                 (Some(editor), &Decor::default(), None, None),
                 true,
@@ -1360,7 +1384,7 @@ mod tests {
         paint(&mut fresh, &editor);
 
         for x in [60.0, 200.0, 399.0] {
-            let cell = |painter: &Painter| painter.cell(x, 5.0, ROW * 4, 1.0, &editor);
+            let cell = |painter: &Painter| painter.cell(x, 5.0, tall(4), 1.0, &editor);
             assert_eq!(cell(&painter), cell(&fresh), "точка {x}");
         }
     }
@@ -1371,7 +1395,7 @@ mod tests {
         let mut painter = Painter::new();
         let paint = |painter: &mut Painter, editor: &Editor| {
             painter.pane(
-                &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
+                &mut whole(&mut vec![0; WIDTH * tall(4)], WIDTH),
                 1.0,
                 (Some(editor), &Decor::default(), None, None),
                 true,
@@ -1389,8 +1413,8 @@ mod tests {
             for y in [5.0, 30.0] {
                 let found = |painter: &Painter| {
                     (
-                        painter.locate(x, y, ROW * 4, 1.0, &editor),
-                        painter.cell(x, y, ROW * 4, 1.0, &editor),
+                        painter.locate(x, y, tall(4), 1.0, &editor),
+                        painter.cell(x, y, tall(4), 1.0, &editor),
                     )
                 };
                 assert_eq!(found(&painter), found(&fresh), "точка {x}, {y}");
@@ -1398,7 +1422,7 @@ mod tests {
         }
         // За концом короткой строки, уехавшей за левый край, - её последний символ.
         assert_eq!(
-            painter.cell(300.0, 30.0, ROW * 4, 1.0, &editor),
+            painter.cell(300.0, 30.0, tall(4), 1.0, &editor),
             Some(Cursor { line: 1, column: 2 })
         );
     }
@@ -1416,7 +1440,7 @@ mod tests {
             select: true,
         });
         editor.apply(Command::Shift(28.5));
-        let mut pixels = vec![0; WIDTH * ROW * 4];
+        let mut pixels = vec![0; WIDTH * tall(4)];
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
@@ -1466,7 +1490,7 @@ mod tests {
             },
             select: false,
         });
-        let mut pixels = vec![0; WIDTH * ROW * 4];
+        let mut pixels = vec![0; WIDTH * tall(4)];
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
@@ -1485,7 +1509,7 @@ mod tests {
         let stops = cursor_columns(&mut editor, &mut painter, 0, 7);
         let cell = |x: usize| {
             painter
-                .cell(x as f64, 5.0, ROW * 6, 1.0, &editor)
+                .cell(x as f64, 5.0, tall(6), 1.0, &editor)
                 .unwrap()
                 .column
         };
@@ -1502,13 +1526,13 @@ mod tests {
         let editor = editor("outside", "текст");
         let mut painter = Painter::new();
         painter.pane(
-            &mut whole(&mut vec![0; WIDTH * ROW * 4], WIDTH),
+            &mut whole(&mut vec![0; WIDTH * tall(4)], WIDTH),
             1.0,
             (Some(&editor), &Decor::default(), None, None),
             true,
             (" статус", "", None),
         );
-        let locate = |x, y| painter.locate(x, y, ROW * 4, 1.0, &editor);
+        let locate = |x, y| painter.locate(x, y, tall(4), 1.0, &editor);
 
         assert_eq!(locate(0.0, 0.0), Some(Cursor { line: 0, column: 0 }));
         assert_eq!(locate(399.0, 10.0), Some(Cursor { line: 0, column: 5 }));
@@ -1593,7 +1617,7 @@ mod tests {
     #[test]
     fn thumb_travels_the_text_height_and_follows_the_pointer() {
         // 13 строк текста и строка статуса; файл в 100 строк.
-        let (height, text) = (ROW * 14, (ROW * 13) as f64);
+        let (height, text) = (tall(14), (ROW * 13) as f64);
         let mut editor = editor("thumb", &"строка\n".repeat(99));
         let (top, length) = thumb(height, 1.0, &editor).unwrap();
         assert_eq!((top, length), (0.0, text * 13.0 / 112.0));
@@ -1613,8 +1637,8 @@ mod tests {
         let one = self::editor("thumb-one", "строка");
         assert_eq!(thumb(height, 1.0, &one), None);
         // В окне ниже наименьшего ползунка его тоже нет.
-        assert_eq!(thumb(ROW * 2, 1.0, &long), None);
-        assert_eq!(thumb_scroll(5.0, ROW * 2, 1.0, &long), 0.0);
+        assert_eq!(thumb(tall(2), 1.0, &long), None);
+        assert_eq!(thumb_scroll(5.0, tall(2), 1.0, &long), 0.0);
     }
 
     #[test]
@@ -1624,7 +1648,7 @@ mod tests {
         let plain = paint(&editor, 12);
         let mut pixels = plain.clone();
         Painter::new().bar(&mut whole(&mut pixels, WIDTH), 1.0, &editor, 255);
-        let (top, _) = thumb(ROW * 12, 1.0, &editor).unwrap();
+        let (top, _) = thumb(tall(12), 1.0, &editor).unwrap();
         let (top, left) = (top as usize, bar_left(WIDTH, 1.0) + BAR_INSET as usize);
 
         assert_eq!(pixels[..top * WIDTH], plain[..top * WIDTH]);

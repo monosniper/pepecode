@@ -93,6 +93,10 @@ mod tests {
     use crate::theme::Theme;
 
     const SELECTION: u32 = Theme::DARK.selection;
+
+    fn height_of_status() -> usize {
+        1000 - text_height(1000, 1.0)
+    }
     const WIDTH: usize = 1000;
     const HEIGHT: usize = 200;
 
@@ -100,7 +104,8 @@ mod tests {
     fn welcome_rows_are_found_and_the_picked_one_is_highlighted() {
         let row = line_height(1.0) as f64;
         // Редактор в 10 строк: девять строк текста и строка статуса.
-        let height = line_height(1.0) * 10;
+        let status = height_of_status();
+        let height = line_height(1.0) * 9 + status;
         let at = |rows: f64| welcome_row(row * rows, height, 1.0);
         assert_eq!(at(1.5), None);
         assert_eq!(at(3.5), Some(0));
@@ -110,9 +115,12 @@ mod tests {
         // Строка статуса и всё ниже неё - не список.
         assert_eq!(at(9.5), None);
         assert_eq!(welcome_fit(height, 1.0), 3);
-        assert_eq!(welcome_fit(line_height(1.0) * 4, 1.0), 0);
+        assert_eq!(welcome_fit(line_height(1.0) * 3 + status, 1.0), 0);
         // Редактор в 4 строки: на строке пункта "Открыть папку" стоит строка статуса.
-        assert_eq!(welcome_row(row * 3.5, line_height(1.0) * 4, 1.0), None);
+        assert_eq!(
+            welcome_row(row * 3.5, line_height(1.0) * 3 + status, 1.0),
+            None
+        );
 
         let area = Area {
             left: 0,

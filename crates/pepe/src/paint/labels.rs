@@ -66,6 +66,22 @@ pub(super) fn label<'a>(
 }
 
 impl Painter {
+    /// Иконка `sign`, разложенная при масштабе `scale`.
+    fn laid_sign(&mut self, scale: f32, sign: char) -> &Laid {
+        if self.signs.0 != scale {
+            self.signs = (scale, HashMap::new());
+        }
+        let fonts = &mut self.fonts;
+
+        (self.signs.1.entry(sign))
+            .or_insert_with(|| shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, Face::Icon))
+    }
+
+    /// Ширина иконки `sign`.
+    pub(super) fn sign_width(&mut self, scale: f32, sign: char) -> f32 {
+        self.laid_sign(scale, sign).width
+    }
+
     /// Рисует иконку `sign` цветом `color` от точки (`left`, `top`).
     pub(super) fn sign(
         &mut self,
@@ -76,12 +92,8 @@ impl Painter {
         top: i32,
         color: u32,
     ) {
-        if self.signs.0 != scale {
-            self.signs = (scale, HashMap::new());
-        }
-        let fonts = &mut self.fonts;
-        let laid = (self.signs.1.entry(sign))
-            .or_insert_with(|| shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, Face::Icon));
+        self.laid_sign(scale, sign);
+        let laid = &self.signs.1[&sign];
         draw(
             canvas,
             &mut self.fonts,

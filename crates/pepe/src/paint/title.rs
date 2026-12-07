@@ -1,10 +1,10 @@
 //! Заголовок окна: имя проекта и кнопки окна. Рамку окна рисует сам редактор.
 
-use super::{Canvas, Face, Painter, blend, line_height};
+use super::{Canvas, Face, Painter, blend};
 use crate::picture::Picture;
 
-/// Высота заголовка и ширина кнопки окна.
-const HEIGHT: f32 = 30.0;
+/// Высота заголовка (`size-titlebar`) и ширина кнопки окна.
+const HEIGHT: f32 = 38.0;
 const BUTTON: f32 = 46.0;
 /// Сторона значка приложения в заголовке и отступ от него до названия.
 const ICON: f32 = 20.0;
@@ -21,7 +21,7 @@ pub enum Button {
 const BUTTONS: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
 
 pub fn title_height(scale: f32) -> usize {
-    (HEIGHT * scale) as usize
+    super::size(HEIGHT, scale)
 }
 
 /// Кнопка окна под точкой `x` заголовка шириной `width`.
@@ -53,7 +53,7 @@ impl Painter {
         if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
             self.favicon_scaled = Some((side, shrink(picture, side)));
         }
-        let text_width = self.measure(Face::Code, text, scale);
+        let text_width = self.measure(Face::Strong, text, scale);
         // Значок и название стоят вместе посередине заголовка.
         let icon = (self.favicon_scaled.as_ref()).map_or(0.0, |_| side as f32 + ICON_GAP * scale);
         let start = ((width as f32 - icon - text_width) / 2.0).max(0.0);
@@ -68,11 +68,8 @@ impl Painter {
                 }
             }
         }
-        let (left, top) = (
-            start + icon,
-            (height as i32 - line_height(scale) as i32) / 2,
-        );
-        self.write(canvas, scale, Face::Code, text, (left, top), theme.dim);
+        let (left, top) = (start + icon, Face::Strong.centered(0, height, scale));
+        self.write(canvas, scale, Face::Strong, text, (left, top), theme.muted);
         let size = BUTTON * scale;
         for (index, button) in BUTTONS.into_iter().enumerate() {
             let left = width as f32 - (3 - index) as f32 * size;

@@ -250,7 +250,7 @@ impl App {
         };
         let window = surface.window();
         let panel = layout(window, self.split).panel;
-        let line = paint::line_height(scale(window, self.split)) as f64;
+        let line = paint::row_height(scale(window, self.split)) as f64;
         let at = (self.mouse.window.x, panel.top as f64 + line);
         self.menu = Some(Menu::new(at, rows, Kind::Projects(projects)).over_window());
         self.redraw();
@@ -280,7 +280,7 @@ impl App {
         };
         let window = surface.window();
         let panel = layout(window, self.split).panel;
-        let line = paint::line_height(scale(window, self.split)) as f64;
+        let line = paint::row_height(scale(window, self.split)) as f64;
         let (x, y) = (self.mouse.window.x, self.mouse.window.y - panel.top as f64);
 
         x >= panel.left as f64 && x < (panel.left + panel.width) as f64 && (0.0..line).contains(&y)

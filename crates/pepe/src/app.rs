@@ -885,8 +885,8 @@ impl App {
             self.painter.authors(&mut column, scale, blames, editor);
         }
         // Дерево и список занимают панель между шапкой просмотра и кнопкой настроек.
-        let line = paint::line_height(scale);
-        let (above, below) = (head.len() * line, line);
+        let above = head.len() * paint::row_height(scale);
+        let below = paint::footer_height(scale);
         let inner = paint::Area {
             top: layout.panel.top + above,
             height: layout.panel.height.saturating_sub(above + below),

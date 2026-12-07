@@ -7,31 +7,37 @@ use std::{
 
 use pepe_core::{Editor, Tree};
 
-use super::{Area, Canvas, Face, Hover, Painter, draw, icons, labels::label, line_height};
+use super::{Area, Canvas, Face, Hover, Painter, icons};
 
 /// Ширина полосы на границе панели файлов, за которую панель тянут мышью.
 const GRIP: f32 = 6.0;
-/// Левый и правый край кнопки настроек при ширине символа `cell`: значок в две ячейки с
-/// полуячейкой по бокам.
-fn footer_button(cell: f32) -> (f32, f32) {
-    (cell / 2.0, 3.5 * cell)
-}
 
-/// Ячейки значка типа файла с промежутком после него.
+/// Ячейки значка типа файла с промежутком после него: во всплывающем списке.
 pub(super) const ICON_CELLS: usize = 3;
 
-/// Высота ряда вкладок и наибольшее число рядов на экране.
-const TABS_HEIGHT: f32 = 30.0;
+/// Наибольшее число рядов вкладок на экране.
 pub const TAB_ROWS: usize = 3;
-/// Отступ строки дерева на каждый уровень вложенности, в символах.
-const INDENT: usize = 2;
-/// Ячейки вкладки помимо имени файла: отступ, иконка в две ячейки, пробел, имя, пробел,
-/// знак закрытия в две ячейки, отступ.
-const TAB_PADDING: usize = 8;
-/// Ячейки строки дерева перед именем: знак раскрытия и иконка по две ячейки, пробел.
-const ROW_PADDING: usize = 5;
-/// Ячейки в конце вкладки, нажатие в которые закрывает её: знак закрытия и отступ.
-const CLOSE_WIDTH: usize = 3;
+/// Вкладка при масштабе 1: высота (стоит на нижней кромке ряда высотой `size-head`), отступы
+/// слева и справа, место знака закрытия.
+const TAB: f32 = 30.0;
+const TAB_LEFT: f32 = 12.0;
+const TAB_RIGHT: f32 = 4.0;
+const CLOSE: f32 = 18.0;
+/// Место значка в строке и промежуток после значка или стрелки.
+const ICON: f32 = 16.0;
+const GAP: f32 = 6.0;
+/// Левый край строк панели (отступ острова и строки) и шаг уровня вложенности дерева.
+const ROW_LEFT: f32 = 14.0;
+const LEVEL: f32 = 22.0;
+/// Кнопка настроек в подвале панели: левый край и сторона квадрата.
+const FOOTER_BUTTON: (f32, f32) = (8.0, 28.0);
+
+/// Левый и правый край кнопки настроек.
+fn footer_button(scale: f32) -> (f32, f32) {
+    let (left, side) = FOOTER_BUTTON;
+
+    (left * scale, (left + side) * scale)
+}
 
 /// Части окна.
 pub struct Layout {
@@ -92,16 +98,16 @@ pub fn on_grip(x: f64, panel: usize, scale: f32) -> bool {
     panel > 0 && (x - panel as f64).abs() <= f64::from(GRIP * scale) / 2.0
 }
 
+/// Высота ряда вкладок.
 fn tab_height(scale: f32) -> usize {
-    (TABS_HEIGHT * scale) as usize
+    super::size(super::HEAD, scale)
 }
 
-/// Ряд, левый и правый край каждой вкладки в полосе шириной `width` пикселей при ширине символа
-/// `cell`: вкладка, не поместившаяся в ряд, начинает следующий.
-fn places(tabs: &[Editor], cell: f32, width: f32) -> impl Iterator<Item = (usize, f32, f32)> + '_ {
+/// Ряд, левый и правый край каждой вкладки шириной из `sizes` в полосе шириной `width`
+/// пикселей: вкладка, не поместившаяся в ряд, начинает следующий.
+fn places(sizes: Vec<f32>, width: f32) -> impl Iterator<Item = (usize, f32, f32)> {
     let (mut row, mut left) = (0, 0.0);
-    tabs.iter().map(move |editor| {
-        let size = (name(editor).chars().count() + TAB_PADDING) as f32 * cell;
+    sizes.into_iter().map(move |size| {
         if left > 0.0 && left + size > width {
             (row, left) = (row + 1, 0.0);
         }
@@ -111,31 +117,47 @@ fn places(tabs: &[Editor], cell: f32, width: f32) -> impl Iterator<Item = (usize
     })
 }
 
-/// Строка дерева под точкой на высоте `y` от верха панели.
+/// Строка дерева под точкой на высоте `y` от верха дерева.
 pub fn tree_row(y: f64, scale: f32, tree: &Tree) -> usize {
-    (y / line_height(scale) as f64 + tree.top()) as usize
+    (y / row_height(scale) as f64 + tree.top()) as usize
 }
 
 /// Число строк дерева, помещающихся в панель высотой `height`.
 pub fn tree_page(height: usize, scale: f32) -> f64 {
-    height as f64 / line_height(scale) as f64
+    height as f64 / row_height(scale) as f64
+}
+
+/// Высота строки дерева, списка и шапки панели (`size-row`).
+pub fn row_height(scale: f32) -> usize {
+    super::size(super::ROW, scale)
+}
+
+/// Высота подвала панели (`size-head`).
+pub fn footer_height(scale: f32) -> usize {
+    super::size(super::HEAD, scale)
 }
 
 impl Painter {
+    /// Ширины вкладок: имя файла начертанием активной вкладки, чтобы вкладка не меняла ширину
+    /// при переключении, с отступами, значком и знаком закрытия.
+    fn tab_sizes(&mut self, scale: f32, tabs: &[Editor]) -> Vec<f32> {
+        let around = (TAB_LEFT + ICON + 2.0 * GAP + CLOSE + TAB_RIGHT) * scale;
+
+        (tabs.iter())
+            .map(|editor| self.measure(Face::Strong, name(editor), scale) + around)
+            .collect()
+    }
+
     /// Число рядов, которые вкладки занимают в полосе шириной `width` пикселей, не меньше одного.
     pub fn tab_rows(&mut self, scale: f32, tabs: &[Editor], width: usize) -> usize {
-        let cell = self.cell_width(scale);
-
-        places(tabs, cell, width as f32)
+        places(self.tab_sizes(scale, tabs), width as f32)
             .last()
             .map_or(1, |(row, ..)| row + 1)
     }
 
     /// Ряд вкладки `index` в полосе шириной `width` пикселей.
     pub fn tab_row(&mut self, index: usize, scale: f32, tabs: &[Editor], width: usize) -> usize {
-        let cell = self.cell_width(scale);
-
-        places(tabs, cell, width as f32)
+        places(self.tab_sizes(scale, tabs), width as f32)
             .nth(index)
             .map_or(0, |(row, ..)| row)
     }
@@ -150,14 +172,13 @@ impl Painter {
         width: usize,
         top: usize,
     ) -> Option<(usize, bool)> {
-        let cell = self.cell_width(scale);
         let (x, row) = (
             x as f32,
             top + y.max(0.0) as usize / tab_height(scale).max(1),
         );
-        let close = CLOSE_WIDTH as f32 * cell;
+        let close = (CLOSE + TAB_RIGHT) * scale;
 
-        places(tabs, cell, width as f32)
+        places(self.tab_sizes(scale, tabs), width as f32)
             .enumerate()
             .find(|&(_, (at, left, right))| at == row && (left..right).contains(&x))
             .map(|(index, (_, _, right))| (index, x >= right - close))
@@ -176,58 +197,73 @@ impl Painter {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
-        let cell = self.cell_width(scale);
         let row_height = tab_height(scale);
-        let inset = (row_height as i32 - line_height(scale) as i32) / 2;
-        let places = places(tabs, cell, width as f32);
+        let tab = super::size(TAB, scale);
+        let places = places(self.tab_sizes(scale, tabs), width as f32);
         for (index, (editor, (row, left, right))) in tabs.iter().zip(places).enumerate() {
             let Some(row) = row.checked_sub(top).filter(|&row| row < TAB_ROWS) else {
                 continue;
             };
-            let row_top = (row * row_height) as i32;
+            // Вкладка стоит на нижней кромке своего ряда.
+            let tab_top = ((row + 1) * row_height - tab) as i32;
             let hovered = matches!(self.hover, Hover::Tab(tab, _) if tab == index);
-            let color = if index == active {
-                canvas.fill(left, right, row_top, row_height, theme.background);
+            let (color, face) = if index == active {
+                canvas.fill(left, right, tab_top, tab, theme.background);
 
-                theme.text
+                (theme.text, Face::Strong)
             } else if hovered {
-                let lit = theme.hover;
-                canvas.fill(left, right, row_top, row_height, lit);
+                canvas.fill(left, right, tab_top, tab, theme.hover);
 
-                theme.text
+                (theme.text, Face::Body)
             } else {
-                theme.muted
+                (theme.muted, Face::Body)
             };
-            let (name, top) = (name(editor), row_top + inset);
+            let name = name(editor);
+            let icon_top = Face::Icon.centered(tab_top, tab, scale);
             let sign = icons::file(&name);
+            let start = left + TAB_LEFT * scale;
+            self.sign(canvas, scale, sign, start, icon_top, theme.dim);
+            // Знак закрытия под указателем - на подложке, ярче остального.
+            let close = right - (CLOSE + TAB_RIGHT) * scale;
+            let closing = self.hover == Hover::Tab(index, true);
+            if closing {
+                let side = super::size(CLOSE, scale);
+                let top = tab_top + (tab as i32 - side as i32) / 2;
+                canvas.round(
+                    (close, close + CLOSE * scale),
+                    top,
+                    side,
+                    4.0 * scale,
+                    theme.active,
+                );
+            }
             let mark = if editor.is_dirty() {
                 icons::DIRTY
             } else {
                 icons::CLOSE
             };
-            self.sign(canvas, scale, sign, left + cell, top, color);
-            // Знак закрытия под указателем - на подложке, ярче остального.
-            let closing = self.hover == Hover::Tab(index, true);
-            if closing {
-                let (from, to) = (right - 3.25 * cell, right - 0.75 * cell);
-                let lit = theme.active;
-                canvas.round((from, to), top, line_height(scale), 3.0 * scale, lit);
-            }
             let sign_color = if closing { theme.text } else { color };
-            self.sign(canvas, scale, mark, right - 3.0 * cell, top, sign_color);
-            let path = editor.buffer().path();
-            let laid = label(&mut self.labels, &mut self.fonts, Face::Code, &*name, scale);
-            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw(canvas, fonts, glyphs, laid, left + 4.0 * cell, top, color);
+            let mark_left = close + (CLOSE * scale - self.sign_width(scale, mark)) / 2.0;
+            self.sign(canvas, scale, mark, mark_left, icon_top, sign_color);
+            let text_left = start + (ICON + GAP) * scale;
+            let text_top = face.centered(tab_top, tab, scale);
+            let named = self.write(canvas, scale, face, &*name, (text_left, text_top), color);
             // Имя файла с ошибками подчёркнуто волной.
+            let path = editor.buffer().path();
             if self
                 .broken
                 .binary_search_by(|file| file.as_path().cmp(path))
                 .is_ok()
             {
-                let (start, bottom) = (left + 4.0 * cell, top + line_height(scale) as i32);
-                let end = start + name.chars().count() as f32 * cell;
-                super::wave(canvas, start, end, bottom, scale, theme.error);
+                let bottom = text_top + face.line(scale) as i32;
+                super::wave(
+                    canvas,
+                    text_left,
+                    text_left + named,
+                    bottom,
+                    scale,
+                    theme.error,
+                );
             }
         }
     }
@@ -245,33 +281,32 @@ impl Painter {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
-        let line_height = line_height(scale);
-        let left = self.cell_width(scale);
+        let row_height = row_height(scale);
+        let left = ROW_LEFT * scale;
         // Верх дробный: список едет плавно, как дерево.
-        let (first, hidden) = super::rows_from(top, line_height);
-        let count = (height + hidden).div_ceil(line_height);
+        let (first, hidden) = super::rows_from(top, row_height);
+        let count = (height + hidden).div_ceil(row_height);
         for (row, (text, path)) in rows.enumerate().skip(first).take(count) {
-            let y = ((row - first) * line_height) as i32 - hidden as i32;
+            let y = ((row - first) * row_height) as i32 - hidden as i32;
             if row == picked {
-                canvas.fill(0.0, width as f32, y, line_height, theme.picked);
+                canvas.fill(0.0, width as f32, y, row_height, theme.picked);
             } else if self.hover == Hover::Row(row) {
-                let lit = theme.hover;
-                canvas.fill(0.0, width as f32, y, line_height, lit);
+                canvas.fill(0.0, width as f32, y, row_height, theme.hover);
             }
             // Строка о файле начинается с иконки его типа.
             let name = path.file_name().map(|name| name.to_string_lossy());
             let indent = match name {
                 Some(name) => {
                     let sign = icons::file(&name);
-                    self.sign(canvas, scale, sign, left, y, theme.dim);
+                    let top = Face::Icon.centered(y, row_height, scale);
+                    self.sign(canvas, scale, sign, left, top, theme.dim);
 
-                    ROW_PADDING as f32 * left
+                    left + (ICON + GAP) * scale
                 }
                 None => left,
             };
-            let laid = label(&mut self.labels, &mut self.fonts, Face::Code, text, scale);
-            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw(canvas, fonts, glyphs, laid, indent, y, theme.text);
+            let top = Face::Body.centered(y, row_height, scale);
+            self.write(canvas, scale, Face::Body, text, (indent, top), theme.text);
         }
     }
 
@@ -290,20 +325,18 @@ impl Painter {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
-        let line_height = line_height(scale);
-        let (first, hidden) = super::rows_from(tree.top(), line_height);
-        let count = (height + hidden).div_ceil(line_height);
+        let row_height = row_height(scale);
+        let (first, hidden) = super::rows_from(tree.top(), row_height);
+        let count = (height + hidden).div_ceil(row_height);
         let selected = focused.then(|| tree.selected()).flatten();
-        let cell = self.cell_width(scale);
         for (row, node) in tree.nodes().iter().skip(first).take(count).enumerate() {
-            let top = (row * line_height) as i32 - hidden as i32;
+            let top = (row * row_height) as i32 - hidden as i32;
             if selected == Some(first + row) {
-                canvas.fill(0.0, width as f32, top, line_height, theme.picked);
+                canvas.fill(0.0, width as f32, top, row_height, theme.picked);
             } else if shown == Some(&node.path) {
-                canvas.fill(0.0, width as f32, top, line_height, theme.shown);
+                canvas.fill(0.0, width as f32, top, row_height, theme.shown);
             } else if self.hover == Hover::Row(first + row) {
-                let lit = theme.hover;
-                canvas.fill(0.0, width as f32, top, line_height, lit);
+                canvas.fill(0.0, width as f32, top, row_height, theme.hover);
             }
             let name = node.name();
             let sign = match (node.dir, node.open) {
@@ -311,30 +344,34 @@ impl Painter {
                 (true, false) => icons::FOLDER,
                 _ => icons::file(&name),
             };
-            let left = (1 + node.depth * INDENT) as f32 * cell;
+            let left = (ROW_LEFT + node.depth as f32 * LEVEL) * scale;
+            let icon_top = Face::Icon.centered(top, row_height, scale);
             if node.dir {
                 let chevron = if node.open {
                     icons::CHEVRON_DOWN
                 } else {
                     icons::CHEVRON_RIGHT
                 };
-                self.sign(canvas, scale, chevron, left, top, theme.dim);
+                self.sign(canvas, scale, chevron, left, icon_top, theme.dim);
             }
-            self.sign(canvas, scale, sign, left + 2.0 * cell, top, theme.dim);
-            let laid = label(&mut self.labels, &mut self.fonts, Face::Code, &*name, scale);
-            let (fonts, glyphs) = (&mut self.fonts, &mut self.glyphs);
-            draw(
+            let step = (ICON + GAP) * scale;
+            self.sign(canvas, scale, sign, left + step, icon_top, theme.dim);
+            let color = if marked.contains(&node.path) {
+                theme.modified
+            } else {
+                theme.text
+            };
+            let (text_left, text_top) = (
+                left + 2.0 * step,
+                Face::Body.centered(top, row_height, scale),
+            );
+            let named = self.write(
                 canvas,
-                fonts,
-                glyphs,
-                laid,
-                left + ROW_PADDING as f32 * cell,
-                top,
-                if marked.contains(&node.path) {
-                    theme.modified
-                } else {
-                    theme.text
-                },
+                scale,
+                Face::Body,
+                &*name,
+                (text_left, text_top),
+                color,
             );
             // Файл с ошибками и каталоги над ним подчёркнуты волной.
             // Пути по порядку: файлы каталога идут подряд сразу за ним.
@@ -344,10 +381,15 @@ impl Painter {
                 .get(first)
                 .is_some_and(|file| *file == node.path || node.dir && file.starts_with(&node.path));
             if broken {
-                let start = left + ROW_PADDING as f32 * cell;
-                let end = start + name.chars().count() as f32 * cell;
-                let bottom = top + line_height as i32;
-                super::wave(canvas, start, end, bottom, scale, theme.error);
+                let bottom = text_top + Face::Body.line(scale) as i32;
+                super::wave(
+                    canvas,
+                    text_left,
+                    text_left + named,
+                    bottom,
+                    scale,
+                    theme.error,
+                );
             }
         }
     }
@@ -358,64 +400,61 @@ impl Painter {
     /// приглушены.
     pub fn header(&mut self, canvas: &mut Canvas, scale: f32, lines: &[String]) {
         let theme = self.theme;
-        let (line_height, cell) = (line_height(scale), self.cell_width(scale));
+        let row_height = row_height(scale);
         canvas.fill(
             0.0,
             canvas.area.width as f32,
             0,
-            lines.len() * line_height,
+            lines.len() * row_height,
             theme.shown,
         );
         for (row, line) in lines.iter().enumerate() {
+            let top = (row * row_height) as i32;
             if self.hover == Hover::Header(row) {
-                let lit = theme.active;
-                let top = (row * line_height) as i32;
-                canvas.fill(0.0, canvas.area.width as f32, top, line_height, lit);
+                canvas.fill(0.0, canvas.area.width as f32, top, row_height, theme.active);
             }
             let color = if row == 0 || self.hover == Hover::Header(row) {
                 theme.text
             } else {
-                theme.dim
+                theme.muted
             };
-            self.write(
-                canvas,
-                scale,
-                Face::Code,
-                line.as_str(),
-                (cell, (row * line_height) as i32),
-                color,
+            let at = (
+                ROW_LEFT * scale,
+                Face::Body.centered(top, row_height, scale),
             );
+            self.write(canvas, scale, Face::Body, line.as_str(), at, color);
         }
     }
 
-    /// Рисует в нижней строке панели файлов кнопку настроек - значок, подсвеченный под
-    /// указателем; строка лежит поверх дерева и списка.
+    /// Рисует в подвале панели файлов кнопку настроек - значок, подсвеченный под указателем;
+    /// подвал лежит поверх дерева и списка.
     pub fn footer(&mut self, canvas: &mut Canvas, scale: f32) {
         let lit = self.hover == Hover::Footer;
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
-        let line_height = line_height(scale);
-        let (top, cell) = (
-            height.saturating_sub(line_height) as i32,
-            self.cell_width(scale),
-        );
-        canvas.fill(0.0, width as f32, top, line_height, theme.chrome);
-        let (left, right) = footer_button(cell);
+        let footer = footer_height(scale);
+        let top = height.saturating_sub(footer) as i32;
+        canvas.fill(0.0, width as f32, top, footer, theme.chrome);
+        let (left, right) = footer_button(scale);
+        let side = (right - left).round() as usize;
+        let button_top = top + (footer as i32 - side as i32) / 2;
         let color = if lit {
-            canvas.round((left, right), top, line_height, 4.0 * scale, theme.shown);
+            canvas.round((left, right), button_top, side, 6.0 * scale, theme.hover);
 
             theme.text
         } else {
             theme.dim
         };
-        self.sign(canvas, scale, icons::SETTINGS, cell, top, color);
+        let sign_left = left + (right - left - self.sign_width(scale, icons::SETTINGS)) / 2.0;
+        let sign_top = Face::Icon.centered(top, footer, scale);
+        self.sign(canvas, scale, icons::SETTINGS, sign_left, sign_top, color);
     }
 
     /// Стоит ли точка панели файлов высотой `height` (от её левого верхнего угла) на кнопке
     /// настроек.
     pub fn on_footer(&mut self, x: f64, y: f64, height: usize, scale: f32) -> bool {
-        let (left, right) = footer_button(self.cell_width(scale));
-        let top = height.saturating_sub(line_height(scale)) as f64;
+        let (left, right) = footer_button(scale);
+        let top = height.saturating_sub(footer_height(scale)) as f64;
 
         y >= top && y < height as f64 && x >= f64::from(left) && x < f64::from(right)
     }
@@ -448,17 +487,17 @@ mod tests {
     fn layout_splits_the_window_without_gaps() {
         let Layout {
             panel, tabs, pane, ..
-        } = layout(1000, 530, 1.0, 260.0, 1, 0.0, 0.0);
+        } = layout(1000, 538, 1.0, 260.0, 1, 0.0, 0.0);
 
-        // Заголовок окна - 30 пикселей сверху.
-        assert_eq!((panel.top, panel.width, panel.height), (30, 260, 500));
+        // Заголовок окна - 38 пикселей сверху, ряд вкладок - 36.
+        assert_eq!((panel.top, panel.width, panel.height), (38, 260, 500));
         assert_eq!(
             (tabs.left, tabs.top, tabs.width, tabs.height),
-            (260, 30, 740, 30)
+            (260, 38, 740, 36)
         );
         assert_eq!(
             (pane.left, pane.top, pane.width, pane.height),
-            (260, 60, 740, 470)
+            (260, 74, 740, 464)
         );
         // Узкое и низкое окно: панель не шире половины, заголовок и вкладки не выше окна.
         let Layout {
@@ -470,16 +509,16 @@ mod tests {
         } = layout(300, 80, 2.0, 260.0, 1, 0.0, 0.0);
         assert_eq!(
             (title.height, panel.width, tabs.height, pane.height),
-            (60, 150, 20, 0)
+            (76, 150, 4, 0)
         );
         let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0, 0.0);
         assert_eq!((pane.width, pane.height), (0, 0));
         // Спрятанная панель: редактор от левого края, границы для протяжки нет.
-        let Layout { panel, pane, .. } = layout(1000, 530, 1.0, 0.0, 3, 0.0, 0.0);
+        let Layout { panel, pane, .. } = layout(1000, 538, 1.0, 0.0, 3, 0.0, 0.0);
         assert_eq!((panel.width, pane.left, pane.width), (0, 0, 1000));
-        assert_eq!((pane.top, pane.height), (120, 410));
+        assert_eq!((pane.top, pane.height), (146, 392));
         // Предпросмотр Markdown делит место редактора пополам.
-        let Layout { pane, preview, .. } = layout(1000, 530, 1.0, 0.0, 1, 0.0, 0.5);
+        let Layout { pane, preview, .. } = layout(1000, 538, 1.0, 0.0, 1, 0.0, 0.5);
         assert_eq!((pane.width, preview.left, preview.width), (500, 500, 500));
         assert!(!on_grip(1.0, 0, 1.0));
         assert!(on_grip(262.0, 260, 1.0) && on_grip(257.0, 260, 1.0));
@@ -487,31 +526,41 @@ mod tests {
     }
 
     #[test]
-    fn tab_is_found_by_its_cells() {
+    fn tab_is_found_by_the_width_of_its_name() {
         let mut painter = Painter::new();
         let tabs = [editor("ab.rs", ""), editor("c", "")];
-        let cell = f64::from(painter.cell_width(1.0));
         // Имена файлов теста начинаются с общего префикса: ширина считается по полному имени.
-        let first = (tabs[0].buffer().path().file_name().unwrap().len() + TAB_PADDING) as f64;
-        let at = |painter: &mut Painter, cells: f64| {
-            painter.tab_at((cells * cell, 5.0), 1.0, &tabs, 5000, 0)
-        };
+        let name = tabs[0]
+            .buffer()
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy();
+        let first = f64::from(
+            painter.measure(Face::Strong, name, 1.0)
+                + TAB_LEFT
+                + ICON
+                + 2.0 * GAP
+                + CLOSE
+                + TAB_RIGHT,
+        );
+        let at = |painter: &mut Painter, x: f64| painter.tab_at((x, 5.0), 1.0, &tabs, 5000, 0);
 
-        assert_eq!(at(&mut painter, 0.5), Some((0, false)));
-        assert_eq!(at(&mut painter, first - 3.5), Some((0, false)));
-        assert_eq!(at(&mut painter, first - 2.5), Some((0, true)));
-        assert_eq!(at(&mut painter, first + 0.5), Some((1, false)));
+        assert_eq!(at(&mut painter, 1.0), Some((0, false)));
+        assert_eq!(at(&mut painter, first - 23.0), Some((0, false)));
+        assert_eq!(at(&mut painter, first - 21.0), Some((0, true)));
+        assert_eq!(at(&mut painter, first + 1.0), Some((1, false)));
         assert_eq!(at(&mut painter, -1.0), None);
         assert_eq!(at(&mut painter, 1e4), None);
 
         // Полоса, в которую помещается одна вкладка: вторая уходит во второй ряд.
-        let narrow = (first * cell) as usize + 1;
+        let narrow = first as usize + 1;
         assert_eq!(painter.tab_rows(1.0, &tabs, narrow), 2);
         assert_eq!(painter.tab_rows(1.0, &tabs, 5000), 1);
         assert_eq!(painter.tab_rows(1.0, &[], 5000), 1);
         assert_eq!(painter.tab_row(1, 1.0, &tabs, narrow), 1);
         assert_eq!(
-            painter.tab_at((5.0, 35.0), 1.0, &tabs, narrow, 0),
+            painter.tab_at((5.0, 40.0), 1.0, &tabs, narrow, 0),
             Some((1, false))
         );
         assert_eq!(
@@ -532,20 +581,22 @@ mod tests {
             top: 50,
             // Обе вкладки помещаются в один ряд при любой длине номера процесса в имени файла.
             width: 800,
-            height: 30,
+            height: 36,
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
         painter.tabs(&mut Canvas::new(&mut pixels, WIDTH, area), 1.0, &tabs, 1, 0);
-        let name = tabs[0].buffer().path().file_name().unwrap().len();
-        let width = ((name + TAB_PADDING) as f32 * painter.cell_width(1.0)) as usize;
+        let width = painter.tab_sizes(1.0, &tabs)[0] as usize;
 
-        // Вне области ничего не тронуто; первая вкладка тёмная, вторая - цвета редактора.
+        // Вне области ничего не тронуто; ряд на раме, вкладка 30 на его нижней кромке, первая
+        // вкладка на раме, вторая - цвета редактора.
         assert_eq!(pixels[49 * WIDTH + 100], 0);
         assert_eq!(pixels[50 * WIDTH + 99], 0);
-        assert_eq!(pixels[80 * WIDTH + 100], 0);
+        assert_eq!(pixels[86 * WIDTH + 100], 0);
         assert_eq!(pixels[50 * WIDTH + 100], STATUS_BACKGROUND);
-        assert_eq!(pixels[50 * WIDTH + 100 + width + 12], BACKGROUND);
-        assert_eq!(pixels[50 * WIDTH + 899], STATUS_BACKGROUND);
+        assert_eq!(pixels[55 * WIDTH + 100 + width + 12], STATUS_BACKGROUND);
+        assert_eq!(pixels[56 * WIDTH + 100 + width + 12], BACKGROUND);
+        assert_eq!(pixels[85 * WIDTH + 100 + width + 12], BACKGROUND);
+        assert_eq!(pixels[56 * WIDTH + 899], STATUS_BACKGROUND);
 
         let mut tree = Tree::new("/p".into());
         let entry = |name: &str, dir| Entry {
@@ -572,7 +623,8 @@ mod tests {
             false,
             &HashSet::new(),
         );
-        let row = line_height(1.0);
+        let row = row_height(1.0);
+        assert_eq!(row, 24);
 
         assert_eq!(pixels[0], STATUS_BACKGROUND);
         assert_eq!(pixels[row * WIDTH], SHOWN);

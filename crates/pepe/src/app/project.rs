@@ -385,7 +385,7 @@ impl App {
         // Высота от верха панели: над ней заголовок окна.
         let at = self.mouse.window.y - panel.top as f64;
         let panel = panel.height;
-        if at >= panel.saturating_sub(paint::line_height(scale)) as f64 {
+        if at >= panel.saturating_sub(paint::footer_height(scale)) as f64 {
             if self.mouse.hot == paint::Hover::Footer {
                 self.open_setup(0);
             }
@@ -393,7 +393,8 @@ impl App {
         }
         // Шапка возвращает дерево на место списка; над деревом она открывает список проектов,
         // а в окне просмотра - список изменённых файлов.
-        let above = (self.head_rows() * paint::line_height(scale)) as f64;
+        let row = paint::row_height(scale) as f64;
+        let above = self.head_rows() as f64 * row;
         if at < above {
             return match (
                 std::mem::take(&mut self.find.listing),
@@ -401,13 +402,13 @@ impl App {
             ) {
                 (true, _) => self.redraw(),
                 (false, true) => self.review(true),
-                (false, false) if at >= paint::line_height(scale) as f64 => self.ask(Ask::Checkout),
+                (false, false) if at >= row => self.ask(Ask::Checkout),
                 (false, false) => self.project_menu(),
             };
         }
         let y = at - above;
         if self.find.listing {
-            let row = (self.find.hits_scroll).row_at(y, paint::line_height(scale) as f64);
+            let row = (self.find.hits_scroll).row_at(y, row);
 
             return self.pick_hit(row);
         }
@@ -529,8 +530,8 @@ impl App {
             let window = surface.window();
             let height = layout(window, self.split).panel.height;
             let scale = scale(window, self.split);
-            // Сверху панели - шапка просмотра, внизу - кнопка настроек.
-            let taken = (self.head_rows() + 1) * paint::line_height(scale);
+            // Сверху панели - шапка просмотра, внизу - подвал с кнопкой настроек.
+            let taken = self.head_rows() * paint::row_height(scale) + paint::footer_height(scale);
 
             paint::tree_page(height.saturating_sub(taken), scale)
         })
@@ -601,7 +602,11 @@ impl App {
 
     /// Колесо или тачпад над панелью файлов прокручивают дерево.
     pub(super) fn roll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        let wheel = self.wheel(delta, phase);
+        let Some((_, scale)) = self.pane_frame() else {
+            return;
+        };
+        // Путь пальцев переводится в строки дерева, а не кода.
+        let wheel = super::wheel_of(delta, phase, paint::row_height(scale) as f64);
         let page = self.tree_page();
         let moved = match self.find.listing {
             true => (self.find.hits_scroll).wheel(
