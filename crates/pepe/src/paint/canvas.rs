@@ -124,16 +124,31 @@ impl<'a> Canvas<'a> {
             let rise = (top as f32 + radius - middle)
                 .max(middle - (bottom - radius))
                 .max(0.0);
+            // Столбцы, покрытые целиком: середина пикселя не дальше `radius - 0.5` от центра
+            // скругления; они закрашиваются без смешения.
+            let full = (radius - 0.5).powi(2) - rise * rise;
+            let solid = (full >= 0.0).then(|| {
+                let reach = full.sqrt();
+                let from = (left + radius - reach - 0.5).ceil().max(first as f32) as usize;
+                let to = (right - radius + reach + 0.5).floor().max(0.0) as usize;
+                (from, to.min(last).max(from))
+            });
             let Some(pixels) = self.row(y as usize).get_mut(first..last) else {
                 continue;
             };
-            for (x, pixel) in pixels.iter_mut().enumerate() {
-                let middle = (first + x) as f32 + 0.5;
+            let (from, to) = solid.unwrap_or((last, last));
+            let edges = (first..from).chain(to.max(from)..last);
+            for column in edges {
+                let pixel = &mut pixels[column - first];
+                let middle = column as f32 + 0.5;
                 let run = (left + radius - middle)
                     .max(middle - (right - radius))
                     .max(0.0);
                 let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
                 *pixel = blend(*pixel, color, (cover * 255.0) as u32);
+            }
+            if let Some((from, to)) = solid {
+                pixels[from - first..to - first].fill(color);
             }
         }
     }
@@ -166,63 +181,132 @@ impl<'a> Canvas<'a> {
     }
 }
 
-impl Canvas<'_> {
-    /// Тень под скруглённым прямоугольником `shape` (левый и правый край, верх, высота, радиус):
-    /// цвет `color` с непрозрачностью `alpha` у края, сдвинутый вниз на `drop` и размытый на
-    /// `blur` в обе стороны края. Пиксели под самим прямоугольником не трогаются: их закроет
-    /// то, что его отбрасывает.
-    pub(super) fn shadow(
-        &mut self,
-        ((left, right), top, height, radius): ((f32, f32), i32, usize, f32),
-        (drop, blur): (f32, f32),
-        (color, alpha): (u32, u32),
-    ) {
+/// Скруглённый прямоугольник: левый и правый край, верх, высота, радиус.
+pub(super) type Shape = ((f32, f32), i32, usize, f32);
+
+/// Маска тени: по строкам холста - куски с первым столбцом и долями затемнения от 0 до 255.
+/// Считается раз на место и вид окошка и накладывается каждый кадр.
+#[derive(Default)]
+pub(super) struct Mask {
+    pieces: Vec<(i32, i32, Vec<u8>)>,
+}
+
+impl Mask {
+    /// Тени под скруглённым прямоугольником `shape`: у каждой сдвиг вниз, размытие в обе
+    /// стороны края и непрозрачность у края. Под самим прямоугольником маска пуста: его
+    /// закроет то, что отбрасывает тень.
+    pub(super) fn new(shape: Shape, shadows: &[(f32, f32, u32)]) -> Self {
+        let ((left, right), top, height, radius) = shape;
         let bottom = top as f32 + height as f32;
-        let shape = Rounded::new((left, right), (top as f32, bottom), radius);
-        let cast = Rounded::new((left, right), (top as f32 + drop, bottom + drop), radius);
-        let blur = blur.max(1.0);
-        let rows = (top as f32 + drop - blur).floor() as i32..(bottom + drop + blur).ceil() as i32;
-        let (first, last) = ((left - blur).floor().max(0.0), right + blur);
+        let own = Rounded::new((left, right), (top as f32, bottom), radius);
+        let casts: Vec<(Rounded, f32, f32)> = (shadows.iter())
+            .map(|&(drop, blur, alpha)| {
+                let cast = Rounded::new((left, right), (top as f32 + drop, bottom + drop), radius);
+                (cast, blur.max(1.0), alpha as f32 / 255.0)
+            })
+            .collect();
+        let reach = |pick: fn(f32, f32) -> f32, edge: f32, sign: f32| {
+            (shadows.iter()).fold(edge, |far, &(drop, blur, _)| {
+                pick(far, edge + drop * sign.max(0.0) + sign * blur)
+            })
+        };
         let (first, last) = (
-            first as usize,
-            (last.ceil().max(0.0) as usize).min(self.area.width),
+            reach(f32::min, top as f32, -1.0).floor(),
+            reach(f32::max, bottom, 1.0).ceil(),
         );
-        for y in rows.filter(|&y| y >= 0) {
+        let wide = shadows.iter().map(|shadow| shadow.1).fold(0.0, f32::max);
+        let (from, to) = ((left - wide).floor() as i32, (right + wide).ceil() as i32);
+        let mut pieces = Vec::new();
+        for y in first as i32..last as i32 {
             let middle = y as f32 + 0.5;
-            let Some(pixels) = self.row(y as usize).get_mut(first..last.max(first)) else {
+            // Столбцы целиком под самим прямоугольником пропускаются.
+            let hole = own
+                .span(middle)
+                .map(|(a, b)| ((a + 1.0).ceil() as i32, (b - 1.0).floor() as i32));
+            let runs = match hole {
+                Some((a, b)) if a < b => vec![(from, a), (b, to)],
+                _ => vec![(from, to)],
+            };
+            for (start, end) in runs {
+                let alphas: Vec<u8> = (start..end)
+                    .map(|x| {
+                        let point = (x as f32 + 0.5, middle);
+                        if own.distance(point) < -1.0 {
+                            return 0;
+                        }
+                        let clear = casts.iter().fold(1.0, |clear, (cast, blur, alpha)| {
+                            let ramp = (0.5 - cast.distance(point) / (2.0 * blur)).clamp(0.0, 1.0);
+                            clear * (1.0 - alpha * ramp * ramp * (3.0 - 2.0 * ramp))
+                        });
+                        ((1.0 - clear) * 255.0) as u8
+                    })
+                    .collect();
+                pieces.push((y, start, alphas));
+            }
+        }
+
+        Self { pieces }
+    }
+
+    /// Накладывает маску на холст цветом `color`.
+    pub(super) fn apply(&self, canvas: &mut Canvas, color: u32) {
+        for (y, start, alphas) in &self.pieces {
+            let Ok(row) = usize::try_from(*y) else {
                 continue;
             };
-            for (column, pixel) in pixels.iter_mut().enumerate() {
-                let point = ((first + column) as f32 + 0.5, middle);
-                if shape.distance(point) < -1.0 {
-                    continue;
+            let pixels = canvas.row(row);
+            let skip = (-start).max(0) as usize;
+            let begin = (*start).max(0) as usize;
+            let Some(pixels) = pixels.get_mut(begin.min(pixels.len())..) else {
+                continue;
+            };
+            for (pixel, &alpha) in pixels.iter_mut().zip(alphas.iter().skip(skip)) {
+                if alpha != 0 {
+                    *pixel = blend(*pixel, color, u32::from(alpha));
                 }
-                let ramp = (0.5 - cast.distance(point) / (2.0 * blur)).clamp(0.0, 1.0);
-                let weight = ramp * ramp * (3.0 - 2.0 * ramp);
-                *pixel = blend(*pixel, color, (weight * alpha as f32) as u32);
             }
         }
     }
+}
 
+impl Canvas<'_> {
     /// Затемняет всю область цветом `color` с непрозрачностью `alpha`, кроме скруглённого
-    /// прямоугольника `hole` (левый и правый край, верх, высота, радиус): его край сглажен.
-    pub(super) fn scrim(
-        &mut self,
-        (color, alpha): (u32, u32),
-        hole: Option<((f32, f32), i32, usize, f32)>,
-    ) {
+    /// прямоугольника `hole`: его край сглажен.
+    pub(super) fn scrim(&mut self, (color, alpha): (u32, u32), hole: Option<Shape>) {
         let hole = hole.map(|((left, right), top, height, radius)| {
-            let shape = (top as f32, top as f32 + height as f32);
-            (Rounded::new((left, right), shape, radius), shape)
+            Rounded::new(
+                (left, right),
+                (top as f32, top as f32 + height as f32),
+                radius,
+            )
         });
         for y in 0..self.area.height {
             let middle = y as f32 + 0.5;
-            let crossed =
-                hole.filter(|(_, (top, bottom))| middle > top - 1.0 && middle < bottom + 1.0);
-            for (x, pixel) in self.row(y).iter_mut().enumerate() {
-                let cover = crossed.map_or(0.0, |(shape, _)| {
-                    (0.5 - shape.distance((x as f32 + 0.5, middle))).clamp(0.0, 1.0)
-                });
+            let span = hole.and_then(|hole| Some((hole, hole.span(middle)?)));
+            let row = self.row(y);
+            let Some((hole, (a, b))) = span else {
+                row.iter_mut()
+                    .for_each(|pixel| *pixel = blend(*pixel, color, alpha));
+                continue;
+            };
+            let (inner, outer) = (
+                (
+                    (a + 1.0).ceil().max(0.0) as usize,
+                    (b - 1.0).floor().max(0.0) as usize,
+                ),
+                (
+                    (a - 1.0).floor().max(0.0) as usize,
+                    (b + 1.0).ceil().max(0.0) as usize,
+                ),
+            );
+            for (x, pixel) in row.iter_mut().enumerate() {
+                if x >= inner.0 && x < inner.1 {
+                    continue;
+                }
+                let cover = match x >= outer.0 && x < outer.1 {
+                    true => (0.5 - hole.distance((x as f32 + 0.5, middle))).clamp(0.0, 1.0),
+                    false => 0.0,
+                };
                 *pixel = blend(*pixel, color, ((1.0 - cover) * alpha as f32) as u32);
             }
         }
@@ -246,6 +330,23 @@ impl Rounded {
             radius: radius.min(half.0).min(half.1).max(0.0),
             half,
         }
+    }
+
+    /// Столбцы, где в строке `y` прямоугольник: левый и правый край; `None` - строка мимо.
+    fn span(&self, y: f32) -> Option<(f32, f32)> {
+        let rise = (y - self.center.1).abs() - (self.half.1 - self.radius);
+        if rise > self.radius {
+            return None;
+        }
+        let inset = match rise > 0.0 {
+            true => self.radius - (self.radius * self.radius - rise * rise).max(0.0).sqrt(),
+            false => 0.0,
+        };
+
+        Some((
+            self.center.0 - self.half.0 + inset,
+            self.center.0 + self.half.0 - inset,
+        ))
     }
 
     fn distance(&self, (x, y): (f32, f32)) -> f32 {

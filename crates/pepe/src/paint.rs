@@ -315,6 +315,8 @@ pub struct Painter {
     document: markdown::Document,
     /// Нарисованная область картинки.
     scaled: image::Scaled,
+    /// Маски теней окошек: место, вид, масштаб, тёмная ли тема.
+    shadows: Vec<((Rect, float::Lift, f32, bool), canvas::Mask)>,
 }
 
 /// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
@@ -353,6 +355,7 @@ impl Painter {
             hover: Hover::Nothing,
             document: markdown::Document::default(),
             scaled: image::Scaled::default(),
+            shadows: Vec::new(),
         }
     }
 

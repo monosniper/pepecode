@@ -500,7 +500,10 @@ impl App {
                     let row = (self.painter)
                         .finder_at(point, scale, (pane, false, count), top)
                         .flatten()
-                        .filter(|&row| row < count);
+                        // В пустом списке на месте первой строки - подсказка о близком имени.
+                        .filter(|&row| {
+                            row < count.max(usize::from(self.find.grep.guess.is_some()))
+                        });
                     let hover = row.map_or(Hover::Nothing, Hover::Line);
 
                     return (hover, row.is_some());

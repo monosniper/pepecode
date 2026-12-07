@@ -2,7 +2,9 @@
 //! поиска по проекту; общие части окошек: клавиша-подсказка, подвал с клавишами, поле ввода по
 //! измеренной ширине, кнопка-значок.
 
-use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Input, Painter, Rect, blend, labels, size};
+use super::{
+    Canvas, FILL_ACTIVE, FILL_HOVER, Face, Input, Painter, Rect, blend, canvas::Mask, labels, size,
+};
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +48,8 @@ const KBD_PAD: f32 = 4.0;
 pub const FOOT: f32 = 28.0;
 const FOOT_PAD: f32 = 12.0;
 const FOOT_GAP: f32 = 12.0;
+/// Сколько масок тени помнит отрисовщик: окошек на экране одновременно немного.
+const SHADOWS: usize = 4;
 /// Курсор поля - брусок шириной 2.
 const CARET: f32 = 2.0;
 
@@ -89,17 +93,28 @@ impl Painter {
 
     /// Рисует поднятую поверхность `rect` возвышения `lift`: тень, кольцо `strong`, заливка
     /// `raised` и верхний свет (в светлых темах - тёмная нижняя кромка).
-    pub(super) fn float(&self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Lift) {
+    pub(super) fn float(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Lift) {
         let theme = self.theme;
         let dark = self.dark();
         let radius = lift.radius() * scale;
         let (left, right, top, height) = (rect.left, rect.right(), rect.top, rect.height);
         let color = if dark { 0 } else { LIGHT_SHADOW };
-        for (drop, blur, deep, light) in lift.shadows() {
-            let alpha = if dark { deep } else { light };
-            let shape = ((left, right), top, height, radius);
-            canvas.shadow(shape, (drop * scale, blur * scale), (color, alpha));
-        }
+        let key = (rect, lift, scale, dark);
+        let at = match self.shadows.iter().position(|(known, _)| *known == key) {
+            Some(at) => at,
+            None => {
+                let shadows = lift.shadows().map(|(drop, blur, deep, light)| {
+                    (drop * scale, blur * scale, if dark { deep } else { light })
+                });
+                let mask = Mask::new(((left, right), top, height, radius), &shadows);
+                if self.shadows.len() >= SHADOWS {
+                    self.shadows.remove(0);
+                }
+                self.shadows.push((key, mask));
+                self.shadows.len() - 1
+            }
+        };
+        self.shadows[at].1.apply(canvas, color);
         let ring = size(1.0, scale);
         let wide = (left - ring as f32, right + ring as f32);
         let outer = (wide, top - ring as i32, height + 2 * ring);
@@ -313,7 +328,7 @@ mod tests {
             height,
         };
         let mut canvas = Canvas::new(&mut pixels, width, area);
-        canvas.shadow(((20.0, 40.0), 20, 20, 4.0), (4.0, 8.0), (0, 0xff));
+        Mask::new(((20.0, 40.0), 20, 20, 4.0), &[(4.0, 8.0, 0xff)]).apply(&mut canvas, 0);
         let at = |pixels: &[u32], x: usize, y: usize| pixels[y * width + x];
         // Под самим прямоугольником пиксели нетронуты, ниже его края - темнее, вдали - нет.
         assert_eq!(at(&pixels, 30, 30), 0xffffff);
@@ -348,5 +363,60 @@ mod tests {
         );
         let end = painter.field_at(Face::Mono, 1.0, 50.0, input(100), 49.0);
         assert!((97..=100).contains(&end));
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    use super::*;
+    use crate::paint::Area;
+
+    #[test]
+    #[ignore = "замер: cargo test --release -- --ignored --nocapture float_time"]
+    fn float_time() {
+        let (width, height) = (1440, 900);
+        let mut pixels = vec![0x202020_u32; width * height];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        let mut painter = Painter::new();
+        let rect = Rect {
+            left: 140.0,
+            top: 60,
+            width: 1160.0,
+            height: 740,
+        };
+        let started = std::time::Instant::now();
+        painter.float(
+            &mut Canvas::new(&mut pixels, width, area),
+            1.0,
+            rect,
+            Lift::High,
+        );
+        println!(
+            "первое окно с маской тени: {:.2} мс",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            let mut canvas = Canvas::new(&mut pixels, width, area);
+            painter.float(&mut canvas, 1.0, rect, Lift::High);
+        }
+        println!(
+            "окно 1160x740, тень из кэша: {:.2} мс",
+            started.elapsed().as_secs_f64() * 1000.0 / 20.0
+        );
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            let mut canvas = Canvas::new(&mut pixels, width, area);
+            painter.scrim(&mut canvas, 1.0, Some((rect, Lift::High)));
+        }
+        println!(
+            "затемнение: {:.2} мс",
+            started.elapsed().as_secs_f64() * 1000.0 / 20.0
+        );
     }
 }

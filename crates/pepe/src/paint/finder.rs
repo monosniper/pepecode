@@ -696,7 +696,11 @@ impl Painter {
         };
         // Подсказка (`pc-pal-hint`): значок, текст, близкое имя и действие.
         let height = size(32.0, scale);
-        canvas.round((left, right), top, height, 6.0 * scale, self.raised_hover());
+        let fill = match self.hover == Hover::Line(0) {
+            true => self.raised_active(),
+            false => self.raised_hover(),
+        };
+        canvas.round((left, right), top, height, 6.0 * scale, fill);
         let x = left + 12.0 * scale;
         let icon_top = Face::Icon.centered(top, height, scale);
         self.sign(canvas, scale, icons::INFO, x, icon_top, theme.dim);
