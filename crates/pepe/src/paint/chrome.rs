@@ -854,8 +854,14 @@ impl Painter {
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let side = super::size(BUTTON, scale);
         let top = (height - side) as i32 / 2;
+        // Переключатель из одного варианта не показывается.
+        let shown = if head.segments.len() > 1 {
+            head.segments
+        } else {
+            &[]
+        };
         let places = self.segments(scale, head);
-        for (index, ((label, count), place)) in head.segments.iter().zip(places).enumerate() {
+        for (index, ((label, count), place)) in shown.iter().zip(places).enumerate() {
             let hovered = self.hover == Hover::Head(HeadSpot::Segment(index));
             let ghost = Ghost {
                 rect: Rect {
