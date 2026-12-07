@@ -191,13 +191,13 @@ impl App {
                     row(
                         "Размер шрифта",
                         "Весь интерфейс крупнее или мельче вместе с ним · от 8 до 40",
-                        Control::Stepper(size.to_string()),
+                        Control::Stepper(size.to_string(), at_ends(size)),
                         Act::FontSize,
                     ),
                     row(
                         "Размер шрифта кода",
                         "Только текст в редакторе · Ctrl+колесо, Ctrl+0 - как у интерфейса",
-                        Control::Stepper(now.code_size().to_string()),
+                        Control::Stepper(now.code_size().to_string(), at_ends(now.code_size())),
                         Act::CodeSize,
                     ),
                     row(
@@ -706,6 +706,13 @@ fn script(command: &str) -> Option<String> {
         .split_whitespace()
         .find(|word| scripts.iter().any(|extension| word.ends_with(extension)))
         .map(str::to_owned)
+}
+
+/// Отключены ли "−" и "+" у размера шрифта `size`: он на пределе `FONT_SIZES`.
+fn at_ends(size: f32) -> [bool; 2] {
+    let sizes = settings::FONT_SIZES;
+
+    [size <= *sizes.start(), size >= *sizes.end()]
 }
 
 /// Размер кода после шага `step` от `now`: целые пункты в пределах `CODE_SIZES`.

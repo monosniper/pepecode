@@ -1,9 +1,7 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
 //! редактор.
 
-use winit::window::CursorIcon;
-
-use super::{Canvas, Face, Painter, Rect, Target, blend, button::Ghost, icons};
+use super::{Canvas, Face, Painter, Rect, Target, blend, button::Ghost, hits::Role, icons};
 use crate::picture::Picture;
 
 /// Высота заголовка (`size-titlebar`).
@@ -107,10 +105,10 @@ impl Painter {
                     },
                     radius: 6.0,
                     surface: theme.chrome,
-                    target: match kind == Button::Branch && !heading.checkout {
-                        true => Target::Nothing,
-                        false => Target::Title(kind),
-                    },
+                    target: Target::Title(kind),
+                    role: Role::Button,
+                    // Без переключения веток кнопка ветки только показывает ветку.
+                    disabled: kind == Button::Branch && !heading.checkout,
                 };
                 self.ghost(canvas, scale, ghost, false, theme.muted);
             }
@@ -175,7 +173,7 @@ impl Painter {
                 width: round as f32,
                 height: round,
             };
-            self.hit(canvas, place, Target::Title(button), CursorIcon::Pointer);
+            self.hit(canvas, place, Target::Title(button), Role::Button);
             let fill = super::on_frame(&theme, alpha);
             canvas.round((center - half, center + half), round_top, round, half, fill);
             let color = if hovered == Some(button) {
@@ -284,6 +282,7 @@ pub(super) fn cross(canvas: &mut Canvas, (x, y): (f32, f32), half: f32, scale: f
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winit::window::CursorIcon;
 
     #[test]
     fn shrinking_averages_and_keeps_transparency() {
@@ -351,12 +350,17 @@ mod tests {
             Some(Target::Title(Button::Branch))
         );
         assert!(project.1 < branch.0);
-        // Ветку не переключают: её кнопка не нажимается.
+        // Ветку не переключают: её кнопка отключена.
         let fixed = Heading {
             checkout: false,
             ..heading
         };
-        assert_eq!(at(&mut painter, fixed, middle_x), None);
+        assert_eq!(
+            at(&mut painter, fixed, middle_x),
+            Some(Target::Title(Button::Branch))
+        );
+        let aim = painter.hits().aim((middle_x, middle));
+        assert_eq!((aim.hot, aim.icon), (Target::Nothing, CursorIcon::Default));
         // Без ветки её кнопки нет.
         let alone = Heading {
             branch: "",

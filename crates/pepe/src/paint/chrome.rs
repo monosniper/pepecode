@@ -7,12 +7,11 @@ use std::{
 
 use pepe_core::{Editor, Tree};
 
-use winit::window::CursorIcon;
-
 use super::{
     Area, Canvas, Face, FieldSpot, Input, Painter, Rect, Target,
     button::Ghost,
     field::{Frame, Look},
+    hits::Role,
     icons,
 };
 
@@ -401,14 +400,18 @@ impl Painter {
                 width: right - left,
                 height: tab,
             };
-            let pointer = CursorIcon::Pointer;
-            self.hit(canvas, place, Target::Tab(first + index, false), pointer);
+            self.hit(canvas, place, Target::Tab(first + index, false), Role::Tab);
             let cross = Rect {
                 left: close,
                 width: right - close,
                 ..place
             };
-            self.hit(canvas, cross, Target::Tab(first + index, true), pointer);
+            self.hit(
+                canvas,
+                cross,
+                Target::Tab(first + index, true),
+                Role::Button,
+            );
             let hovered = matches!(self.hover, Target::Tab(tab, _) if tab == first + index);
             let color = if index == active {
                 // Скругление сверху: низ уходит за край полосы.
@@ -629,7 +632,7 @@ impl Painter {
                 width: width as f32,
                 height: row_height,
             };
-            self.hit(canvas, line, Target::Row(row), CursorIcon::Pointer);
+            self.hit(canvas, line, Target::Row(row), Role::Item);
             if row == picked {
                 canvas.round(place, y, row_height, radius, theme.picked);
             } else if self.hover == Target::Row(row) {
@@ -718,7 +721,7 @@ impl Painter {
                 height: row_height,
             };
             if renamed.is_none() {
-                self.hit(canvas, line_rect, Target::Row(index), CursorIcon::Pointer);
+                self.hit(canvas, line_rect, Target::Row(index), Role::Item);
                 if selected == Some(index) {
                     canvas.round(place, top, row_height, radius, theme.picked);
                 } else if shown == Some(&node.path) {
@@ -950,6 +953,9 @@ impl Painter {
                 radius: 6.0,
                 surface: theme.chrome,
                 target: Target::Head(HeadSpot::Segment(index)),
+                role: Role::Toggle,
+                // Щелчок по показанному дереву ничего не делает.
+                disabled: index == 0 && index == head.on,
             };
             let color = self.ghost(canvas, scale, ghost, index == head.on, theme.muted);
             let left = place.0 + SEGMENT_PAD * scale;
@@ -975,6 +981,8 @@ impl Painter {
                 radius: 4.0,
                 surface: theme.chrome,
                 target: Target::Head(HeadSpot::Add),
+                role: Role::Button,
+                disabled: false,
             };
             let color = self.ghost(canvas, scale, ghost, false, theme.muted);
             let sign = left + (side as f32 - self.sign_width(scale, icons::ADD)) / 2.0;
@@ -1006,6 +1014,8 @@ impl Painter {
             radius: 4.0,
             surface: theme.chrome,
             target: Target::Footer,
+            role: Role::Button,
+            disabled: false,
         };
         let color = self.ghost(canvas, scale, ghost, false, theme.muted);
         let sign_left = left + SEGMENT_PAD * scale;
@@ -1375,17 +1385,14 @@ mod tests {
         );
         let at = |painter: &Painter, line: usize, x: f64| {
             let hit = painter.hits().at((x, (line * row) as f64 + 12.0));
-            hit.map(|hit| (hit.target, hit.icon))
+            hit.map(|hit| (hit.target, hit.role))
         };
         assert_eq!(
             at(&painter, 1, 100.0),
-            Some((Target::Field(0), CursorIcon::Text))
+            Some((Target::Field(0), Role::Input))
         );
         assert_eq!(at(&painter, 2, 100.0), None);
-        assert_eq!(
-            at(&painter, 3, 100.0),
-            Some((Target::Row(1), CursorIcon::Pointer))
-        );
+        assert_eq!(at(&painter, 3, 100.0), Some((Target::Row(1), Role::Item)));
         // Переименование - на месте строки, без ошибки строк не прибавляется.
         let rename = TreeEdit {
             at: 1,
@@ -1406,11 +1413,8 @@ mod tests {
         );
         assert_eq!(
             at(&painter, 1, 100.0),
-            Some((Target::Field(0), CursorIcon::Text))
+            Some((Target::Field(0), Role::Input))
         );
-        assert_eq!(
-            at(&painter, 0, 100.0),
-            Some((Target::Row(0), CursorIcon::Pointer))
-        );
+        assert_eq!(at(&painter, 0, 100.0), Some((Target::Row(0), Role::Item)));
     }
 }

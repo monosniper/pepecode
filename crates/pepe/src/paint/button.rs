@@ -1,25 +1,25 @@
 //! Кнопка без рамки (`pc-btn-ghost`) - один элемент на все места: подложка по состоянию (под
 //! указателем `fill-hover`, включённая `fill-active`) и цвет знака или надписи на ней. Кнопка
-//! сама оставляет своё место в карте кадра с рукой; подсвечена, когда она под указателем.
+//! сама оставляет своё место в карте кадра со своей ролью; подсвечена, когда она под указателем.
 
-use winit::window::CursorIcon;
+use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, Target, blend, hits::Role};
 
-use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, Target, blend};
-
-/// Место кнопки: прямоугольник, скругление при масштабе 1, цвет поверхности под кнопкой и что
-/// это за кнопка в карте кадра.
+/// Место кнопки: прямоугольник, скругление при масштабе 1, цвет поверхности под кнопкой, что
+/// это за кнопка в карте кадра, её роль (кнопка или переключатель) и отключена ли она.
 #[derive(Clone, Copy)]
 pub(super) struct Ghost {
     pub rect: Rect,
     pub radius: f32,
     pub surface: u32,
     pub target: Target,
+    pub role: Role,
+    pub disabled: bool,
 }
 
 impl Painter {
     /// Рисует подложку кнопки `ghost` под указателем или включённой (`on`) и оставляет её
     /// в карте кадра; возвращает цвет её знака или надписи: `text` у подсвеченной и включённой,
-    /// `rest` у остальных.
+    /// `disabled` темы у отключённой, `rest` у остальных.
     pub(super) fn ghost(
         &mut self,
         canvas: &mut Canvas,
@@ -28,15 +28,12 @@ impl Painter {
         on: bool,
         rest: u32,
     ) -> u32 {
-        // Кнопка без действия (`Target::Nothing`) в карту не попадает и не подсвечивается.
-        let live = ghost.target != Target::Nothing;
-        if live {
-            self.hit(canvas, ghost.rect, ghost.target, CursorIcon::Pointer);
-        }
-        let lit = live && self.hover == ghost.target;
-        let alpha = match (lit, on) {
+        let (target, disabled) = (ghost.target, ghost.disabled);
+        self.hit_off(canvas, ghost.rect, target, ghost.role, disabled);
+        let alpha = match (self.hover == target, on) {
             (_, true) => FILL_ACTIVE,
             (true, false) => FILL_HOVER,
+            _ if disabled => return self.theme.disabled,
             _ => return rest,
         };
         let rect = ghost.rect;
@@ -96,6 +93,8 @@ mod tests {
             radius: 4.0,
             surface: theme.raised,
             target: Target::Footer,
+            role: Role::Button,
+            disabled: false,
         };
         let mut paint = |(lit, on)| {
             let hover = if lit { Target::Footer } else { Target::Nothing };
@@ -111,8 +110,8 @@ mod tests {
             );
             let hit = painter.hits().at((20.0, 15.0)).cloned();
             assert_eq!(
-                hit.map(|hit| (hit.target, hit.icon)),
-                Some((Target::Footer, CursorIcon::Pointer))
+                hit.map(|hit| (hit.target, hit.role)),
+                Some((Target::Footer, Role::Button))
             );
             (color, pixels[15 * width + 20])
         };

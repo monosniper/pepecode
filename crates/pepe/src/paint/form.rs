@@ -3,12 +3,11 @@
 //! сеткой в 1-4 колонки, строки 32 в рамке колонкой не шире 760 с полями, кнопками и сегментами.
 //! Подписи - Onest по измеренной ширине.
 
-use winit::window::CursorIcon;
-
 use super::{
     Area, Canvas, Face, FieldSpot, Input, Painter, Rect, Target, blend,
     button::Ghost,
     field::{Frame as FieldFrame, Look},
+    hits::Role,
     icons, size,
 };
 
@@ -26,8 +25,8 @@ pub enum Control {
     Value(String),
     /// Кнопка с надписью.
     Button(String),
-    /// Значение с кнопками "−" и "+".
-    Stepper(String),
+    /// Значение с кнопками "−" и "+" и отключены ли они: значение на пределе.
+    Stepper(String, [bool; 2]),
     /// Сегменты и номер включённого.
     Segments(Vec<String>, usize),
     /// Карточки тем или стилей и номер выбранной.
@@ -258,7 +257,7 @@ fn control_edges(painter: &mut Painter, control: &Control, right: f32, scale: f3
             (painter.measure(Face::Body, value, scale) + 2.0 * pad).max(VALUE_MIN * scale)
         }
         Control::Button(label) => painter.measure(Face::Strong, label, scale) + 2.0 * pad,
-        Control::Stepper(_) => STEPPER * scale,
+        Control::Stepper(..) => STEPPER * scale,
         Control::Segments(items, _) => {
             let items: f32 = (items.iter())
                 .map(|item| painter.measure(Face::Body, item, scale) + 2.0 * pad)
@@ -388,7 +387,7 @@ impl Painter {
                 height: row,
             };
             let target = Target::Form(Spot::Section(index));
-            self.hit(canvas, line, target, CursorIcon::Pointer);
+            self.hit(canvas, line, target, Role::Item);
             let chosen = index == form.section;
             let fill = match () {
                 _ if chosen => Some(super::on_frame(&theme, super::FILL_SELECTED)),
@@ -415,7 +414,7 @@ impl Painter {
             height: height.saturating_sub(foot as usize),
         };
         let target = Target::Form(Spot::File);
-        self.hit(canvas, file_spot, target, CursorIcon::Pointer);
+        self.hit(canvas, file_spot, target, Role::Button);
         canvas.fill(0.0, frame.nav, foot as i32, size(1.0, scale), theme.hair);
         let caption_top = foot as i32 + (12.0 * scale) as i32;
         self.write(
@@ -537,6 +536,8 @@ impl Painter {
             radius: 6.0,
             surface: theme.background,
             target: Target::Form(Spot::Close),
+            role: Role::Button,
+            disabled: false,
         };
         self.icon_button(canvas, scale, icons::CLOSE, ghost, false);
     }
@@ -553,7 +554,6 @@ impl Painter {
     ) {
         let theme = self.theme;
         let lit = part.is_some();
-        let pointer = CursorIcon::Pointer;
         let spot = |part| Target::Form(Spot::Row(index, part));
         match &row.control {
             Control::Group => {
@@ -584,7 +584,7 @@ impl Painter {
                         width,
                         height: height as usize,
                     };
-                    self.hit(canvas, place, spot(Some(at)), pointer);
+                    self.hit(canvas, place, spot(Some(at)), Role::Toggle);
                     let hovered = part == Some(Some(at));
                     let focus = picked && at == *selected;
                     self.card(
@@ -617,16 +617,16 @@ impl Painter {
                 let high = size(CONTROL, scale);
                 // У значения с кнопками и сегментов нажимается только сам контрол.
                 match control {
-                    Control::Stepper(_) => {
+                    Control::Stepper(_, off) => {
                         let half = (to - from) / 2.0;
-                        for part in 0..2 {
+                        for (part, &off) in off.iter().enumerate() {
                             let place = Rect {
                                 left: from + part as f32 * half,
                                 top: control_top,
                                 width: half,
                                 height: high,
                             };
-                            self.hit(canvas, place, spot(Some(part)), pointer);
+                            self.hit_off(canvas, place, spot(Some(part)), Role::Button, off);
                         }
                     }
                     Control::Segments(items, _) => {
@@ -638,7 +638,7 @@ impl Painter {
                                 width: right - left,
                                 height: high,
                             };
-                            self.hit(canvas, place, spot(Some(part)), pointer);
+                            self.hit(canvas, place, spot(Some(part)), Role::Toggle);
                         }
                     }
                     _ => {
@@ -648,7 +648,11 @@ impl Painter {
                             width: wide,
                             height: tall,
                         };
-                        self.hit(canvas, place, spot(None), pointer);
+                        let role = match control {
+                            Control::Toggle(_) | Control::Tile(_) => Role::Toggle,
+                            _ => Role::Button,
+                        };
+                        self.hit(canvas, place, spot(None), role);
                     }
                 }
                 // Подпись и мелко за ней пояснение или состояние - в одну строку.
@@ -786,7 +790,7 @@ impl Painter {
                     theme.text,
                 );
             }
-            Control::Stepper(value) => {
+            Control::Stepper(value, off) => {
                 ringed(
                     canvas,
                     (from, to),
@@ -814,7 +818,11 @@ impl Painter {
                     } else {
                         to - 6.0 * scale - self.sign_width(scale, sign)
                     };
-                    let color = if hovered { theme.text } else { theme.dim };
+                    let color = match () {
+                        _ if off[index] => theme.disabled,
+                        _ if hovered => theme.text,
+                        _ => theme.dim,
+                    };
                     self.sign(
                         canvas,
                         scale,
@@ -1117,7 +1125,7 @@ mod tests {
         let rows = [
             row(Control::Group),
             row(Control::Cards(vec![card; 7], 0)),
-            row(Control::Stepper("13".into())),
+            row(Control::Stepper("13".into(), [false, true])),
             row(Control::Segments(
                 vec!["Изменённые строки".into(), "Весь проект".into()],
                 0,

@@ -3,11 +3,9 @@
 //! (первой строкой может идти имя файла плашкой кода), список файлов с флажками, подпись и ряд
 //! кнопок: тихие и опасная слева, вторичная и основная справа, выбранная клавишами - в кольце.
 
-use winit::window::CursorIcon;
-
 use super::{
     Area, Canvas, FILL_HOVER, Face, Layer, Painter, Rect, Target, blend, button::Ghost,
-    float::Lift, icons, size,
+    float::Lift, hits, icons, size,
 };
 
 /// Размеры доски при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка
@@ -267,6 +265,8 @@ impl Painter {
                 radius: 4.0,
                 surface: theme.raised,
                 target: Target::Modal(ModalSpot::Close),
+                role: hits::Role::Button,
+                disabled: false,
             };
             self.icon_button(canvas, scale, icons::CLOSE, ghost, false);
         }
@@ -323,6 +323,8 @@ impl Painter {
                         radius: 6.0,
                         surface: theme.raised,
                         target,
+                        role: hits::Role::Button,
+                        disabled: false,
                     };
                     let color = self.ghost(canvas, scale, ghost, false, theme.text);
                     if role == Role::Danger {
@@ -332,7 +334,7 @@ impl Painter {
                     }
                 }
                 Role::Secondary => {
-                    self.hit(canvas, *rect, target, CursorIcon::Pointer);
+                    self.hit(canvas, *rect, target, hits::Role::Button);
                     canvas.round(span, rect.top, rect.height, radius, theme.control);
                     let fill = match hovered {
                         true => blend(theme.raised, theme.text, FILL_HOVER),
@@ -343,7 +345,7 @@ impl Painter {
                     theme.text
                 }
                 Role::Primary => {
-                    self.hit(canvas, *rect, target, CursorIcon::Pointer);
+                    self.hit(canvas, *rect, target, hits::Role::Button);
                     let fill = match hovered {
                         true => theme.primary_hover,
                         false => theme.primary,
@@ -421,7 +423,7 @@ impl Painter {
                 height: row,
             };
             let target = Target::Modal(ModalSpot::Check(index));
-            self.hit(canvas, rect, target, CursorIcon::Pointer);
+            self.hit(canvas, rect, target, hits::Role::Toggle);
             let hovered = self.hover == target;
             if hovered {
                 let fill = blend(theme.inset, theme.text, FILL_HOVER);
@@ -532,7 +534,7 @@ mod tests {
         assert_eq!(place.buttons[0].left, place.rect.left + PAD_SIDE);
         let mut pixels = vec![0; 1000 * 700];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 1000);
-        painter.zone(&canvas, super::super::Zone::Pane, CursorIcon::Text);
+        painter.zone(&canvas, super::super::Zone::Pane, hits::Role::Text);
         painter.modal(&mut canvas, 1.0, &dialog);
         let y = f64::from(primary.top) + 10.0;
         let hit = |x: f32| painter.hits().at((f64::from(x), y)).map(|hit| hit.target);

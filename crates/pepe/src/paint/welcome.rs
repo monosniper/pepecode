@@ -4,10 +4,9 @@
 
 use std::path::PathBuf;
 
-use winit::window::CursorIcon;
-
 use super::{
-    Area, Canvas, Face, Painter, Rect, Target, blend, button::Ghost, icons, size, title::shrink,
+    Area, Canvas, Face, Painter, Rect, Target, blend, button::Ghost, hits::Role, icons, size,
+    title::shrink,
 };
 
 /// Размеры доски при масштабе 1: колонка 680 с полями 24, отступ сверху 48, знак 88, кнопка
@@ -132,6 +131,8 @@ impl Painter {
                 radius: 4.0,
                 surface: theme.background,
                 target: Target::Empty(index),
+                role: Role::Button,
+                disabled: false,
             };
             let color = self.ghost(canvas, scale, ghost, false, theme.muted);
             let at = (left, Face::Body.centered(top, row, scale));
@@ -205,7 +206,7 @@ impl Painter {
             width: to - from,
             height: tall,
         };
-        self.hit(canvas, button, Target::Welcome(0), CursorIcon::Pointer);
+        self.hit(canvas, button, Target::Welcome(0), Role::Button);
         let fill = match pointed == Some(0) {
             true => theme.primary_hover,
             false => theme.primary,
@@ -301,12 +302,7 @@ impl Painter {
                 width: place.1 - place.0,
                 height: row,
             };
-            self.hit(
-                canvas,
-                line,
-                Target::Welcome(index + 1),
-                CursorIcon::Pointer,
-            );
+            self.hit(canvas, line, Target::Welcome(index + 1), Role::Item);
             let fill = match () {
                 _ if picked == index + 1 => Some(blend(theme.background, theme.accent, 0x29)),
                 _ if pointed == Some(index + 1) => {
@@ -418,7 +414,7 @@ mod tests {
         let places: Vec<Rect> = (0..EMPTY_KEYS.len())
             .map(|item| {
                 let hit = painter.hits().find(Target::Empty(item)).expect("пункт");
-                assert_eq!(hit.icon, CursorIcon::Pointer);
+                assert_eq!(hit.role, Role::Button);
                 hit.rect
             })
             .collect();

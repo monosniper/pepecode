@@ -1936,6 +1936,7 @@ fn paint_views(
             name: &name,
             summary: &summary,
             button: &button,
+            busy: view.unpacking,
             entries: view.entries(),
             top: view.scroll.top(),
             notice: notice.as_ref(),

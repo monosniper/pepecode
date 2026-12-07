@@ -6,9 +6,7 @@ use std::path::Path;
 use super::{App, view::PictureView};
 use crate::paint::{Target, Zoom};
 
-/// Пределы масштаба и шаг кнопки.
-pub(super) const LEAST: f32 = 0.02;
-pub(super) const MOST: f32 = 32.0;
+/// Шаг кнопки.
 const STEP: f32 = 1.25;
 /// Во сколько раз меняет масштаб одна строка прокрутки колеса или тачпада.
 const PER_LINE: f32 = 1.08;
@@ -179,8 +177,8 @@ fn zoomed(
     room: (usize, usize),
     size: (usize, usize),
 ) -> Zoom {
-    let old = zoom.scale.clamp(LEAST, MOST);
-    let scale = (old * factor).clamp(LEAST, MOST);
+    let old = zoom.scale.clamp(Zoom::LEAST, Zoom::MOST);
+    let scale = (old * factor).clamp(Zoom::LEAST, Zoom::MOST);
     let middle = (room.0 as f64 / 2.0, room.1 as f64 / 2.0);
     let (old, new) = (f64::from(old), f64::from(scale));
     let point = (
@@ -237,6 +235,8 @@ mod tests {
             center: (5.0, 5.0),
         };
         let zoom = zoomed(start, 2.0, (0.0, 0.0), (0, 0), (10, 10));
-        assert!(zoom.scale >= LEAST && zoom.center.0.is_finite() && zoom.center.1.is_finite());
+        assert!(
+            zoom.scale >= Zoom::LEAST && zoom.center.0.is_finite() && zoom.center.1.is_finite()
+        );
     }
 }

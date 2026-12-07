@@ -15,7 +15,6 @@ use cosmic_text::{
     SwashCache, Wrap, fontdb,
 };
 use pepe_core::{Cursor, Editor};
-use winit::window::CursorIcon;
 
 use crate::{
     picture::Picture,
@@ -60,7 +59,7 @@ pub use chrome::{
 pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Spot};
-pub use hits::{Hits, Layer, Tip, Zone};
+pub use hits::{Aim, Hits, Layer, Tip, Zone};
 pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon, kind as file_kind};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
@@ -762,7 +761,7 @@ impl Painter {
                 width: right - track,
                 height,
             };
-            self.hit(canvas, bar, Target::Scrollbar, CursorIcon::Pointer);
+            self.hit(canvas, bar, Target::Scrollbar, hits::Role::Scrollbar);
         }
         canvas.fill(track + inset, right - inset, caret, thick, theme.accent);
         // Ошибки поверх предупреждений; отметка ловит указатель на полосу шире себя.
@@ -785,7 +784,7 @@ impl Painter {
                     error,
                 };
                 let target = Target::Mark(start.line);
-                self.hit_tip(canvas, place, target, CursorIcon::Pointer, Some(tip));
+                self.hit_tip(canvas, place, target, hits::Role::Marker, tip);
             }
         }
     }
@@ -1922,8 +1921,8 @@ mod tests {
         let height = tall(4);
         // Номера 44, знак реализаций 18, git-полоса 8, свёртка 14, отступ 6.
         assert!(height > 30);
-        let at = |x, y| painter.hits().at((x, y)).map(|hit| (hit.target, hit.icon));
-        let (sign, text) = (CursorIcon::Pointer, CursorIcon::Text);
+        let at = |x, y| painter.hits().at((x, y)).map(|hit| (hit.target, hit.role));
+        let (sign, text) = (hits::Role::Button, hits::Role::Text);
         assert_eq!(at(77.0, 10.0), Some((Target::Fold(0), sign)));
         assert_eq!(at(69.0, 10.0), Some((Target::Text, text)));
         assert_eq!(at(85.0, 10.0), Some((Target::Text, text)));

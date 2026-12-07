@@ -1,9 +1,7 @@
 //! Общие части вкладок просмотра: полоса над просмотром (имя, сведения, кнопки), пилюля
 //! сведений в углу и надпись посреди просмотра (нетекстовый файл, ход и ошибки загрузки).
 
-use winit::window::CursorIcon;
-
-use super::{Canvas, Face, Painter, Rect, Target, float::Lift, size};
+use super::{Canvas, Face, Painter, Rect, Target, float::Lift, hits::Role, size};
 
 /// Высота полосы над просмотром (`size-head`).
 pub const VIEW_BAR: f32 = 36.0;
@@ -131,7 +129,7 @@ impl Painter {
             }
         }
         for (index, (place, &(sign, label))) in places.iter().zip(bar.actions).enumerate() {
-            self.hit(canvas, *place, Target::Bar(index), CursorIcon::Pointer);
+            self.hit(canvas, *place, Target::Bar(index), Role::Button);
             if self.hover == Target::Bar(index) {
                 let edges = (place.left, place.right());
                 canvas.round(edges, place.top, place.height, 4.0 * scale, theme.hover);

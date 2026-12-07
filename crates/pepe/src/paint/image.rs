@@ -3,10 +3,9 @@
 
 use std::sync::{Arc, Weak};
 
-use winit::window::CursorIcon;
-
 use super::{
-    Canvas, Face, Layer, Painter, Rect, Target, blend, button::Ghost, float::Lift, icons, size,
+    Canvas, Face, Layer, Painter, Rect, Target, blend, button::Ghost, float::Lift, hits::Role,
+    icons, size,
 };
 use crate::picture::Picture;
 
@@ -32,6 +31,12 @@ const PLAY: f32 = 64.0;
 pub struct Zoom {
     pub scale: f32,
     pub center: (f64, f64),
+}
+
+impl Zoom {
+    /// Пределы масштаба.
+    pub const LEAST: f32 = 0.02;
+    pub const MOST: f32 = 32.0;
 }
 
 /// Ключ нарисованной области: её размер, масштаб, середина и кадр анимации.
@@ -136,11 +141,18 @@ impl Painter {
         let (frame, places) = self.zoom_places(scale, room);
         let canvas = &mut canvas.above(Layer::Over);
         self.float(canvas, scale, frame, Lift::Low);
+        // Мельче и крупнее отключены на пределе масштаба.
         let ghost = |rect, radius, index| Ghost {
             rect,
             radius,
             surface: theme.raised,
             target: Target::Zoom(index),
+            role: Role::Button,
+            disabled: match index {
+                0 => zoom <= Zoom::LEAST,
+                2 => zoom >= Zoom::MOST,
+                _ => false,
+            },
         };
         let [minus, percent, plus, fit] = places;
         self.icon_button(canvas, scale, icons::MINUS, ghost(minus, 4.0, 0), false);
@@ -186,6 +198,8 @@ impl Painter {
             radius: radius / scale,
             surface: theme.raised,
             target: Target::Play,
+            role: Role::Button,
+            disabled: false,
         };
         self.ghost(canvas, scale, ghost, false, theme.text);
         // Треугольник 24 со сдвигом вправо на 4, как значок в макете.
@@ -267,7 +281,7 @@ impl Painter {
             width: room.0 as f32,
             height: room.1,
         };
-        self.hit(canvas, whole, Target::Picture, CursorIcon::Grab);
+        self.hit(canvas, whole, Target::Picture, Role::Drag);
         // Черта вокруг картинки (`line-hair`), снаружи от неё.
         let scale_of = f64::from(zoom.scale);
         let left = room.0 as f64 / 2.0 - zoom.center.0 * scale_of;
@@ -347,7 +361,7 @@ mod tests {
             );
         };
         let at =
-            |painter: &Painter, point| painter.hits().at(point).map(|hit| (hit.target, hit.icon));
+            |painter: &Painter, point| painter.hits().at(point).map(|hit| (hit.target, hit.role));
         paint(&mut painter, false);
         let (_, places) = painter.zoom_places(1.0, (width, height));
         for (index, place) in places.iter().enumerate() {
@@ -360,7 +374,7 @@ mod tests {
         }
         assert_eq!(
             at(&painter, (10.0, 10.0)),
-            Some((Target::Picture, CursorIcon::Grab))
+            Some((Target::Picture, Role::Drag))
         );
         // Кнопка проигрывания - посередине кадра видео.
         paint(&mut painter, true);

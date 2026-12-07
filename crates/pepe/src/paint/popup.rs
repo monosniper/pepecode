@@ -1,12 +1,11 @@
 //! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
-use winit::window::CursorIcon;
-
 use super::{
     Area, Canvas, Face, Layer, Painter, Rect, Target,
     button::Ghost,
     draw_tinted,
     float::{FOOT, Lift},
+    hits::Role,
     labels, size,
 };
 use crate::syntax::Span;
@@ -242,6 +241,8 @@ impl Painter {
                         radius: 4.0,
                         surface: theme.raised,
                         target: Target::Popup(PopupSpot::Filter(index)),
+                        role: Role::Toggle,
+                        disabled: false,
                     };
                     let color = self.ghost(canvas, scale, ghost, *on, theme.dim);
                     let at = (
@@ -316,7 +317,7 @@ impl Painter {
                 ..rect
             };
             let target = Target::Popup(PopupSpot::Row(index));
-            self.hit(canvas, line, target, CursorIcon::Pointer);
+            self.hit(canvas, line, target, Role::Item);
             self.popup_row(canvas, scale, &view, (&frame, y), (index, row));
         }
     }

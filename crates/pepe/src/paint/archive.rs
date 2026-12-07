@@ -1,9 +1,9 @@
 //! Вкладка архива: карточка (значок, имя, сведения, кнопка распаковки) и таблица файлов
 //! с шапкой "Имя / Размер".
 
-use winit::window::CursorIcon;
-
-use super::{Area, Canvas, Face, Notice, Painter, Rect, Target, icons, row_height, size};
+use super::{
+    Area, Canvas, Face, Notice, Painter, Rect, Target, hits::Role, icons, row_height, size,
+};
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
 const MARGIN: f32 = 16.0;
@@ -24,6 +24,8 @@ pub struct ArchiveSheet<'a> {
     pub name: &'a str,
     pub summary: &'a str,
     pub button: &'a str,
+    /// Идёт распаковка: кнопка отключена.
+    pub busy: bool,
     /// Файлы: путь и подпись размера.
     pub entries: &'a [(String, String)],
     /// Прокрутка таблицы в строках.
@@ -79,7 +81,7 @@ impl Painter {
             width: width as f32,
             height,
         };
-        self.hit(canvas, whole, Target::Nothing, CursorIcon::Default);
+        self.hit(canvas, whole, Target::Nothing, Role::Area);
         let margin = MARGIN * scale;
         let (left, right) = (margin, width as f32 - margin);
         let ring = size(1.0, scale);
@@ -129,7 +131,7 @@ impl Painter {
         );
         // Кнопка распаковки (`pc-btn-primary`): под указателем ярче.
         let button = self.unpack_place(scale, width, sheet.button);
-        self.hit(canvas, button, Target::Unpack, CursorIcon::Pointer);
+        self.hit_off(canvas, button, Target::Unpack, Role::Button, sheet.busy);
         let fill = match self.hover == Target::Unpack {
             true => theme.primary_hover,
             false => theme.primary,
@@ -241,6 +243,7 @@ mod tests {
             name: "a.zip",
             summary: "ZIP · 2 файла",
             button: "Распаковать в папку a/",
+            busy: false,
             entries: &entries,
             top: 0.0,
             notice: None,

@@ -1,11 +1,10 @@
 //! Окошко выбора ветки под кнопкой ветки в заголовке: строка набора, группы веток, подвал.
 
-use winit::window::CursorIcon;
-
 use super::{
     Canvas, Face, FieldSpot, Input, Layer, Painter, Rect, Target,
     field::Look,
     float::{FOOT, Lift},
+    hits::Role,
     icons, size,
 };
 
@@ -162,7 +161,7 @@ impl Painter {
                         width: sides.1 - sides.0,
                         height: row,
                     };
-                    self.hit(list, line, Target::Line(index), CursorIcon::Pointer);
+                    self.hit(list, line, Target::Line(index), Role::Item);
                     let fill = match (index == view.picked, self.hover == Target::Line(index)) {
                         (true, _) => Some(self.raised_picked()),
                         (false, true) => Some(self.raised_hover()),
@@ -226,7 +225,7 @@ mod tests {
                 width: width as f32,
                 height: 24,
             };
-            painter.hit(&canvas, row, Target::Row(y / 24), CursorIcon::Pointer);
+            painter.hit(&canvas, row, Target::Row(y / 24), Role::Item);
         }
         let mut lines: Vec<BranchLine> = vec![BranchLine::Group("Локальные")];
         lines.extend((0..9).map(|_| BranchLine::Branch("main", false, &[])));

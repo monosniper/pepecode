@@ -1,10 +1,9 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, код с подсветкой и описание по
 //! разметке Markdown.
 
-use winit::window::CursorIcon;
-
 use super::{
-    Canvas, Face, Layer, Painter, Rect, Target, draw_slanted, draw_tinted, float::Lift, icons, size,
+    Canvas, Face, Layer, Painter, Rect, Target, draw_slanted, draw_tinted, float::Lift, hits::Role,
+    icons, size,
 };
 use crate::{
     markdown::{Block, Kind},
@@ -417,7 +416,7 @@ impl Painter {
             height,
         };
         self.float(canvas, scale, rect, Lift::Low);
-        self.hit(canvas, rect, Target::Info, CursorIcon::Default);
+        self.hit(canvas, rect, Target::Info, Role::Area);
         let mut y = top;
         let x = left + pad_x;
         let count = parts.len();
@@ -534,7 +533,7 @@ impl Painter {
                 width,
                 height: body,
             };
-            self.hit(canvas, rect, target, CursorIcon::Pointer);
+            self.hit(canvas, rect, target, Role::Link);
             self.info_links.push(url.clone());
         }
     }

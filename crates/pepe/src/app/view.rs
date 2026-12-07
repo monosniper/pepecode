@@ -43,7 +43,7 @@ impl PictureView {
         let size = (self.picture.width, self.picture.height);
 
         self.zoom.unwrap_or(Zoom {
-            scale: crate::paint::fit_zoom(size, room).clamp(super::zoom::LEAST, super::zoom::MOST),
+            scale: crate::paint::fit_zoom(size, room).clamp(Zoom::LEAST, Zoom::MOST),
             center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
         })
     }

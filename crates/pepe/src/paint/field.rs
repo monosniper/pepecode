@@ -2,9 +2,7 @@
 //! курсором, рамка по состоянию (`pc-field`: покой, наведение, фокус) и попадание указателя.
 //! Поле само оставляет своё место в карте кадра с текстовым указателем.
 
-use winit::window::CursorIcon;
-
-use super::{Canvas, Face, Painter, Rect, Target, blend, labels, size};
+use super::{Canvas, Face, Painter, Rect, Target, blend, hits::Role, labels, size};
 
 /// Курсор поля - брусок шириной 2.
 const CARET: f32 = 2.0;
@@ -64,7 +62,7 @@ impl Painter {
         let theme = self.theme;
         let rect = spot.rect;
         let target = Target::Field(look.id);
-        self.hit(canvas, rect, target, CursorIcon::Text);
+        self.hit(canvas, rect, target, Role::Input);
         let area = canvas.area;
         let (left, top) = (area.left as f32, area.top as i32);
         let placed = FieldSpot {
@@ -304,8 +302,8 @@ mod tests {
         let rest = paint(&mut painter, Look::default(), false);
         let hit = painter.hits().at((50.0, 20.0)).cloned();
         assert_eq!(
-            hit.map(|hit| (hit.target, hit.icon)),
-            Some((Target::Field(0), CursorIcon::Text))
+            hit.map(|hit| (hit.target, hit.role)),
+            Some((Target::Field(0), Role::Input))
         );
         assert_eq!(painter.field_spot(0).map(|spot| spot.rect.left), Some(10.0));
         let lit = paint(

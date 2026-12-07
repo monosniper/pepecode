@@ -2,12 +2,11 @@
 //! проекту - строка запроса, список найденного по файлам и предпросмотр файла выбранной
 //! строки.
 
-use winit::window::CursorIcon;
-
 use super::{
     Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, Zone, draw_tinted,
     field::{Frame, Look},
     float::{FOOT, Lift},
+    hits::Role,
     icons, labels, size,
 };
 
@@ -357,7 +356,7 @@ impl Painter {
                 height: pitch,
                 ..rect
             };
-            self.hit(list, line, Target::Line(index), CursorIcon::Pointer);
+            self.hit(list, line, Target::Line(index), Role::Item);
             let picked = index == view.picked;
             let fill = match (picked, self.hover == Target::Line(index)) {
                 (true, _) => Some(self.raised_picked()),
@@ -427,7 +426,7 @@ impl Painter {
             width: canvas.area.width as f32,
             height: canvas.area.height,
         };
-        self.hit(canvas, whole, Target::Nothing, CursorIcon::Default);
+        self.hit(canvas, whole, Target::Nothing, Role::Area);
         self.float(canvas, scale, rect, Lift::High);
         // Шапка: название и клавиша.
         let head = size(HEAD, scale);
@@ -539,7 +538,7 @@ impl Painter {
                 height: row,
                 ..list
             };
-            self.hit(canvas_list, line, Target::Line(index), CursorIcon::Pointer);
+            self.hit(canvas_list, line, Target::Line(index), Role::Item);
             let picked = index == view.picked;
             let fill = match (picked, self.hover == Target::Line(index)) {
                 (true, _) => Some(self.raised_picked()),
@@ -683,7 +682,7 @@ impl Painter {
             width: right - left,
             height,
         };
-        self.hit(canvas, place, Target::Line(0), CursorIcon::Pointer);
+        self.hit(canvas, place, Target::Line(0), Role::Item);
         let fill = match self.hover == Target::Line(0) {
             true => self.raised_active(),
             false => self.raised_hover(),
@@ -744,14 +743,14 @@ impl Painter {
         let mut above = canvas.above(Layer::Modal);
         let mut part = above.part(left, top, width, height);
         part.fill(0.0, width as f32, 0, height, background);
-        self.zone(&part, Zone::Pane, CursorIcon::Text);
+        self.zone(&part, Zone::Pane, Role::Text);
         let whole = Rect {
             left: 0.0,
             top: 0,
             width: width as f32,
             height,
         };
-        self.hit(&part, whole, Target::Peek, CursorIcon::Text);
+        self.hit(&part, whole, Target::Peek, Role::Text);
         self.swap_peek();
         self.mute = true;
         self.text(&mut part, scale, editor, decor, caret);
@@ -835,7 +834,7 @@ mod tests {
             };
             painter.begin();
             let mut canvas = Canvas::new(&mut pixels, width, area);
-            painter.zone(&canvas, Zone::Pane, CursorIcon::Text);
+            painter.zone(&canvas, Zone::Pane, Role::Text);
             painter.grep(&mut canvas, 1.0, view);
         };
         let frame = painter.grep_frame(1.0, area);

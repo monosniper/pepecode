@@ -3,9 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use winit::window::CursorIcon;
-
-use super::{Canvas, Face, Painter, Rect, Target, float::Lift, size};
+use super::{Canvas, Face, Painter, Rect, Target, float::Lift, hits::Role, size};
 use crate::picture::Picture;
 
 /// Страницы PDF для отрисовки.
@@ -56,7 +54,7 @@ impl Painter {
             width: canvas.area.width as f32,
             height,
         };
-        self.hit(canvas, whole, Target::Nothing, CursorIcon::Default);
+        self.hit(canvas, whole, Target::Nothing, Role::Area);
         let mut part = canvas.part(0, 0, canvas.area.width, height);
         let top = top.round() as i64;
         let hair = size(1.0, scale);
@@ -138,7 +136,7 @@ impl Painter {
                 width: right - left as f32,
                 height: tall + gap + label,
             };
-            self.hit(&part, place, Target::Thumb(page), CursorIcon::Pointer);
+            self.hit(&part, place, Target::Thumb(page), Role::Item);
             let (ring, color) = match (page == current, self.hover == Target::Thumb(page)) {
                 (true, _) => (size(2.0, scale), theme.accent),
                 (false, true) => (hair, theme.dim),

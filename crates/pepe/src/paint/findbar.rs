@@ -3,7 +3,7 @@
 
 use super::{
     Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, button::Ghost, field::Look,
-    float::Lift, icons, size,
+    float::Lift, hits::Role, icons, size,
 };
 
 /// Размеры при масштабе 1 (`pc-search.is-floating`): ширина и высота окошка, поля слева и
@@ -135,6 +135,9 @@ impl Painter {
                 radius: 4.0,
                 surface: theme.raised,
                 target: Target::Find(index),
+                role: Role::Button,
+                // К соседнему вхождению - только когда они есть.
+                disabled: index < 2 && counter.is_none_or(|(_, count)| count == 0),
             };
             self.icon_button(canvas, scale, sign, ghost, false);
         }
@@ -166,7 +169,7 @@ mod tests {
         painter.zone(
             &canvas,
             super::super::Zone::Pane,
-            winit::window::CursorIcon::Text,
+            super::super::hits::Role::Text,
         );
         painter.findbar(&mut canvas, 1.0, input, None);
         let middle = |rect: Rect| {
@@ -179,11 +182,14 @@ mod tests {
             let hit = painter.hits().at(point);
             hit.map(|hit| (hit.target, hit.layer))
         };
+        // Без найденного к соседнему вхождению не перейти: эти кнопки отключены.
         for (index, &button) in parts.buttons.iter().enumerate() {
             assert_eq!(
                 at(&painter, middle(button)),
                 Some((Target::Find(index), Layer::Over))
             );
+            let off = (painter.hits().at(middle(button))).is_some_and(|hit| hit.disabled);
+            assert_eq!(off, index < 2);
         }
         let y = middle(parts.frame).1;
         // В окошке на счётчике - его поверхность, мимо окошка - редактор.

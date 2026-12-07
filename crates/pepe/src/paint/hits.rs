@@ -1,6 +1,7 @@
 //! Карта попаданий кадра: каждый нажимаемый и наводимый элемент при отрисовке оставляет в ней
-//! своё место, слой, что он такое (`Target`), вид указателя над ним и подсказку. Наведение,
-//! нажатие, вид указателя, подсветка и подсказка берутся только из карты прошлого кадра.
+//! своё место, слой, что он такое (`Target`), его роль, отключён ли он и подсказку. Вид
+//! указателя и подсветка выводятся из роли одной таблицей (`look`). Наведение, нажатие, вид
+//! указателя, подсветка и подсказка берутся только из карты прошлого кадра.
 
 use std::sync::Arc;
 
@@ -58,6 +59,59 @@ pub enum Zone {
     Float,
 }
 
+/// Роль элемента в карте: из неё выводятся вид указателя и подсветка под указателем.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Role {
+    /// Поверхность окошка, часть окна или область без своего действия: закрывает лежащее под
+    /// ней.
+    Area,
+    Button,
+    /// Переключатель: флажок, сегмент, карточка выбора, переключатель вида.
+    Toggle,
+    /// Строка списка, дерева, меню, раздела; миниатюра страницы.
+    Item,
+    /// Вкладка: выбирается щелчком и тянется.
+    Tab,
+    Link,
+    /// Поле ввода.
+    Input,
+    /// Текст, в котором ставят курсор и выделяют: редактор, предпросмотр поиска по проекту.
+    Text,
+    /// Граница между частями окна, которую тянут вбок.
+    Splitter,
+    /// Край окна, за который меняют его размер.
+    Edge(ResizeDirection),
+    /// Перетаскиваемое: картинка.
+    Drag,
+    /// Полоса прокрутки.
+    Scrollbar,
+    /// Отметка замечания у полосы прокрутки.
+    Marker,
+}
+
+/// Вид указателя над элементом роли `role` и подсвечивается ли элемент под указателем.
+/// Отключённый (`disabled`) - стрелка без подсветки.
+pub fn look(role: Role, disabled: bool) -> (CursorIcon, bool) {
+    if disabled {
+        return (CursorIcon::Default, false);
+    }
+    match role {
+        Role::Area => (CursorIcon::Default, false),
+        Role::Button
+        | Role::Toggle
+        | Role::Item
+        | Role::Tab
+        | Role::Link
+        | Role::Scrollbar
+        | Role::Marker => (CursorIcon::Pointer, true),
+        Role::Input => (CursorIcon::Text, true),
+        Role::Text => (CursorIcon::Text, false),
+        Role::Splitter => (CursorIcon::EwResize, false),
+        Role::Edge(direction) => (CursorIcon::from(direction), false),
+        Role::Drag => (CursorIcon::Grab, false),
+    }
+}
+
 /// Место в карте.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
@@ -65,9 +119,22 @@ pub struct Hit {
     pub rect: Rect,
     pub layer: Layer,
     pub target: Target,
-    pub icon: CursorIcon,
+    pub role: Role,
+    /// Отключённый элемент закрывает лежащее под ним, но не нажимается и не подсвечивается.
+    pub disabled: bool,
     /// Подсказка, всплывающая над элементом.
     pub tip: Option<Tip>,
+}
+
+impl Hit {
+    pub fn icon(&self) -> CursorIcon {
+        look(self.role, self.disabled).0
+    }
+
+    /// Подсвечивается ли элемент под указателем.
+    pub fn lit(&self) -> bool {
+        look(self.role, self.disabled).1
+    }
 }
 
 /// Подсказка элемента: текст и ошибка ли это (текст красный).
@@ -75,6 +142,16 @@ pub struct Hit {
 pub struct Tip {
     pub text: Arc<str>,
     pub error: bool,
+}
+
+/// Что под указателем: нажимаемый элемент (`Target::Nothing` над частью окна, отключённым и
+/// пустым местом), подсвечивается ли он, вид указателя и подсказка.
+#[derive(Debug, PartialEq)]
+pub struct Aim {
+    pub hot: Target,
+    pub lit: bool,
+    pub icon: CursorIcon,
+    pub tip: Option<Tip>,
 }
 
 /// Карта кадра: места в порядке отрисовки.
@@ -103,6 +180,25 @@ impl Hits {
         self.under(point).into_iter().next()
     }
 
+    /// Что под точкой окна `point` для указателя по верхнему месту.
+    pub fn aim(&self, point: (f64, f64)) -> Aim {
+        let hit = self.at(point);
+        let (icon, lit) = hit.map_or((CursorIcon::Default, false), |hit| (hit.icon(), hit.lit()));
+        // Отключённое закрывает лежащее под ним, но не нажимается.
+        let hot = match hit {
+            Some(hit) if !hit.disabled && !matches!(hit.target, Target::Zone(_)) => hit.target,
+            _ => Target::Nothing,
+        };
+        let tip = hit.and_then(|hit| hit.tip.clone());
+
+        Aim {
+            hot,
+            lit,
+            icon,
+            tip,
+        }
+    }
+
     /// Место элемента `target`; у повторённого - нарисованное последним.
     pub fn find(&self, target: Target) -> Option<&Hit> {
         self.hits.iter().rev().find(|hit| hit.target == target)
@@ -120,11 +216,23 @@ impl Hits {
 }
 
 impl Painter {
-    /// Оставляет в карте кадра элемент `target` на месте `rect` холста `canvas`, в его слое:
-    /// видимая в холсте часть, в пикселях окна. При отрисовке другой панели элементы не
-    /// оставляются: она вся - одно место.
-    pub(super) fn hit(&mut self, canvas: &Canvas, rect: Rect, target: Target, icon: CursorIcon) {
-        self.hit_tip(canvas, rect, target, icon, None);
+    /// Оставляет в карте кадра элемент `target` роли `role` на месте `rect` холста `canvas`, в
+    /// его слое: видимая в холсте часть, в пикселях окна. При отрисовке другой панели элементы
+    /// не оставляются: она вся - одно место.
+    pub(super) fn hit(&mut self, canvas: &Canvas, rect: Rect, target: Target, role: Role) {
+        self.put(canvas, rect, (target, role, false), None);
+    }
+
+    /// То же для элемента, отключённого при `disabled`.
+    pub(super) fn hit_off(
+        &mut self,
+        canvas: &Canvas,
+        rect: Rect,
+        target: Target,
+        role: Role,
+        disabled: bool,
+    ) {
+        self.put(canvas, rect, (target, role, disabled), None);
     }
 
     /// То же с подсказкой `tip`.
@@ -133,7 +241,17 @@ impl Painter {
         canvas: &Canvas,
         rect: Rect,
         target: Target,
-        icon: CursorIcon,
+        role: Role,
+        tip: Tip,
+    ) {
+        self.put(canvas, rect, (target, role, false), Some(tip));
+    }
+
+    fn put(
+        &mut self,
+        canvas: &Canvas,
+        rect: Rect,
+        (target, role, disabled): (Target, Role, bool),
         tip: Option<Tip>,
     ) {
         if self.mute {
@@ -158,25 +276,26 @@ impl Painter {
             rect,
             layer,
             target,
-            icon,
+            role,
+            disabled,
             tip,
         });
     }
 
     /// Поверхность окошка или списка на месте `rect`: под ней ничего не наводится.
     pub(super) fn surface(&mut self, canvas: &Canvas, rect: Rect) {
-        self.hit(canvas, rect, Target::Zone(Zone::Float), CursorIcon::Default);
+        self.hit(canvas, rect, Target::Zone(Zone::Float), Role::Area);
     }
 
-    /// Весь холст `canvas` - часть окна `zone` с видом указателя `icon`.
-    pub fn zone(&mut self, canvas: &Canvas, zone: Zone, icon: CursorIcon) {
+    /// Весь холст `canvas` - часть окна `zone` роли `role`.
+    pub fn zone(&mut self, canvas: &Canvas, zone: Zone, role: Role) {
         let rect = Rect {
             left: 0.0,
             top: 0,
             width: canvas.area.width as f32,
             height: canvas.area.height,
         };
-        self.hit(canvas, rect, Target::Zone(zone), icon);
+        self.hit(canvas, rect, Target::Zone(zone), role);
     }
 
     /// Части окна раскладки `layout` (`other` - раскладка другой панели) в карте кадра; края
@@ -258,13 +377,11 @@ impl Painter {
         zones.push((area(title), Zone::Title));
         zones.push((area(status), Zone::Status));
         for (rect, zone) in zones {
-            let icon = match zone {
-                Zone::Grip | Zone::PaneGrip | Zone::AsideGrip | Zone::BlameGrip => {
-                    CursorIcon::EwResize
-                }
-                _ => CursorIcon::Default,
+            let role = match zone {
+                Zone::Grip | Zone::PaneGrip | Zone::AsideGrip | Zone::BlameGrip => Role::Splitter,
+                _ => Role::Area,
             };
-            self.hit(canvas, rect, Target::Zone(zone), icon);
+            self.hit(canvas, rect, Target::Zone(zone), role);
         }
         if maximized {
             return;
@@ -290,8 +407,8 @@ impl Painter {
             (side(0.0, tall, band, thick), SouthWest),
             (side(width - band, tall, band, thick), SouthEast),
         ] {
-            let icon = CursorIcon::from(direction);
-            self.hit(&edges, rect, Target::Zone(Zone::Edge(direction)), icon);
+            let target = Target::Zone(Zone::Edge(direction));
+            self.hit(&edges, rect, target, Role::Edge(direction));
         }
     }
 
@@ -332,26 +449,11 @@ mod tests {
             height: 50,
         };
         let mut canvas = Canvas::new(&mut pixels, 100, area);
-        painter.zone(&canvas, Zone::Pane, CursorIcon::Text);
+        painter.zone(&canvas, Zone::Pane, Role::Text);
         let popup = canvas.above(Layer::Popup);
-        painter.hit(
-            &popup,
-            rect(0.0, 0, 20.0, 20),
-            Target::Row(1),
-            CursorIcon::Pointer,
-        );
-        painter.hit(
-            &canvas,
-            rect(0.0, 0, 30.0, 30),
-            Target::Row(2),
-            CursorIcon::Pointer,
-        );
-        painter.hit(
-            &canvas,
-            rect(5.0, 5, 30.0, 30),
-            Target::Row(3),
-            CursorIcon::Pointer,
-        );
+        painter.hit(&popup, rect(0.0, 0, 20.0, 20), Target::Row(1), Role::Item);
+        painter.hit(&canvas, rect(0.0, 0, 30.0, 30), Target::Row(2), Role::Item);
+        painter.hit(&canvas, rect(5.0, 5, 30.0, 30), Target::Row(3), Role::Item);
         let hits = painter.hits();
         // В пикселях окна: холст начинается с (10, 20).
         assert_eq!(
@@ -368,7 +470,7 @@ mod tests {
         );
         let at = hits.at((50.0, 60.0)).expect("область холста");
         assert_eq!(
-            (at.target, at.icon),
+            (at.target, at.icon()),
             (Target::Zone(Zone::Pane), CursorIcon::Text)
         );
         assert!(hits.at((5.0, 5.0)).is_none());
@@ -386,13 +488,8 @@ mod tests {
             height: 40,
         };
         let mut canvas = Canvas::new(&mut pixels, 100, area);
-        painter.zone(&canvas, Zone::Panel, CursorIcon::Default);
-        painter.hit(
-            &canvas,
-            rect(30.0, 0, 30.0, 10),
-            Target::Row(0),
-            CursorIcon::Pointer,
-        );
+        painter.zone(&canvas, Zone::Panel, Role::Area);
+        painter.hit(&canvas, rect(30.0, 0, 30.0, 10), Target::Row(0), Role::Item);
         let over = canvas.above(Layer::Over);
         painter.surface(&over, rect(0.0, 20, 40.0, 20));
         let hits = painter.hits();
@@ -408,6 +505,103 @@ mod tests {
     }
 
     #[test]
+    fn the_role_alone_gives_the_pointer_and_the_hover() {
+        use CursorIcon::*;
+        let table = [
+            (Role::Area, Default, false),
+            (Role::Button, Pointer, true),
+            (Role::Toggle, Pointer, true),
+            (Role::Item, Pointer, true),
+            (Role::Tab, Pointer, true),
+            (Role::Link, Pointer, true),
+            (Role::Scrollbar, Pointer, true),
+            (Role::Marker, Pointer, true),
+            (Role::Input, Text, true),
+            (Role::Text, Text, false),
+            (Role::Splitter, EwResize, false),
+            (Role::Edge(ResizeDirection::SouthEast), SeResize, false),
+            (Role::Drag, Grab, false),
+        ];
+        for (role, icon, lit) in table {
+            assert_eq!(look(role, false), (icon, lit), "{role:?}");
+            assert_eq!(look(role, true), (Default, false), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn a_disabled_element_covers_what_is_under_it_but_is_not_hot() {
+        let mut painter = Painter::new();
+        let mut pixels = vec![0; 40 * 40];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 40,
+            height: 40,
+        };
+        let canvas = Canvas::new(&mut pixels, 40, area);
+        painter.zone(&canvas, Zone::Title, Role::Area);
+        painter.hit(&canvas, rect(0.0, 0, 40.0, 20), Target::Row(0), Role::Item);
+        let button = Target::Title(super::super::Button::Branch);
+        painter.hit_off(&canvas, rect(0.0, 0, 20.0, 20), button, Role::Button, true);
+        painter.hit_off(
+            &canvas,
+            rect(20.0, 0, 20.0, 20),
+            Target::Footer,
+            Role::Button,
+            false,
+        );
+        let hits = painter.hits();
+        let aim = hits.aim((5.0, 5.0));
+        assert_eq!(
+            (aim.hot, aim.lit, aim.icon),
+            (Target::Nothing, false, CursorIcon::Default)
+        );
+        assert_eq!(hits.zone((5.0, 5.0)), Some(Zone::Title));
+        let aim = hits.aim((25.0, 5.0));
+        assert_eq!(
+            (aim.hot, aim.lit, aim.icon),
+            (Target::Footer, true, CursorIcon::Pointer)
+        );
+    }
+
+    #[test]
+    fn what_is_not_registered_does_not_catch_the_pointer() {
+        let mut painter = Painter::new();
+        let mut pixels = vec![0; 40 * 40];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 40,
+            height: 40,
+        };
+        let mut canvas = Canvas::new(&mut pixels, 40, area);
+        painter.zone(&canvas, Zone::Pane, Role::Text);
+        painter.hit(&canvas, rect(0.0, 0, 40.0, 20), Target::Text, Role::Text);
+        // Окошко: поверхность и кнопка; подпись в нём не регистрируется.
+        let over = canvas.above(Layer::Over);
+        painter.surface(&over, rect(0.0, 20, 40.0, 20));
+        painter.hit(
+            &over,
+            rect(30.0, 30, 10.0, 10),
+            Target::Footer,
+            Role::Button,
+        );
+        let hits = painter.hits();
+        let label = hits.aim((5.0, 25.0));
+        assert_eq!(
+            (label.hot, label.lit, label.icon),
+            (Target::Nothing, false, CursorIcon::Default)
+        );
+        // Текст нажимается, но не подсвечивается.
+        let text = hits.aim((5.0, 5.0));
+        assert_eq!(
+            (text.hot, text.lit, text.icon),
+            (Target::Text, false, CursorIcon::Text)
+        );
+        assert_eq!(hits.aim((35.0, 35.0)).hot, Target::Footer);
+    }
+
+    #[test]
     fn muted_painting_leaves_nothing() {
         let mut painter = Painter::new();
         let mut pixels = vec![0; 10 * 10];
@@ -419,20 +613,10 @@ mod tests {
         };
         let canvas = Canvas::new(&mut pixels, 10, area);
         painter.mute = true;
-        painter.hit(
-            &canvas,
-            rect(0.0, 0, 5.0, 5),
-            Target::Row(0),
-            CursorIcon::Pointer,
-        );
+        painter.hit(&canvas, rect(0.0, 0, 5.0, 5), Target::Row(0), Role::Item);
         painter.mute = false;
         assert!(painter.hits().at((1.0, 1.0)).is_none());
-        painter.hit(
-            &canvas,
-            rect(0.0, 0, 5.0, 5),
-            Target::Row(0),
-            CursorIcon::Pointer,
-        );
+        painter.hit(&canvas, rect(0.0, 0, 5.0, 5), Target::Row(0), Role::Item);
         assert!(painter.hits().find(Target::Row(0)).is_some());
         painter.begin();
         assert!(painter.hits().find(Target::Row(0)).is_none());
@@ -451,7 +635,7 @@ mod tests {
         };
         paint(&mut painter, false);
         let zone = |painter: &Painter, x, y| painter.hits().zone((x, y));
-        let icon = |painter: &Painter, x, y| painter.hits().at((x, y)).map(|hit| hit.icon);
+        let icon = |painter: &Painter, x, y| painter.hits().at((x, y)).map(|hit| hit.icon());
         let middle = (layout.pane.top + layout.pane.height / 2) as f64;
         let (pane, panel) = (layout.pane, layout.panel);
         assert_eq!(zone(&painter, 500.0, 15.0), Some(Zone::Title));

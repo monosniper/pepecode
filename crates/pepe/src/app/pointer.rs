@@ -455,18 +455,16 @@ impl App {
         let at = (self.mouse.window.x, self.mouse.window.y);
         let hits = self.painter.hits();
         let zone = hits.zone(at).unwrap_or(Zone::Pane);
-        let (hot, icon, tip) = hits.at(at).map_or_else(
-            || (paint::Target::Nothing, CursorIcon::Default, None),
-            |hit| (hit.target, hit.icon, hit.tip.clone()),
-        );
-        let hot = match hot {
-            paint::Target::Zone(_) => paint::Target::Nothing,
-            hot => hot,
-        };
+        let paint::Aim {
+            hot,
+            lit,
+            icon,
+            tip,
+        } = hits.aim(at);
         // Подсветка границ панелей следует за указателем.
-        let lit = |zone| matches!(zone, Zone::Grip | Zone::PaneGrip);
+        let grip = |zone| matches!(zone, Zone::Grip | Zone::PaneGrip);
         let old = std::mem::replace(&mut self.mouse.zone, zone);
-        if old != zone && (lit(old) || lit(zone)) {
+        if old != zone && (grip(old) || grip(zone)) {
             window.request_redraw();
         }
         self.mouse.at = PhysicalPosition::new(
@@ -475,7 +473,8 @@ impl App {
         );
         (self.mouse.aimed, self.mouse.tip) = (icon, tip);
         if std::mem::replace(&mut self.mouse.hot, hot) != hot {
-            self.painter.hover(hot);
+            self.painter
+                .hover(if lit { hot } else { paint::Target::Nothing });
             self.redraw();
         }
     }

@@ -461,7 +461,7 @@ impl Painter {
             width: width as f32,
             height,
         };
-        self.hit(canvas, whole, Target::Text, CursorIcon::Text);
+        self.hit(canvas, whole, Target::Text, hits::Role::Text);
         // Знаки у номеров строк и плашки свёрнутого: места в карте после строк.
         let mut spots = Vec::new();
         let Self {
@@ -582,7 +582,7 @@ impl Painter {
             margin(canvas, painter, &at, (editor, decor), theme, scale);
         }
         for (rect, target) in spots {
-            self.hit(canvas, rect, target, CursorIcon::Pointer);
+            self.hit(canvas, rect, target, hits::Role::Button);
         }
     }
 
