@@ -628,9 +628,7 @@ impl App {
                 }
                 if self.menu.is_some() {
                     return match self.menu_spot() {
-                        Some(paint::PopupSpot::Filter) => {
-                            (Hover::Popup(paint::PopupSpot::Filter), true)
-                        }
+                        Some(spot @ paint::PopupSpot::Filter(_)) => (Hover::Popup(spot), true),
                         spot => (
                             Hover::Nothing,
                             matches!(spot, Some(paint::PopupSpot::Row(_))),

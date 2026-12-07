@@ -20,9 +20,6 @@ pub const SEARCH: char = '\u{ea6d}';
 pub const UP: char = '\u{eaa1}';
 pub const DOWN: char = '\u{ea9a}';
 pub const CLOSE: char = '\u{ea76}';
-/// Фильтр выключен и включён.
-pub const FILTER: char = '\u{eaf1}';
-pub const FILTER_ON: char = '\u{ebce}';
 pub const INFO: char = '\u{ea74}';
 pub const EXTERNAL: char = '\u{eb14}';
 pub const MINUS: char = '\u{eb3b}';
@@ -140,8 +137,6 @@ mod tests {
             UP,
             DOWN,
             CLOSE,
-            FILTER,
-            FILTER_ON,
             INFO,
         ];
         for sign in files.chain(ui) {

@@ -348,6 +348,8 @@ struct App {
     panes: panes::Panes,
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
     opener: Option<(toggle::Source, toggle::Opened)>,
+    /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
+    usages_hidden: u8,
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
     tree: Tree,
     split: Split,
@@ -419,6 +421,7 @@ impl App {
             active: 0,
             panes: Default::default(),
             opener: None,
+            usages_hidden: 0,
             tree: Tree::new(PathBuf::new()),
             split: Split {
                 panel: 0.0,

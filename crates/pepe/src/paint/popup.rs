@@ -58,15 +58,15 @@ pub struct PopRow<'a> {
 pub enum Look<'a> {
     /// Меню; `tall` - пункты с подписью под текстом.
     Menu { tall: bool },
-    /// Места в файлах: шапка с заголовком и именем, внизу набранное и счётчик; `filter` -
-    /// переключатель скрытия использований через `$this`, `self::`, `static::` и включён ли
-    /// он; `wide` - строки с кодом.
+    /// Места в файлах: шапка с заголовком и именем, внизу набранное и счётчик; `filters` -
+    /// переключатели видов мест (подпись и скрыт ли вид), у списка мест без них пусто;
+    /// `wide` - строки с кодом.
     Places {
         title: &'a str,
         name: &'a str,
         typed: &'a str,
         counter: &'a str,
-        filter: Option<bool>,
+        filters: &'a [(&'a str, bool)],
         wide: bool,
     },
     /// Дополнение: подвал "Tab - вставить" и сводка вариантов.
@@ -90,8 +90,8 @@ pub struct PopupView<'a> {
 pub enum PopupSpot {
     /// Строка с этим номером среди видимых.
     Row(usize),
-    /// Переключатель фильтра в шапке.
-    Filter,
+    /// Переключатель вида мест в шапке с этим номером.
+    Filter(usize),
     /// В списке, но не на строке.
     Inside,
 }
@@ -104,8 +104,8 @@ struct Frame {
     row: usize,
     shown: usize,
     sides: (f32, f32),
-    /// Кнопка переключателя в шапке.
-    filter: Option<Rect>,
+    /// Кнопки переключателей в шапке.
+    filters: Vec<Rect>,
 }
 
 impl Painter {
@@ -132,8 +132,12 @@ impl Painter {
 
                 (row, width, inset, inset, inset)
             }
-            Look::Places { wide, .. } => {
-                let width = if wide { USAGES } else { PLACES } * scale;
+            Look::Places { wide, filters, .. } => {
+                let width = if wide || !filters.is_empty() {
+                    USAGES
+                } else {
+                    PLACES
+                } * scale;
                 let head = HEAD * scale;
 
                 (size(ROW, scale), width, head, head + inset, inset)
@@ -165,20 +169,27 @@ impl Painter {
             width,
             height,
         };
-        let filter = match view.look {
-            Look::Places {
-                filter: Some(_), ..
-            } => {
-                let side = size(ROW, scale) as f32;
-                Some(Rect {
-                    left: rect.right() - inset - side,
+        // Переключатели - справа в шапке, по порядку слева направо.
+        let mut filters = Vec::new();
+        if let Look::Places {
+            filters: labels, ..
+        } = view.look
+        {
+            let (side, pad) = (size(ROW, scale), 6.0 * scale);
+            let mut right = rect.right() - inset;
+            for (label, _) in labels.iter().rev() {
+                let width = self.measure(Face::Small, label, scale) + 2.0 * pad;
+                right -= width;
+                filters.push(Rect {
+                    left: right,
                     top,
-                    width: side,
-                    height: side as usize,
-                })
+                    width,
+                    height: side,
+                });
+                right -= 2.0 * scale;
             }
-            _ => None,
-        };
+            filters.reverse();
+        }
 
         Frame {
             rect,
@@ -186,7 +197,7 @@ impl Painter {
             row,
             shown,
             sides: (left + sides, rect.right() - sides),
-            filter,
+            filters,
         }
     }
 
@@ -202,8 +213,12 @@ impl Painter {
         if !frame.rect.contains(point) {
             return None;
         }
-        if frame.filter.is_some_and(|button| button.contains(point)) {
-            return Some(PopupSpot::Filter);
+        if let Some(index) = frame
+            .filters
+            .iter()
+            .position(|button| button.contains(point))
+        {
+            return Some(PopupSpot::Filter(index));
         }
         let y = point.1 - f64::from(frame.list);
         let inside = y >= 0.0 && y < (frame.shown * frame.row) as f64;
@@ -227,7 +242,7 @@ impl Painter {
                 name,
                 typed,
                 counter,
-                filter,
+                filters,
                 ..
             } => {
                 let head = size(HEAD, scale);
@@ -239,22 +254,38 @@ impl Painter {
                     Face::Mono.centered(rect.top, head, scale),
                 );
                 self.write(canvas, scale, Face::Mono, name, at, theme.muted);
-                if let (Some(on), Some(button)) = (filter, frame.filter) {
-                    let lit = self.hover == Hover::Popup(PopupSpot::Filter);
-                    let sign = if on {
-                        super::icons::FILTER_ON
-                    } else {
-                        super::icons::FILTER
+                // Нажатый переключатель - вид скрыт; под указателем - подсказка вместо имени.
+                for (index, ((label, on), button)) in filters.iter().zip(&frame.filters).enumerate()
+                {
+                    let lit = self.hover == Hover::Popup(PopupSpot::Filter(index));
+                    let fill = match (on, lit) {
+                        (true, _) => Some(self.raised_active()),
+                        (false, true) => Some(self.raised_hover()),
+                        _ => None,
                     };
-                    self.icon_button(canvas, scale, sign, button, (lit, on));
-                    let key = "Alt+S";
-                    let x = button.left - 4.0 * scale - self.kbd_width(key, scale);
-                    self.kbd(canvas, scale, key, (x, rect.top, head));
-                    if on || lit {
-                        let note = "без $this->, self::, static::";
-                        let width = self.measure(Face::Caption, note, scale);
-                        let x = x - 8.0 * scale - width;
-                        self.write(canvas, scale, Face::Caption, note, (x, top), theme.dim);
+                    let inner = (button.left, button.right());
+                    let (high, tall) = (
+                        button.top + (3.0 * scale) as i32,
+                        button.height - size(6.0, scale),
+                    );
+                    if let Some(fill) = fill {
+                        canvas.round(inner, high, tall, 4.0 * scale, fill);
+                    }
+                    let color = if *on { theme.text } else { theme.dim };
+                    let at = (
+                        button.left + 6.0 * scale,
+                        Face::Small.centered(button.top, button.height, scale),
+                    );
+                    self.write(canvas, scale, Face::Small, label, at, color);
+                    if *on {
+                        let middle = button.top + button.height as i32 / 2;
+                        canvas.fill(
+                            at.0,
+                            button.right() - 6.0 * scale,
+                            middle,
+                            size(1.0, scale),
+                            color,
+                        );
                     }
                 }
                 // Строка набранного: набранное и счётчик.
