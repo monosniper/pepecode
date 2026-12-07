@@ -17,9 +17,9 @@ use crate::{
     theme::{self, Theme},
 };
 
-pub(super) const SECTIONS: [&str; 5] = ["Вид", "Языки", "Подключения", "Claude Code", "Проверки"];
+pub(super) const SECTIONS: [&str; 4] = ["Вид", "Языки", "Подключения", "Проверки"];
 /// Номер раздела своих проверок.
-const CHECKS: usize = 4;
+const CHECKS: usize = 3;
 /// Образец своей проверки: что она получает и что печатает.
 const CHECK_TEMPLATE: &str = "#!/bin/sh
 # Своя проверка PepeCode. Получает пути файлов, печатает замечания строками
@@ -35,7 +35,14 @@ done
 const VIEW: usize = 0;
 const LANGUAGES: usize = 1;
 pub(super) const CONNECTIONS: usize = 2;
-const CLAUDE: usize = 3;
+/// Подписи тем на карточках: имя и пояснение, по порядку `theme::NAMES`.
+const THEMES: [(&str, &str); 5] = [
+    ("Графит", "тёмная"),
+    ("Бумага", "светлая"),
+    ("Полночь", "для OLED"),
+    ("Песок", "тёплая"),
+    ("Лес", "тёмная зелёная"),
+];
 
 /// Что делает строка настроек.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,7 +54,6 @@ pub(super) enum Act {
     Language(usize),
     Gitlab,
     Connectors,
-    Claude,
     Scope,
     /// Включить или выключить проверку с этим номером.
     CheckSwitch(usize),
@@ -63,6 +69,8 @@ pub(super) enum Act {
 pub(super) struct Setup {
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     pub(super) shown: Option<(usize, usize)>,
+    /// Сдвиг колонки раздела вверх, в пикселях.
+    pub(super) scroll: f32,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     pub(super) style_cards: Option<(String, Vec<paint::Card>)>,
     /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
@@ -88,6 +96,7 @@ impl App {
             _ => 0,
         };
         self.setup.shown = Some((section, first));
+        self.setup.scroll = 0.0;
         self.card_styles();
         self.focus(false);
         if section == CONNECTIONS && self.setup.report.is_empty() {
@@ -109,24 +118,53 @@ impl App {
     /// Строки раздела `section` с нынешними значениями.
     pub(super) fn setup_rows(&self, section: usize) -> Vec<Field<Act>> {
         let now = &self.settings;
-        let row = |label: &str, control, act| Field {
+        let row = |label: &str, caption: &str, control, act| Field {
             label: label.to_owned(),
+            caption: caption.to_owned(),
             control,
             act,
         };
-        let info = |text: &str| row(text, Control::Info, Act::Nothing);
+        let group = |label: &str, caption: &str| row(label, caption, Control::Group, Act::Nothing);
+        let note = |text: &str| row(text, "", Control::Note, Act::Nothing);
         match section {
             VIEW => {
-                let cards = theme::NAMES.iter().filter_map(|name| {
-                    let theme = Theme::named(name)?;
+                let cards = theme::NAMES
+                    .iter()
+                    .zip(THEMES)
+                    .filter_map(|(name, (title, kind))| {
+                        let theme = Theme::named(name)?;
+                        let color = |class: crate::syntax::Class| theme.syntax[class.index()];
+                        use crate::syntax::Class;
 
-                    Some(paint::Card {
-                        name: (*name).to_owned(),
-                        background: theme.background,
-                        text: theme.text,
-                        sample: vec![("fn", theme.syntax[0])],
-                    })
-                });
+                        Some(paint::Card {
+                            name: title.to_owned(),
+                            note: kind.to_owned(),
+                            background: theme.background,
+                            chrome: theme.chrome,
+                            text: theme.text,
+                            sample: vec![
+                                vec![
+                                    ("public", color(Class::Keyword)),
+                                    ("function", color(Class::Keyword)),
+                                    ("logout", color(Class::Function)),
+                                ],
+                                vec![
+                                    ("$ttl", theme.text),
+                                    ("=", theme.dim),
+                                    ("config", color(Class::Function)),
+                                ],
+                                vec![
+                                    ("// TTL", color(Class::Comment)),
+                                    ("из", color(Class::Comment)),
+                                ],
+                                vec![
+                                    ("return", color(Class::Keyword)),
+                                    ("'ok'", color(Class::String)),
+                                ],
+                            ],
+                            code: false,
+                        })
+                    });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
                 let palettes = (self.setup.style_cards.as_ref())
@@ -134,83 +172,93 @@ impl App {
                     .map_or_else(Vec::new, |(_, cards)| cards.clone());
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
                 vec![
+                    group("Тема", ""),
                     row(
                         "",
-                        Control::Swatches(cards.collect(), chosen.unwrap_or(0)),
+                        "",
+                        Control::Cards(cards.collect(), chosen.unwrap_or(0)),
                         Act::Theme,
                     ),
-                    info("Подсветка синтаксиса"),
+                    group("Стиль подсветки", "поверх любой темы"),
                     row(
                         "",
-                        Control::Swatches(palettes, style.unwrap_or(0)),
+                        "",
+                        Control::Cards(palettes, style.unwrap_or(0)),
                         Act::Style,
                     ),
+                    group("Шрифт", ""),
                     row(
                         "Размер шрифта",
-                        Control::Value(format!("‹ {size} ›   от 8 до 40")),
+                        "Весь интерфейс крупнее или мельче вместе с ним · от 8 до 40",
+                        Control::Stepper(size.to_string()),
                         Act::FontSize,
                     ),
                     row(
                         "Свои цвета поверх темы",
-                        Control::Value("открыть файл настроек…".into()),
+                        "Ключи color.* в файле настроек",
+                        Control::Button("Открыть файл".into()),
                         Act::OpenSettings,
                     ),
                 ]
             }
             LANGUAGES => {
                 let languages = Language::MODULES.iter().enumerate();
-                let rows = languages.map(|(module, name)| {
+                let switches = languages.map(|(module, name)| {
                     let on = now.languages[module];
                     let state = language_state(&self.lsp, module, on);
 
-                    row(
-                        name,
-                        Control::Toggle(on, state.into()),
-                        Act::Language(module),
-                    )
+                    row(name, state, Control::Toggle(on), Act::Language(module))
                 });
-                let mut rows: Vec<Field<Act>> = rows.collect();
-                rows.push(info(""));
-                rows.push(info(
-                    "Язык - это подсветка и языковой сервер: Ctrl+B, Ctrl+Alt+B, Alt+F7.",
-                ));
-                rows.push(info("Сервера нет - редактор ставит его сам."));
+                let mut rows = vec![group("Языки", "подсветка и языковой сервер")];
+                rows.extend(switches);
+                rows.push(note("Сервер даёт переход к определению (Ctrl+B), к реализации (Ctrl+Alt+B) и использования (Alt+F7)."));
+                rows.push(note("Сервера нет - редактор ставит его сам."));
 
                 rows
             }
             CONNECTIONS => {
                 let host = if now.gitlab.is_empty() {
-                    "не задан"
+                    "не задан".to_owned()
                 } else {
-                    &now.gitlab
+                    now.gitlab.clone()
                 };
                 let mut rows = vec![
+                    group("GitLab", ""),
                     row(
                         "Узел GitLab",
-                        Control::Value(format!("{host}   Enter - изменить")),
+                        "Токен берётся из переменной GITLAB_TOKEN и уходит только на этот узел",
+                        Control::Value(host),
                         Act::Gitlab,
                     ),
                     row(
-                        "Проверить подключения",
-                        Control::Value(String::new()),
+                        "Подключения",
+                        "git, GitHub, GitLab и ключи SSH",
+                        Control::Button("Проверить".into()),
                         Act::Connectors,
                     ),
-                    info(""),
                 ];
-                rows.extend(self.setup.report.iter().map(|line| info(line)));
+                if !self.setup.report.is_empty() {
+                    rows.push(group("Отчёт", ""));
+                    rows.extend(self.setup.report.iter().map(|line| note(line)));
+                }
 
                 rows
             }
             CHECKS => {
-                let scope = match now.whole_project {
-                    true => "‹ весь проект ›",
-                    false => "‹ изменённые файлы: только изменённые строки ›",
-                };
-                let mut rows = vec![row(
-                    "Что проверять",
-                    Control::Value(scope.into()),
-                    Act::Scope,
-                )];
+                let segments = vec!["Изменённые строки".to_owned(), "Весь проект".to_owned()];
+                let mut rows = vec![
+                    group("Когда и что", ""),
+                    row(
+                        "Что проверять в фоне",
+                        "Изменённые от HEAD строки или все файлы проекта",
+                        Control::Segments(segments, usize::from(now.whole_project)),
+                        Act::Scope,
+                    ),
+                    group(
+                        "Проверки",
+                        "команды: получают пути файлов, печатают \"файл:строка: сообщение\"",
+                    ),
+                ];
                 for (number, check) in now.checks.iter().enumerate() {
                     let files = match check.extensions.is_empty() {
                         true => "любые файлы".to_owned(),
@@ -221,45 +269,33 @@ impl App {
                             .collect::<Vec<_>>()
                             .join(", "),
                     };
-                    let toggle = Control::Toggle(check.enabled, files);
-                    rows.push(row(&check.name, toggle, Act::CheckSwitch(number)));
                     let code = script(&check.command).unwrap_or_else(|| check.command.clone());
                     rows.push(row(
-                        "    код",
-                        Control::Value(format!("{code}   Enter - открыть")),
+                        &check.name,
+                        &format!("{files} · {code}"),
+                        Control::Toggle(check.enabled),
+                        Act::CheckSwitch(number),
+                    ));
+                    rows.push(row(
+                        &format!("Код проверки {}", check.name),
+                        &code,
+                        Control::Button("Открыть".into()),
                         Act::CheckCode(number),
                     ));
                 }
                 rows.push(row(
-                    "Добавить проверку",
-                    Control::Value("образец откроется вкладкой".into()),
+                    "Новая проверка",
+                    "Образец на sh откроется вкладкой",
+                    Control::Button("Добавить".into()),
                     Act::AddCheck,
                 ));
-                rows.push(info(""));
-                rows.push(info(
-                    "Проверка - команда: получает пути файлов, печатает замечания строками",
-                ));
-                rows.push(info(
-                    "\"файл:строка: сообщение\". В настройках - check.имя = команда {files}.",
-                ));
-                rows.push(info(
+                rows.push(note(
                     "Замечания - жёлтая волна, отметки у полосы прокрутки и подсказка.",
                 ));
+                rows.push(note("В файле настроек: check.имя = команда {files}."));
 
                 rows
             }
-            CLAUDE => vec![
-                row(
-                    "Команда запуска",
-                    Control::Value(format!("{}   Enter - изменить", now.claude)),
-                    Act::Claude,
-                ),
-                info(""),
-                info("Ctrl+L - сообщение Claude, из вкладки чата - в этот чат."),
-                info("Ctrl+Shift+L - сохранённые чаты."),
-                info("Ctrl+Enter и Ctrl+Delete - ответ на запрос разрешения."),
-                info("Режим разрешений и модель задаются аргументами команды."),
-            ],
             _ => Vec::new(),
         }
     }
@@ -296,28 +332,78 @@ impl App {
             }
             _ => return,
         }
+        self.reveal_setup();
         self.redraw();
     }
 
-    /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.
-    pub(super) fn setup_click(&mut self) {
+    /// Колонка раздела сдвигается так, чтобы выбранная строка была видна.
+    fn reveal_setup(&mut self) {
         let (Some((section, picked)), Some(surface)) = (self.setup.shown, &self.surface) else {
             return;
         };
         let window = surface.window();
         let (area, scale) = (pane(window, self.split), scale(window, self.split));
         let rows = self.setup_rows(section);
+        let scroll = self.setup.scroll;
+        self.setup.scroll = (self.painter).form_reveal(scale, (&rows, picked), scroll, area);
+    }
+
+    /// Колесо над экраном настроек сдвигает колонку раздела на `pixels`.
+    pub(super) fn roll_setup(&mut self, pixels: f32) {
+        let (Some((section, _)), Some(surface)) = (self.setup.shown, &self.surface) else {
+            return;
+        };
+        let window = surface.window();
+        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+        let rows = self.setup_rows(section);
+        let total = self.painter.form_height(scale, &rows, area);
+        let view = area.height as f32 - 36.0 * scale;
+        let scroll = (self.setup.scroll + pixels).clamp(0.0, (total - view).max(0.0));
+        if scroll != self.setup.scroll {
+            self.setup.scroll = scroll;
+            self.redraw();
+        }
+    }
+
+    /// Что на экране настроек под указателем.
+    pub(super) fn setup_spot(&mut self) -> Option<Spot> {
+        let (Some((section, picked)), Some(surface)) = (self.setup.shown, &self.surface) else {
+            return None;
+        };
+        let window = surface.window();
+        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+        let rows = self.setup_rows(section);
+        let file = settings_file();
+        let form = paint::Form {
+            sections: &SECTIONS,
+            section,
+            rows: &rows,
+            picked,
+            scroll: self.setup.scroll,
+            file: &file,
+        };
         let point = (self.mouse.at.x, self.mouse.at.y);
-        match self
-            .painter
-            .form_spot(point, scale, SECTIONS.len(), (&rows, picked), area)
-        {
+
+        self.painter.form_spot(point, scale, &form, area)
+    }
+
+    /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.
+    pub(super) fn setup_click(&mut self) {
+        let Some((section, _)) = self.setup.shown else {
+            return;
+        };
+        match self.setup_spot() {
             Some(Spot::Section(section)) => self.open_setup(section),
-            Some(Spot::Row(row, card)) => {
+            Some(Spot::Row(row, part)) => {
                 self.setup.shown = Some((section, row));
-                self.tune(section, row, 1, card);
+                self.tune(section, row, 1, part);
                 self.redraw();
             }
+            Some(Spot::Close) => {
+                self.setup.shown = None;
+                self.redraw();
+            }
+            Some(Spot::File) => self.open_settings(),
             None => {}
         }
     }
@@ -345,6 +431,11 @@ impl App {
                 ("syntax".to_owned(), next(&names, &now.syntax_name))
             }
             Act::FontSize => {
+                let step = match card {
+                    Some(0) => -1,
+                    Some(_) => 1,
+                    None => step,
+                };
                 let size = (now.zoom * paint::FONT_SIZE).round() + step as f32;
                 let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
 
@@ -357,13 +448,9 @@ impl App {
             ),
             Act::Gitlab => return self.edit(Ask::Gitlab, now.gitlab.clone()),
             Act::Connectors => return self.connectors(),
-            Act::Claude => return self.edit(Ask::Claude, now.claude.clone()),
             Act::Scope => {
-                let scope = if now.whole_project {
-                    "changed"
-                } else {
-                    "project"
-                };
+                let whole = card.map_or(!now.whole_project, |segment| segment == 1);
+                let scope = if whole { "project" } else { "changed" };
 
                 ("checks.scope".into(), scope.into())
             }
@@ -431,12 +518,7 @@ impl App {
         let Some(prompt) = self.find.prompt.take() else {
             return;
         };
-        let key = if prompt.ask == Ask::Gitlab {
-            "gitlab"
-        } else {
-            "claude"
-        };
-        self.store(key.into(), prompt.field.text.trim().to_owned());
+        self.store("gitlab".into(), prompt.field.text.trim().to_owned());
         // Отчёт о подключениях относился к прежнему узлу.
         self.setup.report.clear();
         self.redraw();
@@ -565,6 +647,12 @@ impl App {
     }
 }
 
+/// Путь файла настроек для подвала разделов: дом - `~`.
+pub(super) fn settings_file() -> String {
+    let home = crate::dirs::home().unwrap_or_default();
+    settings::path().map_or_else(String::new, |path| crate::dirs::shorten_home(&path, &home))
+}
+
 /// Подпись строки языка `module` на экране настроек: включён ли он (`on`) и что с его
 /// сервером.
 fn language_state(lsp: &super::servers::Servers, module: usize, on: bool) -> &'static str {
@@ -609,25 +697,55 @@ fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, St
 
 /// Карточки стилей подсветки поверх темы `base`: фон темы и образец кода цветами стиля.
 fn style_cards(base: Theme) -> Vec<paint::Card> {
-    let cards = theme::STYLES.iter().map(|(_, style)| {
+    let cards = theme::STYLES.iter().map(|(name, style)| {
         let styled = base.styled(style);
         let color = |scope| {
             crate::syntax::Class::of(scope)
                 .map_or(styled.text, |class| styled.syntax[class.index()])
         };
+        let (keyword, function, punct, variable, comment, string) = (
+            color("keyword"),
+            color("function"),
+            color("punctuation"),
+            color("variable"),
+            color("comment"),
+            color("string"),
+        );
         let sample = vec![
-            ("fn ", color("keyword")),
-            ("go", color("function")),
-            ("(", color("punctuation")),
-            ("$s", color("variable")),
-            (")", color("punctuation")),
+            vec![
+                ("public ", keyword),
+                ("function ", keyword),
+                ("logout", function),
+                ("(", punct),
+                ("$s", variable),
+                (")", punct),
+            ],
+            vec![("{", punct)],
+            vec![("    // TTL из конфига", comment)],
+            vec![
+                ("    $ttl", variable),
+                (" = ", punct),
+                ("config", function),
+                ("(", punct),
+                ("'session'", string),
+                (");", punct),
+            ],
+            vec![("}", punct)],
         ];
+        let note = match *name {
+            "theme" => "PepeCode",
+            "idea" => "IDEA",
+            _ => "Helix",
+        };
 
         paint::Card {
             name: theme::label(style).to_owned(),
+            note: note.to_owned(),
             background: base.background,
+            chrome: base.chrome,
             text: base.text,
             sample,
+            code: true,
         }
     });
 

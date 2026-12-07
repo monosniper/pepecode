@@ -1,328 +1,1039 @@
-//! Экран настроек: разделы слева, строки выбранного раздела справа.
+//! Экран настроек на месте редактора по доскам "Настройки": слева разделы и файл настроек,
+//! справа шапка раздела и колонка групп - карточки тем и стилей, строки 68 в рамке с
+//! переключателями, полями, кнопками и сегментами. Подписи - Onest по измеренной ширине.
 
-use super::{Area, Canvas, Face, Painter, line_height};
+use super::{Area, Canvas, Face, Hover, Painter, blend, icons, size};
 
 /// Чем управляет строка экрана.
 pub enum Control {
-    /// Ничем: строка только сообщает.
-    Info,
-    /// Значение текстом: меняется стрелками или вводом.
+    /// Заголовок группы: подпись и пояснение рядом.
+    Group,
+    /// Пояснение под группой мелким текстом.
+    Note,
+    /// Переключатель.
+    Toggle(bool),
+    /// Поле со значением: щелчок или Enter - изменить.
     Value(String),
-    /// Переключатель и пояснение его состояния.
-    Toggle(bool, String),
-    /// Карточки и номер выбранной.
-    Swatches(Vec<Card>, usize),
+    /// Кнопка с надписью.
+    Button(String),
+    /// Значение с кнопками "−" и "+".
+    Stepper(String),
+    /// Сегменты и номер включённого.
+    Segments(Vec<String>, usize),
+    /// Карточки тем или стилей и номер выбранной.
+    Cards(Vec<Card>, usize),
 }
 
 /// Карточка темы или стиля подсветки.
 #[derive(Clone)]
 pub struct Card {
     pub name: String,
+    /// Пояснение справа от имени ("тёмная", "Helix").
+    pub note: String,
     pub background: u32,
-    /// Цвет имени.
+    /// Цвет рамы темы: у карточки темы - её панель.
+    pub chrome: u32,
     pub text: u32,
-    /// Образец: слова со своими цветами.
-    pub sample: Vec<(&'static str, u32)>,
+    /// Строки образца: куски со своими цветами. У карточки стиля - код, у карточки темы -
+    /// полосы длиной в кусок.
+    pub sample: Vec<Vec<(&'static str, u32)>>,
+    /// Карточка стиля (образец - код), а не темы.
+    pub code: bool,
 }
 
 /// Строка экрана настроек.
 pub struct Field<A = ()> {
     pub label: String,
+    /// Пояснение под подписью (у группы - рядом).
+    pub caption: String,
     pub control: Control,
     /// Что делает строка: его разбирает экран настроек, отрисовке оно не нужно.
     pub act: A,
 }
 
 /// Что на экране настроек стоит под точкой.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
     Section(usize),
-    /// Строка раздела и номер карточки в ней, если точка на карточке.
+    /// Строка раздела и часть в ней: карточка, сегмент, "−" (0) или "+" (1) у значения.
     Row(usize, Option<usize>),
+    /// Кнопка закрытия в шапке.
+    Close,
+    /// Путь файла настроек внизу разделов.
+    File,
 }
 
-/// Раскладка экрана в ширинах символа и строках.
-const SECTIONS_LEFT: f32 = 3.0;
-const SECTIONS_WIDTH: f32 = 22.0;
-const ROWS_LEFT: f32 = 26.0;
-const VALUE_LEFT: f32 = 52.0;
-const SWATCH: f32 = 13.0;
-const TITLE: usize = 1;
-const TOP: usize = 3;
-/// Высота строки с карточками тем, в строках.
-const TALL: usize = 4;
+/// Экран настроек для отрисовки: разделы и выбранный, строки и выбранная, сдвиг колонки,
+/// путь файла настроек.
+pub struct Form<'a, A> {
+    pub sections: &'a [&'a str],
+    pub section: usize,
+    pub rows: &'a [Field<A>],
+    pub picked: usize,
+    /// Сдвиг колонки вверх, в пикселях.
+    pub scroll: f32,
+    pub file: &'a str,
+}
 
-/// Строка экрана, с которой начинается каждая строка раздела.
-fn tops<A>(rows: &[Field<A>]) -> impl Iterator<Item = usize> + '_ {
-    rows.iter().scan(TOP, |top, row| {
-        let at = *top;
-        *top += if matches!(row.control, Control::Swatches(..)) {
-            TALL
-        } else {
-            1
+/// Размеры по доскам при масштабе 1: разделы 272 (строка 24, поля 12 и 8), подвал разделов
+/// 68, шапка 36, поля колонки 24/32, колонка не шире 760, строка 68 с полями 16, промежуток
+/// групп 24, карточки тем 134x158 и стилей 181x148 через 12.
+const NAV: f32 = 272.0;
+const NAV_PAD: f32 = 12.0;
+const NAV_ROW: f32 = 24.0;
+const NAV_TOP: f32 = 46.0;
+const FOOT: f32 = 68.0;
+const HEAD: f32 = 36.0;
+const BODY_TOP: f32 = 24.0;
+const BODY_SIDE: f32 = 32.0;
+const COLUMN: f32 = 760.0;
+const ROW: f32 = 68.0;
+const ROW_PAD: f32 = 16.0;
+const GROUP_GAP: f32 = 24.0;
+const GROUP_HEAD: f32 = 26.0;
+const NOTE: f32 = 20.0;
+const THEME_CARD: (f32, f32) = (134.0, 158.0);
+const STYLE_CARD: (f32, f32) = (181.0, 148.0);
+const CARD_GAP: f32 = 12.0;
+/// Высота контрола в строке, переключатель 28x16, поле не уже 120, значение с кнопками 100.
+const CONTROL: f32 = 28.0;
+const SWITCH: (f32, f32) = (28.0, 16.0);
+const VALUE_MIN: f32 = 120.0;
+const STEPPER: f32 = 100.0;
+const CONTROL_PAD: f32 = 12.0;
+/// Волосяная черта (`line-hair`): доля текста поверх фона.
+const HAIR: u32 = 0x17;
+
+/// Место части экрана: где строка раздела и что в ней.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placed {
+    top: f32,
+    height: f32,
+    /// Строка в рамке: первая и последняя в своей рамке.
+    framed: Option<(bool, bool)>,
+}
+
+/// Части экрана в области шириной `width`.
+#[derive(Clone, Copy)]
+struct Frame {
+    nav: f32,
+    /// Левый край и ширина колонки, верх колонки (под шапкой).
+    left: f32,
+    column: f32,
+    body: f32,
+}
+
+fn frame(width: usize, scale: f32) -> Frame {
+    let nav = (NAV * scale).min(width as f32 * 0.35);
+    let side = BODY_SIDE * scale;
+    let column = (width as f32 - nav - 2.0 * side).clamp(0.0, COLUMN * scale);
+
+    Frame {
+        nav,
+        left: nav + side,
+        column,
+        body: HEAD * scale,
+    }
+}
+
+fn framed(control: &Control) -> bool {
+    !matches!(control, Control::Group | Control::Note | Control::Cards(..))
+}
+
+/// Карточек в ряду и размер карточки для колонки шириной `column`.
+fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32)) {
+    let (width, height) = match cards.first().is_some_and(|card| card.code) {
+        true => STYLE_CARD,
+        false => THEME_CARD,
+    };
+    let (width, height, gap) = (width * scale, height * scale, CARD_GAP * scale);
+    let per = (((column + gap) / (width + gap)).floor() as usize).max(1);
+
+    (per, (width, height))
+}
+
+/// Места строк `rows` в колонке шириной `column` от её верха и высота всей колонки.
+fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<Placed>, f32) {
+    let mut top = BODY_TOP * scale;
+    let mut placed = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        let framed_here = framed(&row.control);
+        let before = index.checked_sub(1).map(|at| framed(&rows[at].control));
+        let after = rows.get(index + 1).map(|next| framed(&next.control));
+        if matches!(row.control, Control::Group) && index > 0 {
+            top += GROUP_GAP * scale;
+        }
+        let height = match &row.control {
+            Control::Group => GROUP_HEAD * scale,
+            Control::Note => NOTE * scale,
+            Control::Cards(cards, _) => {
+                let (per, (_, tall)) = grid(cards, column, scale);
+                let lines = cards.len().div_ceil(per).max(1);
+                lines as f32 * tall + (lines - 1) as f32 * CARD_GAP * scale
+            }
+            _ => ROW * scale,
         };
+        // Пояснение под рамкой отходит от неё.
+        if matches!(row.control, Control::Note) && before == Some(true) {
+            top += 8.0 * scale;
+        }
+        placed.push(Placed {
+            top,
+            height,
+            framed: framed_here.then_some((before != Some(true), after != Some(true))),
+        });
+        top += height;
+    }
 
-        Some(at)
-    })
+    (placed, top + BODY_TOP * scale)
 }
 
-/// На сколько строк экрана сдвинуты строки раздела, чтобы выбранная `picked` была видна
-/// целиком на экране из `lines` строк.
-fn shift<A>(rows: &[Field<A>], picked: usize, lines: usize) -> usize {
-    let Some((top, row)) = tops(rows).zip(rows).nth(picked) else {
-        return 0;
-    };
-    let tall = if matches!(row.control, Control::Swatches(..)) {
-        TALL
-    } else {
-        1
+/// Края контрола строки `row` в колонке с правым краем `right` (поля строки уже вычтены).
+fn control_edges(painter: &mut Painter, control: &Control, right: f32, scale: f32) -> (f32, f32) {
+    let pad = CONTROL_PAD * scale;
+    let width = match control {
+        Control::Toggle(_) => SWITCH.0 * scale,
+        Control::Value(value) => {
+            (painter.measure(Face::Body, value, scale) + 2.0 * pad).max(VALUE_MIN * scale)
+        }
+        Control::Button(label) => painter.measure(Face::Strong, label, scale) + 2.0 * pad,
+        Control::Stepper(_) => STEPPER * scale,
+        Control::Segments(items, _) => {
+            let items: f32 = (items.iter())
+                .map(|item| painter.measure(Face::Body, item, scale) + 2.0 * pad)
+                .sum();
+            items + 4.0 * scale
+        }
+        _ => 0.0,
     };
 
-    (top + tall).saturating_sub(lines)
+    (right - width, right)
 }
 
-/// С какой карточки начинается ряд в области шириной `columns` ячеек: выбранная `selected`
-/// видна, даже если весь ряд не помещается.
-fn first_card(columns: f64, selected: usize) -> usize {
-    let room = (columns - f64::from(ROWS_LEFT) + 1.0) / f64::from(SWATCH + 1.0);
+/// Края сегментов от левого края `left`.
+fn segment_edges(
+    painter: &mut Painter,
+    items: &[String],
+    left: f32,
+    scale: f32,
+) -> Vec<(f32, f32)> {
+    let pad = CONTROL_PAD * scale;
+    let mut x = left + 2.0 * scale;
+    (items.iter())
+        .map(|item| {
+            let width = painter.measure(Face::Body, item, scale) + 2.0 * pad;
+            x += width;
+            (x - width, x)
+        })
+        .collect()
+}
 
-    selected.saturating_sub((room.floor() as usize).max(1) - 1)
+/// Рисует скруглённый прямоугольник с кольцом толщиной `ring` цветом `edge` и заливкой `fill`.
+fn ringed(
+    canvas: &mut Canvas,
+    (left, right): (f32, f32),
+    (top, height): (i32, usize),
+    (radius, ring): (f32, f32),
+    (edge, fill): (u32, u32),
+) {
+    canvas.round((left, right), top, height, radius, edge);
+    let inner = (left + ring, right - ring);
+    let rest = height.saturating_sub(2 * ring as usize);
+    canvas.round(
+        inner,
+        top + ring as i32,
+        rest,
+        (radius - ring).max(0.0),
+        fill,
+    );
 }
 
 impl Painter {
-    /// Что стоит под точкой `point` экрана настроек с `sections` разделами и строками `rows`
-    /// (выбрана `picked`).
+    /// Высота колонки раздела: по ней ограничивается сдвиг.
+    pub fn form_height<A>(&mut self, scale: f32, rows: &[Field<A>], area: Area) -> f32 {
+        let frame = frame(area.width, scale);
+
+        plan(rows, frame.column, scale).1
+    }
+
+    /// Сдвиг колонки, при котором строка `picked` видна целиком, от прежнего `scroll`.
+    pub fn form_reveal<A>(
+        &mut self,
+        scale: f32,
+        (rows, picked): (&[Field<A>], usize),
+        scroll: f32,
+        area: Area,
+    ) -> f32 {
+        let frame = frame(area.width, scale);
+        let (placed, total) = plan(rows, frame.column, scale);
+        let view = area.height as f32 - frame.body;
+        let Some(row) = placed.get(picked) else {
+            return scroll;
+        };
+        let scroll = scroll
+            .min(row.top - 8.0 * scale)
+            .max(row.top + row.height + 8.0 * scale - view);
+
+        scroll.clamp(0.0, (total - view).max(0.0))
+    }
+
+    /// Что стоит под точкой `point` экрана настроек в области `area`.
     pub fn form_spot<A>(
         &mut self,
         point: (f64, f64),
         scale: f32,
-        sections: usize,
-        (rows, picked): (&[Field<A>], usize),
+        form: &Form<A>,
         area: Area,
     ) -> Option<Spot> {
-        let (cell, line) = (f64::from(self.cell_width(scale)), line_height(scale) as f64);
-        let (column, at) = (point.0 / cell, (point.1 / line) as usize);
-        let lines = area.height / line_height(scale);
-        // Ниже редактора - не экран.
-        if at >= lines {
+        let frame = frame(area.width, scale);
+        let (x, y) = (point.0 as f32, point.1 as f32);
+        if x < 0.0 || y < 0.0 || x >= area.width as f32 || y >= area.height as f32 {
             return None;
         }
-        if column < f64::from(SECTIONS_LEFT + SECTIONS_WIDTH) {
-            return at
-                .checked_sub(TOP)
-                .filter(|&section| section < sections)
-                .map(Spot::Section);
-        }
-        if at < TOP {
-            return None;
-        }
-        // Строки раздела сдвинуты вместе с выбранной.
-        let at = at + shift(rows, picked, lines);
-        let (index, top) = tops(rows)
-            .enumerate()
-            .take_while(|&(_, top)| top <= at)
-            .last()?;
-        match &rows[index].control {
-            Control::Swatches(themes, selected) if at < top + TALL - 1 => {
-                let first = first_card(area.width as f64 / cell, *selected);
-                let card =
-                    first + ((column - f64::from(ROWS_LEFT)) / f64::from(SWATCH + 1.0)) as usize;
-
-                Some(Spot::Row(
-                    index,
-                    Some(card)
-                        .filter(|&card| column >= f64::from(ROWS_LEFT) && card < themes.len()),
-                ))
+        if x < frame.nav {
+            let foot = area.height as f32 - FOOT * scale;
+            if y >= foot {
+                return Some(Spot::File);
             }
-            Control::Swatches(..) => None,
-            _ => (at == top).then_some(Spot::Row(index, None)),
+            let row = ((y - NAV_TOP * scale) / (NAV_ROW * scale)).floor();
+            return (row >= 0.0 && (row as usize) < form.sections.len())
+                .then_some(Spot::Section(row as usize));
+        }
+        if y < frame.body {
+            let close = area.width as f32 - 8.0 * scale - 24.0 * scale;
+            return (x >= close).then_some(Spot::Close);
+        }
+        let (placed, _) = plan(form.rows, frame.column, scale);
+        let at = y - frame.body + form.scroll;
+        let column_x = x - frame.left;
+        let (index, place) = placed
+            .iter()
+            .enumerate()
+            .find(|(_, place)| at >= place.top && at < place.top + place.height)?;
+        let row = &form.rows[index];
+        match &row.control {
+            Control::Group | Control::Note => None,
+            Control::Cards(cards, _) => {
+                let (per, (width, height)) = grid(cards, frame.column, scale);
+                let gap = CARD_GAP * scale;
+                let (column, line) = (column_x / (width + gap), (at - place.top) / (height + gap));
+                let inside = column_x >= 0.0
+                    && column_x - column.floor() * (width + gap) < width
+                    && (at - place.top) - line.floor() * (height + gap) < height;
+                let card = line.floor() as usize * per + column.floor() as usize;
+                (inside && (column.floor() as usize) < per && card < cards.len())
+                    .then_some(Spot::Row(index, Some(card)))
+            }
+            control => {
+                if column_x < 0.0 || column_x > frame.column {
+                    return None;
+                }
+                let right = frame.left + frame.column - ROW_PAD * scale;
+                let (from, to) = control_edges(self, control, right, scale);
+                // У значения с кнопками и сегментов нажимается только сам контрол.
+                match control {
+                    Control::Stepper(_) => (x >= from && x < to)
+                        .then(|| Spot::Row(index, Some(usize::from(x >= (from + to) / 2.0)))),
+                    Control::Segments(items, _) => segment_edges(self, items, from, scale)
+                        .iter()
+                        .position(|&(left, right)| x >= left && x < right)
+                        .map(|segment| Spot::Row(index, Some(segment))),
+                    _ => Some(Spot::Row(index, None)),
+                }
+            }
         }
     }
 
-    /// Рисует экран настроек на месте редактора: разделы `sections` (выбран `section`) и строки
-    /// выбранного раздела `rows` (выбрана `picked`).
-    pub fn form<A>(
+    /// Рисует экран настроек на месте редактора.
+    pub fn form<A>(&mut self, canvas: &mut Canvas, scale: f32, form: &Form<A>) {
+        let theme = self.theme;
+        let Area { width, height, .. } = canvas.area;
+        let frame = frame(width, scale);
+        let hover = match self.hover {
+            Hover::Form(spot) => Some(spot),
+            _ => None,
+        };
+        canvas.fill(0.0, width as f32, 0, height, theme.background);
+        // Разделы: на раме, подвал с файлом настроек.
+        canvas.fill(0.0, frame.nav, 0, height, theme.chrome);
+        let pad = NAV_PAD * scale;
+        let title_top = Face::Title.centered((8.0 * scale) as i32, size(20.0, scale), scale);
+        self.write(
+            canvas,
+            scale,
+            Face::Title,
+            "Настройки",
+            (pad + 6.0 * scale, title_top),
+            theme.text,
+        );
+        let row = size(NAV_ROW, scale);
+        for (index, name) in form.sections.iter().enumerate() {
+            let y = (NAV_TOP * scale) as i32 + (index * row) as i32;
+            let place = (pad - 6.0 * scale, frame.nav - pad + 6.0 * scale);
+            let chosen = index == form.section;
+            let fill = match () {
+                _ if chosen => Some(super::on_frame(&theme, super::FILL_SELECTED)),
+                _ if hover == Some(Spot::Section(index)) => {
+                    Some(super::on_frame(&theme, super::FILL_HOVER))
+                }
+                _ => None,
+            };
+            if let Some(fill) = fill {
+                canvas.round(place, y, row, 4.0 * scale, fill);
+            }
+            let (face, color) = match chosen {
+                true => (Face::Strong, theme.text),
+                false => (Face::Body, theme.muted),
+            };
+            let top = face.centered(y, row, scale);
+            self.write(canvas, scale, face, name, (pad + 2.0 * scale, top), color);
+        }
+        let foot = height as f32 - FOOT * scale;
+        canvas.fill(0.0, frame.nav, foot as i32, size(1.0, scale), theme.hair);
+        let caption_top = foot as i32 + (12.0 * scale) as i32;
+        self.write(
+            canvas,
+            scale,
+            Face::Caption,
+            "Хранятся в файле",
+            (pad + 4.0 * scale, caption_top),
+            theme.dim,
+        );
+        let room = frame.nav - 2.0 * pad - 28.0 * scale;
+        let file = self.fit(Face::Mono, form.file, room, scale).into_owned();
+        let path_top = caption_top + size(22.0, scale) as i32;
+        let lit = hover == Some(Spot::File);
+        let path_color = if lit { theme.text } else { theme.muted };
+        let path_width = self.write(
+            canvas,
+            scale,
+            Face::Mono,
+            &file,
+            (pad + 4.0 * scale, path_top),
+            path_color,
+        );
+        let sign_top = Face::Icon.centered(path_top, Face::Mono.line(scale), scale);
+        let sign_left = pad + 4.0 * scale + path_width + 8.0 * scale;
+        self.sign(
+            canvas,
+            scale,
+            icons::EXTERNAL,
+            sign_left,
+            sign_top,
+            path_color,
+        );
+        canvas.fill(frame.nav, frame.nav + scale.max(1.0), 0, height, theme.hair);
+
+        // Колонка раздела под шапкой: сдвинута на `scroll`.
+        let (placed, _) = plan(form.rows, frame.column, scale);
+        let body = frame.body as usize;
+        let mut column = canvas.part(0, body, width, height.saturating_sub(body));
+        let shift = form.scroll;
+        let mut boxed: Option<f32> = None;
+        for place in &placed {
+            let top = place.top - shift;
+            if let Some((first, last)) = place.framed {
+                if first {
+                    boxed = Some(top);
+                }
+                if last && let Some(from) = boxed.take() {
+                    let edges = (frame.left, frame.left + frame.column);
+                    let tall = (top + place.height - from).round() as usize;
+                    let hair = blend(theme.background, theme.text, 0x26);
+                    ringed(
+                        &mut column,
+                        edges,
+                        (from.round() as i32, tall),
+                        (10.0 * scale, scale.max(1.0)),
+                        (hair, theme.background),
+                    );
+                }
+            }
+        }
+        for (index, (row, place)) in form.rows.iter().zip(&placed).enumerate() {
+            let top = place.top - shift;
+            if top + place.height < 0.0 || top > column.area.height as f32 {
+                continue;
+            }
+            let picked = index == form.picked;
+            let part = match hover {
+                Some(Spot::Row(at, part)) if at == index => Some(part),
+                _ => None,
+            };
+            self.form_row(&mut column, scale, frame, (row, top, place), (picked, part));
+        }
+        // Шапка поверх колонки: имя раздела, кнопка закрытия.
+        canvas.fill(
+            frame.nav + scale.max(1.0),
+            width as f32,
+            0,
+            body,
+            theme.background,
+        );
+        canvas.fill(
+            frame.nav,
+            width as f32,
+            body as i32 - size(1.0, scale) as i32,
+            size(1.0, scale),
+            theme.hair,
+        );
+        let name = form.sections.get(form.section).copied().unwrap_or_default();
+        let head_top = Face::Title.centered(0, body, scale);
+        let x = frame.nav + 16.0 * scale;
+        let wide = self.write(canvas, scale, Face::Title, name, (x, head_top), theme.text);
+        let note_top = Face::Caption.centered(0, body, scale);
+        self.write(
+            canvas,
+            scale,
+            Face::Caption,
+            "применяется сразу",
+            (x + wide + 8.0 * scale, note_top),
+            theme.dim,
+        );
+        let side = 24.0 * scale;
+        let close = super::Rect {
+            left: width as f32 - 8.0 * scale - side,
+            top: (body as i32 - side as i32) / 2,
+            width: side,
+            height: side as usize,
+        };
+        self.form_button(
+            canvas,
+            scale,
+            icons::CLOSE,
+            close,
+            hover == Some(Spot::Close),
+        );
+    }
+
+    /// Кнопка-значок на фоне острова: под указателем - подложка `fill-hover`.
+    fn form_button(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        sections: &[&str],
-        section: usize,
-        rows: &[Field<A>],
-        picked: usize,
+        sign: char,
+        rect: super::Rect,
+        lit: bool,
     ) {
         let theme = self.theme;
-        let Area { width, height, .. } = canvas.area;
-        let (line, cell) = (line_height(scale), self.cell_width(scale));
-        let bottom = height;
-        let fits = |row: usize| (row + 1) * line <= bottom;
-        let aside = (SECTIONS_LEFT + SECTIONS_WIDTH) * cell;
-        canvas.fill(0.0, aside, 0, bottom, theme.chrome);
-        let write = |painter: &mut Self,
-                     canvas: &mut Canvas,
-                     text: &str,
-                     column: f32,
-                     row: usize,
-                     color: u32| {
-            if fits(row) {
-                painter.write(
-                    canvas,
-                    scale,
-                    Face::Code,
-                    text,
-                    (column * cell, (row * line) as i32),
-                    color,
+        if lit {
+            let fill = blend(theme.background, theme.text, super::FILL_HOVER);
+            canvas.round(
+                (rect.left, rect.right()),
+                rect.top,
+                rect.height,
+                6.0 * scale,
+                fill,
+            );
+        }
+        let x = rect.left + (rect.width - self.sign_width(scale, sign)) / 2.0;
+        let y = Face::Icon.centered(rect.top, rect.height, scale);
+        let color = if lit { theme.text } else { theme.dim };
+        self.sign(canvas, scale, sign, x, y, color);
+    }
+
+    /// Строка раздела с верхом `top`: `picked` - выбрана клавишами, `part` - часть под
+    /// указателем (`Some(None)` - вся строка).
+    fn form_row<A>(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        frame: Frame,
+        (row, top, place): (&Field<A>, f32, &Placed),
+        (picked, part): (bool, Option<Option<usize>>),
+    ) {
+        let theme = self.theme;
+        let lit = part.is_some();
+        match &row.control {
+            Control::Group => {
+                let y = top as i32;
+                let x = frame.left;
+                let wide = self.write(canvas, scale, Face::Strong, &row.label, (x, y), theme.text);
+                if !row.caption.is_empty() {
+                    let at = (x + wide + 8.0 * scale, y + scale as i32);
+                    self.write(canvas, scale, Face::Caption, &row.caption, at, theme.dim);
+                }
+            }
+            Control::Note => {
+                let at = (
+                    frame.left,
+                    Face::Caption.centered(top as i32, place.height as usize, scale),
                 );
+                self.write(canvas, scale, Face::Caption, &row.label, at, theme.dim);
             }
-        };
-        write(self, canvas, "Настройки", SECTIONS_LEFT, TITLE, theme.dim);
-        self.sections(canvas, scale, sections, section);
-        write(
-            self,
-            canvas,
-            sections.get(section).copied().unwrap_or_default(),
-            ROWS_LEFT,
-            TITLE,
-            theme.text,
-        );
-        let shift = shift(rows, picked, bottom / line);
-        for ((index, row), top) in rows.iter().enumerate().zip(tops(rows)) {
-            // Строки, ушедшие сдвигом выше начала раздела, не видны.
-            let Some(top) = top.checked_sub(shift).filter(|&top| top >= TOP) else {
-                continue;
-            };
-            let y = (top * line) as i32;
-            let chosen = index == picked;
-            if chosen && fits(top) && !matches!(row.control, Control::Swatches(..) | Control::Info)
-            {
-                canvas.fill(aside + cell, width as f32, y, line, theme.selection);
+            Control::Cards(cards, selected) => {
+                let (per, (width, height)) = grid(cards, frame.column, scale);
+                let gap = CARD_GAP * scale;
+                for (index, card) in cards.iter().enumerate() {
+                    let x = frame.left + (index % per) as f32 * (width + gap);
+                    let y = top + (index / per) as f32 * (height + gap);
+                    let hovered = part == Some(Some(index));
+                    let focus = picked && index == *selected;
+                    self.card(
+                        canvas,
+                        scale,
+                        card,
+                        (x, y, width, height),
+                        (index == *selected, hovered, focus),
+                    );
+                }
             }
-            match &row.control {
-                Control::Info => write(self, canvas, &row.label, ROWS_LEFT, top, theme.dim),
-                Control::Value(value) => {
-                    write(self, canvas, &row.label, ROWS_LEFT, top, theme.text);
-                    write(self, canvas, value, VALUE_LEFT, top, theme.dim);
+            control => {
+                let y = top as i32;
+                let tall = place.height as usize;
+                let hair = size(1.0, scale);
+                if place.framed.is_some_and(|(first, _)| !first) {
+                    let line = blend(theme.background, theme.text, HAIR);
+                    canvas.fill(
+                        frame.left + ROW_PAD * scale,
+                        frame.left + frame.column - ROW_PAD * scale,
+                        y,
+                        hair,
+                        line,
+                    );
                 }
-                Control::Toggle(on, state) => {
-                    write(self, canvas, &row.label, ROWS_LEFT, top, theme.text);
-                    if fits(top) {
-                        self.toggle(canvas, scale, y, *on);
+                let left = frame.left + ROW_PAD * scale;
+                let right = frame.left + frame.column - ROW_PAD * scale;
+                let (from, to) = control_edges(self, control, right, scale);
+                let room = (from - left - 16.0 * scale).max(0.0);
+                let label = self.fit(Face::Body, &row.label, room, scale).into_owned();
+                match row.caption.is_empty() {
+                    true => {
+                        let at = (left, Face::Body.centered(y, tall, scale));
+                        self.write(canvas, scale, Face::Body, &label, at, theme.text);
                     }
-                    write(self, canvas, state, VALUE_LEFT + 5.0, top, theme.dim);
-                }
-                Control::Swatches(themes, selected) => {
-                    if !fits(top + TALL - 2) {
-                        continue;
-                    }
-                    let first = first_card(f64::from(width as f32 / cell), *selected);
-                    let shown = themes.get(first..).unwrap_or_default();
-                    self.swatches(canvas, scale, y, shown, selected - first);
-                    if chosen {
-                        let below = (top + TALL - 1) * line;
-                        canvas.fill(
-                            ROWS_LEFT * cell,
-                            width as f32,
-                            below as i32 - (3.0 * scale) as i32,
-                            scale as usize,
-                            theme.selection,
+                    false => {
+                        let block =
+                            Face::Body.line(scale) + size(2.0, scale) + Face::Caption.line(scale);
+                        let first = y + (tall as i32 - block as i32) / 2;
+                        self.write(canvas, scale, Face::Body, &label, (left, first), theme.text);
+                        let caption = self
+                            .fit(Face::Caption, &row.caption, room, scale)
+                            .into_owned();
+                        let second = first + (Face::Body.line(scale) + size(2.0, scale)) as i32;
+                        self.write(
+                            canvas,
+                            scale,
+                            Face::Caption,
+                            &caption,
+                            (left, second),
+                            theme.muted,
                         );
                     }
                 }
+                let control_top = y + (tall as i32 - size(CONTROL, scale) as i32) / 2;
+                self.control(
+                    canvas,
+                    scale,
+                    control,
+                    (from, to, control_top),
+                    (picked, lit, part.flatten()),
+                );
             }
         }
     }
 
-    /// Список разделов слева: выбранный `section` - на подложке с чертой у края.
-    fn sections(&mut self, canvas: &mut Canvas, scale: f32, sections: &[&str], section: usize) {
-        let theme = self.theme;
-        let (line, cell) = (line_height(scale), self.cell_width(scale));
-        let bottom = canvas.area.height;
-        let aside = (SECTIONS_LEFT + SECTIONS_WIDTH) * cell;
-        for (index, name) in sections.iter().enumerate() {
-            let row = TOP + index;
-            if (row + 1) * line > bottom {
-                break;
-            }
-            let y = (row * line) as i32;
-            let color = match index == section {
-                true => {
-                    canvas.fill(0.0, aside, y, line, theme.shown);
-                    canvas.fill(0.0, 2.0 * scale, y, line, theme.cursor);
-                    theme.text
-                }
-                false => theme.dim,
-            };
-            self.write(
-                canvas,
-                scale,
-                Face::Code,
-                name,
-                (SECTIONS_LEFT * cell, y),
-                color,
-            );
-        }
-    }
-
-    /// Переключатель в строке с верхом `y`: дорожка-пилюля и круглый ползунок, сдвинутый
-    /// вправо у включённого.
-    fn toggle(&mut self, canvas: &mut Canvas, scale: f32, y: i32, on: bool) {
-        let theme = self.theme;
-        let (line, cell) = (line_height(scale), self.cell_width(scale));
-        let (wide, tall, gap) = (34.0 * scale, (18.0 * scale) as usize, 3.0 * scale);
-        let left = VALUE_LEFT * cell;
-        let above = y + (line.saturating_sub(tall) / 2) as i32;
-        let track = if on { theme.cursor } else { theme.shown };
-        canvas.round((left, left + wide), above, tall, tall as f32 / 2.0, track);
-        let knob = tall as f32 - 2.0 * gap;
-        let from = if on {
-            left + wide - gap - knob
-        } else {
-            left + gap
-        };
-        let dot = if on { theme.background } else { theme.dim };
-        let top = above + gap as i32;
-        canvas.round((from, from + knob), top, knob as usize, knob / 2.0, dot);
-    }
-
-    /// Карточки тем с верхом `y`: фон, образец текста её цветами и имя; рамка яркая у
-    /// выбранной `selected`.
-    fn swatches(
+    /// Контрол строки между краями `from` и `to` с верхом `top`.
+    fn control(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        y: i32,
-        themes: &[Card],
-        selected: usize,
+        control: &Control,
+        (from, to, top): (f32, f32, i32),
+        (picked, lit, part): (bool, bool, Option<usize>),
     ) {
         let theme = self.theme;
-        let (line, cell) = (line_height(scale), self.cell_width(scale));
-        for (
-            card,
-            Card {
-                name,
-                background,
-                text,
-                sample,
-            },
-        ) in themes.iter().enumerate()
-        {
-            let left = (ROWS_LEFT + card as f32 * (SWATCH + 1.0)) * cell;
-            let (right, tall) = (left + SWATCH * cell, (TALL - 1) * line);
-            let frame = if card == selected {
-                theme.cursor
-            } else {
-                theme.shown
-            };
-            let (edge, corner) = (2.0 * scale, 6.0 * scale);
-            let outer = (left - edge, right + edge);
-            let (top, size) = (y - edge as i32, tall + 2 * edge as usize);
-            canvas.round(outer, top, size, corner + edge, frame);
-            canvas.round((left, right), y, tall, corner, *background);
-            let mut at = left + cell;
-            for (word, color) in sample {
-                at += self.write(canvas, scale, Face::Code, word, (at, y), *color);
+        let tall = size(CONTROL, scale);
+        let ring = scale.max(1.0);
+        let pad = CONTROL_PAD * scale;
+        let radius = 6.0 * scale;
+        // Выбранный клавишами контрол - в кольце фокуса (`snout`).
+        if picked && !matches!(control, Control::Toggle(_)) {
+            let glow = blend(theme.background, theme.accent, 0x29);
+            canvas.round(
+                (from - 3.0 * scale, to + 3.0 * scale),
+                top - (3.0 * scale) as i32,
+                tall + size(6.0, scale),
+                radius + 3.0 * scale,
+                glow,
+            );
+        }
+        let edge = if picked { theme.accent } else { theme.control };
+        match control {
+            Control::Toggle(on) => {
+                let (wide, high) = (SWITCH.0 * scale, size(SWITCH.1, scale));
+                let y = top + (tall as i32 - high as i32) / 2;
+                if picked {
+                    let glow = blend(theme.background, theme.accent, 0x29);
+                    canvas.round(
+                        (from - 3.0 * scale, from + wide + 3.0 * scale),
+                        y - (3.0 * scale) as i32,
+                        high + size(6.0, scale),
+                        high as f32,
+                        glow,
+                    );
+                }
+                let (track, knob) = match on {
+                    true => (theme.accent, theme.background),
+                    false => (theme.inset, if lit { theme.text } else { theme.muted }),
+                };
+                let border = if *on {
+                    theme.accent
+                } else if lit {
+                    theme.dim
+                } else {
+                    theme.control
+                };
+                ringed(
+                    canvas,
+                    (from, from + wide),
+                    (y, high),
+                    (high as f32 / 2.0, ring),
+                    (border, track),
+                );
+                let dot = high as f32 - 6.0 * scale;
+                let x = match on {
+                    true => from + wide - 3.0 * scale - dot,
+                    false => from + 3.0 * scale,
+                };
+                canvas.round(
+                    (x, x + dot),
+                    y + (3.0 * scale) as i32,
+                    dot as usize,
+                    dot / 2.0,
+                    knob,
+                );
             }
-            let below = (left + cell, y + line as i32);
-            self.write(canvas, scale, Face::Code, name.as_str(), below, *text);
+            // Поле: щелчок открывает строку ввода значения.
+            Control::Value(value) => {
+                let fill = if lit {
+                    blend(theme.inset, theme.text, super::FILL_HOVER)
+                } else {
+                    theme.inset
+                };
+                ringed(
+                    canvas,
+                    (from, to),
+                    (top, tall),
+                    (radius, ring),
+                    (edge, fill),
+                );
+                let text_top = Face::Body.centered(top, tall, scale);
+                let room = to - from - 2.0 * pad;
+                let shown = self.fit(Face::Body, value, room, scale).into_owned();
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Body,
+                    &shown,
+                    (from + pad, text_top),
+                    theme.text,
+                );
+            }
+            Control::Button(label) => {
+                let fill = if lit {
+                    self.raised_hover()
+                } else {
+                    theme.raised
+                };
+                ringed(
+                    canvas,
+                    (from, to),
+                    (top, tall),
+                    (radius, ring),
+                    (edge, fill),
+                );
+                let text_top = Face::Strong.centered(top, tall, scale);
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Strong,
+                    label,
+                    (from + pad, text_top),
+                    theme.text,
+                );
+            }
+            Control::Stepper(value) => {
+                ringed(
+                    canvas,
+                    (from, to),
+                    (top, tall),
+                    (radius, ring),
+                    (edge, theme.inset),
+                );
+                let middle = (from + to) / 2.0;
+                let half = (to - from) / 2.0;
+                for (index, sign) in [icons::MINUS, icons::ADD].into_iter().enumerate() {
+                    let x = from + index as f32 * half;
+                    let hovered = lit && part == Some(index);
+                    if hovered {
+                        let fill = blend(theme.inset, theme.text, super::FILL_HOVER);
+                        canvas.round(
+                            (x + 2.0 * scale, x + half - 2.0 * scale),
+                            top + 2 * ring as i32,
+                            tall - 4 * ring as usize,
+                            4.0 * scale,
+                            fill,
+                        );
+                    }
+                    let side = if index == 0 {
+                        x + 6.0 * scale
+                    } else {
+                        to - 6.0 * scale - self.sign_width(scale, sign)
+                    };
+                    let color = if hovered { theme.text } else { theme.dim };
+                    self.sign(
+                        canvas,
+                        scale,
+                        sign,
+                        side,
+                        Face::Icon.centered(top, tall, scale),
+                        color,
+                    );
+                }
+                let wide = self.measure(Face::Mono, value, scale);
+                let text_top = Face::Mono.centered(top, tall, scale);
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Mono,
+                    value,
+                    (middle - wide / 2.0, text_top),
+                    theme.text,
+                );
+            }
+            Control::Segments(items, on) => {
+                let hair = blend(theme.background, theme.text, HAIR);
+                ringed(
+                    canvas,
+                    (from, to),
+                    (top, tall),
+                    (radius, ring),
+                    (hair, theme.inset),
+                );
+                let edges = segment_edges(self, items, from, scale);
+                let inner = tall - size(4.0, scale);
+                for (index, (item, (left, right))) in items.iter().zip(edges).enumerate() {
+                    let y = top + (2.0 * scale) as i32;
+                    let hovered = lit && part == Some(index);
+                    let color = match () {
+                        _ if index == *on => {
+                            let strong = blend(theme.raised, theme.text, 0x26);
+                            ringed(
+                                canvas,
+                                (left, right),
+                                (y, inner),
+                                (4.0 * scale, ring),
+                                (strong, theme.raised),
+                            );
+                            theme.text
+                        }
+                        _ if hovered => {
+                            let fill = blend(theme.inset, theme.text, super::FILL_HOVER);
+                            canvas.round((left, right), y, inner, 4.0 * scale, fill);
+                            theme.text
+                        }
+                        _ => theme.muted,
+                    };
+                    let text_top = Face::Body.centered(top, tall, scale);
+                    self.write(
+                        canvas,
+                        scale,
+                        Face::Body,
+                        item,
+                        (left + CONTROL_PAD * scale, text_top),
+                        color,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Карточка темы или стиля в месте `(x, y, width, height)`: выбранная - в кольце 2
+    /// `accent`, под указателем - кольцо ярче.
+    fn card(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        card: &Card,
+        (x, y, width, height): (f32, f32, f32, f32),
+        (chosen, hovered, focus): (bool, bool, bool),
+    ) {
+        let theme = self.theme;
+        let radius = 10.0 * scale;
+        let top = y.round() as i32;
+        let ring = scale.max(1.0);
+        let (edge, thick) = match (chosen, hovered) {
+            (true, _) => (theme.accent, 2.0 * ring),
+            (false, true) => (theme.dim, ring),
+            (false, false) => (blend(theme.background, theme.text, 0x26), ring),
+        };
+        // Кольцо фокуса - вокруг того, что закрашено: у темы это превью без подписи.
+        if focus {
+            let glow = blend(theme.background, theme.accent, 0x29);
+            let tall = if card.code { height } else { 96.0 * scale };
+            let edges = (x - 4.0 * scale, x + width + 4.0 * scale);
+            let size = (tall + 8.0 * scale) as usize;
+            canvas.round(
+                edges,
+                top - (4.0 * scale) as i32,
+                size,
+                radius + 4.0 * scale,
+                glow,
+            );
+            let inner = (x - 1.0, x + width + 1.0);
+            canvas.round(
+                inner,
+                top - 1,
+                (tall + 2.0) as usize,
+                radius + 1.0,
+                theme.background,
+            );
+        }
+        let caption_height = 28.0 * scale;
+        match card.code {
+            // Стиль: образец кода на фоне темы, подпись снизу на фоне острова.
+            true => {
+                ringed(
+                    canvas,
+                    (x, x + width),
+                    (top, height as usize),
+                    (radius, thick),
+                    (edge, theme.background),
+                );
+                let code_height = (height - caption_height - thick) as usize;
+                let inner = (x + thick, x + width - thick);
+                canvas.round(
+                    inner,
+                    top + thick as i32,
+                    code_height,
+                    radius - thick,
+                    card.background,
+                );
+                canvas.fill(
+                    inner.0,
+                    inner.1,
+                    top + thick as i32 + (code_height / 2) as i32,
+                    code_height - code_height / 2,
+                    card.background,
+                );
+                let mut clip = canvas.part(
+                    x as usize,
+                    top.max(0) as usize,
+                    (width - thick) as usize,
+                    code_height,
+                );
+                let line = size(16.0, scale);
+                for (number, pieces) in card.sample.iter().enumerate() {
+                    let mut at = 12.0 * scale;
+                    let row_top = (12.0 * scale) as i32 + (number * line) as i32;
+                    for (text, color) in pieces {
+                        at +=
+                            self.write(&mut clip, scale, Face::Small, text, (at, row_top), *color);
+                    }
+                }
+                let line_top = top + (height - caption_height) as i32;
+                canvas.fill(
+                    inner.0,
+                    inner.1,
+                    line_top,
+                    size(1.0, scale),
+                    blend(theme.background, theme.text, HAIR),
+                );
+                let text_top = Face::Caption.centered(line_top, caption_height as usize, scale);
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Caption,
+                    &card.name,
+                    (x + 12.0 * scale, text_top),
+                    theme.text,
+                );
+                let note = self.measure(Face::Caption, &card.note, scale);
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Caption,
+                    &card.note,
+                    (x + width - 12.0 * scale - note, text_top),
+                    theme.dim,
+                );
+            }
+            // Тема: превью 96 с панелью и строками кода её цветами, подпись ниже.
+            false => {
+                let preview = (96.0 * scale) as usize;
+                ringed(
+                    canvas,
+                    (x, x + width),
+                    (top, preview),
+                    (radius, thick),
+                    (edge, card.background),
+                );
+                let inner = (x + thick, x + width - thick);
+                let panel = width * 0.3;
+                canvas.fill(
+                    inner.0 + 6.0 * scale,
+                    x + panel,
+                    top + (16.0 * scale) as i32,
+                    preview - (16.0 * scale + thick) as usize,
+                    card.chrome,
+                );
+                let bar = size(3.0, scale);
+                for line in 0..5 {
+                    let y = top + (22.0 * scale) as i32 + (line * size(8.0, scale)) as i32;
+                    let length = [0.6, 0.45, 0.7, 0.5, 0.4][line];
+                    canvas.fill(
+                        x + 12.0 * scale,
+                        x + 12.0 * scale + (panel - 18.0 * scale) * length,
+                        y,
+                        bar,
+                        blend(card.chrome, card.text, 0x60),
+                    );
+                }
+                for (line, pieces) in card.sample.iter().enumerate() {
+                    let y = top + (22.0 * scale) as i32 + (line * size(8.0, scale)) as i32;
+                    let mut at = x + panel + 8.0 * scale;
+                    for (text, color) in pieces {
+                        let length = text.chars().count() as f32 * 3.2 * scale;
+                        if at + length > x + width - 8.0 * scale {
+                            break;
+                        }
+                        canvas.fill(at, at + length, y, bar, *color);
+                        at += length + 3.0 * scale;
+                    }
+                }
+                let caption_top = top + preview as i32 + (8.0 * scale) as i32;
+                let mut at = x + 2.0 * scale;
+                if chosen {
+                    let sign_top = Face::Icon.centered(caption_top, Face::Body.line(scale), scale);
+                    self.sign(canvas, scale, icons::CHECK, at, sign_top, theme.accent);
+                    at += self.sign_width(scale, icons::CHECK) + 4.0 * scale;
+                }
+                let color = if hovered || chosen {
+                    theme.text
+                } else {
+                    theme.muted
+                };
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Body,
+                    &card.name,
+                    (at, caption_top),
+                    color,
+                );
+                let note = self.measure(Face::Caption, &card.note, scale);
+                let note_top = caption_top + scale as i32;
+                self.write(
+                    canvas,
+                    scale,
+                    Face::Caption,
+                    &card.note,
+                    (x + width - 2.0 * scale - note, note_top),
+                    theme.dim,
+                );
+            }
         }
     }
 }
@@ -331,72 +1042,131 @@ impl Painter {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rows_after_the_theme_cards_start_lower() {
-        let row = |control| Field {
-            act: (),
-            label: String::new(),
+    fn row(control: Control) -> Field {
+        Field {
+            label: "строка".into(),
+            caption: String::new(),
             control,
-        };
+            act: (),
+        }
+    }
+
+    #[test]
+    fn rows_are_framed_in_runs_and_groups_keep_their_gap() {
         let rows = [
-            row(Control::Swatches(Vec::new(), 0)),
-            row(Control::Info),
-            row(Control::Value(String::new())),
+            row(Control::Group),
+            row(Control::Toggle(true)),
+            row(Control::Toggle(false)),
+            row(Control::Note),
+            row(Control::Group),
+            row(Control::Button("Открыть".into())),
         ];
-
-        assert_eq!(
-            tops(&rows).collect::<Vec<_>>(),
-            [TOP, TOP + TALL, TOP + TALL + 1]
-        );
+        let (placed, total) = plan(&rows, 760.0, 1.0);
+        assert_eq!(placed[1].framed, Some((true, false)));
+        assert_eq!(placed[2].framed, Some((false, true)));
+        assert_eq!(placed[5].framed, Some((true, true)));
+        assert_eq!(placed[2].top, placed[1].top + ROW);
+        assert_eq!(placed[4].top, placed[3].top + NOTE + GROUP_GAP);
+        assert_eq!(total, placed[5].top + ROW + BODY_TOP);
     }
 
     #[test]
-    fn rows_shift_only_to_show_the_picked_one() {
-        let rows: Vec<_> = (0..30)
-            .map(|_| Field {
-                act: (),
-                label: String::new(),
-                control: Control::Info,
-            })
-            .collect();
-        let lines = TOP + 10;
-        assert_eq!(shift(&rows, 9, lines), 0);
-        assert_eq!(shift(&rows, 10, lines), 1);
-        assert_eq!(shift(&rows, 29, lines), 20);
-    }
-
-    #[test]
-    fn picked_card_beyond_the_edge_slides_the_row() {
-        let cards = 13;
+    fn spots_are_found_where_they_are_drawn() {
         let card = Card {
-            name: String::new(),
+            name: "Графит".into(),
+            note: "тёмная".into(),
             background: 0,
+            chrome: 0,
             text: 0,
             sample: Vec::new(),
+            code: false,
         };
-        let rows = [Field {
-            act: (),
-            label: String::new(),
-            control: Control::Swatches(vec![card; cards], cards - 1),
-        }];
-        let mut painter = Painter::new();
-        let scale = 1.0;
-        let cell = f64::from(painter.cell_width(scale));
-        let line = line_height(scale) as f64;
-        // Ряд на три карточки: последняя стоит третьей.
-        let columns = f64::from(ROWS_LEFT + 3.0 * (SWATCH + 1.0));
+        let rows = [
+            row(Control::Group),
+            row(Control::Cards(vec![card; 7], 0)),
+            row(Control::Stepper("13".into())),
+            row(Control::Segments(
+                vec!["Изменённые строки".into(), "Весь проект".into()],
+                0,
+            )),
+        ];
+        let sections = ["Вид", "Языки"];
+        let form = Form {
+            sections: &sections,
+            section: 0,
+            rows: &rows,
+            picked: 1,
+            scroll: 0.0,
+            file: "~/.config/pepe/settings.conf",
+        };
         let area = Area {
             left: 0,
             top: 0,
-            width: (columns * cell) as usize,
-            height: 40 * line_height(scale),
+            width: 1150,
+            height: 800,
         };
-        let column = f64::from(ROWS_LEFT + 2.0 * (SWATCH + 1.0) + 1.0);
-        let point = (column * cell, (TOP as f64 + 0.5) * line);
+        let mut painter = Painter::new();
+        let spot = |painter: &mut Painter, x: f32, y: f32| {
+            painter.form_spot((f64::from(x), f64::from(y)), 1.0, &form, area)
+        };
         assert_eq!(
-            painter.form_spot(point, scale, 0, (&rows, 0), area),
-            Some(Spot::Row(0, Some(cards - 1)))
+            spot(&mut painter, 40.0, NAV_TOP + 30.0),
+            Some(Spot::Section(1))
         );
-        assert_eq!(first_card(1000.0, cards - 1), 0);
+        assert_eq!(spot(&mut painter, 40.0, 790.0), Some(Spot::File));
+        assert_eq!(spot(&mut painter, 1140.0, 10.0), Some(Spot::Close));
+        let frame = frame(1150, 1.0);
+        let (placed, _) = plan(&rows, frame.column, 1.0);
+        let cards_top = HEAD + placed[1].top;
+        // Второй ряд карточек: пятая карточка - первая во втором ряду.
+        let (per, (width, height)) = grid(&[], frame.column, 1.0);
+        assert_eq!(per, 5);
+        let second = cards_top + height + CARD_GAP + 5.0;
+        assert_eq!(
+            spot(&mut painter, frame.left + 5.0, second),
+            Some(Spot::Row(1, Some(5)))
+        );
+        // Промежуток между карточками - мимо.
+        assert_eq!(
+            spot(&mut painter, frame.left + width + 4.0, cards_top + 5.0),
+            None
+        );
+        let stepper = HEAD + placed[2].top + 34.0;
+        let right = frame.left + frame.column - ROW_PAD;
+        assert_eq!(
+            spot(&mut painter, right - 10.0, stepper),
+            Some(Spot::Row(2, Some(1)))
+        );
+        assert_eq!(
+            spot(&mut painter, right - STEPPER + 10.0, stepper),
+            Some(Spot::Row(2, Some(0)))
+        );
+        assert_eq!(spot(&mut painter, frame.left + 30.0, stepper), None);
+        let segments = HEAD + placed[3].top + 34.0;
+        assert_eq!(
+            spot(&mut painter, right - 20.0, segments),
+            Some(Spot::Row(3, Some(1)))
+        );
+        let mut pixels = vec![0; 1150 * 800];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, 1150);
+        painter.form(&mut canvas, 1.0, &form);
+        assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
+    }
+
+    #[test]
+    fn reveal_scrolls_only_to_show_the_picked_row() {
+        let rows: Vec<Field> = (0..30).map(|_| row(Control::Toggle(false))).collect();
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 1150,
+            height: 400,
+        };
+        let mut painter = Painter::new();
+        assert_eq!(painter.form_reveal(1.0, (&rows, 0), 0.0, area), 0.0);
+        let scroll = painter.form_reveal(1.0, (&rows, 10), 0.0, area);
+        let view = 400.0 - HEAD;
+        assert_eq!(scroll, BODY_TOP + 11.0 * ROW + 8.0 - view);
+        assert_eq!(painter.form_reveal(1.0, (&rows, 9), scroll, area), scroll);
     }
 }

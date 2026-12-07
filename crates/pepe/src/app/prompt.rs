@@ -53,9 +53,8 @@ pub(super) enum Ask {
     Review,
     /// Сообщение Claude.
     Chat,
-    /// Узел GitLab и команда Claude Code: значения настроек с экрана настроек.
+    /// Узел GitLab: значение настройки с экрана настроек.
     Gitlab,
-    Claude,
 }
 
 impl Ask {
@@ -70,7 +69,6 @@ impl Ask {
             Ask::Review => "Ссылка на merge request или pull request (Ctrl+V)",
             Ask::Chat => "Claude",
             Ask::Gitlab => "Узел GitLab, например git.example.ru",
-            Ask::Claude => "Команда запуска Claude Code",
             Ask::Create => "Новый файл (с / в конце - папка)",
             Ask::Rename => "Новое имя",
         }
@@ -358,7 +356,7 @@ impl App {
                 }
             }
             Some(Ask::Chat) => self.tell(),
-            Some(Ask::Gitlab | Ask::Claude) => self.typed_setting(),
+            Some(Ask::Gitlab) => self.typed_setting(),
             Some(Ask::Create) => self.create(),
             Some(Ask::Rename) => self.rename(),
             None => {}

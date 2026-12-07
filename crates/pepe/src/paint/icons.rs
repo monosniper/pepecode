@@ -30,6 +30,7 @@ pub const FIT: char = '\u{eb4c}';
 pub const ARCHIVE: char = '\u{ea98}';
 pub const BINARY: char = '\u{eae8}';
 pub const MEDIA: char = '\u{eaea}';
+pub const CHECK: char = '\u{eab2}';
 const FILE: char = '\u{ea7b}';
 
 /// Иконки по имени файла целиком (без учёта регистра): имена и знак.

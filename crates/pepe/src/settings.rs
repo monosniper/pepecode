@@ -59,7 +59,7 @@ language.sql = on
 # check.my-rule = php ~/.config/pepe/checks/my-rule.php {files}
 # check.my-rule.files = php
 
-# Чаты Claude Code (Ctrl+L - сообщение, Ctrl+Shift+L - сохранённые чаты): команда запуска.
+# Чаты Claude Code: команда запуска (в редакторе чаты пока спрятаны).
 # Режим разрешений и модель задаются её аргументами.
 # claude = claude --permission-mode acceptEdits
 ";

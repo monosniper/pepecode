@@ -45,7 +45,7 @@ pub use chrome::{
     row_height, tree_page, tree_row,
 };
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
-pub use form::{Card, Control, Field, Spot};
+pub use form::{Card, Control, Field, Form, Spot};
 pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
@@ -145,6 +145,8 @@ pub enum Hover {
     Plate(usize),
     /// Место во всплывающем списке.
     Popup(PopupSpot),
+    /// Место на экране настроек.
+    Form(form::Spot),
 }
 
 const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");

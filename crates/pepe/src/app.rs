@@ -607,8 +607,14 @@ impl App {
         let bar = self.bar(now);
         let (status, welcome) = (self.status_line(), self.is_welcome());
         let status_input = self.status_prompt().is_some();
-        let setup =
-            (self.setup.shown).map(|(section, row)| (section, row, self.setup_rows(section)));
+        let setup = (self.setup.shown).map(|(section, row)| {
+            (
+                section,
+                row,
+                self.setup_rows(section),
+                setup::settings_file(),
+            )
+        });
         let steps = self.review.viewing.map(|step| (step, self.steps(step)));
         let head = self.head();
         let authors = self.authors();
@@ -764,9 +770,16 @@ impl App {
         if let Some(editor) = editor.filter(|editor| editor.buffer().is_supported() && !grepping) {
             self.painter.marks(&mut pane, scale, editor, &shown_decor);
         }
-        if let Some((section, row, rows)) = &setup {
-            self.painter
-                .form(&mut pane, scale, &setup::SECTIONS, *section, rows, *row);
+        if let Some((section, row, rows, file)) = &setup {
+            let form = paint::Form {
+                sections: &setup::SECTIONS,
+                section: *section,
+                rows,
+                picked: *row,
+                scroll: self.setup.scroll,
+                file,
+            };
+            self.painter.form(&mut pane, scale, &form);
         } else if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.session.recent, self.session.picked);

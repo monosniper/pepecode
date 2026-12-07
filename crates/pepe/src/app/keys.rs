@@ -10,6 +10,8 @@ use winit::{
 use super::{App, Ask, Follow, Pasting, Place, servers::Places, setup};
 
 pub(super) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
+/// Чаты Claude (Ctrl+L, Ctrl+Shift+L) на этапе 1 спрятаны: сочетания ничего не делают.
+const CHATS: bool = false;
 const UNDER_SETUP: &str = "правка не сделана: открыты настройки, Esc - вернуться к тексту";
 const BROWSING: &str = "правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту";
 const OPENING: &str = "правка не сделана: файл ещё открывается";
@@ -238,13 +240,13 @@ impl App {
             'f' => self.ask(Ask::Find),
             // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
             'p' => self.ask(Ask::File),
-            'n' if shift => self.ask(Ask::File),
-            'l' if shift => {
+            'l' if CHATS && shift => {
                 if self.has_project() {
                     self.list_chats();
                 }
             }
-            'l' => self.ask(Ask::Chat),
+            'l' if CHATS => self.ask(Ask::Chat),
+            'n' if shift => self.ask(Ask::File),
             'b' if shift => self.ask(Ask::Branch),
             'g' if shift => self.ask(Ask::Checkout),
             'b' if repeat || self.opening() => {}

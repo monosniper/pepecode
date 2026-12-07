@@ -12,7 +12,7 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
-use super::{App, Follow, Zone, layout, pane, scale, servers::Places, setup, text_height};
+use super::{App, Follow, Zone, layout, pane, scale, servers::Places, text_height};
 use crate::{
     paint,
     scroll::{TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
@@ -75,6 +75,8 @@ enum WheelTarget {
     Archive,
     /// Страницы PDF.
     Pdf,
+    /// Колонка раздела настроек.
+    Setup,
     Text,
     Nothing,
 }
@@ -93,6 +95,7 @@ impl App {
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
             Zone::Bar => WheelTarget::Nothing,
+            Zone::Pane if self.setup.shown.is_some() => WheelTarget::Setup,
             _ if self.setup.shown.is_some() || self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if self.shown_picture().is_some() => WheelTarget::Picture,
             Zone::Pane if self.shown_archive().is_some() => WheelTarget::Archive,
@@ -157,6 +160,16 @@ impl App {
                 }
             }
             WheelTarget::Text => self.wheel_text(delta, phase),
+            // Колесо и пальцы сдвигают колонку сразу, без доезда и инерции.
+            WheelTarget::Setup => match self.wheel(delta, phase) {
+                Wheel::Push(lines) | Wheel::Drag(lines) => {
+                    let line = self.surface.as_ref().map_or(20.0, |surface| {
+                        paint::line_height(scale(surface.window(), self.split)) as f64
+                    });
+                    self.roll_setup((lines * line) as f32);
+                }
+                Wheel::Release => {}
+            },
             WheelTarget::Nothing => {}
         }
     }
@@ -543,13 +556,10 @@ impl App {
                         ),
                     };
                 }
-                if let Some((section, picked)) = self.setup.shown {
-                    let rows = self.setup_rows(section);
-                    let sections = setup::SECTIONS.len();
-                    let spot =
-                        (self.painter).form_spot(point, scale, sections, (&rows, picked), pane);
+                if self.setup.shown.is_some() {
+                    let spot = self.setup_spot();
 
-                    return (Hover::Nothing, spot.is_some());
+                    return (spot.map_or(Hover::Nothing, Hover::Form), spot.is_some());
                 }
                 if self.is_welcome() {
                     let row = paint::welcome_row(point.1, pane.height, scale)
