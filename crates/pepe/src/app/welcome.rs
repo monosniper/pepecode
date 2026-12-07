@@ -108,7 +108,8 @@ impl App {
         )
     }
 
-    /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки и показанная вкладка. Сеанса
+    /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки левой (`tab`) и правой
+    /// (`side`) панели, показанная вкладка, показанная в другой панели и доля левой. Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
         let ready = self.has_project() && self.review.base.is_none() && self.session.session_read;
@@ -131,17 +132,27 @@ impl App {
             .iter()
             .filter(|node| node.dir && node.open);
         let mut text: Vec<u8> = dirs.flat_map(|node| line("dir", &node.path)).collect();
-        text.extend(
-            self.tabs
-                .iter()
-                .flat_map(|editor| line("tab", editor.buffer().path())),
-        );
-        text.extend(
-            self.tabs
-                .get(self.active)
-                .into_iter()
-                .flat_map(|editor| line("shown", editor.buffer().path())),
-        );
+        let len = self.tabs.len();
+        for (kind, right) in [("tab", false), ("side", true)] {
+            let span = self.panes.span(right, len);
+            let paths = self.tabs[span].iter().map(|editor| editor.buffer().path());
+            text.extend(paths.flat_map(|path| line(kind, path)));
+        }
+        let shown = [
+            ("shown", Some(self.active)),
+            ("other", self.panes.shown_other()),
+        ];
+        for (kind, index) in shown {
+            let editor = index.and_then(|index| self.tabs.get(index));
+            text.extend(
+                editor
+                    .into_iter()
+                    .flat_map(|editor| line(kind, editor.buffer().path())),
+            );
+        }
+        if self.panes.cut.is_some() {
+            text.extend(format!("share {}\n", self.panes.share).into_bytes());
+        }
 
         Some((session, text))
     }
@@ -217,26 +228,48 @@ impl App {
                     .collect::<Vec<_>>()
             };
             // Файл, которого с прошлого сеанса не стало, не открывается.
-            let tabs = of("tab")
-                .into_iter()
-                .filter(|path| path.is_file())
-                .collect();
-            Event::Resumed(of("dir"), tabs, of("shown").pop())
+            let exist = |kind| of(kind).into_iter().filter(|path| path.is_file()).collect();
+            let share = (text.split(|&byte| byte == b'\n'))
+                .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"share ")?).ok())
+                .find_map(|share| share.trim().parse().ok());
+            Event::Resumed(Resume {
+                dirs: of("dir"),
+                tabs: exist("tab"),
+                sides: exist("side"),
+                shown: of("shown").pop(),
+                other: of("other").pop(),
+                share,
+            })
         });
     }
 
     /// Прошлый сеанс проекта прочитан: каталоги раскрываются по мере появления в дереве,
     /// вкладки открываются. Файл, открытый при запуске, остаётся показанным.
-    pub(super) fn resume(
-        &mut self,
-        dirs: Vec<PathBuf>,
-        tabs: Vec<PathBuf>,
-        shown: Option<PathBuf>,
-    ) {
+    pub(super) fn resume(&mut self, resume: Resume) {
+        let Resume {
+            dirs,
+            mut tabs,
+            sides,
+            shown,
+            other,
+            share,
+        } = resume;
         self.session.session_read = true;
         self.session.unfold = dirs.into_iter().collect();
         self.unfold();
-        self.session.resumed = shown.filter(|_| self.tabs.is_empty() && !self.opening());
+        let fresh = self.tabs.is_empty() && !self.opening();
+        self.session.resumed = shown.filter(|_| fresh);
+        // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
+        self.session.cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
+        self.session.other = other.filter(|_| fresh);
+        if let Some(share) = share.filter(|_| fresh) {
+            self.panes.share = f32::clamp(
+                share,
+                super::panes::SHARE_MIN,
+                1.0 - super::panes::SHARE_MIN,
+            );
+        }
+        tabs.extend(sides);
         self.session.order = tabs.clone();
         for path in tabs {
             if self.tab_of(&path).is_none() {
@@ -457,6 +490,20 @@ fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
     promoted
 }
 
+/// Прочитанный сеанс проекта.
+pub struct Resume {
+    /// Раскрытые каталоги.
+    pub(super) dirs: Vec<PathBuf>,
+    /// Вкладки левой (при одной панели - единственной) и правой панели.
+    pub(super) tabs: Vec<PathBuf>,
+    pub(super) sides: Vec<PathBuf>,
+    /// Показанная вкладка и показанная в другой панели.
+    pub(super) shown: Option<PathBuf>,
+    pub(super) other: Option<PathBuf>,
+    /// Доля левой панели.
+    pub(super) share: Option<f32>,
+}
+
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
 pub(super) struct Session {
     /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
@@ -474,6 +521,10 @@ pub(super) struct Session {
     pub(super) resumed: Option<PathBuf>,
     /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
     pub(super) order: Vec<PathBuf>,
+    /// Сколько первых вкладок `order` - в левой панели; `None` - панель была одна.
+    pub(super) cut: Option<usize>,
+    /// Вкладка, показанная в другой панели прошлого сеанса.
+    pub(super) other: Option<PathBuf>,
     /// Недавние проекты на стартовом экране: каталог и его подпись.
     pub(super) recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
@@ -496,6 +547,8 @@ impl Default for Session {
             unfold: HashSet::new(),
             resumed: None,
             order: Vec::new(),
+            cut: None,
+            other: None,
             recent: Vec::new(),
             picked: 0,
             chooser: Chooser::default(),

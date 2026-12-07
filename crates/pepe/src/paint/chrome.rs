@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::{Editor, Tree};
 
-use super::{Area, Canvas, Face, Hover, Painter, icons};
+use super::{Area, Canvas, Face, Hover, Painter, Rect, icons};
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
 const SPACE: f32 = 6.0;
@@ -62,6 +62,26 @@ pub struct Layout {
     pub bar: Area,
     /// Предпросмотр - отдельный остров справа от острова редактора (таблица CSV).
     pub island: bool,
+    /// Остров редактора целиком: вкладки, лист и остров предпросмотра.
+    pub own: Area,
+    /// Остров другой панели редактора; без неё ширина нулевая.
+    pub other: Area,
+}
+
+/// Состояние границы, которую тянут мышью.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grip {
+    /// Под указателем.
+    Lit,
+    /// Её тянут.
+    Drag,
+}
+
+/// Две панели редактора: доля левой в месте под редактор и раскладывается ли правая.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Halves {
+    pub share: f32,
+    pub right: bool,
 }
 
 impl Layout {
@@ -109,6 +129,8 @@ impl Layout {
 /// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана), вкладках
 /// в `tab_rows` рядов и колонке авторов строк шириной `blame` (ноль - колонки нет); в узком окне
 /// панель занимает не больше его половины. Панель и остров редактора стоят на раме с зазорами.
+/// При двух панелях (`halves`) место под редактор делится зазором: раскладка - одной из них.
+#[allow(clippy::too_many_arguments)]
 pub fn layout(
     width: usize,
     height: usize,
@@ -117,6 +139,7 @@ pub fn layout(
     tab_rows: usize,
     blame: f32,
     preview: f32,
+    halves: Option<Halves>,
 ) -> Layout {
     let title = super::title_height(scale).min(height);
     let status = super::size(super::STATUS, scale).min(height - title);
@@ -125,6 +148,21 @@ pub fn layout(
     let panel = ((panel * scale) as usize).min(width / 2);
     let island = if panel > 0 { 2 * gap + panel } else { gap };
     let room = width.saturating_sub(island + gap);
+    let (island, room, other) = match halves {
+        Some(Halves { share, right }) => {
+            let rest = room.saturating_sub(gap);
+            let left = ((rest as f32 * share).round() as usize).min(rest);
+            let (first, second) = ((island, left), (island + left + gap, rest - left));
+            let ((island, room), other) = if right {
+                (second, first)
+            } else {
+                (first, second)
+            };
+
+            (island, room, other)
+        }
+        None => (island, room, (0, 0)),
+    };
     let tabs = tabs_height(scale, tab_rows).min(middle);
     let pad = super::size(SHEET_TOP, scale).min(middle - tabs);
     let below = middle - tabs - pad;
@@ -152,7 +190,29 @@ pub fn layout(
         status: area(0, height - status, width, status),
         bar: area(island.min(width), title + tabs, 0, 0),
         island: false,
+        own: area(island.min(width), title, room, middle),
+        other: area(
+            other.0.min(width),
+            title,
+            other.1,
+            middle * usize::from(other.1 > 0),
+        ),
     }
+}
+
+/// Зазор между островами двух панелей редактора: левый край и ширина; без второй панели - нет.
+pub fn pane_gap(layout: &Layout) -> Option<(usize, usize)> {
+    let (own, other) = (layout.own, layout.other);
+    if other.width == 0 {
+        return None;
+    }
+    let (left, right) = match own.left < other.left {
+        true => (own, other),
+        false => (other, own),
+    };
+    let from = left.left + left.width;
+
+    Some((from, right.left.saturating_sub(from)))
 }
 
 /// Стоит ли точка в `x` пикселях от левого края окна на границе панели `panel`: на зазоре
@@ -285,6 +345,7 @@ impl Painter {
 
     /// Рисует ряды вкладок начиная с ряда `top`: имена открытых файлов, вкладка `active` - на
     /// цвете листа и срастается с ним, черта над ней яркая, пока клавиши у редактора (`focused`).
+    /// Вкладки - часть общего ряда с номера `first`: по нему подсветка под указателем.
     /// У файла с несохранёнными правками на месте знака закрытия точка; имена из `marked`
     /// написаны цветом изменённого.
     #[allow(clippy::too_many_arguments)]
@@ -293,7 +354,7 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         tabs: &[Editor],
-        (active, top): (usize, usize),
+        (active, top, first): (usize, usize, usize),
         focused: bool,
         marked: &HashSet<PathBuf>,
     ) {
@@ -308,7 +369,7 @@ impl Painter {
                 continue;
             };
             let tab_top = (above + row * tab) as i32;
-            let hovered = matches!(self.hover, Hover::Tab(tab, _) if tab == index);
+            let hovered = matches!(self.hover, Hover::Tab(tab, _) if tab == first + index);
             let color = if index == active {
                 // Скругление сверху: низ уходит за край полосы.
                 let radius = 10.0 * scale;
@@ -334,7 +395,7 @@ impl Painter {
             // Знак закрытия виден у показанной вкладки и под указателем; под самим указателем
             // он на подложке и ярче.
             let close = right - (CLOSE + TAB_RIGHT) * scale;
-            let closing = self.hover == Hover::Tab(index, true);
+            let closing = self.hover == Hover::Tab(first + index, true);
             if closing {
                 let side = super::size(CLOSE, scale);
                 let top = tab_top + (tab as i32 - side as i32) / 2;
@@ -416,43 +477,101 @@ impl Painter {
         }
     }
 
-    /// Рисует раму вокруг островов: зазоры у панели и острова редактора, отступ над текстом на
-    /// листе и скругление нижних углов листа. Холст - всё окно.
-    pub fn islands(&self, canvas: &mut Canvas, scale: f32, layout: &Layout) {
+    /// Рисует раму вокруг островов: зазоры у панели, островов редактора и предпросмотра, отступ
+    /// над текстом на листе и скругление нижних углов листа; у второй панели (`other`) - её лист.
+    /// Холст - всё окно.
+    pub fn islands(
+        &self,
+        canvas: &mut Canvas,
+        scale: f32,
+        layout: &Layout,
+        other: Option<&Layout>,
+    ) {
         let theme = self.theme;
-        let (panel, sheet) = (layout.panel, layout.sheet);
+        let panel = layout.panel;
         let (top, height) = (panel.top as i32, panel.height);
-        let (left, right) = (sheet.left as f32, (sheet.left + sheet.width) as f32);
-        canvas.fill(0.0, panel.left as f32, top, height, theme.chrome);
-        canvas.fill(
-            (panel.left + panel.width) as f32,
-            left,
-            top,
-            height,
-            theme.chrome,
-        );
-        // Остров предпросмотра рисует себя сам вместе с рамой под скруглением.
-        let aside = layout.preview;
-        let end = canvas.area.width as f32;
-        match layout.island {
-            true => {
-                canvas.fill(right, aside.left as f32, top, height, theme.chrome);
-                canvas.fill(
-                    (aside.left + aside.width) as f32,
-                    end,
-                    top,
-                    height,
-                    theme.chrome,
-                );
-            }
-            false => canvas.fill(right, end, top, height, theme.chrome),
+        // Острова предпросмотра и другой панели рисуют себя сами вместе с рамой под скруглением.
+        let mut spans = vec![(layout.sheet.left, layout.sheet.left + layout.sheet.width)];
+        if layout.island {
+            spans.push((
+                layout.preview.left,
+                layout.preview.left + layout.preview.width,
+            ));
         }
-        let pad = layout.pane.top - sheet.top;
-        canvas.fill(left, right, sheet.top as i32, pad, theme.background);
-        let radius = SHEET_RADIUS * scale;
-        let bottom = (sheet.top + sheet.height) as f32 - radius;
-        canvas.fillet((left + radius, bottom), radius, (-1.0, 1.0), theme.chrome);
-        canvas.fillet((right - radius, bottom), radius, (1.0, 1.0), theme.chrome);
+        if layout.other.width > 0 {
+            spans.push((layout.other.left, layout.other.left + layout.other.width));
+        }
+        spans.sort_unstable();
+        canvas.fill(0.0, panel.left as f32, top, height, theme.chrome);
+        let mut from = panel.left + panel.width;
+        for (left, right) in spans
+            .into_iter()
+            .chain([(canvas.area.width, canvas.area.width)])
+        {
+            canvas.fill(from as f32, left as f32, top, height, theme.chrome);
+            from = right;
+        }
+        for layout in std::iter::once(layout).chain(other) {
+            let sheet = layout.sheet;
+            let (left, right) = (sheet.left as f32, (sheet.left + sheet.width) as f32);
+            let pad = layout.pane.top - sheet.top;
+            canvas.fill(left, right, sheet.top as i32, pad, theme.background);
+            let radius = SHEET_RADIUS * scale;
+            let bottom = (sheet.top + sheet.height) as f32 - radius;
+            canvas.fillet((left + radius, bottom), radius, (-1.0, 1.0), theme.chrome);
+            canvas.fillet((right - radius, bottom), radius, (1.0, 1.0), theme.chrome);
+        }
+    }
+
+    /// Рисует границу в зазоре `gap` (левый край, ширина, верх, высота): черта посередине под
+    /// указателем (`grip`) и пока её тянут (`tip` - подпись ширины и что даст двойной щелчок
+    /// рядом справа). Холст - всё окно.
+    pub fn splitter(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (left, gap, top, height): (usize, usize, usize, usize),
+        grip: Grip,
+        tip: Option<(&str, &str)>,
+    ) {
+        let theme = self.theme;
+        let color = match grip {
+            Grip::Lit => theme.strong,
+            Grip::Drag => theme.dim,
+        };
+        let (line, inset) = (super::size(2.0, scale), super::size(12.0, scale));
+        let x = (left + gap.saturating_sub(line) / 2) as f32;
+        let tall = height.saturating_sub(2 * inset);
+        canvas.round(
+            (x, x + line as f32),
+            (top + inset) as i32,
+            tall,
+            line as f32 / 2.0,
+            color,
+        );
+        let Some((width, hint)) = tip else {
+            return;
+        };
+        let (pad, space) = (8.0 * scale, 6.0 * scale);
+        let wide = self.measure(Face::Mono, width, scale)
+            + space
+            + self.measure(Face::Caption, hint, scale);
+        let tip_height = super::size(24.0, scale);
+        let rect = Rect {
+            left: (left as f32 + 12.0 * scale).round(),
+            top: (top + height / 2) as i32 - tip_height as i32 / 2,
+            width: (wide + 2.0 * pad).round(),
+            height: tip_height,
+        };
+        self.float(canvas, scale, rect, super::float::Lift::Chip);
+        let x = rect.left + pad;
+        let at = (x, Face::Mono.centered(rect.top, tip_height, scale));
+        let wrote = self.write(canvas, scale, Face::Mono, width, at, theme.text);
+        let at = (
+            x + wrote + space,
+            Face::Caption.centered(rect.top, tip_height, scale),
+        );
+        self.write(canvas, scale, Face::Caption, hint, at, theme.dim);
     }
 
     /// Рисует список в панели файлов: строки `rows` (подпись и файл, о котором строка; пустой
@@ -809,7 +928,7 @@ mod tests {
             pane,
             status,
             ..
-        } = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0);
+        } = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None);
 
         // Заголовок 38 сверху, строка статуса 24 во всю ширину снизу, между ними панель и остров
         // редактора с зазорами 6; под вкладками 36 - лист, текст на 6 ниже его верха.
@@ -837,30 +956,30 @@ mod tests {
             pane,
             status,
             ..
-        } = layout(300, 80, 2.0, 260.0, 1, 0.0, 0.0);
+        } = layout(300, 80, 2.0, 260.0, 1, 0.0, 0.0, None);
         assert_eq!(
             (title.height, status.height, panel.width, pane.height),
             (76, 4, 150, 0)
         );
-        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0, 0.0);
+        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0, 0.0, None);
         assert_eq!((pane.width, pane.height), (0, 0));
         // Спрятанная панель: остров редактора от зазора у левого края; три ряда вкладок.
-        let Layout { panel, pane, .. } = layout(1000, 562, 1.0, 0.0, 3, 0.0, 0.0);
+        let Layout { panel, pane, .. } = layout(1000, 562, 1.0, 0.0, 3, 0.0, 0.0, None);
         assert_eq!((panel.width, pane.left, pane.width), (0, 6, 988));
         assert_eq!((pane.top, pane.height), (140, 398));
         // Предпросмотр Markdown делит место редактора пополам.
         // Полоса просмотра 36 встаёт на место отступа над текстом.
         let Layout { bar, pane, .. } =
-            layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0).with_view_bar(1.0);
+            layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None).with_view_bar(1.0);
         assert_eq!(
             (bar.left, bar.top, bar.width, bar.height),
             (272, 74, 722, 36)
         );
         assert_eq!((pane.top, pane.height), (110, 428));
-        let Layout { pane, preview, .. } = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5);
+        let Layout { pane, preview, .. } = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5, None);
         assert_eq!((pane.width, preview.left, preview.width), (494, 500, 494));
         // Таблица - отдельный остров во всю высоту: лист и вкладки уже на остров и зазор.
-        let island = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5).with_island(1.0);
+        let island = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5, None).with_island(1.0);
         assert!(island.island);
         assert_eq!(
             island.preview.left,
@@ -874,12 +993,33 @@ mod tests {
         assert_eq!(island.tabs.width, island.sheet.width);
         assert_eq!(island.pane.width + island.blame.width, island.sheet.width);
         // Границу панели тянут за зазор справа от неё.
-        let panel = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0).panel;
+        let panel = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None).panel;
         assert!(on_grip(269.0, panel, 1.0) && on_grip(266.5, panel, 1.0));
         assert!(!on_grip(272.5, panel, 1.0));
         assert!(!on_grip(9.0, Area { width: 0, ..panel }, 1.0));
         assert!(on_edge(102.0, 100, 1.0) && !on_edge(104.0, 100, 1.0) && !on_edge(0.0, 0, 1.0));
         assert_eq!(panel_width(278.0 + 9.0, 1.0), 278.0);
+    }
+
+    #[test]
+    fn two_panes_share_the_editor_room_across_a_gap() {
+        // Место под редактор 722, за вычетом зазора 716: левой - доля 0.5.
+        let halves = |right| Some(Halves { share: 0.5, right });
+        let left = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, halves(false));
+        let right = layout(1000, 562, 1.0, 260.0, 2, 0.0, 0.0, halves(true));
+        assert_eq!((left.tabs.left, left.tabs.width), (272, 358));
+        assert_eq!((left.pane.left, left.pane.width), (272, 358));
+        assert_eq!((right.pane.left, right.pane.width), (636, 358));
+        assert_eq!((left.other.left, left.other.width), (636, 358));
+        assert_eq!((right.other.left, right.other.width), (272, 358));
+        // Ряды вкладок у каждой панели свои.
+        assert_eq!((left.pane.top, right.pane.top), (80, 110));
+        assert_eq!(pane_gap(&left), Some((630, 6)));
+        assert_eq!(pane_gap(&right), Some((630, 6)));
+        assert_eq!(
+            pane_gap(&layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None)),
+            None
+        );
     }
 
     #[test]
@@ -935,7 +1075,7 @@ mod tests {
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
         let canvas = &mut Canvas::new(&mut pixels, WIDTH, area);
-        painter.tabs(canvas, 1.0, &tabs, (1, 0), true, &HashSet::new());
+        painter.tabs(canvas, 1.0, &tabs, (1, 0, 0), true, &HashSet::new());
         let second = 100 + 6 + painter.tab_sizes(1.0, &tabs)[0] as usize + 1;
 
         // Вне области ничего не тронуто; ряд на раме, вкладка 30 на его нижней кромке: вторая -

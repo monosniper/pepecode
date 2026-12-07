@@ -51,6 +51,7 @@ mod input;
 mod jump;
 mod keys;
 mod menu;
+mod panes;
 mod pdfview;
 mod pointer;
 mod problems;
@@ -125,6 +126,11 @@ struct Split {
     viewer: bool,
     /// Предпросмотр - таблица: он стоит отдельным островом.
     island: bool,
+    /// Две панели редактора: доля левой и раскладывается ли правая; `None` - панель одна.
+    halves: Option<paint::Halves>,
+    /// Число рядов вкладок другой панели на экране и показан ли в ней файл не с текстом.
+    other_rows: usize,
+    other_viewer: bool,
 }
 
 /// Часть окна под указателем мыши.
@@ -143,6 +149,10 @@ enum Zone {
     Panel,
     /// Граница панели файлов, за которую её тянут.
     Grip,
+    /// Зазор между двумя панелями редактора, за который их делят.
+    PaneGrip,
+    /// Остров панели редактора, которая не принимает клавиши.
+    Other,
     Tabs,
     /// Полоса над просмотром файла не с текстом.
     Bar,
@@ -246,8 +256,8 @@ pub enum Event {
     Stamped(PathBuf, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
-    /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки и показанная вкладка.
-    Resumed(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>),
+    /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки панелей, показанные вкладки.
+    Resumed(welcome::Resume),
     /// Файл настроек записан с экрана настроек: его новый текст.
     Tuned(Result<String, String>),
     /// Найден интерфейс, названный в файле: файл, имя интерфейса и что в нём объявлено.
@@ -330,9 +340,11 @@ struct App {
     /// Нарисованный кадр анимации картинки.
     shown_frame: Option<usize>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    /// Открытые файлы в порядке вкладок и номер показанного.
+    /// Открытые файлы в порядке вкладок и номер показанного; вкладки левой панели - первыми.
     tabs: Vec<Editor>,
     active: usize,
+    /// Две панели редактора: где кончается левая, что показано в другой.
+    panes: panes::Panes,
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
     tree: Tree,
     split: Split,
@@ -402,6 +414,7 @@ impl App {
             surface: None,
             tabs: Vec::new(),
             active: 0,
+            panes: Default::default(),
             tree: Tree::new(PathBuf::new()),
             split: Split {
                 panel: 0.0,
@@ -413,6 +426,9 @@ impl App {
                 share: 0.5,
                 viewer: false,
                 island: false,
+                halves: None,
+                other_rows: 1,
+                other_viewer: false,
             },
             kept: PANEL_WIDTH,
             browsing: false,
@@ -559,17 +575,7 @@ impl App {
     fn tick(&mut self, now: Instant) -> bool {
         self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
         self.busy.spun = self.spin().map(|(frame, _)| frame);
-        let blamed = self.authors().is_some();
-        self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
-        // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
-        let previewed = (self.tabs.get(self.active))
-            .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
-        self.split.preview =
-            self.preview_shown && previewed && self.setup.shown.is_none() && !self.grepping();
-        self.split.viewer = self.viewing();
-        self.split.island = (self.tabs.get(self.active))
-            .is_some_and(|editor| crate::preview::is_table(editor.buffer().path()));
-        self.slide_tabs(0, false);
+        self.derive();
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
         self.aim();
@@ -594,6 +600,23 @@ impl App {
         gliding
     }
 
+    /// Раскладка из состояния: колонка авторов, предпросмотр, полоса просмотра, две панели,
+    /// ряды вкладок.
+    fn derive(&mut self) {
+        let blamed = self.authors().is_some();
+        self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
+        // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
+        let previewed = (self.tabs.get(self.active))
+            .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
+        self.split.preview =
+            self.preview_shown && previewed && self.setup.shown.is_none() && !self.grepping();
+        self.split.viewer = self.viewing();
+        self.split.island = (self.tabs.get(self.active))
+            .is_some_and(|editor| crate::preview::is_table(editor.buffer().path()));
+        self.halve();
+        self.slide_tabs(0, false);
+    }
+
     /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
     fn bar(&self, now: Instant) -> u32 {
         if self.tabs.get(self.active).is_none() {
@@ -608,6 +631,50 @@ impl App {
         let now = Instant::now();
         let gliding = self.tick(now);
         let bar = self.bar(now);
+        // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
+        let len = self.tabs.len();
+        let right = self.panes.right(self.active);
+        let other_parts = (self.surface.as_ref())
+            .and_then(|surface| other_layout(surface.window(), self.split))
+            .zip(self.panes.shown_other())
+            .filter(|(_, index)| *index < len);
+        let other_scale =
+            (self.surface.as_ref()).map_or(1.0, |surface| scale(surface.window(), self.split));
+        let other = other_parts.as_ref().map(|(parts, index)| {
+            let path = self.tabs[*index].buffer().path().to_owned();
+            let frame = self.pdf_frame_of(parts.pane, other_scale);
+            OtherPane {
+                decor: self.decor(&self.tabs[*index]),
+                notice: self.notice_of(&path),
+                pill: self.pill_of(&path),
+                bar: self.bar_texts(&path),
+                bytes: self.file_ops.stamps.get(&path).map(|(_, bytes)| *bytes),
+                frame,
+            }
+        });
+        let own = self.panes.span(right, len);
+        let other_span = self.panes.span(!right, len);
+        // Граница под указателем или та, что тянут, и подпись ширины рядом с ней.
+        let grip = match self.mouse.zone {
+            _ if self.mouse.pane_sizing => Some((true, paint::Grip::Drag)),
+            _ if self.mouse.resizing => Some((false, paint::Grip::Drag)),
+            Zone::PaneGrip => Some((true, paint::Grip::Lit)),
+            Zone::Grip => Some((false, paint::Grip::Lit)),
+            _ => None,
+        };
+        let grip_tip = match grip {
+            Some((true, paint::Grip::Drag)) => self.left_pane_width().map(|width| {
+                (
+                    format!("{width} px"),
+                    "· двойной щелчок - поровну".to_owned(),
+                )
+            }),
+            Some((false, paint::Grip::Drag)) => Some((
+                format!("{} px", self.split.panel.round()),
+                format!("· двойной щелчок - {}", PANEL_WIDTH),
+            )),
+            _ => None,
+        };
         let (status, welcome) = (self.status_line(), self.is_welcome());
         let status_input = self.status_prompt().is_some();
         let setup = (self.setup.shown).map(|(section, row)| {
@@ -714,51 +781,16 @@ impl App {
             (behind, &behind_decor, shot, notice.as_ref()),
             self.caret && !grepping,
         );
-        // PDF - страницы на месте текста.
-        let pdf = behind.and_then(|editor| view::pdf_of(&self.views, editor.buffer().path()));
-        if let (Some(view), Some(frame)) = (pdf, pdf_frame) {
-            let placed = view.pages(frame);
-            let pages = paint::PdfPages {
-                placed: &placed,
-                drawn: &view.drawn,
-                left: frame.left,
-                width: frame.width,
-                top: view.scroll.top() * frame.line as f64,
-            };
-            self.painter.pdf(&mut pane, scale, pages);
-            let thumbs = view.thumbs_placed(frame);
-            let strip = paint::PdfStrip {
-                placed: &thumbs,
-                thumbs: &view.thumbs,
-                left: frame.strip,
-                width: frame.thumb,
-                pad: frame.pad,
-                top: view.strip.top() * frame.line as f64,
-                current: view.current,
-            };
-            self.painter.pdf_strip(&mut pane, scale, strip);
-        }
-        // Архив - карточка с кнопкой распаковки и список файлов.
-        let archive = behind.and_then(|editor| {
+        if let Some(editor) = behind {
             let path = editor.buffer().path();
-            Some((path, view::archive_of(&self.views, path)?))
-        });
-        if let Some((path, view)) = archive {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy())
-                .unwrap_or_default();
             let bytes = self.file_ops.stamps.get(path).map(|(_, bytes)| *bytes);
-            let (summary, button, notice) = (view.summary(bytes), view.button(), view.notice());
-            let sheet = paint::ArchiveSheet {
-                name: &name,
-                summary: &summary,
-                button: &button,
-                entries: view.entries(),
-                top: view.scroll.top(),
-                notice: notice.as_ref(),
-            };
-            self.painter.archive(&mut pane, scale, sheet);
+            paint_views(
+                &mut self.painter,
+                &mut pane,
+                scale,
+                (&self.views, path, bytes),
+                pdf_frame,
+            );
         }
         if let Some(pill) = &pill {
             self.painter.view_pill(&mut pane, scale, pill);
@@ -949,9 +981,47 @@ impl App {
         };
         (self.painter).title(&mut title, scale, heading, hovered, maximized);
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
-        let places = (self.active, self.tab_top);
+        let places = (
+            self.active.saturating_sub(own.start),
+            self.tab_top,
+            own.start,
+        );
         let marked = &self.review.reviewed;
-        (self.painter).tabs(&mut tabs, scale, &self.tabs, places, !self.browsing, marked);
+        let shown_tabs = &self.tabs[own.clone()];
+        (self.painter).tabs(&mut tabs, scale, shown_tabs, places, !self.browsing, marked);
+        if let (Some((parts, index)), Some(other)) = (&other_parts, &other) {
+            let editor = &self.tabs[*index];
+            let path = editor.buffer().path();
+            let mut sheet = Canvas::new(&mut frame, stride, parts.pane);
+            let room = (parts.pane.width, parts.pane.height);
+            let shot = view::picture_of(&self.views, path).map(|view| paint::Shot {
+                picture: &view.picture,
+                zoom: view.zoom_in(room),
+                frame: 0,
+                video: view.video.is_some(),
+            });
+            let parts_of = (Some(editor), &other.decor, shot, other.notice.as_ref());
+            self.painter.pane(&mut sheet, scale, parts_of, false);
+            let views = (&self.views, path, other.bytes);
+            paint_views(
+                &mut self.painter,
+                &mut sheet,
+                scale,
+                views,
+                Some(other.frame),
+            );
+            if let Some(pill) = &other.pill {
+                self.painter.view_pill(&mut sheet, scale, pill);
+            }
+            let mut tabs = Canvas::new(&mut frame, stride, parts.tabs);
+            let places = (
+                index - other_span.start,
+                self.panes.other_top,
+                other_span.start,
+            );
+            let others = &self.tabs[other_span.clone()];
+            (self.painter).tabs(&mut tabs, scale, others, places, false, marked);
+        }
         if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
             let mut column = Canvas::new(&mut frame, stride, layout.blame);
             self.painter.authors(&mut column, scale, blames, editor);
@@ -1026,7 +1096,22 @@ impl App {
             height: size.height as usize,
         };
         let mut whole = Canvas::new(&mut frame, stride, window_area);
-        self.painter.islands(&mut whole, scale, &layout);
+        let other_layout = other_parts.as_ref().map(|(parts, _)| parts);
+        self.painter
+            .islands(&mut whole, scale, &layout, other_layout);
+        if let (Some(parts), Some(other)) =
+            (other_layout.filter(|parts| parts.bar.height > 0), &other)
+        {
+            let facts: Vec<&str> = other.bar.facts.iter().map(String::as_str).collect();
+            let bar = paint::ViewBar {
+                name: &other.bar.name,
+                facts: &facts,
+                aside: &other.bar.aside,
+                actions: &other.bar.actions,
+            };
+            let mut strip = Canvas::new(&mut frame, stride, parts.bar);
+            self.painter.view_bar(&mut strip, scale, &bar);
+        }
         if layout.bar.height > 0
             && let Some(texts) = &bar_texts
         {
@@ -1043,6 +1128,20 @@ impl App {
         let mut whole = Canvas::new(&mut frame, stride, window_area);
         if grepping {
             self.painter.grep_scrim(&mut whole, scale, layout.pane);
+        }
+        if let Some((panes, grip)) = grip {
+            let gap = match panes {
+                true => paint::pane_gap(&layout),
+                false => (layout.panel.width > 0).then(|| {
+                    let from = layout.panel.left + layout.panel.width;
+                    (from, layout.own.left.saturating_sub(from))
+                }),
+            };
+            if let Some((left, width)) = gap {
+                let place = (left, width, layout.panel.top, layout.panel.height);
+                let tip = (grip_tip.as_ref()).map(|(width, hint)| (width.as_str(), hint.as_str()));
+                self.painter.splitter(&mut whole, scale, place, grip, tip);
+            }
         }
         // Меню над панелью и вкладками - поверх всего окна.
         if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
@@ -1430,7 +1529,7 @@ impl ApplicationHandler<Event> for App {
             Event::Informed(id, info) => return self.informed(id, info),
             Event::Files(root, files, cut) => return self.files(&root, files, cut),
             Event::Blamed(path, asked, lines) => return self.blamed(path, asked, lines),
-            Event::Resumed(dirs, tabs, shown) => return self.resume(dirs, tabs, shown),
+            Event::Resumed(resume) => return self.resume(resume),
             Event::Tuned(written) => {
                 self.tuned(written);
                 if let Some(only) = self.setup.save_after.take() {
@@ -1601,6 +1700,9 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
+                if self.mouse.pane_sizing {
+                    self.pull_panes(position.x);
+                }
                 let Some(surface) = &self.surface else {
                     return;
                 };
@@ -1671,6 +1773,19 @@ impl ApplicationHandler<Event> for App {
                 button: button @ (MouseButton::Back | MouseButton::Forward),
                 ..
             } => self.travel(button == MouseButton::Back),
+            // Правая кнопка в другой панели отдаёт ей клавиши; меню вкладки или текста - уже в ней.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.mouse.zone == Zone::Other => {
+                self.focus_pane(None);
+                match self.mouse.zone {
+                    Zone::Tabs => self.tab_menu(),
+                    Zone::Pane if self.setup.shown.is_none() => self.open_menu(),
+                    _ => {}
+                }
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
@@ -1683,6 +1798,11 @@ impl ApplicationHandler<Event> for App {
             } if self.mouse.zone == Zone::Tabs => self.tab_menu(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.mouse.zone == Zone::Panel => self.tree_menu(),
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
             } => self.left_press(event_loop),
@@ -1693,6 +1813,65 @@ impl ApplicationHandler<Event> for App {
             } => self.left_release(),
             _ => {}
         }
+    }
+}
+
+/// Что нужно для кадра другой панели, кроме её вкладок.
+struct OtherPane {
+    decor: paint::Decor,
+    notice: Option<paint::Notice>,
+    pill: Option<String>,
+    bar: view::BarTexts,
+    bytes: Option<u64>,
+    frame: pdfview::Frame,
+}
+
+/// Рисует на холсте редактора `pane` вид файла `path` не с текстом: страницы PDF в рамке
+/// `frame` или архив с карточкой (`bytes` - размер файла).
+fn paint_views(
+    painter: &mut Painter,
+    pane: &mut Canvas,
+    scale: f32,
+    (views, path, bytes): (&view::Views, &Path, Option<u64>),
+    frame: Option<pdfview::Frame>,
+) {
+    if let (Some(view), Some(frame)) = (view::pdf_of(views, path), frame) {
+        let placed = view.pages(frame);
+        let pages = paint::PdfPages {
+            placed: &placed,
+            drawn: &view.drawn,
+            left: frame.left,
+            width: frame.width,
+            top: view.scroll.top() * frame.line as f64,
+        };
+        painter.pdf(pane, scale, pages);
+        let thumbs = view.thumbs_placed(frame);
+        let strip = paint::PdfStrip {
+            placed: &thumbs,
+            thumbs: &view.thumbs,
+            left: frame.strip,
+            width: frame.thumb,
+            pad: frame.pad,
+            top: view.strip.top() * frame.line as f64,
+            current: view.current,
+        };
+        painter.pdf_strip(pane, scale, strip);
+    }
+    if let Some(view) = view::archive_of(views, path) {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_default();
+        let (summary, button, notice) = (view.summary(bytes), view.button(), view.notice());
+        let sheet = paint::ArchiveSheet {
+            name: &name,
+            summary: &summary,
+            button: &button,
+            entries: view.entries(),
+            top: view.scroll.top(),
+            notice: notice.as_ref(),
+        };
+        painter.archive(pane, scale, sheet);
     }
 }
 
@@ -1787,6 +1966,7 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         split.tab_rows,
         split.blame,
         if split.preview { split.share } else { 0.0 },
+        split.halves,
     );
 
     let layout = match split.island {
@@ -1797,6 +1977,31 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         true => layout.with_view_bar(scale(window, split)),
         false => layout,
     }
+}
+
+/// Раскладка другой панели редактора: её вкладки, лист и текст; без неё - `None`.
+fn other_layout(window: &Window, split: Split) -> Option<paint::Layout> {
+    let halves = split.halves?;
+    let size = window.inner_size();
+    let scale = scale(window, split);
+    let layout = paint::layout(
+        size.width as usize,
+        size.height as usize,
+        scale,
+        split.panel,
+        split.other_rows,
+        0.0,
+        0.0,
+        Some(paint::Halves {
+            right: !halves.right,
+            ..halves
+        }),
+    );
+
+    Some(match split.other_viewer {
+        true => layout.with_view_bar(scale),
+        false => layout,
+    })
 }
 
 /// Редактор в окне: всё правее панели файлов и ниже вкладок.

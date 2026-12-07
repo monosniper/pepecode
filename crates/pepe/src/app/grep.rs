@@ -282,7 +282,7 @@ impl App {
             self.remove_tab(index);
         }
         if let Some(index) = peek.from.as_ref().and_then(|path| self.tab_of(path)) {
-            self.active = index;
+            self.panes.focus(&mut self.active, index);
         }
         self.settle();
     }
@@ -319,7 +319,7 @@ impl App {
         self.find.peek_at = Some((path.clone(), start, end));
         match self.tab_of(&path) {
             Some(index) => {
-                self.active = index;
+                self.panes.focus(&mut self.active, index);
                 self.settle();
                 self.place_peek();
             }
@@ -459,7 +459,7 @@ impl App {
             Some(Some(index)) => {
                 if self.find.grep.clicks.press(Instant::now(), index) > 1 {
                     self.find.grep.clicks.reset();
-                    self.open_line(index);
+                    self.open_line(index, false);
                 } else {
                     let page = self.finder_page();
                     self.pick_line(index, page);
@@ -679,7 +679,7 @@ impl App {
                 return true;
             }
             Key::Named(NamedKey::Enter) => {
-                self.open_line(self.find.grep.picked);
+                self.open_line(self.find.grep.picked, self.mouse.modifiers.shift_key());
 
                 return true;
             }
@@ -714,8 +714,9 @@ impl App {
         self.grep();
     }
 
-    /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым.
-    pub(super) fn open_line(&mut self, index: usize) {
+    /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым, с `aside` -
+    /// в соседней панели.
+    pub(super) fn open_line(&mut self, index: usize, aside: bool) {
         let Some(line) = self.find.grep.lines.get(index) else {
             return;
         };
@@ -728,7 +729,10 @@ impl App {
         );
         self.end_peek(true);
         self.dismiss();
-        self.go(path, Some(place));
+        match aside {
+            true => self.go_aside(path, Some(place), false),
+            false => self.go(path, Some(place)),
+        }
     }
 }
 

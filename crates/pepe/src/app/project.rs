@@ -16,7 +16,7 @@ use winit::{
 };
 
 use super::{
-    App, Ask, Event, Work, layout, reveal, scale,
+    App, Ask, Event, Work, layout, other_layout, reveal, scale,
     view::{View, ViewKind},
 };
 use crate::{paint, picture, save::stamp, settings};
@@ -137,6 +137,7 @@ impl App {
     /// которого это была, без вкладки не работает.
     pub(super) fn not_loaded(&mut self, path: &Path, message: String) {
         self.history.landing = None;
+        self.panes.aside.take_if(|aside| aside == path);
         self.history.untraced.remove(path);
         self.talk.waiting.remove(path);
         if self.talk.chats.contains_key(path) {
@@ -171,13 +172,25 @@ impl App {
         if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
             self.watch(&dir);
         }
+        let aside = self.panes.aside.as_deref() == Some(buffer.path());
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
-            let paths = self.tabs.iter().map(|editor| editor.buffer().path());
-            let at = slot(&self.session.order, paths, buffer.path());
-            self.tabs.insert(at, Editor::new(buffer));
-            if at <= self.active && self.tabs.len() > 1 {
-                self.active += 1;
+            let len = self.tabs.len();
+            let (at, right) = match aside {
+                true => self.panes.aside_slot(self.active, len),
+                false => {
+                    let own = self.panes.own(self.active, len);
+                    let paths = self.tabs[own.clone()].iter();
+                    let paths = paths.map(|editor| editor.buffer().path());
+                    let at = own.start + slot(&self.session.order, paths, buffer.path());
+
+                    (at, self.panes.right(self.active))
+                }
+            };
+            if aside {
+                self.panes.aside = None;
             }
+            self.tabs.insert(at, Editor::new(buffer));
+            self.panes.opened(&mut self.active, at, right, len);
             self.text_changed(at);
             self.blame(at);
             self.diff(at);
@@ -217,9 +230,11 @@ impl App {
         {
             self.show_tab(shown);
         }
+        self.regroup();
         if !self.opening() {
             self.session.resumed = None;
             self.session.order.clear();
+            (self.session.cut, self.session.other) = (None, None);
         }
     }
 
@@ -238,7 +253,7 @@ impl App {
 
     /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов.
     pub(super) fn show_tab(&mut self, index: usize) {
-        self.active = index;
+        self.panes.focus(&mut self.active, index);
         // Показанный файл сменяет экран настроек.
         self.setup.shown = None;
         self.settle();
@@ -256,18 +271,20 @@ impl App {
         while !self.tabs.is_empty() {
             self.remove_tab(0);
         }
-        self.active = 0;
+        (self.active, self.panes.cut) = (0, None);
         (self.find.listing, self.setup.shown) = (false, None);
         self.history.clear();
         self.painter.forget_rows();
         self.open_project(root);
     }
 
-    /// Следующая (`step` 1) или предыдущая (-1) вкладка по кругу.
+    /// Следующая (`step` 1) или предыдущая (-1) вкладка своей панели по кругу.
     pub(super) fn cycle(&mut self, step: isize) {
-        let count = self.tabs.len() as isize;
+        let own = self.panes.own(self.active, self.tabs.len());
+        let count = own.len() as isize;
         if count > 0 {
-            self.activate((self.active as isize + step).rem_euclid(count) as usize);
+            let at = (self.active - own.start) as isize + step;
+            self.activate(own.start + at.rem_euclid(count) as usize);
         }
     }
 
@@ -313,7 +330,7 @@ impl App {
     /// вызывающий проверил. Номер показанной вкладки пересчитывается.
     pub(super) fn remove_tab(&mut self, index: usize) {
         let closed = self.tabs.remove(index);
-        self.active = after_close(self.active, index, self.tabs.len());
+        (self.panes).closed(&mut self.active, index, self.tabs.len());
         let path = closed.buffer().path();
         self.hang_up(path);
         self.forget_path(path);
@@ -449,6 +466,14 @@ impl App {
         }
     }
 
+    /// Shift+Enter в дереве: выбранный файл открывается в соседней панели редактора.
+    pub(super) fn open_aside_picked(&mut self) {
+        let node = (self.tree.selected()).and_then(|row| self.tree.nodes().get(row));
+        if let Some(path) = node.filter(|node| !node.dir).map(|node| node.path.clone()) {
+            self.go_aside(path, None, false);
+        }
+    }
+
     /// Клавиша, нажатая, пока клавиши принимает панель файлов: стрелки ходят по дереву,
     /// Enter раскрывает каталог или открывает файл, Escape возвращает клавиши редактору.
     pub(super) fn browse(&mut self, key: &Key, repeat: bool) {
@@ -459,7 +484,7 @@ impl App {
             return match key {
                 NamedKey::ArrowDown => self.step(1),
                 NamedKey::ArrowUp => self.step(-1),
-                NamedKey::Enter => self.open_hit(),
+                NamedKey::Enter => self.open_hit(self.mouse.modifiers.shift_key()),
                 // Список найденного уступает место дереву файлов.
                 NamedKey::Escape => {
                     self.find.listing = false;
@@ -484,6 +509,9 @@ impl App {
             (NamedKey::ArrowDown, _) => self.tree.step(1),
             (NamedKey::ArrowUp, _) => self.tree.step(-1),
             (NamedKey::Escape, _) => self.focus(false),
+            (NamedKey::Enter, Some(_)) if self.mouse.modifiers.shift_key() => {
+                return self.open_aside_picked();
+            }
             (NamedKey::Enter, Some(row)) => self.enter(row),
             // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
             (NamedKey::ArrowRight, Some(row)) if folder == Some((true, false)) => self.enter(row),
@@ -543,18 +571,27 @@ impl App {
         }
     }
 
-    /// Раскладывает вкладки по рядам под ширину окна и прокручивает их на `shift` рядов;
-    /// `show` - ещё и настолько, чтобы показанная вкладка была видна.
-    /// Возвращает, сдвинулись ли ряды.
+    /// Раскладывает вкладки по рядам под ширину окна и прокручивает ряды своей панели на `shift`;
+    /// `show` - ещё и настолько, чтобы показанная вкладка была видна. Показанная вкладка другой
+    /// панели видна всегда. Возвращает, сдвинулись ли ряды своей панели.
     pub(super) fn slide_tabs(&mut self, shift: isize, show: bool) -> bool {
         let Some(surface) = &self.surface else {
             return false;
         };
         let window = surface.window();
         let scale = scale(window, self.split);
+        let len = self.tabs.len();
         // Ширина полосы вкладок от числа их рядов не зависит.
+        if let Some(other) = other_layout(window, self.split) {
+            let span = self.panes.span(!self.panes.right(self.active), len);
+            let rows = (self.painter).tab_rows(scale, &self.tabs[span], other.tabs.width);
+            let page = rows.min(paint::TAB_ROWS);
+            self.panes.other_top = tab_top(self.panes.other_top, 0, rows, page, Some(rows - 1));
+            self.split.other_rows = page;
+        }
         let width = layout(window, self.split).tabs.width;
-        let rows = self.painter.tab_rows(scale, &self.tabs, width);
+        let own = self.panes.own(self.active, len);
+        let rows = self.painter.tab_rows(scale, &self.tabs[own], width);
         let page = rows.min(paint::TAB_ROWS);
         // Ряд показанной вкладки - нижний.
         let show = show.then_some(rows - 1);
@@ -564,40 +601,40 @@ impl App {
         std::mem::replace(&mut self.tab_top, top) != top
     }
 
-    /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
-    /// Вкладка под указателем.
-    pub(super) fn tab_under(&mut self) -> Option<usize> {
-        let surface = self.surface.as_ref()?;
-        let scale = scale(surface.window(), self.split);
-        let tabs = layout(surface.window(), self.split).tabs;
-        let point = (
-            self.mouse.window.x - tabs.left as f64,
-            self.mouse.window.y - tabs.top as f64,
-        );
-        let hit = (self.painter).tab_at(
-            point,
-            scale,
-            &self.tabs,
-            (tabs.width, self.tab_top),
-            self.active,
-        );
+    /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
+    /// стоит ли указатель на её знаке закрытия.
+    pub(super) fn tab_hit(&mut self) -> Option<(usize, bool)> {
+        let window = self.surface.as_ref()?.window();
+        let scale = scale(window, self.split);
+        let (len, right) = (self.tabs.len(), self.panes.right(self.active));
+        let own = (layout(window, self.split).tabs, self.panes.span(right, len));
+        let own = (own.0, own.1, self.active, self.tab_top);
+        let other = other_layout(window, self.split).map(|other| {
+            let span = self.panes.span(!right, len);
+            (other.tabs, span, self.panes.other, self.panes.other_top)
+        });
+        let (x, y) = (self.mouse.window.x, self.mouse.window.y);
+        let (area, span, shown, top) = std::iter::once(own).chain(other).find(|(area, ..)| {
+            let (left, top) = (area.left as f64, area.top as f64);
+            (left..left + area.width as f64).contains(&x)
+                && (top..top + area.height as f64).contains(&y)
+        })?;
+        let point = (x - area.left as f64, y - area.top as f64);
+        let shown = shown.saturating_sub(span.start);
+        let tabs = &self.tabs[span.clone()];
+        let hit = (self.painter).tab_at(point, scale, tabs, (area.width, top), shown);
 
-        hit.map(|(index, _)| index)
+        hit.map(|(index, close)| (span.start + index, close))
     }
 
+    /// Вкладка под указателем.
+    pub(super) fn tab_under(&mut self) -> Option<usize> {
+        self.tab_hit().map(|(index, _)| index)
+    }
+
+    /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
     pub(super) fn tab(&mut self) {
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let scale = scale(surface.window(), self.split);
-        let tabs = layout(surface.window(), self.split).tabs;
-        let width = tabs.width;
-        let point = (
-            self.mouse.window.x - tabs.left as f64,
-            self.mouse.window.y - tabs.top as f64,
-        );
-        let hit =
-            (self.painter).tab_at(point, scale, &self.tabs, (width, self.tab_top), self.active);
+        let hit = self.tab_hit();
         self.focus(false);
         match hit {
             Some((index, true)) => self.close(index),
@@ -733,16 +770,6 @@ fn slot<'a>(order: &[PathBuf], tabs: impl Iterator<Item = &'a Path>, path: &Path
     count
 }
 
-/// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
-/// та же, что была, а после закрытия показанной - её правая соседка или последняя.
-fn after_close(active: usize, closed: usize, left: usize) -> usize {
-    if closed < active || active == left {
-        active.saturating_sub(1)
-    } else {
-        active
-    }
-}
-
 /// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
 /// их `page`: не дальше последнего ряда и так, чтобы ряд `show` был виден.
 fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<usize>) -> usize {
@@ -806,17 +833,6 @@ mod tests {
         drop(answer);
         assert!(events.recv().is_ok());
         assert!(events.try_recv().is_err());
-    }
-
-    #[test]
-    fn closing_a_tab_keeps_the_shown_file_or_moves_to_its_neighbour() {
-        // Закрыта вкладка левее и правее показанной: показан тот же файл.
-        assert_eq!(after_close(2, 0, 3), 1);
-        assert_eq!(after_close(1, 3, 3), 1);
-        // Закрыта показанная: её место занимает правая соседка, у последней - левая.
-        assert_eq!(after_close(1, 1, 3), 1);
-        assert_eq!(after_close(3, 3, 3), 2);
-        assert_eq!(after_close(0, 0, 0), 0);
     }
 
     #[test]

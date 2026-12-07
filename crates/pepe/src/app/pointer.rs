@@ -246,11 +246,28 @@ impl App {
             Zone::BlameGrip => return self.mouse.blame_sizing = true,
             Zone::Title(button) => return self.title_press(button, event_loop),
             // Двойное нажатие на границе возвращает панели ширину по умолчанию.
-            Zone::Grip if self.mouse.grip_clicks.press(Instant::now(), ()) > 1 => {
+            Zone::Grip if self.mouse.grip_clicks.press(Instant::now(), Zone::Grip) > 1 => {
                 self.split.panel = super::PANEL_WIDTH;
                 return self.redraw();
             }
             Zone::Grip => return self.mouse.resizing = true,
+            // Двойное нажатие на границе между панелями делит место поровну.
+            Zone::PaneGrip if self.mouse.grip_clicks.press(Instant::now(), Zone::PaneGrip) > 1 => {
+                self.panes.share = 0.5;
+                return self.redraw();
+            }
+            Zone::PaneGrip => {
+                self.mouse.pane_sizing = true;
+                return self.redraw();
+            }
+            // Нажатие в другой панели отдаёт ей клавиши и срабатывает уже в ней.
+            Zone::Other => {
+                self.focus_pane(None);
+                if self.mouse.zone == Zone::Other {
+                    return;
+                }
+                return self.left_press(event_loop);
+            }
             Zone::Panel => return self.pick(),
             Zone::Tabs => return self.tab(),
             Zone::Bar => return,
@@ -289,6 +306,9 @@ impl App {
         self.peek_release();
         (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
         self.mouse.blame_sizing = false;
+        if std::mem::take(&mut self.mouse.pane_sizing) {
+            self.redraw();
+        }
         if self.mouse.grabbed.take().is_some() {
             self.hover(self.over_bar());
             self.aim();
@@ -394,6 +414,15 @@ impl App {
                 Zone::Grip
             } else if at.x < (layout.panel.left + layout.panel.width) as f64 {
                 Zone::Panel
+            } else if paint::pane_gap(&layout)
+                .is_some_and(|(from, gap)| (from as f64..(from + gap) as f64).contains(&at.x))
+            {
+                Zone::PaneGrip
+            } else if layout.other.width > 0
+                && (layout.other.left as f64..(layout.other.left + layout.other.width) as f64)
+                    .contains(&at.x)
+            {
+                Zone::Other
             } else if layout.island && at.x >= (layout.sheet.left + layout.sheet.width) as f64 {
                 // Зазор между островами - граница предпросмотра.
                 match at.x < layout.preview.left as f64 {
@@ -417,10 +446,10 @@ impl App {
             } else {
                 Zone::Pane
             };
-        // Подсветка кнопки окна следует за указателем.
-        let titled = |zone| matches!(zone, Zone::Title(_));
+        // Подсветка кнопки окна и границы панелей следует за указателем.
+        let lit = |zone| matches!(zone, Zone::Title(_) | Zone::Grip | Zone::PaneGrip);
         let old = std::mem::replace(&mut self.mouse.zone, zone);
-        if old != zone && (titled(old) || titled(zone)) {
+        if old != zone && (lit(old) || lit(zone)) {
             window.request_redraw();
         }
         self.mouse.at = PhysicalPosition::new(
@@ -473,22 +502,10 @@ impl App {
 
                 (Hover::Row(row), row < rows)
             }
-            Zone::Tabs => {
-                let tabs = layout.tabs;
-                let point = (at.x - tabs.left as f64, at.y - tabs.top as f64);
-                let hit = (self.painter).tab_at(
-                    point,
-                    scale,
-                    &self.tabs,
-                    (tabs.width, self.tab_top),
-                    self.active,
-                );
-
-                match hit {
-                    Some((index, close)) => (Hover::Tab(index, close), true),
-                    None => (Hover::Nothing, false),
-                }
-            }
+            Zone::Tabs | Zone::Other => match self.tab_hit() {
+                Some((index, close)) => (Hover::Tab(index, close), true),
+                None => (Hover::Nothing, false),
+            },
             Zone::Pane => {
                 let (pane, point) = (layout.pane, (self.mouse.at.x, self.mouse.at.y));
                 if self.find.asking(&[super::Ask::Find])
@@ -625,6 +642,7 @@ impl App {
             || self.mouse.resizing
             || self.mouse.sizing
             || self.mouse.blame_sizing
+            || self.mouse.pane_sizing
         {
             return;
         }
@@ -637,7 +655,7 @@ impl App {
         let picture = self.over_picture();
         let icon = match self.mouse.zone {
             Zone::Edge(direction) => CursorIcon::from(direction),
-            Zone::Grip | Zone::AsideGrip | Zone::BlameGrip => CursorIcon::EwResize,
+            Zone::Grip | Zone::PaneGrip | Zone::AsideGrip | Zone::BlameGrip => CursorIcon::EwResize,
             _ if self.mouse.pointing => CursorIcon::Pointer,
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             Zone::Pane if self.mouse.panning.is_some() => CursorIcon::Grabbing,
@@ -966,14 +984,17 @@ pub(super) struct Mouse {
     pub(super) sizing: bool,
     /// Тянут границу колонки авторов строк.
     pub(super) blame_sizing: bool,
+    /// Тянут границу между панелями редактора.
+    pub(super) pane_sizing: bool,
     /// Картинку тянут мышью: прошлое место указателя.
     pub(super) panning: Option<(f64, f64)>,
     /// Нажатия подряд в одно место текста.
     pub(super) clicks: Clicks<Cursor>,
     /// Нажатия в заголовке окна: второе подряд разворачивает окно.
     pub(super) title_clicks: Clicks<()>,
-    /// Нажатия на границе панели файлов: двойное возвращает ширину по умолчанию.
-    pub(super) grip_clicks: Clicks<()>,
+    /// Нажатия на границе панели файлов или панелей редактора: двойное возвращает ширину по
+    /// умолчанию.
+    pub(super) grip_clicks: Clicks<Zone>,
     pub(super) modifiers: ModifiersState,
     /// Протяжка выделения в поле ввода окошка и нажатия в нём: второе подряд в то же место
     /// выделяет слово.
@@ -997,6 +1018,7 @@ impl Default for Mouse {
             resizing: false,
             sizing: false,
             blame_sizing: false,
+            pane_sizing: false,
             panning: None,
             clicks: Clicks::default(),
             title_clicks: Clicks::default(),

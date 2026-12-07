@@ -41,8 +41,8 @@ pub use archive::{ArchiveSheet, archive_rows};
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
 pub use chrome::{
-    Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, on_edge, on_grip, panel_width,
-    row_height, tree_page, tree_row,
+    Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, footer_height, layout, on_edge, on_grip,
+    pane_gap, panel_width, row_height, tree_page, tree_row,
 };
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Spot};

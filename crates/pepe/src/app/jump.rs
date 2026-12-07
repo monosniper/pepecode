@@ -96,7 +96,7 @@ impl App {
         self.go_to(path, Some(place), true);
     }
 
-    fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, utf16: bool) {
+    pub(super) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, utf16: bool) {
         self.trace();
         // Место прошлого открытия, которое не состоялось, забывается.
         self.history.landing = place.map(|cursor| Landing {
@@ -107,6 +107,7 @@ impl App {
         self.focus(false);
         match self.tab_of(&path) {
             Some(index) => {
+                let index = self.aside_open(index);
                 self.activate(index);
                 self.land();
             }
@@ -262,7 +263,14 @@ mod tests {
         let (mut app, _events) = headless();
         let (a, b) = (read("one.txt"), read("two.txt"));
         let paths = vec![a.path().to_owned(), b.path().to_owned()];
-        app.resume(Vec::new(), paths.clone(), Some(paths[0].clone()));
+        app.resume(crate::app::welcome::Resume {
+            dirs: Vec::new(),
+            tabs: paths.clone(),
+            sides: Vec::new(),
+            shown: Some(paths[0].clone()),
+            other: None,
+            share: None,
+        });
         app.show(a);
         app.show(b);
         assert_eq!(app.active, 0);
@@ -278,7 +286,14 @@ mod tests {
             b.path().to_owned(),
             c.path().to_owned(),
         ];
-        app.resume(Vec::new(), paths.clone(), Some(paths[1].clone()));
+        app.resume(crate::app::welcome::Resume {
+            dirs: Vec::new(),
+            tabs: paths.clone(),
+            sides: Vec::new(),
+            shown: Some(paths[1].clone()),
+            other: None,
+            share: None,
+        });
         app.show(c);
         app.show(b);
         app.show(a);

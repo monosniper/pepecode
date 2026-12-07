@@ -415,7 +415,7 @@ impl Painter {
             canvas,
             scale,
             frame.foot,
-            &[("Enter", "открыть")],
+            &[("Enter", "открыть"), ("Shift+Enter", "в соседней панели")],
             view.total,
         );
     }
@@ -638,7 +638,13 @@ impl Painter {
             }
         }
         let aside = view.more;
-        self.list_foot(canvas, scale, frame.foot, &[("Enter", "открыть")], aside);
+        self.list_foot(
+            canvas,
+            scale,
+            frame.foot,
+            &[("Enter", "открыть"), ("Shift+Enter", "в соседней панели")],
+            aside,
+        );
     }
 
     /// Строка кода `text` найденного: участки подсветки `colors` (байты), найденное `found`

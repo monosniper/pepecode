@@ -124,6 +124,17 @@ impl App {
 
             return;
         }
+        // Ctrl+1 и Ctrl+2 по месту клавиши: клавиши - левой или правой панели редактора.
+        if ctrl && !shift {
+            let right = match event.physical_key {
+                PhysicalKey::Code(KeyCode::Digit1) => Some(false),
+                PhysicalKey::Code(KeyCode::Digit2) => Some(true),
+                _ => None,
+            };
+            if let Some(right) = right {
+                return self.focus_pane(Some(right));
+            }
+        }
         if ctrl && event.logical_key == Key::Named(NamedKey::Tab) {
             return self.cycle(if shift { -1 } else { 1 });
         }
@@ -165,6 +176,12 @@ impl App {
             }
             // F7 без Alt - следующее изменённое место файла, с Shift - предыдущее.
             Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
+            // Alt+Shift+стрелка - вкладка в левую или правую панель.
+            Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
+                if shift && self.mouse.modifiers.alt_key() =>
+            {
+                self.carry(self.active, Some(key == NamedKey::ArrowRight));
+            }
             Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers.alt_key() => self.travel(true),
             Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers.alt_key() => {
                 self.travel(false)
@@ -257,7 +274,10 @@ impl App {
             'm' if shift => self.ask(Ask::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.
-            'w' if shift && !repeat => self.close_tabs(|_| true),
+            'w' if shift && !repeat => {
+                let own = self.panes.own(self.active, self.tabs.len());
+                self.close_tabs(|index| own.contains(&index));
+            }
             'w' if !repeat => self.close(self.active),
             _ => {}
         }

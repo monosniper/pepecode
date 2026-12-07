@@ -306,9 +306,10 @@ impl App {
     fn submit(&mut self, back: bool) {
         match self.find.prompt.as_ref().map(|prompt| prompt.ask) {
             Some(Ask::Find) => self.jump(if back { -1 } else { 1 }),
-            Some(Ask::Grep) => self.open_line(self.find.grep.picked),
+            Some(Ask::Grep) => self.open_line(self.find.grep.picked, back),
+            // С Shift файл открывается в соседней панели.
             Some(Ask::File) => {
-                self.open_hit();
+                self.open_hit(back);
                 self.dismiss();
             }
             Some(Ask::Branch) => {
@@ -520,7 +521,7 @@ impl App {
             Some(Some(index)) => {
                 if index < self.find.hits.len() {
                     self.find.hit = index;
-                    self.open_hit();
+                    self.open_hit(false);
                     self.dismiss();
                 }
             }
@@ -661,20 +662,24 @@ impl App {
             if self.find.asking(&[Ask::Branch, Ask::Checkout]) {
                 return self.submit(false);
             }
-            self.open_hit();
+            self.open_hit(false);
             if self.find.asking(&[Ask::File]) {
                 self.dismiss();
             }
         }
     }
 
-    /// Открывает выбранную строку списка: файл, а в нём найденное место.
-    pub(super) fn open_hit(&mut self) {
+    /// Открывает выбранную строку списка: файл, а в нём найденное место; `aside` - в соседней
+    /// панели.
+    pub(super) fn open_hit(&mut self, aside: bool) {
         let Some(Aim::File { path, place }) = self.find.hits.get(self.find.hit).map(|hit| &hit.aim)
         else {
             return;
         };
-        self.go(path.clone(), *place);
+        match aside {
+            true => self.go_aside(path.clone(), *place, false),
+            false => self.go(path.clone(), *place),
+        }
     }
 }
 

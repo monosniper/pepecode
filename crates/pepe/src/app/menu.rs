@@ -43,17 +43,28 @@ pub(super) enum TabAction {
     Others,
     Right,
     All,
+    /// Перенести в соседнюю панель редактора.
+    Carry,
 }
 
 impl TabAction {
-    const ALL: [TabAction; 4] = [Self::Close, Self::Others, Self::Right, Self::All];
+    const ALL: [TabAction; 5] = [
+        Self::Close,
+        Self::Others,
+        Self::Right,
+        Self::All,
+        Self::Carry,
+    ];
 
-    fn label(self) -> (&'static str, &'static str) {
+    /// Подпись и сочетание; `right` - вкладка в правой панели.
+    fn label(self, right: bool) -> (&'static str, &'static str) {
         match self {
             Self::Close => ("Закрыть", "Ctrl+W"),
             Self::Others => ("Закрыть другие", ""),
             Self::Right => ("Закрыть вкладки справа", ""),
             Self::All => ("Закрыть все", "Ctrl+Shift+W"),
+            Self::Carry if right => ("Перенести в соседнюю панель", "Alt+Shift+←"),
+            Self::Carry => ("Перенести в соседнюю панель", "Alt+Shift+→"),
         }
     }
 
@@ -64,6 +75,28 @@ impl TabAction {
             Self::Others => other != index,
             Self::Right => other > index,
             Self::All => true,
+            Self::Carry => false,
+        }
+    }
+}
+
+/// Строка меню дерева файлов.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum TreeAction {
+    /// Открыть файл в соседней панели редактора.
+    Aside,
+    Create,
+    Rename,
+    Delete,
+}
+
+impl TreeAction {
+    fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Aside => ("Открыть в соседней панели", "Shift+Enter"),
+            Self::Create => ("Новый файл", "Insert"),
+            Self::Rename => ("Переименовать", "F2"),
+            Self::Delete => ("Удалить", "Delete"),
         }
     }
 }
@@ -84,6 +117,8 @@ pub(super) enum Kind {
     Projects(Vec<PathBuf>),
     /// Меню вкладки с этим номером по правой кнопке.
     Tab(usize),
+    /// Меню строки дерева файлов по правой кнопке.
+    Tree(Vec<TreeAction>),
     /// Варианты дополнения.
     Completion(Completing),
 }
@@ -423,14 +458,46 @@ impl App {
             return;
         };
         self.focus(false);
+        let right = self.panes.right(index);
         let rows = (TabAction::ALL.iter())
+            .map(|action| {
+                let (label, hint) = action.label(right);
+                Item::plain(label, hint)
+            })
+            .collect();
+        let at = (self.mouse.window.x, self.mouse.window.y);
+        self.menu = Some(Menu::new(at, rows, Kind::Tab(index)).over_window());
+        self.redraw();
+    }
+
+    /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
+    pub(super) fn tree_menu(&mut self) {
+        let paint::Hover::Row(row) = self.mouse.hot else {
+            return;
+        };
+        let Some(node) = self.tree.nodes().get(row).filter(|_| !self.find.listing) else {
+            return;
+        };
+        let file = !node.dir;
+        self.tree.select(row);
+        self.focus(true);
+        let actions: Vec<TreeAction> = [
+            TreeAction::Aside,
+            TreeAction::Create,
+            TreeAction::Rename,
+            TreeAction::Delete,
+        ]
+        .into_iter()
+        .filter(|action| file || *action != TreeAction::Aside)
+        .collect();
+        let rows = (actions.iter())
             .map(|action| {
                 let (label, hint) = action.label();
                 Item::plain(label, hint)
             })
             .collect();
         let at = (self.mouse.window.x, self.mouse.window.y);
-        self.menu = Some(Menu::new(at, rows, Kind::Tab(index)).over_window());
+        self.menu = Some(Menu::new(at, rows, Kind::Tree(actions)).over_window());
         self.redraw();
     }
 
@@ -656,8 +723,9 @@ impl App {
             Key::Named(NamedKey::PageDown) => menu.picked = (menu.picked + FEW).min(count - 1),
             Key::Named(NamedKey::PageUp) => menu.picked = menu.picked.saturating_sub(FEW),
             _ if enter => {
+                let aside = self.mouse.modifiers.shift_key();
                 if let Some(menu) = self.menu.take() {
-                    self.choose_item(menu, None);
+                    self.choose_item(menu, None, aside);
                 }
                 return;
             }
@@ -700,7 +768,7 @@ impl App {
         };
         self.redraw();
         if row.is_some() {
-            self.choose_item(menu, row);
+            self.choose_item(menu, row, false);
         }
 
         row.is_some() || toggled
@@ -715,8 +783,9 @@ impl App {
         }
     }
 
-    /// Выполняет строку `row` списка, а без неё - выбранную клавишами.
-    fn choose_item(&mut self, menu: Menu, row: Option<usize>) {
+    /// Выполняет строку `row` списка, а без неё - выбранную клавишами; место из списка мест
+    /// с `aside` открывается в соседней панели.
+    fn choose_item(&mut self, menu: Menu, row: Option<usize>, aside: bool) {
         let Some(item) = menu.original(row.unwrap_or(menu.picked)) else {
             return;
         };
@@ -729,14 +798,28 @@ impl App {
             },
             Kind::Places { mut places, .. } if item < places.len() => {
                 let (file, place) = places.swap_remove(item);
-                self.go_served(file, place);
-            }
-            Kind::Places { .. } => {}
-            Kind::Tab(index) => {
-                if let Some(&action) = TabAction::ALL.get(item) {
-                    self.close_tabs(|other| action.closes(index, other));
+                match aside {
+                    true => self.go_aside(file, Some(place), true),
+                    false => self.go_served(file, place),
                 }
             }
+            Kind::Places { .. } => {}
+            Kind::Tab(index) => match TabAction::ALL.get(item) {
+                Some(TabAction::Carry) => self.carry(index, None),
+                // Вкладки закрываются в панели той, что под меню.
+                Some(&action) => {
+                    let pane = self.panes.own(index, self.tabs.len());
+                    self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
+                }
+                None => {}
+            },
+            Kind::Tree(actions) => match actions.get(item) {
+                Some(TreeAction::Aside) => self.open_aside_picked(),
+                Some(TreeAction::Create) => self.ask_create(),
+                Some(TreeAction::Rename) => self.ask_rename(),
+                Some(TreeAction::Delete) => self.trash(),
+                None => {}
+            },
             Kind::Actions(actions) => match actions.get(item) {
                 Some(Action::Blame) => self.toggle_blame(),
                 Some(Action::Cut) => self.exchange('x'),

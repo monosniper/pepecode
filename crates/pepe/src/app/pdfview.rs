@@ -252,13 +252,19 @@ impl App {
     /// Расположение страниц в области редактора при нынешнем размере окна.
     pub(super) fn pdf_frame(&mut self) -> Option<Frame> {
         let (area, scale) = self.pane_frame()?;
+
+        Some(self.pdf_frame_of(area, scale))
+    }
+
+    /// Рамка PDF в редакторе `area` при масштабе `scale`.
+    pub(super) fn pdf_frame_of(&mut self, area: paint::Area, scale: f32) -> Frame {
         let (cell, line) = (self.painter.cell_width(scale), paint::line_height(scale));
         let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
         let pad = column.saturating_sub(thumb) / 2;
         let strip = area.width.saturating_sub(column);
         let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;
 
-        Some(Frame {
+        Frame {
             left: strip.saturating_sub(width) / 2,
             width,
             gap: (PAGE_GAP * scale) as usize,
@@ -268,7 +274,7 @@ impl App {
             strip,
             thumb,
             pad,
-        })
+        }
     }
 
     /// Высота видимой части PDF в строках: шаг PgUp и PgDn.
