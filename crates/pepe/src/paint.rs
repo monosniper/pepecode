@@ -319,9 +319,13 @@ pub struct Painter {
     document: markdown::Document,
     /// Нарисованная область картинки.
     scaled: image::Scaled,
-    /// Маски теней окошек: место, вид, масштаб, тёмная ли тема.
-    shadows: Vec<((Rect, float::Lift, f32, bool), canvas::Mask)>,
+    /// Маски теней по их ключу.
+    shadows: Vec<(ShadowKey, canvas::Mask)>,
 }
+
+/// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
+/// ли тема.
+type ShadowKey = ((u32, usize, u32), float::Lift, f32, bool);
 
 /// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
 /// строки. По ширине символа из ключа поиск места под точкой сходится с разложенным.
@@ -656,27 +660,40 @@ fn unbroken(text: &str) -> Cow<'_, str> {
 
 /// Раскладывает строку начертанием `face`.
 fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, face: Face) -> Laid {
-    let text = unbroken(text);
     let (family, size, _, weight) = face.spec();
+    let font = Font {
+        family,
+        size: size * scale,
+        line: face.line(scale) as f32,
+        weight,
+    };
+
+    shape_font(fonts, text, font)
+}
+
+/// Шрифт строки в пикселях: семейство, кегль, высота строки, вес.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Font {
+    pub family: &'static str,
+    pub size: f32,
+    pub line: f32,
+    pub weight: u16,
+}
+
+/// Раскладывает строку шрифтом `font`. Onest - полным шейпингом (у вариативного шрифта Basic
+/// берёт ширины исходного начертания, без веса), моноширинные - простым.
+fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid {
+    let text = unbroken(text);
     let attrs = Attrs::new()
-        .family(Family::Name(family))
-        .weight(cosmic_text::Weight(weight));
+        .family(Family::Name(font.family))
+        .weight(cosmic_text::Weight(font.weight));
     let attrs = AttrsList::new(&attrs);
-    // Basic берёт ширины глифов из исходного начертания вариативного шрифта, без веса: подписи
-    // интерфейса раскладываются полным шейпингом, они в кэше.
-    let shaping = match face {
-        Face::Body | Face::Strong | Face::Caption | Face::Label | Face::Title => Shaping::Advanced,
-        Face::Code | Face::Small | Face::Icon | Face::Mono | Face::Query => Shaping::Basic,
+    let shaping = match font.family {
+        "Onest" => Shaping::Advanced,
+        _ => Shaping::Basic,
     };
     let line = ShapeLine::new(fonts, &text, &attrs, shaping, TAB_WIDTH)
-        .layout(
-            size * scale,
-            None,
-            Wrap::None,
-            None,
-            None,
-            Hinting::Disabled,
-        )
+        .layout(font.size, None, Wrap::None, None, None, Hinting::Disabled)
         .swap_remove(0);
     let mut glyphs = line.glyphs;
     let stops = glyphs.iter().map(|glyph| glyph.x).chain([line.w]).collect();
@@ -685,7 +702,7 @@ fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, face: Face) -> Lai
 
     Laid {
         glyphs,
-        baseline: (face.line(scale) as f32 + line.max_ascent - line.max_descent) / 2.0,
+        baseline: (font.line + line.max_ascent - line.max_descent) / 2.0,
         width: line.w,
         stops,
     }
@@ -742,11 +759,40 @@ fn draw_tinted(
     color: u32,
     tint: Option<(&[Span], usize, &Theme)>,
 ) {
+    draw_glyphs(
+        canvas,
+        (fonts, glyphs),
+        laid,
+        (left, top),
+        (color, ROMAN),
+        tint,
+    );
+}
+
+/// Рисует разложенную строку от точки одним цветом; `slant` - курсив или полужирный поверх.
+fn draw_slanted(
+    canvas: &mut Canvas,
+    (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
+    laid: &Laid,
+    at: (f32, i32),
+    (color, slant): (u32, u8),
+) {
+    draw_glyphs(canvas, (fonts, glyphs), laid, at, (color, slant), None);
+}
+
+fn draw_glyphs(
+    canvas: &mut Canvas,
+    (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
+    laid: &Laid,
+    (left, top): (f32, i32),
+    (color, plain): (u32, u8),
+    tint: Option<(&[Span], usize, &Theme)>,
+) {
     let mut span = 0;
     for glyph in &laid.glyphs {
         // Участок под глифом ищется с прошлого места: в тексте слева направо глифы идут
         // по порядку байтов.
-        let (color, slant) = tint.map_or((color, ROMAN), |(spans, base, theme)| {
+        let (color, slant) = tint.map_or((color, plain), |(spans, base, theme)| {
             let byte = (base + glyph.start) as u32;
             while spans.get(span).is_some_and(|&(_, end, _)| end <= byte) {
                 span += 1;

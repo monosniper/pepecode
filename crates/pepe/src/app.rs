@@ -123,6 +123,8 @@ struct Split {
     share: f32,
     /// Показан файл не с текстом: над ним полоса просмотра.
     viewer: bool,
+    /// Предпросмотр - таблица: он стоит отдельным островом.
+    island: bool,
 }
 
 /// Часть окна под указателем мыши.
@@ -407,6 +409,7 @@ impl App {
                 preview: false,
                 share: 0.5,
                 viewer: false,
+                island: false,
             },
             kept: PANEL_WIDTH,
             browsing: false,
@@ -561,6 +564,8 @@ impl App {
         self.split.preview =
             self.preview_shown && previewed && self.setup.shown.is_none() && !self.grepping();
         self.split.viewer = self.viewing();
+        self.split.island = (self.tabs.get(self.active))
+            .is_some_and(|editor| crate::preview::is_table(editor.buffer().path()));
         self.slide_tabs(0, false);
         // Число рядов вкладок и размер окна сдвигают редактор под неподвижным указателем.
         self.point();
@@ -1743,6 +1748,10 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         if split.preview { split.share } else { 0.0 },
     );
 
+    let layout = match split.island {
+        true => layout.with_island(scale(window, split)),
+        false => layout,
+    };
     match split.viewer {
         true => layout.with_view_bar(scale(window, split)),
         false => layout,

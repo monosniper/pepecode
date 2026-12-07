@@ -17,6 +17,8 @@ pub enum Lift {
     Chip,
     /// Круглая кнопка проигрывания видео (`shadow-e2`): скругление - половина высоты.
     Round,
+    /// Картинка и лист PDF (`shadow-e1`) без скругления.
+    Sheet,
 }
 
 impl Lift {
@@ -26,6 +28,7 @@ impl Lift {
             Lift::Low => 10.0,
             Lift::High => 12.0,
             Lift::Chip | Lift::Round => 6.0,
+            Lift::Sheet => 0.0,
         }
     }
 
@@ -40,7 +43,9 @@ impl Lift {
     /// Тени по токенам: сдвиг вниз, размытие, непрозрачность в тёмной и в светлой теме.
     fn shadows(self) -> [(f32, f32, u32, u32); 2] {
         match self {
-            Lift::Low | Lift::Chip => [(4.0, 16.0, 0x66, 0x1c), (1.0, 2.0, 0x59, 0x14)],
+            Lift::Low | Lift::Chip | Lift::Sheet => {
+                [(4.0, 16.0, 0x66, 0x1c), (1.0, 2.0, 0x59, 0x14)]
+            }
             Lift::High | Lift::Round => [(16.0, 40.0, 0x8c, 0x2e), (2.0, 6.0, 0x66, 0x1a)],
         }
     }
@@ -111,23 +116,7 @@ impl Painter {
         let dark = self.dark();
         let radius = lift.radius_of(rect, scale);
         let (left, right, top, height) = (rect.left, rect.right(), rect.top, rect.height);
-        let color = if dark { 0 } else { LIGHT_SHADOW };
-        let key = (rect, lift, scale, dark);
-        let at = match self.shadows.iter().position(|(known, _)| *known == key) {
-            Some(at) => at,
-            None => {
-                let shadows = lift.shadows().map(|(drop, blur, deep, light)| {
-                    (drop * scale, blur * scale, if dark { deep } else { light })
-                });
-                let mask = Mask::new(((left, right), top, height, radius), &shadows);
-                if self.shadows.len() >= SHADOWS {
-                    self.shadows.remove(0);
-                }
-                self.shadows.push((key, mask));
-                self.shadows.len() - 1
-            }
-        };
-        self.shadows[at].1.apply(canvas, color);
+        self.shadow(canvas, scale, rect, lift);
         let ring = size(1.0, scale);
         let wide = (left - ring as f32, right + ring as f32);
         let outer = (wide, top - ring as i32, height + 2 * ring);
@@ -145,6 +134,40 @@ impl Painter {
             false => (top, height.saturating_sub(ring)),
         };
         canvas.round((left, right), inner_top, inner, radius, theme.raised);
+    }
+
+    /// Тень возвышения `lift` под поверхностью `rect` (саму поверхность рисует вызывающий).
+    /// Маска считается раз на размер поверхности и сдвигается к её месту: листы PDF и
+    /// картинка при прокрутке и сдвиге её не пересчитывают.
+    pub(super) fn shadow(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Lift) {
+        let dark = self.dark();
+        let radius = lift.radius_of(rect, scale);
+        let (x, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
+        let key = (
+            (rect.width.to_bits(), rect.height, fraction.to_bits()),
+            lift,
+            scale,
+            dark,
+        );
+        let at = match self.shadows.iter().position(|(known, _)| *known == key) {
+            Some(at) => at,
+            None => {
+                let shadows = lift.shadows().map(|(drop, blur, deep, light)| {
+                    (drop * scale, blur * scale, if dark { deep } else { light })
+                });
+                let shape = ((fraction, fraction + rect.width), 0, rect.height, radius);
+                let mask = Mask::new(shape, &shadows);
+                if self.shadows.len() >= SHADOWS {
+                    self.shadows.remove(0);
+                }
+                self.shadows.push((key, mask));
+                self.shadows.len() - 1
+            }
+        };
+        let color = if dark { 0 } else { LIGHT_SHADOW };
+        self.shadows[at]
+            .1
+            .apply(canvas, color, (x as i32, rect.top));
     }
 
     /// Затемняет область `canvas`, кроме окна `hole` возвышения `lift` (`bg-scrim`).
@@ -341,7 +364,7 @@ mod tests {
             height,
         };
         let mut canvas = Canvas::new(&mut pixels, width, area);
-        Mask::new(((20.0, 40.0), 20, 20, 4.0), &[(4.0, 8.0, 0xff)]).apply(&mut canvas, 0);
+        Mask::new(((20.0, 40.0), 20, 20, 4.0), &[(4.0, 8.0, 0xff)]).apply(&mut canvas, 0, (0, 0));
         let at = |pixels: &[u32], x: usize, y: usize| pixels[y * width + x];
         // Под самим прямоугольником пиксели нетронуты, ниже его края - темнее, вдали - нет.
         assert_eq!(at(&pixels, 30, 30), 0xffffff);

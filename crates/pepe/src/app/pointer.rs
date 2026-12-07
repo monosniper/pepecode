@@ -381,6 +381,12 @@ impl App {
                 Zone::Grip
             } else if at.x < (layout.panel.left + layout.panel.width) as f64 {
                 Zone::Panel
+            } else if layout.island && at.x >= (layout.sheet.left + layout.sheet.width) as f64 {
+                // Зазор между островами - граница предпросмотра.
+                match at.x < layout.preview.left as f64 {
+                    true => Zone::AsideGrip,
+                    false => Zone::Aside,
+                }
             } else if at.y < (layout.tabs.top + layout.tabs.height) as f64 {
                 Zone::Tabs
             } else if at.y < layout.pane.top as f64 && layout.bar.height > 0 {

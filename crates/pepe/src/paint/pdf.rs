@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Canvas, Face, Hover, Painter, size};
+use super::{Canvas, Face, Hover, Painter, Rect, float::Lift, size};
 use crate::picture::Picture;
 
 /// Страницы PDF для отрисовки.
@@ -55,6 +55,13 @@ impl Painter {
             if y + tall as i64 <= 0 || y >= height as i64 {
                 continue;
             }
+            let sheet = Rect {
+                left: left as f32,
+                top: y as i32,
+                width: width as f32,
+                height: tall,
+            };
+            self.shadow(&mut part, scale, sheet, Lift::Sheet);
             let ring = (left - hair) as f32;
             let outer = (ring, (left + width + hair) as f32);
             part.fill(

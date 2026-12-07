@@ -295,6 +295,20 @@ impl Painter {
             left + size.0 as f64 * scale_of,
             top + size.1 as f64 * scale_of,
         );
+        // Тень (`shadow-e1`) - от видимой части картинки с запасом за край области: за краем
+        // её не видно, а маска не растёт с увеличением.
+        let reach = 64.0 * f64::from(scale);
+        let (from, to) = (left.max(-reach), right.min(room.0 as f64 + reach));
+        let (high, low) = (top.max(-reach), bottom.min(room.1 as f64 + reach));
+        if from < to && high < low {
+            let rect = Rect {
+                left: from as f32,
+                top: high.round() as i32,
+                width: (to - from) as f32,
+                height: (low - high).round() as usize,
+            };
+            self.shadow(canvas, scale, rect, Lift::Sheet);
+        }
         let hair = theme.hair;
         let (l, r) = ((left - 1.0) as f32, (right + 1.0) as f32);
         canvas.fill(l, r, top as i32 - 1, 1, hair);

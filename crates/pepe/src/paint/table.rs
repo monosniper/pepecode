@@ -1,9 +1,9 @@
-//! Предпросмотр CSV справа от текста: таблица с колонкой номеров и волосяной сеткой, строки
-//! вровень со строками текста, первая строка - закреплённая шапка.
+//! Предпросмотр CSV справа от текста: отдельный остров с таблицей - колонка номеров,
+//! волосяная сетка, строки 24, первая строка - закреплённая шапка; прокрутка идёт за текстом.
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Face, Painter, line_height, size};
+use super::{Area, Canvas, Face, Painter, size};
 use crate::{
     preview::{NARROW, Shape, cells},
     syntax::Class,
@@ -24,19 +24,37 @@ fn column_of(line: &str, separator: char, column: usize) -> usize {
 const CELL_PAD: f32 = 8.0;
 /// Черта строки курсора у левого края.
 const CARET_BAR: f32 = 2.0;
+/// Строка таблицы (`size-row`), скругление острова (`radius-xl`) и поле таблицы в нём.
+const ROW: f32 = 24.0;
+const ISLAND_RADIUS: f32 = 12.0;
+const ISLAND_PAD: f32 = 6.0;
 
 impl Painter {
-    /// Рисует таблицу файла `editor` в области `canvas`: строка `n` таблицы стоит там же, где
-    /// строка `n` текста, шапка - сверху поверх; слева колонка номеров строк на `inset`,
-    /// между ячейками волосяные черты, строка курсора выделена, таблица сдвинута вбок так,
-    /// чтобы колонка курсора была видна.
-    pub fn table(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, shape: &Shape) {
+    /// Рисует остров таблицы файла `editor` в области `island` (на раме): ряд `n` таблицы -
+    /// строка текста `n`, прокрутка - строками текста; шапка сверху поверх; слева колонка
+    /// номеров строк на `inset`, между ячейками волосяные черты, строка курсора выделена,
+    /// таблица сдвинута вбок так, чтобы колонка курсора была видна.
+    pub fn table(&mut self, island: &mut Canvas, scale: f32, editor: &Editor, shape: &Shape) {
         let theme = self.theme;
+        let Area { width, height, .. } = island.area;
+        island.fill(0.0, width as f32, 0, height, theme.chrome);
+        let radius = ISLAND_RADIUS * scale;
+        island.round((0.0, width as f32), 0, height, radius, theme.background);
+        // Таблица в волосяной рамке с полем `ISLAND_PAD` от края острова.
+        let (pad, hair) = (size(ISLAND_PAD, scale), size(1.0, scale));
+        let inner = (
+            width.saturating_sub(2 * (pad + hair)),
+            height.saturating_sub(2 * (pad + hair)),
+        );
+        let (left, top) = (pad + hair, pad + hair);
+        let edges = (left as f32, (left + inner.0) as f32);
+        island.framed(edges, top as i32, inner.1, theme.hair, theme.background);
+        let mut canvas = island.part(left, top, inner.0, inner.1);
+        let canvas = &mut canvas;
         let Area { width, height, .. } = canvas.area;
-        canvas.fill(0.0, width as f32, 0, height, theme.background);
         let buffer = editor.buffer();
         let line_text = |index: usize| buffer.line(index, 0..buffer.line_len(index)).to_string();
-        let (cell, line) = (self.measure(Face::Mono, "0", scale), line_height(scale));
+        let (cell, line) = (self.measure(Face::Mono, "0", scale), size(ROW, scale));
         let digits = buffer.line_count().max(1).ilog10() as usize + 1;
         let numbers = digits as f32 * cell + 2.0 * CELL_PAD * scale;
         let Shape { separator, widths } = shape;
@@ -85,8 +103,6 @@ impl Painter {
             self.table_row(canvas, scale, (&header, 0, 0), at, usize::MAX);
         }
         canvas.fill(numbers, numbers + hair as f32, 0, height, theme.hair);
-        // Черта между текстом и предпросмотром.
-        canvas.fill(0.0, hair as f32, 0, height, theme.hair);
     }
 
     /// Строка таблицы `index` с текстом `text` и верхом `y`, с колонки `first` правее колонки
@@ -103,7 +119,7 @@ impl Painter {
     ) {
         let theme = self.theme;
         let width = canvas.area.width as f32;
-        let (cell, line) = (self.measure(Face::Mono, "0", scale), line_height(scale));
+        let (cell, line) = (self.measure(Face::Mono, "0", scale), size(ROW, scale));
         let hair = size(1.0, scale);
         let header = index == 0;
         let pad = CELL_PAD * scale;

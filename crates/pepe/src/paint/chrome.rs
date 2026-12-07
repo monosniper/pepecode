@@ -60,9 +60,33 @@ pub struct Layout {
     pub status: Area,
     /// Полоса над просмотром файла не с текстом, над редактором; без неё высота нулевая.
     pub bar: Area,
+    /// Предпросмотр - отдельный остров справа от острова редактора (таблица CSV).
+    pub island: bool,
 }
 
 impl Layout {
+    /// Та же раскладка с предпросмотром отдельным островом: он во всю высоту между заголовком
+    /// и строкой статуса, остров редактора (вкладки и лист) уже на его ширину и зазор.
+    pub fn with_island(mut self, scale: f32) -> Self {
+        if self.preview.width == 0 {
+            return self;
+        }
+        let gap = super::size(SPACE, scale).min(self.pane.width);
+        let aside = self.preview.width;
+        self.tabs.width -= aside + gap;
+        self.sheet.width -= aside + gap;
+        self.pane.width -= gap;
+        self.preview = Area {
+            left: self.sheet.left + self.sheet.width + gap,
+            top: self.panel.top,
+            width: aside,
+            height: self.panel.height,
+        };
+        self.island = true;
+
+        self
+    }
+
     /// Та же раскладка с полосой над просмотром: она встаёт на место отступа над текстом,
     /// редактор - под ней.
     pub fn with_view_bar(mut self, scale: f32) -> Self {
@@ -127,6 +151,7 @@ pub fn layout(
         preview: area(island.min(width) + blame + editor, text, aside, below),
         status: area(0, height - status, width, status),
         bar: area(island.min(width), title + tabs, 0, 0),
+        island: false,
     }
 }
 
@@ -406,7 +431,22 @@ impl Painter {
             height,
             theme.chrome,
         );
-        canvas.fill(right, canvas.area.width as f32, top, height, theme.chrome);
+        // Остров предпросмотра рисует себя сам вместе с рамой под скруглением.
+        let aside = layout.preview;
+        let end = canvas.area.width as f32;
+        match layout.island {
+            true => {
+                canvas.fill(right, aside.left as f32, top, height, theme.chrome);
+                canvas.fill(
+                    (aside.left + aside.width) as f32,
+                    end,
+                    top,
+                    height,
+                    theme.chrome,
+                );
+            }
+            false => canvas.fill(right, end, top, height, theme.chrome),
+        }
         let pad = layout.pane.top - sheet.top;
         canvas.fill(left, right, sheet.top as i32, pad, theme.background);
         let radius = SHEET_RADIUS * scale;
@@ -819,6 +859,20 @@ mod tests {
         assert_eq!((pane.top, pane.height), (110, 428));
         let Layout { pane, preview, .. } = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5);
         assert_eq!((pane.width, preview.left, preview.width), (494, 500, 494));
+        // Таблица - отдельный остров во всю высоту: лист и вкладки уже на остров и зазор.
+        let island = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5).with_island(1.0);
+        assert!(island.island);
+        assert_eq!(
+            island.preview.left,
+            island.sheet.left + island.sheet.width + 6
+        );
+        assert_eq!(island.preview.left + island.preview.width, 994);
+        assert_eq!(
+            (island.preview.top, island.preview.height),
+            (island.panel.top, island.panel.height)
+        );
+        assert_eq!(island.tabs.width, island.sheet.width);
+        assert_eq!(island.pane.width + island.blame.width, island.sheet.width);
         // Границу панели тянут за зазор справа от неё.
         let panel = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0).panel;
         assert!(on_grip(269.0, panel, 1.0) && on_grip(266.5, panel, 1.0));

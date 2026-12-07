@@ -248,15 +248,16 @@ impl Mask {
         Self { pieces }
     }
 
-    /// Накладывает маску на холст цветом `color`.
-    pub(super) fn apply(&self, canvas: &mut Canvas, color: u32) {
+    /// Накладывает маску на холст цветом `color`, сдвинув её на `(dx, dy)`.
+    pub(super) fn apply(&self, canvas: &mut Canvas, color: u32, (dx, dy): (i32, i32)) {
         for (y, start, alphas) in &self.pieces {
-            let Ok(row) = usize::try_from(*y) else {
+            let (y, start) = (y + dy, start + dx);
+            let Ok(row) = usize::try_from(y) else {
                 continue;
             };
             let pixels = canvas.row(row);
             let skip = (-start).max(0) as usize;
-            let begin = (*start).max(0) as usize;
+            let begin = start.max(0) as usize;
             let Some(pixels) = pixels.get_mut(begin.min(pixels.len())..) else {
                 continue;
             };

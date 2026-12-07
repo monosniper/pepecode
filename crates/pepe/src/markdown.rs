@@ -66,9 +66,12 @@ pub enum Kind {
     /// Пункт списка: глубина вложенности и знак (`•`, `3.`, `☐`, `☑`).
     Item(usize, String),
     Rule,
-    /// Строка таблицы: ячейки через разделитель; `true` - строка заголовка.
+    /// Строка таблицы: ячейки через `CELL`; `true` - строка заголовка.
     Row(bool),
 }
+
+/// Граница ячеек в тексте строки таблицы.
+pub const CELL: &str = "\u{1f}";
 
 /// Блок предпросмотра: вид, глубина цитаты и куски текста.
 #[derive(Clone, Debug, PartialEq)]
@@ -170,7 +173,7 @@ pub fn blocks(source: &str) -> Vec<Block> {
             }
             Event::Start(Tag::TableCell) => {
                 if cells > 0 {
-                    push(&mut current, " │ ", Style::default());
+                    push(&mut current, CELL, Style::default());
                 }
                 cells += 1;
             }
@@ -246,6 +249,6 @@ mod tests {
         assert!(blocks[1].runs[1].style.emphasis);
         assert_eq!(blocks[6].quoted, 1);
         let row: String = blocks[8].runs.iter().map(|run| run.text.as_str()).collect();
-        assert_eq!(row, "1 │ 2");
+        assert_eq!(row, format!("1{CELL}2"));
     }
 }
