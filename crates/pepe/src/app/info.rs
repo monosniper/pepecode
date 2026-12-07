@@ -18,8 +18,6 @@ use crate::{
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
 const REST: Duration = Duration::from_millis(500);
-/// Ширина подсказки в символах: длиннее строки текста переносятся.
-const WIDTH: usize = 90;
 
 /// Слово показанного файла: строка, начало и конец в символах.
 pub(super) type Word = (usize, usize, usize);
@@ -214,15 +212,12 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             }
             continue;
         }
-        lines.extend(
-            crate::paint::wrap(plain, WIDTH)
-                .into_iter()
-                .map(|text| InfoLine {
-                    text,
-                    colors: Vec::new(),
-                    code: false,
-                }),
-        );
+        // Текст переносит отрисовка по измеренной ширине.
+        lines.push(InfoLine {
+            text: plain.to_owned(),
+            colors: Vec::new(),
+            code: false,
+        });
     }
     if let Some(block) = code {
         lines.extend(colored(&block, language));

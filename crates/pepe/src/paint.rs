@@ -47,7 +47,7 @@ pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Spot};
 pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon};
 pub use image::{Shot, Zoom, fit_zoom};
-pub use info::{InfoRow, wrap};
+pub use info::InfoRow;
 pub use pdf::{PdfPages, PdfStrip};
 pub use popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
 pub use text::cursor_column;
@@ -85,21 +85,6 @@ pub struct Input<'a> {
     pub text: &'a str,
     pub caret: usize,
     pub selection: Option<(usize, usize)>,
-}
-
-impl Input<'_> {
-    /// Первый видимый символ поля шириной `room` символов: курсор всегда в поле.
-    pub fn start(&self, room: usize) -> usize {
-        (self.caret + 1).saturating_sub(room.max(1))
-    }
-}
-
-/// Символ поля под точкой `x`, когда поле начинается в `left` и вмещает `room` символов
-/// шириной `cell`: ближайшая граница символов.
-pub fn input_at(input: Input, x: f64, left: f32, room: usize, cell: f32) -> usize {
-    let column = ((x - f64::from(left)) / f64::from(cell)).round().max(0.0) as usize;
-
-    (input.start(room) + column).min(input.text.chars().count())
 }
 
 /// Строка статуса для отрисовки.
@@ -257,6 +242,9 @@ const CURSOR_WIDTH: f32 = 2.0;
 /// Отступ текста строки статуса от краёв и промежуток между её пунктами.
 const STATUS_LEFT: f32 = 12.0;
 const STATUS_GAP: f32 = 12.0;
+/// Поле ввода строки статуса: высота (`size-inline-control`) и поле текста внутри.
+const INLINE: f32 = 20.0;
+const FIELD_PAD: f32 = 6.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
 /// Надпись на месте текста файла, который не читается как текст.
@@ -491,25 +479,52 @@ impl Painter {
             }
         }
         if let Some(input) = status.input {
-            let (field, room) = self.status_field(width, scale, status);
-            let top = Face::Code.centered(0, height, scale);
-            self.input(canvas, scale, (field, top), room, input);
+            // Поле на месте сообщения (`size-inline-control`): утоплено, в рамке `control`.
+            let (left, room) = self.status_field(width, scale, status);
+            let (pad, inline) = (FIELD_PAD * scale, size(INLINE, scale));
+            let top = (height as i32 - inline as i32) / 2;
+            let shape = (left - pad, left + room + pad);
+            canvas.round(shape, top, inline, 4.0 * scale, theme.control);
+            let ring = size(1.0, scale) as f32;
+            let inner = (shape.0 + ring, shape.1 - ring);
+            let inner_top = top + ring as i32;
+            canvas.round(
+                inner,
+                inner_top,
+                inline - 2 * ring as usize,
+                3.0 * scale,
+                theme.inset,
+            );
+            let text_top = Face::Mono.centered(0, height, scale);
+            self.field(canvas, scale, Face::Mono, (left, text_top, room), input);
         }
     }
 
-    /// Поле ввода в строке статуса шириной `width` после подписи `status.text`: его левый край
-    /// и сколько символов в нём помещается до пунктов справа.
-    pub fn status_field(&mut self, width: usize, scale: f32, status: &Status) -> (f32, usize) {
-        let cell = self.cell_width(scale);
-        let gap = STATUS_GAP * scale;
-        let left = STATUS_LEFT * scale + self.measure(Face::Caption, status.text, scale);
+    /// Текст поля ввода в строке статуса шириной `width` после подписи `status.text`: его
+    /// левый край и ширина до пунктов справа.
+    pub fn status_field(&mut self, width: usize, scale: f32, status: &Status) -> (f32, f32) {
+        let (gap, pad) = (STATUS_GAP * scale, FIELD_PAD * scale);
+        let left =
+            STATUS_LEFT * scale + self.measure(Face::Caption, status.text, scale) + 2.0 * pad;
         let items = (status.items.iter())
             .map(|item| self.measure(Face::Caption, item, scale) + gap)
             .sum::<f32>();
         let position = self.measure(Face::Caption, status.position, scale);
-        let right = width as f32 - STATUS_LEFT * scale - position - items - 2.0 * cell;
+        let right = width as f32 - STATUS_LEFT * scale - position - items - gap - pad;
 
-        (left, ((right - left) / cell).max(1.0) as usize)
+        (left, (right - left).max(1.0))
+    }
+
+    /// Символ поля ввода строки статуса шириной `width` под точкой `x`.
+    pub fn status_input_at(&mut self, width: usize, scale: f32, status: &Status, x: f64) -> usize {
+        let (left, room) = self.status_field(width, scale, status);
+        let input = status.input.unwrap_or(Input {
+            text: "",
+            caret: 0,
+            selection: None,
+        });
+
+        self.field_at(Face::Mono, scale, room, input, x - f64::from(left))
     }
 
     /// Рисует полосу прокрутки поверх редактора: волосяную черту у её левого края и ползунок
@@ -587,45 +602,6 @@ impl Painter {
     /// Задаёт файлы с ошибками: их имена во вкладках подчёркиваются волной.
     pub fn broken(&mut self, broken: Arc<Vec<std::path::PathBuf>>) {
         self.broken = broken;
-    }
-
-    /// Рисует текст поля `input` с левого края `x` на строке `y`, не шире `room` символов:
-    /// выделение на подложке, курсор - чертой.
-    pub fn input(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (x, y): (f32, i32),
-        room: usize,
-        input: Input,
-    ) {
-        let theme = self.theme;
-        let (cell, line) = (self.cell_width(scale), line_height(scale));
-        let start = input.start(room);
-        if let Some((from, to)) = input.selection {
-            let (from, to) = (from.max(start) - start, to.max(start) - start);
-            let (from, to) = (from.min(room), to.min(room));
-            canvas.fill(
-                x + from as f32 * cell,
-                x + to as f32 * cell,
-                y,
-                line,
-                theme.selection,
-            );
-        }
-        let shown: String = input.text.chars().skip(start).take(room).collect();
-        let laid = labels::label(&mut self.labels, &mut self.fonts, Face::Code, shown, scale);
-        draw(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            x,
-            y,
-            theme.text,
-        );
-        let caret = x + (input.caret - start) as f32 * cell;
-        canvas.fill(caret, caret + scale.max(1.0), y, line, theme.cursor);
     }
 
     /// Меняет цвета интерфейса.
@@ -1000,9 +976,17 @@ mod tests {
             columns
         };
         let (left, room) = painter.status_field(WIDTH, 1.0, &status);
-        let cell = painter.cell_width(1.0);
         let caret = columns(painter.theme.cursor);
-        assert_eq!(caret, [(left + (room - 1) as f32 * cell).round() as usize]);
+        // Курсор в конце длинного текста - у правого края поля.
+        assert!(
+            caret.len() == 2
+                && caret[0] as f32 >= left + room - 4.0
+                && caret[1] as f32 <= left + room
+        );
+        assert_eq!(
+            painter.status_input_at(WIDTH, 1.0, &status, f64::from(left + room)),
+            200
+        );
         assert!(
             *caret.last().unwrap() < WIDTH - painter.measure(Face::Caption, "ищу…", 1.0) as usize
         );

@@ -45,16 +45,9 @@ impl super::App {
                     position: &line.position,
                 };
                 let width = self.surface.as_ref()?.window().inner_size().width as usize;
-                let (left, room) = self.painter.status_field(width, scale, &status);
-                let cell = self.painter.cell_width(scale);
+                let x = self.mouse.window.x;
 
-                Some(crate::paint::input_at(
-                    input,
-                    self.mouse.window.x,
-                    left,
-                    room,
-                    cell,
-                ))
+                Some(self.painter.status_input_at(width, scale, &status, x))
             }
             _ => None,
         }
