@@ -197,7 +197,8 @@ impl Painter {
             };
             let sign = icons::file(name);
             let icon_top = Face::Icon.centered(y, row, scale);
-            self.sign(&mut part, scale, sign, pad, icon_top, theme.dim);
+            let color = self.file_color(name, theme.dim);
+            self.sign(&mut part, scale, sign, pad, icon_top, color);
             let mut x = pad + self.sign_width(scale, sign) + ICON_GAP * scale;
             let text_top = Face::Body.centered(y, row, scale);
             x += self.write(

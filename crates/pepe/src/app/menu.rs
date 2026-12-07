@@ -641,8 +641,11 @@ impl App {
                     true => format!(":{}", place.line + 1),
                     false => format!("{dir}:{}", place.line + 1),
                 };
-                let sign =
-                    paint::Sign::Icon(crate::paint::file_icon(&name.clone().unwrap_or_default()));
+                let name_or_empty = name.as_deref().unwrap_or_default();
+                let sign = paint::Sign::File(
+                    paint::file_icon(name_or_empty),
+                    paint::file_kind(name_or_empty),
+                );
 
                 Item {
                     text: name.unwrap_or_default(),

@@ -103,6 +103,34 @@ const fn over(base: u32, color: u32) -> u32 {
     mixed
 }
 
+/// Смесь непрозрачных цветов: `share` из 255 - доля `top`.
+const fn mix(base: u32, top: u32, share: u32) -> u32 {
+    over(base, (top << 8) | share)
+}
+
+/// Типы файлов со своим цветом значка, в порядке `Theme::files`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FileKind {
+    Php,
+    Script,
+    Json,
+    Markdown,
+    Style,
+    Markup,
+    Rust,
+    Config,
+    Sql,
+    Image,
+    Archive,
+    Shell,
+}
+
+/// Имена типов файлов в настройках: `color.file.<имя>`, в порядке `FileKind`.
+const FILE_KINDS: [&str; 12] = [
+    "php", "script", "json", "markdown", "style", "markup", "rust", "config", "sql", "image",
+    "archive", "shell",
+];
+
 /// Начертание вида подсветки: прямое, курсив, полужирное.
 pub const ROMAN: u8 = 0;
 pub const ITALIC: u8 = 1;
@@ -184,6 +212,8 @@ pub struct Theme {
     pub deleted: u32,
     pub untracked: u32,
     pub conflict: u32,
+    /// Значки типов файлов, в порядке `FileKind`: оттенки темы, приглушённые к `dim`.
+    pub files: [u32; FILE_KINDS.len()],
     /// Цвета видов подсветки, в порядке `syntax::SCOPES`.
     pub syntax: [u32; SCOPES.len()],
     /// Начертания видов подсветки, в том же порядке.
@@ -240,6 +270,7 @@ impl Theme {
             deleted: 0xf07f77,
             untracked: 0xcdc072,
             conflict: 0xb48df4,
+            files: [0; FILE_KINDS.len()],
             syntax: table(
                 &[
                     ("keyword", 0xb8b5b1),
@@ -290,6 +321,7 @@ impl Theme {
                 slant
             },
         }
+        .with_files()
     };
     const LIGHT: Self = {
         const BG: u32 = 0xfbfbfa;
@@ -338,6 +370,7 @@ impl Theme {
             deleted: 0xb63132,
             untracked: 0x736200,
             conflict: 0x7541b8,
+            files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
                     0xb3371f, 0x22722f, 0x6a737d, 0x0550ae, 0x8a5a00, 0x7a3fb0, 0x0b6e99, 0x116329,
@@ -346,6 +379,7 @@ impl Theme {
             ),
             slant: [ROMAN; SCOPES.len()],
         }
+        .with_files()
     };
     const MIDNIGHT: Self = {
         const BG: u32 = 0x0b1020;
@@ -394,6 +428,7 @@ impl Theme {
             deleted: 0xd78079,
             untracked: 0xbfb67b,
             conflict: 0xa78ad9,
+            files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
                     0xf5a97f, 0xa6da95, 0x6c7693, 0x8aadf4, 0xeed49f, 0xc6a0f6, 0x91d7e3, 0xed8796,
@@ -402,6 +437,7 @@ impl Theme {
             ),
             slant: [ROMAN; SCOPES.len()],
         }
+        .with_files()
     };
     const SAND: Self = {
         const BG: u32 = 0xf4ecd8;
@@ -450,6 +486,7 @@ impl Theme {
             deleted: 0xb61b25,
             untracked: 0x726000,
             conflict: 0x7234ba,
+            files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
                     0xa3421c, 0x4f6b1f, 0x8c7d63, 0x1f5d8a, 0x8a5a00, 0x7b3f8a, 0x2a6f6f, 0x9c2f1c,
@@ -458,6 +495,7 @@ impl Theme {
             ),
             slant: [ROMAN; SCOPES.len()],
         }
+        .with_files()
     };
     const FOREST: Self = {
         const BG: u32 = 0x101a14;
@@ -506,6 +544,7 @@ impl Theme {
             deleted: 0xf1867e,
             untracked: 0xd1c47b,
             conflict: 0xb793f5,
+            files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
                     0xe6b673, 0xa6e3a1, 0x5f7560, 0x7fc8d8, 0xe3d38a, 0xd8a6e3, 0x9fd8c8, 0xe69a8a,
@@ -514,7 +553,33 @@ impl Theme {
             ),
             slant: [ROMAN; SCOPES.len()],
         }
+        .with_files()
     };
+
+    /// Цвета значков типов файлов из оттенков темы, приглушённых к третичному тексту.
+    const fn with_files(mut self) -> Self {
+        let hues = [
+            self.conflict,
+            self.warning,
+            self.untracked,
+            self.info,
+            self.accent,
+            self.deleted,
+            mix(self.error, self.warning, 0x80),
+            mix(self.success, self.info, 0x80),
+            mix(self.info, self.conflict, 0x80),
+            mix(self.success, self.warning, 0x80),
+            mix(self.conflict, self.deleted, 0x80),
+            self.success,
+        ];
+        let mut index = 0;
+        while index < hues.len() {
+            self.files[index] = mix(self.dim, hues[index], 0xa0);
+            index += 1;
+        }
+
+        self
+    }
 
     /// Встроенная тема по имени из `NAMES`.
     pub fn named(name: &str) -> Option<Self> {
@@ -576,6 +641,9 @@ impl Theme {
             "untracked" => &mut self.untracked,
             "conflict" => &mut self.conflict,
             "property" => &mut self.syntax[crate::syntax::Class::Property.index()],
+            _ if let Some(kind) = name.strip_prefix("file.") => {
+                &mut self.files[FILE_KINDS.iter().position(|known| *known == kind)?]
+            }
             // Любой вид подсветки по имени: `keyword.control`, `variable`...
             _ => &mut self.syntax[SCOPES.iter().position(|(scope, _)| *scope == name)?],
         })

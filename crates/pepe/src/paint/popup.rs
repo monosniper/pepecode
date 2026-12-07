@@ -34,8 +34,10 @@ const KEY_GAP: f32 = 24.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sign {
     None,
-    /// Значок шрифта иконок (тип файла).
+    /// Значок шрифта иконок.
     Icon(char),
+    /// Значок типа файла: знак и тип для цвета.
+    File(char, Option<crate::theme::FileKind>),
     /// Буква вида варианта дополнения в рамке своего цвета.
     Kind(char, u32),
 }
@@ -365,11 +367,15 @@ impl Painter {
         let faint = if picked { theme.muted } else { theme.dim };
         match row.sign {
             Sign::None => {}
-            Sign::Icon(sign) => {
+            Sign::Icon(sign) | Sign::File(sign, _) => {
+                let color = match row.sign {
+                    Sign::File(_, Some(kind)) => theme.files[kind as usize],
+                    _ => faint,
+                };
                 let top = Face::Icon.centered(y, height, scale);
                 let width = self.sign_width(scale, sign);
                 let at = x + (SIGN * scale - width) / 2.0;
-                self.sign(canvas, scale, sign, at, top, faint);
+                self.sign(canvas, scale, sign, at, top, color);
                 x += (SIGN + GAP) * scale;
             }
             Sign::Kind(letter, color) => {

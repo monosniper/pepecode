@@ -663,7 +663,8 @@ impl Painter {
                 Some(name) => {
                     let sign = icons::file(&name);
                     let top = Face::Icon.centered(y, row_height, scale);
-                    self.sign(canvas, scale, sign, left, top, theme.dim);
+                    let color = self.file_color(&name, theme.dim);
+                    self.sign(canvas, scale, sign, left, top, color);
 
                     left + (ICON + GAP) * scale
                 }
@@ -729,7 +730,11 @@ impl Painter {
                 };
                 self.sign(canvas, scale, chevron, left, icon_top, theme.dim);
             }
-            self.sign(canvas, scale, sign, left + step, icon_top, theme.dim);
+            let color = match node.dir {
+                true => theme.dim,
+                false => self.file_color(&name, theme.dim),
+            };
+            self.sign(canvas, scale, sign, left + step, icon_top, color);
             let changed = marked.contains(&node.path);
             let color = if changed { theme.modified } else { theme.text };
             let (text_left, text_top) = (

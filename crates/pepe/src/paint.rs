@@ -58,7 +58,7 @@ pub use chrome::{
 pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Spot};
-pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon};
+pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon, kind as file_kind};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use pdf::{PdfPages, PdfStrip};
@@ -739,6 +739,11 @@ impl Painter {
     /// Задаёт значок приложения в заголовке окна.
     pub fn favicon(&mut self, picture: Picture) {
         (self.favicon, self.favicon_scaled, self.logo_scaled) = (Some(picture), None, None);
+    }
+
+    /// Цвет значка файла с именем `name`: цвет его типа из темы, у прочих - `plain`.
+    fn file_color(&self, name: &str, plain: u32) -> u32 {
+        icons::kind(name).map_or(plain, |kind| self.theme.files[kind as usize])
     }
 
     /// Задаёт файлы с ошибками: их имена во вкладках подчёркиваются волной.

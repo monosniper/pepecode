@@ -409,7 +409,7 @@ impl Painter {
                 sign,
                 x + (16.0 * scale - width) / 2.0,
                 sign_top,
-                faint,
+                self.file_color(row.name, faint),
             );
             let x = x + 24.0 * scale;
             let top = Face::Plain.centered(y, tall, scale);
@@ -576,7 +576,7 @@ impl Painter {
                         sign,
                         x - 4.0 * scale - width,
                         sign_top,
-                        faint,
+                        self.file_color(name, faint),
                     );
                     let count = count.to_string();
                     let count_width = self.measure(Face::Small, &count, scale);
