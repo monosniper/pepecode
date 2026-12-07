@@ -271,6 +271,40 @@ impl Mask {
 }
 
 impl Canvas<'_> {
+    /// Дуга кольца с серединой `center`, радиусом `radius` (до середины черты) и толщиной
+    /// `thick`: от доли оборота `from` (ноль - верх, по часовой) на долю `sweep`; край сглажен.
+    pub(super) fn ring(
+        &mut self,
+        (x, y): (f32, f32),
+        (radius, thick): (f32, f32),
+        (from, sweep): (f32, f32),
+        color: u32,
+    ) {
+        let reach = radius + thick;
+        let (top, bottom) = (
+            (y - reach).floor().max(0.0) as usize,
+            (y + reach).ceil().max(0.0) as usize,
+        );
+        let (left, right) = (
+            (x - reach).floor().max(0.0) as usize,
+            (x + reach).ceil().max(0.0) as usize,
+        );
+        for row in top..bottom {
+            let pixels = self.row(row);
+            let dy = row as f32 + 0.5 - y;
+            for column in left..right.min(pixels.len()) {
+                let dx = column as f32 + 0.5 - x;
+                let cover = (thick / 2.0 - ((dx * dx + dy * dy).sqrt() - radius).abs() + 0.5)
+                    .clamp(0.0, 1.0);
+                let turn = dx.atan2(-dy) / std::f32::consts::TAU;
+                if cover > 0.0 && (turn - from).rem_euclid(1.0) <= sweep {
+                    let pixel = &mut pixels[column];
+                    *pixel = blend(*pixel, color, (cover * 255.0) as u32);
+                }
+            }
+        }
+    }
+
     /// Затемняет всю область цветом `color` с непрозрачностью `alpha`, кроме скруглённого
     /// прямоугольника `hole`: его край сглажен.
     pub(super) fn scrim(&mut self, (color, alpha): (u32, u32), hole: Option<Shape>) {

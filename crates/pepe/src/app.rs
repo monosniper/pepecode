@@ -307,6 +307,8 @@ struct App {
     pasting: Option<Pasting>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
+    /// Вид сообщения `notice`.
+    tone: paint::Tone,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
@@ -384,6 +386,7 @@ impl App {
             clipboard: None,
             pasting: None,
             notice: None,
+            tone: paint::Tone::Plain,
             syntax: Some(syntax::start(
                 proxy.map(|(path, colored)| Event::Colored(path, colored)),
             )),
@@ -1001,6 +1004,12 @@ impl App {
             path: &status.path,
             problems,
             text: &status.text,
+            notice: (status.notice.as_ref()).map(|(text, tone)| (text.as_str(), *tone)),
+            job: (status.job.as_ref()).map(|(label, percent, turn)| paint::Job {
+                label,
+                percent: *percent,
+                turn: *turn,
+            }),
             input: (self.find.prompt.as_ref())
                 .filter(|_| status_input)
                 .map(|prompt| prompt.field.input()),
@@ -1321,8 +1330,22 @@ impl App {
 
     /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
     fn say(&mut self, notice: String) {
+        self.notify(notice, paint::Tone::Plain);
+    }
+
+    /// Сообщает об отказе или ошибке: красным со значком.
+    fn fail(&mut self, notice: String) {
+        self.notify(notice, paint::Tone::Error);
+    }
+
+    /// Сообщает о сделанном: с галочкой.
+    fn done(&mut self, notice: String) {
+        self.notify(notice, paint::Tone::Done);
+    }
+
+    fn notify(&mut self, notice: String, tone: paint::Tone) {
         log!("сообщение: {notice}");
-        self.notice = Some(notice);
+        (self.notice, self.tone) = (Some(notice), tone);
         self.redraw();
     }
 
@@ -1394,7 +1417,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
             Event::Listed(_, Err(message), _) | Event::Failed(message) => {
-                return self.say(message);
+                return self.fail(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
             Event::Recent(recent) => self.session.recent = recent,
@@ -1435,7 +1458,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::Viewed(Err(error)) => {
                 self.review.viewing = None;
-                return self.say(error);
+                return self.fail(error);
             }
             Event::Connected(report) => {
                 self.setup.report = report.lines().map(str::to_owned).collect()
@@ -1458,13 +1481,13 @@ impl ApplicationHandler<Event> for App {
             Event::Restored(Ok(buffer), state, stamp) => {
                 return self.reloaded(buffer, state, stamp, true);
             }
-            Event::Restored(Err(error), ..) => return self.say(error),
+            Event::Restored(Err(error), ..) => return self.fail(error),
             Event::Favicon(picture) => {
                 self.painter.favicon(picture);
                 return self.redraw();
             }
             Event::Filed(Ok(filed)) => return self.filed(filed),
-            Event::Filed(Err(error)) => return self.say(error),
+            Event::Filed(Err(error)) => return self.fail(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
             Event::Saved(saved) => {
                 let failure = self.saved(saved);

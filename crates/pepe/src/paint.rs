@@ -96,8 +96,12 @@ pub struct Status<'a> {
     pub path: &'a str,
     /// Ошибки и предупреждения в показанном файле.
     pub problems: (usize, usize),
-    /// Сообщение, фоновая работа или подпись строки ввода.
+    /// Подпись строки ввода или запрос разрешения.
     pub text: &'a str,
+    /// Сообщение и его вид.
+    pub notice: Option<(&'a str, Tone)>,
+    /// Фоновая работа: кольцо хода, подпись и проценты.
+    pub job: Option<Job<'a>>,
     /// Строка ввода: стоит следом за `text`.
     pub input: Option<Input<'a>>,
     /// Пункты справа перед позицией: язык и сервер, кодировка, перевод строки, отступ.
@@ -106,6 +110,27 @@ pub struct Status<'a> {
     pub served: bool,
     /// Позиция курсора или её замена у вкладки не с текстом.
     pub position: &'a str,
+}
+
+/// Вид сообщения в строке статуса (`pc-status-msg`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Tone {
+    #[default]
+    Plain,
+    /// Отказ и ошибка: цветом `error` со значком.
+    Error,
+    /// Сделанное: галочка цветом `success`.
+    Done,
+}
+
+/// Фоновая работа в строке статуса.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Job<'a> {
+    pub label: &'a str,
+    /// Сделанная доля в процентах; без неё кольцо вращается.
+    pub percent: Option<u64>,
+    /// Кадр вращения кольца без процентов.
+    pub turn: usize,
 }
 
 /// Нажимаемое место под указателем: оно подсвечено.
@@ -447,6 +472,54 @@ impl Painter {
                 (left, top),
                 theme.muted,
             );
+            left += gap;
+        }
+        if let Some((text, tone)) = status.notice {
+            let (sign, color, ink) = match tone {
+                Tone::Plain => (None, theme.muted, theme.muted),
+                Tone::Error => (Some(icons::ERROR), theme.error, theme.error),
+                Tone::Done => (Some(icons::CHECK), theme.success, theme.muted),
+            };
+            if let Some(sign) = sign {
+                self.sign(canvas, scale, sign, left, icon_top, color);
+                left += self.sign_width(scale, sign) + 6.0 * scale;
+            }
+            left += self.write(canvas, scale, Face::Caption, text, (left, top), ink) + gap;
+        }
+        if let Some(job) = status.job {
+            // Кольцо хода 12: дорожка `fill-active`, сделанное - `ink-muted`; без процентов
+            // вращается четверть кольца.
+            let (radius, thick) = (5.0 * scale, 1.5 * scale);
+            let center = (left + 6.0 * scale, height as f32 / 2.0);
+            let track = on_frame(&theme, FILL_ACTIVE);
+            canvas.ring(center, (radius, thick), (0.0, 1.0), track);
+            let (from, sweep) = match job.percent {
+                Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
+                None => ((job.turn % 12) as f32 / 12.0, 0.25),
+            };
+            canvas.ring(center, (radius, thick), (from, sweep), theme.muted);
+            left += 12.0 * scale + 6.0 * scale;
+            left += self.write(
+                canvas,
+                scale,
+                Face::Caption,
+                job.label,
+                (left, top),
+                theme.muted,
+            );
+            if let Some(percent) = job.percent {
+                let mono = Face::Small.centered(0, height, scale);
+                let at = (left + 4.0 * scale, mono);
+                left += 4.0 * scale
+                    + self.write(
+                        canvas,
+                        scale,
+                        Face::Small,
+                        format!("{percent}%"),
+                        at,
+                        theme.muted,
+                    );
+            }
             left += gap;
         }
         self.write(
@@ -1014,6 +1087,8 @@ mod tests {
             path: "",
             problems: (0, 0),
             text: "Имя: ",
+            notice: None,
+            job: None,
             input: Some(input),
             items: &items,
             served: false,

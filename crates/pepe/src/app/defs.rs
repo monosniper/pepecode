@@ -346,7 +346,7 @@ impl App {
         }
         let places = match answer {
             Ok(places) => places,
-            Err(failure) => return self.say(failure),
+            Err(failure) => return self.fail(failure),
         };
         let cursor = self.tabs[self.active].cursor().line;
         match is_own_definition(&places, (&file, cursor), method) {

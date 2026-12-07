@@ -46,7 +46,7 @@ impl App {
             None => {
                 let (script, root) = match chat::session() {
                     Ok(id) => (home.join(format!("{id}.md")), self.tree.root().to_owned()),
-                    Err(error) => return self.say(error),
+                    Err(error) => return self.fail(error),
                 };
                 let title = format!("{}{}\n", chat::TITLE, root.display());
                 self.talk.waiting.insert(script.clone(), (root, text));
@@ -98,7 +98,7 @@ impl App {
             launch.and_then(|launch| Chat::start(launch, &root, script.clone(), &session, proxy));
         match started {
             Ok(chat) => self.talk.chats.insert(script.clone(), (chat, 0)),
-            Err(error) => return self.say(error),
+            Err(error) => return self.fail(error),
         };
         log!("чат Claude в {}: {}", root.display(), script.display());
         for text in texts {

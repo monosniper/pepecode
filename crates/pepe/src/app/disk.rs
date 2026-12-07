@@ -302,7 +302,7 @@ impl App {
                 if let Some(stamp) = stamp {
                     self.file_ops.stamps.insert(path.clone(), stamp);
                 }
-                self.say(format!("{}: не прочитан: {error}", path.display()));
+                self.fail(format!("{}: не прочитан: {error}", path.display()));
             }
             _ => {}
         }

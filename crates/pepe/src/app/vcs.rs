@@ -135,8 +135,8 @@ impl App {
         self.sync();
         self.heads();
         match switched {
-            Ok(name) => self.say(format!("ветка: {name}")),
-            Err(error) => self.say(error),
+            Ok(name) => self.done(format!("ветка: {name}")),
+            Err(error) => self.fail(error),
         }
     }
 

@@ -302,7 +302,7 @@ impl App {
             Ok(Some(root)) if !self.has_project() => self.open_project(root),
             Ok(Some(root)) => self.launch(root, None, None),
             Ok(None) => {}
-            Err(error) => self.say(error),
+            Err(error) => self.fail(error),
         }
     }
 

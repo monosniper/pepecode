@@ -39,6 +39,8 @@ impl super::App {
                     path: &line.path,
                     problems: (0, 0),
                     text: &line.text,
+                    notice: None,
+                    job: None,
                     input: Some(input),
                     items: &line.items,
                     served: line.served,

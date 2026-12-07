@@ -231,8 +231,8 @@ impl App {
                 .to_string()
         };
         match done {
-            Ok(target) => self.say(format!("распаковано: {}", shown(&target))),
-            Err(error) => self.say(format!("не распаковано: {error}")),
+            Ok(target) => self.done(format!("распаковано: {}", shown(&target))),
+            Err(error) => self.fail(format!("не распаковано: {error}")),
         }
     }
 

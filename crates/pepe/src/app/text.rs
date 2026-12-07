@@ -88,7 +88,7 @@ impl App {
             self.known.values_mut().for_each(|parsed| {
                 parsed.forget_syntax();
             });
-            self.say("поток подсветки синтаксиса остановился: подробности в логе".into());
+            self.fail("поток подсветки синтаксиса остановился: подробности в логе".into());
         }
     }
 
@@ -119,7 +119,7 @@ impl App {
                     self.redraw();
                 }
             }
-            Err(error) => self.say(error),
+            Err(error) => self.fail(error),
         }
     }
 

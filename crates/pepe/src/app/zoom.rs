@@ -172,7 +172,7 @@ impl App {
             if let Some((path, _)) = self.shown_picture()
                 && let Err(error) = crate::video::play(path)
             {
-                self.say(error);
+                self.fail(error);
             }
             return true;
         }

@@ -73,7 +73,7 @@ impl App {
     pub(super) fn open_settings(&mut self) {
         match settings::path() {
             Some(path) => self.load(path, Some(settings::TEMPLATE.into())),
-            None => self.say("не найден каталог настроек: не задан HOME".into()),
+            None => self.fail("не найден каталог настроек: не задан HOME".into()),
         }
     }
 
@@ -142,7 +142,7 @@ impl App {
         if self.talk.chats.contains_key(path) {
             self.hang_up(path);
         }
-        self.say(message);
+        self.fail(message);
     }
 
     /// Прочитанный файл встаёт новой вкладкой; файл, уже открытый за время чтения, не дублируется.

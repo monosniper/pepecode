@@ -10,6 +10,7 @@ use super::{
     App,
     prompt::{Ask, Prompt},
 };
+use crate::paint::Tone;
 
 /// Фоновая работа: пока она идёт, её подпись - в строке статуса.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,24 +34,25 @@ pub(super) enum Work {
 }
 
 impl Work {
+    /// Короткая подпись работы в строке статуса.
     pub(super) fn label(self) -> &'static str {
         match self {
-            Work::Opening => "открываю файл",
-            Work::Listing => "читаю каталог",
-            Work::Saving => "сохраняю",
-            Work::Choosing => "жду выбора папки",
-            Work::Searching => "ищу",
-            Work::Tuning => "записываю настройки",
-            Work::Chatting => "Claude работает",
-            Work::Branching => "обновляю ветки",
-            Work::Viewing => "загружаю с сервера",
-            Work::Switching => "переключаю ветку",
-            Work::Connecting => "проверяю подключения",
-            Work::Defining => "спрашиваю языковой сервер",
-            Work::Providing => "готовлю языковой сервер",
-            Work::Indexing => "языковой сервер индексирует проект",
-            Work::Referencing => "строится индекс использований",
-            Work::Framing => "достаю кадр видео",
+            Work::Opening => "Открытие",
+            Work::Listing => "Чтение папки",
+            Work::Saving => "Запись",
+            Work::Choosing => "Выбор папки",
+            Work::Searching => "Поиск",
+            Work::Tuning => "Запись настроек",
+            Work::Chatting => "Claude",
+            Work::Branching => "Ветки",
+            Work::Viewing => "Загрузка",
+            Work::Switching => "Смена ветки",
+            Work::Connecting => "Проверка подключений",
+            Work::Defining => "Вопрос серверу",
+            Work::Providing => "Установка сервера",
+            Work::Indexing => "Индексация",
+            Work::Referencing => "Индекс использований",
+            Work::Framing => "Кадр видео",
         }
     }
 }
@@ -125,39 +127,46 @@ impl App {
         self.find.prompt.as_ref().filter(|_| !modal)
     }
 
-    /// Подпись идущей фоновой работы для строки статуса: "знак подпись…" или пусто.
-    fn work(&self) -> String {
-        let shown = self.busy.shown();
+    /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.
+    fn job(&self) -> Option<(String, Option<u64>, usize)> {
+        let (work, _) = self.busy.shown()?;
+        let indexing = matches!(work, Work::Indexing | Work::Referencing);
+        let percent = self.lsp.indexed.filter(|_| indexing);
+        let turn = self.spin().map_or(0, |(frame, _)| frame);
 
-        working(Working {
-            work: shown.map(|(work, _)| work),
-            spent: shown.map_or(0, |(_, spent)| spent),
-            frame: self.spin().map_or(0, |(frame, _)| frame),
-            indexed: self.lsp.indexed,
-            permit: (self.talk.permits.front()).map(|permit| permit.about.as_str()),
+        Some((work.label().to_owned(), percent, turn))
+    }
+
+    /// Запрос разрешения Claude для строки статуса.
+    fn permit_line(&self) -> Option<String> {
+        (self.talk.permits.front()).map(|permit| {
+            format!(
+                "Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {}",
+                permit.about
+            )
         })
     }
 
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
     /// следом), справа - фоновая работа.
     pub(super) fn status_line(&self) -> StatusLine {
-        let work = self.work();
         if let Some(prompt) = self.status_prompt() {
             return StatusLine {
                 text: format!("{}: ", prompt.ask.label()),
-                items: Some(work)
-                    .filter(|work| !work.is_empty())
-                    .into_iter()
-                    .collect(),
                 ..StatusLine::default()
             };
         }
-        let work = Some(work.as_str()).filter(|work| !work.is_empty());
-        let notice = self.guard.notice().or(self.notice.as_deref());
-        let failure = self.guard.failure.as_deref().filter(|_| notice.is_none());
-        let text: Vec<&str> = notice.into_iter().chain(failure).chain(work).collect();
+        // Предупреждение о закрытии - от охраны записи, отказ записи - ошибкой.
+        let notice = match (self.guard.notice(), &self.notice, &self.guard.failure) {
+            (Some(warning), ..) => Some((warning.to_owned(), Tone::Plain)),
+            (None, Some(notice), _) => Some((notice.clone(), self.tone)),
+            (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
+            (None, None, None) => None,
+        };
         let mut line = StatusLine {
-            text: text.join(" · "),
+            text: self.permit_line().unwrap_or_default(),
+            notice,
+            job: self.job(),
             ..StatusLine::default()
         };
         let Some(editor) = self.tabs.get(self.active) else {
@@ -244,6 +253,9 @@ impl PanelHead {
 pub(super) struct StatusLine {
     pub(super) path: String,
     pub(super) text: String,
+    pub(super) notice: Option<(String, Tone)>,
+    /// Фоновая работа: подпись, проценты, кадр кольца.
+    pub(super) job: Option<(String, Option<u64>, usize)>,
     pub(super) items: Vec<String>,
     pub(super) served: bool,
     pub(super) position: String,
@@ -258,48 +270,6 @@ fn server_name(command: &[std::ffi::OsString]) -> Option<String> {
     let name = std::path::Path::new(word).file_name()?;
 
     Some(name.to_string_lossy().into_owned())
-}
-
-/// Что идёт в фоне - для хвоста строки статуса.
-#[derive(Clone, Copy)]
-struct Working<'a> {
-    work: Option<Work>,
-    /// Сколько секунд идёт работа.
-    spent: u64,
-    /// Кадр знака работы.
-    frame: usize,
-    /// Сколько процентов проекта проиндексировал языковой сервер.
-    indexed: Option<u64>,
-    /// О чём Claude просит разрешения.
-    permit: Option<&'a str>,
-}
-
-/// Подпись фоновой работы без разделителя (пусто - работы нет): видна при любом содержимом
-/// строки статуса, разделитель ставит тот, кто её вставляет. Знак вращается, а после первых
-/// секунд рядом идёт счёт времени: видно, что работа жива. Индексация показывает ещё и полосу
-/// сделанного; запрос разрешения Claude стоит первым.
-fn working(state: Working) -> String {
-    let spent = match state.spent {
-        0 | 1 => String::new(),
-        spent => format!(" {spent} с"),
-    };
-    let sign = SPINNER[state.frame % SPINNER.len()];
-    let indexing = matches!(state.work, Some(Work::Indexing | Work::Referencing));
-    let done = (state.indexed.filter(|_| indexing)).map_or(String::new(), |done| {
-        let filled = (done as usize).min(100) / 10;
-
-        format!(" {}{} {done}%", "█".repeat(filled), "░".repeat(10 - filled))
-    });
-    let work = (state.work).map(|work| format!("{sign} {}…{done}{spent}", work.label()));
-    let permit = (state.permit).map(|about| {
-        format!("Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {about}")
-    });
-
-    permit
-        .into_iter()
-        .chain(work)
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 /// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
@@ -332,50 +302,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_tail_tells_what_runs_in_the_background() {
-        let idle = Working {
-            work: None,
-            spent: 0,
-            frame: 0,
-            indexed: Some(40),
-            permit: None,
-        };
-        assert_eq!(working(Working { ..idle }), "");
-        let sign = SPINNER[0];
-        let label = Work::Saving.label();
-        let saving = Working {
-            work: Some(Work::Saving),
-            spent: 1,
-            ..idle
-        };
-        assert_eq!(working(saving), format!("{sign} {label}…"));
-        let long = Working {
-            work: Some(Work::Saving),
-            spent: 5,
-            ..idle
-        };
-        assert_eq!(working(long), format!("{sign} {label}… 5 с"));
-        let indexing = working(Working {
-            work: Some(Work::Indexing),
-            ..idle
-        });
-        assert!(indexing.ends_with(" ████░░░░░░ 40%"), "{indexing}");
-        let asking = working(Working {
-            permit: Some("запись"),
-            ..idle
-        });
-        assert!(
-            asking.starts_with("Ctrl+Enter") && asking.ends_with("на запись"),
-            "{asking}"
+    fn status_tells_messages_by_their_tone_and_work_by_a_short_label() {
+        let (mut app, _events) = crate::app::tests::with_tab("tone.php", "<?php\n");
+        app.fail("не распаковано: нет места".into());
+        let line = app.status_line();
+        assert_eq!(
+            line.notice,
+            Some(("не распаковано: нет места".into(), Tone::Error))
         );
-        let both = working(Working {
-            work: Some(Work::Saving),
-            permit: Some("запись"),
-            ..idle
-        });
-        assert!(
-            both.ends_with(&format!("на запись · {sign} {label}…")),
-            "{both}"
+        assert_eq!(line.job, None);
+        app.done("распаковано: a/".into());
+        assert_eq!(
+            app.status_line().notice.map(|(_, tone)| tone),
+            Some(Tone::Done)
+        );
+        app.notice = None;
+        app.guard.failure = Some("нет прав".into());
+        assert_eq!(
+            app.status_line().notice,
+            Some(("нет прав".into(), Tone::Error))
+        );
+        app.busy.start(Work::Indexing);
+        app.lsp.indexed = Some(72);
+        let (label, percent, _) = app.status_line().job.unwrap();
+        assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
+        app.busy.start(Work::Saving);
+        assert!(app.busy.finish(Work::Indexing));
+        assert_eq!(
+            app.status_line().job.map(|job| (job.0, job.1)),
+            Some(("Запись".into(), None))
         );
     }
 

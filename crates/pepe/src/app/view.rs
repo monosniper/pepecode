@@ -206,7 +206,7 @@ impl App {
                 self.redraw();
             }
             Err(error) => {
-                self.say(format!("{}: {error}", path.display()));
+                self.fail(format!("{}: {error}", path.display()));
                 self.views.insert(path, View::Broken(error));
             }
         }
@@ -226,7 +226,7 @@ impl App {
                 self.redraw();
             }
             Err(error) => {
-                self.say(format!("{}: {error}", path.display()));
+                self.fail(format!("{}: {error}", path.display()));
                 self.views.insert(path, View::Frame(Some(error)));
             }
         }
@@ -354,7 +354,7 @@ impl App {
         if let Some(editor) = self.tabs.get(self.active)
             && let Err(error) = crate::video::play(editor.buffer().path())
         {
-            self.say(error);
+            self.fail(error);
         }
 
         true

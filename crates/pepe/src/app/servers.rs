@@ -337,7 +337,7 @@ impl App {
             Err(error) => {
                 self.lsp.held.insert(module);
                 self.lsp.wish = None;
-                self.say(error);
+                self.fail(error);
             }
         }
     }
@@ -382,7 +382,7 @@ impl App {
                 };
                 self.lsp.services.insert(command.to_vec(), service);
             }
-            Err(error) => self.say(error),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -464,7 +464,7 @@ impl App {
                 self.lsp.services.remove(&command);
                 self.hold(&command);
                 self.rest();
-                self.say(format!("{failure}: Ctrl+B запустит его заново"));
+                self.fail(format!("{failure}: Ctrl+B запустит его заново"));
             }
             (Asked::Hover(file, revision, word), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
@@ -530,7 +530,7 @@ impl App {
             }
             false => {
                 self.hold(&command);
-                self.say("языковой сервер остановился: Ctrl+B запустит его заново".into());
+                self.fail("языковой сервер остановился: Ctrl+B запустит его заново".into());
             }
         }
     }

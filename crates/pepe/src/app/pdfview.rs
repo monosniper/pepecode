@@ -236,7 +236,7 @@ impl App {
                 self.redraw();
             }
             Err(error) => {
-                self.say(format!("{}: {error}", path.display()));
+                self.fail(format!("{}: {error}", path.display()));
                 self.views.insert(path, super::view::View::Broken(error));
             }
         }

@@ -538,7 +538,7 @@ impl App {
             return self.setup.pending.extend(values);
         }
         let Some(path) = settings::path() else {
-            return self.say("не найден каталог настроек: не задан HOME".into());
+            return self.fail("не найден каталог настроек: не задан HOME".into());
         };
         let proxy = self.proxy.clone();
         self.begin(Work::Tuning);
@@ -578,7 +578,7 @@ impl App {
                     self.recheck(index);
                 }
             }
-            Err(error) => self.say(error),
+            Err(error) => self.fail(error),
         }
     }
 

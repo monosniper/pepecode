@@ -341,7 +341,7 @@ impl App {
             }
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
             Ok(None) => {}
-            Err(error) => self.say(format!("буфер обмена: {error}")),
+            Err(error) => self.fail(format!("буфер обмена: {error}")),
         }
     }
 }
