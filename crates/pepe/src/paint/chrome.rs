@@ -1002,6 +1002,36 @@ mod tests {
     }
 
     #[test]
+    fn splitter_lights_its_line_and_shows_the_width_while_dragged() {
+        let mut painter = Painter::new();
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        let mut pixels = vec![0; WIDTH * HEIGHT];
+        let canvas = &mut Canvas::new(&mut pixels, WIDTH, area);
+        painter.splitter(canvas, 1.0, (100, 6, 0, HEIGHT), Grip::Lit, None);
+        // Черта 2 посередине зазора, с отступом 12 сверху; подписи нет.
+        assert_eq!(pixels[50 * WIDTH + 102], Theme::DARK.strong);
+        assert_eq!(pixels[50 * WIDTH + 103], Theme::DARK.strong);
+        assert_eq!(pixels[50 * WIDTH + 101], 0);
+        assert_eq!(pixels[5 * WIDTH + 102], 0);
+        assert!(
+            pixels[100 * WIDTH + 120..100 * WIDTH + 200]
+                .iter()
+                .all(|&pixel| pixel == 0)
+        );
+        let canvas = &mut Canvas::new(&mut pixels, WIDTH, area);
+        let tip = Some(("312 px", "· двойной щелчок - 272"));
+        painter.splitter(canvas, 1.0, (100, 6, 0, HEIGHT), Grip::Drag, tip);
+        assert_eq!(pixels[50 * WIDTH + 102], Theme::DARK.dim);
+        // Подпись - справа от черты на 12, посередине высоты.
+        assert!(pixels[100 * WIDTH + 120..100 * WIDTH + 200].contains(&Theme::DARK.raised));
+    }
+
+    #[test]
     fn two_panes_share_the_editor_room_across_a_gap() {
         // Место под редактор 722, за вычетом зазора 716: левой - доля 0.5.
         let halves = |right| Some(Halves { share: 0.5, right });
