@@ -205,6 +205,9 @@ impl App {
             right: self.panes.right(self.active),
         });
         self.split.other_viewer = other.is_some_and(|editor| !editor.buffer().is_supported());
+        if let Some(halves) = self.split.halves {
+            self.painter.side(halves.right);
+        }
     }
 
     /// Клавиши переходят к другой панели редактора; `right` - только к правой или левой.

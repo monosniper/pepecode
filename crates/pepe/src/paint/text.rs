@@ -771,6 +771,43 @@ mod tests {
     }
 
     #[test]
+    fn click_in_the_pane_with_keys_hits_its_own_text_after_the_other_pane_is_drawn() {
+        use crate::paint::{Decor, Painter, tests};
+        let long = tests::editor("long.php", "<?php\n$value = some_function($argument);\n");
+        let short = tests::editor("short.php", "<?php\n$a;\n");
+        let mut painter = Painter::new();
+        let (width, height) = (600, 200);
+        let mut pixels = vec![0; width * height];
+        let decor = Decor::default();
+        let parts = |editor| (Some(editor), &decor, None, None);
+        // Клавиши у правой панели с длинной строкой, слева - короткая.
+        painter.side(true);
+        painter.pane(
+            &mut tests::whole(&mut pixels, width),
+            1.0,
+            parts(&long),
+            true,
+        );
+        painter.other_pane(&mut tests::whole(&mut pixels, width), 1.0, parts(&short));
+        let y = crate::paint::line_height(1.0) as f64 * 1.5;
+        let end = |painter: &Painter, editor: &pepe_core::Editor| {
+            painter.locate(f64::from(width as u32 - 20), y, height, 1.0, editor)
+        };
+        let column = long.buffer().line_len(1);
+        assert_eq!(
+            end(&painter, &long),
+            Some(pepe_core::Cursor { line: 1, column })
+        );
+        // Клавиши ушли в левую панель: щелчок попадает в её текст без перерисовки.
+        painter.side(false);
+        let column = short.buffer().line_len(1);
+        assert_eq!(
+            end(&painter, &short),
+            Some(pepe_core::Cursor { line: 1, column })
+        );
+    }
+
+    #[test]
     fn note_of_a_folded_line_stands_after_its_plate() {
         let (end, cell) = (100.0, 8.0);
         let plate = super::plate_right(end, cell, "… 28 строк", 1.0);

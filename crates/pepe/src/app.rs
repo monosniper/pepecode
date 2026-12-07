@@ -1009,7 +1009,7 @@ impl App {
                 video: view.video.is_some(),
             });
             let parts_of = (Some(editor), &other.decor, shot, other.notice.as_ref());
-            self.painter.pane(&mut sheet, scale, parts_of, false);
+            self.painter.other_pane(&mut sheet, scale, parts_of);
             let views = (&self.views, path, other.bytes);
             paint_views(
                 &mut self.painter,
