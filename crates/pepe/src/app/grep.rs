@@ -7,14 +7,13 @@
 use std::{
     collections::HashSet,
     ffi::OsStr,
-    fs,
     io::{BufRead, BufReader},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{ChildStdout, Command as Process, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
     thread,
@@ -102,7 +101,7 @@ pub(super) struct Grep {
     /// Нажатия на строку списка: второе на ту же строку подряд открывает её.
     clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
-    latest: Arc<AtomicU64>,
+    latest: crate::queue::Latest,
     /// Срок, когда затих набор и поиск искомого `pending` начинается.
     pub(super) due: Option<Instant>,
     /// Предпросмотр, пока окошко открыто.
@@ -219,7 +218,7 @@ impl Grep {
     /// Проект сменился: найденное и прошлые поиски забываются, поиск в работе отменяется.
     pub(super) fn clear(&mut self) {
         self.reset();
-        let (latest, peek) = (Arc::clone(&self.latest), self.peek.take());
+        let (latest, peek) = (self.latest.clone(), self.peek.take());
         *self = Self {
             latest,
             peek,
@@ -230,7 +229,7 @@ impl Grep {
     /// Поиск в работе отменяется, а найденное и выбранная строка остаются - окошко, открытое
     /// снова без выделения, показывает их же.
     pub(super) fn reset(&mut self) {
-        self.latest.fetch_add(1, Ordering::Relaxed);
+        self.latest.next();
         self.busy = false;
     }
 }
@@ -255,7 +254,7 @@ impl App {
     /// Окошко открылось: запоминается показанная вкладка.
     pub(super) fn start_peek(&mut self) {
         if self.find.grep.peek.is_none() {
-            let from = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
+            let from = self.shown_path().map(Path::to_owned);
             self.find.grep.peek = Some(Peek {
                 from,
                 temporary: None,
@@ -277,12 +276,8 @@ impl App {
         if keep && let Some(path) = &peek.temporary {
             self.find.grep.loading.remove(path);
         }
-        if let Some(index) = (peek.temporary.as_ref())
-            .filter(|_| !keep)
-            .and_then(|path| self.tab_of(path))
-            .filter(|&index| !self.tabs[index].is_dirty())
-        {
-            self.remove_tab(index);
+        if let Some(path) = peek.temporary.as_ref().filter(|_| !keep) {
+            self.drop_if_clean(path);
         }
         if let Some(index) = peek.from.as_ref().and_then(|path| self.tab_of(path)) {
             self.panes.focus(&mut self.active, index);
@@ -312,12 +307,8 @@ impl App {
         };
         peek.focused = false;
         let stale = peek.temporary.take_if(|temporary| *temporary != path);
-        if let Some(index) = stale
-            .as_ref()
-            .and_then(|stale| self.tab_of(stale))
-            .filter(|&index| !self.tabs[index].is_dirty())
-        {
-            self.remove_tab(index);
+        if let Some(stale) = stale {
+            self.drop_if_clean(&stale);
         }
         self.find.peek_at = Some((path.clone(), start, end));
         match self.tab_of(&path) {
@@ -339,7 +330,7 @@ impl App {
 
     /// Ставит предпросмотр на найденное: оно выделено, строка - в трети области сверху.
     pub(super) fn place_peek(&mut self) {
-        let shown = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
+        let shown = self.shown_path().map(Path::to_owned);
         let Some((_, start, end)) = self
             .find
             .peek_at
@@ -550,7 +541,7 @@ impl App {
         self.find.grep.guess = None;
         // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
         if let Some(at) = (self.find.grep.searches.iter()).position(|found| found.query == text) {
-            self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
+            self.find.grep.latest.next();
             // Взятый из кэша поиск - снова последний: вытесняется давно не нужный.
             let searched = self.find.grep.searches.remove(at);
             self.find.grep.searches.push(searched.clone());
@@ -572,7 +563,7 @@ impl App {
             self.peek_line();
             return self.redraw();
         }
-        self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
+        self.find.grep.latest.next();
         if text.is_empty() {
             (
                 self.find.grep.lines,
@@ -602,7 +593,7 @@ impl App {
         }
         let (text, id) = (
             self.find.grep.pending.clone(),
-            self.find.grep.latest.load(Ordering::Relaxed),
+            self.find.grep.latest.current(),
         );
         let (root, proxy, latest) = (
             self.tree.root().to_owned(),
@@ -612,7 +603,7 @@ impl App {
         let enabled = self.settings.languages;
         thread::spawn(move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
-            let stale = || latest.load(Ordering::Relaxed) != id;
+            let stale = || !latest.is_current(id);
             let (mut lines, more) = search(&root, &text, &stale);
             // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
             let guess = (lines.is_empty() && !stale())
@@ -629,7 +620,7 @@ impl App {
 
     /// Ответ поиска номер `id`; устаревший отбрасывается.
     pub(super) fn grepped(&mut self, id: u64, lines: Vec<Line>, more: bool, guess: Option<String>) {
-        if id != self.find.grep.latest.load(Ordering::Relaxed) {
+        if !self.find.grep.latest.is_current(id) {
             return;
         }
         let lines: Arc<[Line]> = lines.into();
@@ -730,34 +721,8 @@ impl App {
 /// каждая строка разбирается отдельно, без остального файла.
 fn tint(lines: &mut [Line], enabled: &[bool]) {
     for line in lines {
-        line.colors = colors_of(&line.path, &line.text, enabled);
+        line.colors = crate::syntax::line_colors(&line.path, &line.text, enabled);
     }
-}
-
-/// Цвета подсветки строки `text` файла `path`, разобранной отдельно от файла, если модуль его
-/// языка включён (`enabled`): участки в байтах от начала строки.
-pub(super) fn colors_of(path: &Path, text: &str, enabled: &[bool]) -> Vec<crate::syntax::Span> {
-    use crate::syntax::{Language, preview_colors};
-    let Some(language) = Language::of(path).filter(|language| enabled[language.module()]) else {
-        return Vec::new();
-    };
-    // Код PHP без открывающего тега грамматика считает текстом страницы.
-    let prefix = if language == Language::Php {
-        "<?php "
-    } else {
-        ""
-    };
-    let source = format!("{prefix}{text}");
-    let Some(colors) = preview_colors(language, source.as_bytes()) else {
-        return Vec::new();
-    };
-    let shift = prefix.len() as u32;
-    let first = colors.into_iter().next().unwrap_or_else(|| Arc::new([]));
-
-    (first.iter().copied())
-        .filter(|&(start, ..)| start >= shift)
-        .map(|(start, end, class)| (start - shift, end - shift, class))
-        .collect()
 }
 
 /// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git
@@ -950,11 +915,8 @@ fn renumber(
             }
             continue;
         }
-        let small = fs::metadata(&line.path).is_ok_and(|meta| meta.len() <= BIG);
-        let lone = small
-            && fs::read(&line.path).is_ok_and(|bytes| {
-                (bytes.windows(2)).any(|pair| pair[0] == b'\r' && pair[1] != b'\n')
-            });
+        let lone = crate::util::read_regular(&line.path, BIG)
+            .is_ok_and(|bytes| (bytes.windows(2)).any(|pair| pair[0] == b'\r' && pair[1] != b'\n'));
         checked.push((line.path.clone(), lone));
         match lone {
             true => renumbered.extend(look(root, Path::new(&line.name), query)),
@@ -1066,9 +1028,7 @@ fn found(
 /// не похож на текст, пропускается.
 fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
     let path = root.join(file);
-    // Ссылка на устройство или канал читалась бы без конца.
-    let small = fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= BIG);
-    let Some(bytes) = small.then(|| fs::read(&path).ok()).flatten() else {
+    let Ok(bytes) = crate::util::read_regular(&path, BIG) else {
         return Vec::new();
     };
     if bytes.contains(&0) {
@@ -1098,6 +1058,7 @@ fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn php_line_is_tinted_without_its_added_opening_tag() {
@@ -1179,29 +1140,17 @@ mod tests {
 
     #[test]
     fn stale_search_drops_its_work() {
-        let root = std::env::temp_dir().join(format!("pepe-grep-stale-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let git = |arguments: &[&str]| {
-            let done = Process::new("git")
-                .arg("-C")
-                .arg(&root)
-                .args(arguments)
-                .output()
-                .unwrap();
-            assert!(done.status.success(), "{arguments:?}");
-        };
-        git(&["init", "-q"]);
+        let root = crate::util::TempDir::new("grep-stale");
+        root.git(&["init", "-q"]);
         // "noddle" равен "needle" по расстоянию и длине: подсказка - первый по алфавиту.
         std::fs::write(root.join("tracked.txt"), "a needle here\nnoddle\n").unwrap();
-        git(&["add", "tracked.txt"]);
+        root.git(&["add", "tracked.txt"]);
         std::fs::write(root.join("new.txt"), "another needle\n").unwrap();
         let (fresh, _) = search(&root, "needle", &|| false);
         assert_eq!(fresh.len(), 2);
         let (stale, _) = search(&root, "needle", &|| true);
         assert!(stale.is_empty());
         assert_eq!(guess(&root, "neddle", &|| false), Some("needle".into()));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1232,7 +1181,7 @@ mod tests {
 
     #[test]
     fn project_files_are_walked_and_searched() {
-        let root = std::env::temp_dir().join(format!("pepe-grep-{}", std::process::id()));
+        let root = crate::util::TempDir::new("grep");
         fs::create_dir_all(root.join("src/deep")).unwrap();
         fs::create_dir_all(root.join("target")).unwrap();
         fs::create_dir_all(root.join(".hidden")).unwrap();
@@ -1253,7 +1202,6 @@ mod tests {
             .iter()
             .flat_map(|file| look(&root, file, &query))
             .collect();
-        fs::remove_dir_all(&root).unwrap();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
         assert_eq!(listed, names.map(PathBuf::from));
@@ -1279,25 +1227,12 @@ mod tests {
 
     #[test]
     fn tracked_file_with_a_lone_carriage_return_gets_the_editor_line() {
-        let root = std::env::temp_dir().join(format!("pepe-cr-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = crate::util::TempDir::new("cr");
         fs::write(root.join("mac.txt"), "a\rneedle\n").unwrap();
         fs::write(root.join("unix.txt"), "a\nb\nneedle\n").unwrap();
-        let git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .output()
-                .unwrap()
-                .status;
-            assert!(status.success());
-        };
-        git(&["init", "-q"]);
-        git(&["add", "mac.txt", "unix.txt"]);
+        root.git(&["init", "-q"]);
+        root.git(&["add", "mac.txt", "unix.txt"]);
         let found = tracked(&root, "needle", &Query::new("needle"), &|| false);
-        fs::remove_dir_all(&root).unwrap();
 
         let places: Vec<_> = (found.iter())
             .map(|line| (line.name.as_str(), line.line))
@@ -1307,8 +1242,7 @@ mod tests {
 
     #[test]
     fn untracked_files_stop_being_read_once_enough_is_found() {
-        let root = std::env::temp_dir().join(format!("pepe-look-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root = crate::util::TempDir::new("look");
         let files: Vec<PathBuf> = (0..100)
             .map(|n| PathBuf::from(format!("{n}.txt")))
             .collect();
@@ -1316,7 +1250,6 @@ mod tests {
             fs::write(root.join(file), "needle\n").unwrap();
         }
         let found = look_all(&root, &files, &Query::new("needle"), 5, &|| false);
-        fs::remove_dir_all(&root).unwrap();
         let threads = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
             found.len() >= 5 && found.len() <= 5 * threads,
@@ -1334,8 +1267,7 @@ mod tests {
 
     #[test]
     fn peek_shows_only_the_file_it_still_points_at() {
-        let dir = std::env::temp_dir().join(format!("pepe-peek-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TempDir::new("peek");
         let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
         fs::write(&a, "a\n").unwrap();
         fs::write(&b, "b\n").unwrap();
@@ -1359,6 +1291,5 @@ mod tests {
         app.end_peek(false);
         app.show(pepe_core::Buffer::open(&a).unwrap());
         assert!(app.tabs.is_empty());
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

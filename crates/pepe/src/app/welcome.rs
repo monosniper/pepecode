@@ -15,7 +15,7 @@ use std::{
 use pepe_core::Tree;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{App, Event, Work, pane, scale};
+use super::{App, Event, Work};
 use crate::{dialog::Chooser, paint};
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
@@ -354,11 +354,10 @@ impl App {
     /// Клавиша на стартовом экране: стрелки двигают выбор по видимым строкам, Enter открывает
     /// выбранное.
     pub(super) fn greet(&mut self, key: &Key) {
-        let Some(surface) = &self.surface else {
+        let Some((area, scale)) = self.pane_frame() else {
             return;
         };
-        let window = surface.window();
-        let fit = paint::welcome_fit(pane(window, self.split).height, scale(window, self.split));
+        let fit = paint::welcome_fit(area.height, scale);
         // Окно могли уменьшить: выбор остаётся на видимой строке.
         let last = self.session.recent.len().min(fit);
         self.session.picked = self.session.picked.min(last);

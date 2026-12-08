@@ -162,13 +162,6 @@ fn decide(files: &[(PathBuf, bool)], button: usize) -> Decision {
     }
 }
 
-fn file_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
 /// Надпись основной кнопки окошка несохранённых правок по флажкам.
 fn save_label(exit: bool, files: &[(PathBuf, bool)]) -> String {
     let verb = if exit { "выйти" } else { "закрыть" };
@@ -183,7 +176,9 @@ fn save_label(exit: bool, files: &[(PathBuf, bool)]) -> String {
             let skipped = files.iter().find(|(_, on)| !on).map(|(path, _)| path);
             format!(
                 "Сохранить {on}, без {}",
-                skipped.map(|path| file_name(path)).unwrap_or_default()
+                skipped
+                    .map(|path| crate::util::name(path))
+                    .unwrap_or_default()
             )
         }
         (on, _) => format!("Сохранить {on} из {total}"),
@@ -213,11 +208,11 @@ impl Modal {
                 text: "несохранённые правки пропадут",
                 checks: (files.iter())
                     .map(|(path, on)| {
-                        let dir = path
-                            .parent()
-                            .map(|dir| dir.strip_prefix(root).unwrap_or(dir));
-                        let dir = dir.map(|dir| dir.display().to_string()).unwrap_or_default();
-                        (file_name(path), dir, *on)
+                        (
+                            crate::util::name(path),
+                            crate::util::folder(path, root),
+                            *on,
+                        )
                     })
                     .collect(),
                 buttons: vec![
@@ -232,7 +227,7 @@ impl Modal {
                 warning: false,
                 title: "Убрать в корзину?",
                 close: true,
-                name: file_name(path),
+                name: crate::util::name(path),
                 text: match dir {
                     true => "уберётся в корзину со всем содержимым",
                     false => "уберётся в корзину",

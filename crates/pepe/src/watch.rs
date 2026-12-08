@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn moved_folder_reports_paths_under_its_new_name() {
-        let root = std::env::temp_dir().join(format!("pepe-watch-{}", std::process::id()));
+        let root = crate::util::TempDir::new("watch");
         let (old, new) = (root.join("a"), root.join("b"));
         std::fs::create_dir_all(&old).unwrap();
         let (sender, events) = std::sync::mpsc::channel();
@@ -179,6 +179,5 @@ mod tests {
             _ => false,
         });
         assert!(seen);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

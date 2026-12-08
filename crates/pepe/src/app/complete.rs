@@ -174,7 +174,7 @@ impl App {
 
     /// Ответ языкового сервера о вариантах для файла `file` с номером текста `revision`.
     pub(super) fn completed(&mut self, file: PathBuf, revision: u64, result: &Value) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
@@ -313,7 +313,7 @@ impl App {
         let Some(item) = completing.items.get(row.unwrap_or(menu.picked)) else {
             return;
         };
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return;
         };
         let cursor = editor.cursor();
@@ -1106,8 +1106,7 @@ mod tests {
 
     #[test]
     fn phrases_of_other_tabs_are_counted_once_per_text() {
-        let place = std::env::temp_dir().join(format!("pepe-phrases-{}", std::process::id()));
-        std::fs::create_dir_all(&place).unwrap();
+        let place = crate::util::TempDir::new("phrases");
         let (one, two) = (place.join("a.php"), place.join("b.php"));
         std::fs::write(&one, "\n    public function a\n").unwrap();
         std::fs::write(
@@ -1133,7 +1132,6 @@ mod tests {
         assert!(Arc::ptr_eq(&cached, &phrasing.tables[&two].1));
         assert!(Arc::ptr_eq(&near, &phrasing.near.as_ref().unwrap().1));
         assert!(!phrasing.tables.contains_key(&one));
-        std::fs::remove_dir_all(&place).unwrap();
     }
 
     #[test]

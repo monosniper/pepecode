@@ -51,11 +51,14 @@ impl ArchiveView {
     /// распаковки.
     pub(super) fn summary(&self, bytes: Option<u64>) -> String {
         let mut facts = vec![self.format.name().to_owned()];
-        facts.extend(bytes.map(archive::size));
+        facts.extend(bytes.map(crate::util::size));
         if let Some(Ok(listing)) = &self.listing {
             let noun = crate::util::plural(listing.count, ["файл", "файла", "файлов"]);
             facts.push(format!("{} {noun}", listing.count));
-            facts.push(format!("{} после распаковки", archive::size(listing.size)));
+            facts.push(format!(
+                "{} после распаковки",
+                crate::util::size(listing.size)
+            ));
         }
 
         facts.join(" · ")
@@ -108,7 +111,7 @@ impl App {
 
     /// Архив показанной вкладки и путь к нему.
     pub(super) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
-        let path = self.tabs.get(self.active)?.buffer().path();
+        let path = self.shown_path()?;
 
         Some((path, self.archive(path)?))
     }
@@ -205,13 +208,7 @@ impl App {
             (view.unpacking, view.target) = (false, Some(next));
         }
         let root = self.tree.root().to_owned();
-        let shown = |target: &Path| {
-            target
-                .strip_prefix(&root)
-                .unwrap_or(target)
-                .display()
-                .to_string()
-        };
+        let shown = |target: &Path| crate::util::relative(target, &root).display().to_string();
         match done {
             Ok(target) => self.done(format!("распаковано: {}", shown(&target))),
             Err(error) => self.fail(format!("не распаковано: {error}")),

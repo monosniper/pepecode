@@ -1186,16 +1186,11 @@ mod tests {
     }
 
     pub(super) fn editor(name: &str, content: &str) -> Editor {
-        // Номер вызова в имени: тесты идут параллельно и могут взять одно имя.
-        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("pepe-paint-{}-{call}-{name}", std::process::id()));
+        let dir = crate::util::TempDir::new("paint");
+        let path = dir.join(name);
         std::fs::write(&path, content).unwrap();
-        let buffer = Buffer::open(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
 
-        Editor::new(buffer)
+        Editor::new(Buffer::open(&path).unwrap())
     }
 
     /// Область во весь кадр шириной `width`.
@@ -2135,10 +2130,10 @@ mod tests {
 
     #[test]
     fn unsupported_file_shows_its_notice_instead_of_text() {
-        let path = std::env::temp_dir().join(format!("pepe-paint-{}-binary", std::process::id()));
+        let dir = crate::util::TempDir::new("paint-binary");
+        let path = dir.join("binary");
         std::fs::write(&path, [0xff]).unwrap();
         let editor = Editor::new(Buffer::open(&path).unwrap());
-        std::fs::remove_file(&path).unwrap();
         let height = 200;
         let mut pixels = vec![0; WIDTH * height];
         let mut canvas = tests::whole(&mut pixels, WIDTH);

@@ -91,12 +91,7 @@ impl App {
             let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
             let known = stamp(&path);
-            // Канал или устройство читались бы без конца, и клавиши ждали бы файла вечно.
-            let regular = created.and_then(|()| match fs::metadata(&path)?.is_file() {
-                true => Ok(()),
-                false => Err(io::Error::other("не обычный файл")),
-            });
-            let loaded = regular
+            let loaded = created
                 .and_then(|()| ViewKind::read(&path))
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
@@ -377,7 +372,7 @@ impl App {
             self.dismiss();
         }
         self.guard.acted();
-        self.shown = self.tabs.get(self.active).map_or(0.0, Editor::top);
+        self.shown = self.shown_tab().map_or(0.0, Editor::top);
         self.scrolled = None;
         self.mouse.hovered = self.over_bar();
         self.aim();
@@ -691,10 +686,10 @@ fn read_view(path: &Path, proxy: &super::Proxy) {
         ViewKind::Archive(format) => {
             let _ = proxy.send_event(Event::ArchiveOpened(path.to_owned(), format));
             let (path, proxy) = (path.to_owned(), proxy.clone());
-            thread::spawn(move || {
+            proxy.spawn(move || {
                 let listing = crate::archive::list(&path, format);
                 let target = crate::archive::target_name(&path);
-                let _ = proxy.send_event(Event::ArchiveListed(path, listing, target));
+                Event::ArchiveListed(path, listing, target)
             });
         }
         ViewKind::Pdf => {

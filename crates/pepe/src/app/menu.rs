@@ -131,15 +131,7 @@ pub(super) const FEW: usize = crate::paint::POPUP_ROWS;
 /// Номера символов `text`, совпавших с набранным `filter` (общий нечёткий поиск);
 /// `None` - не подходит.
 pub(super) fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
-    let found = crate::fuzzy::find(filter, text)?;
-
-    Some(
-        found
-            .marks
-            .into_iter()
-            .flat_map(|(from, to)| from..to)
-            .collect(),
-    )
+    crate::fuzzy::find(filter, text).map(|found| found.letters())
 }
 
 /// Виды мест списка использований по тексту строки, переключатели в шапке по порядку (цифра -
@@ -441,7 +433,7 @@ impl App {
             return;
         }
         let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
-        let Some(editor) = self.tabs.get(self.active).filter(text) else {
+        let Some(editor) = self.shown_tab().filter(text) else {
             return;
         };
         if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at.y)) {
@@ -621,7 +613,7 @@ impl App {
         (method, name): (Places, String),
         at: Spot,
     ) {
-        let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) else {
+        let Some(cursor) = self.shown_tab().map(pepe_core::Editor::cursor) else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {
@@ -630,26 +622,15 @@ impl App {
         let root = self.tree.root().to_owned();
         let rows = (places.iter())
             .map(|(file, place)| {
-                let shown = file.strip_prefix(&root).unwrap_or(file);
-                let name = shown
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
-                let dir = shown
-                    .parent()
-                    .map(|dir| dir.display().to_string())
-                    .unwrap_or_default();
+                let (name, dir) = (crate::util::name(file), crate::util::folder(file, &root));
                 let sub = match dir.is_empty() {
                     true => format!(":{}", place.line + 1),
                     false => format!("{dir}:{}", place.line + 1),
                 };
-                let name_or_empty = name.as_deref().unwrap_or_default();
-                let sign = paint::Sign::File(
-                    paint::file_icon(name_or_empty),
-                    paint::file_kind(name_or_empty),
-                );
+                let sign = paint::Sign::File(paint::file_icon(&name), paint::file_kind(&name));
 
                 Item {
-                    text: name.unwrap_or_default(),
+                    text: name,
                     sub,
                     sign: Some(sign),
                     ..Item::default()
@@ -697,7 +678,7 @@ impl App {
                         None => {
                             let text = files
                                 .entry(file.clone())
-                                .or_insert_with(|| std::fs::read_to_string(file).ok());
+                                .or_insert_with(|| crate::util::read_text(file).ok());
                             text.as_deref()?.lines().nth(place.line)?.to_owned()
                         }
                     };
@@ -915,7 +896,7 @@ fn place_line(
 
     PlaceLine {
         row,
-        colors: super::grep::colors_of(file, &text, enabled),
+        colors: crate::syntax::line_colors(file, &text, enabled),
         found: (start, start + name),
         kinds: usage_kinds(&before, &after),
         text,

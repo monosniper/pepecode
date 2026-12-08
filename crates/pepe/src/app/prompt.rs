@@ -100,8 +100,8 @@ impl Prompt {
 pub struct Hit {
     pub(super) label: String,
     pub(super) aim: Aim,
-    /// Куски набранного в имени (номера символов): считаются, когда список предложен.
-    pub(super) pieces: Vec<(usize, usize)>,
+    /// Номера символов набранного в имени: считаются, когда список предложен.
+    pub(super) letters: Vec<usize>,
 }
 
 /// К чему ведёт строка списка.
@@ -123,7 +123,7 @@ impl Hit {
         Self {
             label,
             aim: Aim::File { path, place },
-            pieces: Vec::new(),
+            letters: Vec::new(),
         }
     }
 
@@ -151,8 +151,9 @@ impl App {
         if self.grepping() && ask != Ask::Grep {
             self.dismiss();
         }
-        let text =
-            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+        let text = self
+            .shown_tab()
+            .is_some_and(|editor| editor.buffer().is_supported());
         if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.has_project()) {
             return;
         }
@@ -160,7 +161,8 @@ impl App {
         let one_line = |editor: &&pepe_core::Editor| {
             (editor.selection()).is_some_and(|(start, end)| start.line == end.line)
         };
-        let selected = (self.tabs.get(self.active))
+        let selected = self
+            .shown_tab()
             .filter(|_| matches!(ask, Ask::Find | Ask::Grep))
             .filter(one_line)
             .and_then(|editor| editor.selected_text());
@@ -364,22 +366,22 @@ impl App {
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
     /// событием `Found`. Пустую строку искать незачем.
     fn seek(&mut self) {
-        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.tabs.get(self.active)) else {
+        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.shown_tab()) else {
             return;
         };
-        let id = self.find.searched.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.find.searched.next();
         if prompt.field.text.is_empty() {
             self.find.found = Arc::default();
             return;
         }
         let snapshot = editor.buffer().snapshot();
         let query = Query::new(&prompt.field.text);
-        let (proxy, searched) = (self.proxy.clone(), Arc::clone(&self.find.searched));
+        let (proxy, searched) = (self.proxy.clone(), self.find.searched.clone());
         self.begin(Work::Searching);
         // Поток на каждую букву; поиск, сменённый следующей буквой, бросается, но отвечает:
         // ответ снимает подпись поиска.
         proxy.spawn(move || {
-            let wanted = || searched.load(Ordering::Relaxed) == id;
+            let wanted = || searched.is_current(id);
             let found = snapshot.find(&query, wanted).unwrap_or_default();
             Event::Found(id, found)
         });
@@ -389,7 +391,7 @@ impl App {
     /// после закрытия строки поиска, отбрасываются.
     pub(super) fn found(&mut self, id: u64, found: Vec<(usize, usize, usize)>) {
         let finding = self.find.asking(&[Ask::Find]);
-        if id == self.find.searched.load(Ordering::Relaxed) && finding {
+        if self.find.searched.is_current(id) && finding {
             self.find.found = Arc::new(found);
             self.jump(0);
             self.redraw();
@@ -399,7 +401,7 @@ impl App {
     /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
     /// по кругу.
     fn jump(&mut self, step: isize) {
-        let (Some(editor), false) = (self.tabs.get(self.active), self.find.found.is_empty()) else {
+        let (Some(editor), false) = (self.shown_tab(), self.find.found.is_empty()) else {
             return;
         };
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
@@ -428,7 +430,7 @@ impl App {
 
     /// Номер выделенного вхождения (от нуля) и число вхождений, для окошка поиска.
     pub(super) fn counter(&self) -> (Option<usize>, usize) {
-        let start = (self.tabs.get(self.active)).and_then(|editor| editor.selection());
+        let start = self.shown_tab().and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
 
@@ -452,7 +454,7 @@ impl App {
             let query = fuzzy::Query::new(&prompt.field.text);
             for hit in &mut hits {
                 let text = if popup { &hit.label } else { hit.parts("").0 };
-                hit.pieces = query.find(text).map_or(Vec::new(), |found| found.marks);
+                hit.letters = query.find(text).map_or(Vec::new(), |found| found.letters());
             }
         }
         (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal && !popup);
@@ -608,7 +610,7 @@ impl App {
                 let hits = (names.into_iter())
                     .map(|name| Hit {
                         label: name.clone(),
-                        pieces: Vec::new(),
+                        letters: Vec::new(),
                         aim: Aim::Branch {
                             name: name.clone(),
                             remote: false,
@@ -847,7 +849,7 @@ pub(super) struct Finder {
     /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
     pub(super) found: Arc<Vec<(usize, usize, usize)>>,
     /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
-    pub(super) searched: Arc<AtomicU64>,
+    pub(super) searched: crate::queue::Latest,
     /// Окошко поиска по проекту: найденное и выбранное.
     pub(super) grep: super::grep::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
@@ -886,7 +888,7 @@ impl Finder {
         paint::FileRow {
             name,
             dir,
-            pieces: &hit.pieces,
+            letters: &hit.letters,
         }
     }
 

@@ -1,15 +1,13 @@
 //! Картинки во вкладке: декодирование PNG, JPEG и GIF с анимацией в фоновом потоке,
 //! вписывание в область.
 
-use std::{fs, io::Cursor, path::Path};
+use std::{io::Cursor, path::Path};
 
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 /// Наибольшие сторона и число пикселей картинки: картинка 20000x20000 заняла бы 1.6 ГБ.
 const MAX_SIDE: usize = 16_384;
 const MAX_PIXELS: usize = 40_000_000;
-/// Файл крупнее этого не читается.
-const MAX_FILE: u64 = 256 << 20;
 
 /// Декодированная картинка: пиксели 0xAARRGGBB по строкам. У анимации - ещё кадры целиком
 /// и их длительность в миллисекундах; `pixels` - первый кадр, его место в `frames` пусто.
@@ -57,11 +55,8 @@ pub fn open(path: &Path) -> Result<Picture, String> {
 }
 
 fn decode(path: &Path) -> Result<Picture, String> {
-    let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
-    if size > MAX_FILE {
-        return Err(format!("файл больше {} МБ", MAX_FILE >> 20));
-    }
-    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let bytes =
+        crate::util::read_regular(path, crate::util::WHOLE).map_err(|error| error.to_string())?;
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(&bytes)
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {

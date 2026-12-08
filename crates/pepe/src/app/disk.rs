@@ -340,7 +340,7 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(super) fn question(&self) -> Option<Question> {
-        let editor = self.tabs.get(self.active)?;
+        let editor = self.shown_tab()?;
         let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
         let name = editor
@@ -468,8 +468,7 @@ mod tests {
 
     #[test]
     fn unreadable_file_is_not_gone() {
-        let directory = std::env::temp_dir().join(format!("pepe-locked-{}", std::process::id()));
-        fs::create_dir(&directory).unwrap();
+        let directory = crate::util::TempDir::new("locked");
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
         let known = stamp(&path);
@@ -480,7 +479,6 @@ mod tests {
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
         fs::remove_file(&path).unwrap();
         let gone = examine(&path, known, false);
-        fs::remove_dir(&directory).unwrap();
 
         assert!(!locked || unreadable.is_none());
         assert!(matches!(gone, Some(Recheck::Gone)));
@@ -563,7 +561,8 @@ mod tests {
     #[test]
     fn changed_picture_on_disk_is_read_again() {
         let (mut app, events) = crate::app::tests::headless();
-        let path = std::env::temp_dir().join(format!("pepe-redraw-{}.png", std::process::id()));
+        let dir = crate::util::TempDir::new("redraw");
+        let path = dir.join("redraw.png");
         std::fs::write(&path, "не картинка").unwrap();
         app.tabs
             .push(pepe_core::Editor::new(ViewKind::read(&path).unwrap()));
@@ -575,7 +574,6 @@ mod tests {
         app.rechecked(checked, state, outcome);
         let stamped = events.recv_timeout(Duration::from_secs(5)).unwrap();
         let pictured = events.recv_timeout(Duration::from_secs(5)).unwrap();
-        std::fs::remove_file(&path).unwrap();
 
         assert!(matches!(stamped, Event::Stamped(ref at, Some(_)) if *at == path));
         assert!(matches!(pictured, Event::Pictured(ref at, Err(_)) if *at == path));

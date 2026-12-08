@@ -149,7 +149,7 @@ impl App {
         if self.grepping() {
             return;
         }
-        if let Some(editor) = self.tabs.get(self.active) {
+        if let Some(editor) = self.shown_tab() {
             let place = (editor.buffer().path().to_owned(), editor.cursor());
             self.history.record(place);
         }
@@ -199,12 +199,11 @@ mod tests {
 
     /// Буфер файла `name` во временном каталоге, как его прислал бы поток чтения.
     fn read(name: &str) -> Buffer {
-        let path = std::env::temp_dir().join(format!("pepe-jump-{}-{name}", std::process::id()));
+        let dir = crate::util::TempDir::new("jump");
+        let path = dir.join(name);
         fs::write(&path, "a\nb\nc\n").unwrap();
-        let buffer = Buffer::open(&path).unwrap();
-        fs::remove_file(&path).unwrap();
 
-        buffer
+        Buffer::open(&path).unwrap()
     }
 
     #[test]

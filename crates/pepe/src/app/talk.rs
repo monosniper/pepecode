@@ -32,7 +32,7 @@ impl App {
         let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
             return;
         };
-        let shown = self.tabs.get(self.active).map(|editor| editor.buffer());
+        let shown = self.shown_tab().map(|editor| editor.buffer());
         let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(home)) {
             Some(buffer) => {
                 let first = buffer.line(0, 0..buffer.line_len(0));
@@ -297,10 +297,10 @@ mod tests {
     fn new_chat_starts_only_after_its_script_is_shown() {
         let (mut app, events) = headless();
         app.settings.claude = "/nonexistent/claude".into();
-        let script = std::env::temp_dir().join(format!("pepe-talk-{}.md", std::process::id()));
+        let dir = crate::util::TempDir::new("talk");
+        let script = dir.join("chat.md");
         fs::write(&script, "# чат\n").unwrap();
         let buffer = Buffer::open(&script).unwrap();
-        fs::remove_file(&script).unwrap();
         (app.talk.waiting).insert(script.clone(), ("/".into(), "привет".into()));
         app.show(buffer);
         assert!(app.talk.waiting.is_empty());

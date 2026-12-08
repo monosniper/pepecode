@@ -155,7 +155,9 @@ impl App {
             self.aim();
             self.redraw();
         }
-        let editor = (self.tabs.get(self.active)).filter(|_| held && self.setup.shown.is_none());
+        let editor = self
+            .shown_tab()
+            .filter(|_| held && self.setup.shown.is_none());
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at.y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
@@ -170,7 +172,7 @@ impl App {
             self.aim();
             self.redraw();
         }
-        let (Some(word), Some(editor)) = (word, self.tabs.get(self.active)) else {
+        let (Some(word), Some(editor)) = (word, self.shown_tab()) else {
             return;
         };
         let Some(language) = self
@@ -285,7 +287,7 @@ impl App {
         word: (usize, usize, usize),
         found: bool,
     ) {
-        let editor = self.tabs.get(self.active);
+        let editor = self.shown_tab();
         let same = editor.is_some_and(|editor| {
             editor.buffer().path() == file && editor.buffer().revision() == revision
         });
@@ -320,7 +322,7 @@ impl App {
         let proxy = self.proxy.clone();
         proxy.spawn(move || {
             let methods = Language::of(&target)
-                .zip(std::fs::read(&target).ok())
+                .zip(crate::util::read_regular(&target, crate::util::WHOLE).ok())
                 .map(|(language, text)| crate::syntax::declared(language, &text));
             let parent = (target, Arc::new(methods.unwrap_or_default()));
             Event::Parented(file, interface, parent)
@@ -375,7 +377,7 @@ impl App {
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
         self.rest();
-        let editor = self.tabs.get(self.active);
+        let editor = self.shown_tab();
         if editor.is_none_or(|editor| {
             editor.buffer().path() != file || editor.buffer().revision() != revision
         }) {
@@ -398,7 +400,7 @@ impl App {
         let cursor = |line, column| Cursor { line, column };
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
-        if self.tabs.get(self.active).is_some_and(constructs) {
+        if self.shown_tab().is_some_and(constructs) {
             places.truncate(1);
         }
         match places.as_slice() {
@@ -419,7 +421,7 @@ impl App {
 impl App {
     /// Слово под курсором показанной вкладки: имя, о местах которого спрашивали.
     fn word_at_cursor(&self) -> String {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return String::new();
         };
         let (buffer, cursor) = (editor.buffer(), editor.cursor());

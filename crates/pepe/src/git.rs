@@ -258,9 +258,7 @@ mod tests {
 
     #[test]
     fn service_git_calls_skip_repository_hooks() {
-        let root = std::env::temp_dir().join(format!("pepe-hooks-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::util::TempDir::new("hooks");
         let run = |arguments: &[&str]| run(&root, arguments, process::LOCAL).unwrap();
         run(&["init", "-q"]);
         run(&[
@@ -282,7 +280,6 @@ mod tests {
         std::fs::set_permissions(&hook, permissions).unwrap();
         run(&["checkout", "-q", "--detach", "HEAD"]);
         assert!(!marker.exists());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

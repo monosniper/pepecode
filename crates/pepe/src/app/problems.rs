@@ -167,7 +167,7 @@ impl App {
             .pointed(self.mouse.at.y)
             .filter(|_| over && marked.is_none())
             .and_then(|cursor| {
-                let editor = self.tabs.get(self.active)?;
+                let editor = self.shown_tab()?;
                 // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
                 // там рисуется волна замечания к ней.
                 if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {

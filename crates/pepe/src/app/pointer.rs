@@ -186,10 +186,7 @@ impl App {
             }
             WheelTarget::Text => self.wheel_text(delta, phase),
             WheelTarget::Setup => {
-                let line = self.surface.as_ref().map_or(20.0, |surface| {
-                    paint::line_height(scale(surface.window(), self.split)) as f64
-                });
-                let wheel = self.wheel(delta, phase).times(line);
+                let wheel = self.wheel(delta, phase).times(self.line_px());
                 self.setup_wheel(wheel);
             }
             WheelTarget::Nothing => {}
@@ -513,12 +510,10 @@ impl App {
     /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
     /// ставит ползунок серединой под указатель.
     pub(super) fn grab(&mut self) {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
+        let (Some((area, scale)), Some(editor)) = (self.pane_frame(), self.shown_tab()) else {
             return;
         };
-        let window = surface.window();
-        let (height, scale) = (pane(window, self.split).height, scale(window, self.split));
-        if let Some((top, length)) = paint::thumb(height, scale, editor) {
+        if let Some((top, length)) = paint::thumb(area.height, scale, editor) {
             let grip = self.mouse.at.y - top;
             let grip = if (0.0..length).contains(&grip) {
                 grip
@@ -551,15 +546,10 @@ impl App {
 
     /// Место в тексте под указателем мыши, стоящим на высоте `y`.
     pub(super) fn pointed(&self, y: f64) -> Option<Cursor> {
-        let window = self.surface.as_ref()?.window();
+        let (area, scale) = self.pane_frame()?;
+        let at = (self.mouse.at.x, y);
 
-        self.painter.locate(
-            self.mouse.at.x,
-            y,
-            pane(window, self.split).height,
-            scale(window, self.split),
-            self.tabs.get(self.active)?,
-        )
+        (self.painter).locate(at.0, at.1, area.height, scale, self.shown_tab()?)
     }
 
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
@@ -605,7 +595,7 @@ impl App {
     /// метод интерфейса, ведёт к этому методу; знак у интерфейса или его метода показывает
     /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
     fn sign_click(&mut self) -> bool {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return false;
         };
         let decor = self.signs(editor);
@@ -666,7 +656,7 @@ impl App {
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
     pub(super) fn select_line(&mut self, line: usize) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return;
         };
         let end = Cursor {
@@ -692,15 +682,9 @@ impl App {
 
     /// Символ под указателем мыши.
     fn under_pointer(&self) -> Option<Cursor> {
-        let window = self.surface.as_ref()?.window();
+        let ((area, scale), at) = (self.pane_frame()?, self.mouse.at);
 
-        self.painter.cell(
-            self.mouse.at.x,
-            self.mouse.at.y,
-            pane(window, self.split).height,
-            scale(window, self.split),
-            self.tabs.get(self.active)?,
-        )
+        (self.painter).cell(at.x, at.y, area.height, scale, self.shown_tab()?)
     }
 
     /// Протяжка: выделение тянется до указателя; указатель за краем текста считается стоящим

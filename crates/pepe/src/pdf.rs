@@ -22,8 +22,6 @@ use crate::{picture::Picture, proxy::Proxy};
 /// Нарисованная страница или миниатюра: файл, что просили нарисовать, и картинка.
 pub type Page = (PathBuf, Job, Arc<Picture>);
 
-/// Файл крупнее этого не открывается.
-const MAX_FILE: u64 = 256 << 20;
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
 const MAX_SIDE: f32 = 16_384.0;
 
@@ -73,13 +71,8 @@ pub fn is_pdf(path: &Path) -> bool {
 /// Разбирает файл и запускает его поток отрисовки: вызывать не из UI-потока. Поток живёт,
 /// пока жив `Document`.
 pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
-    let size = std::fs::metadata(path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > MAX_FILE {
-        return Err(format!("PDF больше {} МБ", MAX_FILE >> 20));
-    }
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let bytes =
+        crate::util::read_regular(path, crate::util::WHOLE).map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
     let parsed = crate::util::guarded("PDF не разобран", || {
         let pdf = Pdf::new(bytes).map_err(|error| format!("PDF не разобран: {error:?}"))?;
@@ -98,20 +91,15 @@ pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
     let (path, still) = (path.to_owned(), Arc::clone(&wanted));
     thread::spawn(move || {
         let cache = RenderCache::new();
-        while let Ok(job) = queue.recv() {
-            // Всё, что накопилось, пока рисовалась прошлая: свежие просьбы первыми, и только
-            // те, что экрану ещё нужны.
-            let mut jobs: Vec<Job> = std::iter::once(job).chain(queue.try_iter()).collect();
-            jobs.reverse();
-            let mut seen = HashSet::new();
-            jobs.retain(|job| seen.insert(*job));
-            for job in jobs {
-                let needed = still.lock().is_ok_and(|wanted| wanted.contains(&job));
-                if needed && render(&pdf, &cache, job, &path, &proxy).is_err() {
-                    return;
-                }
+        // Свежие просьбы первыми, и только те, что экрану ещё нужны.
+        let merge = |jobs| crate::queue::newest_first(jobs, |one: &Job, other: &Job| one == other);
+        crate::queue::serve(&queue, merge, |job| {
+            let needed = still.lock().is_ok_and(|wanted| wanted.contains(&job));
+            match needed {
+                true => render(&pdf, &cache, job, &path, &proxy),
+                false => Ok(()),
             }
-        }
+        });
     });
 
     Ok(Document {
@@ -128,13 +116,13 @@ fn render<'a>(
     job: Job,
     path: &Path,
     proxy: &Proxy<Page>,
-) -> Result<(), ()> {
+) -> Result<(), crate::proxy::Closed> {
     let Some(picture) = draw(pdf, cache, job.page, job.width) else {
         return Ok(());
     };
     let page = (PathBuf::from(path), job, Arc::new(picture));
 
-    proxy.send_event(page).map_err(|_| ())
+    proxy.send_event(page)
 }
 
 /// Страница `page` шириной `width` пикселей; `None` - страницы нет или hayro на ней упал.

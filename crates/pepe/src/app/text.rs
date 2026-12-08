@@ -37,7 +37,7 @@ impl App {
     /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
     /// Скрытые вкладки ждут показа.
     pub(super) fn ask_preview(&mut self) {
-        let Some(buffer) = (self.tabs.get(self.active)).map(pepe_core::Editor::buffer) else {
+        let Some(buffer) = self.tabs.get(self.active).map(pepe_core::Editor::buffer) else {
             return;
         };
         let path = buffer.path();

@@ -10,7 +10,6 @@ use std::{
 
 use super::{App, archives::ArchiveView, pdfview::PdfView};
 use crate::{
-    archive,
     paint::{self, Icon, Notice, Zoom},
     picture::Picture,
     util::plural,
@@ -179,6 +178,7 @@ impl ViewKind {
 
     /// Читает файл `path` для вкладки: текст - только у текстового вида.
     pub(super) fn read(path: &Path) -> std::io::Result<pepe_core::Buffer> {
+        crate::util::regular(path, crate::util::WHOLE)?;
         match Self::of(path) {
             Self::Text => pepe_core::Buffer::open(path),
             _ => Ok(pepe_core::Buffer::opaque(path)),
@@ -234,8 +234,9 @@ impl App {
 
     /// Показан файл не с текстом: над ним полоса просмотра.
     pub(super) fn viewing(&self) -> bool {
-        let opaque =
-            (self.tabs.get(self.active)).is_some_and(|editor| !editor.buffer().is_supported());
+        let opaque = self
+            .shown_tab()
+            .is_some_and(|editor| !editor.buffer().is_supported());
 
         opaque && !self.grepping()
     }
@@ -244,7 +245,7 @@ impl App {
     fn bytes_of(&self, path: &Path) -> Option<String> {
         let (_, bytes) = self.file_ops.stamps.get(path)?;
 
-        Some(archive::size(*bytes))
+        Some(crate::util::size(*bytes))
     }
 
     /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла -
@@ -291,13 +292,8 @@ impl App {
     /// Подписи полосы над просмотром файла `path`: имя, папка, у PDF - число страниц,
     /// объём и текущая страница, у видео - кнопка внешнего плеера.
     pub(super) fn bar_texts(&self, path: &Path) -> BarTexts {
-        let name = (path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let root = self.tree.root();
-        let folder = (path.parent())
-            .map(|dir| dir.strip_prefix(root).unwrap_or(dir).display().to_string())
-            .unwrap_or_default();
+        let name = crate::util::name(path);
+        let folder = crate::util::folder(path, self.tree.root());
         let mut facts = vec![folder];
         let mut aside = String::new();
         if let Some(view) = self.pdf(path) {
@@ -328,7 +324,7 @@ impl App {
         if !pressed || self.menu.is_some() || self.question().is_some() {
             return false;
         }
-        if let Some(editor) = self.tabs.get(self.active)
+        if let Some(editor) = self.shown_tab()
             && let Err(error) = crate::process::open(editor.buffer().path().as_os_str())
         {
             self.fail(error);
@@ -402,10 +398,10 @@ mod tests {
     #[test]
     fn video_tab_waits_for_its_frame_and_keeps_the_failure() {
         let (mut app, _events) = crate::app::tests::headless();
-        let path = std::env::temp_dir().join(format!("pepe-frame-{}.mp4", std::process::id()));
+        let dir = crate::util::TempDir::new("frame");
+        let path = dir.join("frame.mp4");
         std::fs::write(&path, "").unwrap();
         let buffer = ViewKind::read(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
         app.show(buffer);
         let title = |app: &App| note_of(&app.views, &path).map(|notice| notice.title);
         assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));

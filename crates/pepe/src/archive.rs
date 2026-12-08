@@ -161,7 +161,7 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
     entries.sort();
     entries.truncate(SHOWN);
     let entries = (entries.into_iter())
-        .map(|(name, bytes)| (name, self::size(bytes)))
+        .map(|(name, bytes)| (name, crate::util::size(bytes)))
         .collect();
 
     Ok(Listing {
@@ -169,21 +169,6 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
         count,
         size,
     })
-}
-
-/// Размер в байтах, как его пишет файловый менеджер.
-pub fn size(bytes: u64) -> String {
-    let units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
-    let (mut value, mut unit) = (bytes as f64, 0);
-    while value >= 1024.0 && unit + 1 < units.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-
-    match unit {
-        0 => format!("{bytes} Б"),
-        _ => format!("{value:.1} {}", units[unit]),
-    }
 }
 
 /// Папка для распаковки: рядом с архивом, по его имени без расширения; занятое имя - с `-2`...
@@ -307,14 +292,12 @@ mod tests {
 
     #[test]
     fn failed_unpack_leaves_no_empty_folder() {
-        let place = std::env::temp_dir().join(format!("pepe-unpack-{}", std::process::id()));
-        fs::create_dir_all(&place).unwrap();
+        let place = crate::util::TempDir::new("unpack");
         let broken = place.join("broken.zip");
         fs::write(&broken, "не архив").unwrap();
         let target = place.join("broken");
         let failed = extract(&broken, Format::Zip, &target).is_err();
         let left = target.exists();
-        fs::remove_dir_all(&place).unwrap();
 
         assert!(failed);
         assert!(!left);
@@ -322,14 +305,12 @@ mod tests {
 
     #[test]
     fn failed_gz_leaves_no_cut_file() {
-        let place = std::env::temp_dir().join(format!("pepe-gunzip-{}", std::process::id()));
-        fs::create_dir_all(&place).unwrap();
+        let place = crate::util::TempDir::new("gunzip");
         let broken = place.join("broken.txt.gz");
         fs::write(&broken, "не gzip").unwrap();
         let target = place.join("broken.txt");
         let failed = extract(&broken, Format::Gz, &target).is_err();
         let left = target.exists();
-        fs::remove_dir_all(&place).unwrap();
 
         assert!(failed);
         assert!(!left);
@@ -345,17 +326,8 @@ mod tests {
     }
 
     #[test]
-    fn sizes_read_like_a_file_manager() {
-        assert_eq!(size(512), "512 Б");
-        assert_eq!(size(1536), "1.5 КБ");
-        assert_eq!(size(56 << 20), "56.0 МБ");
-    }
-
-    #[test]
     fn tar_xz_is_listed_through_xz_with_names_and_sizes_intact() {
-        let place = std::env::temp_dir().join(format!("pepe-tarxz-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&place);
-        fs::create_dir_all(&place).unwrap();
+        let place = crate::util::TempDir::new("tarxz");
         let mut plain = Vec::new();
         let mut tar = tar::Builder::new(&mut plain);
         let mut header = tar::Header::new_gnu();
@@ -372,13 +344,11 @@ mod tests {
             .stdout(File::create(&packed).unwrap())
             .spawn()
         else {
-            fs::remove_dir_all(&place).unwrap();
             return eprintln!("нет системного xz: тест пропущен");
         };
         std::io::Write::write_all(&mut xz.stdin.take().unwrap(), &plain).unwrap();
         assert!(xz.wait().unwrap().success());
         let listed = list(&packed, Format::TarOther);
-        fs::remove_dir_all(&place).unwrap();
 
         assert_eq!(format(&packed), Some(Format::TarOther));
         let listed = listed.unwrap();
@@ -391,9 +361,7 @@ mod tests {
 
     #[test]
     fn zip_and_tar_gz_are_listed_and_extracted_next_to_the_archive() {
-        let place = std::env::temp_dir().join(format!("pepe-archive-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&place);
-        fs::create_dir_all(&place).unwrap();
+        let place = crate::util::TempDir::new("archive");
         // zip с файлом в папке.
         let zipped = place.join("код.zip");
         let mut writer = zip::ZipWriter::new(File::create(&zipped).unwrap());
@@ -435,6 +403,5 @@ mod tests {
         assert_eq!(fs::read_to_string(target.join("b.txt")).unwrap(), "abc");
         assert_eq!(format(Path::new("a.rar")), Some(Format::Rar));
         assert!(list(Path::new("a.rar"), Format::Rar).is_err());
-        let _ = fs::remove_dir_all(&place);
     }
 }

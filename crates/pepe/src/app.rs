@@ -557,8 +557,9 @@ impl App {
     /// Рисуется ли курсор текста: показана вкладка с текстом, клавиши не у панели файлов, нет
     /// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
     fn caret_drawn(&self) -> bool {
-        let text =
-            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+        let text = self
+            .shown_tab()
+            .is_some_and(|editor| editor.buffer().is_supported());
 
         text && !self.browsing && self.setup.shown.is_none() && (!self.grepping() || self.peeking())
     }
@@ -596,11 +597,13 @@ impl App {
         let blamed = self.authors().is_some();
         self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
-        let previewed = (self.tabs.get(self.active))
+        let previewed = self
+            .shown_tab()
             .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
         self.split.preview = self.preview_shown && previewed && !self.grepping();
         self.split.viewer = self.viewing();
-        self.split.island = (self.tabs.get(self.active))
+        self.split.island = self
+            .shown_tab()
             .is_some_and(|editor| crate::preview::is_table(editor.buffer().path()));
         self.halve();
         self.slide_tabs(0, false);
@@ -608,7 +611,7 @@ impl App {
 
     /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
     fn bar(&self, now: Instant) -> u32 {
-        if self.tabs.get(self.active).is_none() {
+        if self.shown_tab().is_none() {
             return 0;
         }
         let held = self.mouse.hovered || self.mouse.grabbed.is_some();
@@ -701,7 +704,7 @@ impl App {
         let authors = self.authors();
         let pdf_frame = self.pdf_frame();
         // Кадр анимации картинки показанной вкладки.
-        let animated = (self.tabs.get(self.active)).and_then(|editor| {
+        let animated = self.shown_tab().and_then(|editor| {
             let path = editor.buffer().path();
             Some((path.to_owned(), self.frame_now(path)?.0))
         });
@@ -729,8 +732,9 @@ impl App {
                 (prompt.field.input(), counter)
             });
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
-        let shown_decor =
-            (self.tabs.get(self.active)).map_or_else(Default::default, |editor| self.decor(editor));
+        let shown_decor = self
+            .shown_tab()
+            .map_or_else(Default::default, |editor| self.decor(editor));
         let behind_decor = match from {
             Some(index) if index != self.active => self.decor(&self.tabs[index]),
             _ => shown_decor.clone(),
@@ -738,7 +742,7 @@ impl App {
         // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
         let behind_path = match from {
             Some(index) => self.tabs.get(index),
-            None => self.tabs.get(self.active).filter(|_| !grepping),
+            None => self.shown_tab().filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
         let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));
@@ -1176,16 +1180,9 @@ impl App {
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
-            let marks: Vec<Vec<usize>> = (self.find.hits.iter())
-                .map(|hit| {
-                    (hit.pieces.iter())
-                        .flat_map(|&(from, to)| from..to)
-                        .collect()
-                })
-                .collect();
-            let lines: Vec<paint::BranchLine> = (lines.iter().zip(&marks))
-                .map(|((label, branch), marks)| match branch {
-                    Some(current) => paint::BranchLine::Branch(label, *current, marks),
+            let lines: Vec<paint::BranchLine> = (lines.iter().zip(&self.find.hits))
+                .map(|((label, branch), hit)| match branch {
+                    Some(current) => paint::BranchLine::Branch(label, *current, &hit.letters),
                     None => paint::BranchLine::Group(label),
                 })
                 .collect();
@@ -1271,6 +1268,31 @@ impl App {
             && self.setup.shown.is_none()
     }
 
+    /// Показанная вкладка.
+    pub(super) fn shown_tab(&self) -> Option<&Editor> {
+        self.tabs.get(self.active)
+    }
+
+    /// Путь файла показанной вкладки.
+    pub(super) fn shown_path(&self) -> Option<&Path> {
+        Some(self.shown_tab()?.buffer().path())
+    }
+
+    /// Показанная вкладка без несохранённых правок: номера её строк те же, что в файле на диске.
+    pub(super) fn shown_clean(&self) -> Option<&Editor> {
+        self.shown_tab().filter(|editor| !editor.is_dirty())
+    }
+
+    /// Закрывает вкладку файла `path`, если она без правок.
+    pub(super) fn drop_if_clean(&mut self, path: &Path) {
+        if let Some(index) = self
+            .tab_of(path)
+            .filter(|&index| !self.tabs[index].is_dirty())
+        {
+            self.remove_tab(index);
+        }
+    }
+
     /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
     pub(super) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
         let window = self.surface.as_ref()?.window();
@@ -1280,11 +1302,13 @@ impl App {
 
     /// Событие колеса или тачпада в строках при нынешнем масштабе.
     fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
-        let line = (self.surface.as_ref()).map_or(20.0, |surface| {
-            paint::line_height(scale(surface.window(), self.split)) as f64
-        });
+        wheel_of(delta, phase, self.line_px())
+    }
 
-        wheel_of(delta, phase, line)
+    /// Высота строки кода в пикселях при нынешнем масштабе; окна ещё нет - 20.
+    fn line_px(&self) -> f64 {
+        self.pane_frame()
+            .map_or(20.0, |(_, scale)| paint::line_height(scale) as f64)
     }
 
     /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
@@ -1321,7 +1345,7 @@ impl App {
     /// Правится ли текст показанной вкладки: есть вкладка текста (не стенограмма чата), нет
     /// экрана настроек и вопроса о файле - ответ на него о нынешнем тексте.
     fn editable(&self) -> bool {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return false;
         };
         let path = editor.buffer().path();
@@ -1712,7 +1736,7 @@ impl ApplicationHandler<Event> for App {
         }
         let spin = spin.map(|(_, next)| next);
         // Анимация картинки: кадр сменился - нужен кадр окна; проснуться к следующей смене.
-        let shown = self.tabs.get(self.active);
+        let shown = self.shown_tab();
         let frame = shown.and_then(|editor| self.frame_now(editor.buffer().path()));
         if let (Some((frame, _)), Some(surface)) = (frame, &self.surface)
             && self.shown_frame != Some(frame)
@@ -1723,8 +1747,9 @@ impl ApplicationHandler<Event> for App {
         let spin = spin.into_iter().chain(animation).min();
         let now = Instant::now();
         // Время, с которого полоса прокрутки текста гаснет, если её не держит указатель.
-        let text =
-            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+        let text = self
+            .shown_tab()
+            .is_some_and(|editor| editor.buffer().is_supported());
         let fade = (self.scrolled.filter(|_| text))
             .filter(|_| !self.mouse.hovered && self.mouse.grabbed.is_none())
             .map(|at| at + BAR_HOLD);
@@ -2169,10 +2194,10 @@ mod tests {
 
     /// Окно без дисплея с вкладкой файла `name` с текстом `text`.
     pub(super) fn with_tab(name: &str, text: &str) -> (App, std::sync::mpsc::Receiver<Event>) {
-        let path = std::env::temp_dir().join(format!("pepe-app-{}-{name}", std::process::id()));
+        let dir = crate::util::TempDir::new("app");
+        let path = dir.join(name);
         fs::write(&path, text).unwrap();
         let buffer = Buffer::open(&path).unwrap();
-        fs::remove_file(&path).unwrap();
         let (mut app, events) = headless();
         app.tabs.push(Editor::new(buffer));
 

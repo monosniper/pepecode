@@ -5,11 +5,7 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, Sender},
-    },
-    thread,
+    sync::{Arc, mpsc::Sender},
 };
 
 use pepe_core::Snapshot;
@@ -1196,58 +1192,48 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
 /// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
 /// путём и цветами; грамматика языка готовится при первом его файле.
 pub fn start(proxy: Proxy<(PathBuf, Result<Parsed, String>)>) -> Sender<Request> {
-    let (sender, requests) = mpsc::channel();
-    thread::spawn(move || {
-        let mut grammars = HashMap::new();
-        while let Some(pending) = latest(&requests) {
-            for (path, request) in pending {
-                let text = request.text.text();
-                let colored = colors(&mut grammars, request.language, text.as_bytes());
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event((path, colored));
-            }
-        }
-    });
+    let mut grammars = HashMap::new();
+    let same = |one: &Request, other: &Request| one.text.path() == other.text.path();
 
-    sender
+    crate::queue::worker(
+        move |all| crate::queue::newest_first(all, same),
+        move |request: Request| {
+            let text = request.text.text();
+            let colored = colors(&mut grammars, request.language, text.as_bytes());
+            proxy.send_event((request.text.path().to_owned(), colored))
+        },
+    )
 }
 
-/// Цвета текста `text` языка `language` для предпросмотра; вызывать не из UI-потока.
-/// Грамматики общие для всех вызовов: собираются один раз.
-pub fn preview_colors(language: Language, text: &[u8]) -> Option<Colors> {
+/// Цвета куска кода `text` языка `language` вне файла, по строкам; вызывать не из UI-потока.
+/// Код PHP без открывающего тега грамматика считает текстом страницы: тег дописывается своей
+/// строкой, её цвета снимаются. Грамматики общие для всех вызовов: собираются один раз.
+pub fn snippet_colors(language: Language, text: &str) -> Colors {
     static GRAMMARS: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
     let mut grammars = GRAMMARS.lock().unwrap_or_else(|poison| poison.into_inner());
     let grammars = grammars.get_or_insert_with(HashMap::new);
-
-    colors(grammars, language, text)
-        .ok()
+    let php = language == Language::Php;
+    let source = match php {
+        true => format!("<?php\n{text}"),
+        false => text.to_owned(),
+    };
+    let mut colors = (colors(grammars, language, source.as_bytes()).ok())
         .map(|parsed| parsed.colors)
-}
-
-/// Ждёт просьбу и забирает все накопившиеся: для каждого файла остаётся последняя.
-/// `None` - очередь закрыта.
-fn latest(requests: &Receiver<Request>) -> Option<Vec<(PathBuf, Request)>> {
-    let first = requests.recv().ok()?;
-    let all = std::iter::once(first).chain(requests.try_iter());
-
-    Some(newest_first(all, |request| request.text.path()))
-}
-
-/// Последняя просьба о каждом файле, от пришедшей позже всех: это почти всегда показанная
-/// вкладка, её текст меняется последним.
-pub fn newest_first<T>(
-    asks: impl IntoIterator<Item = T>,
-    path: impl Fn(&T) -> &Path,
-) -> Vec<(PathBuf, T)> {
-    let mut pending: Vec<(PathBuf, T)> = Vec::new();
-    for ask in asks {
-        let file = path(&ask).to_owned();
-        pending.retain(|(known, _)| *known != file);
-        pending.push((file, ask));
+        .unwrap_or_default();
+    if php && !colors.is_empty() {
+        colors.remove(0);
     }
-    pending.reverse();
 
-    pending
+    colors
+}
+
+/// Цвета строки кода `text` файла `path`, если модуль его языка включён (`enabled`).
+pub fn line_colors(path: &Path, text: &str, enabled: &[bool]) -> Vec<Span> {
+    let language = Language::of(path).filter(|language| enabled[language.module()]);
+    let colors = language.map(|language| snippet_colors(language, text));
+
+    (colors.and_then(|colors| colors.into_iter().next()))
+        .map_or_else(Vec::new, |line| line.to_vec())
 }
 
 #[cfg(test)]
@@ -1277,16 +1263,23 @@ mod tests {
             .any(|(part, kind)| part == text && (*kind == class || base(*kind) == class.0))
     }
 
-    #[test]
-    fn newest_ask_goes_first_once_per_file() {
-        let asks = [("a", 1), ("b", 2), ("a", 3), ("c", 4)];
-        let order = newest_first(asks, |(file, _)| Path::new(file));
-        let order: Vec<_> = order.into_iter().map(|(_, (_, number))| number).collect();
-        assert_eq!(order, [4, 3, 2]);
-    }
-
     /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
     const HELIX_UNFIT: [Language; 2] = [Language::Xml, Language::Cpp];
+
+    #[test]
+    fn php_snippet_is_colored_without_its_opening_tag() {
+        let enabled = [true; Language::MODULES.len()];
+        let line = line_colors(Path::new("a.php"), "$x = 'a';", &enabled);
+        assert_eq!(
+            line.first().map(|&(start, end, _)| (start, end)),
+            Some((0, 2))
+        );
+        assert!(
+            line_colors(Path::new("a.php"), "$x", &[false; Language::MODULES.len()]).is_empty()
+        );
+        let block = snippet_colors(Language::Php, "$x = 1;\n$y = 2;");
+        assert_eq!(block.len(), 2);
+    }
 
     #[test]
     fn every_language_has_a_working_query_and_helix_rules_fit() {

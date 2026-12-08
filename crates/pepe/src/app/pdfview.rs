@@ -244,7 +244,7 @@ impl App {
 
     /// PDF показанной вкладки.
     pub(super) fn shown_pdf(&self) -> Option<&PdfView> {
-        let editor = self.tabs.get(self.active)?;
+        let editor = self.shown_tab()?;
 
         self.pdf(editor.buffer().path())
     }

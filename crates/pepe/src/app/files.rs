@@ -621,16 +621,17 @@ mod tests {
 
     #[test]
     fn gone_directory_closes_only_clean_tabs() {
-        let (mut app, _events) = crate::app::tests::with_tab("gone.rs", "a\n");
-        let dir = app.tabs[0].buffer().path().parent().unwrap().to_owned();
-        let other = dir.join(format!("pepe-files-{}-edited.rs", std::process::id()));
+        let (mut app, _events) = crate::app::tests::headless();
+        let dir = crate::util::TempDir::new("files");
+        let (clean, other) = (dir.join("gone.rs"), dir.join("edited.rs"));
+        fs::write(&clean, "a\n").unwrap();
         fs::write(&other, "a\n").unwrap();
+        app.tabs.push(Editor::new(Buffer::open(&clean).unwrap()));
         let mut edited = Editor::new(Buffer::open(&other).unwrap());
-        fs::remove_file(&other).unwrap();
         edited.apply(Command::Insert("b".into()));
         assert!(edited.is_dirty());
         app.tabs.push(edited);
-        app.filed(Filed::Gone(dir));
+        app.filed(Filed::Gone(dir.to_path_buf()));
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.tabs[0].buffer().path(), other);
     }

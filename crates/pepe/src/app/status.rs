@@ -179,11 +179,11 @@ impl App {
             job: self.job(),
             ..StatusLine::default()
         };
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return line;
         };
         let path = editor.buffer().path();
-        let path = path.strip_prefix(self.tree.root()).unwrap_or(path);
+        let path = crate::util::relative(path, self.tree.root());
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         line.path = parts.join(" / ");
         if let Some(view) = self.pdf(editor.buffer().path()) {

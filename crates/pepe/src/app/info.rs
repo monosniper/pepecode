@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::{App, Event};
 use crate::{
     paint,
-    syntax::{Language, Span, preview_colors},
+    syntax::{Language, Span, snippet_colors},
 };
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
@@ -41,7 +41,7 @@ pub struct Info {
 impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
     pub(super) fn word_under(&self) -> Option<Word> {
-        let editor = self.tabs.get(self.active)?;
+        let editor = self.shown_tab()?;
         let cursor = self.pointed(self.mouse.at.y)?;
         let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
@@ -63,8 +63,9 @@ impl App {
             && !self.mouse.dragging
             && !self.mouse.modifiers.control_key()
             && !self.mouse.hovered;
-        let text =
-            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+        let text = self
+            .shown_tab()
+            .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
         if word == self.hint.lingering {
             return;
@@ -148,7 +149,7 @@ impl App {
 
     /// Ключ кэша подсказок: файл показанной вкладки, номер его текста и слово.
     fn info_key(&self, word: Word) -> Option<(PathBuf, u64, Word)> {
-        let buffer = self.tabs.get(self.active)?.buffer();
+        let buffer = self.shown_tab()?.buffer();
 
         Some((buffer.path().to_owned(), buffer.revision(), word))
     }
@@ -248,9 +249,7 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
         false => block.to_vec(),
     };
     let block = &typed[..];
-    let source = format!("{}{}", if php { "<?php\n" } else { "" }, block.join("\n"));
-    let colors = language.and_then(|language| preview_colors(language, source.as_bytes()));
-    let skip = usize::from(php);
+    let colors = language.map(|language| snippet_colors(language, &block.join("\n")));
     let wrapper = |text: &str| {
         let text = text.trim();
         text.starts_with("namespace ") || text.ends_with('{') || text == "}"
@@ -264,7 +263,7 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
         .filter(|(_, text)| kept == 0 || !wrapper(text))
         .map(|(index, text)| {
             let indent = text.len() - text.trim_start().len();
-            let spans = (colors.as_ref()).and_then(|colors| colors.get(index + skip));
+            let spans = (colors.as_ref()).and_then(|colors| colors.get(index));
             let spans = spans
                 .into_iter()
                 .flat_map(|spans| spans.iter())

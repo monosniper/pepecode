@@ -523,11 +523,10 @@ mod tests {
     fn with_tabs(names: &[&str]) -> App {
         let (mut app, _) = crate::app::tests::headless();
         for name in names {
-            let dir = std::env::temp_dir();
-            let path = dir.join(format!("pepe-panes-{}-{name}", std::process::id()));
+            let dir = crate::util::TempDir::new("panes");
+            let path = dir.join(name);
             std::fs::write(&path, name).unwrap();
             let buffer = pepe_core::Buffer::open(&path).unwrap();
-            std::fs::remove_file(&path).unwrap();
             app.tabs.push(pepe_core::Editor::new(buffer));
         }
 
@@ -536,16 +535,7 @@ mod tests {
 
     fn names(app: &App) -> Vec<String> {
         (app.tabs.iter())
-            .map(|editor| {
-                editor
-                    .buffer()
-                    .path()
-                    .to_string_lossy()
-                    .rsplit('-')
-                    .next()
-                    .unwrap()
-                    .into()
-            })
+            .map(|editor| crate::util::name(editor.buffer().path()))
             .collect()
     }
 
