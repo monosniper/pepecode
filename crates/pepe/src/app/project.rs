@@ -404,9 +404,12 @@ impl App {
             }
             paint::Target::Row(row) => {
                 self.focus(true);
-                if row < self.tree.nodes().len() {
-                    self.tree.select(row);
-                    self.enter(row);
+                let modifiers = self.mouse.modifiers;
+                match () {
+                    _ if row >= self.tree.nodes().len() => {}
+                    _ if modifiers.control_key() => self.tree.flip(row),
+                    _ if modifiers.shift_key() => self.tree.extend(row),
+                    _ => self.press_row(row),
                 }
                 self.redraw();
             }
@@ -415,7 +418,7 @@ impl App {
     }
 
     /// Раскрывает или сворачивает каталог в строке `row`; файл открывает и отдаёт клавиши ему.
-    fn enter(&mut self, row: usize) {
+    pub(super) fn enter(&mut self, row: usize) {
         match self.tree.nodes().get(row) {
             Some(node) if node.dir => {
                 // Сворачиваемый каталог и раскрытые под ним уходят из дерева вместе с подписками.
@@ -493,6 +496,11 @@ impl App {
             None => super::keys::pick(&Key::Named(*key), 0, shape, true, |_| false).map(|_| 0),
         };
         match (key, row) {
+            _ if let Some(moved) = moved
+                && self.mouse.modifiers.shift_key() =>
+            {
+                self.tree.extend(moved)
+            }
             _ if let Some(moved) = moved => self.tree.select(moved),
             (NamedKey::Escape, _) => self.focus(false),
             (NamedKey::Enter, Some(_)) if self.mouse.modifiers.shift_key() => {

@@ -41,6 +41,8 @@ pub(super) enum Mark {
     Picked,
     /// Файл показанной вкладки в дереве без фокуса.
     Shown,
+    /// Папка, в которую ляжет перетаскиваемое: подложка выбранной в кольце `accent`.
+    Drop,
 }
 
 /// Строка списка: место в карте кадра `hit` с `target` и ролью `role`, подложка `fill`.
@@ -112,7 +114,7 @@ impl Painter {
     pub(super) fn list_row(&mut self, canvas: &mut Canvas, scale: f32, row: ListRow) -> RowInk {
         self.hit(canvas, row.hit, row.target, row.role);
         let fill = match row.mark {
-            Mark::Picked => Some(self.picked_fill(row.under)),
+            Mark::Picked | Mark::Drop => Some(self.picked_fill(row.under)),
             Mark::Shown if row.under == Under::Frame => Some(self.theme.shown),
             _ if self.hover == row.target => Some(self.hover_fill(row.under)),
             _ => None,
@@ -124,7 +126,15 @@ impl Painter {
                 false => RADIUS,
             };
             let sides = (rect.left, rect.right());
-            canvas.round(sides, rect.top, rect.height, radius * scale, fill);
+            match row.mark {
+                Mark::Drop => canvas.ringed(
+                    sides,
+                    (rect.top, rect.height),
+                    (radius * scale, super::size(1.0, scale) as f32),
+                    (self.theme.accent, fill),
+                ),
+                _ => canvas.round(sides, rect.top, rect.height, radius * scale, fill),
+            }
         }
         let faint = match row.mark {
             Mark::Picked => self.theme.muted,

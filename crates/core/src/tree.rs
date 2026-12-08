@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -44,6 +44,10 @@ pub struct Tree {
     selected: Option<PathBuf>,
     /// Номер строки `selected`, пересчитанный при каждой смене строк или выбора.
     row: Option<usize>,
+    /// Выделенные строки (путями): выбранная и добавленные Ctrl и Shift.
+    marked: HashSet<PathBuf>,
+    /// Начало диапазона Shift: строка последнего выбора без Shift.
+    anchor: Option<PathBuf>,
 }
 
 impl Tree {
@@ -54,6 +58,8 @@ impl Tree {
             top: 0.0,
             selected: None,
             row: None,
+            marked: HashSet::new(),
+            anchor: None,
         }
     }
 
@@ -79,21 +85,95 @@ impl Tree {
         self.row = selected.and_then(|path| self.nodes.iter().position(|node| node.path == path));
     }
 
-    /// Выбирает строку `index`; номер за концом дерева - последнюю.
+    /// Выбирает строку `index` одну, без прочих выделенных; номер за концом дерева - последнюю.
     pub fn select(&mut self, index: usize) {
         let last = self.nodes.len().saturating_sub(1);
-        self.selected = self
-            .nodes
-            .get(index.min(last))
-            .map(|node| node.path.clone());
+        match self.nodes.get(index.min(last)) {
+            Some(node) => self.choose(node.path.clone()),
+            None => {
+                (self.selected, self.anchor) = (None, None);
+                self.marked.clear();
+                self.find_selected();
+            }
+        }
+    }
+
+    /// Выбирает строку с путём `path` одну; её может ещё не быть в дереве: выбор встанет на неё,
+    /// когда её каталог будет прочитан.
+    pub fn choose(&mut self, path: PathBuf) {
+        self.marked = HashSet::from([path.clone()]);
+        self.anchor = Some(path.clone());
+        self.selected = Some(path);
         self.find_selected();
     }
 
-    /// Выбирает строку с путём `path`; её может ещё не быть в дереве: выбор встанет на неё,
-    /// когда её каталог будет прочитан.
-    pub fn choose(&mut self, path: PathBuf) {
+    /// Выбирает строки с путями `paths` (их может ещё не быть в дереве); выбрана - последняя.
+    pub fn choose_all(&mut self, paths: Vec<PathBuf>) {
+        let Some(last) = paths.last().cloned() else {
+            return;
+        };
+        self.anchor = paths.first().cloned();
+        self.marked = paths.into_iter().collect();
+        self.selected = Some(last);
+        self.find_selected();
+    }
+
+    /// Ctrl+щелчок: строка `index` добавляется к выделенным или убирается из них и становится
+    /// выбранной и началом диапазона.
+    pub fn flip(&mut self, index: usize) {
+        let Some(path) = self.nodes.get(index).map(|node| node.path.clone()) else {
+            return;
+        };
+        if !self.marked.remove(&path) {
+            self.marked.insert(path.clone());
+        }
+        self.anchor = Some(path.clone());
         self.selected = Some(path);
         self.find_selected();
+    }
+
+    /// Shift+щелчок и Shift+стрелка: выделены строки от начала диапазона до `index`, выбрана
+    /// `index`.
+    pub fn extend(&mut self, index: usize) {
+        let Some(path) = self.nodes.get(index).map(|node| node.path.clone()) else {
+            return;
+        };
+        let anchor = self.anchor.as_deref();
+        let from = anchor.and_then(|anchor| self.nodes.iter().position(|node| node.path == anchor));
+        let from = from.or(self.row).unwrap_or(index);
+        let span = from.min(index)..=from.max(index);
+        self.marked = self.nodes[span]
+            .iter()
+            .map(|node| node.path.clone())
+            .collect();
+        if self.anchor.is_none() {
+            self.anchor = Some(self.nodes[from].path.clone());
+        }
+        self.selected = Some(path);
+        self.find_selected();
+    }
+
+    /// Ctrl+A: выделены все видимые строки.
+    pub fn mark_all(&mut self) {
+        self.marked = self.nodes.iter().map(|node| node.path.clone()).collect();
+        if self.row.is_none() {
+            self.selected = self.nodes.first().map(|node| node.path.clone());
+            self.find_selected();
+        }
+    }
+
+    /// Строка `index` выделена.
+    pub fn is_marked(&self, index: usize) -> bool {
+        (self.nodes.get(index)).is_some_and(|node| self.marked.contains(&node.path))
+    }
+
+    /// Выделенные строки по порядку дерева.
+    pub fn marked(&self) -> Vec<&Node> {
+        let marked = self.nodes.iter();
+
+        marked
+            .filter(|node| self.marked.contains(&node.path))
+            .collect()
     }
 
     /// Двигает выбор на `rows` строк; без выбранной строки выбирает первую.
@@ -379,6 +459,51 @@ mod tests {
         assert_eq!(tree.selected(), None);
         tree.step(1);
         assert_eq!(tree.selected(), Some(0));
+    }
+
+    fn marked(tree: &Tree) -> Vec<String> {
+        tree.marked()
+            .iter()
+            .map(|node| node.name().into())
+            .collect()
+    }
+
+    #[test]
+    fn ctrl_adds_shift_spans_and_plain_choice_drops_the_rest() {
+        let mut tree = tree();
+        tree.select(0);
+        tree.flip(2);
+        assert_eq!(marked(&tree), [".git", "A.md"]);
+        assert_eq!(tree.selected(), Some(2));
+        // Ctrl по выделенной убирает её.
+        tree.flip(0);
+        assert_eq!(marked(&tree), ["A.md"]);
+        // Shift - от последней строки Ctrl до указанной, в любую сторону.
+        tree.flip(2);
+        tree.flip(2);
+        tree.extend(0);
+        assert_eq!(marked(&tree), [".git", "src", "A.md"]);
+        tree.extend(3);
+        assert_eq!(marked(&tree), ["A.md", "b.rs"]);
+        assert!(tree.is_marked(3) && !tree.is_marked(1));
+        tree.mark_all();
+        assert_eq!(marked(&tree).len(), 4);
+        assert_eq!(tree.selected(), Some(3));
+        tree.select(1);
+        assert_eq!(marked(&tree), ["src"]);
+        // Shift без начала диапазона - от выбранной строки.
+        let mut fresh = self::tree();
+        fresh.extend(2);
+        assert_eq!(marked(&fresh), ["A.md"]);
+        fresh.extend(1);
+        assert_eq!(marked(&fresh), ["src", "A.md"]);
+        // Выделенные внутри свёрнутого каталога не видны и в выделенные не входят.
+        tree.toggle(1);
+        tree.list(Path::new("/p/src"), entries(&["main.rs"]));
+        tree.select(2);
+        tree.extend(3);
+        tree.toggle(1);
+        assert_eq!(marked(&tree), ["A.md"]);
     }
 
     #[test]

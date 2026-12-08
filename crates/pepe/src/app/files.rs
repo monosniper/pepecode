@@ -11,7 +11,10 @@ use std::{
 
 use pepe_core::{Buffer, Command, Editor};
 
-use super::{App, Ask, Event, Prompt, Stamp};
+use super::{
+    App, Ask, Event, Prompt, Stamp,
+    moves::{Job, Take, Transfer},
+};
 use crate::{
     process::{self, LOCAL},
     settings,
@@ -22,8 +25,14 @@ use crate::{
 pub enum Filed {
     /// Создан файл или каталог (`true`).
     Made(PathBuf, bool),
-    /// Переименован: прежний и новый путь.
-    Moved(PathBuf, PathBuf),
+    /// Места назначения переноса или копирования проверены.
+    Checked(Transfer),
+    /// Перенесено или скопировано (`copy`): пары прежнего и нового пути, отказы.
+    Carried {
+        copy: bool,
+        pairs: Vec<(PathBuf, PathBuf)>,
+        failed: Vec<String>,
+    },
     /// Убран в корзину.
     Gone(PathBuf),
 }
@@ -101,7 +110,7 @@ impl App {
 
     /// Каталог, в котором создаётся новое: выбранный в дереве каталог, каталог выбранного файла
     /// либо корень проекта.
-    fn base(&self) -> PathBuf {
+    pub(super) fn base(&self) -> PathBuf {
         let node = self
             .tree
             .selected()
@@ -197,7 +206,7 @@ impl App {
         });
     }
 
-    /// Enter в поле нового имени: переименовывает в фоне. Занятое имя не затирается.
+    /// Enter в поле нового имени: переименование - перенос в ту же папку под новым именем.
     pub(super) fn rename(&mut self) {
         let Some(typed) = (self.find.prompt.as_ref()).map(|prompt| prompt.field.text.clone())
         else {
@@ -214,16 +223,12 @@ impl App {
         if self.in_tree(&new) {
             return self.refuse_taken(&new);
         }
-        self.file(move || {
-            let moved = match new.symlink_metadata() {
-                Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
-                Err(_) => fs::rename(&old, &new),
-            };
-
-            moved
-                .map(|()| Filed::Moved(old.clone(), new.clone()))
-                .map_err(|error| refusal(&new, &error))
-        });
+        let jobs = vec![Job {
+            from: old,
+            to: new,
+            take: Take::Free,
+        }];
+        self.relocate(Transfer { copy: false, jobs });
     }
 
     /// Сделанное полем имени готово: поле закрывается, если оно ещё открыто.
@@ -289,17 +294,11 @@ impl App {
 
     /// Убирает `path` в корзину в фоновом потоке.
     pub(super) fn trash_now(&mut self, path: PathBuf) {
-        self.file(move || {
-            let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
-            match process::call("gio", &trash, None, None, LOCAL) {
-                Ok(_) => Ok(Filed::Gone(path.clone())),
-                Err(reason) => Err(format!("корзина: {}: {reason}", path.display())),
-            }
-        });
+        self.file(move || to_trash(&path).map(|()| Filed::Gone(path.clone())));
     }
 
     /// Выполняет работу с диском в фоновом потоке; итог приходит событием `Filed`.
-    fn file(&mut self, work: impl FnOnce() -> Result<Filed, String> + Send + 'static) {
+    pub(super) fn file(&mut self, work: impl FnOnce() -> Result<Filed, String> + Send + 'static) {
         let proxy = self.proxy.clone();
         proxy.spawn(move || Event::Filed(work()));
         self.redraw();
@@ -332,42 +331,33 @@ impl App {
                     self.open_file(path);
                 }
             }
-            Filed::Moved(old, new) => {
-                log!("переименован {} в {}", old.display(), new.display());
-                self.close_name();
-                self.history.moved(&old, &new);
-                if let Some(watcher) = &mut self.watcher {
-                    watcher.moved(&old, &new);
-                }
-                for index in 0..self.tabs.len() {
-                    let path = self.tabs[index].buffer().path().to_owned();
-                    let Some(moved) = moved(&path, &old, &new) else {
-                        continue;
-                    };
-                    // Вид и отметка диска переезжают на новый путь, остальное о прежнем
-                    // забывается и для нового считается заново.
-                    if let Some(mut view) = self.views.remove(&path) {
-                        // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
-                        if let super::view::View::Pdf(pdf) = &mut view {
-                            pdf.forget_requests();
+            Filed::Checked(transfer) => self.proceed(transfer),
+            Filed::Carried {
+                copy,
+                pairs,
+                failed,
+            } => {
+                for (old, new) in &pairs {
+                    match copy {
+                        true => log!("скопирован {} в {}", old.display(), new.display()),
+                        false => {
+                            log!("перенесён {} в {}", old.display(), new.display());
+                            self.follow_move(old, new);
+                            self.relist(old);
                         }
-                        self.views.insert(moved.clone(), view);
                     }
-                    if let Some(stamp) = self.file_ops.stamps.remove(&path) {
-                        self.file_ops.stamps.insert(moved.clone(), stamp);
-                    }
-                    self.forget_path(&path);
-                    // Замечания проверок прежнего пути снимаются: новый путь проверяется
-                    // заново из `text_changed`.
-                    self.checks.checked.remove(&path);
-                    self.remerge(&path);
-                    self.tabs[index].apply(Command::Retarget(moved));
-                    self.text_changed(index);
-                    self.blame(index);
-                    self.diff(index);
+                    self.relist(new);
                 }
-                self.relist(&old);
-                self.tree.choose(new);
+                // Открытый поиск файла по имени ищет уже среди новых путей.
+                if !pairs.is_empty() && self.find.asking(&[Ask::File]) {
+                    self.index();
+                }
+                self.tree
+                    .choose_all(pairs.into_iter().map(|(_, new)| new).collect());
+                match failed.is_empty() {
+                    true => self.close_name(),
+                    false => self.refused(failed.join("; ")),
+                }
             }
             Filed::Gone(path) => {
                 log!("убран в корзину {}", path.display());
@@ -390,6 +380,54 @@ impl App {
             }
         }
         self.redraw();
+    }
+
+    /// Путь `old` переехал в `new` (перенос, переименование): вкладки файлов под ним едут за
+    /// путём с правками, история переходов, слежка и раскрытые папки - тоже.
+    fn follow_move(&mut self, old: &Path, new: &Path) {
+        self.history.moved(old, new);
+        if let Some(watcher) = &mut self.watcher {
+            watcher.moved(old, new);
+        }
+        let opened = (self.tree.nodes().iter())
+            .filter(|node| node.open)
+            .filter_map(|node| moved(&node.path, old, new));
+        self.session.unfold.extend(opened);
+        // Найденное в панели ведёт к новому пути.
+        for hit in &mut self.find.hits {
+            if let super::prompt::Aim::File { path, .. } = &mut hit.aim
+                && let Some(moved) = moved(path, old, new)
+            {
+                *path = moved;
+            }
+        }
+        for index in 0..self.tabs.len() {
+            let path = self.tabs[index].buffer().path().to_owned();
+            let Some(moved) = moved(&path, old, new) else {
+                continue;
+            };
+            // Вид и отметка диска переезжают на новый путь, остальное о прежнем
+            // забывается и для нового считается заново.
+            if let Some(mut view) = self.views.remove(&path) {
+                // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
+                if let super::view::View::Pdf(pdf) = &mut view {
+                    pdf.forget_requests();
+                }
+                self.views.insert(moved.clone(), view);
+            }
+            if let Some(stamp) = self.file_ops.stamps.remove(&path) {
+                self.file_ops.stamps.insert(moved.clone(), stamp);
+            }
+            self.forget_path(&path);
+            // Замечания проверок прежнего пути снимаются: новый путь проверяется
+            // заново из `text_changed`.
+            self.checks.checked.remove(&path);
+            self.remerge(&path);
+            self.tabs[index].apply(Command::Retarget(moved));
+            self.text_changed(index);
+            self.blame(index);
+            self.diff(index);
+        }
     }
 
     /// Отметка диска файла `path` прочитана; `None` - файла нет.
@@ -432,6 +470,14 @@ impl App {
 
         failure
     }
+}
+
+/// Убирает `path` в корзину через `gio trash`.
+pub(super) fn to_trash(path: &Path) -> Result<(), String> {
+    let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
+    process::call("gio", &trash, None, None, LOCAL)
+        .map(|_| ())
+        .map_err(|reason| format!("корзина: {}: {reason}", path.display()))
 }
 
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
@@ -509,6 +555,18 @@ pub(super) struct FileOps {
     pub(super) disk: HashMap<PathBuf, super::disk::Disk>,
     /// Выбранная кнопка вопроса о файле; `None` - основная.
     pub(super) answer_at: Option<usize>,
+    /// Скопированное или вырезанное (`true`) в дереве до вставки.
+    pub(super) clip: Option<(Vec<PathBuf>, bool)>,
+}
+
+impl FileOps {
+    /// Вырезанное до вставки.
+    pub(super) fn cut(&self) -> &[PathBuf] {
+        match &self.clip {
+            Some((paths, true)) => paths,
+            _ => &[],
+        }
+    }
 }
 
 #[cfg(test)]
@@ -611,7 +669,11 @@ mod tests {
         let new = PathBuf::from("/pepe-renamed");
         app.file_ops.stamps.insert(path.clone(), (None, 7));
         app.known.entry(path.clone()).or_default();
-        app.filed(Filed::Moved(old, new.clone()));
+        app.filed(Filed::Carried {
+            copy: false,
+            pairs: vec![(old, new.clone())],
+            failed: Vec::new(),
+        });
         let moved = new.join(path.file_name().unwrap());
         assert_eq!(app.tabs[0].buffer().path(), moved);
         assert_eq!(app.file_ops.stamps.get(&moved), Some(&(None, 7)));

@@ -12,7 +12,10 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use super::{App, Next};
+use super::{
+    App, Next,
+    moves::{Take, Transfer},
+};
 use crate::paint::{self, Focus, ModalSpot, Role};
 
 /// Кнопки окошка несохранённых правок.
@@ -48,7 +51,16 @@ pub(super) enum Kind {
     },
     /// Убрать путь в корзину; `dir` - каталог.
     Trash(PathBuf, bool),
+    /// Место переноса или копирования занято: заменить, пропустить или оставить оба; флажок -
+    /// ответ для всех занятых.
+    Taken(Transfer, bool),
 }
+
+/// Кнопки окошка занятого места и отмена всего переноса по Esc.
+const REPLACE: usize = 0;
+const SKIP: usize = 1;
+const BOTH: usize = 2;
+const ABORT: usize = 3;
 
 pub(super) struct Modal {
     pub(super) kind: Kind,
@@ -214,6 +226,7 @@ impl Modal {
         match &self.kind {
             Kind::Unsaved { files, .. } => (files.len(), 3, Some(CANCEL)),
             Kind::Trash(..) => (0, 2, Some(0)),
+            Kind::Taken(transfer, _) => (usize::from(transfer.left() > 1), 3, Some(ABORT)),
         }
     }
 
@@ -262,6 +275,31 @@ impl Modal {
                 ],
                 focus: self.focus,
             },
+            Kind::Taken(transfer, all) => {
+                let job = transfer.taken().map(|at| &transfer.jobs[at]);
+                let left = transfer.left();
+                View {
+                    width: 520.0,
+                    warning: true,
+                    title: "Имя уже занято",
+                    close: true,
+                    name: job.map_or_else(String::new, |job| crate::util::name(&job.to)),
+                    text: match transfer.copy {
+                        true => "уже есть в папке, куда копируется",
+                        false => "уже есть в папке, куда переносится",
+                    },
+                    checks: match left > 1 {
+                        true => vec![(format!("Для всех занятых ({left})"), String::new(), *all)],
+                        false => Vec::new(),
+                    },
+                    buttons: vec![
+                        ("Заменить".into(), Role::Danger),
+                        ("Пропустить".into(), Role::Secondary),
+                        ("Оставить оба".into(), Role::Primary),
+                    ],
+                    focus: self.focus,
+                }
+            }
         }
     }
 }
@@ -288,6 +326,11 @@ impl App {
     /// Окошко удаления `path` в корзину.
     pub(super) fn ask_trash(&mut self, path: PathBuf, dir: bool) {
         self.open_modal(Kind::Trash(path, dir), Focus::Button(1));
+    }
+
+    /// Окошко о первом занятом месте переноса или копирования `transfer`.
+    pub(super) fn ask_taken(&mut self, transfer: Transfer) {
+        self.open_modal(Kind::Taken(transfer, false), Focus::Button(BOTH));
     }
 
     fn open_modal(&mut self, kind: Kind, focus: Focus) {
@@ -374,13 +417,20 @@ impl App {
     }
 
     fn modal_toggle(&mut self, row: usize) {
-        if let Some(Modal {
-            kind: Kind::Unsaved { files, .. },
-            ..
-        }) = &mut self.modal
-            && let Some((_, on)) = files.get_mut(row)
-        {
-            *on = !*on;
+        match &mut self.modal {
+            Some(Modal {
+                kind: Kind::Unsaved { files, .. },
+                ..
+            }) => {
+                if let Some((_, on)) = files.get_mut(row) {
+                    *on = !*on;
+                }
+            }
+            Some(Modal {
+                kind: Kind::Taken(_, all),
+                ..
+            }) => *all = !*all,
+            _ => {}
         }
         self.redraw();
     }
@@ -393,6 +443,16 @@ impl App {
         match modal.kind {
             Kind::Trash(path, _) if button == 1 => self.trash_now(path),
             Kind::Trash(..) => {}
+            Kind::Taken(mut transfer, all) => {
+                let take = match button {
+                    REPLACE => Take::Replace,
+                    SKIP => Take::Skip,
+                    BOTH => Take::Copy,
+                    _ => return,
+                };
+                transfer.answer(take, all);
+                self.proceed(transfer);
+            }
             Kind::Unsaved { exit, files } => match (decide(&files, button), exit) {
                 (Decision::Cancel, _) => {}
                 (Decision::Discard, true) => self.follow(Next::Exit, event_loop),

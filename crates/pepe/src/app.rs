@@ -52,6 +52,7 @@ mod jump;
 mod keys;
 mod menu;
 mod modal;
+mod moves;
 mod panes;
 mod pdfview;
 mod pointer;
@@ -648,6 +649,7 @@ impl App {
                 }
             });
         let branch_view = self.branch_popup().then(|| self.branch_lines());
+        let (drop_row, tree_ghost) = (self.drop_row(), self.tree_ghost());
         // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
         let len = self.tabs.len();
         let right = self.panes.right(self.active);
@@ -1094,14 +1096,15 @@ impl App {
             );
         } else {
             let edit = files::tree_edit(self.find.prompt.as_ref(), &self.file_ops, &self.tree);
-            self.painter.tree(
-                &mut panel,
-                scale,
-                (&self.tree, edit),
+            let marks = paint::TreeMarks {
                 shown,
-                self.browsing,
-                &self.review.reviewed,
-            );
+                focused: self.browsing,
+                changed: &self.review.reviewed,
+                drop: drop_row,
+                cut: self.file_ops.cut(),
+            };
+            self.painter
+                .tree(&mut panel, scale, (&self.tree, edit), marks);
         }
         let mut panel = Canvas::new(&mut frame, stride, layout.panel);
         self.painter.header(&mut panel, scale, head.view());
@@ -1238,6 +1241,14 @@ impl App {
         {
             self.painter.tab_ghost(&mut whole, scale, editor, at);
         }
+        if let Some((name, count)) = tree_ghost {
+            let at = (self.mouse.window.x as f32, self.mouse.window.y as f32);
+            let at = (
+                at.0 + moves::GHOST_SHIFT * scale,
+                at.1 + moves::GHOST_SHIFT * scale,
+            );
+            self.painter.tree_ghost(&mut whole, scale, &name, count, at);
+        }
         if let Some(modal) = &window_modal {
             self.dialog_shift =
                 modal.paint(&mut self.painter, &mut whole, scale, self.dialog_shift);
@@ -1272,12 +1283,14 @@ impl App {
             self.retext();
         }
         let told = self.settle_servers(now);
+        let unfold = self.unfold_due(now);
 
         (self.hint.linger_at.into_iter())
             .chain(check)
             .chain(told)
             .chain(self.find.grep.due)
             .chain(self.talk.retext_at)
+            .chain(unfold)
             .min()
     }
 
@@ -1607,6 +1620,8 @@ fn finished(event: &Event) -> Option<Work> {
         Event::Connected(_) => Some(Work::Connecting),
         Event::Video(..) => Some(Work::Framing),
         Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
+        Event::Filed(Ok(files::Filed::Carried { copy: true, .. })) => Some(Work::Copying),
+        Event::Filed(Ok(files::Filed::Carried { copy: false, .. })) => Some(Work::Moving),
         _ => None,
     }
 }
@@ -1806,14 +1821,20 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
+                let rolling = self.tree_drag_scroll(Instant::now());
                 let result = self.draw();
                 self.fail_on(result, event_loop);
                 // После кадра: элемент под указателем - по только что собранной карте, место
-                // в тексте - по нарисованным строкам.
+                // в тексте - по нарисованным строкам, папка броска - по прокрученному дереву.
                 self.point();
                 self.aim();
                 self.drag();
-                if scrolling && let Some(surface) = &self.surface {
+                if rolling {
+                    self.pull_tree();
+                }
+                if (scrolling || rolling)
+                    && let Some(surface) = &self.surface
+                {
                     surface.window().request_redraw();
                 }
             }
@@ -1870,6 +1891,7 @@ impl ApplicationHandler<Event> for App {
                 self.mouse.window = position;
                 self.point();
                 self.pull_tab();
+                self.pull_tree();
                 if let Some(grip) = self.mouse.grabbed {
                     self.pull(grip);
                 } else if !self.mouse.dragging {
@@ -1895,6 +1917,7 @@ impl ApplicationHandler<Event> for App {
                 // Указатель вне окна: после кадра под ним ничего нет.
                 self.mouse.window = winit::dpi::PhysicalPosition::new(-1.0, -1.0);
                 self.cancel_tab_drag();
+                self.cancel_tree_drag();
                 self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.

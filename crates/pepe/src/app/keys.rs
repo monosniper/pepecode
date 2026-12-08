@@ -117,6 +117,9 @@ impl App {
         if self.mouse.tab_drag.is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.cancel_tab_drag();
         }
+        if event.logical_key == Key::Named(NamedKey::Escape) && self.cancel_tree_drag() {
+            return;
+        }
         self.mouse.clicks.reset();
         self.problems.tip = None;
         self.hide_info();
@@ -302,6 +305,14 @@ impl App {
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
+            'a' if self.browsing && !self.find.listing => {
+                self.tree.mark_all();
+                self.redraw();
+            }
+            'c' | 'x' if self.browsing && !shift && !self.find.listing => {
+                self.clip_files(letter == 'x');
+            }
+            'v' if self.browsing && !shift && !self.find.listing => self.paste_files(),
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
                 self.say(refusal.into());
             }

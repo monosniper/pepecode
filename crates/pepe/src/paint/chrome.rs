@@ -399,6 +399,30 @@ impl Painter {
         }
     }
 
+    /// Призрак перетаскиваемых строк дерева у указателя: плашка с именем первой и числом
+    /// остальных, левый верх - `at`. Места в карте кадра не занимает.
+    pub fn tree_ghost(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        name: &str,
+        count: usize,
+        at: (f32, f32),
+    ) {
+        let more = match count {
+            0 | 1 => String::new(),
+            _ => format!("и ещё {}", count - 1),
+        };
+        let canvas = &mut canvas.above(super::Layer::Over);
+        self.chip(
+            canvas,
+            scale,
+            (at.0, at.1.round() as i32),
+            (Face::Body, name),
+            &more,
+        );
+    }
+
     /// Протягиваемая вкладка `editor` под указателем: та же вкладка над всем окном, с тенью,
     /// левый верх - `at`.
     pub fn tab_ghost(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, at: (f32, f32)) {
@@ -782,23 +806,26 @@ impl Painter {
         }
     }
 
-    /// Рисует панель файлов: видимые строки дерева. Выбранная строка выделена, пока панель
-    /// принимает клавиши (`focused`), строка файла `shown` - без фокуса; имена из `marked`
-    /// написаны цветом изменённого, с буквой M справа. Поле имени `edit` стоит в своей строке.
+    /// Рисует панель файлов: видимые строки дерева с отметками `marks`. Поле имени `edit`
+    /// стоит в своей строке.
     pub fn tree(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         (tree, edit): (&Tree, Option<TreeEdit>),
-        shown: Option<&Path>,
-        focused: bool,
-        marked: &HashSet<PathBuf>,
+        marks: TreeMarks,
     ) {
+        let TreeMarks {
+            shown,
+            focused,
+            changed: marked,
+            drop,
+            cut,
+        } = marks;
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let row_height = row_height(scale);
-        let selected = focused.then(|| tree.selected()).flatten();
         let row_left = SPACE * scale;
         let place = (row_left, width as f32 - row_left);
         let hair = super::on_frame(&theme, HAIR);
@@ -850,7 +877,8 @@ impl Painter {
             };
             if renamed.is_none() {
                 let mark = match () {
-                    _ if selected == Some(index) => Mark::Picked,
+                    _ if drop == Some(index) => Mark::Drop,
+                    _ if focused && tree.is_marked(index) => Mark::Picked,
                     _ if shown == Some(&node.path) => Mark::Shown,
                     _ => Mark::Plain,
                 };
@@ -902,7 +930,11 @@ impl Painter {
                 continue;
             }
             let changed = marked.contains(&node.path);
-            let color = if changed { theme.modified } else { theme.text };
+            let color = match () {
+                _ if cut.iter().any(|path| node.path.starts_with(path)) => theme.dim,
+                _ if changed => theme.modified,
+                _ => theme.text,
+            };
             let text_top = Face::Body.centered(top, row_height, scale);
             // Имя не заходит на букву git-состояния и край строки.
             let end = match changed {
@@ -995,6 +1027,21 @@ impl Painter {
         let text = self.fit(Face::Caption, text, room, scale);
         self.write(canvas, scale, Face::Caption, &*text, at, theme.error);
     }
+}
+
+/// Отметки строк дерева.
+#[derive(Clone, Copy)]
+pub struct TreeMarks<'a> {
+    /// Файл показанной вкладки: подложка `shown` без фокуса.
+    pub shown: Option<&'a Path>,
+    /// Клавиши у панели: выделенные строки - подложкой выбранной.
+    pub focused: bool,
+    /// Изменённые в окне просмотра: цветом изменённого, с буквой M справа.
+    pub changed: &'a HashSet<PathBuf>,
+    /// Строка папки, в которую ляжет перетаскиваемое.
+    pub drop: Option<usize>,
+    /// Вырезанные до вставки: приглушённо, со всем содержимым.
+    pub cut: &'a [PathBuf],
 }
 
 /// Поле имени в строке дерева: новое под каталогом или новое имя строки.
@@ -1559,13 +1606,19 @@ mod tests {
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
         let active = Some(Path::new("/p/a.rs"));
+        let changed = HashSet::new();
+        let marks = TreeMarks {
+            shown: active,
+            focused: false,
+            changed: &changed,
+            drop: None,
+            cut: &[],
+        };
         painter.tree(
             &mut Canvas::new(&mut pixels, WIDTH, area),
             1.0,
             (&tree, None),
-            active,
-            false,
-            &HashSet::new(),
+            marks,
         );
         let row = row_height(1.0);
         assert_eq!(row, 24);
@@ -1581,6 +1634,27 @@ mod tests {
             pixels[10 * WIDTH..][..200]
                 .iter()
                 .any(|&pixel| pixel != STATUS_BACKGROUND)
+        );
+        // Папка броска - подложкой выбранной даже без фокуса.
+        painter.begin();
+        let mut dropped = vec![0; WIDTH * HEIGHT];
+        let drop = TreeMarks {
+            drop: Some(1),
+            ..marks
+        };
+        painter.tree(
+            &mut Canvas::new(&mut dropped, WIDTH, area),
+            1.0,
+            (&tree, None),
+            drop,
+        );
+        assert_eq!(dropped[(row + 12) * WIDTH + 100], painter.theme.picked);
+        painter.begin();
+        painter.tree(
+            &mut Canvas::new(&mut pixels, WIDTH, area),
+            1.0,
+            (&tree, None),
+            marks,
         );
         // Строки оставляют места в карте кадра во всю ширину панели.
         let hit = painter.hits().at((2.0, row as f64 * 1.5));
@@ -1611,9 +1685,7 @@ mod tests {
             &mut Canvas::new(&mut pixels, WIDTH, area),
             1.0,
             (&tree, Some(edit)),
-            active,
-            false,
-            &HashSet::new(),
+            marks,
         );
         let at = |painter: &Painter, line: usize, x: f64| {
             let hit = painter.hits().at((x, (line * row) as f64 + 12.0));
@@ -1639,9 +1711,7 @@ mod tests {
             &mut Canvas::new(&mut pixels, WIDTH, area),
             1.0,
             (&tree, Some(rename)),
-            active,
-            false,
-            &HashSet::new(),
+            marks,
         );
         assert_eq!(
             at(&painter, 1, 100.0),
