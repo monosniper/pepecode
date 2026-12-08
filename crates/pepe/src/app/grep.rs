@@ -445,7 +445,7 @@ impl App {
             Some(Some(index)) => {
                 if self.find.grep.clicks.press(Instant::now(), index) > 1 {
                     self.find.grep.clicks.reset();
-                    self.open_line(index, false);
+                    self.open_line(index, self.mouse.modifiers.shift_key());
                 } else {
                     let page = self.finder_page();
                     self.pick_line(index, page);
