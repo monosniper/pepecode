@@ -193,16 +193,18 @@ impl Tree {
             .rposition(|node| node.depth == depth)
     }
 
-    /// Прокручивает дерево настолько, чтобы выбранная строка была видна целиком при `page`
-    /// видимых строках. Возвращает, сдвинулось ли оно.
-    pub fn reveal(&mut self, page: f64) -> bool {
+    /// Прокручивает дерево, чтобы выбранная строка была видна целиком при `page` видимых
+    /// строках: видная не двигается, невидная встаёт у ближнего края, с `lead` больше нуля -
+    /// на долю `lead` высоты от верха. Возвращает, сдвинулось ли оно.
+    pub fn reveal(&mut self, page: f64, lead: f64) -> bool {
         let Some(row) = self.selected().map(|row| row as f64) else {
             return false;
         };
-        let shift = if row < self.top {
-            row - self.top
-        } else {
-            (row + 1.0 - page - self.top).max(0.0)
+        let shift = match () {
+            _ if row >= self.top && row + 1.0 <= self.top + page => 0.0,
+            _ if lead > 0.0 => row - (page * lead).floor() - self.top,
+            _ if row < self.top => row - self.top,
+            _ => row + 1.0 - page - self.top,
         };
 
         self.scroll(shift, page)
@@ -509,13 +511,34 @@ mod tests {
     #[test]
     fn reveal_scrolls_to_the_selected_row() {
         let mut tree = tree();
-        assert!(!tree.reveal(2.0));
+        assert!(!tree.reveal(2.0, 0.0));
         tree.select(3);
-        assert!(tree.reveal(2.0));
+        assert!(tree.reveal(2.0, 0.0));
         assert_eq!(tree.top(), 2.0);
-        assert!(!tree.reveal(2.0));
+        assert!(!tree.reveal(2.0, 0.0));
         tree.select(0);
-        assert!(tree.reveal(2.0));
+        assert!(tree.reveal(2.0, 0.0));
         assert_eq!(tree.top(), 0.0);
+    }
+
+    #[test]
+    fn reveal_with_lead_puts_a_hidden_row_below_the_top() {
+        let mut tree = Tree::new("/p".into());
+        let names: Vec<String> = (0..30).map(|at| format!("f{at:02}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        tree.list(Path::new("/p"), entries(&names));
+        tree.select(20);
+        assert!(tree.reveal(9.0, 1.0 / 3.0));
+        assert_eq!(tree.top(), 17.0);
+        // Видная строка не двигает дерево.
+        tree.select(24);
+        assert!(!tree.reveal(9.0, 1.0 / 3.0));
+        tree.select(2);
+        assert!(tree.reveal(9.0, 1.0 / 3.0));
+        assert_eq!(tree.top(), 0.0);
+        // У конца дерева верх не уходит дальше последней строки.
+        tree.select(29);
+        assert!(tree.reveal(9.0, 1.0 / 3.0));
+        assert_eq!(tree.top(), 21.0);
     }
 }

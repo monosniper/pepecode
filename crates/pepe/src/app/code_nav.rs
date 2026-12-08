@@ -806,6 +806,10 @@ mod tests {
         let bots = root.join("Crm/Bots");
         assert!(app.split.panel > 0.0 && app.defs.told.is_none());
         assert_eq!(app.session.seek.as_ref(), Some(&bots));
+        // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
+        assert!(!app.browsing && app.session.found.as_ref() == Some(&bots));
+        app.focus(true);
+        assert!(app.session.found.is_none());
         assert!(
             app.session.unfold.contains(&bots) && app.session.unfold.contains(&root.join("Crm"))
         );

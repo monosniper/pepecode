@@ -142,7 +142,7 @@ impl App {
                 }
                 self.tree.select(row);
                 // Под каталогом - строки поля и ошибки.
-                self.tree.reveal(self.tree_page() - 2.0);
+                self.tree.reveal(self.tree_page() - 2.0, 0.0);
             }
             None => {
                 self.tree.scroll(-self.tree.top(), self.tree_page());

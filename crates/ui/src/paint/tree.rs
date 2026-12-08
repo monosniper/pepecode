@@ -185,6 +185,7 @@ impl Painter {
     ) {
         let TreeMarks {
             shown,
+            found,
             focused,
             changed: marked,
             drop,
@@ -246,7 +247,9 @@ impl Painter {
             if renamed.is_none() {
                 let mark = match () {
                     _ if drop == Some(index) => Mark::Drop,
-                    _ if focused && tree.is_marked(index) => Mark::Picked,
+                    _ if (focused || found == Some(&*node.path)) && tree.is_marked(index) => {
+                        Mark::Picked
+                    }
                     _ if shown == Some(&node.path) => Mark::Shown,
                     _ => Mark::Plain,
                 };
@@ -402,6 +405,8 @@ impl Painter {
 pub struct TreeMarks<'a> {
     /// Файл показанной вкладки: подложка `shown` без фокуса.
     pub shown: Option<&'a Path>,
+    /// Показанное в дереве (`show_in_tree`): подложкой выбранной, пока выделено, и без фокуса.
+    pub found: Option<&'a Path>,
     /// Клавиши у панели: выделенные строки - подложкой выбранной.
     pub focused: bool,
     /// Изменённые в окне просмотра: цветом изменённого, с буквой M справа.
@@ -694,6 +699,7 @@ mod tests {
         let changed = HashSet::new();
         let marks = TreeMarks {
             shown: active,
+            found: None,
             focused: false,
             changed: &changed,
             drop: None,
@@ -734,6 +740,21 @@ mod tests {
             drop,
         );
         assert_eq!(dropped[(row + 12) * WIDTH + 100], painter.theme.picked);
+        // Показанное в дереве - подложкой выбранной и без фокуса, пока выделено.
+        tree.choose("/p/src".into());
+        painter.begin();
+        let mut found = vec![0; WIDTH * HEIGHT];
+        let marks_found = TreeMarks {
+            found: Some(Path::new("/p/src")),
+            ..marks
+        };
+        painter.tree(
+            &mut Canvas::new(&mut found, WIDTH, area),
+            1.0,
+            (&tree, None),
+            marks_found,
+        );
+        assert_eq!(found[12 * WIDTH + 100], painter.theme.picked);
         painter.begin();
         painter.tree(
             &mut Canvas::new(&mut pixels, WIDTH, area),

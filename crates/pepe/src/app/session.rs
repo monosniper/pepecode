@@ -287,6 +287,8 @@ pub(super) struct Session {
     pub(super) unfold: HashSet<PathBuf>,
     /// Показываемое в дереве: к его строке дерево прокрутится, как только она появится.
     pub(super) seek: Option<PathBuf>,
+    /// Показанное в дереве: строка с подложкой выбранной и без фокуса панели, пока выбрана.
+    pub(super) found: Option<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
     pub(super) resumed: Option<PathBuf>,
     /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
@@ -316,6 +318,7 @@ impl Default for Session {
             touched: false,
             unfold: HashSet::new(),
             seek: None,
+            found: None,
             resumed: None,
             order: Vec::new(),
             cut: None,
