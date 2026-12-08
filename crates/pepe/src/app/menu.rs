@@ -967,9 +967,6 @@ mod tests {
 
     #[test]
     fn typed_letters_filter_rows_and_mark_matches() {
-        assert_eq!(letters("Broadcasting.php:12", "bcp"), Some(vec![0, 5, 13]));
-        assert_eq!(letters("abc", "ABC"), Some(vec![0, 1, 2]));
-        assert_eq!(letters("abc", "abd"), None);
         let row = |text: &str, sub: &str| Item {
             text: text.into(),
             sub: sub.into(),

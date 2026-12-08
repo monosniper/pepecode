@@ -443,6 +443,28 @@ mod tests {
     }
 
     #[test]
+    fn focus_ring_is_accent_around_a_gap_of_the_surface() {
+        let painter = Painter::new();
+        let theme = painter.theme;
+        let width = 100;
+        let mut pixels = vec![0; width * 60];
+        let rect = Rect {
+            left: 20.0,
+            top: 10,
+            width: 60.0,
+            height: 32,
+        };
+        let canvas = &mut crate::paint::tests::whole(&mut pixels, width);
+        painter.focus_ring(canvas, 1.0, rect, 6.0, theme.raised);
+        let at = |x: usize| pixels[26 * width + x];
+        // Зазор в пиксель цветом поверхности, дальше кольцо `accent` шириной в два.
+        assert_eq!(
+            (at(19), at(18), at(17), at(16)),
+            (theme.raised, theme.accent, theme.accent, 0)
+        );
+    }
+
+    #[test]
     fn chip_without_hint_is_as_wide_as_its_text() {
         let mut painter = Painter::new();
         let theme = painter.theme;

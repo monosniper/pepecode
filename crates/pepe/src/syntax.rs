@@ -1270,10 +1270,8 @@ mod tests {
     fn php_snippet_is_colored_without_its_opening_tag() {
         let enabled = [true; Language::MODULES.len()];
         let line = line_colors(Path::new("a.php"), "$x = 'a';", &enabled);
-        assert_eq!(
-            line.first().map(|&(start, end, _)| (start, end)),
-            Some((0, 2))
-        );
+        let variable = Class::of("variable").unwrap();
+        assert_eq!(line.first(), Some(&(0, 2, variable)));
         assert!(
             line_colors(Path::new("a.php"), "$x", &[false; Language::MODULES.len()]).is_empty()
         );
