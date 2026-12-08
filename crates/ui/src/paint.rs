@@ -298,6 +298,8 @@ pub struct Painter {
     hover: Target,
     /// Карта попаданий кадра.
     hits: Hits,
+    /// Ожидание подсказки под указателем.
+    tip_wait: kit::TipWait,
     /// Рисуется другая панель редактора: её элементы в карту не попадают.
     mute: bool,
     /// Поля ввода кадра в пикселях окна: место для попадания в символ.
@@ -356,6 +358,7 @@ impl Painter {
             logo_scaled: None,
             hover: Target::Nothing,
             hits: Hits::default(),
+            tip_wait: kit::TipWait::default(),
             mute: false,
             fields: Vec::new(),
             document: markdown::Document::default(),

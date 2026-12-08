@@ -1,5 +1,7 @@
 //! Плашка-подсказка (`Lift::Chip`) и подсказка кнопки под указателем из карты кадра.
 
+use std::time::Instant;
+
 use super::{
     Canvas, Layer,
     float::{Lift, anchor},
@@ -72,13 +74,17 @@ impl Painter {
     }
 
     /// Подсказка элемента под указателем из карты кадра поверх всего на холсте окна `canvas`:
-    /// у кнопки (`Tip::Button`) - плашка справа от неё, строка (`Tip::Text`) - под элементом.
-    pub fn button_tip(&mut self, canvas: &mut Canvas, scale: f32) {
-        let Some((rect, tip)) =
-            (self.hits().find(self.hover)).and_then(|hit| Some((hit.rect, hit.tip.clone()?)))
-        else {
-            return;
-        };
+    /// у кнопки (`Tip::Button`) - плашка справа от неё, строка (`Tip::Text`) - под элементом,
+    /// когда выйдет задержка вида подсказки от наведения. Пока она не вышла, возвращает, когда
+    /// нужен кадр с подсказкой; `now` - время кадра.
+    pub fn button_tip(&mut self, canvas: &mut Canvas, scale: f32, now: Instant) -> Option<Instant> {
+        let hit = (self.hits().find(self.hover)).and_then(|hit| Some((hit.rect, hit.tip.clone()?)));
+        let under = hit.as_ref().map(|(_, tip)| (self.hover, tip));
+        let at = self.tip_wait.due(under, now)?;
+        if at > now {
+            return Some(at);
+        }
+        let (rect, tip) = hit?;
         match tip {
             Tip::Button { name, key } => {
                 let tall = size(CHIP, scale) as i32;
@@ -98,6 +104,8 @@ impl Painter {
             }
             Tip::Problem { .. } => {}
         }
+
+        None
     }
 }
 
@@ -143,7 +151,7 @@ mod tests {
                 key: "· Alt+1",
             };
             painter.tip(Target::Rail, tip.clone());
-            painter.button_tip(canvas, 1.0);
+            painter.button_tip(canvas, 1.0, Instant::now());
             assert_eq!(painter.hits().aim((20.0, 30.0)).tip, Some(tip));
         };
         frame(&mut painter, &mut pixels, false);
