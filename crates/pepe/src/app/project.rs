@@ -679,10 +679,10 @@ fn read_view(path: &Path, proxy: &super::Proxy) {
         ViewKind::Archive(format) => {
             let _ = proxy.send_event(Event::ArchiveOpened(path.to_owned(), format));
             let (path, proxy) = (path.to_owned(), proxy.clone());
-            thread::spawn(move || {
+            proxy.spawn(move || {
                 let listing = crate::archive::list(&path, format);
                 let target = crate::archive::target_name(&path);
-                let _ = proxy.send_event(Event::ArchiveListed(path, listing, target));
+                Event::ArchiveListed(path, listing, target)
             });
         }
         ViewKind::Pdf => {

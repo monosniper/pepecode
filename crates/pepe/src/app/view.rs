@@ -10,7 +10,6 @@ use std::{
 
 use super::{App, archives::ArchiveView, pdfview::PdfView};
 use crate::{
-    archive,
     paint::{self, Icon, Notice, Zoom},
     picture::Picture,
     util::plural,
@@ -246,7 +245,7 @@ impl App {
     fn bytes_of(&self, path: &Path) -> Option<String> {
         let (_, bytes) = self.file_ops.stamps.get(path)?;
 
-        Some(archive::size(*bytes))
+        Some(crate::util::size(*bytes))
     }
 
     /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла -

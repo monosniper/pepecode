@@ -51,11 +51,14 @@ impl ArchiveView {
     /// распаковки.
     pub(super) fn summary(&self, bytes: Option<u64>) -> String {
         let mut facts = vec![self.format.name().to_owned()];
-        facts.extend(bytes.map(archive::size));
+        facts.extend(bytes.map(crate::util::size));
         if let Some(Ok(listing)) = &self.listing {
             let noun = crate::util::plural(listing.count, ["файл", "файла", "файлов"]);
             facts.push(format!("{} {noun}", listing.count));
-            facts.push(format!("{} после распаковки", archive::size(listing.size)));
+            facts.push(format!(
+                "{} после распаковки",
+                crate::util::size(listing.size)
+            ));
         }
 
         facts.join(" · ")

@@ -161,7 +161,7 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
     entries.sort();
     entries.truncate(SHOWN);
     let entries = (entries.into_iter())
-        .map(|(name, bytes)| (name, self::size(bytes)))
+        .map(|(name, bytes)| (name, crate::util::size(bytes)))
         .collect();
 
     Ok(Listing {
@@ -169,21 +169,6 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
         count,
         size,
     })
-}
-
-/// Размер в байтах, как его пишет файловый менеджер.
-pub fn size(bytes: u64) -> String {
-    let units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
-    let (mut value, mut unit) = (bytes as f64, 0);
-    while value >= 1024.0 && unit + 1 < units.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-
-    match unit {
-        0 => format!("{bytes} Б"),
-        _ => format!("{value:.1} {}", units[unit]),
-    }
 }
 
 /// Папка для распаковки: рядом с архивом, по его имени без расширения; занятое имя - с `-2`...
@@ -342,13 +327,6 @@ mod tests {
         assert_eq!(target(&place.join("a.b.zip")), place.join("a.b"));
         assert_eq!(target(&place.join("README")), place.join("README"));
         assert_eq!(target(&place.join(".zip")), place.join("архив"));
-    }
-
-    #[test]
-    fn sizes_read_like_a_file_manager() {
-        assert_eq!(size(512), "512 Б");
-        assert_eq!(size(1536), "1.5 КБ");
-        assert_eq!(size(56 << 20), "56.0 МБ");
     }
 
     #[test]
