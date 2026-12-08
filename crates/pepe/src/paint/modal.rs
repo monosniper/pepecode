@@ -4,8 +4,10 @@
 //! кнопок: тихие и опасная слева, вторичная и основная справа, выбранная клавишами - в кольце.
 
 use super::{
-    Area, Canvas, FILL_HOVER, Face, Icon, Layer, Painter, Rect, Size, Target, blend, button::Ghost,
-    float::Lift, hits, size,
+    Area, Canvas, FILL_HOVER, Face, Icon, Layer, Painter, Rect, Size, Target, blend,
+    button::{Fill, Ghost, Solid},
+    float::Lift,
+    hits, size,
 };
 
 /// Размеры доски при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка
@@ -26,6 +28,7 @@ const FOOT_GAP: f32 = 20.0;
 const BUTTON: f32 = 32.0;
 const BUTTON_SMALL: f32 = 28.0;
 const BUTTON_GAP: f32 = 8.0;
+const QUIET_PAD: f32 = 12.0;
 
 /// Вид кнопки окошка.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,11 +109,6 @@ struct Place {
     enter: bool,
 }
 
-/// Ширина места под клавишу Enter на кнопке и отступ до неё.
-fn enter_room(painter: &mut Painter, scale: f32) -> f32 {
-    painter.kbd_width("Enter", scale) + 6.0 * scale
-}
-
 impl Painter {
     fn place(&mut self, scale: f32, dialog: &Dialog, area: Area) -> Place {
         let width = (dialog.width * scale)
@@ -153,15 +151,14 @@ impl Painter {
         let foot = top + (height - (PAD_BOTTOM + BUTTON) * scale) as i32;
         let enter = matches!(dialog.focus, Focus::Button(index)
             if dialog.buttons.get(index).is_some_and(|(_, role)| *role == Role::Primary));
-        let enter_room = enter_room(self, scale);
         let mut sizes: Vec<f32> = (dialog.buttons.iter().enumerate())
-            .map(|(index, (label, role))| {
-                let pad = if role.left() { 12.0 } else { 16.0 };
-                let kbd = match enter && dialog.focus == Focus::Button(index) {
-                    true => enter_room,
-                    false => 0.0,
-                };
-                self.measure(Face::Strong, label, scale) + 2.0 * pad * scale + kbd
+            .map(|(index, (label, role))| match role.left() {
+                true => self.measure(Face::Strong, label, scale) + 2.0 * QUIET_PAD * scale,
+                false => {
+                    let key = enter && dialog.focus == Focus::Button(index);
+                    let key = key.then_some("Enter");
+                    self.solid_width(scale, BUTTON, (None, label, key))
+                }
             })
             .collect();
         // Тихие и опасная - от левого края, остальные прижаты к правому.
@@ -211,18 +208,6 @@ impl Painter {
             buttons: places,
             enter,
         }
-    }
-
-    /// Кольцо фокуса (`focus-ring`) вокруг места `rect` со скруглением `radius` на поверхности
-    /// `surface`.
-    fn focus_ring(&self, canvas: &mut Canvas, scale: f32, rect: Rect, radius: f32, surface: u32) {
-        let ring = 3.0 * scale;
-        let outer = rect.height + 2 * ring as usize;
-        let glow = (rect.left - ring, rect.right() + ring);
-        let top = rect.top - ring as i32;
-        canvas.round(glow, top, outer, radius + ring, self.theme.accent);
-        let gap = (rect.left - 1.0, rect.right() + 1.0);
-        canvas.round(gap, rect.top - 1, rect.height + 2, radius + 1.0, surface);
     }
 
     /// Рисует окошко `dialog` над затемнённым холстом: под ним ничего не нажимается.
@@ -275,7 +260,7 @@ impl Painter {
                 role: hits::Role::Button,
                 disabled: false,
             };
-            self.icon_button(canvas, scale, Icon::X, ghost, false);
+            self.icon_button(canvas, scale, (Icon::X, theme.dim), ghost, false);
         }
         let line = size(BODY_LINE, scale);
         let body = head + (head_tall as f32 + HEAD_GAP * scale) as i32;
@@ -316,15 +301,12 @@ impl Painter {
         for (index, (rect, &(label, role))) in place.buttons.iter().zip(dialog.buttons).enumerate()
         {
             let target = Target::Modal(ModalSpot::Button(index));
-            let hovered = self.hover == target;
-            let radius = 6.0 * scale;
-            let focused = dialog.focus == Focus::Button(index);
-            if focused {
-                self.focus_ring(canvas, scale, *rect, radius, theme.raised);
-            }
-            let span = (rect.left, rect.right());
-            let color = match role {
+            let focus = dialog.focus == Focus::Button(index);
+            let kind = match role {
                 Role::Quiet | Role::Danger => {
+                    if focus {
+                        self.focus_ring(canvas, scale, *rect, 6.0 * scale, theme.raised);
+                    }
                     let ghost = Ghost {
                         rect: *rect,
                         radius: 6.0,
@@ -334,73 +316,32 @@ impl Painter {
                         disabled: false,
                     };
                     let color = self.ghost(canvas, scale, ghost, false, theme.text);
-                    if role == Role::Danger {
+                    let color = if role == Role::Danger {
                         theme.error
                     } else {
                         color
-                    }
-                }
-                Role::Secondary => {
-                    self.hit(canvas, *rect, target, hits::Role::Button);
-                    canvas.round(span, rect.top, rect.height, radius, theme.control);
-                    let fill = match hovered {
-                        true => blend(theme.raised, theme.text, FILL_HOVER),
-                        false => theme.raised,
                     };
-                    let inner = (rect.left + 1.0, rect.right() - 1.0);
-                    canvas.round(inner, rect.top + 1, rect.height - 2, radius - 1.0, fill);
-                    theme.text
+                    let top = Face::Strong.centered(rect.top, rect.height, scale);
+                    let at = (rect.left + QUIET_PAD * scale, top);
+                    self.write(canvas, scale, Face::Strong, label, at, color);
+                    continue;
                 }
-                Role::Primary => {
-                    self.hit(canvas, *rect, target, hits::Role::Button);
-                    let fill = match hovered {
-                        true => theme.primary_hover,
-                        false => theme.primary,
-                    };
-                    canvas.round(span, rect.top, rect.height, radius, fill);
-                    theme.on_primary
-                }
+                Role::Secondary => Fill::Secondary,
+                Role::Primary => Fill::Primary,
             };
-            let pad = if role.left() { 12.0 } else { 16.0 } * scale;
-            let text_top = Face::Strong.centered(rect.top, rect.height, scale);
-            let at = (rect.left + pad, text_top);
-            let wrote = self.write(canvas, scale, Face::Strong, label, at, color);
-            if focused && place.enter && role == Role::Primary {
-                let fill = if hovered {
-                    theme.primary_hover
-                } else {
-                    theme.primary
-                };
-                let spot = (at.0 + wrote + 6.0 * scale, rect.top, rect.height);
-                self.enter_key(canvas, scale, spot, fill);
-            }
+            let solid = Solid {
+                rect: *rect,
+                kind,
+                surface: theme.raised,
+                target,
+                disabled: false,
+                focus,
+                sign: None,
+                label,
+                key: (focus && place.enter && role == Role::Primary).then_some("Enter"),
+            };
+            self.solid(canvas, scale, solid);
         }
-    }
-
-    /// Клавиша Enter на основной кнопке: обводка и надпись цветом надписи кнопки, приглушённо.
-    fn enter_key(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (x, top, height): (f32, i32, usize),
-        fill: u32,
-    ) {
-        let theme = self.theme;
-        let width = self.kbd_width("Enter", scale);
-        let tall = size(18.0, scale);
-        let y = top + (height as i32 - tall as i32) / 2;
-        let edge = blend(fill, theme.on_primary, 0xb3);
-        canvas.round((x, x + width), y, tall, 4.0 * scale, edge);
-        canvas.round(
-            (x + 1.0, x + width - 1.0),
-            y + 1,
-            tall - 2,
-            3.0 * scale,
-            fill,
-        );
-        let pad = (width - self.measure(Face::Small, "Enter", scale)) / 2.0;
-        let at = (x + pad, Face::Small.centered(y, tall, scale));
-        self.write(canvas, scale, Face::Small, "Enter", at, edge);
     }
 
     /// Список файлов с флажками в рамке (`rb-files`) с верхом `top` и шириной `width`.
@@ -417,9 +358,8 @@ impl Painter {
         let row = size(ROW, scale);
         let height = dialog.checks.len() * row + 2 * pad as usize;
         let span = (x, x + width);
-        canvas.round(span, top, height, 10.0 * scale, theme.hair);
-        let inner = (x + 1.0, x + width - 1.0);
-        canvas.round(inner, top + 1, height - 2, 9.0 * scale, theme.inset);
+        let ring = (10.0 * scale, 1.0);
+        canvas.ringed(span, (top, height), ring, (theme.hair, theme.inset));
         let check = size(CHECK, scale);
         for (index, item) in dialog.checks.iter().enumerate() {
             let y = top + pad as i32 + (index * row) as i32;
@@ -474,9 +414,8 @@ impl Painter {
                 );
             } else {
                 let edge = if hovered { theme.dim } else { theme.control };
-                canvas.round(span, box_top, check, 4.0 * scale, edge);
-                let inner = (box_left + 1.0, box_left + check as f32 - 1.0);
-                canvas.round(inner, box_top + 1, check - 2, 3.0 * scale, theme.inset);
+                let ring = (4.0 * scale, 1.0);
+                canvas.ringed(span, (box_top, check), ring, (edge, theme.inset));
             }
             let text_left = box_left + check as f32 + 8.0 * scale;
             let text_top = Face::Body.centered(y, row, scale);

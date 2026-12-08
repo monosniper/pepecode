@@ -1154,6 +1154,7 @@ impl App {
                 self.painter.splitter(&mut whole, scale, place, grip, tip);
             }
         }
+        self.painter.button_tip(&mut whole, scale);
         if let Some((section, row, rows, file)) = &setup {
             let form = paint::Form {
                 sections: &setup::SECTIONS,

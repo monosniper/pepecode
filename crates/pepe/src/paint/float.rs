@@ -1,7 +1,10 @@
 //! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
 //! поиска по проекту; общие части окошек: клавиша-подсказка, подвал с клавишами.
 
-use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, blend, canvas::Mask, size};
+use super::{
+    Canvas, FILL_ACTIVE, FILL_HOVER, Face, Layer, Painter, Rect, blend, canvas::Mask, hits::Tip,
+    size,
+};
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +62,14 @@ const SCRIM: (u32, u32) = (0x8c, 0x47);
 /// Высота клавиши-подсказки, её поля и скругление (`Kbd`).
 const KBD: f32 = 18.0;
 const KBD_PAD: f32 = 4.0;
+/// Доля цвета надписи в клавише на основной кнопке (`opacity: .7`).
+const KBD_ON: u32 = 0xb3;
+/// Кольцо фокуса от края элемента: зазор 1 и кольцо 2.
+const FOCUS: f32 = 3.0;
+/// Плашка-подсказка: высота, поля, промежуток между текстом и подписью.
+pub const CHIP: f32 = 24.0;
+const CHIP_PAD: f32 = 8.0;
+const CHIP_GAP: f32 = 6.0;
 /// Подвал списка (`pc-list-foot`): высота, поля, промежуток между пунктами.
 pub const FOOT: f32 = 28.0;
 const FOOT_PAD: f32 = 12.0;
@@ -180,32 +191,111 @@ impl Painter {
     }
 
     /// Рисует клавишу-подсказку `key` с левым краем `x`, посередине полосы с верхом `top` и
-    /// высотой `height`; возвращает её ширину.
+    /// высотой `height`; возвращает её ширину. На основной кнопке с заливкой `on` клавиша -
+    /// обводка и надпись цветом надписи кнопки, приглушённо.
     pub(super) fn kbd(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         key: &str,
         (x, top, height): (f32, i32, usize),
+        on: Option<u32>,
     ) -> f32 {
         let pad = KBD_PAD * scale;
         let width = self.measure(Face::Small, key, scale) + 2.0 * pad;
         let tall = size(KBD, scale);
         let y = top + (height as i32 - tall as i32) / 2;
-        canvas.round((x, x + width), y, tall, pad, self.raised_hover());
         let ring = size(1.0, scale);
-        let hair = self.raised_hair();
-        canvas.fill(
-            x + pad,
-            x + width - pad,
-            y + (tall - ring) as i32,
-            ring,
-            hair,
-        );
+        let color = match on {
+            Some(fill) => {
+                let edge = blend(fill, self.theme.on_primary, KBD_ON);
+                canvas.ringed((x, x + width), (y, tall), (pad, ring as f32), (edge, fill));
+                edge
+            }
+            None => {
+                canvas.round((x, x + width), y, tall, pad, self.raised_hover());
+                let bottom = y + (tall - ring) as i32;
+                canvas.fill(x + pad, x + width - pad, bottom, ring, self.raised_hair());
+                self.theme.dim
+            }
+        };
         let at = (x + pad, Face::Small.centered(y, tall, scale));
-        self.write(canvas, scale, Face::Small, key, at, self.theme.dim);
+        self.write(canvas, scale, Face::Small, key, at, color);
 
         width
+    }
+
+    /// Кольцо фокуса (`focus-ring`) вокруг места `rect` со скруглением `radius` в пикселях на
+    /// поверхности `under`: зазор в пиксель цветом поверхности и кольцо `accent` в 2 пикселя.
+    /// Рисуется до самого элемента: он ложится поверх.
+    pub(super) fn focus_ring(
+        &self,
+        canvas: &mut Canvas,
+        scale: f32,
+        rect: Rect,
+        radius: f32,
+        under: u32,
+    ) {
+        let ring = size(FOCUS, scale);
+        let edges = (rect.left - ring as f32, rect.right() + ring as f32);
+        let place = (rect.top - ring as i32, rect.height + 2 * ring);
+        let gap = size(1.0, scale) as f32;
+        let accent = self.theme.accent;
+        canvas.ringed(
+            edges,
+            place,
+            (radius + ring as f32, ring as f32 - gap),
+            (accent, under),
+        );
+    }
+
+    /// Плашка-подсказка (`Lift::Chip`) с левым верхним углом `at`: текст `text` начертанием
+    /// `face` и приглушённая подпись `hint` через промежуток.
+    pub(super) fn chip(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        at: (f32, i32),
+        (face, text): (Face, &str),
+        hint: &str,
+    ) {
+        let (pad, space) = (CHIP_PAD * scale, CHIP_GAP * scale);
+        let wide =
+            self.measure(face, text, scale) + space + self.measure(Face::Caption, hint, scale);
+        let tall = size(CHIP, scale);
+        let rect = Rect {
+            left: at.0.round(),
+            top: at.1,
+            width: (wide + 2.0 * pad).round(),
+            height: tall,
+        };
+        self.float(canvas, scale, rect, Lift::Chip);
+        let x = rect.left + pad;
+        let at = (x, face.centered(rect.top, tall, scale));
+        let wrote = self.write(canvas, scale, face, text, at, self.theme.text);
+        let at = (
+            x + wrote + space,
+            Face::Caption.centered(rect.top, tall, scale),
+        );
+        self.write(canvas, scale, Face::Caption, hint, at, self.theme.dim);
+    }
+
+    /// Подсказка кнопки под указателем из карты кадра (`Tip::Button`): плашка справа от кнопки
+    /// поверх всего на холсте окна `canvas`.
+    pub fn button_tip(&mut self, canvas: &mut Canvas, scale: f32) {
+        let Some((rect, name, key)) = self.hits().find(self.hover).and_then(|hit| match hit.tip {
+            Some(Tip::Button { name, key }) => Some((hit.rect, name, key)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let tall = size(CHIP, scale) as i32;
+        let at = (
+            rect.right() + CHIP_GAP * scale,
+            rect.top + (rect.height as i32 - tall) / 2,
+        );
+        let canvas = &mut canvas.above(Layer::Over);
+        self.chip(canvas, scale, at, (Face::Caption, name), key);
     }
 
     /// Ширина клавиши-подсказки `key`.
@@ -230,7 +320,7 @@ impl Painter {
         let top = Face::Caption.centered(rect.top, rect.height, scale);
         let mut x = rect.left + pad;
         for (key, text) in keys {
-            x += self.kbd(canvas, scale, key, (x, rect.top, rect.height)) + 4.0 * scale;
+            x += self.kbd(canvas, scale, key, (x, rect.top, rect.height), None) + 4.0 * scale;
             x += self.write(canvas, scale, Face::Caption, text, (x, top), theme.dim) + gap;
         }
         let width = self.measure(Face::Caption, aside, scale);
@@ -242,7 +332,7 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paint::Area;
+    use crate::paint::{Area, Target};
 
     #[test]
     fn shadow_darkens_around_the_shape_and_scrim_spares_the_hole() {
@@ -269,6 +359,68 @@ mod tests {
         assert!((0x7c..=0x80).contains(&(at(&pixels, 2, 2) & 0xff)));
         // Угол дыры скруглён: его самый край затемнён.
         assert!(at(&pixels, 20, 20) & 0xff < 0xff);
+    }
+
+    #[test]
+    fn button_tip_comes_from_the_map_right_of_the_lit_button() {
+        let mut painter = Painter::new();
+        let theme = painter.theme;
+        let width = 300;
+        let mut pixels = vec![theme.chrome; width * 60];
+        let rect = Rect {
+            left: 10.0,
+            top: 20,
+            width: 24.0,
+            height: 24,
+        };
+        let frame = |painter: &mut Painter, pixels: &mut [u32], lit: bool| {
+            painter.hover(if lit { Target::Rail } else { Target::Nothing });
+            painter.begin();
+            let canvas = &mut crate::paint::tests::whole(pixels, width);
+            painter.hit(canvas, rect, Target::Rail, crate::paint::hits::Role::Button);
+            let tip = Tip::Button {
+                name: "Файлы",
+                key: "· Alt+1",
+            };
+            painter.tip(Target::Rail, tip.clone());
+            painter.button_tip(canvas, 1.0);
+            assert_eq!(painter.hits().aim((20.0, 30.0)).tip, Some(tip));
+        };
+        frame(&mut painter, &mut pixels, false);
+        assert!(pixels.iter().all(|&pixel| pixel == theme.chrome));
+        frame(&mut painter, &mut pixels, true);
+        // Плашка - справа от кнопки на её высоте, кнопку не закрывает.
+        let x = (rect.right() + CHIP_GAP + 4.0) as usize;
+        assert_eq!(pixels[32 * width + x], theme.raised);
+        assert_eq!(pixels[32 * width + 20], theme.chrome);
+    }
+
+    #[test]
+    fn tip_goes_only_to_the_element_just_left() {
+        let mut painter = Painter::new();
+        let mut pixels = vec![0; 100 * 40];
+        let canvas = crate::paint::tests::whole(&mut pixels, 100);
+        let rect = Rect {
+            left: 0.0,
+            top: 0,
+            width: 20.0,
+            height: 20,
+        };
+        painter.begin();
+        painter.hit(
+            &canvas,
+            rect,
+            Target::Footer,
+            crate::paint::hits::Role::Button,
+        );
+        let tip = Tip::Button {
+            name: "a",
+            key: "b",
+        };
+        painter.tip(Target::Rail, tip.clone());
+        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, None);
+        painter.tip(Target::Footer, tip.clone());
+        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, Some(tip));
     }
 }
 

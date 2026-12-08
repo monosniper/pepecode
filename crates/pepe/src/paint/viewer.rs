@@ -1,7 +1,7 @@
 //! Общие части вкладок просмотра: полоса над просмотром (имя, сведения, кнопки), пилюля
 //! сведений в углу и надпись посреди просмотра (нетекстовый файл, ход и ошибки загрузки).
 
-use super::{Canvas, Face, Painter, Rect, Target, float::Lift, hits::Role, size};
+use super::{Canvas, Face, Painter, Rect, Target, button::Ghost, float::Lift, hits::Role, size};
 use super::{Icon, Size};
 
 /// Высота полосы над просмотром (`size-head`).
@@ -10,10 +10,8 @@ pub const VIEW_BAR: f32 = 36.0;
 const BAR_LEFT: f32 = 12.0;
 const BAR_RIGHT: f32 = 6.0;
 const BAR_GAP: f32 = 4.0;
-/// Кнопка полосы (`pc-btn-sm`): высота, поля, промежуток значка и подписи.
+/// Высота кнопки полосы (`pc-btn-sm`).
 const BUTTON: f32 = 24.0;
-const BUTTON_PAD: f32 = 8.0;
-const BUTTON_GAP: f32 = 6.0;
 /// Пилюля сведений: отступ от угла просмотра, высота, поля.
 const PILL_AT: f32 = 12.0;
 const PILL: f32 = 24.0;
@@ -50,10 +48,7 @@ impl Painter {
         let mut right = width as f32 - BAR_RIGHT * scale;
         let mut places: Vec<_> = (bar.actions.iter().rev())
             .map(|&(_, label)| {
-                let inner = Size::S16.width(scale)
-                    + BUTTON_GAP * scale
-                    + self.measure(Face::Caption, label, scale);
-                let wide = inner + 2.0 * BUTTON_PAD * scale;
+                let wide = self.labeled_width(Face::Caption, label, scale);
                 right -= wide;
                 let place = Rect {
                     left: right,
@@ -130,18 +125,21 @@ impl Painter {
             }
         }
         for (index, (place, &(sign, label))) in places.iter().zip(bar.actions).enumerate() {
-            self.hit(canvas, *place, Target::Bar(index), Role::Button);
-            if self.hover == Target::Bar(index) {
-                let edges = (place.left, place.right());
-                canvas.round(edges, place.top, place.height, 4.0 * scale, theme.hover);
-            }
-            let x = place.left + BUTTON_PAD * scale;
-            let icon = Size::S16.top(place.top, place.height, scale);
-            self.icons
-                .draw(canvas, scale, sign, Size::S16, (x, icon), theme.text);
-            let x = x + Size::S16.width(scale) + BUTTON_GAP * scale;
-            let y = Face::Caption.centered(place.top, place.height, scale);
-            self.write(canvas, scale, Face::Caption, label, (x, y), theme.text);
+            let ghost = Ghost {
+                rect: *place,
+                radius: 4.0,
+                surface: theme.background,
+                target: Target::Bar(index),
+                role: Role::Button,
+                disabled: false,
+            };
+            self.labeled_button(
+                canvas,
+                scale,
+                (sign, label, Face::Caption),
+                ghost,
+                theme.text,
+            );
         }
     }
 

@@ -2,13 +2,10 @@
 //! курсором, рамка по состоянию (`pc-field`: покой, наведение, фокус) и попадание указателя.
 //! Поле само оставляет своё место в карте кадра с текстовым указателем.
 
-use super::{Canvas, Face, Painter, Rect, Target, blend, hits::Role, labels, size};
+use super::{Canvas, Face, Painter, Rect, Target, hits::Role, labels, size};
 
 /// Курсор поля - брусок шириной 2.
 const CARET: f32 = 2.0;
-/// Мягкое кольцо фокуса вокруг рамки (`snout-row`): ширина и доля `accent`.
-const HALO: f32 = 3.0;
-const HALO_ALPHA: u32 = 0x29;
 
 /// Поле ввода для отрисовки: текст, курсор (`None` - поле не правится) и выделение, номера
 /// символов.
@@ -80,40 +77,18 @@ impl Painter {
         let lit = self.hover == target;
         if let Some(frame) = spot.frame {
             let radius = frame.radius * scale;
-            let tone = match look.error {
-                true => theme.error,
-                false => theme.accent,
-            };
             if look.focus {
-                let halo = size(HALO, scale);
-                canvas.round(
-                    (rect.left - halo as f32, rect.right() + halo as f32),
-                    rect.top - halo as i32,
-                    rect.height + 2 * halo,
-                    radius + halo as f32,
-                    blend(frame.under, tone, HALO_ALPHA),
-                );
+                self.focus_ring(canvas, scale, rect, radius, frame.under);
             }
-            let edge = match (look.focus || look.error, lit) {
-                (true, _) => tone,
+            let edge = match (look.error, lit) {
+                (true, _) => theme.error,
                 (false, true) => theme.dim,
                 _ => theme.control,
             };
-            canvas.round(
-                (rect.left, rect.right()),
-                rect.top,
-                rect.height,
-                radius,
-                edge,
-            );
-            let ring = size(1.0, scale);
-            canvas.round(
-                (rect.left + ring as f32, rect.right() - ring as f32),
-                rect.top + ring as i32,
-                rect.height.saturating_sub(2 * ring),
-                (radius - ring as f32).max(0.0),
-                theme.inset,
-            );
+            let ring = (radius, size(1.0, scale) as f32);
+            let place = (rect.top, rect.height);
+            let edges = (rect.left, rect.right());
+            canvas.ringed(edges, place, ring, (edge, theme.inset));
         }
         let face = spot.face;
         let (x, width) = spot.text;
@@ -326,7 +301,7 @@ mod tests {
         );
         assert_eq!(rest, (theme.control, theme.raised));
         assert_eq!(lit.0, theme.dim);
-        assert_eq!(focus.0, theme.accent);
-        assert_ne!(focus.1, theme.raised);
+        // В фокусе рамка - по наведению, снаружи кольцо фокуса (`focus-ring`).
+        assert_eq!(focus, (theme.dim, theme.accent));
     }
 }

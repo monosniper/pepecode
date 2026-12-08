@@ -142,11 +142,16 @@ impl Hit {
     }
 }
 
-/// Подсказка элемента: текст и ошибка ли это (текст красный).
+/// Подсказка элемента.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Tip {
-    pub text: Arc<str>,
-    pub error: bool,
+pub enum Tip {
+    /// Замечание карточкой `info`: текст и ошибка ли это (текст красный).
+    Problem { text: Arc<str>, error: bool },
+    /// Кнопка: название и клавиша плашкой справа от неё (`Painter::button_tip`).
+    Button {
+        name: &'static str,
+        key: &'static str,
+    },
 }
 
 /// Что под указателем: нажимаемый элемент (`Target::Nothing` над частью окна, отключённым и
@@ -250,6 +255,13 @@ impl Painter {
         tip: Tip,
     ) {
         self.put(canvas, rect, (target, role, false), Some(tip));
+    }
+
+    /// Подсказка `tip` к последнему оставленному в карте элементу, если это `target`.
+    pub(super) fn tip(&mut self, target: Target, tip: Tip) {
+        if let Some(hit) = self.hits.hits.last_mut().filter(|hit| hit.target == target) {
+            hit.tip = Some(tip);
+        }
     }
 
     fn put(

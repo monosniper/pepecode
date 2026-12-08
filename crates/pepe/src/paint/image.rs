@@ -16,11 +16,9 @@ const DOCK: f32 = 36.0;
 const DOCK_BOTTOM: f32 = 16.0;
 const DOCK_PAD: f32 = 4.0;
 const DOCK_GAP: f32 = 2.0;
-/// Кнопка-значок 24, поле процентов 52x28, поля кнопки "Вписать", черта с полями 4.
+/// Кнопка-значок 24, поле процентов 52x28, черта с полями 4.
 const DOCK_BUTTON: f32 = 24.0;
 const PERCENT: (f32, f32) = (52.0, 28.0);
-const FIT_PAD: f32 = 8.0;
-const FIT_GAP: f32 = 6.0;
 const RULE: f32 = 9.0;
 const FIT: &str = "Вписать";
 /// Кнопка проигрывания: диаметр.
@@ -98,10 +96,7 @@ impl Painter {
     ) -> (Rect, [Rect; ZOOM_BUTTONS]) {
         let dock = size(DOCK, scale);
         let button = size(DOCK_BUTTON, scale);
-        let fit = 2.0 * FIT_PAD * scale
-            + Size::S16.width(scale)
-            + FIT_GAP * scale
-            + self.measure(Face::Caption, FIT, scale);
+        let fit = self.labeled_width(Face::Caption, FIT, scale);
         let gap = DOCK_GAP * scale;
         let widths = [button as f32, PERCENT.0 * scale, button as f32, fit];
         let inner: f32 = widths.iter().sum::<f32>() + 2.0 * gap + RULE * scale;
@@ -155,8 +150,20 @@ impl Painter {
             },
         };
         let [minus, percent, plus, fit] = places;
-        self.icon_button(canvas, scale, Icon::Minus, ghost(minus, 4.0, 0), false);
-        self.icon_button(canvas, scale, Icon::Plus, ghost(plus, 4.0, 2), false);
+        self.icon_button(
+            canvas,
+            scale,
+            (Icon::Minus, theme.dim),
+            ghost(minus, 4.0, 0),
+            false,
+        );
+        self.icon_button(
+            canvas,
+            scale,
+            (Icon::Plus, theme.dim),
+            ghost(plus, 4.0, 2),
+            false,
+        );
         self.ghost(canvas, scale, ghost(percent, 6.0, 1), false, theme.text);
         let label = format!("{:.0}%", zoom * 100.0);
         let wide = self.measure(Face::Mono, &label, scale);
@@ -172,14 +179,8 @@ impl Painter {
             frame.height,
             hair,
         );
-        self.ghost(canvas, scale, ghost(fit, 4.0, 3), false, theme.text);
-        let x = fit.left + FIT_PAD * scale;
-        let icon = Size::S16.top(fit.top, fit.height, scale);
-        self.icons
-            .draw(canvas, scale, Icon::Fit, Size::S16, (x, icon), theme.text);
-        let x = x + Size::S16.width(scale) + FIT_GAP * scale;
-        let y = Face::Caption.centered(fit.top, fit.height, scale);
-        self.write(canvas, scale, Face::Caption, FIT, (x, y), theme.text);
+        let sign = (Icon::Fit, FIT, Face::Caption);
+        self.labeled_button(canvas, scale, sign, ghost(fit, 4.0, 3), theme.text);
     }
 
     /// Кнопка проигрывания посреди области `room`: круг на `raised` с тенью и треугольник.

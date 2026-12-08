@@ -5,7 +5,10 @@
 use std::path::PathBuf;
 
 use super::{
-    Area, Canvas, Face, Icon, Painter, Rect, Size, Target, blend, button::Ghost, hits::Role, size,
+    Area, Canvas, Face, Icon, Painter, Rect, Target, blend,
+    button::{Fill, Ghost, Solid},
+    hits::Role,
+    size,
     title::shrink,
 };
 
@@ -18,7 +21,6 @@ const TOP: f32 = 48.0;
 const LOGO: f32 = 88.0;
 const BUTTON_TOP: f32 = 116.0;
 const BUTTON: f32 = 32.0;
-const BUTTON_PAD: f32 = 16.0;
 const HEADING_TOP: f32 = 184.0;
 const ROWS_TOP: f32 = 218.0;
 const ROW: f32 = 52.0;
@@ -146,21 +148,14 @@ impl Painter {
             let at = (left, Face::Body.centered(top, row, scale));
             self.write(canvas, scale, Face::Body, label, at, color);
             let key_left = right - self.kbd_width(key, scale);
-            self.kbd(canvas, scale, key, (key_left, top, row));
+            self.kbd(canvas, scale, key, (key_left, top, row), None);
             y += row as f32 + row_gap;
         }
     }
 
     /// Края кнопки "Открыть папку" с левым краем `left`.
     fn open_button(&mut self, left: f32, scale: f32) -> (f32, f32) {
-        let pad = BUTTON_PAD * scale;
-        let width = pad
-            + Size::S16.width(scale)
-            + 8.0 * scale
-            + self.measure(Face::Body, OPEN, scale)
-            + 8.0 * scale
-            + self.kbd_width(OPEN_KEY, scale)
-            + pad;
+        let width = self.solid_width(scale, BUTTON, (Some(Icon::Folder), OPEN, Some(OPEN_KEY)));
 
         (left, left + width)
     }
@@ -206,77 +201,23 @@ impl Painter {
 
         // Кнопка "Открыть папку": основная, клавиша-подсказка внутри.
         let (from, to) = self.open_button(left, scale);
-        let button_top = (top + BUTTON_TOP * scale) as i32;
-        let tall = size(BUTTON, scale);
-        let button = Rect {
-            left: from,
-            top: button_top,
-            width: to - from,
-            height: tall,
+        let solid = Solid {
+            rect: Rect {
+                left: from,
+                top: (top + BUTTON_TOP * scale) as i32,
+                width: to - from,
+                height: size(BUTTON, scale),
+            },
+            kind: Fill::Primary,
+            surface: theme.background,
+            target: Target::Welcome(0),
+            disabled: false,
+            focus: picked == 0,
+            sign: Some(Icon::Folder),
+            label: OPEN,
+            key: Some(OPEN_KEY),
         };
-        self.hit(canvas, button, Target::Welcome(0), Role::Button);
-        let fill = match pointed == Some(0) {
-            true => theme.primary_hover,
-            false => theme.primary,
-        };
-        if picked == 0 {
-            let glow = blend(theme.background, theme.accent, 0x29);
-            let ring = 3.0 * scale;
-            canvas.round(
-                (from - ring, to + ring),
-                button_top - ring as i32,
-                tall + 2 * ring as usize,
-                6.0 * scale + ring,
-                glow,
-            );
-        }
-        canvas.round((from, to), button_top, tall, 6.0 * scale, fill);
-        let mut x = from + BUTTON_PAD * scale;
-        let sign_top = Size::S16.top(button_top, tall, scale);
-        self.icons.draw(
-            canvas,
-            scale,
-            Icon::Folder,
-            Size::S16,
-            (x, sign_top),
-            theme.on_primary,
-        );
-        x += Size::S16.width(scale) + 8.0 * scale;
-        let text_top = Face::Body.centered(button_top, tall, scale);
-        x += self.write(
-            canvas,
-            scale,
-            Face::Body,
-            OPEN,
-            (x, text_top),
-            theme.on_primary,
-        ) + 8.0 * scale;
-        let key = self.measure(Face::Small, OPEN_KEY, scale) + 8.0 * scale;
-        let key_tall = size(18.0, scale);
-        let key_top = button_top + (tall as i32 - key_tall as i32) / 2;
-        canvas.round(
-            (x, x + key),
-            key_top,
-            key_tall,
-            4.0 * scale,
-            theme.on_primary,
-        );
-        canvas.round(
-            (x + 1.0, x + key - 1.0),
-            key_top + 1,
-            key_tall - 2,
-            3.0 * scale,
-            fill,
-        );
-        let key_text = Face::Small.centered(key_top, key_tall, scale);
-        self.write(
-            canvas,
-            scale,
-            Face::Small,
-            OPEN_KEY,
-            (x + 4.0 * scale, key_text),
-            theme.on_primary,
-        );
+        self.solid(canvas, scale, solid);
 
         let fit = welcome_fit(height, scale);
         let recent = &recent[..recent.len().min(fit)];
