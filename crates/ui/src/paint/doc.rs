@@ -156,7 +156,8 @@ impl Painter {
     /// Знаки докблоков `docs` у строк `shown` (номер и верх ряда) и оформленные блоки поверх
     /// их рядов: фон текста, линия слева цветом комментария, текст по разметке посередине
     /// рядов. Знак у исходного блока - книга, у оформленного - код; место знака и весь
-    /// оформленный блок в карте - `Target::Doc`, под указателем у блока подложка.
+    /// оформленный блок в карте - `Target::Doc`, его ссылки поверх - `Target::Link`; под
+    /// указателем у блока подложка.
     pub(super) fn docs(
         &mut self,
         canvas: &mut Canvas,
@@ -206,6 +207,14 @@ impl Painter {
                     clip.fill(left, right - arc, filled, tall, theme.hover);
                     clip.round((right - 2.0 * arc, right), filled, tall, arc, theme.hover);
                 }
+                // Ссылки текста - поверх места блока: щелчок по ним блок не переключает.
+                let rect = Rect {
+                    left,
+                    top,
+                    width: right - left,
+                    height,
+                };
+                self.hit(&clip, rect, Target::Doc(index), Role::Button);
                 let guide = blend(theme.background, comment, GUIDE_SHARE);
                 clip.fill(left, left + GUIDE * scale, filled, tall, guide);
                 let spare = (height as f32 - Self::doc_height(&laid, scale)).max(0.0) / 2.0;
@@ -224,16 +233,9 @@ impl Painter {
                     let row = (origin + from) as i32;
                     for piece in pieces {
                         let at = (x, row, *tall);
-                        self.doc_piece(&mut clip, scale, piece, at, (RENDERED, ink), false);
+                        self.doc_piece(&mut clip, scale, piece, at, (RENDERED, ink), Some(index));
                     }
                 }
-                let rect = Rect {
-                    left: gutter + left,
-                    top,
-                    width: right - left,
-                    height,
-                };
-                self.hit(canvas, rect, Target::Doc(index), Role::Button);
             }
             // Знак - в колонке знаков реализаций: у строки докблока их нет.
             let room = MARK * scale;
@@ -274,7 +276,7 @@ mod tests {
     use pepe_core::Command;
 
     use super::*;
-    use crate::paint::{Decor, info::Look, tests};
+    use crate::paint::{Decor, Link, info::Look, tests};
 
     const SOURCE: &str =
         "<?php\nclass A {\n    /**\n     * x\n     * y\n     */\n    function a() {}\n}\n";
@@ -364,6 +366,52 @@ mod tests {
         let step = Face::Doc.line(1.0) as f32;
         assert_eq!(laid.rows[3].0, laid.rows[2].0 + step);
         assert_eq!(laid.rows[4].0, laid.rows[3].0 + step + PARAGRAPH);
+    }
+
+    #[test]
+    fn links_of_a_rendered_block_lie_over_it_and_remember_the_block() {
+        let mut editor = tests::editor("links.php", SOURCE);
+        let mut painter = Painter::new();
+        let doc = block("См. [`Builder`](<Builder>) и [сайт](https://x.y).");
+        let rows = painter.doc_rows(&editor, &doc, 600, 1.0);
+        editor.apply(Command::Tall {
+            head: 2,
+            last: 5,
+            rows,
+        });
+        let decor = Decor {
+            docs: Arc::new(vec![doc]),
+            ..Decor::default()
+        };
+        let (width, height) = (600, 300);
+        let mut pixels = vec![0; width * height];
+        for _ in 0..2 {
+            painter.begin();
+            let mut canvas = tests::whole(&mut pixels, width);
+            painter.pane(&mut canvas, 1.0, (Some(&editor), &decor, None, None), false);
+        }
+        // Ссылки кадра - только нарисованные в нём, с первой строкой блока.
+        let link = |url: &str| Link {
+            url: url.to_owned(),
+            doc: Some(2),
+        };
+        assert_eq!(painter.link(0), Some(&link("Builder")));
+        assert_eq!(painter.link(1), Some(&link("https://x.y")));
+        assert_eq!(painter.link(2), None);
+        let middle = |rect: Rect| {
+            let x = f64::from(rect.left + rect.width / 2.0);
+            (x, f64::from(rect.top) + rect.height as f64 / 2.0)
+        };
+        let hits = painter.hits();
+        for index in 0..2 {
+            let rect = hits.find(Target::Link(index)).unwrap().rect;
+            let hit = hits.at(middle(rect)).unwrap();
+            assert_eq!((hit.target, hit.role), (Target::Link(index), Role::Link));
+        }
+        // Мимо ссылок - сам блок.
+        let first = hits.find(Target::Link(0)).unwrap().rect;
+        let before = (f64::from(first.left) - 4.0, middle(first).1);
+        assert_eq!(hits.at(before).map(|hit| hit.target), Some(Target::Doc(2)));
     }
 
     #[test]

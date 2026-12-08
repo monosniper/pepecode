@@ -284,13 +284,7 @@ impl App {
             return;
         }
         match self.mouse.hot {
-            // Щелчок по ссылке в подсказке о слове открывает её браузером.
-            paint::Target::InfoLink(index) => {
-                if let Some(url) = self.painter.info_url(index).map(str::to_owned) {
-                    self.open_url(&url);
-                }
-                return;
-            }
+            paint::Target::Link(index) => return self.open_link(index),
             paint::Target::Modal(spot) => return self.modal_click(spot, event_loop),
             _ => {}
         }

@@ -133,12 +133,45 @@ fn code(text: &str) -> String {
     }
 }
 
-/// Ссылка на адрес или имя кодом.
+/// Ссылка на адрес или на имя кода `target` с ним же кодом в тексте.
 fn reference(target: &str) -> String {
     match target.starts_with("http://") || target.starts_with("https://") {
         true => format!("[{target}]({target})"),
-        false => code(target),
+        false => named(&code(target), target),
     }
+}
+
+/// Ссылка с текстом `label` на имя кода `target`; имя с угловыми скобками - просто текстом.
+fn named(label: &str, target: &str) -> String {
+    match target.contains(['<', '>']) {
+        true => label.to_owned(),
+        false => format!("[{label}](<{target}>)"),
+    }
+}
+
+/// Место имени кода `target` из ссылки докблока в его строках `lines`: номер строки и символ,
+/// с которого начинается последняя часть имени (`make` у `Builder::make()`), - о ней
+/// спрашивают определение.
+pub fn reference_at<S: AsRef<str>>(
+    lines: impl Iterator<Item = S>,
+    target: &str,
+) -> Option<(usize, usize)> {
+    let name = target.trim_end_matches("()");
+    let last = name
+        .rfind(['\\', ':', '.', '#', '>'])
+        .map_or(0, |at| at + 1);
+    let word = |sign: char| sign.is_alphanumeric() || matches!(sign, '_' | '\\' | '$');
+    for (index, line) in lines.enumerate() {
+        let line = line.as_ref();
+        let found = (line.match_indices(name))
+            .map(|(at, _)| at)
+            .find(|&at| !line[..at].ends_with(word));
+        if let Some(at) = found {
+            return Some((index, line[..at + last].chars().count()));
+        }
+    }
+
+    None
 }
 
 /// Встроенные теги `{@link X}`, `{@see X}` и строчная разметка HTML - в Markdown.
@@ -157,7 +190,7 @@ fn inline(text: &str) -> String {
             (_, "", _) => format!("*{name}*"),
             (_, target, "") => reference(target),
             (_, target, label) if target.starts_with("http") => format!("[{label}]({target})"),
-            (_, _, label) => code(label),
+            (_, target, label) => named(&code(label), target),
         });
         rest = &rest[at + end + 1..];
     }
@@ -467,7 +500,7 @@ mod tests {
             parts,
             [
                 "**Устарело.** используйте other()",
-                "Строит запрос из данных, см. `Builder::make()`.",
+                "Строит запрос из данных, см. [`Builder::make()`](<Builder::make()>).",
                 "Второй абзац с `$x`.",
                 "| | |\n|-|-|\n\
                  | Параметры: | `array<string, int> $data` \u{2013} данные на двух строках |\n\
@@ -523,6 +556,25 @@ mod tests {
         );
         // Неизвестные теги и знак "меньше" остаются текстом.
         assert_eq!(html("a < b, <foo>"), "a < b, <foo>");
+    }
+
+    #[test]
+    fn code_references_are_links_found_back_in_the_source() {
+        let doc = "/**\n * См. {@link Builder::make() сборку} и {@link https://x.y док}.\n * @see \\App\\Builder\n * @see QueryBuilder::$items\n * @see array<int>\n */";
+        let shown = markdown(doc.lines());
+        assert!(shown.starts_with("См. [`сборку`](<Builder::make()>) и [док](https://x.y)."));
+        assert!(shown.contains("| См. также: | [`\\App\\Builder`](<\\App\\Builder>) |"));
+        assert!(shown.contains("|  | `array<int>` |"));
+        // Имя ищется целым словом, место - у последней части имени.
+        let lines = ["/**", " * QueryBuilder::make() и Builder::make()", " */"];
+        let at = |target| reference_at(lines.iter(), target);
+        assert_eq!(at("Builder::make()"), Some((1, 35)));
+        assert_eq!(at("QueryBuilder::make()"), Some((1, 17)));
+        assert_eq!(at("\\App\\Builder"), None);
+        assert_eq!(
+            reference_at(["@see \\App\\Builder"].iter(), "\\App\\Builder"),
+            Some((0, 10))
+        );
     }
 
     #[test]

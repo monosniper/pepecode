@@ -84,8 +84,9 @@ pub enum Target {
     Mark(usize),
     /// Картинка во вкладке: её тянут.
     Picture,
-    /// Ссылка в описании подсказки о слове, по порядку.
-    InfoLink(usize),
+    /// Ссылка описания подсказки о слове или оформленного докблока: номер в ссылках кадра
+    /// (`Painter::link`).
+    Link(usize),
     /// Поле ввода: на экране настроек - номер его строки, в остальных местах поле одно, 0.
     Field(usize),
 }
@@ -618,6 +619,7 @@ impl Painter {
     pub fn begin(&mut self) {
         self.hits.hits.clear();
         self.fields.clear();
+        self.links.clear();
     }
 }
 

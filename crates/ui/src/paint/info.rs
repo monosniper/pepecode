@@ -456,7 +456,7 @@ impl Painter {
     /// Рисует подсказку под словом, левый нижний угол которого - `at`, а если снизу не хватает
     /// места - над ним: замечание `error` (текст и ошибка ли это), код на утопленной подложке
     /// во всю ширину карточки, описание. Карточка не шире области без полей: длинный код
-    /// переносится, а не обрезается. Ссылки описания запоминаются для щелчка.
+    /// переносится, а не обрезается. Ссылки описания - в ссылках кадра для щелчка.
     pub fn info(
         &mut self,
         canvas: &mut Canvas,
@@ -465,7 +465,6 @@ impl Painter {
         rows: &[InfoRow],
         error: Option<(&str, bool)>,
     ) {
-        self.info_links.clear();
         let canvas = &mut canvas.above(Layer::Over);
         let theme = self.theme;
         let (pad_y, pad_x) = (PAD.0 * scale, PAD.1 * scale);
@@ -636,7 +635,7 @@ impl Painter {
                     for (index, pieces) in lines.iter().enumerate() {
                         let row = part_top + pad_y as i32 + (index * body) as i32;
                         for piece in pieces {
-                            self.doc_piece(canvas, scale, piece, (x, row, body), (CARD, ink), true);
+                            self.doc_piece(canvas, scale, piece, (x, row, body), (CARD, ink), None);
                         }
                     }
                 }
@@ -646,7 +645,8 @@ impl Painter {
     }
 
     /// Рисует кусок описания `piece` в строке с левым краем, верхом и высотой `at` начертаниями
-    /// `prose` цветами `ink`; у ссылки при `linked` - место в карте кадра для щелчка.
+    /// `prose` цветами `ink`. Ссылка встаёт в ссылки кадра с первой строкой докблока `doc`
+    /// (у описания подсказки его нет) и оставляет место в карте кадра для щелчка.
     pub(super) fn doc_piece(
         &mut self,
         canvas: &mut Canvas,
@@ -654,7 +654,7 @@ impl Painter {
         piece: &Piece,
         at: (f32, i32, usize),
         (prose, ink): (Prose, Ink),
-        linked: bool,
+        doc: Option<usize>,
     ) {
         let theme = self.theme;
         let (left, row, line) = at;
@@ -692,10 +692,8 @@ impl Painter {
             (x, top),
             (color, slant),
         );
-        if let Look::Link(url) = &piece.look
-            && linked
-        {
-            let target = Target::InfoLink(self.info_links.len());
+        if let Look::Link(url) = &piece.look {
+            let target = Target::Link(self.links.len());
             let hovered = self.hover == target;
             let under = row + line as i32 - size(2.0, scale) as i32;
             let thick = size(1.0, scale);
@@ -708,19 +706,25 @@ impl Painter {
                 height: line,
             };
             self.hit(canvas, rect, target, Role::Link);
-            self.info_links.push(url.clone());
+            self.links.push(Link {
+                url: url.clone(),
+                doc,
+            });
         }
     }
 
-    /// Подсказки на экране нет: её ссылок не осталось.
-    pub fn forget_info(&mut self) {
-        self.info_links.clear();
+    /// Ссылка прошлого кадра с номером `index` (`Target::Link`).
+    pub fn link(&self, index: usize) -> Option<&Link> {
+        self.links.get(index)
     }
+}
 
-    /// Адрес ссылки описания подсказки с номером `index` (`Target::InfoLink`).
-    pub fn info_url(&self, index: usize) -> Option<&str> {
-        self.info_links.get(index).map(String::as_str)
-    }
+/// Нажимаемая ссылка кадра: адрес или имя кода и первая строка оформленного докблока, в
+/// котором она стоит (у ссылки описания подсказки о слове её нет).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub url: String,
+    pub doc: Option<usize>,
 }
 
 /// Куски строки таблицы `runs` по ячейкам.

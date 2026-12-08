@@ -20,9 +20,9 @@ use crate::{
 pub(super) enum Asked {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
-    /// Мест определения, реализации или использования для файла с этим номером текста
-    /// и точка, у которой встанет список мест.
-    Places(PathBuf, u64, Places, Spot),
+    /// Мест определения, реализации или использования для файла с этим номером текста,
+    /// точка, у которой встанет список мест, и место, о котором спросили.
+    Places(PathBuf, u64, Places, Spot, Cursor),
     /// Определения интерфейса, названного в файле: файл и имя интерфейса.
     Parent(PathBuf, String),
     /// Есть ли определение у слова под указателем: файл, номер текста, строка и границы
@@ -178,8 +178,8 @@ impl Places {
 
 /// Что спрашивают о месте в тексте.
 pub(super) enum Kind {
-    /// Мест определения, реализации или использования и точка их списка.
-    Places(Places, Spot),
+    /// Мест определения, реализации или использования, точка их списка и место вопроса.
+    Places(Places, Spot, Cursor),
     /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
     Target((usize, usize, usize)),
     /// Определения интерфейса, названного в файле: ради знаков у методов класса.
@@ -193,7 +193,7 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) fn method(&self) -> &'static str {
         match self {
-            Kind::Places(places, _) => places.method(),
+            Kind::Places(places, ..) => places.method(),
             Kind::Target(_) | Kind::Parent(_) => "textDocument/definition",
             Kind::Complete => "textDocument/completion",
             Kind::Info(_) => "textDocument/hover",
@@ -320,17 +320,17 @@ impl App {
                 let command = command.unwrap_or_default();
                 self.lsp.provided.insert(module, command.clone());
                 self.serve(&command, module);
-                // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан.
-                let shown = self
-                    .tabs
-                    .get(self.active)
-                    .map(|editor| editor.buffer().path());
-                if let Some((method, at, _)) = self
-                    .lsp
-                    .wish
-                    .take_if(|(_, _, file)| shown == Some(file.as_path()))
-                {
-                    self.define(method, at);
+                // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан;
+                // после правки - о месте курсора.
+                let shown = (self.tabs.get(self.active))
+                    .map(|editor| (editor.buffer().path(), editor.buffer().revision()));
+                let wish = (self.lsp.wish)
+                    .take_if(|(.., (file, _))| shown.is_some_and(|(path, _)| path == file));
+                if let Some((method, at, from, (_, revision))) = wish {
+                    match shown.is_some_and(|(_, now)| now == revision) {
+                        true => self.define_at(method, at, from),
+                        false => self.define(method, at),
+                    }
                 }
                 self.redraw();
             }
@@ -498,13 +498,13 @@ impl App {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_parent(file, interface, places);
             }
-            (Asked::Places(file, revision, method, at), failure) => {
+            (Asked::Places(file, revision, method, at, from), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let answer = match failure {
                     Some(failure) => Err(failure),
                     None => Ok(places),
                 };
-                self.answered_places((file, revision), method, at, answer);
+                self.answered_places((file, revision), (method, at, from), answer);
             }
         }
     }
@@ -733,7 +733,7 @@ pub(super) fn send(service: &mut Service, question: Question) {
     // `context` - только у использований (само определение в их список не входит) и у
     // дополнения (вид вызова: 1 - набор).
     match question.kind {
-        Kind::Places(Places::References, _) => {
+        Kind::Places(Places::References, ..) => {
             params["context"] = json!({"includeDeclaration": false});
         }
         Kind::Complete => params["context"] = json!({"triggerKind": 1}),
@@ -742,7 +742,7 @@ pub(super) fn send(service: &mut Service, question: Question) {
     let id = service.server.request(question.kind.method(), params);
     let file = question.file;
     let asked = match question.kind {
-        Kind::Places(method, at) => Asked::Places(file, revision, method, at),
+        Kind::Places(method, at, from) => Asked::Places(file, revision, method, at, from),
         Kind::Target(word) => Asked::Target(file, revision, word),
         Kind::Parent(interface) => Asked::Parent(file, interface),
         Kind::Complete => Asked::Complete(file, revision),
@@ -765,8 +765,9 @@ pub(super) struct Servers {
     pub(super) held: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     pub(super) indexed: Option<u64>,
-    /// Вопрос о местах, заданный, пока сервер языка готовился, точка списка и файл.
-    pub(super) wish: Option<(Places, Spot, PathBuf)>,
+    /// Вопрос о местах, заданный, пока сервер языка готовился: точка списка, место вопроса,
+    /// файл и номер его текста.
+    pub(super) wish: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
     /// Файлы с правкой, которая уйдёт серверу после паузы набора, и срок паузы.
     pub(super) due: HashMap<PathBuf, Instant>,
 }
