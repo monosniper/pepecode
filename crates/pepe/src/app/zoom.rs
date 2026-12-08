@@ -25,28 +25,24 @@ impl App {
         self.shown_view_mut()?.as_picture_mut()
     }
 
-    /// Область картинки: ширина и высота текста области редактора, и масштаб интерфейса.
-    fn picture_room(&self) -> Option<((usize, usize), f32)> {
-        let window = self.surface.as_ref()?.window();
-        let (area, scale) = (
-            super::pane(window, self.split),
-            super::scale(window, self.split),
-        );
+    /// Область картинки: ширина и высота области редактора.
+    fn picture_room(&self) -> Option<(usize, usize)> {
+        let (area, _) = self.pane_frame()?;
 
-        Some(((area.width, area.height), scale))
+        Some((area.width, area.height))
     }
 
     /// Масштаб показанной картинки: заданный или вписанный целиком.
     pub(super) fn picture_zoom(&self) -> Option<Zoom> {
         let (path, _) = self.shown_picture()?;
-        let (room, _) = self.picture_room()?;
+        let room = self.picture_room()?;
 
         Some(self.picture_view(path)?.zoom_in(room))
     }
 
     /// Меняет масштаб в `factor` раз так, что точка `anchor` области остаётся на месте.
     pub(super) fn zoom_by(&mut self, factor: f32, anchor: (f64, f64)) {
-        let (Some((_, size)), Some(zoom), Some((room, _))) = (
+        let (Some((_, size)), Some(zoom), Some(room)) = (
             self.shown_picture(),
             self.picture_zoom(),
             self.picture_room(),
@@ -61,7 +57,7 @@ impl App {
 
     /// Середина области: кнопки и клавиши масштабируют вокруг неё.
     fn middle(&self) -> (f64, f64) {
-        self.picture_room().map_or((0.0, 0.0), |(room, _)| {
+        self.picture_room().map_or((0.0, 0.0), |room| {
             (room.0 as f64 / 2.0, room.1 as f64 / 2.0)
         })
     }

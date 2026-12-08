@@ -1301,11 +1301,13 @@ impl App {
 
     /// Событие колеса или тачпада в строках при нынешнем масштабе.
     fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
-        let line = (self.surface.as_ref()).map_or(20.0, |surface| {
-            paint::line_height(scale(surface.window(), self.split)) as f64
-        });
+        wheel_of(delta, phase, self.line_px())
+    }
 
-        wheel_of(delta, phase, line)
+    /// Высота строки кода в пикселях при нынешнем масштабе; окна ещё нет - 20.
+    fn line_px(&self) -> f64 {
+        self.pane_frame()
+            .map_or(20.0, |(_, scale)| paint::line_height(scale) as f64)
     }
 
     /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
