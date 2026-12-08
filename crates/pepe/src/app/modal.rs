@@ -112,6 +112,11 @@ pub(super) fn key(
         true => Focus::Row(0),
         false => Focus::Button(stop - list),
     };
+    if let Focus::Row(row) = focus
+        && let Some(row) = super::keys::pick(key, row, (rows, rows), true, |_| false)
+    {
+        return Act::Moved(Focus::Row(row));
+    }
     let named = match key {
         Key::Named(named) => *named,
         Key::Character(text) if text == " " => NamedKey::Space,
@@ -129,8 +134,6 @@ pub(super) fn key(
         (NamedKey::ArrowRight, Focus::Button(index)) if buttons > 0 => {
             Act::Moved(Focus::Button((index + 1) % buttons))
         }
-        (NamedKey::ArrowUp, Focus::Row(row)) => Act::Moved(Focus::Row(row.saturating_sub(1))),
-        (NamedKey::ArrowDown, Focus::Row(row)) => Act::Moved(Focus::Row((row + 1).min(rows - 1))),
         (NamedKey::Space, Focus::Row(row)) => Act::Toggle(row),
         (NamedKey::Space | NamedKey::Enter, Focus::Button(index)) => Act::Press(index),
         _ => Act::Stay,

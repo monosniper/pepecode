@@ -319,7 +319,7 @@ impl App {
             let kept =
                 picked.and_then(|picked| self.find.hits.iter().position(|hit| hit.label == picked));
             self.find.hit = kept.unwrap_or(0);
-            self.step(0);
+            self.settle_hit();
         }
         self.redraw();
     }

@@ -5,6 +5,7 @@ use super::{
     field::Look,
     float::{FOOT, Lift},
     hits::Role,
+    list::{ListRow, Mark, NOTHING, Under, list_part, visible_rows},
     size,
 };
 use super::{Icon, Size};
@@ -72,6 +73,11 @@ impl Painter {
         }
     }
 
+    /// Сколько строк из `count` видно в окошке веток на холсте размером `area`.
+    pub fn branches_page(&self, scale: f32, area: (usize, usize), count: usize) -> usize {
+        self.branches_frame(scale, area, (0.0, count)).shown
+    }
+
     /// Строка набора окошка веток на холсте размером `area`: без своей рамки.
     fn branches_field(
         &self,
@@ -137,19 +143,14 @@ impl Painter {
         );
         // Список.
         let row = size(ROW, scale);
-        let (first, hidden) = super::rows_from(view.top, row);
         let sides = (rect.left + INSET * scale, rect.right() - INSET * scale);
-        let mut part = canvas.part(
-            0,
-            frame.list.max(0) as usize,
-            canvas.area.width,
-            frame.shown * row,
-        );
-        let list = &mut part;
-        let end = (first + frame.shown + 1).min(view.lines.len());
-        for (place, index) in (first.min(end)..end).enumerate() {
-            let y = (place * row) as i32 - hidden as i32;
-            let pad = 8.0 * scale;
+        let list = &mut list_part(canvas, frame.list, frame.shown * row);
+        let pad = 8.0 * scale;
+        if view.lines.is_empty() {
+            self.list_empty(list, scale, (sides, 0, row), NOTHING);
+        }
+        let rows = visible_rows(view.top, row, frame.shown * row, view.lines.len());
+        for (index, y) in rows {
             match view.lines[index] {
                 BranchLine::Group(title) => {
                     let top = Face::Label.centered(y + (2.0 * scale) as i32, row, scale);
@@ -169,40 +170,34 @@ impl Painter {
                         width: sides.1 - sides.0,
                         height: row,
                     };
-                    self.hit(list, line, Target::Line(index), Role::Item);
-                    let fill = match (index == view.picked, self.hover == Target::Line(index)) {
-                        (true, _) => Some(self.raised_picked()),
-                        (false, true) => Some(self.raised_hover()),
-                        _ => None,
+                    let mark = match index == view.picked {
+                        true => Mark::Picked,
+                        false => Mark::Plain,
                     };
-                    if let Some(fill) = fill {
-                        list.round(sides, y, row, 4.0 * scale, fill);
-                    }
-                    let top = Size::S16.top(y, row, scale);
-                    let color = if current { theme.accent } else { theme.dim };
-                    self.icons.draw(
+                    let ink = self.list_row(
                         list,
                         scale,
-                        Icon::Branch,
-                        Size::S16,
-                        (sides.0 + pad, top),
-                        color,
+                        ListRow {
+                            hit: line,
+                            fill: line,
+                            target: Target::Line(index),
+                            role: Role::Item,
+                            mark,
+                            under: Under::Raised,
+                        },
                     );
-                    let x = sides.0 + pad + 24.0 * scale;
-                    let mark = if current { "текущая" } else { "" };
-                    let mark_width = self.measure(Face::Caption, mark, scale);
-                    let room = sides.1 - pad - mark_width - 8.0 * scale - x;
+                    let color = if current { theme.accent } else { ink.faint };
+                    let x =
+                        self.row_icon(list, scale, Icon::Branch, (sides.0 + pad, y, row), color);
+                    let note = if current { "текущая" } else { "" };
+                    let aside = (Face::Caption, note);
+                    let right =
+                        self.row_aside(list, scale, aside, (sides.1 - pad, y, row), ink.faint);
+                    let room = right - 8.0 * scale - x;
                     let name = self.fit(Face::Body, name, room, scale);
                     let top = Face::Body.centered(y, row, scale);
                     self.write(list, scale, Face::Body, &*name, (x, top), theme.text);
                     self.underline(list, scale, Face::Body, (&name, marks), (x, top));
-                    if current {
-                        let at = (
-                            sides.1 - pad - mark_width,
-                            Face::Caption.centered(y, row, scale),
-                        );
-                        self.write(list, scale, Face::Caption, mark, at, theme.dim);
-                    }
                 }
             }
         }

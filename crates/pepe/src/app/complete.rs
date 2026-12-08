@@ -269,8 +269,9 @@ impl App {
             return false;
         };
         let (count, picked) = (completing.items.len(), menu.picked);
-        menu.picked = match pick(key, plain) {
-            Pick::Step(step) => (picked + count).wrapping_add_signed(step) % count,
+        let moved = super::keys::pick(key, picked, (count, super::menu::FEW), false, |_| false);
+        menu.picked = match moved.map_or_else(|| pick(key, plain), Pick::Step) {
+            Pick::Step(picked) => picked,
             Pick::Insert => {
                 self.insert_completion(menu, None);
 
@@ -441,8 +442,8 @@ impl Typing {
 /// Что делает клавиша с открытым списком дополнения.
 #[derive(Debug, PartialEq)]
 enum Pick {
-    /// Выбор сдвигается на столько строк.
-    Step(isize),
+    /// Выбор встаёт на эту строку: клавиши списка - `keys::pick`.
+    Step(usize),
     Insert,
     /// Модификатор, нажатый перед буквой: список остаётся как есть.
     Keep,
@@ -459,8 +460,6 @@ fn pick(key: &Key, plain: bool) -> Pick {
     let word =
         |text: &str| !text.is_empty() && text.chars().all(|sign| is_word(sign) || sign == '$');
     match key {
-        Key::Named(NamedKey::ArrowDown) => Pick::Step(1),
-        Key::Named(NamedKey::ArrowUp) => Pick::Step(-1),
         // Вариант принимает только Tab; Enter закрывает список и переводит строку.
         Key::Named(NamedKey::Tab) => Pick::Insert,
         Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super) => {
@@ -1029,7 +1028,6 @@ mod tests {
         assert_eq!(pick(&letter("("), true), Pick::Close);
         assert_eq!(pick(&Key::Named(NamedKey::ArrowLeft), true), Pick::Close);
         assert_eq!(pick(&Key::Named(NamedKey::Escape), true), Pick::Drop);
-        assert_eq!(pick(&Key::Named(NamedKey::ArrowUp), true), Pick::Step(-1));
         assert_eq!(pick(&Key::Named(NamedKey::Tab), true), Pick::Insert);
         assert_eq!(pick(&Key::Named(NamedKey::Enter), true), Pick::Close);
         assert_eq!(word_end("$this->rev", 10), 10);

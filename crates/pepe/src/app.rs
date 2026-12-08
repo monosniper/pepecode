@@ -1160,7 +1160,7 @@ impl App {
                 section: *section,
                 rows,
                 picked: *row,
-                scroll: self.setup.scroll,
+                scroll: self.setup.scroll.top() as f32,
                 file,
                 editing: (self.find.prompt.as_ref())
                     .filter(|prompt| prompt.ask == Ask::Gitlab)
@@ -1290,10 +1290,7 @@ impl App {
     fn glide_lists(&mut self, now: Instant) -> bool {
         let page = self.finder_page();
         let tree_page = self.tree_page();
-        let hits_page = match self.listing_modal() {
-            true => page,
-            false => tree_page.floor().max(1.0) as usize,
-        };
+        let hits_page = self.hits_page();
         let mut gliding = self
             .find
             .hits_scroll
@@ -1306,6 +1303,7 @@ impl App {
         if let Some(menu) = &mut self.menu {
             gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
+        gliding |= self.glide_setup(now);
         let tree = &mut self.tree;
 
         gliding
@@ -1820,7 +1818,6 @@ impl ApplicationHandler<Event> for App {
                     self.hover(self.over_bar());
                     self.aim();
                     self.point_link();
-                    self.menu_hover();
                     self.point_problem();
                     self.linger();
                 }

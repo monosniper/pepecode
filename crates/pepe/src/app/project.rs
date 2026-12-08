@@ -462,9 +462,10 @@ impl App {
             return;
         };
         if self.find.listing {
+            if self.hit_key(&Key::Named(*key), true) {
+                return;
+            }
             return match key {
-                NamedKey::ArrowDown => self.step(1),
-                NamedKey::ArrowUp => self.step(-1),
                 NamedKey::Enter => self.open_hit(self.mouse.modifiers.shift_key()),
                 // Список найденного уступает место дереву файлов.
                 NamedKey::Escape => {
@@ -487,9 +488,15 @@ impl App {
         let row = self.tree.selected();
         let node = row.and_then(|row| self.tree.nodes().get(row));
         let folder = node.map(|node| (node.dir, node.open));
+        let page = self.tree_page().floor().max(1.0) as usize;
+        let shape = (self.tree.nodes().len(), page);
+        let moved = match row {
+            Some(row) => super::keys::pick(&Key::Named(*key), row, shape, true, |_| false),
+            // Без выбранной строки любая клавиша списка выбирает первую.
+            None => super::keys::pick(&Key::Named(*key), 0, shape, true, |_| false).map(|_| 0),
+        };
         match (key, row) {
-            (NamedKey::ArrowDown, _) => self.tree.step(1),
-            (NamedKey::ArrowUp, _) => self.tree.step(-1),
+            _ if let Some(moved) = moved => self.tree.select(moved),
             (NamedKey::Escape, _) => self.focus(false),
             (NamedKey::Enter, Some(_)) if self.mouse.modifiers.shift_key() => {
                 return self.open_aside_picked();

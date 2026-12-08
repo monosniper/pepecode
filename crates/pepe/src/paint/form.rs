@@ -107,7 +107,7 @@ const HEAD: f32 = 36.0;
 const BODY_TOP: f32 = 24.0;
 const BODY_SIDE: f32 = 32.0;
 const COLUMN: f32 = 760.0;
-const ROW: f32 = 32.0;
+pub const ROW: f32 = 32.0;
 const ROW_PAD: f32 = 12.0;
 const TILE: f32 = 28.0;
 const TILE_WIDTH: (f32, f32) = (240.0, 340.0);
@@ -348,32 +348,28 @@ fn value_spot((from, to, top): (f32, f32, i32), scale: f32, under: u32) -> Field
 }
 
 impl Painter {
-    /// Высота колонки раздела: по ней ограничивается сдвиг.
-    pub fn form_height<A>(&mut self, scale: f32, rows: &[Field<A>], area: Area) -> f32 {
+    /// Высота колонки раздела и видимая её часть: по ним ограничивается сдвиг.
+    pub fn form_extent<A>(&mut self, scale: f32, rows: &[Field<A>], area: Area) -> (f32, f32) {
         let frame = frame(area.width, scale);
 
-        plan(rows, frame.column, scale).1
+        (
+            plan(rows, frame.column, scale).1,
+            area.height as f32 - frame.body,
+        )
     }
 
-    /// Сдвиг колонки, при котором строка `picked` видна целиком, от прежнего `scroll`.
-    pub fn form_reveal<A>(
+    /// Отрезок колонки, видный целиком, когда видна строка `picked` с полями 8.
+    pub fn form_span<A>(
         &mut self,
         scale: f32,
         (rows, picked): (&[Field<A>], usize),
-        scroll: f32,
         area: Area,
-    ) -> f32 {
+    ) -> Option<(f32, f32)> {
         let frame = frame(area.width, scale);
-        let (placed, total) = plan(rows, frame.column, scale);
-        let view = area.height as f32 - frame.body;
-        let Some(row) = placed.get(picked) else {
-            return scroll;
-        };
-        let scroll = scroll
-            .min(row.top - 8.0 * scale)
-            .max(row.top + row.height + 8.0 * scale - view);
+        let (placed, _) = plan(rows, frame.column, scale);
+        let row = placed.get(picked)?;
 
-        scroll.clamp(0.0, (total - view).max(0.0))
+        Some((row.top - 8.0 * scale, row.top + row.height + 8.0 * scale))
     }
 
     /// Рисует модалку настроек `form` посреди окна `whole` над затемнением: под ней ничего не
@@ -1369,10 +1365,17 @@ mod tests {
             height: 400,
         };
         let mut painter = Painter::new();
-        assert_eq!(painter.form_reveal(1.0, (&rows, 0), 0.0, area), 0.0);
-        let scroll = painter.form_reveal(1.0, (&rows, 10), 0.0, area);
-        let view = 400.0 - HEAD;
-        assert_eq!(scroll, BODY_TOP + 11.0 * ROW + 8.0 - view);
-        assert_eq!(painter.form_reveal(1.0, (&rows, 9), scroll, area), scroll);
+        let (_, view) = painter.form_extent(1.0, &rows, area);
+        assert_eq!(view, 400.0 - HEAD);
+        let mut list = crate::scroll::List::default();
+        let mut reveal = |list: &mut crate::scroll::List, picked| {
+            let (from, to) = painter.form_span(1.0, (&rows, picked), area).unwrap();
+            list.reveal(f64::from(from), f64::from(to), f64::from(view));
+            list.top()
+        };
+        assert_eq!(reveal(&mut list, 0), 0.0);
+        let scroll = reveal(&mut list, 10);
+        assert_eq!(scroll, f64::from(BODY_TOP + 11.0 * ROW + 8.0 - view));
+        assert_eq!(reveal(&mut list, 9), scroll);
     }
 }

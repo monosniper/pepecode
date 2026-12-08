@@ -27,7 +27,20 @@ pub enum Wheel {
     Release,
 }
 
-/// Прокручиваемый список: верх в строках, дробный, и плавность.
+impl Wheel {
+    /// Путь в `unit` раз длиннее: строки в пиксели у списка строк разной высоты.
+    pub fn times(self, unit: f64) -> Self {
+        match self {
+            Wheel::Push(path) => Wheel::Push(path * unit),
+            Wheel::Drag(path) => Wheel::Drag(path * unit),
+            Wheel::Release => Wheel::Release,
+        }
+    }
+}
+
+/// Прокручиваемый список: верх, дробный, и плавность. Верх - в строках у списка из строк
+/// одной высоты (`wheel`, `step`, `show`, `jump`) или в пикселях у списка строк разной высоты
+/// по смещениям строк (`wheel_to`, `step_to`, `reveal` с наибольшим верхом `last`).
 pub struct List {
     top: f64,
     scroller: Scroller,
@@ -50,23 +63,38 @@ impl List {
     /// Колесо или тачпад в момент `now` над списком из `count` строк, `page` видимых; `true` -
     /// нужен кадр.
     pub fn wheel(&mut self, wheel: Wheel, now: Instant, count: usize, page: usize) -> bool {
-        let (top, last) = (&mut self.top, last(count, page));
+        self.wheel_to(wheel, now, last(count, page))
+    }
+
+    /// Колесо или тачпад над списком с наибольшим верхом `last`, путь - в единицах верха.
+    pub fn wheel_to(&mut self, wheel: Wheel, now: Instant, last: f64) -> bool {
+        let top = &mut self.top;
 
         self.scroller
-            .feed(wheel, now, |lines| shift(top, lines, last))
+            .feed(wheel, now, |moved| shift(top, moved, last))
     }
 
     /// Шаг доезда в кадре; `true` - список ещё едет.
     pub fn step(&mut self, count: usize, page: usize, now: Instant) -> bool {
-        let (top, last) = (&mut self.top, last(count, page));
+        self.step_to(last(count, page), now)
+    }
 
-        self.scroller.glide(now, |lines| shift(top, lines, last))
+    /// Шаг доезда в кадре у списка с наибольшим верхом `last`.
+    pub fn step_to(&mut self, last: f64, now: Instant) -> bool {
+        let top = &mut self.top;
+
+        self.scroller.glide(now, |moved| shift(top, moved, last))
     }
 
     /// Строка `row` видна целиком среди `page` видимых; доезд прерывается.
     pub fn show(&mut self, row: usize, page: usize) {
-        let (row, page) = (row as f64, page.max(1) as f64);
-        self.top = self.top.clamp((row + 1.0 - page).max(0.0), row);
+        self.reveal(row as f64, row as f64 + 1.0, page.max(1) as f64);
+    }
+
+    /// Отрезок от `from` до `to` виден целиком в окне высотой `view`, длиннее окна - с начала;
+    /// доезд прерывается.
+    pub fn reveal(&mut self, from: f64, to: f64, view: f64) {
+        self.top = self.top.max(to - view).min(from).max(0.0);
         self.scroller.stop();
     }
 
@@ -88,9 +116,9 @@ fn last(count: usize, page: usize) -> f64 {
     count.saturating_sub(page) as f64
 }
 
-/// Сдвигает верх на `lines`, не дальше `0..=last`; `false` - не сдвинулся.
-fn shift(top: &mut f64, lines: f64, last: f64) -> bool {
-    let moved = (*top + lines).clamp(0.0, last);
+/// Сдвигает верх на `path`, не дальше `0..=last`; `false` - не сдвинулся.
+fn shift(top: &mut f64, path: f64, last: f64) -> bool {
+    let moved = (*top + path).clamp(0.0, last.max(0.0));
 
     std::mem::replace(top, moved) != moved
 }
@@ -244,6 +272,25 @@ mod tests {
         assert_eq!(list.top(), 5.75);
         list.show(0, 4);
         assert_eq!(list.top(), 0.0);
+    }
+
+    #[test]
+    fn list_in_pixels_glides_reveals_spans_and_stops_at_its_last_top() {
+        let mut list = List::default();
+        let now = Instant::now();
+        // Строки 10, 30 и 20 пикселей при окне 40: наибольший верх 20.
+        let (offsets, last) = ([0.0, 10.0, 40.0, 60.0], 20.0);
+        assert!(list.wheel_to(Wheel::Push(3.0).times(20.0), now, last));
+        assert!(!list.step_to(last, now + Duration::from_secs(5)));
+        assert_eq!(list.top(), last);
+        list.reveal(offsets[0], offsets[1], 40.0);
+        assert_eq!(list.top(), 0.0);
+        list.reveal(offsets[2], offsets[3], 40.0);
+        assert_eq!(list.top(), 20.0);
+        // Строка выше окна видна с начала.
+        list.reveal(5.0, 100.0, 40.0);
+        assert_eq!(list.top(), 5.0);
+        assert_eq!(Wheel::Drag(-0.5).times(20.0), Wheel::Drag(-10.0));
     }
 
     const FRAME: Duration = Duration::from_micros(8333);
