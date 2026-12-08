@@ -166,7 +166,10 @@ mod tests {
     use pepe_core::{Cursor, Motion, Tree};
 
     use super::*;
-    use crate::app::tests::{text, with_tab};
+    use crate::app::{
+        code_nav::Goal,
+        tests::{text, with_tab},
+    };
 
     const SOURCE: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
 
@@ -263,6 +266,47 @@ mod tests {
         app.apply_silently(step(), Follow::Reveal);
         app.apply_silently(step(), Follow::Reveal);
         assert_eq!(app.tabs[0].cursor().line, 8);
+        assert!(rendered(&app));
+    }
+
+    #[test]
+    fn link_in_a_block_opens_the_page_or_asks_where_the_name_is_defined() {
+        let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
+        let (mut app, _events) = with_tab("links.php", source);
+        // Корень проекта - существующий каталог: в нём запускается языковой сервер.
+        app.tree = Tree::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        app.lay_docs(0, 600, 1.0);
+        let block = app.known[app.tabs[0].buffer().path()].docs.blocks[0].clone();
+        let editor = &app.tabs[0];
+        let decor = paint::Decor {
+            docs: Arc::new(vec![block]),
+            ..paint::Decor::default()
+        };
+        let (width, height) = (600, 400);
+        let mut pixels = vec![0u32; width * height];
+        let area = paint::Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        app.painter.begin();
+        let canvas = &mut paint::Canvas::new(&mut pixels, width, area);
+        (app.painter).pane(canvas, 1.0, (Some(editor), &decor, None, None), false);
+        assert_eq!(app.link_goal(0), Some(Goal::Page("https://x.y".into())));
+        // Имя кода - вопрос об определении в месте имени в тексте блока, курсор и блок на месте.
+        let make = Cursor {
+            line: 6,
+            column: 21,
+        };
+        assert_eq!(app.link_goal(1), Some(Goal::Code(make)));
+        let php = Language::Php.module();
+        let command: crate::lsp::Program = vec!["cat".into()];
+        app.lsp.provided.insert(php, command.clone());
+        app.open_link(1);
+        let asked = app.lsp.services[&command].wanted.as_ref().unwrap();
+        assert_eq!(asked.position, (6, 21));
+        assert_eq!(app.tabs[0].cursor(), Cursor { line: 0, column: 0 });
         assert!(rendered(&app));
     }
 

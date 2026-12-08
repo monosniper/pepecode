@@ -24,6 +24,15 @@ const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
 const JITTER: f64 = 4.0;
 
+/// Куда ведёт ссылка кадра: страница браузера, место имени кода в тексте докблока или
+/// никуда (имени в тексте блока нет).
+#[derive(Debug, PartialEq)]
+pub(super) enum Goal {
+    Page(String),
+    Code(Cursor),
+    Lost,
+}
+
 /// Файл интерфейса и объявленные в нём методы.
 pub type Parent = (PathBuf, Methods);
 /// Методы, объявленные в файле интерфейса: имя, строка и символ имени.
@@ -106,6 +115,14 @@ impl App {
     }
 
     pub(super) fn define(&mut self, method: Places, at: Spot) {
+        if let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) {
+            self.define_at(method, at, cursor);
+        }
+    }
+
+    /// Спрашивает у языкового сервера места определения, реализации или использования того,
+    /// что стоит в месте `from` показанного файла; курсор остаётся на своём месте.
+    pub(super) fn define_at(&mut self, method: Places, at: Spot, from: Cursor) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
@@ -126,12 +143,14 @@ impl App {
             None => {
                 // Сервер ещё находится или ставится: вопрос запоминается и задаётся сам, когда
                 // сервер будет готов. Подпись о подготовке уже в строке статуса.
-                self.lsp.wish = Some((method, at, editor.buffer().path().to_owned()));
+                let buffer = editor.buffer();
+                let file = (buffer.path().to_owned(), buffer.revision());
+                self.lsp.wish = Some((method, at, from, file));
 
                 return self.warm(language);
             }
         };
-        let question = Question::at(editor, language, Kind::Places(method, at), editor.cursor());
+        let question = Question::at(editor, language, Kind::Places(method, at, from), from);
         // Сервер, который остановился, запускается заново.
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
@@ -268,6 +287,50 @@ impl App {
         if let Some(service) = self.lsp.ready(language, true) {
             send(service, question);
         }
+    }
+
+    /// Щелчок по ссылке кадра с номером `index` (описания подсказки о слове или оформленного
+    /// докблока): адрес открывается браузером, имя кода из докблока ведёт к определению общим
+    /// переходом; блок остаётся оформленным.
+    pub(super) fn open_link(&mut self, index: usize) {
+        match self.link_goal(index) {
+            Some(Goal::Page(url)) => self.open_url(&url),
+            Some(Goal::Code(from)) => {
+                let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
+                let spot = (
+                    self.mouse.at.x,
+                    self.mouse.at.y + crate::paint::line_height(scale) as f64 / 2.0,
+                );
+                self.define_at(Places::Definition, Some(spot), from);
+            }
+            Some(Goal::Lost) => self.nav_tip(NOTHING),
+            None => {}
+        }
+    }
+
+    /// Куда ведёт ссылка кадра с номером `index`: у имени кода из докблока - место имени в
+    /// тексте блока показанной вкладки.
+    pub(super) fn link_goal(&self, index: usize) -> Option<Goal> {
+        let link = self.painter.link(index)?;
+        let web = ["http://", "https://", "file://"];
+        let Some(head) = (link.doc).filter(|_| !web.iter().any(|web| link.url.starts_with(web)))
+        else {
+            return Some(Goal::Page(link.url.clone()));
+        };
+        let from = self.shown_tab().and_then(|editor| {
+            let buffer = editor.buffer();
+            let docs = &self.known.get(buffer.path())?.docs;
+            let block = docs.blocks.iter().find(|block| block.head == head)?;
+            let lines = (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
+            let (line, column) = crate::docblock::reference_at(lines, &link.url)?;
+
+            Some(Cursor {
+                line: head + line,
+                column,
+            })
+        });
+
+        Some(from.map_or(Goal::Lost, Goal::Code))
     }
 
     /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
@@ -443,14 +506,13 @@ impl App {
         self.raise(&file);
     }
 
-    /// Ответ о местах определения, реализации или использования для файла `file` с номером
-    /// текста `revision`, список - у точки `at`. Ответ о файле, с которого ушли или который
-    /// правили, отбрасывается.
+    /// Ответ о местах определения, реализации или использования места `from` файла `file`
+    /// с номером текста `revision`, список - у точки `at`. Ответ о файле, с которого ушли или
+    /// который правили, отбрасывается.
     pub(super) fn answered_places(
         &mut self,
         (file, revision): (PathBuf, u64),
-        method: Places,
-        at: Spot,
+        (method, at, from): (Places, Spot, Cursor),
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
         self.rest();
@@ -471,20 +533,27 @@ impl App {
         if places.is_empty() && hidden > 0 {
             return self.nav_tip(format!("реализации только в библиотеках: {hidden}"));
         }
-        let cursor = self.tabs[self.active].cursor().line;
-        match is_own_definition(&places, (&file, cursor), method) {
-            true => self.define(Places::References, at),
-            false => self.arrive(places, method, at),
+        match is_own_definition(&places, (&file, from.line), method) {
+            true => self.define_at(Places::References, at, from),
+            false => self.arrive(places, (method, at, from)),
         }
     }
 
     /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
-    /// во всплывающем списке у курсора; длинный список листается.
-    fn arrive(&mut self, mut places: Vec<(PathBuf, usize, usize)>, method: Places, at: Spot) {
+    /// во всплывающем списке у точки `at`; длинный список листается. `from` - место, о котором
+    /// спрашивали.
+    fn arrive(
+        &mut self,
+        mut places: Vec<(PathBuf, usize, usize)>,
+        (method, at, from): (Places, Spot, Cursor),
+    ) {
         let cursor = |line, column| Cursor { line, column };
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
-        if self.shown_tab().is_some_and(constructs) {
+        if self
+            .shown_tab()
+            .is_some_and(|editor| constructs(editor, from))
+        {
             places.truncate(1);
         }
         match places.as_slice() {
@@ -494,7 +563,7 @@ impl App {
                 let places = (places.into_iter())
                     .map(|(file, line, column)| (file, cursor(line, column)))
                     .collect();
-                let name = self.word_at_cursor();
+                let name = self.word_at(from);
                 self.choose_place(places, (method, name), at);
             }
         }
@@ -503,12 +572,12 @@ impl App {
 }
 
 impl App {
-    /// Слово под курсором показанной вкладки: имя, о местах которого спрашивали.
-    fn word_at_cursor(&self) -> String {
+    /// Слово в месте `cursor` показанной вкладки: имя, о местах которого спрашивали.
+    fn word_at(&self, cursor: Cursor) -> String {
         let Some(editor) = self.shown_tab() else {
             return String::new();
         };
-        let (buffer, cursor) = (editor.buffer(), editor.cursor());
+        let buffer = editor.buffer();
         let word = (buffer.word_at(cursor.line, cursor.column))
             .or_else(|| buffer.word_at(cursor.line, cursor.column.checked_sub(1)?));
         match word {
@@ -552,9 +621,7 @@ fn own_places(
 }
 
 /// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
-fn constructs(editor: &pepe_core::Editor) -> bool {
-    let cursor = editor.cursor();
-
+fn constructs(editor: &pepe_core::Editor, cursor: Cursor) -> bool {
     after_new(&editor.buffer().line(cursor.line, 0..cursor.column))
 }
 

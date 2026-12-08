@@ -53,7 +53,7 @@ pub use doc::DocBlock;
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_area};
 pub use image::{Shot, Zoom, fit_zoom};
-pub use info::InfoRow;
+pub use info::{InfoRow, Link};
 pub use kit::{
     Aim, Area, BarButton, Canvas, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input, Size,
     Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
@@ -330,8 +330,9 @@ pub struct Painter {
     scaled: image::Scaled,
     /// Маски теней по их ключу.
     shadows: Vec<(ShadowKey, kit::Mask)>,
-    /// Адреса ссылок описания нарисованной подсказки по порядку.
-    info_links: Vec<String>,
+    /// Нажимаемые ссылки кадра по порядку (`Target::Link`): описания подсказки о слове и
+    /// оформленных докблоков.
+    links: Vec<Link>,
 }
 
 /// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
@@ -374,7 +375,7 @@ impl Painter {
             flagged: Arc::default(),
             favicon: None,
             favicon_scaled: None,
-            info_links: Vec::new(),
+            links: Vec::new(),
             logo_scaled: None,
             hover: Target::Nothing,
             hits: Hits::default(),

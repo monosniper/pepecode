@@ -52,10 +52,13 @@ impl App {
     /// слове спросят, когда указатель на нём постоит.
     pub(super) fn linger(&mut self) {
         // Указатель на карточке подсказки: она остаётся, по её ссылкам можно щёлкнуть.
-        let over = matches!(
-            self.mouse.hot,
-            paint::Target::Info | paint::Target::InfoLink(_)
-        );
+        let over = match self.mouse.hot {
+            paint::Target::Info => true,
+            paint::Target::Link(index) => {
+                (self.painter.link(index)).is_some_and(|link| link.doc.is_none())
+            }
+            _ => false,
+        };
         if self.hint.info.is_some() && over {
             return;
         }
@@ -353,7 +356,6 @@ pub(super) fn paint_info(
     (info, tip): (Option<&Info>, Option<&super::problems::Tip>),
     at: Option<(f64, f64)>,
 ) {
-    painter.forget_info();
     let error = tip.map(|tip| (tip.text.as_str(), tip.error));
     if let (Some(info), Some(at)) = (info, at) {
         let rows: Vec<_> = (info.lines.iter())
