@@ -205,6 +205,10 @@ impl App {
             return;
         };
         match (&event.logical_key, &event.text) {
+            // Набранное в поле настройки не теряется ни одним путём закрытия.
+            (Key::Named(NamedKey::Escape), _) if prompt.ask == Ask::Gitlab => {
+                return self.typed_setting();
+            }
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
             (Key::Named(NamedKey::Enter), _)

@@ -247,7 +247,7 @@ impl App {
     pub(super) fn show_tab(&mut self, index: usize) {
         self.panes.focus(&mut self.active, index);
         // Показанный файл закрывает настройки.
-        self.setup.shown = None;
+        self.close_setup();
         self.settle();
     }
 
