@@ -10,6 +10,8 @@ pub(super) enum Source {
     Head(HeadSpot),
     /// Кнопка "Настройки" в подвале панели.
     Footer,
+    /// Кнопка "Файлы" на полоске спрятанной панели.
+    Rail,
     /// Вкладка (меню по правой кнопке) и строка дерева с этим номером.
     Tab(usize),
     Row(usize),
@@ -46,6 +48,7 @@ impl App {
             Target::Title(button) => Some(Source::Title(button)),
             Target::Head(spot) => Some(Source::Head(spot)),
             Target::Footer => Some(Source::Footer),
+            Target::Rail => Some(Source::Rail),
             Target::Tab(index, false) => Some(Source::Tab(index)),
             Target::Row(row) => Some(Source::Row(row)),
             Target::Empty(item) => Some(Source::Empty(item)),

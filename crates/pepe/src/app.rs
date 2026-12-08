@@ -112,6 +112,8 @@ enum Pasting {
 struct Split {
     /// Ширина панели файлов в пикселях до масштабирования; ноль - панель спрятана.
     panel: f32,
+    /// Открыт проект: спрятанная панель оставляет полоску у края окна.
+    project: bool,
     /// Число рядов вкладок на экране, по расчёту последнего кадра.
     tab_rows: usize,
     /// Во сколько раз интерфейс крупнее исходного: из размера шрифта в настройках.
@@ -400,6 +402,7 @@ impl App {
             tree: Tree::new(PathBuf::new()),
             split: Split {
                 panel: 0.0,
+                project: false,
                 tab_rows: 1,
                 zoom: settings.zoom,
                 blame: 0.0,
@@ -1121,6 +1124,7 @@ impl App {
         let other_layout = other_parts.as_ref().map(|(parts, _)| parts);
         self.painter
             .islands(&mut whole, scale, &layout, other_layout);
+        self.painter.rail(&mut whole, scale, layout.rail);
         if let (Some(parts), Some(other)) =
             (other_layout.filter(|parts| parts.bar.height > 0), &other)
         {
@@ -2039,6 +2043,7 @@ fn layout(window: &Window, split: Split) -> paint::Layout {
         size.height as usize,
         scale(window, split),
         split.panel,
+        split.project,
         split.tab_rows,
         split.blame,
         if split.preview { split.share } else { 0.0 },
@@ -2065,6 +2070,7 @@ fn other_layout(window: &Window, split: Split) -> Option<paint::Layout> {
         size.height as usize,
         scale,
         split.panel,
+        split.project,
         split.other_rows,
         0.0,
         0.0,

@@ -42,6 +42,8 @@ pub enum Zone {
     /// Заголовок окна.
     Title,
     Panel,
+    /// Полоска спрятанной панели файлов.
+    Rail,
     /// Граница панели файлов, за которую её тянут.
     Grip,
     /// Зазор между двумя панелями редактора, за который их делят.
@@ -355,6 +357,9 @@ impl Painter {
             },
             Zone::Panel,
         ));
+        if layout.rail.width > 0 {
+            zones.push((area(layout.rail), Zone::Rail));
+        }
         if panel.width > 0 {
             let rect = Rect {
                 left: panel_right,
@@ -625,7 +630,7 @@ mod tests {
     #[test]
     fn regions_cover_the_window_and_edges_lie_on_top_of_everything() {
         let (width, height) = (1000, 562);
-        let layout = crate::paint::layout(width, height, 1.0, 260.0, 1, 0.0, 0.5, None);
+        let layout = crate::paint::layout(width, height, 1.0, 260.0, false, 1, 0.0, 0.5, None);
         let mut pixels = vec![0; width * height];
         let mut painter = Painter::new();
         let mut paint = |painter: &mut Painter, maximized| {
@@ -671,5 +676,12 @@ mod tests {
         assert_eq!(zone(&painter, (width - 2) as f64, middle), east);
         paint(&mut painter, true);
         assert_eq!(zone(&painter, 2.0, 2.0), Some(Zone::Title));
+        // Спрятанная панель: у левого края - полоска, без границы, которую тянут.
+        let layout = crate::paint::layout(width, height, 1.0, 0.0, true, 1, 0.0, 0.0, None);
+        painter.begin();
+        let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+        painter.regions(&mut canvas, 1.0, &layout, true);
+        assert_eq!(zone(&painter, 15.0, middle), Some(Zone::Rail));
+        assert_eq!(zone(&painter, 33.0, middle), Some(Zone::Pane));
     }
 }

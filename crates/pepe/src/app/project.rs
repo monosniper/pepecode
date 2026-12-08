@@ -392,12 +392,13 @@ impl App {
 
     /// Нажатие в панели файлов: панель принимает клавиши, строка под указателем выбирается;
     /// каталог раскрывается или сворачивается, файл открывается. Шапка переключает дерево
-    /// и список, кнопка в ней открывает меню нового; кнопка подвала открывает настройки.
+    /// и список, кнопки в ней открывают меню нового и прячут панель; кнопка подвала открывает
+    /// настройки, кнопка на полоске спрятанной панели возвращает её.
     pub(super) fn pick(&mut self) {
         match self.mouse.hot {
             paint::Target::Footer => self.open_setup(0),
             paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
-            paint::Target::Head(paint::HeadSpot::Hide) => self.hide_panel(),
+            paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => {
                 self.find.listing = false;
                 self.redraw();
@@ -515,29 +516,28 @@ impl App {
         self.redraw();
     }
 
-    /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
-    /// клавиши, а уже принимающая их - прячется.
-    /// Кнопка в шапке панели файлов: панель прячется, Alt+1 возвращает её.
-    pub(super) fn hide_panel(&mut self) {
-        if self.split.panel != 0.0 {
-            self.kept = std::mem::take(&mut self.split.panel);
-            self.focus(false);
-            self.redraw();
+    /// Кнопка "−" в шапке панели файлов и кнопка "Файлы" на полоске: показанная панель прячется
+    /// в полоску у края окна, спрятанная возвращается прежней ширины и принимает клавиши.
+    pub(super) fn flip_panel(&mut self) {
+        match self.split.panel == 0.0 {
+            true => self.split.panel = self.kept,
+            false => self.kept = std::mem::take(&mut self.split.panel),
         }
+        self.focus(self.split.panel != 0.0);
+        self.redraw();
     }
 
+    /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
+    /// клавиши, а уже принимающая их - прячется.
     pub(super) fn toggle_panel(&mut self) {
         // Без проекта панели нет: показывать в ней нечего.
         if !self.has_project() {
             return;
         }
-        if self.split.panel == 0.0 {
-            self.split.panel = self.kept;
-        } else if self.browsing {
-            self.kept = std::mem::take(&mut self.split.panel);
+        match self.split.panel == 0.0 || self.browsing {
+            true => self.flip_panel(),
+            false => self.focus(true),
         }
-        self.focus(self.split.panel != 0.0);
-        self.redraw();
     }
 
     /// Число строк дерева, помещающихся в панель файлов.
