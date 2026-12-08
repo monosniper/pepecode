@@ -15,7 +15,7 @@ use winit::{
 
 use super::{App, Ask, Event, Prompt, Split, Work, scale};
 use crate::{
-    paint::{self, Control, Field, Spot},
+    paint::{self, Control, Field, Part, Spot},
     scroll::Wheel,
     settings,
     syntax::Language,
@@ -459,7 +459,12 @@ impl App {
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
                 self.setup.shown = Some((section, row));
-                self.tune(section, row, 1, part);
+                let (step, card) = match part {
+                    Some(Part::Less) => (-1, None),
+                    Some(Part::More) | None => (1, None),
+                    Some(Part::Pick(card)) => (1, Some(card)),
+                };
+                self.tune(section, row, step, card);
                 // Нажатие в поле значения ставит курсор под указатель.
                 self.input_click();
                 self.redraw();
@@ -494,11 +499,6 @@ impl App {
                 ("syntax".to_owned(), next(&names, &now.syntax_name))
             }
             Act::FontSize | Act::CodeSize => {
-                let step = match card {
-                    Some(0) => -1,
-                    Some(_) => 1,
-                    None => step,
-                };
                 let (key, now) = match act {
                     Act::FontSize => ("font_size", (now.zoom * paint::FONT_SIZE).round()),
                     _ => ("code_size", now.code_size()),

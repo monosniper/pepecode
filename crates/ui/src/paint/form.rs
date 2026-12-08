@@ -66,8 +66,8 @@ pub struct Field<A = ()> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
     Section(usize),
-    /// Строка раздела и часть в ней: карточка, сегмент, "−" (0) или "+" (1) у значения.
-    Row(usize, Option<usize>),
+    /// Строка раздела и часть в ней.
+    Row(usize, Option<Part>),
     /// Кнопка закрытия в шапке.
     Close,
     /// Путь файла настроек внизу разделов.
@@ -76,6 +76,17 @@ pub enum Spot {
     Outside,
     /// Шапка: за неё модалку тянут.
     Head,
+}
+
+/// Часть строки раздела.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Карточка или сегмент с этим номером.
+    Pick(usize),
+    /// "−" у значения.
+    Less,
+    /// "+" у значения.
+    More,
 }
 
 /// Экран настроек для отрисовки: разделы и выбранный, строки и выбранная, сдвиг колонки,
@@ -596,7 +607,7 @@ impl Painter {
         scale: f32,
         frame: Frame,
         (index, row, top, place): (usize, &Field<A>, f32, &Placed),
-        (picked, part, editing): (bool, Option<Option<usize>>, Option<Input>),
+        (picked, part, editing): (bool, Option<Option<Part>>, Option<Input>),
     ) {
         let theme = self.theme;
         let lit = part.is_some();
@@ -630,8 +641,8 @@ impl Painter {
                         width,
                         height: height as usize,
                     };
-                    self.hit(canvas, place, spot(Some(at)), Role::Toggle);
-                    let hovered = part == Some(Some(at));
+                    self.hit(canvas, place, spot(Some(Part::Pick(at))), Role::Toggle);
+                    let hovered = part == Some(Some(Part::Pick(at)));
                     let focus = picked && at == *selected;
                     self.card(
                         canvas,
@@ -665,14 +676,15 @@ impl Painter {
                 match control {
                     Control::Stepper(_, off) => {
                         let half = (to - from) / 2.0;
-                        for (part, &off) in off.iter().enumerate() {
+                        let steps = [Part::Less, Part::More];
+                        for (index, (step, &off)) in steps.into_iter().zip(off).enumerate() {
                             let place = Rect {
-                                left: from + part as f32 * half,
+                                left: from + index as f32 * half,
                                 top: control_top,
                                 width: half,
                                 height: high,
                             };
-                            self.hit_off(canvas, place, spot(Some(part)), Role::Button, off);
+                            self.hit_off(canvas, place, spot(Some(step)), Role::Button, off);
                         }
                     }
                     Control::Segments(items, _) => {
@@ -684,7 +696,7 @@ impl Painter {
                                 width: right - left,
                                 height: high,
                             };
-                            self.hit(canvas, place, spot(Some(part)), Role::Toggle);
+                            self.hit(canvas, place, spot(Some(Part::Pick(part))), Role::Toggle);
                         }
                     }
                     _ => {
@@ -749,7 +761,7 @@ impl Painter {
         scale: f32,
         control: &Control,
         (from, to, top): (f32, f32, i32),
-        (picked, lit, part): (bool, bool, Option<usize>),
+        (picked, lit, part): (bool, bool, Option<Part>),
     ) {
         let theme = self.theme;
         let tall = size(CONTROL, scale);
@@ -831,9 +843,10 @@ impl Painter {
                 canvas.ringed((from, to), (top, tall), (radius, ring), (edge, theme.inset));
                 let middle = (from + to) / 2.0;
                 let half = (to - from) / 2.0;
-                for (index, sign) in [Icon::Minus, Icon::Plus].into_iter().enumerate() {
+                let steps = [(Icon::Minus, Part::Less), (Icon::Plus, Part::More)];
+                for (index, (sign, step)) in steps.into_iter().enumerate() {
                     let x = from + index as f32 * half;
-                    let hovered = lit && part == Some(index);
+                    let hovered = lit && part == Some(step);
                     if hovered {
                         let fill = blend(theme.inset, theme.text, super::FILL_HOVER);
                         canvas.round(
@@ -881,7 +894,7 @@ impl Painter {
                 let inner = tall - size(4.0, scale);
                 for (index, (item, (left, right))) in items.iter().zip(edges).enumerate() {
                     let y = top + (2.0 * scale) as i32;
-                    let hovered = lit && part == Some(index);
+                    let hovered = lit && part == Some(Part::Pick(index));
                     let color = match () {
                         _ if index == *on => {
                             let strong = blend(theme.raised, theme.text, 0x26);
@@ -1183,20 +1196,29 @@ mod tests {
         let (per, (width, height)) = grid(&[], frame.column, 1.0);
         assert_eq!(per, 5);
         let second = cards_top + height + CARD_GAP + 5.0;
-        assert_eq!(spot(frame.left + 5.0, second), Some(Spot::Row(1, Some(5))));
+        assert_eq!(
+            spot(frame.left + 5.0, second),
+            Some(Spot::Row(1, Some(Part::Pick(5))))
+        );
         // Промежуток между карточками - мимо.
         assert_eq!(spot(frame.left + width + 4.0, cards_top + 5.0), None);
         let stepper = HEAD + placed[2].top + 16.0;
         assert_eq!(placed[2].width, COLUMN);
         let right = frame.left + COLUMN - ROW_PAD;
-        assert_eq!(spot(right - 10.0, stepper), Some(Spot::Row(2, Some(1))));
+        assert_eq!(
+            spot(right - 10.0, stepper),
+            Some(Spot::Row(2, Some(Part::More)))
+        );
         assert_eq!(
             spot(right - STEPPER + 10.0, stepper),
-            Some(Spot::Row(2, Some(0)))
+            Some(Spot::Row(2, Some(Part::Less)))
         );
         assert_eq!(spot(frame.left + 30.0, stepper), None);
         let segments = HEAD + placed[3].top + 16.0;
-        assert_eq!(spot(right - 20.0, segments), Some(Spot::Row(3, Some(1))));
+        assert_eq!(
+            spot(right - 20.0, segments),
+            Some(Spot::Row(3, Some(Part::Pick(1))))
+        );
         // Поле значения у правого края строки; мимо него - сама строка.
         let value = HEAD + placed[4].top + 16.0;
         assert_eq!(target(right - 10.0, value), Some(Target::Field(4)));

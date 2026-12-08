@@ -6,7 +6,10 @@ use std::path::PathBuf;
 
 use super::{
     Face, Painter, Rect,
-    kit::{Area, Canvas, Fill, Ghost, Icon, ListRow, Mark, Role, Solid, Target, Under, blend},
+    kit::{
+        Area, Canvas, EmptyItem, Fill, Ghost, Icon, ListRow, Mark, Role, Solid, Target, Under,
+        WelcomeSpot, blend,
+    },
     size,
     title::shrink,
 };
@@ -34,10 +37,10 @@ const EMPTY_GAP: f32 = 16.0;
 const KEY_ROW: f32 = 18.0;
 const KEY_ROW_GAP: f32 = 8.0;
 const KEY_COLUMN_GAP: f32 = 24.0;
-/// Сочетания пустого редактора: действие и клавиши. Порядок - номера `Target::Empty`.
-const EMPTY_KEYS: [(&str, &str); 2] = [
-    ("Найти файл", "Ctrl+Shift+N"),
-    ("Поиск по проекту", "Ctrl+Shift+F"),
+/// Сочетания пустого редактора по порядку: пункт, подпись и клавиши.
+const EMPTY_KEYS: [(EmptyItem, &str, &str); 2] = [
+    (EmptyItem::File, "Найти файл", "Ctrl+Shift+N"),
+    (EmptyItem::Grep, "Поиск по проекту", "Ctrl+Shift+F"),
 ];
 
 /// Левый край текста колонки и верх экрана в области шириной `width`.
@@ -84,7 +87,7 @@ impl Painter {
     }
 
     /// Рисует пустой редактор проекта посередине области: приглушённый знак, "Нет открытых
-    /// файлов" и сочетания действий - кнопками `Target::Empty` с номером в `EMPTY_KEYS`.
+    /// файлов" и сочетания действий из `EMPTY_KEYS` - кнопками `Target::Empty`.
     /// В карте попаданий: сочетания - `Target::Empty` (`Button`), знак - `Target::Logo` (`Glance`).
     pub fn empty_editor(&mut self, canvas: &mut Canvas, scale: f32) {
         let theme = self.theme;
@@ -121,15 +124,15 @@ impl Painter {
         );
         y += title_height + gap;
         let label_width = (EMPTY_KEYS.iter())
-            .map(|(label, _)| self.measure(Face::Body, label, scale))
+            .map(|(_, label, _)| self.measure(Face::Body, label, scale))
             .fold(0.0, f32::max);
         let key_width = (EMPTY_KEYS.iter())
-            .map(|(_, key)| self.kbd_width(key, scale))
+            .map(|(_, _, key)| self.kbd_width(key, scale))
             .fold(0.0, f32::max);
         let left = center - (label_width + KEY_COLUMN_GAP * scale + key_width) / 2.0;
         let right = left + label_width + KEY_COLUMN_GAP * scale + key_width;
         let pad = KEY_ROW_GAP * scale / 2.0;
-        for (index, (label, key)) in EMPTY_KEYS.into_iter().enumerate() {
+        for (item, label, key) in EMPTY_KEYS {
             let top = y as i32;
             let ghost = Ghost {
                 rect: Rect {
@@ -140,7 +143,7 @@ impl Painter {
                 },
                 radius: 4.0,
                 surface: theme.background,
-                target: Target::Empty(index),
+                target: Target::Empty(item),
                 role: Role::Button,
                 disabled: false,
             };
@@ -162,9 +165,8 @@ impl Painter {
 
     /// Рисует стартовый экран поверх пустого редактора: знак, кнопку "Открыть папку" и недавние
     /// проекты `recent` (путь и подпись); строка `picked` выбрана клавишами.
-    /// В карте попаданий: кнопка "Открыть папку" - `Target::Welcome(0)`, проекты -
-    /// `Target::Welcome`
-    /// с номером от 1 (`Item`).
+    /// В карте попаданий: кнопка "Открыть папку" - `WelcomeSpot::Open`, проекты -
+    /// `WelcomeSpot::Recent` с номером в `recent` (`Item`).
     pub fn welcome(
         &mut self,
         canvas: &mut Canvas,
@@ -209,7 +211,7 @@ impl Painter {
             },
             kind: Fill::Primary,
             surface: theme.background,
-            target: Target::Welcome(0),
+            target: Target::Welcome(WelcomeSpot::Open),
             disabled: false,
             focus: picked == 0,
             sign: Some(Icon::Folder),
@@ -264,7 +266,7 @@ impl Painter {
             let row = ListRow {
                 hit: line,
                 fill: line,
-                target: Target::Welcome(index + 1),
+                target: Target::Welcome(WelcomeSpot::Recent(index)),
                 role: Role::Item,
                 mark,
                 under: Under::Ground,
@@ -326,16 +328,19 @@ mod tests {
         };
         assert_eq!(
             at(left + 10.0, top + BUTTON_TOP + 10.0),
-            Some(Target::Welcome(0))
+            Some(Target::Welcome(WelcomeSpot::Open))
         );
         // Правее кнопки - мимо.
         assert_eq!(at(left + 600.0, top + BUTTON_TOP + 10.0), None);
         assert_eq!(
             at(left + 10.0, top + ROWS_TOP + 5.0),
-            Some(Target::Welcome(1))
+            Some(Target::Welcome(WelcomeSpot::Recent(0)))
         );
         let second = top + ROWS_TOP + ROW + 5.0;
-        assert_eq!(at(left + 300.0, second), Some(Target::Welcome(2)));
+        assert_eq!(
+            at(left + 300.0, second),
+            Some(Target::Welcome(WelcomeSpot::Recent(1)))
+        );
         assert_eq!(at(left + 10.0, top + ROWS_TOP + 5.0 * ROW + 5.0), None);
         // Выбрана вторая строка: её подложка есть, у первой - нет.
         let pixel = |row: usize| {
@@ -364,8 +369,8 @@ mod tests {
         assert!(drawn(200..400));
         assert!(!drawn(0..100) && !drawn(500..600));
         // Каждый пункт - кнопка с рукой, ниже предыдущего.
-        let places: Vec<Rect> = (0..EMPTY_KEYS.len())
-            .map(|item| {
+        let places: Vec<Rect> = (EMPTY_KEYS.iter())
+            .map(|&(item, _, _)| {
                 let hit = painter.hits().find(Target::Empty(item)).expect("пункт");
                 assert_eq!(hit.role, Role::Button);
                 hit.rect
@@ -377,6 +382,6 @@ mod tests {
             f64::from(places[1].top) + 5.0,
         );
         let hit = painter.hits().at(middle).map(|hit| hit.target);
-        assert_eq!(hit, Some(Target::Empty(1)));
+        assert_eq!(hit, Some(Target::Empty(EmptyItem::Grep)));
     }
 }

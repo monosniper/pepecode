@@ -10,7 +10,7 @@ use std::{
 
 use super::{App, archive_viewer::ArchiveView, pdf_viewer::PdfView};
 use crate::{
-    paint::{self, Icon, Notice, Zoom},
+    paint::{self, BarButton, Icon, Notice, Zoom},
     picture::Picture,
     util::plural,
 };
@@ -95,7 +95,7 @@ pub(super) struct BarTexts {
     pub(super) name: String,
     pub(super) facts: Vec<String>,
     pub(super) aside: String,
-    pub(super) actions: Vec<(Icon, &'static str)>,
+    pub(super) actions: Vec<(BarButton, Icon, &'static str)>,
 }
 
 /// Расширение файла `path` прописными: "PNG".
@@ -304,7 +304,7 @@ impl App {
             aside = format!("стр. {} из {count}", view.current + 1);
         }
         let actions = match self.playable(path) {
-            true => vec![(Icon::External, "Открыть в плеере")],
+            true => vec![(BarButton::Player, Icon::External, "Открыть в плеере")],
             false => Vec::new(),
         };
 
@@ -319,7 +319,7 @@ impl App {
     /// Нажатие на кнопку полосы над просмотром: у видео - внешний плеер. `true` - нажатие
     /// досталось кнопке.
     pub(super) fn bar_click(&mut self) -> bool {
-        matches!(self.mouse.hot, paint::Target::Bar(_)) && self.play_shown()
+        self.mouse.hot == paint::Target::Bar(BarButton::Player) && self.play_shown()
     }
 
     /// Файл `path` - видео: его открывает внешний плеер.
@@ -395,7 +395,7 @@ mod tests {
         app.menu = Some(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
         app.mouse.hot = paint::Target::Play;
         assert!(!app.picture_press());
-        app.mouse.hot = paint::Target::Bar(0);
+        app.mouse.hot = paint::Target::Bar(BarButton::Player);
         assert!(!app.bar_click());
     }
 

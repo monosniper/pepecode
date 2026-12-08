@@ -3,7 +3,9 @@
 
 use super::{
     Face, Painter, Rect,
-    kit::{Area, Canvas, FieldSpot, Ghost, Icon, Layer, Lift, Look, Role, Size, Target},
+    kit::{
+        Area, Canvas, FieldSpot, FindButton, Ghost, Icon, Layer, Lift, Look, Role, Size, Target,
+    },
     size,
 };
 
@@ -20,8 +22,12 @@ const GAP: f32 = 4.0;
 /// Самый широкий счётчик: место под него не зависит от числа найденного.
 const WIDEST: &str = "Нет совпадений";
 
-/// Кнопки окошка по порядку: к предыдущему, к следующему, закрыть.
-pub(crate) const BUTTONS: [Icon; 3] = [Icon::ArrowUp, Icon::ArrowDown, Icon::X];
+/// Кнопки окошка по порядку.
+const BUTTONS: [(FindButton, Icon); 3] = [
+    (FindButton::Previous, Icon::ArrowUp),
+    (FindButton::Next, Icon::ArrowDown),
+    (FindButton::Close, Icon::X),
+];
 
 /// Части окошка: оно само, строка ввода (левый край и ширина), счётчик и кнопки.
 struct Parts {
@@ -138,15 +144,16 @@ impl Painter {
         let tall = size(24.0, scale);
         let rule_top = frame.top + (frame.height as i32 - tall as i32) / 2;
         canvas.fill(rule, rule + ring as f32, rule_top, tall, self.raised_hair());
-        for (index, (&sign, &button)) in BUTTONS.iter().zip(&parts.buttons).enumerate() {
+        for (&(target, sign), &button) in BUTTONS.iter().zip(&parts.buttons) {
             let ghost = Ghost {
                 rect: button,
                 radius: 4.0,
                 surface: theme.raised,
-                target: Target::Find(index),
+                target: Target::Find(target),
                 role: Role::Button,
                 // К соседнему вхождению - только когда они есть.
-                disabled: index < 2 && counter.is_none_or(|(_, count)| count == 0),
+                disabled: target != FindButton::Close
+                    && counter.is_none_or(|(_, count)| count == 0),
             };
             self.icon_button(canvas, scale, (sign, self.theme.dim), ghost, false);
         }
@@ -192,13 +199,13 @@ mod tests {
             hit.map(|hit| (hit.target, hit.layer))
         };
         // Без найденного к соседнему вхождению не перейти: эти кнопки отключены.
-        for (index, &button) in parts.buttons.iter().enumerate() {
+        for (&(target, _), &button) in BUTTONS.iter().zip(&parts.buttons) {
             assert_eq!(
                 at(&painter, middle(button)),
-                Some((Target::Find(index), Layer::Over))
+                Some((Target::Find(target), Layer::Over))
             );
             let off = (painter.hits().at(middle(button))).is_some_and(|hit| hit.disabled);
-            assert_eq!(off, index < 2);
+            assert_eq!(off, target != FindButton::Close);
         }
         let y = middle(parts.frame).1;
         // В окошке на счётчике - его поверхность, мимо окошка - редактор.
