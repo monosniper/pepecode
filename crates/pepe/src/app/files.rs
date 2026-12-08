@@ -376,15 +376,12 @@ impl App {
                 let gone = |editor: &Editor| {
                     !editor.is_dirty() && editor.buffer().path().starts_with(&path)
                 };
-                let doomed: Vec<_> = (0..self.tabs.len())
-                    .rev()
-                    .filter(|&index| gone(&self.tabs[index]))
+                let doomed: Vec<PathBuf> = (self.tabs.iter())
+                    .filter(|editor| gone(editor))
+                    .map(|editor| editor.buffer().path().to_owned())
                     .collect();
-                for &index in &doomed {
-                    self.remove_tab(index);
-                }
                 if !doomed.is_empty() {
-                    self.settle();
+                    self.drop_tabs(&doomed);
                 }
                 self.relist(&path);
             }

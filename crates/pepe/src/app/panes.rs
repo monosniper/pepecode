@@ -780,6 +780,18 @@ mod tests {
     }
 
     #[test]
+    fn dropped_tabs_go_without_a_question_and_the_rest_stay_shown() {
+        let mut app = with_tabs(&["a", "b", "c"]);
+        let edited = app.tabs[1].buffer().path().to_owned();
+        app.tabs[1].apply(pepe_core::Command::Insert("x".into()));
+        app.active = 2;
+        let doomed = [edited.clone(), PathBuf::from("/nowhere")];
+        app.drop_tabs(&doomed);
+        assert_eq!(names(&app), ["a", "c"]);
+        assert_eq!(app.active, 1);
+    }
+
+    #[test]
     fn any_tab_switch_gives_the_keys_to_the_editor() {
         let mut app = with_tabs(&["a", "b"]);
         app.browsing = true;

@@ -268,9 +268,10 @@ impl App {
             );
         }
         self.keep(super::welcome::Keep::Now);
-        while !self.tabs.is_empty() {
-            self.remove_tab(0);
-        }
+        let all: Vec<PathBuf> = (self.tabs.iter())
+            .map(|editor| editor.buffer().path().to_owned())
+            .collect();
+        self.drop_tabs(&all);
         (self.active, self.panes.cut) = (0, None);
         (self.find.listing, self.setup.shown) = (false, None);
         self.history.clear();
@@ -315,7 +316,8 @@ impl App {
         }
     }
 
-    /// Закрывает вкладки файлов `paths` без вопроса о правках.
+    /// Убрать вкладки файлов `paths` без вопроса о правках - единственная точка: файл убран в
+    /// корзину, ответ "Закрыть вкладку", записанные перед закрытием, смена проекта.
     pub(super) fn drop_tabs(&mut self, paths: &[PathBuf]) {
         for path in paths {
             if let Some(index) = self.tab_of(path) {
