@@ -327,13 +327,29 @@ impl App {
     /// Переносит вкладку `index` в другую панель (`to` - в правую или левую, `None` - в
     /// соседнюю); клавиши переходят к ней.
     pub(super) fn carry(&mut self, index: usize, to: Option<bool>) {
-        let (tabs, active) = (&mut self.tabs, &mut self.active);
-        if !self.panes.carry(tabs, active, index, to) {
-            return;
+        self.move_tab(|panes, tabs, active| panes.carry(tabs, active, index, to));
+    }
+
+    /// Единственный путь перестановки вкладок между панелями и внутри них: `step` меняет
+    /// порядок, панели и показанные; затем призрак остаётся у своей вкладки, сдвиги соседей
+    /// обнуляются, клавиши уходят редактору, раскладка панелей и ряды - по новому порядку.
+    /// `false` - `step` ничего не изменил.
+    fn move_tab(
+        &mut self,
+        step: impl FnOnce(&mut Panes, &mut Vec<pepe_core::Editor>, &mut usize) -> bool,
+    ) -> bool {
+        let ghost = (self.tab_glide.ghost)
+            .and_then(|(index, at)| Some((self.tabs.get(index)?.buffer().path().to_owned(), at)));
+        if !step(&mut self.panes, &mut self.tabs, &mut self.active) {
+            return false;
         }
+        self.tab_glide.shifts.fill(0.0);
+        self.tab_glide.ghost = ghost.and_then(|(path, at)| Some((self.tab_of(&path)?, at)));
         self.focus(false);
         self.settle();
         self.arrange();
+
+        true
     }
 
     /// Нажатая вкладка идёт за указателем: дальше порога начинается протяжка, цель броска
@@ -523,17 +539,13 @@ impl App {
             Some(TabDrop::Split) => (true, self.tabs.len()),
             None => (false, drag.index),
         };
-        let (tabs, active) = (&mut self.tabs, &mut self.active);
-        if drag.target.is_some() && self.panes.drop_tab(tabs, active, drag.index, right, slot) {
-            // Призрак доезжает до нового места вкладки; ряды уже в новом порядке.
-            self.tab_glide.shifts.fill(0.0);
-            if let Some((index, _)) = &mut self.tab_glide.ghost {
-                *index = self.active;
-            }
-            self.focus(false);
-            self.settle();
+        let moved = drag.target.is_some()
+            && self.move_tab(|panes, tabs, active| {
+                panes.drop_tab(tabs, active, drag.index, right, slot)
+            });
+        if !moved {
+            self.arrange();
         }
-        self.arrange();
         self.redraw();
     }
 
@@ -701,6 +713,52 @@ mod tests {
             (None, vec!["c".into(), "a".into()])
         );
         assert_eq!(app.active, 0);
+    }
+
+    #[test]
+    fn every_tab_move_leaves_the_ghost_with_its_tab_and_the_panes_in_one_state() {
+        let state = |app: &App| {
+            let ghost = app.tab_glide.ghost.map(|(index, _)| index);
+            let shifted = app.tab_glide.shifts.iter().any(|&shift| shift != 0.0);
+            let halves = app.split.halves.map(|halves| halves.right);
+            (
+                names(app),
+                app.panes.clone(),
+                app.active,
+                ghost,
+                shifted,
+                halves,
+            )
+        };
+        // Бросок b на правую половину редактора и перенос b клавишами - одно состояние.
+        let mut dropped = with_tabs(&["a", "b", "c"]);
+        dropped.activate(1);
+        dropped.mouse.tab_drag = Some(TabDrag {
+            index: 1,
+            from: (0.0, 0.0),
+            moving: true,
+            target: Some(TabDrop::Split),
+        });
+        dropped.tab_glide.ghost = Some((1, (0.0, 0.0)));
+        dropped.drop_dragged_tab();
+        let mut carried = with_tabs(&["a", "b", "c"]);
+        carried.activate(1);
+        carried.tab_glide.ghost = Some((1, (0.0, 0.0)));
+        carried.carry(1, Some(true));
+        assert_eq!(state(&dropped), state(&carried));
+        assert_eq!(names(&carried), ["a", "c", "b"]);
+        assert_eq!(
+            (carried.active, carried.split.halves.map(|h| h.right)),
+            (2, Some(true))
+        );
+        // Призрак брошенной b ещё едет, а a уходит в правую панель: призрак остаётся у b.
+        let mut app = with_tabs(&["a", "b", "c"]);
+        app.tab_glide.ghost = Some((1, (0.0, 0.0)));
+        app.tab_glide.shifts = vec![4.0; 3];
+        app.carry(0, None);
+        assert_eq!(names(&app), ["b", "c", "a"]);
+        assert_eq!(state(&app).3, Some(0));
+        assert!(!state(&app).4);
     }
 
     fn split(cut: usize, other: usize) -> Panes {
