@@ -927,7 +927,7 @@ fn place_line(
 
     PlaceLine {
         row,
-        colors: super::grep::colors_of(file, &text, enabled),
+        colors: crate::syntax::line_colors(file, &text, enabled),
         found: (start, start + name),
         kinds: usage_kinds(&before, &after),
         text,

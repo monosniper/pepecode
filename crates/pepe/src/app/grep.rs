@@ -734,34 +734,8 @@ impl App {
 /// каждая строка разбирается отдельно, без остального файла.
 fn tint(lines: &mut [Line], enabled: &[bool]) {
     for line in lines {
-        line.colors = colors_of(&line.path, &line.text, enabled);
+        line.colors = crate::syntax::line_colors(&line.path, &line.text, enabled);
     }
-}
-
-/// Цвета подсветки строки `text` файла `path`, разобранной отдельно от файла, если модуль его
-/// языка включён (`enabled`): участки в байтах от начала строки.
-pub(super) fn colors_of(path: &Path, text: &str, enabled: &[bool]) -> Vec<crate::syntax::Span> {
-    use crate::syntax::{Language, preview_colors};
-    let Some(language) = Language::of(path).filter(|language| enabled[language.module()]) else {
-        return Vec::new();
-    };
-    // Код PHP без открывающего тега грамматика считает текстом страницы.
-    let prefix = if language == Language::Php {
-        "<?php "
-    } else {
-        ""
-    };
-    let source = format!("{prefix}{text}");
-    let Some(colors) = preview_colors(language, source.as_bytes()) else {
-        return Vec::new();
-    };
-    let shift = prefix.len() as u32;
-    let first = colors.into_iter().next().unwrap_or_else(|| Arc::new([]));
-
-    (first.iter().copied())
-        .filter(|&(start, ..)| start >= shift)
-        .map(|(start, end, class)| (start - shift, end - shift, class))
-        .collect()
 }
 
 /// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git

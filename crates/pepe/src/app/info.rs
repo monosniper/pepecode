@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::{App, Event};
 use crate::{
     paint,
-    syntax::{Language, Span, preview_colors},
+    syntax::{Language, Span, snippet_colors},
 };
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
@@ -248,9 +248,7 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
         false => block.to_vec(),
     };
     let block = &typed[..];
-    let source = format!("{}{}", if php { "<?php\n" } else { "" }, block.join("\n"));
-    let colors = language.and_then(|language| preview_colors(language, source.as_bytes()));
-    let skip = usize::from(php);
+    let colors = language.map(|language| snippet_colors(language, &block.join("\n")));
     let wrapper = |text: &str| {
         let text = text.trim();
         text.starts_with("namespace ") || text.ends_with('{') || text == "}"
@@ -264,7 +262,7 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
         .filter(|(_, text)| kept == 0 || !wrapper(text))
         .map(|(index, text)| {
             let indent = text.len() - text.trim_start().len();
-            let spans = (colors.as_ref()).and_then(|colors| colors.get(index + skip));
+            let spans = (colors.as_ref()).and_then(|colors| colors.get(index));
             let spans = spans
                 .into_iter()
                 .flat_map(|spans| spans.iter())
