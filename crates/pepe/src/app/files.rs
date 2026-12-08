@@ -329,7 +329,7 @@ impl App {
                 self.relist(&path);
                 self.tree.choose(path.clone());
                 if !dir {
-                    self.open_file(path);
+                    self.go(path, None);
                 }
             }
             Filed::Moved(old, new) => {
@@ -601,6 +601,14 @@ mod tests {
         );
         assert_eq!(stem("archive.tar.gz", false), 11);
         assert_eq!((stem(".env", false), stem("a.b", true)), (4, 3));
+    }
+
+    #[test]
+    fn made_file_opens_and_takes_the_keys_from_the_tree() {
+        let mut app = project();
+        app.browsing = true;
+        app.filed(Filed::Made(PathBuf::from("/p/new.rs"), false));
+        assert!(!app.browsing);
     }
 
     #[test]
