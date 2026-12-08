@@ -8,6 +8,8 @@ use std::{
 
 use pepe_core::Snapshot;
 
+pub use pepe_ui::table::{NARROW, Shape, cells};
+
 use crate::{
     markdown::{self, Block},
     proxy::Proxy,
@@ -56,17 +58,8 @@ pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
 
 /// По скольким первым строкам считаются ширины колонок.
 const SAMPLE: usize = 2000;
-/// Ширина колонки в знаках: не уже и не шире.
-pub const NARROW: usize = 3;
+/// Наибольшая ширина колонки в знаках.
 const WIDE: usize = 40;
-
-/// Разметка таблицы: разделитель и ширины колонок в знаках. Считается в фоне по тексту
-/// файла (`measure`), отрисовка берёт готовую.
-#[derive(Debug, Default, PartialEq)]
-pub struct Shape {
-    pub separator: char,
-    pub widths: Vec<usize>,
-}
 
 /// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
 /// `SAMPLE` строкам. Вызывать не из UI-потока.
@@ -114,26 +107,6 @@ fn separator(line: &str) -> char {
         .unwrap_or(',')
 }
 
-/// Ячейки строки: кавычки вокруг ячейки снимаются, `""` внутри - одна кавычка.
-pub fn cells(line: &str, separator: char) -> Vec<String> {
-    let mut cells = vec![String::new()];
-    let (mut quoted, mut signs) = (false, line.chars().peekable());
-    while let Some(sign) = signs.next() {
-        let cell = cells.last_mut().expect("ячеек всегда хотя бы одна");
-        match sign {
-            '"' if quoted && signs.peek() == Some(&'"') => {
-                cell.push('"');
-                signs.next();
-            }
-            '"' => quoted = !quoted,
-            _ if sign == separator && !quoted => cells.push(String::new()),
-            _ => cell.push(sign),
-        }
-    }
-
-    cells
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +120,13 @@ mod tests {
         assert_eq!(separator("id;name;\"x,y\""), ';');
         assert_eq!(separator("a\tb\tc"), '\t');
         assert_eq!(separator("одно"), ',');
+    }
+
+    #[test]
+    fn widths_are_measured_by_the_longest_cell() {
+        let shape = measure("id;имя;сумма\n1;\"Иванов; И.\";10.5\n2;Петров;7\n\n3\n");
+        assert_eq!(shape.separator, ';');
+        assert_eq!(shape.widths, [3, 10, 5]);
     }
 
     #[test]

@@ -1362,14 +1362,13 @@ dependencies = [
 name = "pepe"
 version = "0.0.0"
 dependencies = [
- "cosmic-text",
  "flate2",
  "gif",
  "hayro",
  "inotify",
  "pepe-core",
+ "pepe-ui",
  "png",
- "pulldown-cmark",
  "serde_json",
  "smithay-clipboard",
  "softbuffer",
@@ -1399,7 +1398,6 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "winit",
- "zeno",
  "zip",
  "zune-core",
  "zune-jpeg",
@@ -1410,6 +1408,17 @@ name = "pepe-core"
 version = "0.0.0"
 dependencies = [
  "ropey",
+]
+
+[[package]]
+name = "pepe-ui"
+version = "0.0.0"
+dependencies = [
+ "cosmic-text",
+ "pepe-core",
+ "pulldown-cmark",
+ "winit",
+ "zeno",
 ]
 
 [[package]]
