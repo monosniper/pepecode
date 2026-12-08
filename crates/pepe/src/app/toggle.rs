@@ -1,7 +1,7 @@
 //! Кнопки, которые что-то открывают: повторное нажатие на ту же кнопку закрывает открытое ею.
 
 use super::{App, prompt::Ask};
-use crate::paint::{Button, HeadSpot, Target};
+use crate::paint::{Button, HeadSpot, Target, Zone};
 
 /// Нажимаемое место, открывшее окошко, меню, список или экран.
 #[derive(Clone, Copy, PartialEq)]
@@ -14,6 +14,8 @@ pub(super) enum Source {
     Rail,
     /// Вкладка (меню по правой кнопке) и строка дерева с этим номером.
     Tab(usize),
+    /// Текст редактора (меню по правой кнопке).
+    Text,
     Row(usize),
     /// Пункт пустого редактора.
     Empty(usize),
@@ -70,7 +72,27 @@ impl App {
     /// Нажатие `act` по месту под указателем: если это место открыло то, что открыто сейчас,
     /// оно закрывается вместо нажатия; если нажатие что-то открыло - место запоминается.
     pub(super) fn toggling(&mut self, act: impl FnOnce(&mut Self)) {
-        let (source, before) = (self.source_under(), self.opened_now());
+        self.toggling_from(self.source_under(), act);
+    }
+
+    /// Правая кнопка: меню вкладки, дерева или текста; повторное нажатие на то же место
+    /// закрывает открытое им меню.
+    pub(super) fn right_press(&mut self) {
+        match self.mouse.zone {
+            Zone::Tabs => self.toggling(Self::tab_menu),
+            Zone::Panel => self.toggling(Self::tree_menu),
+            Zone::Pane if self.setup.shown.is_none() => {
+                // Место в тексте не важно: повторное нажатие в текст закрывает меню.
+                let source = (self.mouse.hot == Target::Text).then_some(Source::Text);
+                self.toggling_from(source, Self::open_menu);
+            }
+            _ => {}
+        }
+    }
+
+    /// `toggling` для нажатия на место `source`.
+    fn toggling_from(&mut self, source: Option<Source>, act: impl FnOnce(&mut Self)) {
+        let before = self.opened_now();
         if closes(self.opener, source, before) {
             self.opener = None;
             if let Some(opened) = before {
@@ -90,9 +112,9 @@ impl App {
     /// Закрывает открытое `opened`.
     fn close_opened(&mut self, opened: Opened) {
         match opened {
-            Opened::Menu => self.menu = None,
+            Opened::Menu => self.close_menu(),
             Opened::Prompt(_) => self.dismiss(),
-            Opened::Setup => self.setup.shown = None,
+            Opened::Setup => self.close_setup(),
             Opened::Listing => self.find.listing = false,
         }
         self.redraw();
@@ -115,6 +137,25 @@ mod tests {
         assert!(!closes(opener, project, None));
         assert!(!closes(None, project, Some(Opened::Menu)));
         assert!(!closes(opener, None, Some(Opened::Menu)));
+    }
+
+    #[test]
+    fn second_right_click_closes_the_menu_everywhere() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        // Вкладка, в том числе бывшая в другой панели: после передачи клавиш она в этой.
+        app.mouse.zone = Zone::Tabs;
+        app.mouse.hot = Target::Tab(0, false);
+        app.right_press();
+        assert!(app.menu.is_some());
+        app.right_press();
+        assert!(app.menu.is_none());
+        // Текст: второе нажатие в любое его место закрывает меню.
+        app.mouse.zone = Zone::Pane;
+        app.mouse.hot = Target::Text;
+        app.right_press();
+        assert!(app.menu.is_some());
+        app.right_press();
+        assert!(app.menu.is_none() && app.opener.is_none());
     }
 
     #[test]

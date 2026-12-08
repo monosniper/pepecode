@@ -470,8 +470,7 @@ impl App {
             })
             .collect();
         let at = (self.mouse.at.x, self.mouse.at.y);
-        self.menu = Some(Menu::new(at, rows, Kind::Actions(actions)));
-        self.redraw();
+        self.show_menu(Menu::new(at, rows, Kind::Actions(actions)));
     }
 
     /// Щелчок по кнопке проекта в заголовке: недавние проекты (открываются в этом окне) и выбор
@@ -512,8 +511,7 @@ impl App {
         let at = (self.mouse.window.x, top as f64);
         let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
         menu.tall = true;
-        self.menu = Some(menu);
-        self.redraw();
+        self.show_menu(menu);
     }
 
     /// Правая кнопка на вкладке: меню закрытия у указателя.
@@ -530,8 +528,7 @@ impl App {
             })
             .collect();
         let at = (self.mouse.window.x, self.mouse.window.y);
-        self.menu = Some(Menu::new(at, rows, Kind::Tab(index)).over_window());
-        self.redraw();
+        self.show_menu(Menu::new(at, rows, Kind::Tab(index)).over_window());
     }
 
     /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
@@ -562,8 +559,7 @@ impl App {
             })
             .collect();
         let at = (self.mouse.window.x, self.mouse.window.y);
-        self.menu = Some(Menu::new(at, rows, Kind::Tree(actions)).over_window());
-        self.redraw();
+        self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
     }
 
     /// Кнопка "+" в шапке панели файлов: меню "Новый файл / Новая папка" под ней.
@@ -585,8 +581,7 @@ impl App {
             f64::from(button.left),
             f64::from(button.top) + button.height as f64,
         );
-        self.menu = Some(Menu::new(at, rows, Kind::Tree(actions)).over_window());
-        self.redraw();
+        self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
     }
 
     /// Место открытого списка под указателем.
@@ -652,8 +647,7 @@ impl App {
         };
         let mut menu = Menu::new((x.max(0.0), y.max(0.0)), rows, kind);
         menu.hidden = self.usages_hidden;
-        self.menu = Some(menu);
-        self.redraw();
+        self.show_menu(menu);
     }
 
     /// Читает в фоне строки кода мест `places` списка `id` (открытые во вкладках - из их
@@ -748,10 +742,7 @@ impl App {
                 menu.refilter();
                 return self.redraw();
             }
-            (Key::Named(NamedKey::Escape), _) => {
-                self.menu = None;
-                return self.redraw();
-            }
+            (Key::Named(NamedKey::Escape), _) => return self.close_menu(),
             (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
                 menu.filter.push_str(text);
                 menu.refilter();
@@ -773,10 +764,7 @@ impl App {
                 }
                 return;
             }
-            _ => {
-                self.menu = None;
-                return self.redraw();
-            }
+            _ => return self.close_menu(),
         }
         // Выбранная строка остаётся видимой.
         menu.scroll.show(menu.picked, FEW);
@@ -799,15 +787,45 @@ impl App {
             _ => {}
         }
         let row = self.menu_row();
+        if row.is_none() {
+            self.close_menu();
+
+            return false;
+        }
+        if let Some(menu) = self.menu.take() {
+            self.choose_item(menu, row, self.mouse.modifiers.shift_key());
+        }
+
+        true
+    }
+
+    /// Открывает список `menu` вместо открытого.
+    fn show_menu(&mut self, menu: Menu) {
+        self.drop_menu();
+        self.menu = Some(menu);
+        self.redraw();
+    }
+
+    /// Закрывает открытый список любым путём; место, открывшее его, забывается.
+    pub(super) fn close_menu(&mut self) {
+        if self.drop_menu() {
+            self.opener
+                .take_if(|(_, opened)| *opened == super::toggle::Opened::Menu);
+            self.redraw();
+        }
+    }
+
+    /// Убирает открытый список; у списка дополнения ответ сервера на прежний вопрос его уже
+    /// не откроет. `true` - список был.
+    fn drop_menu(&mut self) -> bool {
         let Some(menu) = self.menu.take() else {
             return false;
         };
-        self.redraw();
-        if row.is_some() {
-            self.choose_item(menu, row, false);
+        if menu.completing() {
+            self.cancel(|asked| matches!(asked, super::servers::Asked::Complete(..)));
         }
 
-        row.is_some()
+        true
     }
 
     /// Скрывает или возвращает в списке использований места вида `bit` (`USAGES`); выбор

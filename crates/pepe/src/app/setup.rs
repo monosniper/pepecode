@@ -106,10 +106,20 @@ impl App {
     /// закрывает их.
     pub(super) fn setup_shortcut(&mut self, shift: bool) {
         if self.setup.shown.is_some() {
-            self.setup.shown = None;
-            return self.redraw();
+            return self.close_setup();
         }
         self.open_setup(if shift { CONNECTIONS } else { 0 });
+    }
+
+    /// Закрывает настройки любым путём: набранное в поле значения записывается, строка ввода
+    /// закрывается вместе с ними.
+    pub(super) fn close_setup(&mut self) {
+        if self.find.asking(&[Ask::Gitlab]) {
+            self.typed_setting();
+        }
+        if self.setup.shown.take().is_some() {
+            self.redraw();
+        }
     }
 
     /// Показывает модалку настроек на разделе `section`.
@@ -352,7 +362,7 @@ impl App {
         let shape = (acts.len(), self.setup_page());
         let moved = super::keys::pick(key, row, shape, true, |at| acts[at] == Act::Nothing);
         match key {
-            Key::Named(NamedKey::Escape) => self.setup.shown = None,
+            Key::Named(NamedKey::Escape) => return self.close_setup(),
             _ if let Some(row) = moved => self.setup.shown = Some((section, row)),
             Key::Named(NamedKey::Tab) => {
                 let step = if self.mouse.modifiers.shift_key() {
@@ -454,10 +464,7 @@ impl App {
                 self.input_click();
                 self.redraw();
             }
-            Some(Spot::Close | Spot::Outside) => {
-                self.setup.shown = None;
-                self.redraw();
-            }
+            Some(Spot::Close | Spot::Outside) => self.close_setup(),
             Some(Spot::File) => self.open_settings(),
             Some(Spot::Head) => self.head_press(super::modal::Moving::Setup),
             None => {}
@@ -531,7 +538,7 @@ impl App {
                             .tree
                             .root()
                             .join(crate::dirs::expand_home(&path, &home));
-                        self.setup.shown = None;
+                        self.close_setup();
                         self.load(path, None);
                     }
                     None => self.open_settings(),
@@ -563,7 +570,7 @@ impl App {
             (format!("check.{name}.files"), "php".into()),
         ]);
         // Каталог проверок создаёт поток, который пишет образец.
-        self.setup.shown = None;
+        self.close_setup();
         self.load(script, Some(CHECK_TEMPLATE.into()));
     }
 
@@ -878,6 +885,37 @@ mod tests {
         app.mouse.hot = Target::Form(Spot::Section(1));
         app.setup_click();
         assert_eq!(app.setup.shown.map(|(section, _)| section), Some(1));
+    }
+
+    #[test]
+    fn closing_settings_keeps_the_typed_value_and_closes_the_field() {
+        use crate::paint::Target;
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        // Запись в файл настроек ждёт идущей: значения остаются в очереди теста.
+        app.begin(Work::Tuning);
+        let closes: [fn(&mut App); 4] = [
+            |app| app.show_tab(0),
+            |app| app.setup_shortcut(false),
+            |app| app.setup_key(&Key::Named(NamedKey::Escape)),
+            |app| {
+                app.mouse.hot = Target::Form(Spot::Close);
+                app.setup_click();
+            },
+        ];
+        for (number, close) in closes.into_iter().enumerate() {
+            app.open_setup(0);
+            app.edit(Ask::Gitlab, format!("git{number}.example"));
+            close(&mut app);
+            assert!(
+                app.setup.shown.is_none() && app.find.prompt.is_none(),
+                "путь {number}"
+            );
+            assert_eq!(
+                app.setup.pending.pop(),
+                Some(("gitlab".into(), format!("git{number}.example"))),
+                "путь {number}"
+            );
+        }
     }
 
     #[test]

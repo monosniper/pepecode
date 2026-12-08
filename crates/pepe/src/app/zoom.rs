@@ -117,14 +117,7 @@ impl App {
     pub(super) fn picture_press(&mut self) -> bool {
         let middle = self.middle();
         match self.mouse.hot {
-            // Кнопка проигрывания видео открывает его системным плеером.
-            Target::Play => {
-                if let Some((path, _)) = self.shown_picture()
-                    && let Err(error) = crate::process::open(path.as_os_str())
-                {
-                    self.fail(error);
-                }
-            }
+            Target::Play => return self.play_shown(),
             Target::Zoom(0) => self.zoom_by(1.0 / STEP, middle),
             Target::Zoom(1) => self.zoom_toggle(),
             Target::Zoom(2) => self.zoom_by(STEP, middle),

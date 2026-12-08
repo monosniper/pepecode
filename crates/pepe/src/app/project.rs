@@ -247,7 +247,7 @@ impl App {
     pub(super) fn show_tab(&mut self, index: usize) {
         self.panes.focus(&mut self.active, index);
         // Показанный файл закрывает настройки.
-        self.setup.shown = None;
+        self.close_setup();
         self.settle();
     }
 
@@ -399,7 +399,9 @@ impl App {
                 self.redraw();
             }
             paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
-            paint::Target::Row(row) if self.find.listing => self.pick_hit(row),
+            paint::Target::Row(row) if self.find.listing => {
+                self.open_hit(row, self.mouse.modifiers.shift_key());
+            }
             paint::Target::Row(row) => {
                 self.focus(true);
                 if row < self.tree.nodes().len() {
@@ -461,7 +463,7 @@ impl App {
                 return;
             }
             return match key {
-                NamedKey::Enter => self.open_hit(self.mouse.modifiers.shift_key()),
+                NamedKey::Enter => self.open_hit(self.find.hit, self.mouse.modifiers.shift_key()),
                 // Список найденного уступает место дереву файлов.
                 NamedKey::Escape => {
                     self.find.listing = false;

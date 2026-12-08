@@ -1916,27 +1916,15 @@ impl ApplicationHandler<Event> for App {
                 ..
             } if self.mouse.zone == Zone::Other => {
                 self.refocus(event_loop);
-                match self.mouse.zone {
-                    Zone::Tabs => self.tab_menu(),
-                    Zone::Pane if self.setup.shown.is_none() => self.open_menu(),
-                    _ => {}
+                if self.mouse.zone != Zone::Other {
+                    self.right_press();
                 }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.mouse.zone == Zone::Pane && self.setup.shown.is_none() => self.open_menu(),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } if self.mouse.zone == Zone::Tabs => self.toggling(Self::tab_menu),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } if self.mouse.zone == Zone::Panel => self.toggling(Self::tree_menu),
+            } => self.right_press(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,

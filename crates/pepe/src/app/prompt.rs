@@ -205,6 +205,10 @@ impl App {
             return;
         };
         match (&event.logical_key, &event.text) {
+            // Набранное в поле настройки не теряется ни одним путём закрытия.
+            (Key::Named(NamedKey::Escape), _) if prompt.ask == Ask::Gitlab => {
+                return self.typed_setting();
+            }
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
             (Key::Named(NamedKey::Enter), _)
@@ -293,10 +297,7 @@ impl App {
             Some(Ask::Find) => self.jump(if back { -1 } else { 1 }),
             Some(Ask::Grep) => self.open_line(self.find.grep.picked, back),
             // С Shift файл открывается в соседней панели.
-            Some(Ask::File) => {
-                self.open_hit(back);
-                self.dismiss();
-            }
+            Some(Ask::File) => self.open_hit(self.find.hit, back),
             Some(Ask::Branch) => {
                 // Ветка из списка, а без подходящих в списке - набранная как есть.
                 let typed = self
@@ -521,7 +522,7 @@ impl App {
             return false;
         }
         match self.mouse.hot {
-            paint::Target::Line(row) => self.pick_hit(row),
+            paint::Target::Line(row) => self.open_hit(row, false),
             _ if self.mouse.zone == paint::Zone::Float => {}
             _ => {
                 self.dismiss();
@@ -545,13 +546,7 @@ impl App {
             return false;
         }
         match self.mouse.hot {
-            paint::Target::Line(index) => {
-                if index < self.find.hits.len() {
-                    self.find.hit = index;
-                    self.open_hit(false);
-                    self.dismiss();
-                }
-            }
+            paint::Target::Line(row) => self.open_hit(row, self.mouse.modifiers.shift_key()),
             _ if self.mouse.zone == paint::Zone::Float => {}
             _ => {
                 self.dismiss();
@@ -699,32 +694,28 @@ impl App {
         self.find.hits_scroll.show(self.find.hit, page);
     }
 
-    /// Выбирает строку списка `row` и открывает её; список файлов быстрого открытия на этом
-    /// закрывается, как по Enter.
-    pub(super) fn pick_hit(&mut self, row: usize) {
-        if row < self.find.hits.len() {
-            self.find.hit = row;
-            // У списка веток строка - не файл: щелчок выбирает ветку, как Enter.
-            if self.find.asking(&[Ask::Branch, Ask::Checkout]) {
-                return self.submit(false);
-            }
-            self.open_hit(false);
-            if self.find.asking(&[Ask::File]) {
-                self.dismiss();
-            }
-        }
-    }
-
-    /// Открывает выбранную строку списка: файл, а в нём найденное место; `aside` - в соседней
-    /// панели.
-    pub(super) fn open_hit(&mut self, aside: bool) {
-        let Some(Aim::File { path, place }) = self.find.hits.get(self.find.hit).map(|hit| &hit.aim)
-        else {
+    /// Открывает строку `row` списка найденного - Enter и щелчок в окошке быстрого открытия,
+    /// окошке веток и списке в панели: файл, а в нём найденное место (`aside` - в соседней
+    /// панели), ветку переключает. Окошко быстрого открытия на этом закрывается.
+    pub(super) fn open_hit(&mut self, row: usize, aside: bool) {
+        let Some(hit) = self.find.hits.get(row) else {
             return;
         };
-        match aside {
-            true => self.go_aside(path.clone(), *place, false),
-            false => self.go(path.clone(), *place),
+        let file = match &hit.aim {
+            Aim::File { path, place } => Some((path.clone(), *place)),
+            _ => None,
+        };
+        self.find.hit = row;
+        if self.find.asking(&[Ask::Branch, Ask::Checkout]) {
+            return self.submit(false);
+        }
+        if self.find.asking(&[Ask::File]) {
+            self.dismiss();
+        }
+        match file {
+            Some((path, place)) if aside => self.go_aside(path, place, false),
+            Some((path, place)) => self.go(path, place),
+            None => {}
         }
     }
 }
@@ -914,6 +905,27 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_click_in_quick_open_opens_aside_and_closes_the_window() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        let path = app.tabs[0].buffer().path().to_owned();
+        let dir = crate::util::TempDir::new("prompt");
+        let other = dir.join("b.txt");
+        fs::write(&other, "b").unwrap();
+        app.tabs.push(pepe_core::Editor::new(
+            pepe_core::Buffer::open(&other).unwrap(),
+        ));
+        app.find.prompt = Some(Prompt::new(Ask::File, String::new()));
+        app.find.hits = vec![Hit::file("a.txt".into(), path.clone(), None)];
+        app.mouse.modifiers = winit::keyboard::ModifiersState::SHIFT;
+        app.mouse.hot = paint::Target::Line(0);
+        assert!(app.list_click());
+        assert!(app.find.prompt.is_none());
+        // Файл уехал в соседнюю панель, как по Shift+Enter.
+        let index = app.tab_of(&path).unwrap();
+        assert!(app.panes.right(index) != app.panes.right(1 - index));
+    }
 
     #[test]
     fn files_are_ranked_best_first_and_cut_to_the_limit() {
