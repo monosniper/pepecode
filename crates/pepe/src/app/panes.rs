@@ -260,9 +260,9 @@ pub(super) struct TabDrag {
     pub(super) target: Option<TabDrop>,
 }
 
-/// Полоса вкладок панели: место в окне, правая ли, вкладки панели в общем ряду, показанная и
-/// верхний видимый ряд.
-type Strip = (paint::Area, bool, Range<usize>, usize, usize);
+/// Полоса вкладок панели: место в окне, правая ли, вкладки панели в общем ряду, верхний
+/// видимый ряд.
+type Strip = (paint::Area, bool, Range<usize>, usize);
 
 /// Вкладки во время протяжки и после неё.
 #[derive(Default)]
@@ -405,7 +405,6 @@ impl App {
             layout(window, self.split).tabs,
             right,
             self.panes.span(right, len),
-            self.active,
             self.tab_top,
         );
         let other = other_layout(window, self.split).map(|other| {
@@ -413,7 +412,6 @@ impl App {
                 other.tabs,
                 !right,
                 self.panes.span(!right, len),
-                self.panes.other,
                 self.panes.other_top,
             )
         });
@@ -427,17 +425,16 @@ impl App {
         let window = self.surface.as_ref()?.window();
         let scale = scale(window, self.split);
         let (x, y) = (self.mouse.window.x, self.mouse.window.y);
-        let (area, right, span, shown, top) = self.strips().into_iter().find(|(area, ..)| {
+        let (area, right, span, top) = self.strips().into_iter().find(|(area, ..)| {
             let (left, top) = (area.left as f64, area.top as f64);
             (left..left + area.width as f64).contains(&x)
                 && (top..top + area.height as f64).contains(&y)
         })?;
         let point = (x - area.left as f64, y - area.top as f64);
-        let shown = shown.saturating_sub(span.start);
         let inside = span.contains(&dragged).then(|| dragged - span.start);
         let tabs = &self.tabs[span.clone()];
         let room = (area.width, top);
-        let slot = (self.painter).tab_slot(point, scale, tabs, room, shown, inside);
+        let slot = (self.painter).tab_slot(point, scale, tabs, room, inside);
 
         Some((right, span.start + slot))
     }
@@ -465,15 +462,14 @@ impl App {
         let mut targets = vec![(0.0, 0.0); len];
         let dragged = drag.map(|drag| drag.index);
         let mut placed_all = Vec::new();
-        for (area, right, span, shown, top) in self.strips() {
+        for (area, right, span, top) in self.strips() {
             let tabs = &self.tabs[span.clone()];
-            let shown = shown.saturating_sub(span.start);
-            let placed = (self.painter).tab_places(scale, tabs, area.width, shown);
+            let placed = (self.painter).tab_places(scale, tabs, area.width);
             for (index, &(row, left, _)) in placed.iter().enumerate() {
                 let above = paint::tab_row_top(row.saturating_sub(top), scale);
                 spots[span.start + index] = (area.left as f32 + left, (area.top + above) as f32);
             }
-            placed_all.push((right, span, placed, area.width, shown));
+            placed_all.push((right, span, placed, area.width));
         }
         let room = dragged.and_then(|dragged| {
             (placed_all.iter())
@@ -484,7 +480,7 @@ impl App {
                 })
         });
         if let (Some(drag), Some(room)) = (drag, room) {
-            for (right, span, _, width, shown) in placed_all {
+            for (right, span, _, width) in placed_all {
                 let inside = span.contains(&drag.index).then(|| drag.index - span.start);
                 let gap = match drag.target {
                     Some(TabDrop::Row { right: to, slot }) if to == right => {
@@ -493,8 +489,7 @@ impl App {
                     _ => None,
                 };
                 let tabs = &self.tabs[span.clone()];
-                let strip = (width, shown);
-                let shifts = (self.painter).tab_spread(scale, tabs, strip, inside, gap);
+                let shifts = (self.painter).tab_spread(scale, tabs, width, inside, gap);
                 targets[span].copy_from_slice(&shifts);
             }
         }
