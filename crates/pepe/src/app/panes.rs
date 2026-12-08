@@ -319,9 +319,7 @@ impl App {
         if right.is_some_and(|right| right == self.panes.right(self.active)) {
             return;
         }
-        self.focus(false);
-        self.activate(other);
-        self.arrange();
+        self.switch_tab(other);
     }
 
     /// Переносит вкладку `index` в другую панель (`to` - в правую или левую, `None` - в
@@ -561,8 +559,12 @@ impl App {
     /// ответа языкового сервера): открытый в той же панели переезжает, ещё не открытый встанет
     /// в соседнюю, когда прочитается.
     pub(super) fn go_aside(&mut self, path: PathBuf, place: Option<Cursor>, utf16: bool) {
-        self.panes.aside = Some(path.clone());
-        self.go_to(path, place, utf16);
+        let how = super::jump::How {
+            utf16,
+            aside: true,
+            untraced: false,
+        };
+        self.go_to(path, place, how);
     }
 
     /// Файл `path` уже открыт во вкладке `index`: если его просили в соседнюю панель, а он в той
@@ -833,6 +835,30 @@ mod tests {
         assert_eq!(after_close(2, 0, 3), 1);
         assert_eq!(after_close(1, 3, 3), 1);
         assert_eq!(after_close(0, 0, 0), 0);
+    }
+
+    #[test]
+    fn dropped_tabs_go_without_a_question_and_the_rest_stay_shown() {
+        let mut app = with_tabs(&["a", "b", "c"]);
+        let edited = app.tabs[1].buffer().path().to_owned();
+        app.tabs[1].apply(pepe_core::Command::Insert("x".into()));
+        app.active = 2;
+        let doomed = [edited.clone(), PathBuf::from("/nowhere")];
+        app.drop_tabs(&doomed);
+        assert_eq!(names(&app), ["a", "c"]);
+        assert_eq!(app.active, 1);
+    }
+
+    #[test]
+    fn any_tab_switch_gives_the_keys_to_the_editor() {
+        let mut app = with_tabs(&["a", "b"]);
+        app.browsing = true;
+        app.cycle(1);
+        assert_eq!((app.active, app.browsing), (1, false));
+        app.browsing = true;
+        app.mouse.hot = paint::Target::Tab(0, false);
+        app.tab();
+        assert_eq!((app.active, app.browsing), (0, false));
     }
 
     #[test]

@@ -115,7 +115,7 @@ impl App {
             Opened::Menu => self.close_menu(),
             Opened::Prompt(_) => self.dismiss(),
             Opened::Setup => self.close_setup(),
-            Opened::Listing => self.find.listing = false,
+            Opened::Listing => self.close_listing(),
         }
         self.redraw();
     }

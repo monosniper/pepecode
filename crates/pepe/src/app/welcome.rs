@@ -283,11 +283,12 @@ impl App {
         }
         tabs.extend(sides);
         self.session.order = tabs.clone();
+        let how = super::jump::How {
+            untraced: true,
+            ..Default::default()
+        };
         for path in tabs {
-            if self.tab_of(&path).is_none() {
-                self.history.untraced.insert(path.clone());
-            }
-            self.open_file(path);
+            self.go_to(path, None, how);
         }
     }
 
@@ -344,7 +345,7 @@ impl App {
     pub(super) fn chosen(&mut self, chosen: Result<Option<PathBuf>, String>) {
         self.session.choosing = false;
         match chosen {
-            Ok(Some(root)) if !self.has_project() => self.open_project(root),
+            Ok(Some(root)) if !self.has_project() => self.switch_project(root),
             Ok(Some(root)) => self.launch(root, None, None),
             Ok(None) => {}
             Err(error) => self.fail(error),
@@ -424,7 +425,7 @@ impl App {
     /// остальные - недавние проекты.
     fn accept(&mut self) {
         match self.session.picked.checked_sub(1) {
-            Some(index) => self.open_project(self.session.recent[index].0.clone()),
+            Some(index) => self.switch_project(self.session.recent[index].0.clone()),
             None => self.choose(),
         }
     }
@@ -578,6 +579,16 @@ impl Default for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chosen_folder_opens_through_the_project_switch() {
+        let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
+        app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
+        app.chosen(Ok(Some(PathBuf::from("/pepe-chosen"))));
+        // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
+        assert!(!app.has_project());
+        assert_eq!(app.tabs.len(), 1);
+    }
 
     #[test]
     fn idle_window_sets_no_delayed_session_check() {

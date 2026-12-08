@@ -395,12 +395,7 @@ impl App {
                 let next = self.guard.save(Some(vec![path]));
                 self.follow(next, event_loop);
             }
-            Reply::Close => {
-                self.file_ops.disk.remove(&path);
-                let index = self.active;
-                self.remove_tab(index);
-                self.settle();
-            }
+            Reply::Close => self.drop_tabs(&[path]),
         }
         self.redraw();
     }

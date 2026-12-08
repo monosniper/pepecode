@@ -144,14 +144,14 @@ impl App {
         };
         let editor = &self.tabs[self.active];
         let last = editor.buffer().line_count().saturating_sub(1);
-        let file = editor.buffer().path().to_owned();
-        let first = (self.problems.merged.get(&file).into_iter().flatten())
+        let file = editor.buffer().path();
+        let first = (self.problems.merged.get(file).into_iter().flatten())
             .filter(|problem| problem.start.line.min(last) == line)
             .min_by_key(|problem| (!problem.error, problem.start.column));
         let Some(start) = first.map(|problem| problem.start) else {
             return false;
         };
-        self.go(file, Some(start));
+        self.reach(start, None);
 
         true
     }
