@@ -9,6 +9,13 @@ pub struct Match {
     pub marks: Vec<(usize, usize)>,
 }
 
+impl Match {
+    /// Номера совпавших символов: участки `marks` по одному символу.
+    pub fn letters(&self) -> Vec<usize> {
+        self.marks.iter().flat_map(|&(from, to)| from..to).collect()
+    }
+}
+
 /// Набранное, подготовленное один раз на запрос: строчными и с признаком заглавных.
 pub struct Query<'a> {
     typed: &'a str,
@@ -262,6 +269,7 @@ mod tests {
         // Куски с начал слов: TOTPServ - TOTP и Serv, без Something.
         let found = find("TOTPServ", "TOTPSomethingService.php").unwrap();
         assert_eq!(found.marks, [(0, 4), (13, 17)]);
+        assert_eq!(find("ab", "xaxb").unwrap().letters(), [1, 3]);
         assert!(score("TOTPServ", "TOTPSomethingService") > score("TOTPServ", "TOTPxSxexrxv"));
         assert!(score("TOTPServ", "TOTPService.php") > score("TOTPServ", "TOTPSomethingService"));
         // Буквы по порядку - последняя ступень, с участками.

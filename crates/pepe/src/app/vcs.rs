@@ -211,7 +211,7 @@ impl App {
             hits.push(Hit {
                 label: title,
                 aim: super::prompt::Aim::Title,
-                pieces: Vec::new(),
+                letters: Vec::new(),
             });
             hits.extend(names.into_iter().map(|name| Hit {
                 label: name.clone(),
@@ -219,7 +219,7 @@ impl App {
                     name: name.clone(),
                     remote: far,
                 },
-                pieces: Vec::new(),
+                letters: Vec::new(),
             }));
         }
         // Выбор встаёт на первую ветку, а не на заголовок группы.
@@ -548,9 +548,9 @@ mod tests {
         app.branched(Some(vec!["feature/DP-5820".into(), "main".into()]));
         let names: Vec<_> = (app.find.hits.iter())
             .filter(|hit| !matches!(hit.aim, super::super::prompt::Aim::Title))
-            .map(|hit| (hit.label.as_str(), hit.pieces.clone()))
+            .map(|hit| (hit.label.as_str(), hit.letters.clone()))
             .collect();
-        assert_eq!(names, [("feature/DP-5820", vec![(12, 13)])]);
+        assert_eq!(names, [("feature/DP-5820", vec![12])]);
     }
 
     #[test]

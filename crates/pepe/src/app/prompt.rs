@@ -100,8 +100,8 @@ impl Prompt {
 pub struct Hit {
     pub(super) label: String,
     pub(super) aim: Aim,
-    /// Куски набранного в имени (номера символов): считаются, когда список предложен.
-    pub(super) pieces: Vec<(usize, usize)>,
+    /// Номера символов набранного в имени: считаются, когда список предложен.
+    pub(super) letters: Vec<usize>,
 }
 
 /// К чему ведёт строка списка.
@@ -123,7 +123,7 @@ impl Hit {
         Self {
             label,
             aim: Aim::File { path, place },
-            pieces: Vec::new(),
+            letters: Vec::new(),
         }
     }
 
@@ -451,7 +451,7 @@ impl App {
             let query = fuzzy::Query::new(&prompt.field.text);
             for hit in &mut hits {
                 let text = if popup { &hit.label } else { hit.parts("").0 };
-                hit.pieces = query.find(text).map_or(Vec::new(), |found| found.marks);
+                hit.letters = query.find(text).map_or(Vec::new(), |found| found.letters());
             }
         }
         (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal && !popup);
@@ -587,7 +587,7 @@ impl App {
                 let hits = (names.into_iter())
                     .map(|name| Hit {
                         label: name.clone(),
-                        pieces: Vec::new(),
+                        letters: Vec::new(),
                         aim: Aim::Branch {
                             name: name.clone(),
                             remote: false,
@@ -846,7 +846,7 @@ impl Finder {
         paint::FileRow {
             name,
             dir,
-            pieces: &hit.pieces,
+            letters: &hit.letters,
         }
     }
 

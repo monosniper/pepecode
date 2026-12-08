@@ -1175,16 +1175,9 @@ impl App {
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
-            let marks: Vec<Vec<usize>> = (self.find.hits.iter())
-                .map(|hit| {
-                    (hit.pieces.iter())
-                        .flat_map(|&(from, to)| from..to)
-                        .collect()
-                })
-                .collect();
-            let lines: Vec<paint::BranchLine> = (lines.iter().zip(&marks))
-                .map(|((label, branch), marks)| match branch {
-                    Some(current) => paint::BranchLine::Branch(label, *current, marks),
+            let lines: Vec<paint::BranchLine> = (lines.iter().zip(&self.find.hits))
+                .map(|((label, branch), hit)| match branch {
+                    Some(current) => paint::BranchLine::Branch(label, *current, &hit.letters),
                     None => paint::BranchLine::Group(label),
                 })
                 .collect();

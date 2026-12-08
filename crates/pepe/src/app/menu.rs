@@ -131,15 +131,7 @@ pub(super) const FEW: usize = crate::paint::POPUP_ROWS;
 /// Номера символов `text`, совпавших с набранным `filter` (общий нечёткий поиск);
 /// `None` - не подходит.
 pub(super) fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
-    let found = crate::fuzzy::find(filter, text)?;
-
-    Some(
-        found
-            .marks
-            .into_iter()
-            .flat_map(|(from, to)| from..to)
-            .collect(),
-    )
+    crate::fuzzy::find(filter, text).map(|found| found.letters())
 }
 
 /// Виды мест списка использований по тексту строки, переключатели в шапке по порядку (цифра -

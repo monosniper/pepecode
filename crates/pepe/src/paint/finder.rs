@@ -35,11 +35,11 @@ const ROW: f32 = 24.0;
 const PEEK_HEAD: f32 = 32.0;
 const NUMBER: f32 = 36.0;
 
-/// Строка списка поиска файла: имя, каталог и куски набранного в имени (символы).
+/// Строка списка поиска файла: имя, каталог и номера символов набранного в имени.
 pub struct FileRow<'a> {
     pub name: &'a str,
     pub dir: &'a str,
-    pub pieces: &'a [(usize, usize)],
+    pub letters: &'a [usize],
 }
 
 /// Окно поиска файла для отрисовки.
@@ -392,10 +392,7 @@ impl Painter {
             let room = sides.1 - 8.0 * scale - x;
             let name = self.fit(Face::Plain, row.name, room, scale);
             let wrote = self.write(list, scale, Face::Plain, &*name, (x, top), theme.text);
-            let marks: Vec<usize> = (row.pieces.iter())
-                .flat_map(|&(from, to)| from..to)
-                .collect();
-            self.underline(list, scale, Face::Plain, (&name, &marks), (x, top));
+            self.underline(list, scale, Face::Plain, (&name, row.letters), (x, top));
             let from = x + wrote + 8.0 * scale;
             let dir = self.fit_start(Face::Small, row.dir, sides.1 - 8.0 * scale - from, scale);
             let top = Face::Small.centered(y, tall, scale);
@@ -878,7 +875,7 @@ mod tests {
         let file = |_| FileRow {
             name: "a.rs",
             dir: "src",
-            pieces: &[],
+            letters: &[],
         };
         let view = FilesView {
             input,
