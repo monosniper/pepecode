@@ -90,9 +90,9 @@ impl App {
     /// Закрывает открытое `opened`.
     fn close_opened(&mut self, opened: Opened) {
         match opened {
-            Opened::Menu => self.menu = None,
+            Opened::Menu => self.close_menu(),
             Opened::Prompt(_) => self.dismiss(),
-            Opened::Setup => self.setup.shown = None,
+            Opened::Setup => self.close_setup(),
             Opened::Listing => self.find.listing = false,
         }
         self.redraw();

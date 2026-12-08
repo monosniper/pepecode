@@ -224,8 +224,12 @@ impl App {
         };
         let items: Vec<Item> = found.into_iter().chain(items).collect();
         let line = cursor.line;
+        // Ждущий ответ сервера ещё может открыть список: вопрос не отменяется.
         if items.is_empty() {
-            return self.close_completion();
+            if self.menu.take_if(|menu| menu.completing()).is_some() {
+                self.redraw();
+            }
+            return;
         }
         let Some(at) = self.spot(Cursor {
             line,
@@ -245,15 +249,9 @@ impl App {
     }
 
     pub(super) fn close_completion(&mut self) {
-        if self.menu.take_if(|menu| menu.completing()).is_some() {
-            self.redraw();
+        if self.menu.as_ref().is_some_and(Menu::completing) {
+            self.close_menu();
         }
-    }
-
-    /// Список дополнения закрыт клавишей: ответ на прежний вопрос его уже не откроет.
-    fn drop_completion(&mut self) {
-        self.cancel(|asked| matches!(asked, super::servers::Asked::Complete(..)));
-        self.redraw();
     }
 
     /// Клавиша при открытом списке дополнения; `plain` - без Ctrl, Alt и Super. `false` -
@@ -288,12 +286,14 @@ impl App {
                 return false;
             }
             Pick::Drop => {
-                self.drop_completion();
+                self.menu = Some(menu);
+                self.close_menu();
 
                 return true;
             }
             Pick::Close => {
-                self.drop_completion();
+                self.menu = Some(menu);
+                self.close_menu();
 
                 return false;
             }
@@ -918,6 +918,74 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Открытый список дополнения и ждущий вопрос о вариантах у сервера-заглушки.
+    fn completing() -> App {
+        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php fo");
+        let dir = crate::util::TempDir::new("complete");
+        let proxy = app
+            .proxy
+            .map(|(id, _): (u64, Option<Value>)| super::super::Event::Stopped(id));
+        let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
+        let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
+        let file = app.tabs[0].buffer().path().to_owned();
+        let service = super::super::servers::Service {
+            server,
+            ready: true,
+            asked: std::collections::HashMap::from([(
+                7,
+                super::super::servers::Asked::Complete(file.clone(), 0),
+            )]),
+            opened: std::collections::HashMap::new(),
+            wanted: None,
+            indexing: Default::default(),
+            legend: Vec::new(),
+            started: std::time::Instant::now(),
+        };
+        app.lsp.services.insert(command, service);
+        let completing = Completing {
+            file,
+            line: 0,
+            start: 6,
+            items: Vec::new(),
+            typed: "fo".into(),
+        };
+        app.menu = Some(Menu::completion(
+            (0.0, 0.0),
+            completing,
+            &app.settings.theme,
+        ));
+
+        app
+    }
+
+    fn asking(app: &App) -> bool {
+        (app.lsp.services.values()).any(|service| !service.asked.is_empty())
+    }
+
+    #[test]
+    fn every_way_of_closing_completion_cancels_the_question() {
+        let mut app = completing();
+        app.close_menu();
+        assert!(app.menu.is_none() && !asking(&app));
+        // Повторное нажатие на место, открывшее список.
+        let mut app = completing();
+        app.mouse.hot = crate::paint::Target::Footer;
+        app.opener = Some((
+            super::super::toggle::Source::Footer,
+            super::super::toggle::Opened::Menu,
+        ));
+        app.toggling(|_| panic!("нажатие не должно сработать"));
+        assert!(app.menu.is_none() && !asking(&app));
+        // Окошко поверх списка.
+        let mut app = completing();
+        app.ask_trash(PathBuf::from("/x"), false);
+        assert!(app.menu.is_none() && !asking(&app));
+        // Другое меню вместо списка.
+        let mut app = completing();
+        app.open_menu();
+        assert!(!asking(&app));
+    }
 
     /// Время фраз и слов на букву в UI-потоке:
     /// `PEPE_COMPLETE_FILE=<файл> cargo test --release -- --ignored --nocapture phrase_`.

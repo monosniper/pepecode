@@ -291,7 +291,7 @@ impl App {
     }
 
     fn open_modal(&mut self, kind: Kind, focus: Focus) {
-        self.menu = None;
+        self.close_menu();
         self.modal = Some(Modal { kind, focus });
         self.redraw();
     }
