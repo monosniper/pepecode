@@ -43,8 +43,8 @@ pub fn has(path: &Path) -> bool {
 pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
     let same = |one: &Snapshot, other: &Snapshot| one.path() == other.path();
 
-    crate::queue::worker(
-        move |all| crate::queue::newest_first(all, same),
+    crate::work_queue::worker(
+        move |all| crate::work_queue::newest_first(all, same),
         move |snapshot: Snapshot| {
             let (path, text) = (snapshot.path().to_owned(), snapshot.text());
             let ready = match is_table(&path) {

@@ -20,10 +20,10 @@ use winit::{
 
 use super::{
     App, Event, Work,
-    input::{Field, Keyed},
+    input_field::{Field, Keyed},
     keys::shortcut,
 };
-use crate::{fuzzy, git, paint, process::LOCAL, review::Target, scroll::List};
+use crate::{branch_review::Target, fuzzy, git, paint, process::LOCAL, scroll::List};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 const FILES: usize = 200;
@@ -847,9 +847,9 @@ pub(super) struct Finder {
     /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
     pub(super) found: Arc<Vec<(usize, usize, usize)>>,
     /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
-    pub(super) searched: crate::queue::Latest,
+    pub(super) searched: crate::work_queue::Latest,
     /// Окошко поиска по проекту: найденное и выбранное.
-    pub(super) grep: super::grep::Grep,
+    pub(super) grep: super::project_search::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
     pub(super) files: Arc<Vec<String>>,
     /// Номер последнего запроса быстрого открытия файла: ответы на прежние отбрасываются.

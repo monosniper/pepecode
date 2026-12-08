@@ -14,7 +14,7 @@ use winit::{
 
 use super::{
     App, Next,
-    moves::{Take, Transfer},
+    file_moves::{Take, Transfer},
 };
 use crate::paint::{self, Focus, ModalSpot, Role};
 

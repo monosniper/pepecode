@@ -1,5 +1,5 @@
 //! Языковые серверы: запуск и остановка, синхронизация текста файлов и разбор того, что
-//! сервер присылает. Сами вопросы о местах, словах и интерфейсах задаёт `defs`.
+//! сервер присылает. Сами вопросы о местах, словах и интерфейсах задаёт `code_nav`.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -31,7 +31,7 @@ pub(super) enum Asked {
     /// Вариантов дополнения для файла с этим номером текста.
     Complete(PathBuf, u64),
     /// Подсказки о слове под указателем: файл, номер его текста и слово.
-    Info(PathBuf, u64, super::info::Word),
+    Info(PathBuf, u64, super::hover::Word),
     /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
 }
@@ -187,7 +187,7 @@ pub(super) enum Kind {
     /// Вариантов дополнения.
     Complete,
     /// Подсказки о слове под указателем.
-    Info(super::info::Word),
+    Info(super::hover::Word),
 }
 
 impl Kind {
@@ -490,7 +490,7 @@ impl App {
                 let numbers: Vec<u64> = data
                     .map(|data| data.iter().filter_map(Value::as_u64).collect())
                     .unwrap_or_default();
-                let tokens = crate::semantic::decode(&numbers, &service.legend);
+                let tokens = crate::semantic_tokens::decode(&numbers, &service.legend);
                 self.tokens_arrived(file, revision, tokens);
             }
             (Asked::Tokens(..), Some(failure)) => log!("семантическая подсветка: {failure}"),
@@ -650,7 +650,7 @@ pub(super) fn legend(message: &Value) -> Vec<Option<crate::syntax::Class>> {
     types
         .map(|types| {
             (types.iter())
-                .map(|kind| crate::semantic::class(kind.as_str().unwrap_or_default()))
+                .map(|kind| crate::semantic_tokens::class(kind.as_str().unwrap_or_default()))
                 .collect()
         })
         .unwrap_or_default()
@@ -882,7 +882,7 @@ mod tests {
             "full": true, "legend": {"tokenTypes": ["class", "nothing-known"]}}}}});
         let legend = legend(&full);
         assert_eq!(legend.len(), 2);
-        assert_eq!(legend[0], crate::semantic::class("class"));
+        assert_eq!(legend[0], crate::semantic_tokens::class("class"));
         let ranged = json!({"result": {"capabilities": {"semanticTokensProvider": {
             "range": true, "legend": {"tokenTypes": ["class"]}}}}});
         assert!(super::legend(&ranged).is_empty());

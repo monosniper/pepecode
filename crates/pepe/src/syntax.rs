@@ -1041,8 +1041,8 @@ pub fn start(proxy: Proxy<(PathBuf, Result<Parsed, String>)>) -> Sender<Request>
     let mut grammars = HashMap::new();
     let same = |one: &Request, other: &Request| one.text.path() == other.text.path();
 
-    crate::queue::worker(
-        move |all| crate::queue::newest_first(all, same),
+    crate::work_queue::worker(
+        move |all| crate::work_queue::newest_first(all, same),
         move |request: Request| {
             let text = request.text.text();
             let colored = colors(&mut grammars, request.language, text.as_bytes());

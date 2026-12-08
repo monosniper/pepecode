@@ -248,12 +248,12 @@ impl App {
             Ok(document) => {
                 let view = PdfView::new(document);
                 self.views
-                    .insert(path, super::view::View::Pdf(Box::new(view)));
+                    .insert(path, super::viewers::View::Pdf(Box::new(view)));
                 self.redraw();
             }
             Err(error) => {
                 self.fail(format!("{}: {error}", path.display()));
-                self.views.insert(path, super::view::View::Broken(error));
+                self.views.insert(path, super::viewers::View::Broken(error));
             }
         }
     }

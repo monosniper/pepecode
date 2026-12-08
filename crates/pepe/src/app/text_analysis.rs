@@ -3,9 +3,9 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use super::{App, Event, view::ViewKind};
+use super::{App, Event, viewers::ViewKind};
 use crate::{
-    semantic::Token,
+    semantic_tokens::Token,
     syntax::{self, Colors, Contracts, Heirs, Language, Request},
 };
 
@@ -128,7 +128,7 @@ impl App {
         &mut self,
         file: PathBuf,
         revision: u64,
-        tokens: Vec<crate::semantic::Token>,
+        tokens: Vec<crate::semantic_tokens::Token>,
     ) {
         let Some(index) = (self.tab_of(&file)).filter(|&index| self.language(index).is_some())
         else {

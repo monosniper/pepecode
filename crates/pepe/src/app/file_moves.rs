@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{App, Work, files::Filed, layout, scale};
+use super::{App, Work, file_ops::Filed, layout, scale};
 use crate::paint::{self, Target, Zone};
 
 /// Сдвиг призрака перетаскиваемых строк от указателя при масштабе 1.
@@ -198,7 +198,7 @@ fn carry_one(job: &Job, copy: bool) -> Result<Option<PathBuf>, String> {
         Take::Skip | Take::Taken => return Ok(None),
         Take::Copy => free_copy(&job.to, dir),
         Take::Replace => {
-            super::files::to_trash(&job.to)?;
+            super::file_ops::to_trash(&job.to)?;
             job.to.clone()
         }
         Take::Free => job.to.clone(),

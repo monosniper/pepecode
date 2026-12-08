@@ -92,8 +92,9 @@ pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
     thread::spawn(move || {
         let cache = RenderCache::new();
         // Свежие просьбы первыми, и только те, что экрану ещё нужны.
-        let merge = |jobs| crate::queue::newest_first(jobs, |one: &Job, other: &Job| one == other);
-        crate::queue::serve(&queue, merge, |job| {
+        let merge =
+            |jobs| crate::work_queue::newest_first(jobs, |one: &Job, other: &Job| one == other);
+        crate::work_queue::serve(&queue, merge, |job| {
             let needed = still.lock().is_ok_and(|wanted| wanted.contains(&job));
             match needed {
                 true => render(&pdf, &cache, job, &path, &proxy),

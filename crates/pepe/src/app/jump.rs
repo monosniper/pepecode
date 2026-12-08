@@ -324,7 +324,7 @@ mod tests {
         let (mut app, _events) = headless();
         let (a, b) = (read("one.txt"), read("two.txt"));
         let paths = vec![a.path().to_owned(), b.path().to_owned()];
-        app.resume(crate::app::welcome::Resume {
+        app.resume(crate::app::session::Resume {
             dirs: Vec::new(),
             tabs: paths.clone(),
             sides: Vec::new(),
@@ -348,7 +348,7 @@ mod tests {
             b.path().to_owned(),
             c.path().to_owned(),
         ];
-        app.resume(crate::app::welcome::Resume {
+        app.resume(crate::app::session::Resume {
             dirs: Vec::new(),
             tabs: paths.clone(),
             sides: Vec::new(),

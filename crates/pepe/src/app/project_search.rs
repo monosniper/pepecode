@@ -101,7 +101,7 @@ pub(super) struct Grep {
     /// Нажатия на строку списка: второе на ту же строку подряд открывает её.
     clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
-    latest: crate::queue::Latest,
+    latest: crate::work_queue::Latest,
     /// Срок, когда затих набор и поиск искомого `pending` начинается.
     pub(super) due: Option<Instant>,
     /// Предпросмотр, пока окошко открыто.

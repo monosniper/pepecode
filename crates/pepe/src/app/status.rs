@@ -103,7 +103,7 @@ impl App {
     pub(super) fn steps(&self, step: usize) -> Vec<(String, String)> {
         let spent = self.busy.spent(Work::Viewing);
         let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        let rows = crate::review::STEPS
+        let rows = crate::branch_review::STEPS
             .iter()
             .enumerate()
             .map(|(index, text)| match index.cmp(&step) {

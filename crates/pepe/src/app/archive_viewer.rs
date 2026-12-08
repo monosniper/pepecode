@@ -91,7 +91,7 @@ impl ArchiveView {
 impl App {
     /// Файл `path` - архив формата `format`: вкладка встаёт с его видом.
     pub(super) fn archive_opened(&mut self, path: PathBuf, format: Format) {
-        let view = super::view::View::Archive(ArchiveView::new(format));
+        let view = super::viewers::View::Archive(ArchiveView::new(format));
         self.views.insert(path, view);
         self.redraw();
     }

@@ -7,9 +7,9 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::{
     App, Follow,
-    complete::Completing,
+    completion::Completing,
+    language_servers::{Places, Spot},
     layout, scale,
-    servers::{Places, Spot},
 };
 use crate::paint;
 
@@ -824,7 +824,7 @@ impl App {
     pub(super) fn close_menu(&mut self) {
         if self.drop_menu() {
             self.opener
-                .take_if(|(_, opened)| *opened == super::toggle::Opened::Menu);
+                .take_if(|(_, opened)| *opened == super::toggle_buttons::Opened::Menu);
             self.redraw();
         }
     }
@@ -836,7 +836,7 @@ impl App {
             return false;
         };
         if menu.completing() {
-            self.cancel(|asked| matches!(asked, super::servers::Asked::Complete(..)));
+            self.cancel(|asked| matches!(asked, super::language_servers::Asked::Complete(..)));
         }
 
         true

@@ -84,7 +84,7 @@ pub(super) struct Setup {
     /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
     pub(super) pending: Vec<(String, String)>,
     /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
-    pub(super) save_after: Option<super::guard::Scope>,
+    pub(super) save_after: Option<super::save_and_close::Scope>,
     /// Строки последнего отчёта о подключениях.
     pub(super) report: Vec<String>,
     /// Поток, пишущий файл настроек.
@@ -739,7 +739,7 @@ pub(super) fn settings_file() -> String {
 
 /// Подпись строки языка `module` на экране настроек: включён ли он (`on`) и что с его
 /// сервером.
-fn language_state(lsp: &super::servers::Servers, module: usize, on: bool) -> &'static str {
+fn language_state(lsp: &super::language_servers::Servers, module: usize, on: bool) -> &'static str {
     match (on, lsp.provided.get(&module)) {
         (false, _) => "выключен",
         _ if !crate::lsp::has_server(module) => "",
@@ -978,7 +978,7 @@ mod tests {
     #[test]
     fn language_row_tells_what_its_server_is_doing() {
         let php = Language::Php.module();
-        let mut lsp = super::super::servers::Servers::default();
+        let mut lsp = super::super::language_servers::Servers::default();
         assert_eq!(language_state(&lsp, php, false), "выключен");
         assert_eq!(language_state(&lsp, php, true), "сервер - с первым файлом");
         lsp.providing.insert(php);

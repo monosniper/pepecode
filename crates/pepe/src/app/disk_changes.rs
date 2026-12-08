@@ -11,7 +11,7 @@ use std::{
 use pepe_core::Buffer;
 use winit::{event_loop::ActiveEventLoop, keyboard::Key};
 
-use super::{App, Event, modal::Act, view::ViewKind};
+use super::{App, Event, modal::Act, viewers::ViewKind};
 use crate::{
     paint::{Focus, Role},
     save::{self, Stamp, stamp},

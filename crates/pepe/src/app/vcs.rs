@@ -14,9 +14,9 @@ use pepe_core::{Command, Cursor};
 
 use super::{App, Ask, Event, Follow, Hit, Work};
 use crate::{
+    branch_review::{NETWORK, Target, prepare},
     git,
     process::{LOCAL, call},
-    review::{NETWORK, Target, prepare},
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
