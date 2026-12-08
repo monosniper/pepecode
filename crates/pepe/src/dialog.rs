@@ -1,18 +1,16 @@
 //! Системный диалог выбора папки.
 
-mod portal;
-
 use std::{
     ffi::OsString,
     fs,
     io::{self, Read},
-    os::unix::{ffi::OsStringExt, net::UnixStream},
+    os::unix::ffi::OsStringExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
 };
 
-/// Системный диалог выбора каталога: `xdg-desktop-portal`, без него - процесс `zenity`.
+/// Системный диалог выбора каталога: отдельный процесс `zenity`.
 #[derive(Clone, Default)]
 pub struct Chooser {
     shown: Arc<Mutex<Shown>>,
@@ -20,40 +18,16 @@ pub struct Chooser {
 
 #[derive(Default)]
 struct Shown {
-    dialog: Option<Dialog>,
+    /// Процесс показанного диалога.
+    dialog: Option<Child>,
     /// Редактор закрывается: диалог не показывается.
     closed: bool,
-}
-
-/// Показанный диалог.
-enum Dialog {
-    /// Связь с шиной и путь объекта запроса портала.
-    Portal {
-        bus: UnixStream,
-        request: Option<String>,
-    },
-    Zenity(Child),
 }
 
 impl Chooser {
     /// Показывает диалог и ждёт ответа: вызывать не из UI-потока.
     /// `None` - каталог не выбран: диалог закрыт или `close` убрал его.
     pub fn ask(&self) -> Result<Option<PathBuf>, String> {
-        let chosen = match portal::choose(&self.shown) {
-            portal::Portal::Chosen(chosen) => chosen,
-            portal::Portal::Broken(error) => return Err(error),
-            portal::Portal::Absent => self.zenity()?,
-        };
-
-        // Выбранным считается только существующий каталог с полным путём,
-        // путь приводится к каноническому, как путь из командной строки.
-        Ok(chosen
-            .filter(|path| path.is_absolute())
-            .and_then(|path| fs::canonicalize(path).ok())
-            .filter(|path| path.is_dir()))
-    }
-
-    fn zenity(&self) -> Result<Option<PathBuf>, String> {
         // Процесс запускается под замком: `close` между запуском и записью его упустил бы.
         let mut shown = self.shown.lock().map_err(|error| error.to_string())?;
         if shown.closed {
@@ -73,21 +47,24 @@ impl Chooser {
                 _ => format!("диалог выбора папки: {error}"),
             })?;
         let stdout = dialog.stdout.take();
-        shown.dialog = Some(Dialog::Zenity(dialog));
+        shown.dialog = Some(dialog);
         drop(shown);
         let mut output = Vec::new();
         let read = stdout.map(|mut stdout| stdout.read_to_end(&mut output));
         let dialog = (self.shown.lock().ok()).and_then(|mut shown| shown.dialog.take());
+        let chosen = match (dialog.map(|mut dialog| dialog.wait()), read) {
+            (Some(Ok(status)), Some(Ok(_))) if status.success() => path(output),
+            _ => None,
+        };
 
         // Коды возврата zenity переопределяются окружением, а для места без локального пути
-        // он печатает мусор: вывод проверяет `ask`.
-        Ok(match (dialog, read) {
-            (Some(Dialog::Zenity(mut dialog)), Some(Ok(_))) => (dialog.wait())
-                .is_ok_and(|status| status.success())
-                .then(|| path(output))
-                .flatten(),
-            _ => None,
-        })
+        // он печатает мусор: выбранным считается только существующий каталог с полным путём.
+        // Путь приводится к каноническому, как путь из командной строки.
+        let chosen = chosen.filter(|path| path.is_absolute());
+
+        Ok(chosen
+            .and_then(|path| fs::canonicalize(path).ok())
+            .filter(|path| path.is_dir()))
     }
 
     /// Редактор закрывается: показанный диалог убирается, иначе его окно осталось бы висеть,
@@ -97,14 +74,10 @@ impl Chooser {
             return;
         };
         shown.closed = true;
-        match shown.dialog.take() {
+        if let Some(mut dialog) = shown.dialog.take() {
             // Ошибка означает, что диалог уже закрылся сам.
-            Some(Dialog::Zenity(mut dialog)) => {
-                let _ = dialog.kill();
-                let _ = dialog.wait();
-            }
-            Some(Dialog::Portal { bus, request }) => portal::close(&bus, request.as_deref()),
-            None => {}
+            let _ = dialog.kill();
+            let _ = dialog.wait();
         }
     }
 }
