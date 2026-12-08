@@ -3,6 +3,7 @@
 //! на них. Сами серверы ведёт `language_servers`.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
@@ -58,9 +59,9 @@ impl App {
 
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
     /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
-    pub(super) fn nav_tip(&mut self, text: &'static str) {
+    pub(super) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
         self.defs.told = Some(Told {
-            text,
+            text: text.into(),
             until: std::time::Instant::now() + TOLD,
             from: self.mouse.window,
         });
@@ -97,8 +98,8 @@ impl App {
     }
 
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
-    pub(super) fn told_at(&mut self) -> Option<(&'static str, (f64, f64))> {
-        let text = self.defs.told.as_ref()?.text;
+    pub(super) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
+        let text = self.defs.told.as_ref()?.text.clone();
         let cursor = self.shown_tab()?.cursor();
 
         Some((text, self.spot(cursor)?))
@@ -463,6 +464,13 @@ impl App {
             Ok(places) => places,
             Err(failure) => return self.fail(failure),
         };
+        let (places, hidden) = match method {
+            Places::Implementation => own_places(places, &file, self.tree.root()),
+            _ => (places, 0),
+        };
+        if places.is_empty() && hidden > 0 {
+            return self.nav_tip(format!("реализации только в библиотеках: {hidden}"));
+        }
         let cursor = self.tabs[self.active].cursor().line;
         match is_own_definition(&places, (&file, cursor), method) {
             true => self.define(Places::References, at),
@@ -521,6 +529,26 @@ fn is_own_definition(
     method == Places::Definition
         && !places.is_empty()
         && (places.iter()).all(|(place, at, _)| place == file && *at == line)
+}
+
+/// Реализации, найденные из файла проекта `from`: места в файлах чужих библиотек
+/// (`pepe_core::foreign`) отсеиваются, второе - сколько отсеяно. Из файла библиотеки
+/// остаётся всё.
+fn own_places(
+    places: Vec<(PathBuf, usize, usize)>,
+    from: &Path,
+    root: &Path,
+) -> (Vec<(PathBuf, usize, usize)>, usize) {
+    if pepe_core::foreign(from, root) {
+        return (places, 0);
+    }
+    let total = places.len();
+    let own: Vec<_> = (places.into_iter())
+        .filter(|(place, ..)| !pepe_core::foreign(place, root))
+        .collect();
+    let hidden = total - own.len();
+
+    (own, hidden)
 }
 
 /// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
@@ -625,7 +653,7 @@ fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option<PathBuf> {
 /// Подсказка о переходе у курсора: текст, до каких пор она держится, и место указателя в окне,
 /// когда она появилась.
 pub(super) struct Told {
-    pub(super) text: &'static str,
+    pub(super) text: Cow<'static, str>,
     pub(super) until: std::time::Instant,
     pub(super) from: winit::dpi::PhysicalPosition<f64>,
 }
@@ -716,6 +744,26 @@ mod tests {
     }
 
     #[test]
+    fn library_implementations_are_hidden_only_from_project_files() {
+        let root = Path::new("/w");
+        let place = |path: &str| (PathBuf::from(path), 1, 0);
+        let places = vec![
+            place("/w/src/A.php"),
+            place("/w/vendor/x/B.php"),
+            place("/lib/C.php"),
+        ];
+        let project = Path::new("/w/src/Contract.php");
+        let library = Path::new("/w/vendor/x/Contract.php");
+        assert_eq!(
+            own_places(places.clone(), project, root),
+            (vec![place("/w/src/A.php")], 2)
+        );
+        assert_eq!(own_places(places.clone(), library, root), (places, 0));
+        let foreign = vec![place("/w/node_modules/y/D.php")];
+        assert_eq!(own_places(foreign, project, root), (vec![], 1));
+    }
+
+    #[test]
     fn namespace_segment_under_cursor_is_cut_up_to_itself() {
         let line = "namespace Crm\\Bots\\Model;";
         assert_eq!(namespace_at(line, 15).as_deref(), Some("Crm\\Bots"));
@@ -776,7 +824,10 @@ mod tests {
         app.follow_link();
         assert!(app.tree.nodes().is_empty() && app.tree.selected().is_none());
         assert!(app.session.unfold.is_empty() && app.session.seek.is_none());
-        assert_eq!(app.defs.told.as_ref().map(|told| told.text), Some(NOTHING));
+        assert_eq!(
+            app.defs.told.as_ref().map(|told| told.text.as_ref()),
+            Some(NOTHING)
+        );
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
         assert!(app.told_due(now).is_some() && app.defs.told.is_some());
