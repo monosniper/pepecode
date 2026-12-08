@@ -43,6 +43,7 @@ mod code_nav;
 mod commands;
 mod completion;
 mod disk_changes;
+mod docs;
 mod file_moves;
 mod file_ops;
 mod file_undo;

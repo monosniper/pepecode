@@ -1,0 +1,276 @@
+//! Докблоки в файлах чужих библиотек (`util::is_library`) PHP, JavaScript и TypeScript
+//! показываются оформленными: блок - высокая строка свёртки (`Command::Tall`) в столько рядов,
+//! сколько занимает его отрисовка при ширине области. Щелчок по блоку или его знаку
+//! переключает вид блока, пункт меню - всего файла; правка и курсор внутри блока
+//! разворачивают его свёрткой ядра. Вид помнится до конца сеанса.
+
+use std::sync::Arc;
+
+use pepe_core::{Buffer, Command, Editor};
+
+use super::{App, Follow};
+use crate::{docblock, paint, syntax::Language};
+
+/// Докблоки файла и их вид.
+#[derive(Default)]
+pub(super) struct Docs {
+    /// Номер текста, по которому найдены блоки.
+    revision: Option<u64>,
+    pub(super) blocks: Arc<Vec<paint::DocBlock>>,
+    /// Весь файл показан исходным текстом.
+    raw: bool,
+    /// Блоки оформлены после открытия или возврата к оформленному виду.
+    started: bool,
+    /// Ширина области, масштаб и номер текста, при которых посчитаны высоты блоков.
+    laid: Option<(usize, u32, u64)>,
+    /// Ширина области и масштаб прошлого кадра: по ним считается высота блока при щелчке.
+    room: Option<(usize, f32)>,
+}
+
+/// Докблоки текста `buffer` с их разметкой.
+fn blocks(buffer: &Buffer) -> Vec<paint::DocBlock> {
+    let line = |index| buffer.line(index, 0..buffer.line_len(index));
+    let found = docblock::find((0..buffer.line_count()).map(line));
+
+    (found.into_iter())
+        .map(|(head, last)| {
+            let lines: Vec<_> = (head..=last).map(line).collect();
+
+            paint::DocBlock {
+                head,
+                last,
+                text: docblock::markdown(lines.iter().map(|text| text.as_ref())),
+            }
+        })
+        .collect()
+}
+
+/// Показан ли блок `block` оформленным в редакторе `editor`.
+fn rendered(editor: &Editor, block: &paint::DocBlock) -> bool {
+    (editor.folds())
+        .iter()
+        .any(|fold| (fold.head, fold.last) == (block.head, block.last) && fold.rows > 1)
+}
+
+impl App {
+    /// Оформляются ли докблоки вкладки `index`: файл чужой библиотеки на языке с докблоками.
+    fn documented(&self, index: usize) -> bool {
+        let languages = [
+            Language::Php,
+            Language::JavaScript,
+            Language::TypeScript,
+            Language::Tsx,
+        ];
+        let library = crate::util::is_library(self.tabs[index].buffer().path(), self.tree.root());
+
+        library && (self.language(index)).is_some_and(|language| languages.contains(&language))
+    }
+
+    /// Перед кадром: докблоки вкладки `index` найдены по нынешнему тексту, высоты оформленных
+    /// посчитаны по ширине области `width`; после открытия оформляются все, кроме блока под
+    /// курсором.
+    pub(super) fn lay_docs(&mut self, index: usize, width: usize, scale: f32) {
+        if index >= self.tabs.len() || !self.documented(index) {
+            return;
+        }
+        let editor = &mut self.tabs[index];
+        let revision = editor.buffer().revision();
+        let known = self.known.entry(editor.buffer().path().to_owned());
+        let docs = &mut known.or_default().docs;
+        if docs.revision != Some(revision) {
+            docs.blocks = Arc::new(blocks(editor.buffer()));
+            docs.revision = Some(revision);
+        }
+        docs.room = Some((width, scale));
+        let key = (width, scale.to_bits(), revision);
+        if docs.raw || (docs.started && docs.laid == Some(key)) {
+            return;
+        }
+        let start = !std::mem::replace(&mut docs.started, true);
+        docs.laid = Some(key);
+        let cursor = editor.cursor().line;
+        for block in docs.blocks.iter() {
+            let open = (block.head + 1..=block.last).contains(&cursor);
+            if (start && !open) || rendered(editor, block) {
+                let rows = self.painter.doc_rows(editor, block, width, scale);
+                let (head, last) = (block.head, block.last);
+                editor.apply(Command::Tall { head, last, rows });
+            }
+        }
+    }
+
+    /// Щелчок по докблоку с первой строкой `line` или по его знаку: оформленный блок
+    /// показывается исходным текстом, исходный - оформленным.
+    pub(super) fn toggle_doc(&mut self, line: usize) {
+        let Some(editor) = self.tabs.get(self.active) else {
+            return;
+        };
+        let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        else {
+            return;
+        };
+        let Some(block) = docs.blocks.iter().find(|block| block.head == line).cloned() else {
+            return;
+        };
+        let Some((width, scale)) = docs.room else {
+            return;
+        };
+        // Один блок оформленным - файл больше не весь текстом; высоты остальных не пересчитаны.
+        (docs.raw, docs.started, docs.laid) = (false, true, None);
+        let command = match rendered(editor, &block) {
+            true => Command::Fold(block.head, block.last),
+            false => Command::Tall {
+                head: block.head,
+                last: block.last,
+                rows: self.painter.doc_rows(editor, &block, width, scale),
+            },
+        };
+        self.apply_silently(command, Follow::Stay);
+    }
+
+    /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
+    pub(super) fn docs_shown_raw(&self) -> Option<bool> {
+        let editor = self.shown_tab()?;
+        let docs = &self.known.get(editor.buffer().path())?.docs;
+
+        (self.documented(self.active) && !docs.blocks.is_empty()).then_some(docs.raw)
+    }
+
+    /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
+    pub(super) fn show_docs_raw(&mut self, raw: bool) {
+        let Some(editor) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        else {
+            return;
+        };
+        (docs.raw, docs.started, docs.laid) = (raw, false, None);
+        if raw {
+            for block in docs.blocks.iter() {
+                if rendered(editor, block) {
+                    editor.apply(Command::Fold(block.head, block.last));
+                }
+            }
+        }
+        self.redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use pepe_core::{Cursor, Motion, Tree};
+
+    use super::*;
+    use crate::app::tests::{text, with_tab};
+
+    const SOURCE: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
+
+    /// Вкладка библиотечного файла (вне проекта) с оформленным докблоком строк 3-7.
+    fn library() -> App {
+        let (mut app, _events) = with_tab("lib.php", SOURCE);
+        app.tree = Tree::new(PathBuf::from("/project"));
+        app.lay_docs(0, 600, 1.0);
+
+        app
+    }
+
+    fn rendered(app: &App) -> bool {
+        (app.tabs[0].folds())
+            .iter()
+            .any(|fold| fold.head == 3 && fold.last == 7 && fold.rows > 1)
+    }
+
+    #[test]
+    fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
+        let mut app = library();
+        assert!(rendered(&app));
+        assert_eq!(app.docs_shown_raw(), Some(false));
+        assert!(
+            app.known[app.tabs[0].buffer().path()].docs.blocks[0]
+                .text
+                .contains("**Параметры**")
+        );
+        // Щелчок по блоку - текстом, по знаку - снова оформленным.
+        app.toggle_doc(3);
+        assert!(app.tabs[0].folds().is_empty());
+        app.lay_docs(0, 600, 1.0);
+        assert!(!rendered(&app));
+        app.toggle_doc(3);
+        assert!(rendered(&app));
+        // Весь файл текстом и обратно.
+        app.show_docs_raw(true);
+        assert!(app.tabs[0].folds().is_empty());
+        app.lay_docs(0, 600, 1.0);
+        assert_eq!((rendered(&app), app.docs_shown_raw()), (false, Some(true)));
+        app.show_docs_raw(false);
+        app.lay_docs(0, 600, 1.0);
+        assert!(rendered(&app));
+        // Ширина меняет высоту блока.
+        let rows = app.tabs[0].rows_of(3);
+        app.lay_docs(0, 200, 1.0);
+        assert!(app.tabs[0].rows_of(3) >= rows);
+    }
+
+    #[test]
+    fn jump_or_edit_inside_opens_the_block_and_it_stays_open() {
+        let mut app = library();
+        // Переход на строку внутри блока раскрывает его.
+        let inside = Cursor { line: 6, column: 8 };
+        app.apply_silently(
+            Command::Place {
+                cursor: inside,
+                select: false,
+            },
+            Follow::Reveal,
+        );
+        assert!(!rendered(&app));
+        app.lay_docs(0, 600, 1.0);
+        assert!(!rendered(&app));
+        // Правка в первой строке оформленного блока раскрывает его, текст правится.
+        app.toggle_doc(3);
+        let head = Cursor { line: 3, column: 0 };
+        app.apply_silently(
+            Command::Place {
+                cursor: head,
+                select: false,
+            },
+            Follow::Reveal,
+        );
+        assert!(rendered(&app));
+        app.apply_silently(Command::Type("x".into()), Follow::Reveal);
+        assert!(!rendered(&app));
+        assert!(text(&app).contains("x    /**"));
+        // Курсор проходит оформленный блок одним шагом.
+        app.apply_silently(Command::Undo, Follow::Reveal);
+        app.toggle_doc(3);
+        let above = Cursor { line: 2, column: 0 };
+        app.apply_silently(
+            Command::Place {
+                cursor: above,
+                select: false,
+            },
+            Follow::Reveal,
+        );
+        let step = || Command::Move {
+            motion: Motion::Lines(1),
+            select: false,
+        };
+        app.apply_silently(step(), Follow::Reveal);
+        app.apply_silently(step(), Follow::Reveal);
+        assert_eq!(app.tabs[0].cursor().line, 8);
+        assert!(rendered(&app));
+    }
+
+    #[test]
+    fn project_files_keep_their_docblocks_as_text() {
+        let (mut app, _events) = with_tab("own.php", SOURCE);
+        let path = app.tabs[0].buffer().path().to_owned();
+        app.tree = Tree::new(path.parent().unwrap().to_owned());
+        app.lay_docs(0, 600, 1.0);
+        assert!(app.tabs[0].folds().is_empty());
+        assert_eq!(app.docs_shown_raw(), None);
+    }
+}

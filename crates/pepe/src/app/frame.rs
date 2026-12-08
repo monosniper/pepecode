@@ -34,6 +34,7 @@ impl App {
             foldable: Arc::clone(&parsed.foldable),
             contracts: Arc::clone(&parsed.contracts),
             ups: Arc::clone(&parsed.up_lines),
+            docs: Arc::clone(&parsed.docs.blocks),
             ..paint::Decor::default()
         })
     }
@@ -138,6 +139,18 @@ impl App {
 
     pub(super) fn draw(&mut self) -> Outcome {
         let now = Instant::now();
+        // Высоты оформленных докблоков - по ширине области, в которой их вкладка показана.
+        if let Some(surface) = &self.surface {
+            let window = surface.window();
+            let scale = scale(window, self.split);
+            let width = layout(window, self.split).pane.width;
+            let other = (other_layout(window, self.split).map(|parts| parts.pane.width))
+                .zip(self.panes.shown_other());
+            self.lay_docs(self.active, width, scale);
+            if let Some((width, index)) = other {
+                self.lay_docs(index, width, scale);
+            }
+        }
         let gliding = self.tick(now);
         let bar = self.bar(now);
         // Протягиваемая вкладка над правой половиной редактора: место новой панели.

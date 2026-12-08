@@ -48,9 +48,12 @@ impl Painter {
         let pad = PAD * scale;
         let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));
         let span = span(blames);
+        let mut above = None;
         for (place, line) in shown.enumerate() {
             let y = (place * line_height) as i32 - hidden as i32;
-            let written = blames.get(line).and_then(Option::as_ref);
+            // Высокая строка (оформленный докблок) подписана в первом своём ряду.
+            let written = (blames.get(line).and_then(Option::as_ref))
+                .filter(|_| above.replace(line) != Some(line));
             // Подложка по давности правки только у строки со сведениями blame.
             if let Some(written) = written {
                 let fresh = freshness(written.time, span);

@@ -20,10 +20,21 @@ pub(super) enum Action {
     Cut,
     Copy,
     Paste,
+    /// Докблоки файла исходным текстом.
+    DocsRaw,
+    /// Докблоки файла оформленными.
+    DocsRendered,
 }
 
 impl Action {
-    const ALL: [Action; 4] = [Action::Blame, Action::Cut, Action::Copy, Action::Paste];
+    const ALL: [Action; 6] = [
+        Action::Blame,
+        Action::Cut,
+        Action::Copy,
+        Action::Paste,
+        Action::DocsRaw,
+        Action::DocsRendered,
+    ];
 
     /// Подпись строки и сочетание клавиш того же действия.
     fn label(self) -> (&'static str, &'static str) {
@@ -32,6 +43,8 @@ impl Action {
             Action::Cut => ("Вырезать", "Ctrl+X"),
             Action::Copy => ("Копировать", "Ctrl+C"),
             Action::Paste => ("Вставить", "Ctrl+V"),
+            Action::DocsRaw => ("Показать докблоки как текст", ""),
+            Action::DocsRendered => ("Показать докблоки оформленными", ""),
         }
     }
 }
@@ -483,7 +496,13 @@ impl App {
             .get(self.active)
             .is_some_and(|editor| editor.selection().is_some());
         let editable = self.editable();
+        let docs = self.docs_shown_raw();
         let actions: Vec<Action> = (Action::ALL.into_iter())
+            .filter(|action| match action {
+                Action::DocsRaw => docs == Some(false),
+                Action::DocsRendered => docs == Some(true),
+                _ => true,
+            })
             .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
             .filter(|action| editable || ![Action::Cut, Action::Paste].contains(action))
             .collect();
@@ -992,6 +1011,8 @@ impl App {
                 Some(Action::Cut) => self.exchange('x'),
                 Some(Action::Copy) => self.exchange('c'),
                 Some(Action::Paste) => self.exchange('v'),
+                Some(Action::DocsRaw) => self.show_docs_raw(true),
+                Some(Action::DocsRendered) => self.show_docs_raw(false),
                 None => {}
             },
         }

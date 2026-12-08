@@ -10,6 +10,7 @@ mod chat;
 mod clipboard;
 mod connections;
 mod dirs;
+mod docblock;
 mod folder_dialog;
 mod fuzzy;
 mod git;

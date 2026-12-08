@@ -622,10 +622,18 @@ impl App {
             return false;
         };
         let decor = self.signs(editor);
-        let find = |folds: &[(usize, usize)], line| {
-            let at = folds.binary_search_by_key(&line, |fold| fold.0).ok()?;
+        let folded = |line| {
+            let folds = editor.folds();
+            let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
 
-            folds.get(at).copied()
+            Some((folds[at].head, folds[at].last))
+        };
+        let foldable = |line| {
+            let at = (decor.foldable)
+                .binary_search_by_key(&line, |fold| fold.0)
+                .ok()?;
+
+            decor.foldable.get(at).copied()
         };
         match self.mouse.hot {
             paint::Target::Sign(line) if decor.ups.binary_search(&line).is_ok() => {
@@ -658,15 +666,14 @@ impl App {
                 self.define(Places::Implementation, Some(spot));
             }
             paint::Target::Fold(line) => {
-                let Some((head, last)) =
-                    find(editor.folds(), line).or_else(|| find(&decor.foldable, line))
-                else {
+                let Some((head, last)) = folded(line).or_else(|| foldable(line)) else {
                     return false;
                 };
                 self.apply_silently(Command::Fold(head, last), Follow::Stay);
             }
+            paint::Target::Doc(line) => self.toggle_doc(line),
             paint::Target::Plate(line) => {
-                let Some((head, last)) = find(editor.folds(), line) else {
+                let Some((head, last)) = folded(line) else {
                     return false;
                 };
                 self.apply_silently(Command::Fold(head, last), Follow::Stay);

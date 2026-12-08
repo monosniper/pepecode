@@ -196,6 +196,8 @@ pub(super) struct Known {
     pub(super) blame: Option<Arc<crate::git::Blames>>,
     /// Номер последнего вопроса git о строках файла: ответы на прежние отбрасываются.
     pub(super) blame_asked: u64,
+    /// Докблоки файла чужой библиотеки и их вид.
+    pub(super) docs: super::docs::Docs,
 }
 
 impl Known {

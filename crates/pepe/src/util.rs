@@ -32,6 +32,17 @@ pub fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
 
+/// Файл чужой библиотеки, а не проекта `root`: вне каталога проекта или в `vendor`,
+/// `node_modules`.
+pub fn is_library(path: &Path, root: &Path) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return true;
+    };
+
+    (inside.components())
+        .any(|part| ["vendor", "node_modules"].contains(&&*part.as_os_str().to_string_lossy()))
+}
+
 /// Имя файла `path` для показа; у пути без имени (корень) - путь целиком.
 pub fn name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -159,6 +170,16 @@ mod tests {
         assert_eq!(folder(Path::new("/p/src/a.rs"), root), "src");
         assert_eq!(folder(Path::new("/p/a.rs"), root), "");
         assert_eq!(folder(Path::new("/q/a.rs"), root), "/q");
+    }
+
+    #[test]
+    fn library_files_are_outside_the_project_or_in_dependencies() {
+        let root = Path::new("/p");
+        assert!(is_library(Path::new("/p/app/vendor/x/A.php"), root));
+        assert!(is_library(Path::new("/p/node_modules/x/a.js"), root));
+        assert!(is_library(Path::new("/usr/share/php/A.php"), root));
+        assert!(!is_library(Path::new("/p/src/vendor_like/A.php"), root));
+        assert!(!is_library(Path::new("/p/src/A.php"), root));
     }
 
     #[test]
