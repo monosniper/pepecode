@@ -5,6 +5,7 @@ use std::{
     fs, io,
     path::Path,
     thread::{self, JoinHandle},
+    time::Instant,
 };
 
 use winit::{
@@ -15,6 +16,7 @@ use winit::{
 use super::{App, Ask, Event, Prompt, Split, Work, scale};
 use crate::{
     paint::{self, Control, Field, Spot},
+    scroll::Wheel,
     settings,
     syntax::Language,
     theme::{self, Theme},
@@ -73,8 +75,8 @@ pub(super) enum Act {
 pub(super) struct Setup {
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     pub(super) shown: Option<(usize, usize)>,
-    /// Сдвиг колонки раздела вверх, в пикселях.
-    pub(super) scroll: f32,
+    /// Сдвиг колонки раздела вверх: список в пикселях.
+    pub(super) scroll: crate::scroll::List,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     pub(super) style_cards: Option<(String, Vec<paint::Card>)>,
     /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
@@ -113,12 +115,10 @@ impl App {
         let acts: Vec<Act> = (self.setup_rows(section).iter())
             .map(|field| field.act)
             .collect();
-        let first = match acts.first() {
-            Some(Act::Nothing) => pickable(&acts, 0, 1),
-            _ => 0,
-        };
+        let last = acts.len().saturating_sub(1);
+        let first = super::keys::settle(0, 1, last, |row| acts[row] == Act::Nothing);
         self.setup.shown = Some((section, first));
-        self.setup.scroll = 0.0;
+        self.setup.scroll.reset();
         self.card_styles();
         self.focus(false);
         if section == CONNECTIONS && self.setup.report.is_empty() {
@@ -347,14 +347,11 @@ impl App {
         let acts: Vec<Act> = (self.setup_rows(section).iter())
             .map(|field| field.act)
             .collect();
+        let shape = (acts.len(), self.setup_page());
+        let moved = super::keys::pick(key, row, shape, true, |at| acts[at] == Act::Nothing);
         match key {
             Key::Named(NamedKey::Escape) => self.setup.shown = None,
-            Key::Named(NamedKey::ArrowDown) => {
-                self.setup.shown = Some((section, pickable(&acts, row, 1)))
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                self.setup.shown = Some((section, pickable(&acts, row, -1)))
-            }
+            _ if let Some(row) = moved => self.setup.shown = Some((section, row)),
             Key::Named(NamedKey::Tab) => {
                 let step = if self.mouse.modifiers.shift_key() {
                     SECTIONS.len() - 1
@@ -381,24 +378,50 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let scroll = self.setup.scroll;
-        self.setup.scroll = (self.painter).form_reveal(scale, (&rows, picked), scroll, area);
+        let (_, view) = self.painter.form_extent(scale, &rows, area);
+        if let Some((from, to)) = self.painter.form_span(scale, (&rows, picked), area) {
+            let span = (f64::from(from), f64::from(to));
+            self.setup.scroll.reveal(span.0, span.1, f64::from(view));
+        }
     }
 
-    /// Колесо над экраном настроек сдвигает колонку раздела на `pixels`.
-    pub(super) fn roll_setup(&mut self, pixels: f32) {
+    /// Наибольший сдвиг колонки раздела в пикселях; `None` - настройки не показаны.
+    fn setup_last(&mut self) -> Option<f64> {
         let (Some((section, _)), Some(surface)) = (self.setup.shown, &self.surface) else {
-            return;
+            return None;
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let total = self.painter.form_height(scale, &rows, area);
-        let view = area.height as f32 - 36.0 * scale;
-        let scroll = (self.setup.scroll + pixels).clamp(0.0, (total - view).max(0.0));
-        if scroll != self.setup.scroll {
-            self.setup.scroll = scroll;
+        let (total, view) = self.painter.form_extent(scale, &rows, area);
+
+        Some(f64::from(total - view))
+    }
+
+    /// Сколько строк 32 входит в видимую часть колонки: страница PgUp и PgDn.
+    fn setup_page(&mut self) -> usize {
+        let Some(surface) = &self.surface else {
+            return 1;
+        };
+        let (area, scale) = form_frame(surface.window(), self.split);
+        let (_, view) = self.painter.form_extent::<()>(scale, &[], area);
+
+        (view / (paint::FORM_ROW * scale)).max(1.0) as usize
+    }
+
+    /// Колесо или тачпад над экраном настроек (путь в пикселях) сдвигают колонку раздела
+    /// с доездом.
+    pub(super) fn setup_wheel(&mut self, wheel: Wheel) {
+        if let Some(last) = self.setup_last()
+            && self.setup.scroll.wheel_to(wheel, Instant::now(), last)
+        {
             self.redraw();
         }
+    }
+
+    /// Шаг доезда колонки настроек в кадре; `true` - ещё едет.
+    pub(super) fn glide_setup(&mut self, now: Instant) -> bool {
+        self.setup_last()
+            .is_some_and(|last| self.setup.scroll.step_to(last, now))
     }
 
     /// Что на экране настроек под указателем; поле значения - часть своей строки.
@@ -818,20 +841,6 @@ fn style_cards(base: Theme) -> Vec<paint::Card> {
     cards.collect()
 }
 
-/// Строка, на которую встаёт выбор со строки `row` шагом `step`: строки без действия
-/// пропускаются; дальше такой нет - выбор остаётся.
-fn pickable(acts: &[Act], row: usize, step: isize) -> usize {
-    let mut at = row as isize + step;
-    while let Some(act) = usize::try_from(at).ok().and_then(|at| acts.get(at)) {
-        if *act != Act::Nothing {
-            return at as usize;
-        }
-        at += step;
-    }
-
-    row
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,22 +933,6 @@ mod tests {
         app.setup.applied.clear();
         app.configure(0);
         assert!(app.notice.is_some());
-    }
-
-    #[test]
-    fn arrows_skip_rows_without_an_action() {
-        let acts = [
-            Act::Nothing,
-            Act::Theme,
-            Act::Nothing,
-            Act::Nothing,
-            Act::Style,
-        ];
-        assert_eq!(pickable(&acts, 1, 1), 4);
-        assert_eq!(pickable(&acts, 4, -1), 1);
-        assert_eq!(pickable(&acts, 1, -1), 1);
-        assert_eq!(pickable(&acts, 4, 1), 4);
-        assert_eq!(pickable(&acts, 0, 1), 1);
     }
 
     #[test]

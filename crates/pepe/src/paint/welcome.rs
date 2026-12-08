@@ -5,7 +5,11 @@
 use std::path::PathBuf;
 
 use super::{
-    Area, Canvas, Face, Icon, Painter, Rect, Size, Target, blend, button::Ghost, hits::Role, size,
+    Area, Canvas, Face, Icon, Painter, Rect, Size, Target, blend,
+    button::Ghost,
+    hits::Role,
+    list::{ListRow, Mark, Under},
+    size,
     title::shrink,
 };
 
@@ -317,17 +321,19 @@ impl Painter {
                 width: place.1 - place.0,
                 height: row,
             };
-            self.hit(canvas, line, Target::Welcome(index + 1), Role::Item);
-            let fill = match () {
-                _ if picked == index + 1 => Some(blend(theme.background, theme.accent, 0x29)),
-                _ if pointed == Some(index + 1) => {
-                    Some(blend(theme.background, theme.text, super::FILL_HOVER))
-                }
-                _ => None,
+            let mark = match picked == index + 1 {
+                true => Mark::Picked,
+                false => Mark::Plain,
             };
-            if let Some(fill) = fill {
-                canvas.round(place, y, row, 6.0 * scale, fill);
-            }
+            let row = ListRow {
+                hit: line,
+                fill: line,
+                target: Target::Welcome(index + 1),
+                role: Role::Item,
+                mark,
+                under: Under::Ground,
+            };
+            let ink = self.list_row(canvas, scale, row);
             let name = path
                 .file_name()
                 .map_or_else(|| label.clone(), |name| name.to_string_lossy().into_owned());
@@ -342,11 +348,7 @@ impl Painter {
                 theme.text,
             );
             let label = self.fit(Face::Small, label, room, scale).into_owned();
-            let color = if picked == index + 1 {
-                theme.muted
-            } else {
-                theme.dim
-            };
+            let color = ink.faint;
             self.write(
                 canvas,
                 scale,

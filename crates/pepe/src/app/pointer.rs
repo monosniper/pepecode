@@ -67,8 +67,8 @@ enum WheelTarget {
     Grep,
     /// Длинный всплывающий список.
     Menu,
-    /// Список окошка поиска файла.
-    Finder,
+    /// Список найденного в окошке: поиск файла, ветки.
+    Hits,
     Panel,
     Tabs,
     /// Масштаб картинки вокруг указателя.
@@ -96,11 +96,11 @@ impl App {
             _ if self.setup.shown.is_some() => WheelTarget::Setup,
             _ if self.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu && self.over_menu() => WheelTarget::Menu,
-            _ if self.listing_modal() && pane => WheelTarget::Finder,
+            _ if self.listing_modal() && pane => WheelTarget::Hits,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
-            Zone::Float if self.branch_popup() => WheelTarget::Nothing,
+            Zone::Float if self.branch_popup() => WheelTarget::Hits,
             _ if self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if self.shown_picture().is_some() => WheelTarget::Picture,
             Zone::Pane if self.shown_archive().is_some() => WheelTarget::Archive,
@@ -154,9 +154,9 @@ impl App {
                     self.redraw();
                 }
             }
-            WheelTarget::Finder => {
+            WheelTarget::Hits => {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.hits.len(), self.finder_page());
+                let (count, page) = (self.find.hits.len(), self.hits_page());
                 if self
                     .find
                     .hits_scroll
@@ -185,16 +185,13 @@ impl App {
                 }
             }
             WheelTarget::Text => self.wheel_text(delta, phase),
-            // Колесо и пальцы сдвигают колонку сразу, без доезда и инерции.
-            WheelTarget::Setup => match self.wheel(delta, phase) {
-                Wheel::Push(lines) | Wheel::Drag(lines) => {
-                    let line = self.surface.as_ref().map_or(20.0, |surface| {
-                        paint::line_height(scale(surface.window(), self.split)) as f64
-                    });
-                    self.roll_setup((lines * line) as f32);
-                }
-                Wheel::Release => {}
-            },
+            WheelTarget::Setup => {
+                let line = self.surface.as_ref().map_or(20.0, |surface| {
+                    paint::line_height(scale(surface.window(), self.split)) as f64
+                });
+                let wheel = self.wheel(delta, phase).times(line);
+                self.setup_wheel(wheel);
+            }
             WheelTarget::Nothing => {}
         }
     }

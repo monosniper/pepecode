@@ -194,10 +194,14 @@ impl App {
         }
         let modifiers = self.mouse.modifiers;
         let letter = shortcut(&event.logical_key, event.physical_key);
+        // Список под строкой ввода есть у быстрого открытия и выбора ветки.
+        let listed = self.find.asking(&[Ask::File, Ask::Branch, Ask::Checkout]);
+        if listed && self.hit_key(&event.logical_key, false) {
+            return;
+        }
         let Some(prompt) = &mut self.find.prompt else {
             return;
         };
-        let listed = matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
         match (&event.logical_key, &event.text) {
             (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
@@ -213,9 +217,6 @@ impl App {
             (Key::Named(NamedKey::F3), _) if prompt.ask == Ask::Find => {
                 return self.jump(if modifiers.shift_key() { -1 } else { 1 });
             }
-            // Список под строкой ввода есть у быстрого открытия и выбора ветки.
-            (Key::Named(NamedKey::ArrowDown), _) if listed => return self.step(1),
-            (Key::Named(NamedKey::ArrowUp), _) if listed => return self.step(-1),
             // Сочетание, открывшее эту строку ввода, закрывает её.
             _ if modifiers.control_key()
                 && letter
@@ -491,6 +492,26 @@ impl App {
         (left, lines)
     }
 
+    /// Сколько строк видно в окошке веток.
+    fn branches_page(&mut self) -> usize {
+        let Some(surface) = &self.surface else {
+            return 1;
+        };
+        let window = surface.window();
+        let (title, scale) = (
+            super::layout(window, self.split).title,
+            super::scale(window, self.split),
+        );
+        let size = window.inner_size();
+        let area = (
+            size.width as usize,
+            (size.height as usize).saturating_sub(title.height),
+        );
+
+        self.painter
+            .branches_page(scale, area, self.find.hits.len())
+    }
+
     /// Нажатие при открытом окошке веток: строка переключает ветку, нажатие мимо закрывает
     /// окошко. `true` - нажатие досталось окошку.
     pub(super) fn branch_click(&mut self) -> bool {
@@ -626,34 +647,53 @@ impl App {
         self.redraw();
     }
 
-    /// Двигает выбор в списке на `rows` строк и прокручивает список за ним.
-    pub(super) fn step(&mut self, rows: isize) {
-        let last = self.find.hits.len().saturating_sub(1);
-        let mut hit = self.find.hit.saturating_add_signed(rows).min(last);
-        // Заголовок группы не выбирается: выбор переступает его в ту же сторону,
-        // а при `rows == 0` - вниз.
-        while matches!(
-            self.find.hits.get(hit).map(|hit| &hit.aim),
-            Some(Aim::Title)
-        ) {
-            match (rows >= 0 && hit < last, rows < 0 && hit > 0) {
-                (true, _) => hit += 1,
-                (_, true) => hit -= 1,
-                _ => break,
-            }
-        }
+    /// Клавиша выбора в списке найденного (`keys::pick`): заголовок группы не выбирается.
+    /// `edges` - Home и End тоже для списка, а не для строки ввода. `false` - клавиша не
+    /// для списка.
+    pub(super) fn hit_key(&mut self, key: &Key, edges: bool) -> bool {
+        let shape = (self.find.hits.len(), self.hits_page());
+        let hits = &self.find.hits;
+        let title = |row: usize| matches!(hits[row].aim, Aim::Title);
+        let Some(hit) = super::keys::pick(key, self.find.hit, shape, edges, title) else {
+            return false;
+        };
+        self.hit_to(hit);
+
+        true
+    }
+
+    /// Выбор встаёт на строку `hit` и прокручивает список за ней.
+    fn hit_to(&mut self, hit: usize) {
         if std::mem::replace(&mut self.find.hit, hit) != hit {
             self.reveal_hit();
             self.redraw();
         }
     }
 
+    /// Выбор сходит с заголовка группы на ближайшую строку под ним.
+    pub(super) fn settle_hit(&mut self) {
+        let hits = &self.find.hits;
+        let last = hits.len().saturating_sub(1);
+        let title = |row: usize| matches!(hits.get(row).map(|hit| &hit.aim), Some(Aim::Title));
+        let hit = super::keys::settle(self.find.hit.min(last), 1, last, title);
+        self.hit_to(hit);
+    }
+
+    /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
+    pub(super) fn hits_page(&mut self) -> usize {
+        if self.listing_modal() {
+            return self.finder_page();
+        }
+        if self.branch_popup() {
+            return self.branches_page();
+        }
+
+        self.tree_page().floor().max(1.0) as usize
+    }
+
     /// Прокручивает список так, чтобы выбранная строка была видна.
     pub(super) fn reveal_hit(&mut self) {
-        let page = match self.listing_modal() {
-            true => self.finder_page(),
-            false => self.tree_page().floor().max(1.0) as usize,
-        };
+        let page = self.hits_page();
         self.find.hits_scroll.show(self.find.hit, page);
     }
 

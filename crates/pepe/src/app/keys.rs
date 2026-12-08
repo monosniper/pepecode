@@ -20,18 +20,76 @@ const PASTE_DROPPED: &str = "вставка отменена: текст или 
 /// Сдвиг в строках, который заведомо доводит список до края.
 const TO_EDGE: f64 = 1e9;
 
-/// Строки прокрутки списка клавишей: `step` - на стрелку, `page` - на страницу, Home и End -
-/// к краям. `None` - клавиша не листает.
-pub(super) fn scroll_lines(key: &Key, step: f64, page: f64) -> Option<f64> {
+/// Шаг клавиши в списке; знак - направление.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shift {
+    Line(isize),
+    Page(isize),
+    Edge(isize),
+}
+
+/// Общая таблица шага всех списков: стрелки - строка, PgUp и PgDn - страница, Home и End -
+/// край.
+fn shift_of(key: &Key) -> Option<Shift> {
     match key {
-        Key::Named(NamedKey::ArrowUp) => Some(-step),
-        Key::Named(NamedKey::ArrowDown) => Some(step),
-        Key::Named(NamedKey::PageUp) => Some(-page),
-        Key::Named(NamedKey::PageDown) => Some(page),
-        Key::Named(NamedKey::Home) => Some(-TO_EDGE),
-        Key::Named(NamedKey::End) => Some(TO_EDGE),
+        Key::Named(NamedKey::ArrowUp) => Some(Shift::Line(-1)),
+        Key::Named(NamedKey::ArrowDown) => Some(Shift::Line(1)),
+        Key::Named(NamedKey::PageUp) => Some(Shift::Page(-1)),
+        Key::Named(NamedKey::PageDown) => Some(Shift::Page(1)),
+        Key::Named(NamedKey::Home) => Some(Shift::Edge(-1)),
+        Key::Named(NamedKey::End) => Some(Shift::Edge(1)),
         _ => None,
     }
+}
+
+/// Строки прокрутки списка без выбора клавишей: `step` - на стрелку, `page` - на страницу,
+/// Home и End - к краям. `None` - клавиша не листает.
+pub(super) fn scroll_lines(key: &Key, step: f64, page: f64) -> Option<f64> {
+    shift_of(key).map(|shift| match shift {
+        Shift::Line(sign) => sign as f64 * step,
+        Shift::Page(sign) => sign as f64 * page,
+        Shift::Edge(sign) => sign as f64 * TO_EDGE,
+    })
+}
+
+/// Выбор клавишей `key` в списке из `count` строк при `page` видимых, выбрана `picked`.
+/// Стрелки и страницы упираются в края, а не идут по кругу; Home и End - к краям, если
+/// `edges` (у списка под строкой ввода они остаются полю). Строки, для которых `skip`
+/// истинно (заголовки групп), переступаются в сторону шага. `None` - клавиша не для
+/// списка или он пуст.
+pub(super) fn pick(
+    key: &Key,
+    picked: usize,
+    (count, page): (usize, usize),
+    edges: bool,
+    skip: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let shift = shift_of(key).filter(|shift| edges || !matches!(shift, Shift::Edge(_)))?;
+    let last = count.checked_sub(1)?;
+    let (to, toward) = match shift {
+        Shift::Line(sign) => (picked.saturating_add_signed(sign), sign),
+        Shift::Page(sign) => (
+            picked.saturating_add_signed(sign * page.max(1) as isize),
+            sign,
+        ),
+        Shift::Edge(sign) if sign < 0 => (0, 1),
+        Shift::Edge(_) => (last, -1),
+    };
+
+    Some(settle(to.min(last), toward, last, skip))
+}
+
+/// Ближайшая к `at` строка списка до `last`, которую не нужно переступать: сначала в сторону
+/// `toward`, у края - в обратную; все переступаются - `at`.
+pub(super) fn settle(at: usize, toward: isize, last: usize, skip: impl Fn(usize) -> bool) -> usize {
+    let free = |mut at: usize, toward: isize| loop {
+        if !skip(at) {
+            return Some(at);
+        }
+        at = at.checked_add_signed(toward).filter(|&next| next <= last)?;
+    };
+
+    free(at, toward).or_else(|| free(at, -toward)).unwrap_or(at)
 }
 
 impl App {
@@ -513,6 +571,43 @@ fn route(keys: Keys) -> Route {
 mod tests {
     use super::*;
     use crate::app::tests::{text, with_tab};
+
+    #[test]
+    fn list_keys_stop_at_the_edges_page_and_step_over_skipped_rows() {
+        let named = |key| Key::Named(key);
+        let none = |_| false;
+        let (up, down) = (named(NamedKey::ArrowUp), named(NamedKey::ArrowDown));
+        let (home, end) = (named(NamedKey::Home), named(NamedKey::End));
+        assert_eq!(pick(&down, 9, (10, 4), true, none), Some(9));
+        assert_eq!(pick(&up, 0, (10, 4), true, none), Some(0));
+        assert_eq!(
+            pick(&named(NamedKey::PageDown), 3, (10, 4), true, none),
+            Some(7)
+        );
+        assert_eq!(
+            pick(&named(NamedKey::PageDown), 7, (10, 4), true, none),
+            Some(9)
+        );
+        assert_eq!(
+            pick(&named(NamedKey::PageUp), 2, (10, 4), true, none),
+            Some(0)
+        );
+        assert_eq!(pick(&end, 2, (10, 4), true, none), Some(9));
+        assert_eq!(pick(&home, 5, (10, 4), true, none), Some(0));
+        // У списка под строкой ввода Home и End остаются полю; пустой список клавиш не берёт.
+        assert_eq!(pick(&home, 5, (10, 4), false, none), None);
+        assert_eq!(pick(&down, 0, (0, 4), true, none), None);
+        assert_eq!(pick(&named(NamedKey::Enter), 0, (10, 4), true, none), None);
+        // Заголовки 0 и 4 переступаются в сторону шага, у края - обратно.
+        let title = |row| row == 0 || row == 4;
+        assert_eq!(pick(&down, 3, (10, 4), true, title), Some(5));
+        assert_eq!(pick(&up, 5, (10, 4), true, title), Some(3));
+        assert_eq!(pick(&up, 1, (10, 4), true, title), Some(1));
+        assert_eq!(pick(&home, 7, (10, 4), true, title), Some(1));
+        assert_eq!(settle(0, 1, 9, title), 1);
+        assert_eq!(scroll_lines(&end, 1.0, 5.0), Some(TO_EDGE));
+        assert_eq!(scroll_lines(&named(NamedKey::PageUp), 1.0, 5.0), Some(-5.0));
+    }
 
     #[test]
     fn hidden_tab_is_not_edited_under_setup() {

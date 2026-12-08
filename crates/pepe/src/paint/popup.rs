@@ -1,14 +1,16 @@
 //! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
+use super::Icon;
 use super::{
     Area, Canvas, Face, Layer, Painter, Rect, Target,
     button::Ghost,
     draw_tinted,
     float::{FOOT, Lift},
     hits::Role,
-    labels, size,
+    labels,
+    list::{ListRow, Mark, NOTHING, Under, list_part, visible_rows},
+    size,
 };
-use super::{Icon, Size};
 use crate::syntax::Span;
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
@@ -16,7 +18,7 @@ pub const POPUP_ROWS: usize = 15;
 
 /// Размеры при масштабе 1: строка (`size-row`), строка с подписью в меню, отступ меню внутри,
 /// поля строки, промежуток между частями строки, шапка и строка набранного списка мест,
-/// наименьшая ширина меню, ширина списка мест и дополнения, значок и буква вида.
+/// наименьшая ширина меню, ширина списка мест и дополнения, буква вида.
 const ROW: f32 = 24.0;
 const TALL: f32 = 40.0;
 const INSET: f32 = 4.0;
@@ -27,7 +29,6 @@ const MENU_MIN: f32 = 240.0;
 const PLACES: f32 = 440.0;
 const USAGES: f32 = 640.0;
 const COMPLETION: f32 = 360.0;
-const SIGN: f32 = 16.0;
 const BADGE: f32 = 18.0;
 /// Промежуток между подписью пункта меню и его клавишей.
 const KEY_GAP: f32 = 24.0;
@@ -115,7 +116,7 @@ struct Frame {
 impl Painter {
     fn popup_frame(&mut self, scale: f32, view: &PopupView, area: Area) -> Frame {
         let count = view.rows.len();
-        let shown = count.min(POPUP_ROWS);
+        let shown = count.clamp(1, POPUP_ROWS);
         let (inset, pad) = (INSET * scale, PAD * scale);
         let (row, width, above, below, sides) = match view.look {
             Look::Menu { tall } => {
@@ -300,26 +301,20 @@ impl Painter {
             }
             Look::Menu { .. } => {}
         }
-        // Строки - в части под шапкой: сдвинутая на долю строки за её края не выходит.
-        let (first, hidden) = super::rows_from(view.scrolled, frame.row);
-        let mut part = canvas.part(
-            0,
-            frame.list.max(0) as usize,
-            canvas.area.width,
-            frame.shown * frame.row,
-        );
-        let canvas = &mut part;
-        let shown = view.rows.iter().enumerate().skip(first);
-        for (index, row) in shown.take(frame.shown + 1) {
-            let y = ((index - first) * frame.row) as i32 - hidden as i32;
-            let line = Rect {
-                top: y,
-                height: frame.row,
-                ..rect
-            };
-            let target = Target::Popup(PopupSpot::Row(index));
-            self.hit(canvas, line, target, Role::Item);
-            self.popup_row(canvas, scale, &view, (&frame, y), (index, row));
+        // Строки - в части под шапкой.
+        let height = frame.shown * frame.row;
+        let canvas = &mut list_part(canvas, frame.list, height);
+        if view.rows.is_empty() {
+            self.list_empty(canvas, scale, (frame.sides, 0, frame.row), NOTHING);
+        }
+        for (index, y) in visible_rows(view.scrolled, frame.row, height, view.rows.len()) {
+            self.popup_row(
+                canvas,
+                scale,
+                &view,
+                (&frame, y),
+                (index, &view.rows[index]),
+            );
         }
     }
 
@@ -335,17 +330,34 @@ impl Painter {
         let theme = self.theme;
         let (left, right) = frame.sides;
         let height = frame.row;
-        let picked = index == view.picked;
-        let radius = match view.look {
-            Look::Places { .. } => 6.0,
-            _ => 4.0,
-        } * scale;
-        if picked {
-            canvas.round((left, right), y, height, radius, self.raised_picked());
-        }
+        let line = Rect {
+            top: y,
+            height,
+            ..frame.rect
+        };
+        let mark = match index == view.picked {
+            true => Mark::Picked,
+            false => Mark::Plain,
+        };
+        let ink = self.list_row(
+            canvas,
+            scale,
+            ListRow {
+                hit: line,
+                fill: Rect {
+                    left,
+                    width: right - left,
+                    ..line
+                },
+                target: Target::Popup(PopupSpot::Row(index)),
+                role: Role::Item,
+                mark,
+                under: Under::Raised,
+            },
+        );
         let pad = PAD * scale;
         let mut x = left + pad;
-        let faint = if picked { theme.muted } else { theme.dim };
+        let faint = ink.faint;
         match row.sign {
             Sign::None => {}
             Sign::Icon(sign) | Sign::File(sign, _) => {
@@ -353,12 +365,7 @@ impl Painter {
                     Sign::File(_, Some(kind)) => theme.files[kind as usize],
                     _ => faint,
                 };
-                let top = Size::S16.top(y, height, scale);
-                let width = Size::S16.width(scale);
-                let at = x + (SIGN * scale - width) / 2.0;
-                self.icons
-                    .draw(canvas, scale, sign, Size::S16, (at, top), color);
-                x += (SIGN + GAP) * scale;
+                x = self.row_icon(canvas, scale, sign, (x, y, height), color);
             }
             Sign::Kind(letter, color) => {
                 let side = size(BADGE, scale);
@@ -368,11 +375,7 @@ impl Painter {
                 let edge = (from, from + side as f32);
                 canvas.round(edge, top, side, 4.0 * scale, color);
                 let inner = (from + ring as f32, from + (side - ring) as f32);
-                let fill = if picked {
-                    self.raised_picked()
-                } else {
-                    theme.raised
-                };
+                let fill = ink.fill;
                 let inner_top = top + ring as i32;
                 canvas.round(inner, inner_top, side - 2 * ring, 3.0 * scale, fill);
                 let letter = letter.to_string();
@@ -387,12 +390,8 @@ impl Painter {
         }
         match view.look {
             Look::Menu { tall } => {
-                let key_width = self.measure(Face::Small, row.key, scale);
-                let key_at = right - pad - key_width;
-                if !row.key.is_empty() {
-                    let top = Face::Small.centered(y, height, scale);
-                    self.write(canvas, scale, Face::Small, row.key, (key_at, top), faint);
-                }
+                let key = (Face::Small, row.key);
+                let key_at = self.row_aside(canvas, scale, key, (right - pad, y, height), faint);
                 let room = key_at - x - if row.key.is_empty() { 0.0 } else { pad };
                 let (text_top, sub_top) = match tall && !row.sub.is_empty() {
                     true => {

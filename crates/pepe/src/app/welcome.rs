@@ -362,12 +362,12 @@ impl App {
         // Окно могли уменьшить: выбор остаётся на видимой строке.
         let last = self.session.recent.len().min(fit);
         self.session.picked = self.session.picked.min(last);
+        let shape = (last + 1, last + 1);
         match key {
-            Key::Named(NamedKey::ArrowDown) => {
-                self.session.picked = (self.session.picked + 1).min(last)
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                self.session.picked = self.session.picked.saturating_sub(1)
+            _ if let Some(picked) =
+                super::keys::pick(key, self.session.picked, shape, true, |_| false) =>
+            {
+                self.session.picked = picked
             }
             Key::Named(NamedKey::Enter) => return self.accept(),
             _ => return,

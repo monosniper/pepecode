@@ -2,8 +2,8 @@
 //! с шапкой "Имя / Размер".
 
 use super::{
-    Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target, hits::Role, icons, row_height,
-    size,
+    Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target, hits::Role, icons,
+    list::visible_rows, row_height, size,
 };
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
@@ -196,10 +196,8 @@ impl Painter {
         }
         let pad = pad - ring as f32;
         let size_right = size_right - left - ring as f32;
-        let (first, hidden) = super::rows_from(sheet.top, row);
-        let count = (rows + hidden).div_ceil(row);
-        for (index, (path, shown)) in sheet.entries.iter().enumerate().skip(first).take(count) {
-            let y = ((index - first) * row) as i32 - hidden as i32;
+        for (index, y) in visible_rows(sheet.top, row, rows, sheet.entries.len()) {
+            let (path, shown) = &sheet.entries[index];
             let (folder, name) = match path.rfind('/') {
                 Some(at) => path.split_at(at + 1),
                 None => ("", path.as_str()),

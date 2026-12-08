@@ -4,8 +4,12 @@
 //! кнопок: тихие и опасная слева, вторичная и основная справа, выбранная клавишами - в кольце.
 
 use super::{
-    Area, Canvas, FILL_HOVER, Face, Icon, Layer, Painter, Rect, Size, Target, blend, button::Ghost,
-    float::Lift, hits, size,
+    Area, Canvas, FILL_HOVER, Face, Icon, Layer, Painter, Rect, Size, Target, blend,
+    button::Ghost,
+    float::Lift,
+    hits,
+    list::{ListRow, Mark, Under},
+    size,
 };
 
 /// Размеры доски при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка
@@ -430,29 +434,22 @@ impl Painter {
                 height: row,
             };
             let target = Target::Modal(ModalSpot::Check(index));
-            self.hit(canvas, rect, target, hits::Role::Toggle);
+            let mark = match dialog.focus == Focus::Row(index) {
+                true => Mark::Picked,
+                false => Mark::Plain,
+            };
+            let line = ListRow {
+                hit: rect,
+                fill: rect,
+                target,
+                role: hits::Role::Toggle,
+                mark,
+                under: Under::Inset,
+            };
+            let ink = self.list_row(canvas, scale, line);
             let hovered = self.hover == target;
-            if hovered {
-                let fill = blend(theme.inset, theme.text, FILL_HOVER);
-                let span = (rect.left, rect.right());
-                canvas.round(span, rect.top, rect.height, 4.0 * scale, fill);
-            }
             let box_left = x + pad;
             let box_top = y + (row as i32 - check as i32) / 2;
-            let place = Rect {
-                left: box_left,
-                top: box_top,
-                width: check as f32,
-                height: check,
-            };
-            let under = if hovered {
-                blend(theme.inset, theme.text, FILL_HOVER)
-            } else {
-                theme.inset
-            };
-            if dialog.focus == Focus::Row(index) {
-                self.focus_ring(canvas, scale, place, 4.0 * scale, under);
-            }
             let span = (box_left, box_left + check as f32);
             if item.on {
                 let fill = if hovered {
@@ -476,7 +473,7 @@ impl Painter {
                 let edge = if hovered { theme.dim } else { theme.control };
                 canvas.round(span, box_top, check, 4.0 * scale, edge);
                 let inner = (box_left + 1.0, box_left + check as f32 - 1.0);
-                canvas.round(inner, box_top + 1, check - 2, 3.0 * scale, theme.inset);
+                canvas.round(inner, box_top + 1, check - 2, 3.0 * scale, ink.fill);
             }
             let text_left = box_left + check as f32 + 8.0 * scale;
             let text_top = Face::Body.centered(y, row, scale);
@@ -494,7 +491,7 @@ impl Painter {
                 && dir_left + self.measure(Face::Caption, item.dir, scale) <= end
             {
                 let at = (dir_left, Face::Caption.centered(y, row, scale));
-                self.write(canvas, scale, Face::Caption, item.dir, at, theme.dim);
+                self.write(canvas, scale, Face::Caption, item.dir, at, ink.faint);
             }
         }
     }

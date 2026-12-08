@@ -612,16 +612,6 @@ impl App {
         self.menu.is_some() && (self.menu_spot().is_some() || self.mouse.zone == paint::Zone::Float)
     }
 
-    /// Указатель двинулся над открытым списком: строка под ним становится выбранной.
-    pub(super) fn menu_hover(&mut self) {
-        let row = self.menu_row();
-        if let (Some(row), Some(menu)) = (row, &mut self.menu)
-            && std::mem::replace(&mut menu.picked, row) != row
-        {
-            self.redraw();
-        }
-    }
-
     /// Несколько мест - ответ на вопрос `method` об имени `name`: список у точки `at`, без
     /// неё - под курсором; выбранное открывается. Строки кода мест читаются в фоне и
     /// дорисовываются по приходу.
@@ -787,13 +777,11 @@ impl App {
         }
         let count = menu.count();
         let enter = matches!(key, Key::Named(NamedKey::Enter));
+        let moved = super::keys::pick(key, menu.picked, (count, FEW), true, |_| false);
         match key {
             // Пустой после фильтра список остальные клавиши не трогают: правят набранное или Esc.
             _ if count == 0 => return self.redraw(),
-            Key::Named(NamedKey::ArrowDown) => menu.picked = (menu.picked + 1) % count,
-            Key::Named(NamedKey::ArrowUp) => menu.picked = (menu.picked + count - 1) % count,
-            Key::Named(NamedKey::PageDown) => menu.picked = (menu.picked + FEW).min(count - 1),
-            Key::Named(NamedKey::PageUp) => menu.picked = menu.picked.saturating_sub(FEW),
+            _ if let Some(picked) = moved => menu.picked = picked,
             _ if enter => {
                 let aside = self.mouse.modifiers.shift_key();
                 if let Some(menu) = self.menu.take() {

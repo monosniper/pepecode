@@ -48,9 +48,7 @@ impl Lift {
     }
 }
 
-/// Доли поверх `raised`: выбор в списке с фокусом (`snout-row`, доля `accent`), верхний свет
-/// (`shadow-toplight`), черта (`line-hair`).
-const PICKED: u32 = 0x29;
+/// Доли поверх `raised`: верхний свет (`shadow-toplight`), черта (`line-hair`).
 const TOPLIGHT: u32 = 0x21;
 const HAIR: u32 = 0x17;
 /// Цвет тени светлых тем и затемнение (`bg-scrim`) в тёмной и светлой теме.
@@ -92,11 +90,6 @@ impl Painter {
     /// Нажатая или включённая кнопка на поднятой поверхности (`fill-active`).
     pub(super) fn raised_active(&self) -> u32 {
         self.on_raised(FILL_ACTIVE)
-    }
-
-    /// Выбранная строка на поднятой поверхности (`snout-row`).
-    pub(super) fn raised_picked(&self) -> u32 {
-        blend(self.theme.raised, self.theme.accent, PICKED)
     }
 
     /// Волосяная черта на поднятой поверхности (`line-hair`).

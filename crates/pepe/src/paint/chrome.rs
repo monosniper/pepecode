@@ -13,6 +13,7 @@ use super::{
     field::{Frame, Look},
     hits::Role,
     icons,
+    list::{ListRow, Mark, Under, visible_rows},
 };
 use super::{Icon, Size};
 
@@ -708,37 +709,42 @@ impl Painter {
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let row_height = row_height(scale);
         let left = SPACE * scale;
-        let place = (left, width as f32 - left);
-        let radius = 4.0 * scale;
-        // Верх дробный: список едет плавно, как дерево.
-        let (first, hidden) = super::rows_from(top, row_height);
-        let count = (height + hidden).div_ceil(row_height);
-        for (row, (text, path)) in rows.enumerate().skip(first).take(count) {
-            let y = ((row - first) * row_height) as i32 - hidden as i32;
+        let mut visible = visible_rows(top, row_height, height, usize::MAX).peekable();
+        let first = visible.peek().map_or(0, |&(row, _)| row);
+        for ((row, (text, path)), (_, y)) in rows.enumerate().skip(first).zip(visible) {
             let line = Rect {
                 left: 0.0,
                 top: y,
                 width: width as f32,
                 height: row_height,
             };
-            self.hit(canvas, line, Target::Row(row), Role::Item);
-            if row == picked {
-                canvas.round(place, y, row_height, radius, theme.picked);
-            } else if self.hover == Target::Row(row) {
-                let fill = super::on_frame(&theme, super::FILL_HOVER);
-                canvas.round(place, y, row_height, radius, fill);
-            }
+            let mark = match row == picked {
+                true => Mark::Picked,
+                false => Mark::Plain,
+            };
+            let ink = self.list_row(
+                canvas,
+                scale,
+                ListRow {
+                    hit: line,
+                    fill: Rect {
+                        left,
+                        width: width as f32 - 2.0 * left,
+                        ..line
+                    },
+                    target: Target::Row(row),
+                    role: Role::Item,
+                    mark,
+                    under: Under::Frame,
+                },
+            );
             // Строка о файле начинается со значка его типа.
             let name = path.file_name().map(|name| name.to_string_lossy());
             let indent = match name {
                 Some(name) => {
+                    let color = self.file_color(&name, ink.faint);
                     let sign = icons::file(&name);
-                    let top = Size::S16.top(y, row_height, scale);
-                    let color = self.file_color(&name, theme.dim);
-                    self.icons
-                        .draw(canvas, scale, sign, Size::S16, (left, top), color);
-
-                    left + (ICON + GAP) * scale
+                    self.row_icon(canvas, scale, sign, (left, y, row_height), color)
                 }
                 None => left,
             };
@@ -763,17 +769,13 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let row_height = row_height(scale);
-        let (first, hidden) = super::rows_from(tree.top(), row_height);
-        let count = (height + hidden).div_ceil(row_height);
         let selected = focused.then(|| tree.selected()).flatten();
         let row_left = SPACE * scale;
         let place = (row_left, width as f32 - row_left);
-        let radius = 4.0 * scale;
         let hair = super::on_frame(&theme, HAIR);
         let step = (ICON + GAP) * scale;
         let total = tree.nodes().len() + edit.map_or(0, |edit| edit.extra());
-        for line in first..(first + count).min(total) {
-            let top = ((line - first) * row_height) as i32 - hidden as i32;
+        for (line, top) in visible_rows(tree.top(), row_height, height, total) {
             let slot = edit.map_or(Slot::Node(line), |edit| edit.slot(line));
             let (index, depth) = match slot {
                 Slot::Node(index) => (Some(index), tree.nodes()[index].depth),
@@ -818,15 +820,24 @@ impl Painter {
                 height: row_height,
             };
             if renamed.is_none() {
-                self.hit(canvas, line_rect, Target::Row(index), Role::Item);
-                if selected == Some(index) {
-                    canvas.round(place, top, row_height, radius, theme.picked);
-                } else if shown == Some(&node.path) {
-                    canvas.round(place, top, row_height, radius, theme.shown);
-                } else if self.hover == Target::Row(index) {
-                    let fill = super::on_frame(&theme, super::FILL_HOVER);
-                    canvas.round(place, top, row_height, radius, fill);
-                }
+                let mark = match () {
+                    _ if selected == Some(index) => Mark::Picked,
+                    _ if shown == Some(&node.path) => Mark::Shown,
+                    _ => Mark::Plain,
+                };
+                let row = ListRow {
+                    hit: line_rect,
+                    fill: Rect {
+                        left: place.0,
+                        width: place.1 - place.0,
+                        ..line_rect
+                    },
+                    target: Target::Row(index),
+                    role: Role::Item,
+                    mark,
+                    under: Under::Frame,
+                };
+                self.list_row(canvas, scale, row);
             }
             let name = node.name();
             let sign = match (node.dir, node.open) {

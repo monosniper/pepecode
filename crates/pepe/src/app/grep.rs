@@ -660,32 +660,27 @@ impl App {
     /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
     /// `false` - клавиша не для списка, она правит текст поиска.
     pub(super) fn grep_key(&mut self, key: &Key, page: usize) -> bool {
-        let count = self.find.grep.lines.len();
-        let step = match key {
-            Key::Named(NamedKey::ArrowDown) => 1,
-            Key::Named(NamedKey::ArrowUp) => -1,
-            Key::Named(NamedKey::PageDown) => page as isize,
-            Key::Named(NamedKey::PageUp) => -(page as isize),
+        let (count, picked) = (self.find.grep.lines.len(), self.find.grep.picked);
+        if let Some(index) = super::keys::pick(key, picked, (count, page), false, |_| false) {
+            self.pick_line(index, page);
+
+            return true;
+        }
+        match key {
             Key::Named(NamedKey::Enter)
                 if self.find.grep.lines.is_empty() && self.find.grep.guess.is_some() =>
             {
                 self.take_guess();
 
-                return true;
+                true
             }
             Key::Named(NamedKey::Enter) => {
                 self.open_line(self.find.grep.picked, self.mouse.modifiers.shift_key());
 
-                return true;
+                true
             }
-            _ => return false,
-        };
-        if count > 0 {
-            let picked = (self.find.grep.picked as isize + step).clamp(0, count as isize - 1);
-            self.pick_line(picked as usize, page);
+            _ => false,
         }
-
-        true
     }
 
     /// Выбирает строку `index` списка; список прокручивается, чтобы она была видна среди

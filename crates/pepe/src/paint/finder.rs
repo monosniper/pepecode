@@ -7,7 +7,9 @@ use super::{
     field::{Frame, Look},
     float::{FOOT, Lift},
     hits::Role,
-    icons, labels, size,
+    icons, labels,
+    list::{ListRow, Mark, Under, list_part, visible_rows},
+    size,
 };
 use super::{Icon, Size};
 
@@ -339,55 +341,48 @@ impl Painter {
         let pitch = size(TALL + ROW_GAP, scale);
         let tall = size(TALL, scale);
         let sides = (rect.left + 4.0 * scale, rect.right() - 4.0 * scale);
+        let list = &mut list_part(canvas, frame.list, frame.shown * pitch);
         if view.count == 0 {
-            let width = self.measure(Face::Body, view.empty, scale);
-            let at = (
-                rect.left + (rect.width - width) / 2.0,
-                Face::Body.centered(frame.list, tall, scale),
+            self.list_empty(
+                list,
+                scale,
+                ((rect.left, rect.right()), 0, tall),
+                view.empty,
             );
-            self.write(canvas, scale, Face::Body, view.empty, at, theme.dim);
         }
-        let (first, hidden) = super::rows_from(view.top, pitch);
-        let mut part = canvas.part(
-            0,
-            frame.list.max(0) as usize,
-            canvas.area.width,
-            frame.shown * pitch,
-        );
-        let list = &mut part;
-        let rows = first.min(view.count)..(first + frame.shown + 1).min(view.count);
-        for (place, index) in rows.enumerate() {
+        for (index, y) in visible_rows(view.top, pitch, frame.shown * pitch, view.count) {
             let row = (view.row_at)(index);
-            let y = (place * pitch) as i32 - hidden as i32;
-            let line = Rect {
+            let hit = Rect {
                 top: y,
                 height: pitch,
                 ..rect
             };
-            self.hit(list, line, Target::Line(index), Role::Item);
-            let picked = index == view.picked;
-            let fill = match (picked, self.hover == Target::Line(index)) {
-                (true, _) => Some(self.raised_picked()),
-                (false, true) => Some(self.raised_hover()),
-                _ => None,
+            let fill = Rect {
+                left: sides.0,
+                top: y,
+                width: sides.1 - sides.0,
+                height: tall,
             };
-            if let Some(fill) = fill {
-                list.round(sides, y, tall, 6.0 * scale, fill);
-            }
-            let faint = if picked { theme.muted } else { theme.dim };
-            let x = sides.0 + 8.0 * scale;
-            let sign = icons::file(row.name);
-            let sign_top = Size::S16.top(y, tall, scale);
-            let width = Size::S16.width(scale);
-            self.icons.draw(
+            let mark = match index == view.picked {
+                true => Mark::Picked,
+                false => Mark::Plain,
+            };
+            let ink = self.list_row(
                 list,
                 scale,
-                sign,
-                Size::S16,
-                (x + (16.0 * scale - width) / 2.0, sign_top),
-                self.file_color(row.name, faint),
+                ListRow {
+                    hit,
+                    fill,
+                    target: Target::Line(index),
+                    role: Role::Item,
+                    mark,
+                    under: Under::Raised,
+                },
             );
-            let x = x + 24.0 * scale;
+            let faint = ink.faint;
+            let sign = icons::file(row.name);
+            let color = self.file_color(row.name, faint);
+            let x = self.row_icon(list, scale, sign, (sides.0 + 8.0 * scale, y, tall), color);
             let top = Face::Plain.centered(y, tall, scale);
             let room = sides.1 - 8.0 * scale - x;
             let name = self.fit(Face::Plain, row.name, room, scale);
@@ -530,59 +525,51 @@ impl Painter {
                 (view.empty, view.guess),
             );
         }
-        let (first, hidden) = super::rows_from(view.top, row);
-        let mut part = canvas.part(
-            0,
-            (list.top + pad as i32).max(0) as usize,
-            canvas.area.width,
-            frame.rows * row,
-        );
-        let canvas_list = &mut part;
-        let rows = first.min(view.count)..(first + frame.rows + 1).min(view.count);
-        for (place, index) in rows.enumerate() {
-            let y = (place * row) as i32 - hidden as i32;
-            let line = Rect {
+        let canvas_list = &mut list_part(canvas, list.top + pad as i32, frame.rows * row);
+        for (index, y) in visible_rows(view.top, row, frame.rows * row, view.count) {
+            let hit = Rect {
                 top: y,
                 height: row,
                 ..list
             };
-            self.hit(canvas_list, line, Target::Line(index), Role::Item);
-            let picked = index == view.picked;
-            let fill = match (picked, self.hover == Target::Line(index)) {
-                (true, _) => Some(self.raised_picked()),
-                (false, true) => Some(self.raised_hover()),
-                _ => None,
+            let fill = Rect {
+                left: sides.0,
+                width: sides.1 - sides.0,
+                ..hit
             };
-            if let Some(fill) = fill {
-                canvas_list.round(sides, y, row, 4.0 * scale, fill);
-            }
-            let faint = if picked { theme.muted } else { theme.dim };
+            let mark = match index == view.picked {
+                true => Mark::Picked,
+                false => Mark::Plain,
+            };
+            let ink = self.list_row(
+                canvas_list,
+                scale,
+                ListRow {
+                    hit,
+                    fill,
+                    target: Target::Line(index),
+                    role: Role::Item,
+                    mark,
+                    under: Under::Raised,
+                },
+            );
+            let faint = ink.faint;
             match (view.row_at)(index) {
                 GrepRow::File { name, dir, count } => {
-                    let x = sides.0 + 28.0 * scale;
                     let sign = icons::file(name);
-                    let sign_top = Size::S16.top(y, row, scale);
-                    let width = Size::S16.width(scale);
-                    self.icons.draw(
+                    let color = self.file_color(name, faint);
+                    let x = self.row_icon(
                         canvas_list,
                         scale,
                         sign,
-                        Size::S16,
-                        (x - 4.0 * scale - width, sign_top),
-                        self.file_color(name, faint),
+                        (sides.0 + 4.0 * scale, y, row),
+                        color,
                     );
                     let count = count.to_string();
-                    let count_width = self.measure(Face::Small, &count, scale);
-                    let count_at = sides.1 - 8.0 * scale - count_width;
+                    let right = (sides.1 - 8.0 * scale, y, row);
+                    let count_at =
+                        self.row_aside(canvas_list, scale, (Face::Small, &count), right, faint);
                     let small = Face::Small.centered(y, row, scale);
-                    self.write(
-                        canvas_list,
-                        scale,
-                        Face::Small,
-                        &count,
-                        (count_at, small),
-                        faint,
-                    );
                     let top = Face::Strong.centered(y, row, scale);
                     let room = count_at - 8.0 * scale - x;
                     let name = self.fit(Face::Strong, name, room, scale);
@@ -677,9 +664,8 @@ impl Painter {
     ) {
         let theme = self.theme;
         let Some(guess) = guess else {
-            let row = size(ROW, scale);
-            let at = (left + 8.0 * scale, Face::Caption.centered(top, row, scale));
-            self.write(canvas, scale, Face::Caption, empty, at, theme.dim);
+            let place = ((left, right), top, size(ROW, scale));
+            self.list_empty(canvas, scale, place, empty);
             return;
         };
         // Подсказка (`pc-pal-hint`): значок, текст, близкое имя и действие.
