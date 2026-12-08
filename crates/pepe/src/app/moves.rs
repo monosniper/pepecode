@@ -419,6 +419,37 @@ impl App {
         true
     }
 
+    /// Ctrl+C и Ctrl+X (`cut`) в дереве: выделенное запоминается до вставки.
+    pub(super) fn clip_files(&mut self, cut: bool) {
+        let paths: Vec<PathBuf> = (self.tree.marked().iter())
+            .map(|node| node.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let what = match (cut, paths.len()) {
+            (true, 1) => "вырезано".to_owned(),
+            (false, 1) => "скопировано".to_owned(),
+            (true, count) => format!("вырезано: {count}"),
+            (false, count) => format!("скопировано: {count}"),
+        };
+        self.file_ops.clip = Some((paths, cut));
+        self.say(format!("{what} - Ctrl+V вставит в выбранную папку"));
+    }
+
+    /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
+    /// папку (папку выбранного файла, корень).
+    pub(super) fn paste_files(&mut self) {
+        let Some((paths, cut)) = self.file_ops.clip.clone() else {
+            return self.say("вставлять нечего: сначала Ctrl+C или Ctrl+X в дереве".into());
+        };
+        if cut {
+            self.file_ops.clip = None;
+        }
+        let dir = self.base();
+        self.transfer(paths, dir, !cut);
+    }
+
     /// Переносит или копирует (`copy`) пути `from` в папку `dir`: перетаскивание, вставка и
     /// пункты меню.
     pub(super) fn transfer(&mut self, from: Vec<PathBuf>, dir: PathBuf, copy: bool) {
@@ -640,5 +671,37 @@ mod tests {
         assert!(!app.tree_dragging());
         app.drop_tree();
         assert!(dir.join("box").is_dir());
+    }
+
+    #[test]
+    fn cut_and_copied_rows_paste_into_the_chosen_folder() {
+        let (dir, mut app, events) = project();
+        app.tree.select(1);
+        app.clip_files(true);
+        assert_eq!(app.file_ops.cut(), [dir.join("a.rs")]);
+        app.tree.select(0);
+        app.paste_files();
+        assert!(app.file_ops.clip.is_none());
+        settle(&mut app, &events);
+        assert!(dir.join("box/a.rs").exists());
+        assert_eq!(app.tabs[0].buffer().path(), dir.join("box/a.rs"));
+        // Выбранная папка - место вставки: в неё саму папку не вставить.
+        app.tree.choose(dir.join("box"));
+        app.clip_files(false);
+        assert!(app.file_ops.cut().is_empty());
+        app.paste_files();
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("папку нельзя скопировать в неё саму")
+        );
+        // Без выбранной строки - в корень, где папка уже лежит: под именем копии.
+        app.tree.choose(dir.join("нет"));
+        app.paste_files();
+        settle(&mut app, &events);
+        assert!(dir.join("box копия/a.rs").exists());
+        // Скопированное вставляется ещё раз.
+        app.paste_files();
+        settle(&mut app, &events);
+        assert!(dir.join("box копия 2").is_dir());
     }
 }

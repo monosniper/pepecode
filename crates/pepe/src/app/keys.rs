@@ -309,6 +309,10 @@ impl App {
                 self.tree.mark_all();
                 self.redraw();
             }
+            'c' | 'x' if self.browsing && !shift && !self.find.listing => {
+                self.clip_files(letter == 'x');
+            }
+            'v' if self.browsing && !shift && !self.find.listing => self.paste_files(),
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
                 self.say(refusal.into());
             }

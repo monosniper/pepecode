@@ -110,7 +110,7 @@ impl App {
 
     /// Каталог, в котором создаётся новое: выбранный в дереве каталог, каталог выбранного файла
     /// либо корень проекта.
-    fn base(&self) -> PathBuf {
+    pub(super) fn base(&self) -> PathBuf {
         let node = self
             .tree
             .selected()
