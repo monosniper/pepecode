@@ -427,13 +427,7 @@ impl App {
         };
         let next = next_change(&changed, editor.cursor().line, step);
         match next {
-            Some(line) => self.apply_silently(
-                Command::Place {
-                    cursor: Cursor { line, column: 0 },
-                    select: false,
-                },
-                Follow::Reveal,
-            ),
+            Some(line) => self.reach(Cursor { line, column: 0 }, None),
             None => self.say("в этом файле нет изменённых строк".into()),
         }
     }

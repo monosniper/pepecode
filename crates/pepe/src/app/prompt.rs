@@ -12,14 +12,14 @@ use std::{
     },
 };
 
-use pepe_core::{Command, Cursor, Query};
+use pepe_core::{Cursor, Query};
 use winit::{
     event::KeyEvent,
     keyboard::{Key, NamedKey},
 };
 
 use super::{
-    App, Event, Follow, Work,
+    App, Event, Work,
     input::{Field, Keyed},
     keys::shortcut,
 };
@@ -172,6 +172,9 @@ impl App {
             (None, Ask::Grep) => self.find.grep.query.clone(),
             (None, _) => String::new(),
         };
+        if ask == Ask::Find {
+            self.trace();
+        }
         self.find.prompt = Some(Prompt::new(ask, selected));
         match ask {
             Ask::File => self.index(),
@@ -407,12 +410,8 @@ impl App {
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
         let index = next(&self.find.found, (at.line, at.column), step);
         let (line, start, end) = self.find.found[index];
-        let place = |column, select| Command::Place {
-            cursor: Cursor { line, column },
-            select,
-        };
-        self.apply_silently(place(start, false), Follow::Stay);
-        self.apply_silently(place(end, true), Follow::Reveal);
+        let at = |column| Cursor { line, column };
+        self.reach(at(start), Some(at(end)));
     }
 
     /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
@@ -914,6 +913,19 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_in_file_returns_back_to_where_it_started() {
+        let (mut app, _events) = crate::app::tests::with_tab("found.txt", "a\nb\nfoo\nfoo\n");
+        app.ask(Ask::Find);
+        app.find.found = Arc::new(vec![(2, 0, 3), (3, 0, 3)]);
+        app.jump(0);
+        app.jump(1);
+        app.dismiss();
+        assert_eq!(app.tabs[0].cursor().line, 3);
+        app.travel(true);
+        assert_eq!(app.tabs[0].cursor().line, 0);
+    }
 
     #[test]
     fn files_are_ranked_best_first_and_cut_to_the_limit() {

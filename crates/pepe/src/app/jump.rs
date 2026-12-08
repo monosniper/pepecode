@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::{Command, Cursor};
 
-use super::{App, Follow};
+use super::{App, Ask, Follow};
 
 /// Сколько мест помнит история переходов.
 const HISTORY: usize = 100;
@@ -155,8 +155,25 @@ impl App {
             true => crate::lsp::cursor(editor.buffer(), landing.cursor.line, landing.cursor.column),
             false => landing.cursor,
         };
-        let select = false;
-        self.apply_silently(Command::Place { cursor, select }, Follow::Reveal);
+        self.put(cursor, None);
+    }
+
+    /// Переход к месту показанного файла (отметка ошибки, F7, поиск в файле): уход
+    /// записывается в историю, курсор встаёт на `start`, а с `end` - выделяет до него.
+    pub(super) fn reach(&mut self, start: Cursor, end: Option<Cursor>) {
+        self.trace();
+        self.put(start, end);
+    }
+
+    fn put(&mut self, start: Cursor, end: Option<Cursor>) {
+        let place = |cursor, select| Command::Place { cursor, select };
+        match end {
+            Some(end) => {
+                self.apply_silently(place(start, false), Follow::Stay);
+                self.apply_silently(place(end, true), Follow::Reveal);
+            }
+            None => self.apply_silently(place(start, false), Follow::Reveal),
+        }
         // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:
         // у самого края его не видно в окружении.
         if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) {
@@ -172,8 +189,9 @@ impl App {
 
     /// Запоминает показанное место, чтобы к нему можно было вернуться.
     pub(super) fn trace(&mut self) {
-        // Переходы предпросмотра поиска по проекту в историю не попадают.
-        if self.grepping() {
+        // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
+        // попадают: поиск в файле записывает место, с которого начался.
+        if self.grepping() || self.find.asking(&[Ask::Find]) {
             return;
         }
         if let Some(editor) = self.shown_tab() {
@@ -286,6 +304,19 @@ mod tests {
         app.show(far);
         assert_eq!(app.tabs[app.active].cursor().line, 0);
         assert!(!app.browsing);
+    }
+
+    #[test]
+    fn changed_line_hop_is_a_jump_back_and_forth() {
+        let (mut app, _events) = with_tab("hop.txt", "a\nb\nc\nd\n");
+        let path = app.tabs[0].buffer().path().to_owned();
+        app.known.entry(path).or_default().changes = std::sync::Arc::new(vec![2]);
+        app.hop(1);
+        assert_eq!(app.tabs[0].cursor().line, 2);
+        app.travel(true);
+        assert_eq!(app.tabs[0].cursor().line, 0);
+        app.travel(false);
+        assert_eq!(app.tabs[0].cursor().line, 2);
     }
 
     #[test]
