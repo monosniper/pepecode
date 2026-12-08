@@ -43,6 +43,7 @@ mod complete;
 mod defs;
 mod disk;
 mod files;
+mod files_panel;
 mod frame;
 mod grep;
 mod guard;
@@ -61,8 +62,10 @@ mod problems;
 mod project;
 mod prompt;
 mod servers;
+mod session;
 mod setup;
 mod status;
+mod tabs;
 mod talk;
 mod text;
 mod toggle;
@@ -194,7 +197,7 @@ pub enum Event {
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     Filed(Result<Filed, String>),
     /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки панелей, показанные вкладки.
-    Resumed(welcome::Resume),
+    Resumed(session::Resume),
     /// Файл настроек записан с экрана настроек: его новый текст.
     Tuned(Result<String, String>),
     /// Найден интерфейс, названный в файле: файл, имя интерфейса и что в нём объявлено.
@@ -235,7 +238,7 @@ struct App {
     /// диске.
     file_ops: files::FileOps,
     /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
-    session: welcome::Session,
+    session: session::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
     review: vcs::Vcs,
     /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
@@ -597,7 +600,7 @@ impl App {
                 self.ask_unsaved(true, dirty);
             }
             Next::Exit => {
-                self.keep(welcome::Keep::Exit);
+                self.keep(session::Keep::Exit);
                 event_loop.exit();
             }
             Next::Stay => {}
@@ -810,12 +813,12 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.keep(welcome::Keep::Later);
+        self.keep(session::Keep::Later);
         // Отложенная проверка состояния будит цикл один раз, когда выйдет её срок.
         let due = self
             .session
             .keep_due
-            .then(|| self.session.kept_at + welcome::KEEP);
+            .then(|| self.session.kept_at + session::KEEP);
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
         self.busy.since = match self.busy.is_empty() {
@@ -1056,7 +1059,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             }
         }
         // Запуск без пути открывает проект, с которым работали последним.
-        None => (welcome::last(), None),
+        None => (project::last(), None),
     };
     // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
     let (settings, problems) = settings::load();

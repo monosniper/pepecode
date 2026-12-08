@@ -1,262 +1,41 @@
-//! Вкладки и панель файлов: открытие, переключение и закрытие файлов, чтение каталогов в
-//! фоне, прокрутка дерева и вкладок.
+//! Проект: открытие и смена, недавние проекты, заголовок окна, диалог выбора папки, запуск
+//! второго окна.
 
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, Write},
+    env,
+    ffi::OsStr,
+    fs, io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    process::Command,
     thread,
-    time::Instant,
 };
 
-use pepe_core::{Buffer, Editor, Entry};
-use winit::{
-    event::{MouseScrollDelta, TouchPhase},
-    keyboard::{Key, NamedKey},
-};
+use pepe_core::Tree;
 
-use super::{
-    App, Ask, Event, Work, layout, other_layout, reveal, scale,
-    view::{View, ViewKind},
-};
-use crate::{paint, picture, save::stamp, settings};
+use super::{App, Event, Work};
+
+/// Сколько недавних проектов помнит редактор.
+const RECENT: usize = 20;
 
 impl App {
-    /// Читает каталог в фоновом потоке; содержимое приходит событием `Listed`.
-    /// `quiet` - сверка с диском, о которой пользователь не просил: без подписи в строке
-    /// статуса; каталог, который не читается, считается пустым.
-    pub(super) fn list(&mut self, dir: PathBuf, quiet: bool) {
-        if !quiet {
-            self.begin(Work::Listing);
-        }
+    pub(super) fn has_project(&self) -> bool {
+        !self.tree.root().as_os_str().is_empty()
+    }
+
+    /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
+    pub(super) fn recall(&self) {
         let proxy = self.proxy.clone();
         proxy.spawn(move || {
-            let listed = match read(&dir) {
-                Err(_) if quiet => Ok(Vec::new()),
-                listed => listed.map_err(|error| format!("{}: {error}", dir.display())),
-            };
-            Event::Listed(dir, listed, !quiet)
+            let home = crate::dirs::home().unwrap_or_default();
+            let recent = recent().into_iter().filter(|path| path.is_dir());
+            let recent = recent.map(|path| {
+                let label = crate::dirs::shorten_home(&path, &home);
+
+                (path, label)
+            });
+            Event::Recent(recent.collect())
         });
-    }
-
-    /// Перечитывает каталоги `dirs` одним фоновым потоком, молча: каждый приходит событием
-    /// `Listed`.
-    pub(super) fn list_all(&mut self, dirs: Vec<PathBuf>) {
-        if dirs.is_empty() {
-            return;
-        }
-        let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            for dir in dirs {
-                let listed = read(&dir).unwrap_or_default();
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy
-                    .send_event(Event::Listed(dir, Ok(listed), false))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        });
-    }
-
-    /// Показывает файл во вкладке: открытый - сразу, иначе читает его в фоновом потоке,
-    /// текст приходит событием `Loaded`.
-    pub(super) fn open_file(&mut self, path: PathBuf) {
-        self.go(path, None);
-    }
-
-    /// Ctrl+запятая: файл настроек открывается вкладкой; если его нет, он создаётся с образцом.
-    pub(super) fn open_settings(&mut self) {
-        match settings::path() {
-            Some(path) => self.load(path, Some(settings::TEMPLATE.into())),
-            None => self.fail("не найден каталог настроек: не задан HOME".into()),
-        }
-    }
-
-    /// Показывает файл во вкладке, читая его в фоновом потоке; несуществующий файл сначала
-    /// создаётся с текстом `template`.
-    pub(super) fn load(&mut self, path: PathBuf, template: Option<String>) {
-        self.find.grep.loading.remove(&path);
-        if let Some(index) = self.tab_of(&path) {
-            return self.activate(index);
-        }
-        self.begin(Work::Opening);
-        let video = ViewKind::of(&path) == ViewKind::Video;
-        if video {
-            self.begin(Work::Framing);
-        }
-        let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            let mut answer = Answer(Some((path.clone(), proxy.clone())));
-            let created = template.map_or(Ok(()), |template| create(&path, &template));
-            let known = stamp(&path);
-            let loaded = created
-                .and_then(|()| ViewKind::read(&path))
-                .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
-            // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
-            let _ = proxy.send_event(Event::Stamped(path.clone(), known));
-            let read = loaded.is_ok();
-            if read {
-                read_view(&path, &proxy);
-            }
-            answer.send(loaded);
-            // Кадр приходит после вкладки: она ждёт его с `View::Frame`.
-            if video {
-                read_frame(path, read, &proxy);
-            }
-        });
-    }
-
-    /// Файл вкладки картинки, видео, PDF или архива `path` изменился на диске: вид читается
-    /// заново тем же путём, что при открытии.
-    pub(super) fn reread_view(&mut self, path: PathBuf) {
-        let video = ViewKind::of(&path) == ViewKind::Video;
-        if video {
-            self.begin(Work::Framing);
-        }
-        let proxy = self.proxy.clone();
-        thread::spawn(move || {
-            let _ = proxy.send_event(Event::Stamped(path.clone(), stamp(&path)));
-            read_view(&path, &proxy);
-            if video {
-                read_frame(path, true, &proxy);
-            }
-        });
-    }
-
-    /// Файл `path` не открылся: место, ради которого его открывали, забыто, а чат, стенограмма
-    /// которого это была, без вкладки не работает.
-    pub(super) fn not_loaded(&mut self, path: &Path, message: String) {
-        self.history.landing = None;
-        self.panes.aside.take_if(|aside| aside == path);
-        self.history.untraced.remove(path);
-        self.talk.waiting.remove(path);
-        if self.talk.chats.contains_key(path) {
-            self.hang_up(path);
-        }
-        self.fail(message);
-    }
-
-    /// Прочитанный файл встаёт новой вкладкой; файл, уже открытый за время чтения, не дублируется.
-    /// Файл, с которого предпросмотр поиска ушёл за время чтения, отбрасывается.
-    pub(super) fn show(&mut self, buffer: Buffer) {
-        let path = buffer.path();
-        let peeked = (self.find.grep.peek.as_ref()).and_then(|peek| peek.temporary.as_deref());
-        if self.find.grep.loading.remove(path)
-            && peeked != Some(path)
-            && self.tab_of(path).is_none()
-        {
-            let path = path.to_owned();
-            self.forget_path(&path);
-            return;
-        }
-        log!(
-            "открыт {}{}",
-            buffer.path().display(),
-            if buffer.is_supported() {
-                ""
-            } else {
-                " (не текст)"
-            }
-        );
-        // Каталог файла отслеживается: изменения файла на диске сразу доходят до вкладки.
-        if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
-            self.watch(&dir);
-        }
-        let aside = self.panes.aside.as_deref() == Some(buffer.path());
-        let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
-            let len = self.tabs.len();
-            let (at, right) = match aside {
-                true => self.panes.aside_slot(self.active, len),
-                false => {
-                    let own = self.panes.own(self.active, len);
-                    let paths = self.tabs[own.clone()].iter();
-                    let paths = paths.map(|editor| editor.buffer().path());
-                    let at = own.start + slot(&self.session.order, paths, buffer.path());
-
-                    (at, self.panes.right(self.active))
-                }
-            };
-            if aside {
-                self.panes.aside = None;
-            }
-            self.tabs.insert(at, Editor::new(buffer));
-            self.panes.opened(&mut self.active, at, right, len);
-            self.text_changed(at);
-            self.blame(at);
-            self.diff(at);
-            let path = self.tabs[at].buffer().path().to_owned();
-            self.remerge(&path);
-            if ViewKind::of(&path) == ViewKind::Video {
-                self.views.insert(path, View::Frame(None));
-            }
-
-            at
-        });
-        // Первый открытый файл языка запускает его языковой сервер.
-        if let Some(language) = self.language(index) {
-            self.warm(language);
-        }
-        // Переход по истории и вкладки сеанса в историю не пишутся.
-        match self
-            .history
-            .untraced
-            .remove(self.tabs[index].buffer().path())
-        {
-            true => self.show_tab(index),
-            false => self.activate(index),
-        }
-        self.land();
-        // Файл открыт ради предпросмотра поиска: встаёт на найденное.
-        self.place_peek();
-        let path = self.tabs[index].buffer().path().to_owned();
-        self.script_shown(&path);
-        // Вкладки прошлого сеанса читаются в произвольном порядке: показанной остаётся та, что
-        // была показана.
-        if let Some(shown) = self
-            .session
-            .resumed
-            .as_ref()
-            .and_then(|shown| self.tab_of(shown))
-        {
-            self.show_tab(shown);
-        }
-        self.regroup();
-        if !self.opening() {
-            self.session.resumed = None;
-            self.session.order.clear();
-            (self.session.cut, self.session.other) = (None, None);
-        }
-    }
-
-    pub(super) fn tab_of(&self, path: &Path) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|editor| editor.buffer().path() == path)
-    }
-
-    pub(super) fn activate(&mut self, index: usize) {
-        if index != self.active {
-            self.trace();
-        }
-        self.show_tab(index);
-    }
-
-    /// Пользователь выбрал вкладку `index` (Ctrl+Tab, щелчок, Ctrl+1/2, переход): она
-    /// показывается, клавиши уходят редактору, раскладка следует за панелью.
-    pub(super) fn switch_tab(&mut self, index: usize) {
-        self.focus(false);
-        self.activate(index);
-        self.arrange();
-    }
-
-    /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов.
-    pub(super) fn show_tab(&mut self, index: usize) {
-        self.panes.focus(&mut self.active, index);
-        // Показанный файл закрывает настройки.
-        self.close_setup();
-        self.settle();
     }
 
     /// Открыть проект в этом окне (меню проекта, стартовый экран, диалог выбора папки) -
@@ -268,7 +47,7 @@ impl App {
                 "есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой проекта".into(),
             );
         }
-        self.keep(super::welcome::Keep::Now);
+        self.keep(super::session::Keep::Now);
         let all: Vec<PathBuf> = (self.tabs.iter())
             .map(|editor| editor.buffer().path().to_owned())
             .collect();
@@ -280,526 +59,174 @@ impl App {
         self.open_project(root);
     }
 
-    /// Следующая (`step` 1) или предыдущая (-1) вкладка своей панели по кругу.
-    pub(super) fn cycle(&mut self, step: isize) {
-        let own = self.panes.own(self.active, self.tabs.len());
-        let count = own.len() as isize;
-        if count > 0 {
-            let at = (self.active - own.start) as isize + step;
-            self.switch_tab(own.start + at.rem_euclid(count) as usize);
+    /// Открывает проект в этом окне и запоминает его среди недавних.
+    pub(super) fn open_project(&mut self, root: PathBuf) {
+        log!("проект {}", root.display());
+        // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
+        // останавливает, иначе следующий файл ждал бы полной индексации заново.
+        // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
+        self.checks.checked.clear();
+        self.checks.seen.clear();
+        self.stop_servers();
+        if let Some(watcher) = &mut self.watcher {
+            watcher.clear();
+            watcher.watch(&root);
         }
-    }
-
-    /// Закрывает вкладку; о файле с несохранёнными правками спрашивает окошко.
-    pub(super) fn close(&mut self, index: usize) {
-        if index < self.tabs.len() {
-            self.close_tabs(|other| other == index);
-        }
-    }
-
-    /// Закрывает вкладки, номера которых подходят под `closes`. О вкладках с несохранёнными
-    /// правками спрашивает окошко.
-    pub(super) fn close_tabs(&mut self, closes: impl Fn(usize) -> bool) {
-        let doomed: Vec<usize> = (0..self.tabs.len())
-            .filter(|&index| closes(index))
-            .collect();
-        let mut dirty = Vec::new();
-        for &index in doomed.iter().rev() {
-            match self.tabs[index].is_dirty() {
-                true => dirty.push(self.tabs[index].buffer().path().to_owned()),
-                false => self.remove_tab(index),
-            }
-        }
-        self.settle();
-        if !dirty.is_empty() {
-            dirty.reverse();
-            self.ask_unsaved(false, dirty);
-        }
-    }
-
-    /// Убрать вкладки файлов `paths` без вопроса о правках - единственная точка: файл убран в
-    /// корзину, ответ "Закрыть вкладку", записанные перед закрытием, смена проекта.
-    pub(super) fn drop_tabs(&mut self, paths: &[PathBuf]) {
-        for path in paths {
-            if let Some(index) = self.tab_of(path) {
-                self.remove_tab(index);
-            }
-        }
-        self.settle();
-    }
-
-    /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа
-    /// записи вкладки остаются.
-    pub(super) fn close_saved(&mut self, failed: bool) {
-        let closing = std::mem::take(&mut self.file_ops.closing);
-        if failed {
-            return;
-        }
-        let (clean, dirty): (Vec<PathBuf>, Vec<PathBuf>) = closing.into_iter().partition(|path| {
-            self.tab_of(path)
-                .is_some_and(|index| !self.tabs[index].is_dirty())
-        });
-        self.file_ops.closing = dirty;
-        if !clean.is_empty() {
-            self.drop_tabs(&clean);
-        }
-    }
-
-    /// Убирает вкладку `index` и всё, что помнилось о её файле, без вопроса о правках:
-    /// вызывающий проверил. Номер показанной вкладки пересчитывается.
-    pub(super) fn remove_tab(&mut self, index: usize) {
-        let closed = self.tabs.remove(index);
-        (self.panes).closed(&mut self.active, index, self.tabs.len());
-        let path = closed.buffer().path();
-        self.hang_up(path);
-        self.forget_path(path);
-        if let Some(dir) = path.parent() {
-            self.unwatch(&[dir.to_owned()]);
-        }
-    }
-
-    /// Забывает всё, что помнилось о тексте файла `path`, которого больше нет во вкладке под
-    /// этим путём (закрыта или переехала). Замечания своих проверок остаются: они о файле на
-    /// диске и показываются в дереве.
-    pub(super) fn forget_path(&mut self, path: &Path) {
-        self.file_ops.disk.remove(path);
-        self.shut(path);
-        self.known.remove(path);
-        self.defs.parents.retain(|(file, _), _| file != path);
-        self.views.remove(path);
-        self.file_ops.stamps.remove(path);
-        self.hint.infos.retain(|(file, ..), _| file != path);
-        self.problems.underlined.remove(path);
-    }
-
-    /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
-    pub(super) fn settle(&mut self) {
-        self.scroller.stop();
-        self.sideways.stop();
-        (self.mouse.dragging, self.mouse.grabbed) = (false, None);
-        self.mouse.clicks.reset();
-        // Поиск в прежнем файле закрывается вместе с его подсветкой.
-        if self.find.asking(&[Ask::Find]) {
-            self.dismiss();
-        }
-        self.guard.acted();
-        self.shown = self.shown_tab().map_or(0.0, Editor::top);
-        self.scrolled = None;
-        self.mouse.hovered = self.over_bar();
-        self.aim();
-        self.painter.forget_rows();
-        self.blame_shown();
-        self.ask_preview();
-
-        self.slide_tabs(0, true);
-        self.blinked = Instant::now();
-        self.redraw();
-    }
-
-    /// Нажатие в панели файлов: панель принимает клавиши, строка под указателем выбирается;
-    /// каталог раскрывается или сворачивается, файл открывается. Шапка переключает дерево
-    /// и список, кнопки в ней открывают меню нового и прячут панель; кнопка подвала открывает
-    /// настройки, кнопка на полоске спрятанной панели возвращает её.
-    pub(super) fn pick(&mut self) {
-        match self.mouse.hot {
-            paint::Target::Footer => self.open_setup(0),
-            paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
-            paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
-            paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
-            paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
-            paint::Target::Row(row) if self.find.listing => {
-                self.open_hit(row, self.mouse.modifiers.shift_key());
-            }
-            paint::Target::Row(row) => {
-                self.focus(true);
-                let modifiers = self.mouse.modifiers;
-                match () {
-                    _ if row >= self.tree.nodes().len() => {}
-                    _ if modifiers.control_key() => self.tree.flip(row),
-                    _ if modifiers.shift_key() => self.tree.extend(row),
-                    _ => self.press_row(row),
-                }
-                self.redraw();
-            }
-            _ => {}
-        }
-    }
-
-    /// Раскрывает или сворачивает каталог в строке `row`; файл открывает и отдаёт клавиши ему.
-    pub(super) fn enter(&mut self, row: usize) {
-        match self.tree.nodes().get(row) {
-            Some(node) if node.dir => {
-                // Сворачиваемый каталог и раскрытые под ним уходят из дерева вместе с подписками.
-                let nodes = &self.tree.nodes()[row..];
-                let folded: Vec<PathBuf> = match node.open {
-                    true => (nodes.iter())
-                        .take_while(|under| under.depth > node.depth || under.path == node.path)
-                        .filter(|under| under.open)
-                        .map(|under| under.path.clone())
-                        .collect(),
-                    false => Vec::new(),
-                };
-                if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
-                    self.list(dir, false);
-                }
-                self.unwatch(&folded);
-                // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
-                self.tree_glide.stop();
-                self.tree.scroll(0.0, self.tree_page());
-            }
-            Some(node) => self.open_file(node.path.clone()),
-            None => {}
-        }
-    }
-
-    /// Shift+Enter в дереве: выбранный файл открывается в соседней панели редактора.
-    pub(super) fn open_aside_picked(&mut self) {
-        let node = (self.tree.selected()).and_then(|row| self.tree.nodes().get(row));
-        if let Some(path) = node.filter(|node| !node.dir).map(|node| node.path.clone()) {
-            self.go_aside(path, None, false);
-        }
-    }
-
-    /// Клавиша, нажатая, пока клавиши принимает панель файлов: стрелки ходят по дереву,
-    /// Enter раскрывает каталог или открывает файл, Escape возвращает клавиши редактору.
-    pub(super) fn browse(&mut self, key: &Key, repeat: bool) {
-        let Key::Named(key) = key else {
-            return;
-        };
-        if self.find.listing {
-            if self.hit_key(&Key::Named(*key), true) {
-                return;
-            }
-            return match key {
-                NamedKey::Enter => self.open_hit(self.find.hit, self.mouse.modifiers.shift_key()),
-                NamedKey::Escape => self.close_listing(),
-                _ => {}
-            };
-        }
-        match key {
-            NamedKey::Insert => return self.ask_create(false),
-            NamedKey::F6 if self.mouse.modifiers.shift_key() => return self.ask_rename(),
-            NamedKey::F2 => return self.ask_rename(),
-            // Удержание Delete не считается вторым нажатием.
-            NamedKey::Delete if repeat => return,
-            NamedKey::Delete => return self.trash(),
-            _ => {}
-        }
-        let row = self.tree.selected();
-        let node = row.and_then(|row| self.tree.nodes().get(row));
-        let folder = node.map(|node| (node.dir, node.open));
-        let page = self.tree_page().floor().max(1.0) as usize;
-        let shape = (self.tree.nodes().len(), page);
-        let moved = match row {
-            Some(row) => super::keys::pick(&Key::Named(*key), row, shape, true, |_| false),
-            // Без выбранной строки любая клавиша списка выбирает первую.
-            None => super::keys::pick(&Key::Named(*key), 0, shape, true, |_| false).map(|_| 0),
-        };
-        match (key, row) {
-            _ if let Some(moved) = moved
-                && self.mouse.modifiers.shift_key() =>
-            {
-                self.tree.extend(moved)
-            }
-            _ if let Some(moved) = moved => self.tree.select(moved),
-            (NamedKey::Escape, _) => self.focus(false),
-            (NamedKey::Enter, Some(_)) if self.mouse.modifiers.shift_key() => {
-                return self.open_aside_picked();
-            }
-            (NamedKey::Enter, Some(row)) => self.enter(row),
-            // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
-            (NamedKey::ArrowRight, Some(row)) if folder == Some((true, false)) => self.enter(row),
-            (NamedKey::ArrowRight, Some(row)) if self.tree.parent(row + 1) == Some(row) => {
-                self.tree.step(1);
-            }
-            // Влево: раскрытый каталог сворачивается, с остальных строк выбор идёт на их каталог.
-            (NamedKey::ArrowLeft, Some(row)) if folder == Some((true, true)) => self.enter(row),
-            (NamedKey::ArrowLeft, Some(row)) => {
-                if let Some(parent) = self.tree.parent(row) {
-                    self.tree.select(parent);
-                }
-            }
-            _ => return,
-        }
-        // Клавиши показывают выбранную строку: оставшийся доезд колеса её не уносит.
+        self.find.forget_project();
+        self.tree = Tree::new(root.clone());
         self.tree_glide.stop();
-        self.tree.reveal(self.tree_page());
-        self.blinked = Instant::now();
+        (self.split.panel, self.split.project) = (self.kept, true);
+        self.list(root.clone(), false);
+        self.session.session_read = false;
+        self.recall_session();
+        self.heads();
+        // Свои проверки проходят по области из настроек.
+        self.check_scope();
+        // Запись недавних встаёт в цепочку записей сеанса: две смены проекта подряд не читают
+        // один и тот же прежний список. Ошибка записи работе не мешает.
+        let previous = self.session.writer.take();
+        self.session.writer = Some(thread::spawn(move || {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            let _ = remember(&root);
+        }));
+        if let Some(surface) = &self.surface {
+            surface.window().set_title(&self.title());
+        }
+        self.point();
+        self.aim();
         self.redraw();
     }
 
-    /// Кнопка "−" в шапке панели файлов и кнопка "Файлы" на полоске: показанная панель прячется
-    /// в полоску у края окна, спрятанная возвращается прежней ширины и принимает клавиши.
-    pub(super) fn flip_panel(&mut self) {
-        match self.split.panel == 0.0 {
-            true => self.split.panel = self.kept,
-            false => self.kept = std::mem::take(&mut self.split.panel),
-        }
-        self.focus(self.split.panel != 0.0);
-        self.redraw();
+    /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
+    /// просматривается. Без проекта кнопок нет.
+    pub(super) fn heading(&self) -> (String, String) {
+        let Some(name) = self.tree.root().file_name().filter(|_| self.has_project()) else {
+            return (String::new(), String::new());
+        };
+        let branch = match (&self.review.label, self.review.base.is_some()) {
+            (Some(label), true) => label.clone(),
+            _ => self.review.head.clone(),
+        };
+
+        (name.to_string_lossy().into_owned(), branch)
     }
 
-    /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
-    /// клавиши, а уже принимающая их - прячется.
-    pub(super) fn toggle_panel(&mut self) {
-        // Без проекта панели нет: показывать в ней нечего.
-        if !self.has_project() {
+    /// Заголовок окна: имя каталога проекта.
+    pub(super) fn title(&self) -> String {
+        match self.tree.root().file_name() {
+            Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
+            None => "PepeCode".into(),
+        }
+    }
+
+    /// Показывает системный диалог выбора папки; ответ приходит событием `Chosen`.
+    pub(super) fn choose(&mut self) {
+        if std::mem::replace(&mut self.session.choosing, true) {
             return;
         }
-        match self.split.panel == 0.0 || self.browsing {
-            true => self.flip_panel(),
-            false => self.focus(true),
+        self.begin(Work::Choosing);
+        let (chooser, proxy) = (self.session.chooser.clone(), self.proxy.clone());
+        proxy.spawn(move || Event::Chosen(chooser.ask()));
+    }
+
+    /// Ответ диалога выбора папки: со стартового экрана проект открывается в этом окне,
+    /// при открытом проекте - в новом.
+    pub(super) fn chosen(&mut self, chosen: Result<Option<PathBuf>, String>) {
+        self.session.choosing = false;
+        match chosen {
+            Ok(Some(root)) if !self.has_project() => self.switch_project(root),
+            Ok(Some(root)) => self.launch(root, None, None),
+            Ok(None) => {}
+            Err(error) => self.fail(error),
         }
     }
 
-    /// Число строк дерева, помещающихся в панель файлов.
-    pub(super) fn tree_page(&self) -> f64 {
-        self.surface.as_ref().map_or(0.0, |surface| {
-            let window = surface.window();
-            let height = layout(window, self.split).panel.height;
-            let scale = scale(window, self.split);
-            // Сверху панели - шапка просмотра, внизу - подвал с кнопкой настроек.
-            let taken = self.head_height(scale) + paint::footer_height(scale);
-
-            paint::tree_page(height.saturating_sub(taken), scale)
-        })
-    }
-
-    /// Клавиши переходят к панели файлов (`browsing`) или к редактору.
-    pub(super) fn focus(&mut self, browsing: bool) {
-        if std::mem::replace(&mut self.browsing, browsing) != browsing {
-            self.blinked = Instant::now();
-            self.redraw();
-        }
-    }
-
-    /// Раскладывает вкладки по рядам под ширину окна и прокручивает ряды своей панели на `shift`;
-    /// `show` - ещё и настолько, чтобы показанная вкладка была видна. Показанная вкладка другой
-    /// панели видна всегда. Возвращает, сдвинулись ли ряды своей панели.
-    pub(super) fn slide_tabs(&mut self, shift: isize, show: bool) -> bool {
-        let Some(surface) = &self.surface else {
-            return false;
-        };
-        let window = surface.window();
-        let scale = scale(window, self.split);
-        let len = self.tabs.len();
-        // Ширина полосы вкладок от числа их рядов не зависит.
-        if let Some(other) = other_layout(window, self.split) {
-            let span = self.panes.span(!self.panes.right(self.active), len);
-            let rows = (self.painter).tab_rows(scale, &self.tabs[span], other.tabs.width);
-            let page = rows.min(paint::TAB_ROWS);
-            self.panes.other_top = tab_top(self.panes.other_top, 0, rows, page, Some(rows - 1));
-            self.split.other_rows = page;
-        }
-        let width = layout(window, self.split).tabs.width;
-        let own = self.panes.own(self.active, len);
-        let rows = self.painter.tab_rows(scale, &self.tabs[own], width);
-        let page = rows.min(paint::TAB_ROWS);
-        // Ряд показанной вкладки - нижний.
-        let show = show.then_some(rows - 1);
-        let top = tab_top(self.tab_top, shift, rows, page, show);
-        self.split.tab_rows = page;
-
-        std::mem::replace(&mut self.tab_top, top) != top
-    }
-
-    /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
-    /// стоит ли указатель на её знаке закрытия.
-    pub(super) fn tab_hit(&self) -> Option<(usize, bool)> {
-        match self.mouse.hot {
-            paint::Target::Tab(index, close) => Some((index, close)),
-            _ => None,
-        }
-    }
-
-    /// Вкладка под указателем.
-    pub(super) fn tab_under(&self) -> Option<usize> {
-        self.tab_hit().map(|(index, _)| index)
-    }
-
-    /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
-    pub(super) fn tab(&mut self) {
-        match self.tab_hit() {
-            Some((index, true)) => {
-                self.focus(false);
-                self.close(index);
-            }
-            Some((index, false)) => {
-                self.switch_tab(index);
-                let at = (self.mouse.window.x, self.mouse.window.y);
-                self.mouse.tab_drag = Some(super::panes::TabDrag {
-                    index: self.active,
-                    from: at,
-                    moving: false,
-                    target: None,
-                });
-            }
-            None => self.focus(false),
-        }
-    }
-
-    /// Колесо или тачпад над панелью файлов прокручивают дерево.
-    pub(super) fn roll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        let Some((_, scale)) = self.pane_frame() else {
-            return;
-        };
-        // Путь пальцев переводится в строки дерева, а не кода.
-        let wheel = super::wheel_of(delta, phase, paint::row_height(scale) as f64);
-        let page = self.tree_page();
-        let moved = match self.find.listing {
-            true => (self.find.hits_scroll).wheel(
-                wheel,
-                Instant::now(),
-                self.find.hits.len(),
-                page.floor().max(1.0) as usize,
-            ),
-            false => {
-                let tree = &mut self.tree;
-                (self.tree_glide).feed(wheel, Instant::now(), |lines| tree.scroll(lines, page))
-            }
-        };
-        if moved {
-            self.redraw();
-        }
-    }
-
-    /// Колесо или тачпад над вкладками прокручивают их по рядам: путь пальцев копится, пока
-    /// не наберётся на ряд.
-    pub(super) fn roll_tabs(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        let rows = match self.wheel(delta, phase) {
-            // Колесо вбок даёт нулевой путь: вкладки от него не листаются.
-            crate::scroll::Wheel::Push(lines) if lines != 0.0 => lines.signum(),
-            crate::scroll::Wheel::Push(_) => 0.0,
-            crate::scroll::Wheel::Drag(lines) => {
-                self.tabs_drag += lines;
-                let rows = self.tabs_drag.trunc();
-                self.tabs_drag -= rows;
-                rows
-            }
-            crate::scroll::Wheel::Release => {
-                self.tabs_drag = 0.0;
-                0.0
-            }
-        };
-        if rows != 0.0 && self.slide_tabs(rows as isize, false) {
-            self.redraw();
-        }
-    }
-}
-
-/// Вид файла `path` вместо текста: картинка приходит раньше вкладки (вкладка встаёт уже с ней),
-/// у архива - список содержимого, у PDF - документ.
-fn read_view(path: &Path, proxy: &super::Proxy) {
-    match ViewKind::of(path) {
-        ViewKind::Picture => {
-            let _ = proxy.send_event(Event::Pictured(path.to_owned(), picture::open(path)));
-        }
-        ViewKind::Archive(format) => {
-            let _ = proxy.send_event(Event::ArchiveOpened(path.to_owned(), format));
-            let (path, proxy) = (path.to_owned(), proxy.clone());
-            proxy.spawn(move || {
-                let listing = crate::archive::list(&path, format);
-                let target = crate::archive::target_name(&path);
-                Event::ArchiveListed(path, listing, target)
-            });
-        }
-        ViewKind::Pdf => {
-            let pages = proxy.map(|(path, job, page)| Event::PdfPage(path, job, page));
-            let opened = crate::pdf::open(path, pages);
-            let _ = proxy.send_event(Event::PdfOpened(path.to_owned(), opened));
-        }
-        ViewKind::Video | ViewKind::Text => {}
-    }
-}
-
-/// Ответ `Loaded` о файле, который читает поток открытия: уходит ровно один раз, а поток,
-/// упавший до ответа, отвечает ошибкой при раскрутке. Без ответа работа `Opening` висела бы,
-/// и клавиши правки ждали бы файла вечно.
-struct Answer(Option<(PathBuf, super::Proxy)>);
-
-impl Answer {
-    fn send(&mut self, loaded: Result<Buffer, (PathBuf, String)>) {
-        if let Some((_, proxy)) = self.0.take() {
+    /// Запускает ещё одно окно редактора с проектом `root`; `base` - ревизия, от которой
+    /// в нём показываются изменения, `label` - подпись просматриваемого. Ошибка приходит событием
+    /// `Failed`.
+    pub(super) fn launch(&self, root: PathBuf, base: Option<String>, label: Option<String>) {
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            // Команда берётся из запуска этого окна: путь к своему файлу пропадает после
+            // пересборки. Завершившееся окно дожидается этот же поток.
+            let command = env::args_os().next().unwrap_or_default();
+            // Подпись идёт третьим аргументом: без ревизии она встала бы на её место.
+            let label = label.filter(|_| base.is_some());
+            let run = Command::new(command)
+                .arg(root)
+                .args(base)
+                .args(label)
+                .spawn();
+            let failure = match run.and_then(|mut window| window.wait()) {
+                Ok(status) if status.success() => return,
+                Ok(status) => format!("второе окно завершилось с ошибкой: {status}"),
+                Err(error) => format!("не удалось открыть окно: {error}"),
+            };
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Loaded(loaded));
-        }
+            let _ = proxy.send_event(Event::Failed(failure));
+        });
     }
 }
 
-impl Drop for Answer {
-    fn drop(&mut self) {
-        if let Some((path, _)) = &self.0 {
-            let failure = format!(
-                "{}: файл не прочитан, чтение остановилось с ошибкой",
-                path.display()
-            );
-            self.send(Err((path.clone(), failure)));
-        }
-    }
+/// Файл со списком недавних проектов: по пути в строке, последний открытый первым.
+fn store() -> Option<PathBuf> {
+    Some(crate::dirs::state()?.join("recent"))
 }
 
-/// Кадр-превью и сведения о видео `path`; `read` - файл прочитался. Событие `Video` приходит
-/// на каждое чтение видео: оно закрывает работу `Framing`.
-fn read_frame(path: PathBuf, read: bool, proxy: &super::Proxy) {
-    let (frame, info) = match read.then(|| crate::video::open(&path)) {
-        Some(Ok((frame, info))) => (Ok(frame), info),
-        Some(Err(error)) => (Err(error), String::new()),
-        None => (Err(String::new()), String::new()),
+/// Проект, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
+/// при запуске, до создания окна.
+pub(super) fn last() -> Option<PathBuf> {
+    recent().into_iter().next().filter(|root| root.is_dir())
+}
+
+fn recent() -> Vec<PathBuf> {
+    let listed = store().and_then(|store| fs::read(store).ok());
+
+    parse(&listed.unwrap_or_default())
+}
+
+fn parse(listed: &[u8]) -> Vec<PathBuf> {
+    let lines = listed.split(|&byte| byte == b'\n');
+
+    lines
+        .filter(|line| !line.is_empty())
+        .map(|line| OsStr::from_bytes(line).into())
+        .collect()
+}
+
+/// Ставит проект первым в списке недавних.
+fn remember(root: &Path) -> io::Result<()> {
+    let Some(store) = store() else {
+        return Ok(());
     };
-    let _ = proxy.send_event(Event::Video(path, frame, info));
-}
-
-/// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
-/// сеанса, стоящей в нём дальше неё; остальные - в конец.
-fn slot<'a>(order: &[PathBuf], tabs: impl Iterator<Item = &'a Path>, path: &Path) -> usize {
-    let rank = |path: &Path| order.iter().position(|known| known == path);
-    let own = rank(path);
-    let mut count = 0;
-    for tab in tabs {
-        if own.is_some_and(|own| rank(tab).is_some_and(|other| other > own)) {
-            return count;
-        }
-        count += 1;
-    }
-
-    count
-}
-
-/// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
-/// их `page`: не дальше последнего ряда и так, чтобы ряд `show` был виден.
-fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<usize>) -> usize {
-    let mut top = top.saturating_add_signed(shift) as f64;
-    if let Some(row) = show.map(|row| row as f64) {
-        top += reveal(row, row + 1.0, top, page as f64);
-    }
-
-    (top as usize).min(rows - page)
-}
-
-/// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
-fn create(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
+    let listed = fs::read(&store).unwrap_or_default();
+    if let Some(directory) = store.parent() {
         fs::create_dir_all(directory)?;
     }
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => file.write_all(text.as_bytes()),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
-    }
+
+    crate::save::replace(&store, |writer| writer.write_all(&promote(root, &listed)))
 }
 
-pub(super) fn read(dir: &Path) -> io::Result<Vec<Entry>> {
-    fs::read_dir(dir)?
-        .map(|entry| {
-            let entry = entry?;
+/// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
+/// строки в список не попадает: он разбил бы его.
+fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
+    let root = root.as_os_str().as_bytes();
+    if root.contains(&b'\n') {
+        return listed.to_vec();
+    }
+    let rest = parse(listed)
+        .into_iter()
+        .filter(|path| path.as_os_str().as_bytes() != root);
+    let mut promoted = root.to_vec();
+    for path in rest.take(RECENT - 1) {
+        promoted.push(b'\n');
+        promoted.extend(path.as_os_str().as_bytes());
+    }
+    promoted.push(b'\n');
 
-            Ok(Entry {
-                name: entry.file_name(),
-                // Ссылка на каталог раскрывается как каталог.
-                dir: entry.path().is_dir(),
-            })
-        })
-        .collect()
+    promoted
 }
 
 #[cfg(test)]
@@ -807,52 +234,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opening_ends_even_when_the_reading_thread_falls() {
-        let (mut app, events) = crate::app::tests::headless();
-        app.begin(Work::Opening);
-        let path = PathBuf::from("/p/broken.png");
-        let proxy = app.proxy.clone();
-        let fallen = thread::spawn(move || {
-            let _answer = Answer(Some((path, proxy)));
-            panic!("разборщик упал");
-        });
-        assert!(fallen.join().is_err());
-        let event = events.recv().unwrap();
-        assert!(matches!(&event, Event::Loaded(Err((path, _))) if path.ends_with("broken.png")));
-        assert_eq!(super::super::finished(&event), Some(Work::Opening));
-        assert!(app.busy.finish(Work::Opening));
-        assert!(!app.opening());
-        // Ответ уже ушёл: второго при раскрутке нет.
-        let mut answer = Answer(Some((PathBuf::from("/p/a.txt"), app.proxy.clone())));
-        answer.send(Err((PathBuf::from("/p/a.txt"), String::new())));
-        drop(answer);
-        assert!(events.recv().is_ok());
-        assert!(events.try_recv().is_err());
+    fn chosen_folder_opens_through_the_project_switch() {
+        let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
+        app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
+        app.chosen(Ok(Some(PathBuf::from("/pepe-chosen"))));
+        // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
+        assert!(!app.has_project());
+        assert_eq!(app.tabs.len(), 1);
     }
 
     #[test]
-    fn session_tabs_take_their_places_whatever_order_they_are_read_in() {
-        let order: Vec<PathBuf> = ["/a", "/b", "/c"].map(PathBuf::from).into();
-        let at =
-            |tabs: &[&str], path: &str| slot(&order, tabs.iter().map(Path::new), Path::new(path));
-        assert_eq!(at(&[], "/c"), 0);
-        assert_eq!(at(&["/c"], "/a"), 0);
-        assert_eq!(at(&["/a", "/c"], "/b"), 1);
-        // Файл не из сеанса встаёт в конец, вкладки не из сеанса не мешают.
-        assert_eq!(at(&["/a", "/c"], "/x"), 2);
-        assert_eq!(at(&["/x", "/c"], "/b"), 1);
-    }
+    fn opened_project_moves_to_the_top_of_the_recent_list() {
+        let listed = promote(Path::new("/a"), b"");
+        assert_eq!(listed, b"/a\n");
+        let listed = promote(Path::new("/b"), &listed);
+        assert_eq!(listed, b"/b\n/a\n");
+        assert_eq!(promote(Path::new("/a"), &listed), b"/a\n/b\n");
+        assert_eq!(parse(&listed), [Path::new("/b"), Path::new("/a")]);
+        // Путь с переводом строки не запоминается.
+        assert_eq!(promote(Path::new("/c\nd"), &listed), listed);
 
-    #[test]
-    fn tab_rows_scroll_within_their_count_and_keep_the_shown_row_visible() {
-        // Пять рядов, на экране три.
-        assert_eq!(tab_top(0, 1, 5, 3, None), 1);
-        assert_eq!(tab_top(1, 9, 5, 3, None), 2);
-        assert_eq!(tab_top(1, -9, 5, 3, None), 0);
-        assert_eq!(tab_top(0, 0, 5, 3, Some(4)), 2);
-        assert_eq!(tab_top(2, 0, 5, 3, Some(0)), 0);
-        assert_eq!(tab_top(1, 0, 5, 3, Some(2)), 1);
-        // Рядов стало меньше, чем было прокручено.
-        assert_eq!(tab_top(2, 0, 1, 1, None), 0);
+        let mut listed = Vec::new();
+        for index in 0..RECENT + 5 {
+            listed = promote(Path::new(&format!("/p{index}")), &listed);
+        }
+        let recent = parse(&listed);
+        assert_eq!(recent.len(), RECENT);
+        assert_eq!(recent[0], Path::new(&format!("/p{}", RECENT + 4)));
     }
 }
