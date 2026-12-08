@@ -3,7 +3,10 @@
 //! указателя и подсветка выводятся из роли одной таблицей (`look`). Наведение, нажатие, вид
 //! указателя, подсветка и подсказка берутся только из карты прошлого кадра.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use winit::window::{CursorIcon, ResizeDirection};
 
@@ -277,8 +280,54 @@ pub enum Tip {
         name: &'static str,
         key: &'static str,
     },
-    /// Строка плашкой под элементом (`Painter::button_tip`).
+    /// Строка плашкой под элементом (`Painter::button_tip`) после `TEXT_DELAY` неподвижного
+    /// наведения.
     Text(Arc<str>),
+}
+
+/// Сколько указатель стоит на элементе, пока не покажется его подсказка `Tip::Text`.
+const TEXT_DELAY: Duration = Duration::from_millis(500);
+
+impl Tip {
+    /// Сколько указатель стоит на элементе до показа подсказки.
+    fn delay(&self) -> Duration {
+        match self {
+            Tip::Text(_) => TEXT_DELAY,
+            Tip::Problem { .. } | Tip::Button { .. } => Duration::ZERO,
+        }
+    }
+}
+
+/// Ожидание подсказки: элемент под указателем и когда покажется его подсказка, когда подсказка
+/// была показана последний раз.
+#[derive(Default)]
+pub(crate) struct TipWait {
+    over: Option<(Target, Instant)>,
+    shown: Option<Instant>,
+}
+
+impl TipWait {
+    /// Когда показать подсказку `tip` элемента `target` под указателем, если сейчас `now`:
+    /// не позже `now` - уже показывать. Подсказка соседнего элемента, пока не вышла задержка
+    /// от показа прошлой, показывается сразу. Без подсказки - `None`.
+    pub(crate) fn due(&mut self, under: Option<(Target, &Tip)>, now: Instant) -> Option<Instant> {
+        let Some((target, tip)) = under else {
+            self.over = None;
+            return None;
+        };
+        let warm = (self.shown).is_some_and(|at| now.saturating_duration_since(at) < tip.delay());
+        let at = match self.over {
+            Some((over, at)) if over == target => at,
+            _ if warm => now,
+            _ => now + tip.delay(),
+        };
+        self.over = Some((target, at));
+        if at <= now {
+            self.shown = Some(now);
+        }
+
+        Some(at)
+    }
 }
 
 /// Что под указателем: нажимаемый элемент (`Target::Nothing` над частью окна, отключённым и
@@ -854,5 +903,28 @@ mod tests {
         assert_eq!(painter.hits().aim((5.0, 5.0)).tip, None);
         painter.tip(Target::Footer, tip.clone());
         assert_eq!(painter.hits().aim((5.0, 5.0)).tip, Some(tip));
+    }
+
+    #[test]
+    fn text_tip_waits_still_hover_and_passes_to_a_neighbour_at_once() {
+        let mut wait = TipWait::default();
+        let path = Tip::Text("src/a.rs".into());
+        let (a, b) = (Target::Tab(0, false), Target::Tab(1, false));
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        assert_eq!(wait.due(Some((a, &path)), start), Some(ms(500)));
+        assert_eq!(wait.due(Some((a, &path)), ms(300)), Some(ms(500)));
+        assert_eq!(wait.due(Some((a, &path)), ms(500)), Some(ms(500)));
+        // Показанная подсказка переходит на соседа без задержки.
+        assert_eq!(wait.due(Some((b, &path)), ms(600)), Some(ms(600)));
+        // Уход с элемента прячет сразу; вернувшийся позже задержки ждёт её заново.
+        assert_eq!(wait.due(None, ms(700)), None);
+        assert_eq!(wait.due(Some((a, &path)), ms(1300)), Some(ms(1800)));
+        // Подсказка кнопки - сразу.
+        let button = Tip::Button { name: "a", key: "" };
+        assert_eq!(
+            wait.due(Some((Target::Rail, &button)), ms(1400)),
+            Some(ms(1400))
+        );
     }
 }

@@ -717,7 +717,7 @@ impl App {
                 self.painter.splitter(&mut whole, scale, place, grip, tip);
             }
         }
-        self.painter.button_tip(&mut whole, scale);
+        self.tip_due = self.painter.button_tip(&mut whole, scale, Instant::now());
         if let Some((section, row, rows, file)) = &setup {
             let form = paint::Form {
                 sections: &settings_dialog::SECTIONS,

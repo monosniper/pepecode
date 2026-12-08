@@ -250,6 +250,8 @@ struct App {
     phrasing: completion::Phrasing,
     /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
     hint: hover::Hint,
+    /// Когда нужен кадр с подсказкой под указателем, ждущей своей задержки.
+    tip_due: Option<Instant>,
     /// Фоновая работа и знак её хода.
     busy: busy::Busy,
     painter: Painter,
@@ -347,6 +349,7 @@ impl App {
             checks: Default::default(),
             problems: Default::default(),
             hint: Default::default(),
+            tip_due: None,
             phrasing: Default::default(),
             busy: Default::default(),
             painter: Painter::new(),
@@ -488,7 +491,7 @@ impl App {
     }
 
     /// Срабатывают наступившие сроки (проверка после набора, правка языковому серверу, подсказка
-    /// о слове); возвращает ближайший оставшийся: к нему цикл событий проснётся.
+    /// о слове, подсказка под указателем); возвращает ближайший оставшийся: к нему цикл событий проснётся.
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
         if self.hint.linger_at.is_some_and(|at| at <= now) {
@@ -506,6 +509,10 @@ impl App {
         if self.talk.retext_at.is_some_and(|at| at <= now) {
             self.retext();
         }
+        if self.tip_due.is_some_and(|at| at <= now) {
+            self.tip_due = None;
+            self.redraw();
+        }
         let told = self.settle_servers(now);
         let unfold = self.unfold_due(now);
         let hint = self.told_due(now);
@@ -517,6 +524,7 @@ impl App {
             .chain(self.find.grep.due)
             .chain(self.talk.retext_at)
             .chain(unfold)
+            .chain(self.tip_due)
             .min()
     }
 
