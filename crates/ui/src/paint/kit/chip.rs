@@ -71,22 +71,33 @@ impl Painter {
         );
     }
 
-    /// Подсказка кнопки под указателем из карты кадра (`Tip::Button`): плашка справа от кнопки
-    /// поверх всего на холсте окна `canvas`.
+    /// Подсказка элемента под указателем из карты кадра поверх всего на холсте окна `canvas`:
+    /// у кнопки (`Tip::Button`) - плашка справа от неё, строка (`Tip::Text`) - под элементом.
     pub fn button_tip(&mut self, canvas: &mut Canvas, scale: f32) {
-        let Some((rect, name, key)) = self.hits().find(self.hover).and_then(|hit| match hit.tip {
-            Some(Tip::Button { name, key }) => Some((hit.rect, name, key)),
-            _ => None,
-        }) else {
+        let Some((rect, tip)) =
+            (self.hits().find(self.hover)).and_then(|hit| Some((hit.rect, hit.tip.clone()?)))
+        else {
             return;
         };
-        let tall = size(CHIP, scale) as i32;
-        let at = (
-            rect.right() + CHIP_GAP * scale,
-            rect.top + (rect.height as i32 - tall) / 2,
-        );
-        let canvas = &mut canvas.above(Layer::Over);
-        self.chip(canvas, scale, at, (Face::Caption, name), key);
+        match tip {
+            Tip::Button { name, key } => {
+                let tall = size(CHIP, scale) as i32;
+                let at = (
+                    rect.right() + CHIP_GAP * scale,
+                    rect.top + (rect.height as i32 - tall) / 2,
+                );
+                let canvas = &mut canvas.above(Layer::Over);
+                self.chip(canvas, scale, at, (Face::Caption, name), key);
+            }
+            Tip::Text(text) => {
+                let at = (
+                    f64::from(rect.left),
+                    f64::from(rect.top + rect.height as i32),
+                );
+                self.point_tip(canvas, scale, at, &text);
+            }
+            Tip::Problem { .. } => {}
+        }
     }
 }
 

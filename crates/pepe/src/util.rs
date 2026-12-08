@@ -47,6 +47,15 @@ pub fn folder(path: &Path, root: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Путь файла `path` для подсказки: от корня проекта `root`, вне проекта - полный, с `~`
+/// вместо домашнего каталога `home`.
+pub fn located(path: &Path, root: &Path, home: &Path) -> String {
+    match path.strip_prefix(root) {
+        Ok(rest) => rest.display().to_string(),
+        Err(_) => crate::dirs::shorten_home(path, home),
+    }
+}
+
 /// Размер в байтах, как его пишет файловый менеджер.
 pub fn size(bytes: u64) -> String {
     let units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
@@ -159,6 +168,11 @@ mod tests {
         assert_eq!(folder(Path::new("/p/src/a.rs"), root), "src");
         assert_eq!(folder(Path::new("/p/a.rs"), root), "");
         assert_eq!(folder(Path::new("/q/a.rs"), root), "/q");
+        let home = Path::new("/home/u");
+        assert_eq!(located(Path::new("/p/src/a.rs"), root, home), "src/a.rs");
+        let outside = Path::new("/home/u/lib/b.rs");
+        assert_eq!(located(outside, root, home), "~/lib/b.rs");
+        assert_eq!(located(Path::new("/q/a.rs"), root, home), "/q/a.rs");
     }
 
     #[test]

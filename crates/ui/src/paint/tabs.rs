@@ -7,7 +7,7 @@ use pepe_core::Editor;
 
 use super::{
     Face, Painter, Rect,
-    kit::{Area, Canvas, Icon, Lift, Role, Size, Target},
+    kit::{Area, Canvas, Icon, Lift, Role, Size, Target, Tip},
     layout::SPACE,
     tree::GAP,
 };
@@ -304,7 +304,8 @@ impl Painter {
     /// У файла с несохранёнными правками на месте знака закрытия точка; имена из `marked`
     /// написаны цветом изменённого. Вкладка сдвинута на свой `shifts` по горизонтали и вертикали, вкладка `hidden`
     /// (протягиваемая) не рисуется.
-    /// В карте попаданий: вкладки - `Target::Tab` (роли `Tab` и `Button`).
+    /// В карте попаданий: вкладки - `Target::Tab` (роли `Tab` и `Button`), у вкладки под
+    /// указателем подсказка `tip`.
     #[allow(clippy::too_many_arguments)]
     pub fn tabs(
         &mut self,
@@ -315,6 +316,7 @@ impl Painter {
         focused: bool,
         marked: &HashSet<PathBuf>,
         (shifts, hidden): (&[(f32, f32)], Option<usize>),
+        tip: Option<&str>,
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -338,7 +340,11 @@ impl Painter {
                 width: right - left,
                 height: tab,
             };
-            self.hit(canvas, place, Target::Tab(first + index, false), Role::Tab);
+            let target = Target::Tab(first + index, false);
+            self.hit(canvas, place, target, Role::Tab);
+            if let Some(tip) = tip.filter(|_| self.hover == target) {
+                self.tip(target, Tip::Text(tip.into()));
+            }
             let cross = Rect {
                 left: close,
                 width: right - close,
@@ -586,6 +592,7 @@ mod tests {
                 true,
                 &HashSet::new(),
                 (&[], None),
+                None,
             );
             match painter.hits().at((x, y)).map(|hit| hit.target) {
                 Some(Target::Tab(index, close)) => Some((index, close)),
@@ -635,5 +642,36 @@ mod tests {
         );
         // Вкладка шире полосы занимает свой ряд одна.
         assert_eq!(painter.tab_rows(1.0, &tabs, 1), 2);
+    }
+
+    #[test]
+    fn only_the_tab_under_the_pointer_gets_the_tip() {
+        let mut painter = Painter::new();
+        let tabs = [editor("a.rs", ""), editor("b.rs", "")];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 1000,
+            height: 40,
+        };
+        let mut pixels = vec![0; 1000 * 40];
+        let second = Target::Tab(1, false);
+        painter.hover(second);
+        painter.begin();
+        let canvas = &mut Canvas::new(&mut pixels, 1000, area);
+        let (marked, tip) = (HashSet::new(), Some("src/b.rs"));
+        painter.tabs(
+            canvas,
+            1.0,
+            &tabs,
+            (0, 0, 0),
+            true,
+            &marked,
+            (&[], None),
+            tip,
+        );
+        let tip_of = |target| painter.hits().find(target).and_then(|hit| hit.tip.clone());
+        assert_eq!(tip_of(second), Some(Tip::Text("src/b.rs".into())));
+        assert_eq!(tip_of(Target::Tab(0, false)), None);
     }
 }
