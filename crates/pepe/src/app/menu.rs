@@ -89,6 +89,9 @@ pub(super) enum TreeAction {
     /// Новая папка.
     Folder,
     Rename,
+    Cut,
+    Copy,
+    Paste,
     Delete,
 }
 
@@ -99,6 +102,9 @@ impl TreeAction {
             Self::Create => ("Новый файл", "Insert"),
             Self::Folder => ("Новая папка", ""),
             Self::Rename => ("Переименовать", "Shift+F6"),
+            Self::Cut => ("Вырезать", "Ctrl+X"),
+            Self::Copy => ("Копировать", "Ctrl+C"),
+            Self::Paste => ("Вставить", "Ctrl+V"),
             Self::Delete => ("Удалить", "Delete"),
         }
     }
@@ -537,17 +543,25 @@ impl App {
             return;
         };
         let file = !node.dir;
-        self.tree.select(row);
+        // Строка среди выделенных оставляет выделение: пункты - о нём.
+        if !self.tree.is_marked(row) {
+            self.tree.select(row);
+        }
         self.focus(true);
+        let clip = self.file_ops.clip.is_some();
         let actions: Vec<TreeAction> = [
             TreeAction::Aside,
             TreeAction::Create,
             TreeAction::Folder,
             TreeAction::Rename,
+            TreeAction::Cut,
+            TreeAction::Copy,
+            TreeAction::Paste,
             TreeAction::Delete,
         ]
         .into_iter()
         .filter(|action| file || *action != TreeAction::Aside)
+        .filter(|action| clip || *action != TreeAction::Paste)
         .collect();
         let rows = (actions.iter())
             .map(|action| {
@@ -853,6 +867,9 @@ impl App {
                 Some(TreeAction::Create) => self.ask_create(false),
                 Some(TreeAction::Folder) => self.ask_create(true),
                 Some(TreeAction::Rename) => self.ask_rename(),
+                Some(TreeAction::Cut) => self.clip_files(true),
+                Some(TreeAction::Copy) => self.clip_files(false),
+                Some(TreeAction::Paste) => self.paste_files(),
                 Some(TreeAction::Delete) => self.trash(),
                 None => {}
             },

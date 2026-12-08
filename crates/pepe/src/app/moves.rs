@@ -741,4 +741,25 @@ mod tests {
         };
         assert_eq!(*path, moved);
     }
+
+    #[test]
+    fn row_menu_keeps_the_marked_rows_and_offers_paste_after_a_copy() {
+        use super::super::menu::{Kind, TreeAction};
+        let (_dir, mut app, _events) = project();
+        app.tree.select(0);
+        app.tree.flip(1);
+        app.mouse.hot = Target::Row(1);
+        let actions = |app: &App| match app.menu.as_ref().map(|menu| &menu.kind) {
+            Some(Kind::Tree(actions)) => actions.clone(),
+            _ => Vec::new(),
+        };
+        app.tree_menu();
+        assert_eq!(app.tree.marked().len(), 2);
+        let offered = actions(&app);
+        assert!(offered.contains(&TreeAction::Cut) && offered.contains(&TreeAction::Copy));
+        assert!(!offered.contains(&TreeAction::Paste));
+        app.clip_files(false);
+        app.tree_menu();
+        assert!(actions(&app).contains(&TreeAction::Paste));
+    }
 }
