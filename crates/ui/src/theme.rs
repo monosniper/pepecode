@@ -212,6 +212,8 @@ pub struct Theme {
     pub(crate) deleted: u32,
     pub(crate) untracked: u32,
     pub(crate) conflict: u32,
+    /// Имя вкладки файла не из проекта: вне каталога проекта или в чужой библиотеке.
+    pub(crate) foreign: u32,
     /// Значки типов файлов, в порядке `FileKind`: оттенки темы, приглушённые к `dim`.
     pub(crate) files: [u32; FILE_KINDS.len()],
     /// Цвета видов подсветки, в порядке `syntax::SCOPES`.
@@ -270,6 +272,7 @@ impl Theme {
             deleted: 0xf07f77,
             untracked: 0xcdc072,
             conflict: 0xb48df4,
+            foreign: 0xe8825a,
             files: [0; FILE_KINDS.len()],
             syntax: table(
                 &[
@@ -370,6 +373,7 @@ impl Theme {
             deleted: 0xb63132,
             untracked: 0x736200,
             conflict: 0x7541b8,
+            foreign: 0xb4532a,
             files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
@@ -428,6 +432,7 @@ impl Theme {
             deleted: 0xd78079,
             untracked: 0xbfb67b,
             conflict: 0xa78ad9,
+            foreign: 0xe8825a,
             files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
@@ -486,6 +491,7 @@ impl Theme {
             deleted: 0xb61b25,
             untracked: 0x726000,
             conflict: 0x7234ba,
+            foreign: 0xa4502a,
             files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
@@ -544,6 +550,7 @@ impl Theme {
             deleted: 0xf1867e,
             untracked: 0xd1c47b,
             conflict: 0xb793f5,
+            foreign: 0xe8825a,
             files: [0; FILE_KINDS.len()],
             syntax: spread(
                 [
@@ -640,6 +647,7 @@ impl Theme {
             "deleted" => &mut self.deleted,
             "untracked" => &mut self.untracked,
             "conflict" => &mut self.conflict,
+            "foreign" => &mut self.foreign,
             "property" => &mut self.syntax[crate::syntax::Class::Property.index()],
             _ if let Some(kind) = name.strip_prefix("file.") => {
                 &mut self.files[FILE_KINDS.iter().position(|known| *known == kind)?]

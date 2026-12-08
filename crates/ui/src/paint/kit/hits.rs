@@ -274,6 +274,8 @@ pub enum Tip {
         name: &'static str,
         key: &'static str,
     },
+    /// Строка плашкой под элементом (`Painter::button_tip`).
+    Text(Arc<str>),
 }
 
 /// Что под указателем: нажимаемый элемент (`Target::Nothing` над частью окна, отключённым и

@@ -522,8 +522,18 @@ impl App {
         };
         let own_moved = moved(&own);
         let focused = !self.browsing;
+        // Подсказка вкладки под указателем - путь файла; на протяжке её нет.
+        let tab_tip = match self.mouse.hot {
+            paint::Target::Tab(index, false) if self.mouse.tab_drag.is_none() => {
+                let home = crate::dirs::home().unwrap_or_default();
+                (self.tabs.get(index))
+                    .map(|tab| crate::util::located(tab.buffer().path(), self.tree.root(), &home))
+            }
+            _ => None,
+        };
+        let (tab_tip, root) = (tab_tip.as_deref(), self.tree.root());
         (self.painter).tabs(
-            &mut tabs, scale, shown_tabs, places, focused, marked, own_moved,
+            &mut tabs, scale, shown_tabs, places, focused, marked, own_moved, tab_tip, root,
         );
         if let (Some((parts, index)), Some(other)) = (&other_parts, &other) {
             let editor = &self.tabs[*index];
@@ -565,6 +575,8 @@ impl App {
                 false,
                 marked,
                 others_moved,
+                tab_tip,
+                root,
             );
         }
         if let Some(area) = drop_zone {
