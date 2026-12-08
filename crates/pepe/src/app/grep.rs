@@ -13,7 +13,7 @@ use std::{
     process::{ChildStdout, Command as Process, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
     thread,
@@ -101,7 +101,7 @@ pub(super) struct Grep {
     /// Нажатия на строку списка: второе на ту же строку подряд открывает её.
     clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
-    latest: Arc<AtomicU64>,
+    latest: crate::queue::Latest,
     /// Срок, когда затих набор и поиск искомого `pending` начинается.
     pub(super) due: Option<Instant>,
     /// Предпросмотр, пока окошко открыто.
@@ -218,7 +218,7 @@ impl Grep {
     /// Проект сменился: найденное и прошлые поиски забываются, поиск в работе отменяется.
     pub(super) fn clear(&mut self) {
         self.reset();
-        let (latest, peek) = (Arc::clone(&self.latest), self.peek.take());
+        let (latest, peek) = (self.latest.clone(), self.peek.take());
         *self = Self {
             latest,
             peek,
@@ -229,7 +229,7 @@ impl Grep {
     /// Поиск в работе отменяется, а найденное и выбранная строка остаются - окошко, открытое
     /// снова без выделения, показывает их же.
     pub(super) fn reset(&mut self) {
-        self.latest.fetch_add(1, Ordering::Relaxed);
+        self.latest.next();
         self.busy = false;
     }
 }
@@ -541,7 +541,7 @@ impl App {
         self.find.grep.guess = None;
         // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
         if let Some(at) = (self.find.grep.searches.iter()).position(|found| found.query == text) {
-            self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
+            self.find.grep.latest.next();
             // Взятый из кэша поиск - снова последний: вытесняется давно не нужный.
             let searched = self.find.grep.searches.remove(at);
             self.find.grep.searches.push(searched.clone());
@@ -563,7 +563,7 @@ impl App {
             self.peek_line();
             return self.redraw();
         }
-        self.find.grep.latest.fetch_add(1, Ordering::Relaxed);
+        self.find.grep.latest.next();
         if text.is_empty() {
             (
                 self.find.grep.lines,
@@ -593,7 +593,7 @@ impl App {
         }
         let (text, id) = (
             self.find.grep.pending.clone(),
-            self.find.grep.latest.load(Ordering::Relaxed),
+            self.find.grep.latest.current(),
         );
         let (root, proxy, latest) = (
             self.tree.root().to_owned(),
@@ -603,7 +603,7 @@ impl App {
         let enabled = self.settings.languages;
         thread::spawn(move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
-            let stale = || latest.load(Ordering::Relaxed) != id;
+            let stale = || !latest.is_current(id);
             let (mut lines, more) = search(&root, &text, &stale);
             // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
             let guess = (lines.is_empty() && !stale())
@@ -620,7 +620,7 @@ impl App {
 
     /// Ответ поиска номер `id`; устаревший отбрасывается.
     pub(super) fn grepped(&mut self, id: u64, lines: Vec<Line>, more: bool, guess: Option<String>) {
-        if id != self.find.grep.latest.load(Ordering::Relaxed) {
+        if !self.find.grep.latest.is_current(id) {
             return;
         }
         let lines: Arc<[Line]> = lines.into();

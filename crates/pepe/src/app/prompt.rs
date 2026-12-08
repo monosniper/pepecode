@@ -368,19 +368,19 @@ impl App {
         let (Some(prompt), Some(editor)) = (&self.find.prompt, self.shown_tab()) else {
             return;
         };
-        let id = self.find.searched.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.find.searched.next();
         if prompt.field.text.is_empty() {
             self.find.found = Arc::default();
             return;
         }
         let snapshot = editor.buffer().snapshot();
         let query = Query::new(&prompt.field.text);
-        let (proxy, searched) = (self.proxy.clone(), Arc::clone(&self.find.searched));
+        let (proxy, searched) = (self.proxy.clone(), self.find.searched.clone());
         self.begin(Work::Searching);
         // Поток на каждую букву; поиск, сменённый следующей буквой, бросается, но отвечает:
         // ответ снимает подпись поиска.
         proxy.spawn(move || {
-            let wanted = || searched.load(Ordering::Relaxed) == id;
+            let wanted = || searched.is_current(id);
             let found = snapshot.find(&query, wanted).unwrap_or_default();
             Event::Found(id, found)
         });
@@ -390,7 +390,7 @@ impl App {
     /// после закрытия строки поиска, отбрасываются.
     pub(super) fn found(&mut self, id: u64, found: Vec<(usize, usize, usize)>) {
         let finding = self.find.asking(&[Ask::Find]);
-        if id == self.find.searched.load(Ordering::Relaxed) && finding {
+        if self.find.searched.is_current(id) && finding {
             self.find.found = Arc::new(found);
             self.jump(0);
             self.redraw();
@@ -809,7 +809,7 @@ pub(super) struct Finder {
     /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
     pub(super) found: Arc<Vec<(usize, usize, usize)>>,
     /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
-    pub(super) searched: Arc<AtomicU64>,
+    pub(super) searched: crate::queue::Latest,
     /// Окошко поиска по проекту: найденное и выбранное.
     pub(super) grep: super::grep::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.

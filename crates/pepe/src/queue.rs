@@ -2,7 +2,11 @@
 //! сводит их в список дел и делает по одному.
 
 use std::{
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
 };
 
@@ -49,6 +53,26 @@ pub fn newest_first<T>(asks: Vec<T>, same: impl Fn(&T, &T) -> bool) -> Vec<T> {
     kept
 }
 
+/// Номер последнего запроса: новый запрос делает прежние устаревшими - их работа бросается,
+/// ответы отбрасываются. Клон смотрит на тот же номер: его берёт поток запроса.
+#[derive(Clone, Default)]
+pub struct Latest(Arc<AtomicU64>);
+
+impl Latest {
+    /// Номер нового запроса.
+    pub fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn is_current(&self, id: u64) -> bool {
+        self.0.load(Ordering::Relaxed) == id
+    }
+
+    pub fn current(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,5 +116,16 @@ mod tests {
             },
         );
         assert_eq!(done, [1]);
+    }
+
+    #[test]
+    fn new_request_makes_the_old_one_stale_for_every_clone() {
+        let latest = Latest::default();
+        let first = latest.next();
+        let seen = latest.clone();
+        assert!(seen.is_current(first));
+        let second = latest.next();
+        assert!(!seen.is_current(first) && seen.is_current(second));
+        assert_eq!(seen.current(), second);
     }
 }
