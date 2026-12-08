@@ -11,8 +11,8 @@ use std::{
 use pepe_core::{Command, Cursor, Editor};
 
 use super::{
-    App, Ask, BLINK, EMPTY, Outcome, PANEL_WIDTH, files, grep, info, layout, menu, moves,
-    other_layout, panes, pdfview, scale, setup, view,
+    App, Ask, BLINK, EMPTY, Outcome, PANEL_WIDTH, file_moves, file_ops, hover, layout, menu,
+    other_layout, panes, pdf_viewer, project_search, scale, settings_dialog, viewers,
 };
 use crate::{
     paint::{self, Canvas, Painter, Zone},
@@ -208,7 +208,7 @@ impl App {
                 section,
                 row,
                 self.setup_rows(section),
-                setup::settings_file(),
+                settings_dialog::settings_file(),
             )
         });
         let steps = self.review.viewing.map(|step| (step, self.steps(step)));
@@ -301,7 +301,7 @@ impl App {
         self.painter.flagged(Arc::clone(&self.problems.flagged));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         let shown_picture =
-            behind.and_then(|editor| view::picture_of(&self.views, editor.buffer().path()));
+            behind.and_then(|editor| viewers::picture_of(&self.views, editor.buffer().path()));
         let animation = animated
             .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
             .map(|(_, index)| index);
@@ -360,7 +360,7 @@ impl App {
         let info = (self.hint.info.as_ref())
             .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
         let tip = (self.problems.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
-        info::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
+        hover::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         // Поиск файла - окошком посреди редактора, без предпросмотра.
         if modal {
             let root_name = (self.tree.root().file_name())
@@ -419,7 +419,7 @@ impl App {
                 count: entries.len(),
                 row_at: &row,
                 top: self.find.grep.scroll.top(),
-                picked: grep::Grep::entry_of(&entries, self.find.grep.picked),
+                picked: project_search::Grep::entry_of(&entries, self.find.grep.picked),
                 status: &status,
                 empty: self.find.grep.empty(typed),
                 guess: self
@@ -530,7 +530,7 @@ impl App {
             let path = editor.buffer().path();
             let mut sheet = Canvas::new(&mut frame, stride, parts.pane);
             let room = (parts.pane.width, parts.pane.height);
-            let shot = view::picture_of(&self.views, path).map(|view| paint::Shot {
+            let shot = viewers::picture_of(&self.views, path).map(|view| paint::Shot {
                 picture: &view.picture,
                 zoom: view.zoom_in(room),
                 frame: 0,
@@ -602,7 +602,7 @@ impl App {
                 self.find.hits_scroll.top(),
             );
         } else {
-            let edit = files::tree_edit(self.find.prompt.as_ref(), &self.file_ops, &self.tree);
+            let edit = file_ops::tree_edit(self.find.prompt.as_ref(), &self.file_ops, &self.tree);
             let marks = paint::TreeMarks {
                 shown,
                 focused: self.browsing,
@@ -694,7 +694,7 @@ impl App {
         self.painter.button_tip(&mut whole, scale);
         if let Some((section, row, rows, file)) = &setup {
             let form = paint::Form {
-                sections: &setup::SECTIONS,
+                sections: &settings_dialog::SECTIONS,
                 section: *section,
                 rows,
                 picked: *row,
@@ -751,8 +751,8 @@ impl App {
         if let Some((name, count)) = tree_ghost {
             let at = (self.mouse.window.x as f32, self.mouse.window.y as f32);
             let at = (
-                at.0 + moves::GHOST_SHIFT * scale,
-                at.1 + moves::GHOST_SHIFT * scale,
+                at.0 + file_moves::GHOST_SHIFT * scale,
+                at.1 + file_moves::GHOST_SHIFT * scale,
             );
             self.painter.tree_ghost(&mut whole, scale, &name, count, at);
         }
@@ -809,9 +809,9 @@ struct OtherPane {
     decor: paint::Decor,
     notice: Option<paint::Notice>,
     pill: Option<String>,
-    bar: view::BarTexts,
+    bar: viewers::BarTexts,
     bytes: Option<u64>,
-    frame: pdfview::Frame,
+    frame: pdf_viewer::Frame,
 }
 
 /// Рисует на холсте редактора `pane` вид файла `path` не с текстом: страницы PDF в рамке
@@ -820,10 +820,10 @@ pub(super) fn paint_views(
     painter: &mut Painter,
     pane: &mut Canvas,
     scale: f32,
-    (views, path, bytes): (&view::Views, &Path, Option<u64>),
-    frame: Option<pdfview::Frame>,
+    (views, path, bytes): (&viewers::Views, &Path, Option<u64>),
+    frame: Option<pdf_viewer::Frame>,
 ) {
-    if let (Some(view), Some(frame)) = (view::pdf_of(views, path), frame) {
+    if let (Some(view), Some(frame)) = (viewers::pdf_of(views, path), frame) {
         let placed = view.pages(frame);
         let pages = paint::PdfPages {
             placed: &placed,
@@ -845,7 +845,7 @@ pub(super) fn paint_views(
         };
         painter.pdf_strip(pane, scale, strip);
     }
-    if let Some(view) = view::archive_of(views, path) {
+    if let Some(view) = viewers::archive_of(views, path) {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy())

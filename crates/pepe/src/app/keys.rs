@@ -7,7 +7,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, Pasting, Place, servers::Places};
+use super::{App, Ask, Follow, Pasting, Place, language_servers::Places};
 
 pub(super) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
 /// Чаты Claude (Ctrl+L, Ctrl+Shift+L) на этапе 1 спрятаны: сочетания ничего не делают.

@@ -35,51 +35,51 @@ use crate::{
     syntax::{self, Request},
 };
 
-mod archives;
+mod archive_viewer;
 mod busy;
+mod chats;
 mod checks;
+mod code_nav;
 mod commands;
-mod complete;
-mod defs;
-mod disk;
-mod files;
+mod completion;
+mod disk_changes;
+mod file_moves;
+mod file_ops;
 mod files_panel;
 mod frame;
-mod grep;
-mod guard;
-mod info;
-mod input;
+mod hover;
+mod input_field;
 mod jump;
 mod keys;
+mod language_servers;
 mod layout;
 mod menu;
 mod modal;
-mod moves;
 mod panes;
-mod pdfview;
+mod pdf_viewer;
+mod picture_viewer;
 mod pointer;
 mod problems;
 mod project;
+mod project_search;
 mod prompt;
-mod servers;
+mod save_and_close;
 mod session;
-mod setup;
+mod settings_dialog;
 mod status;
 mod tabs;
-mod talk;
-mod text;
-mod toggle;
+mod text_analysis;
+mod toggle_buttons;
 mod vcs;
-mod view;
+mod viewers;
 mod welcome;
-mod zoom;
 
 use commands::{Follow, reveal};
-use files::Filed;
+use file_ops::Filed;
 use frame::{BAR_HOLD, caret};
-use guard::{Guard, Next};
 use layout::{Split, layout, other_layout, pane, rows, scale, text_height};
 use prompt::{Ask, Hit, Prompt};
+use save_and_close::{Guard, Next};
 use status::Work;
 
 /// Пустое поле ввода.
@@ -136,11 +136,11 @@ pub enum Event {
     PlaceLines(u64, Vec<menu::PlaceLine>),
     /// Строки, найденные поиском по проекту: номер запроса, строки, есть ли их больше и
     /// близкое имя из проекта, если не нашлось ничего.
-    Grepped(u64, Vec<grep::Line>, bool, Option<String>),
+    Grepped(u64, Vec<project_search::Line>, bool, Option<String>),
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(checks::Checked),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
-    Informed(u64, info::Info),
+    Informed(u64, hover::Info),
     /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
     /// обхода без git.
     Files(PathBuf, Vec<String>, bool),
@@ -189,7 +189,7 @@ pub enum Event {
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<crate::watch::Change>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
-    Rechecked(PathBuf, u64, disk::Recheck),
+    Rechecked(PathBuf, u64, disk_changes::Recheck),
     /// Текст файла прочитан с диска по выбору стереть правки вкладки.
     Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
@@ -201,7 +201,7 @@ pub enum Event {
     /// Файл настроек записан с экрана настроек: его новый текст.
     Tuned(Result<String, String>),
     /// Найден интерфейс, названный в файле: файл, имя интерфейса и что в нём объявлено.
-    Parented(PathBuf, String, defs::Parent),
+    Parented(PathBuf, String, code_nav::Parent),
     /// Сохранённые чаты Claude для списка в панели файлов.
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
@@ -224,19 +224,19 @@ struct App {
     /// История переходов и место, на которое встанет курсор открываемого файла.
     history: jump::History,
     /// Чаты Claude: работающие процессы и запросы разрешений.
-    talk: talk::Talk,
+    talk: chats::Talk,
     /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
-    defs: defs::Defs,
+    defs: code_nav::Defs,
     /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
     find: prompt::Finder,
     /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
     mouse: pointer::Mouse,
     /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный
     /// вопрос.
-    lsp: servers::Servers,
+    lsp: language_servers::Servers,
     /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на
     /// диске.
-    file_ops: files::FileOps,
+    file_ops: file_ops::FileOps,
     /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
     session: session::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
@@ -245,9 +245,9 @@ struct App {
     checks: checks::Checks,
     problems: problems::Problems,
     /// Кэш фраз дополнения.
-    phrasing: complete::Phrasing,
+    phrasing: completion::Phrasing,
     /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
-    hint: info::Hint,
+    hint: hover::Hint,
     /// Фоновая работа и знак её хода.
     busy: busy::Busy,
     painter: Painter,
@@ -262,7 +262,7 @@ struct App {
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     syntax: Option<Sender<Request>>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
-    known: HashMap<PathBuf, text::Known>,
+    known: HashMap<PathBuf, text_analysis::Known>,
     /// Очередь потока разбора для предпросмотра справа.
     preview_queue: Option<Sender<pepe_core::Snapshot>>,
     /// Настройки, которые сейчас действуют.
@@ -274,9 +274,9 @@ struct App {
     /// Слежка за каталогами проекта и вкладок.
     watcher: Option<crate::watch::Watcher>,
     /// Экран настроек и запись файла настроек.
-    setup: setup::Setup,
+    setup: settings_dialog::Setup,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
-    views: view::Views,
+    views: viewers::Views,
     /// Нарисованный кадр анимации картинки.
     shown_frame: Option<usize>,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
@@ -286,7 +286,7 @@ struct App {
     /// Две панели редактора: где кончается левая, что показано в другой.
     panes: panes::Panes,
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
-    opener: Option<(toggle::Source, toggle::Opened)>,
+    opener: Option<(toggle_buttons::Source, toggle_buttons::Opened)>,
     /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
     usages_hidden: u8,
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
@@ -357,7 +357,7 @@ impl App {
             known: HashMap::new(),
             preview_queue: None,
             settings: settings.clone(),
-            setup: setup::Setup::default(),
+            setup: settings_dialog::Setup::default(),
             menu: None,
             watcher: None,
             preview_shown: true,
@@ -671,8 +671,8 @@ fn finished(event: &Event) -> Option<Work> {
         Event::Connected(_) => Some(Work::Connecting),
         Event::Video(..) => Some(Work::Framing),
         Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
-        Event::Filed(Ok(files::Filed::Carried { copy: true, .. })) => Some(Work::Copying),
-        Event::Filed(Ok(files::Filed::Carried { copy: false, .. })) => Some(Work::Moving),
+        Event::Filed(Ok(file_ops::Filed::Carried { copy: true, .. })) => Some(Work::Copying),
+        Event::Filed(Ok(file_ops::Filed::Carried { copy: false, .. })) => Some(Work::Moving),
         _ => None,
     }
 }

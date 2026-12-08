@@ -6,7 +6,7 @@ use std::time::Instant;
 use pepe_core::Command;
 use softbuffer::Surface;
 
-use super::{App, pane, rows, scale, view};
+use super::{App, pane, rows, scale, viewers};
 use crate::paint;
 
 /// Что делать с областью просмотра после команды.
@@ -37,7 +37,7 @@ impl App {
         self.setup.shown.is_none()
             && self.question().is_none()
             && !Self::is_script(path)
-            && view::ViewKind::of(path).edits_text()
+            && viewers::ViewKind::of(path).edits_text()
     }
 
     /// Строк на страницу: в предпросмотре поиска по проекту - его высота, иначе - редактора.

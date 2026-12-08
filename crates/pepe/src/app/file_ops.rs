@@ -13,7 +13,7 @@ use pepe_core::{Buffer, Command, Editor};
 
 use super::{
     App, Ask, Event, Prompt, Stamp,
-    moves::{Job, Take, Transfer},
+    file_moves::{Job, Take, Transfer},
 };
 use crate::{
     process::{self, LOCAL},
@@ -407,7 +407,7 @@ impl App {
             // забывается и для нового считается заново.
             if let Some(mut view) = self.views.remove(&path) {
                 // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
-                if let super::view::View::Pdf(pdf) = &mut view {
+                if let super::viewers::View::Pdf(pdf) = &mut view {
                     pdf.forget_requests();
                 }
                 self.views.insert(moved.clone(), view);
@@ -443,7 +443,9 @@ impl App {
         let (written, changed, failure) = super::status::tally(saved);
         // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх.
         for path in changed {
-            self.file_ops.disk.insert(path, super::disk::Disk::Changed);
+            self.file_ops
+                .disk
+                .insert(path, super::disk_changes::Disk::Changed);
         }
         for (path, state) in written {
             // Вкладку закрыли, пока файл писался.
@@ -549,7 +551,7 @@ pub(super) struct FileOps {
     /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
     pub(super) writing: HashMap<PathBuf, std::time::Instant>,
     /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
-    pub(super) disk: HashMap<PathBuf, super::disk::Disk>,
+    pub(super) disk: HashMap<PathBuf, super::disk_changes::Disk>,
     /// Выбранная кнопка вопроса о файле; `None` - основная.
     pub(super) answer_at: Option<usize>,
     /// Скопированное или вырезанное (`true`) в дереве до вставки.

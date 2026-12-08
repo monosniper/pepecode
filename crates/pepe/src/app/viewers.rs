@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use super::{App, archives::ArchiveView, pdfview::PdfView};
+use super::{App, archive_viewer::ArchiveView, pdf_viewer::PdfView};
 use crate::{
     paint::{self, Icon, Notice, Zoom},
     picture::Picture,

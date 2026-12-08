@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{App, view::PictureView};
+use super::{App, viewers::PictureView};
 use crate::paint::{Target, Zoom};
 
 /// Шаг кнопки.

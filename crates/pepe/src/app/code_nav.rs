@@ -1,6 +1,6 @@
 //! Переходы по коду: вопросы языковому серверу о местах определения, реализации,
 //! использования, о слове под указателем и интерфейсах классов, и ответы
-//! на них. Сами серверы ведёт `servers`.
+//! на них. Сами серверы ведёт `language_servers`.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -12,7 +12,7 @@ use pepe_core::Cursor;
 
 use super::{
     App, Event,
-    servers::{Asked, Kind, Places, Question, Spot, ask, send},
+    language_servers::{Asked, Kind, Places, Question, Spot, ask, send},
 };
 use crate::syntax::Language;
 
@@ -83,7 +83,7 @@ impl App {
     /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
     /// (`textDocument/hover`); ответ приходит событием `Served`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
-    pub(super) fn ask_info(&mut self, word: super::info::Word) {
+    pub(super) fn ask_info(&mut self, word: super::hover::Word) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
         };
@@ -267,7 +267,7 @@ impl App {
                 .as_ref()?;
             let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
 
-            Some(super::text::Up {
+            Some(super::text_analysis::Up {
                 line: *line,
                 file: target.clone(),
                 at: Cursor {

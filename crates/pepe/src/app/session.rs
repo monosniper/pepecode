@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::{App, Event};
-use crate::dialog::Chooser;
+use crate::folder_dialog::Chooser;
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
 pub(super) const KEEP: Duration = Duration::from_secs(2);

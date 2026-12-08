@@ -929,12 +929,12 @@ mod tests {
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
         let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
         let file = app.tabs[0].buffer().path().to_owned();
-        let service = super::super::servers::Service {
+        let service = super::super::language_servers::Service {
             server,
             ready: true,
             asked: std::collections::HashMap::from([(
                 7,
-                super::super::servers::Asked::Complete(file.clone(), 0),
+                super::super::language_servers::Asked::Complete(file.clone(), 0),
             )]),
             opened: std::collections::HashMap::new(),
             wanted: None,
@@ -972,8 +972,8 @@ mod tests {
         let mut app = completing();
         app.mouse.hot = crate::paint::Target::Footer;
         app.opener = Some((
-            super::super::toggle::Source::Footer,
-            super::super::toggle::Opened::Menu,
+            super::super::toggle_buttons::Source::Footer,
+            super::super::toggle_buttons::Opened::Menu,
         ));
         app.toggling(|_| panic!("нажатие не должно сработать"));
         assert!(app.menu.is_none() && !asking(&app));

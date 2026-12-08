@@ -15,7 +15,7 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
-use super::{App, Follow, layout, pane, scale, servers::Places, text_height};
+use super::{App, Follow, language_servers::Places, layout, pane, scale, text_height};
 use crate::{
     paint::{self, Zone},
     scroll::{TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
@@ -841,7 +841,7 @@ pub(super) struct Mouse {
     /// Нажатая вкладка, которую можно протянуть в другое место.
     pub(super) tab_drag: Option<super::panes::TabDrag>,
     /// Нажатые строки дерева, которые можно протянуть в папку.
-    pub(super) tree_drag: Option<super::moves::TreeDrag>,
+    pub(super) tree_drag: Option<super::file_moves::TreeDrag>,
     /// Модалку тянут за шапку: какую и прошлое место указателя.
     pub(super) moving: Option<(super::modal::Moving, PhysicalPosition<f64>)>,
     /// Нажатия в шапке модалки: двойное возвращает её на место.

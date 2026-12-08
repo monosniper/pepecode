@@ -14,7 +14,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     App, Ask, Event, Work, layout, other_layout, reveal, scale,
-    view::{View, ViewKind},
+    viewers::{View, ViewKind},
 };
 use crate::{paint, picture, save::stamp, settings};
 
