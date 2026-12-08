@@ -2,8 +2,12 @@
 //! с шапкой "Имя / Размер".
 
 use super::{
-    Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target, hits::Role, icons,
-    list::visible_rows, row_height, size,
+    Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target,
+    button::{Fill, Solid},
+    hits::Role,
+    icons,
+    list::visible_rows,
+    row_height, size,
 };
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
@@ -13,9 +17,8 @@ const BETWEEN: f32 = 12.0;
 const CARD_PAD: f32 = 12.0;
 const BADGE: f32 = 36.0;
 const RADIUS: f32 = 10.0;
-/// Кнопка распаковки: высота и поля.
+/// Высота кнопки распаковки.
 const BUTTON: f32 = 28.0;
-const BUTTON_PAD: f32 = 12.0;
 /// Поля строк таблицы и промежуток значка и имени.
 const CELL_PAD: f32 = 12.0;
 const ICON_GAP: f32 = 6.0;
@@ -57,7 +60,7 @@ pub fn archive_rows(area: Area, scale: f32) -> usize {
 impl Painter {
     /// Кнопка распаковки с подписью `label` в области шириной `width`: справа в карточке.
     fn unpack_place(&mut self, scale: f32, width: usize, label: &str) -> Rect {
-        let wide = self.measure(Face::Body, label, scale) + 2.0 * BUTTON_PAD * scale;
+        let wide = self.solid_width(scale, BUTTON, (None, label, None));
         let right = width as f32 - (MARGIN + CARD_PAD) * scale;
         let tall = size(BUTTON, scale);
         let card = card_height(scale);
@@ -91,16 +94,8 @@ impl Painter {
         let card = card_height(scale);
         let top = size(MARGIN, scale) as i32;
         let framed = |canvas: &mut Canvas, top: i32, tall: usize, color| {
-            canvas.round((left, right), top, tall, radius, color);
-            let inner = (left + ring as f32, right - ring as f32);
-            let fill = theme.background;
-            canvas.round(
-                inner,
-                top + ring as i32,
-                tall - 2 * ring,
-                radius - 1.0,
-                fill,
-            );
+            let ring = (radius, ring as f32);
+            canvas.ringed((left, right), (top, tall), ring, (color, theme.background));
         };
         framed(canvas, top, card, theme.strong);
         let badge = size(BADGE, scale);
@@ -137,25 +132,19 @@ impl Painter {
             (x, y),
             theme.muted,
         );
-        // Кнопка распаковки (`pc-btn-primary`): под указателем ярче.
-        let button = self.unpack_place(scale, width, sheet.button);
-        self.hit_off(canvas, button, Target::Unpack, Role::Button, sheet.busy);
-        let fill = match self.hover == Target::Unpack {
-            true => theme.primary_hover,
-            false => theme.primary,
+        // Кнопка распаковки, на время распаковки отключена.
+        let solid = Solid {
+            rect: self.unpack_place(scale, width, sheet.button),
+            kind: Fill::Primary,
+            surface: theme.background,
+            target: Target::Unpack,
+            disabled: sheet.busy,
+            focus: false,
+            sign: None,
+            label: sheet.button,
+            key: None,
         };
-        let edges = (button.left, button.right());
-        canvas.round(edges, button.top, button.height, 6.0 * scale, fill);
-        let y = Face::Body.centered(button.top, button.height, scale);
-        let at = (button.left + BUTTON_PAD * scale, y);
-        self.write(
-            canvas,
-            scale,
-            Face::Body,
-            sheet.button,
-            at,
-            theme.on_primary,
-        );
+        self.solid(canvas, scale, solid);
         // Таблица: кольцо `hair`, шапка с чертой снизу.
         let table = top + (card + size(BETWEEN, scale)) as i32;
         let bottom = height as i32 - size(MARGIN, scale) as i32;

@@ -86,6 +86,22 @@ impl<'a> Canvas<'a> {
         self.fill(left, right, top, height, fill);
     }
 
+    /// Скруглённый прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом
+    /// `fill` в кольце толщиной `ring` цветом `edge`.
+    pub(super) fn ringed(
+        &mut self,
+        (left, right): (f32, f32),
+        (top, height): (i32, usize),
+        (radius, ring): (f32, f32),
+        (edge, fill): (u32, u32),
+    ) {
+        self.round((left, right), top, height, radius, edge);
+        let rest = height.saturating_sub(2 * ring as usize);
+        let inner = (left + ring, right - ring);
+        let radius = (radius - ring).max(0.0);
+        self.round(inner, top + ring as i32, rest, radius, fill);
+    }
+
     /// Копирует первые `rows` строк картинки `pixels` шириной `width` так, что её левый верхний
     /// угол встаёт в `left`, `top`; что не попало в область, отрезается.
     pub(super) fn blit(

@@ -310,26 +310,6 @@ fn segment_edges(
         .collect()
 }
 
-/// Рисует скруглённый прямоугольник с кольцом толщиной `ring` цветом `edge` и заливкой `fill`.
-fn ringed(
-    canvas: &mut Canvas,
-    (left, right): (f32, f32),
-    (top, height): (i32, usize),
-    (radius, ring): (f32, f32),
-    (edge, fill): (u32, u32),
-) {
-    canvas.round((left, right), top, height, radius, edge);
-    let inner = (left + ring, right - ring);
-    let rest = height.saturating_sub(2 * ring as usize);
-    canvas.round(
-        inner,
-        top + ring as i32,
-        rest,
-        (radius - ring).max(0.0),
-        fill,
-    );
-}
-
 /// Поле значения между краями `from` и `to` с верхом `top`.
 fn value_spot((from, to, top): (f32, f32, i32), scale: f32, under: u32) -> FieldSpot {
     let pad = CONTROL_PAD * scale;
@@ -466,7 +446,7 @@ impl Painter {
             height: height.saturating_sub(foot as usize),
         };
         let target = Target::Form(Spot::File);
-        self.hit(canvas, file_spot, target, Role::Button);
+        self.hit(canvas, file_spot, target, Role::Link);
         canvas.fill(0.0, frame.nav, foot as i32, size(1.0, scale), theme.hair);
         let caption_top = foot as i32 + (12.0 * scale) as i32;
         self.write(
@@ -518,8 +498,7 @@ impl Painter {
                     let edges = (frame.left, frame.left + place.width);
                     let tall = (top + place.height - from).round() as usize;
                     let hair = blend(theme.background, theme.text, 0x26);
-                    ringed(
-                        &mut column,
+                    column.ringed(
                         edges,
                         (from.round() as i32, tall),
                         (10.0 * scale, scale.max(1.0)),
@@ -584,7 +563,7 @@ impl Painter {
             role: Role::Button,
             disabled: false,
         };
-        self.icon_button(canvas, scale, Icon::X, ghost, false);
+        self.icon_button(canvas, scale, (Icon::X, theme.dim), ghost, false);
     }
 
     /// Строка раздела с верхом `top`: `picked` - выбрана клавишами, `part` - часть под
@@ -755,31 +734,29 @@ impl Painter {
         let ring = scale.max(1.0);
         let pad = CONTROL_PAD * scale;
         let radius = 6.0 * scale;
-        // Выбранный клавишами контрол - в кольце фокуса (`snout`).
+        // Выбранный клавишами контрол - в кольце фокуса.
         if picked && !matches!(control, Control::Toggle(_) | Control::Tile(_)) {
-            let glow = blend(theme.background, theme.accent, 0x29);
-            canvas.round(
-                (from - 3.0 * scale, to + 3.0 * scale),
-                top - (3.0 * scale) as i32,
-                tall + size(6.0, scale),
-                radius + 3.0 * scale,
-                glow,
-            );
+            let rect = Rect {
+                left: from,
+                top,
+                width: to - from,
+                height: tall,
+            };
+            self.focus_ring(canvas, scale, rect, radius, theme.background);
         }
-        let edge = if picked { theme.accent } else { theme.control };
+        let edge = theme.control;
         match control {
             Control::Toggle(on) | Control::Tile(on) => {
                 let (wide, high) = (SWITCH.0 * scale, size(SWITCH.1, scale));
                 let y = top + (tall as i32 - high as i32) / 2;
                 if picked {
-                    let glow = blend(theme.background, theme.accent, 0x29);
-                    canvas.round(
-                        (from - 3.0 * scale, from + wide + 3.0 * scale),
-                        y - (3.0 * scale) as i32,
-                        high + size(6.0, scale),
-                        high as f32,
-                        glow,
-                    );
+                    let rect = Rect {
+                        left: from,
+                        top: y,
+                        width: wide,
+                        height: high,
+                    };
+                    self.focus_ring(canvas, scale, rect, high as f32 / 2.0, theme.background);
                 }
                 let (track, knob) = match on {
                     true => (theme.accent, theme.background),
@@ -792,8 +769,7 @@ impl Painter {
                 } else {
                     theme.control
                 };
-                ringed(
-                    canvas,
+                canvas.ringed(
                     (from, from + wide),
                     (y, high),
                     (high as f32 / 2.0, ring),
@@ -818,13 +794,7 @@ impl Painter {
                 } else {
                     theme.raised
                 };
-                ringed(
-                    canvas,
-                    (from, to),
-                    (top, tall),
-                    (radius, ring),
-                    (edge, fill),
-                );
+                canvas.ringed((from, to), (top, tall), (radius, ring), (edge, fill));
                 let text_top = Face::Strong.centered(top, tall, scale);
                 self.write(
                     canvas,
@@ -836,13 +806,7 @@ impl Painter {
                 );
             }
             Control::Stepper(value, off) => {
-                ringed(
-                    canvas,
-                    (from, to),
-                    (top, tall),
-                    (radius, ring),
-                    (edge, theme.inset),
-                );
+                canvas.ringed((from, to), (top, tall), (radius, ring), (edge, theme.inset));
                 let middle = (from + to) / 2.0;
                 let half = (to - from) / 2.0;
                 for (index, sign) in [Icon::Minus, Icon::Plus].into_iter().enumerate() {
@@ -890,13 +854,7 @@ impl Painter {
             }
             Control::Segments(items, on) => {
                 let hair = blend(theme.background, theme.text, HAIR);
-                ringed(
-                    canvas,
-                    (from, to),
-                    (top, tall),
-                    (radius, ring),
-                    (hair, theme.inset),
-                );
+                canvas.ringed((from, to), (top, tall), (radius, ring), (hair, theme.inset));
                 let edges = segment_edges(self, items, from, scale);
                 let inner = tall - size(4.0, scale);
                 for (index, (item, (left, right))) in items.iter().zip(edges).enumerate() {
@@ -905,8 +863,7 @@ impl Painter {
                     let color = match () {
                         _ if index == *on => {
                             let strong = blend(theme.raised, theme.text, 0x26);
-                            ringed(
-                                canvas,
+                            canvas.ringed(
                                 (left, right),
                                 (y, inner),
                                 (4.0 * scale, ring),
@@ -957,32 +914,20 @@ impl Painter {
         };
         // Кольцо фокуса - вокруг того, что закрашено: у темы это превью без подписи.
         if focus {
-            let glow = blend(theme.background, theme.accent, 0x29);
             let tall = if card.code { height } else { 96.0 * scale };
-            let edges = (x - 4.0 * scale, x + width + 4.0 * scale);
-            let size = (tall + 8.0 * scale) as usize;
-            canvas.round(
-                edges,
-                top - (4.0 * scale) as i32,
-                size,
-                radius + 4.0 * scale,
-                glow,
-            );
-            let inner = (x - 1.0, x + width + 1.0);
-            canvas.round(
-                inner,
-                top - 1,
-                (tall + 2.0) as usize,
-                radius + 1.0,
-                theme.background,
-            );
+            let rect = Rect {
+                left: x,
+                top,
+                width,
+                height: tall as usize,
+            };
+            self.focus_ring(canvas, scale, rect, radius, theme.background);
         }
         let caption_height = 28.0 * scale;
         match card.code {
             // Стиль: образец кода на фоне темы, подпись снизу на фоне острова.
             true => {
-                ringed(
-                    canvas,
+                canvas.ringed(
                     (x, x + width),
                     (top, height as usize),
                     (radius, thick),
@@ -1049,8 +994,7 @@ impl Painter {
             // Тема: превью 96 с панелью и строками кода её цветами, подпись ниже.
             false => {
                 let preview = (96.0 * scale) as usize;
-                ringed(
-                    canvas,
+                canvas.ringed(
                     (x, x + width),
                     (top, preview),
                     (radius, thick),

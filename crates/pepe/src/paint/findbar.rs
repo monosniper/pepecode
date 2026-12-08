@@ -146,7 +146,7 @@ impl Painter {
                 // К соседнему вхождению - только когда они есть.
                 disabled: index < 2 && counter.is_none_or(|(_, count)| count == 0),
             };
-            self.icon_button(canvas, scale, sign, ghost, false);
+            self.icon_button(canvas, scale, (sign, self.theme.dim), ghost, false);
         }
     }
 }

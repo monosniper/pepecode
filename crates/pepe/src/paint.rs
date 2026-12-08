@@ -780,7 +780,7 @@ impl Painter {
                     width: right - left,
                     height: thick + 2 * reach,
                 };
-                let tip = hits::Tip {
+                let tip = hits::Tip::Problem {
                     text: start.text.clone(),
                     error,
                 };

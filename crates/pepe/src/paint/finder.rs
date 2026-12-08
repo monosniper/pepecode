@@ -313,7 +313,13 @@ impl Painter {
             theme.text,
         );
         let at = x + wrote + 10.0 * scale;
-        self.kbd(canvas, scale, "Ctrl+Shift+N", (at, name_top, name_row));
+        self.kbd(
+            canvas,
+            scale,
+            "Ctrl+Shift+N",
+            (at, name_top, name_row),
+            None,
+        );
         // Строка запроса: значок, поле, черта под ней.
         let query = rect.top + size(NAME_ROW, scale) as i32;
         let height = size(QUERY, scale);
@@ -442,6 +448,7 @@ impl Painter {
             scale,
             "Ctrl+Shift+F",
             (x + wrote + 8.0 * scale, rect.top, head),
+            None,
         );
         let spot = self.finder_field(scale, (canvas.area, false, view.count));
         let look = Look {
@@ -709,7 +716,7 @@ impl Painter {
             + self.kbd_width("Enter", scale)
             + 6.0 * scale;
         let at = right - 12.0 * scale - width;
-        let wrote = self.kbd(canvas, scale, "Enter", (at, top, height));
+        let wrote = self.kbd(canvas, scale, "Enter", (at, top, height), None);
         let at = at + wrote + 6.0 * scale;
         self.write(
             canvas,

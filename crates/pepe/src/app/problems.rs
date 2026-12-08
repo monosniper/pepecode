@@ -159,7 +159,10 @@ impl App {
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
     pub(super) fn point_problem(&mut self) {
         let over = self.pane_free() && self.mouse.hot == Target::Text;
-        let marked = (self.mouse.tip.as_ref()).map(|tip| (tip.text.to_string(), tip.error));
+        let marked = match &self.mouse.tip {
+            Some(crate::paint::Tip::Problem { text, error }) => Some((text.to_string(), *error)),
+            _ => None,
+        };
         let tip = self
             .pointed(self.mouse.at.y)
             .filter(|_| over && marked.is_none())
