@@ -632,26 +632,15 @@ impl App {
         let root = self.tree.root().to_owned();
         let rows = (places.iter())
             .map(|(file, place)| {
-                let shown = file.strip_prefix(&root).unwrap_or(file);
-                let name = shown
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
-                let dir = shown
-                    .parent()
-                    .map(|dir| dir.display().to_string())
-                    .unwrap_or_default();
+                let (name, dir) = (crate::util::name(file), crate::util::folder(file, &root));
                 let sub = match dir.is_empty() {
                     true => format!(":{}", place.line + 1),
                     false => format!("{dir}:{}", place.line + 1),
                 };
-                let name_or_empty = name.as_deref().unwrap_or_default();
-                let sign = paint::Sign::File(
-                    paint::file_icon(name_or_empty),
-                    paint::file_kind(name_or_empty),
-                );
+                let sign = paint::Sign::File(paint::file_icon(&name), paint::file_kind(&name));
 
                 Item {
-                    text: name.unwrap_or_default(),
+                    text: name,
                     sub,
                     sign: Some(sign),
                     ..Item::default()

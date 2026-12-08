@@ -205,13 +205,7 @@ impl App {
             (view.unpacking, view.target) = (false, Some(next));
         }
         let root = self.tree.root().to_owned();
-        let shown = |target: &Path| {
-            target
-                .strip_prefix(&root)
-                .unwrap_or(target)
-                .display()
-                .to_string()
-        };
+        let shown = |target: &Path| crate::util::relative(target, &root).display().to_string();
         match done {
             Ok(target) => self.done(format!("распаковано: {}", shown(&target))),
             Err(error) => self.fail(format!("не распаковано: {error}")),

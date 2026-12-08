@@ -293,13 +293,8 @@ impl App {
     /// Подписи полосы над просмотром файла `path`: имя, папка, у PDF - число страниц,
     /// объём и текущая страница, у видео - кнопка внешнего плеера.
     pub(super) fn bar_texts(&self, path: &Path) -> BarTexts {
-        let name = (path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let root = self.tree.root();
-        let folder = (path.parent())
-            .map(|dir| dir.strip_prefix(root).unwrap_or(dir).display().to_string())
-            .unwrap_or_default();
+        let name = crate::util::name(path);
+        let folder = crate::util::folder(path, self.tree.root());
         let mut facts = vec![folder];
         let mut aside = String::new();
         if let Some(view) = self.pdf(path) {

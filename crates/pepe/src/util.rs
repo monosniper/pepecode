@@ -46,6 +46,26 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Путь `path` от корня проекта `root`; вне проекта - как есть.
+pub fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
+    path.strip_prefix(root).unwrap_or(path)
+}
+
+/// Имя файла `path` для показа; у пути без имени (корень) - путь целиком.
+pub fn name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Папка файла `path` от корня проекта `root` для показа; у файла в корне - пусто.
+pub fn folder(path: &Path, root: &Path) -> String {
+    (path.parent())
+        .map(|dir| relative(dir, root).display().to_string())
+        .unwrap_or_default()
+}
+
 /// Форма слова для числа `count`: `forms` - для 1, для 2-4 и для 5 ("метод", "метода",
 /// "методов").
 pub fn plural(count: usize, forms: [&'static str; 3]) -> &'static str {
@@ -93,6 +113,16 @@ mod tests {
     fn date_counts_leap_years() {
         assert_eq!(date(0), (1970, 1, 1));
         assert_eq!(date(951_782_400), (2000, 2, 29));
+    }
+
+    #[test]
+    fn shown_path_is_name_and_folder_from_the_root() {
+        let root = Path::new("/p");
+        assert_eq!(name(Path::new("/p/src/a.rs")), "a.rs");
+        assert_eq!(name(Path::new("/")), "/");
+        assert_eq!(folder(Path::new("/p/src/a.rs"), root), "src");
+        assert_eq!(folder(Path::new("/p/a.rs"), root), "");
+        assert_eq!(folder(Path::new("/q/a.rs"), root), "/q");
     }
 
     #[test]
