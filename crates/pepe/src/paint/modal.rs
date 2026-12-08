@@ -237,14 +237,7 @@ impl Painter {
         let theme = self.theme;
         let place = self.place(scale, dialog, canvas.area);
         let canvas = &mut canvas.above(Layer::Modal);
-        let whole = Rect {
-            left: 0.0,
-            top: 0,
-            width: canvas.area.width as f32,
-            height: canvas.area.height,
-        };
-        self.surface(canvas, whole);
-        self.scrim(canvas, scale, Some((place.rect, Lift::High)));
+        self.backdrop(canvas, scale, place.rect, Target::Zone(super::Zone::Float));
         self.float(canvas, scale, place.rect, Lift::High);
         let Rect {
             left, top, width, ..

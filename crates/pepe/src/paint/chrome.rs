@@ -12,7 +12,6 @@ use super::{
     button::Ghost,
     field::{Frame, Look},
     hits::{Role, Tip},
-    icons,
     list::{ListRow, Mark, Under, visible_rows},
 };
 use super::{Icon, Size, float::Lift};
@@ -773,8 +772,7 @@ impl Painter {
             let name = path.file_name().map(|name| name.to_string_lossy());
             let indent = match name {
                 Some(name) => {
-                    let color = self.file_color(&name, ink.faint);
-                    let sign = icons::file(&name);
+                    let (sign, color) = self.file_sign(&name, ink.faint);
                     self.row_icon(canvas, scale, sign, (left, y, row_height), color)
                 }
                 None => left,
@@ -823,9 +821,9 @@ impl Painter {
             let Some(index) = index else {
                 match (slot, edit) {
                     (Slot::New, Some(edit)) => {
-                        let sign = match edit.new == Some(true) {
-                            true => Icon::Folder,
-                            false => icons::file(edit.input.text),
+                        let (sign, color) = match edit.new == Some(true) {
+                            true => (Icon::Folder, theme.dim),
+                            false => self.file_sign(edit.input.text, theme.dim),
                         };
                         self.icons.draw(
                             canvas,
@@ -833,7 +831,7 @@ impl Painter {
                             sign,
                             Size::S16,
                             (left + step, icon_top),
-                            theme.dim,
+                            color,
                         );
                         self.tree_field(canvas, scale, (text_left, place.1, top), edit);
                     }
@@ -871,10 +869,10 @@ impl Painter {
                 self.list_row(canvas, scale, row);
             }
             let name = node.name();
-            let sign = match (node.dir, node.open) {
-                (true, true) => Icon::FolderOpen,
-                (true, false) => Icon::Folder,
-                _ => icons::file(&name),
+            let (sign, color) = match (node.dir, node.open) {
+                (true, true) => (Icon::FolderOpen, theme.dim),
+                (true, false) => (Icon::Folder, theme.dim),
+                _ => self.file_sign(&name, theme.dim),
             };
             if node.dir {
                 let chevron = if node.open {
@@ -891,10 +889,6 @@ impl Painter {
                     theme.dim,
                 );
             }
-            let color = match node.dir {
-                true => theme.dim,
-                false => self.file_color(&name, theme.dim),
-            };
             self.icons.draw(
                 canvas,
                 scale,

@@ -306,12 +306,7 @@ impl Painter {
 
     /// Весь холст `canvas` - часть окна `zone` роли `role`.
     pub fn zone(&mut self, canvas: &Canvas, zone: Zone, role: Role) {
-        let rect = Rect {
-            left: 0.0,
-            top: 0,
-            width: canvas.area.width as f32,
-            height: canvas.area.height,
-        };
+        let rect = canvas.whole();
         self.hit(canvas, rect, Target::Zone(zone), role);
     }
 

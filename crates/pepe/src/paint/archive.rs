@@ -5,17 +5,16 @@ use super::{
     Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target,
     button::{Fill, Solid},
     hits::Role,
-    icons,
     list::visible_rows,
     row_height, size,
+    viewer::BADGE,
 };
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
 const MARGIN: f32 = 16.0;
 const BETWEEN: f32 = 12.0;
-/// Карточка: поля, плашка значка, промежуток до подписей, скругление (`radius-lg`).
+/// Карточка: поля, скругление (`radius-lg`).
 const CARD_PAD: f32 = 12.0;
-const BADGE: f32 = 36.0;
 const RADIUS: f32 = 10.0;
 /// Высота кнопки распаковки.
 const BUTTON: f32 = 28.0;
@@ -79,13 +78,7 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
         // Вкладка архива закрывает текст: под ней ничего не нажимается.
-        let whole = Rect {
-            left: 0.0,
-            top: 0,
-            width: width as f32,
-            height,
-        };
-        self.hit(canvas, whole, Target::Nothing, Role::Area);
+        self.hit(canvas, canvas.whole(), Target::Nothing, Role::Area);
         let margin = MARGIN * scale;
         let (left, right) = (margin, width as f32 - margin);
         let ring = size(1.0, scale);
@@ -101,24 +94,8 @@ impl Painter {
         let badge = size(BADGE, scale);
         let x = left + 16.0 * scale;
         let badge_top = top + size(CARD_PAD, scale) as i32;
-        canvas.round(
-            (x, x + badge as f32),
-            badge_top,
-            badge,
-            6.0 * scale,
-            theme.hover,
-        );
-        let icon = Size::S20.width(scale);
-        let icon_top = Size::S20.top(badge_top, badge, scale);
-        let at = x + (badge as f32 - icon) / 2.0;
-        self.icons.draw(
-            canvas,
-            scale,
-            Icon::Archive,
-            Size::S20,
-            (at, icon_top),
-            theme.muted,
-        );
+        let sign = (Icon::Archive, theme.dim);
+        self.icon_badge(canvas, scale, (x, badge_top), sign);
         let x = x + badge as f32 + 12.0 * scale;
         let lines = Face::Strong.line(scale) + size(2.0, scale) + Face::Small.line(scale);
         let y = badge_top + (badge as i32 - lines as i32) / 2;
@@ -191,9 +168,8 @@ impl Painter {
                 Some(at) => path.split_at(at + 1),
                 None => ("", path.as_str()),
             };
-            let sign = icons::file(name);
+            let (sign, color) = self.file_sign(name, theme.dim);
             let icon_top = Size::S16.top(y, row, scale);
-            let color = self.file_color(name, theme.dim);
             self.icons
                 .draw(&mut part, scale, sign, Size::S16, (pad, icon_top), color);
             let mut x = pad + Size::S16.width(scale) + ICON_GAP * scale;

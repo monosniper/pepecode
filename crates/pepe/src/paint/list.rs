@@ -5,7 +5,8 @@
 //! списком, значок, подпись справа, цвет второстепенного текста).
 
 use super::{Canvas, FILL_HOVER, Face, Painter, Rect, Target, blend, hits::Role, rows_from};
-use super::{Icon, Size};
+use super::{Icon, Size, draw_tinted, labels};
+use crate::syntax::Span;
 
 /// Доля `accent` поверх поверхности у выбранной строки (`snout-row`).
 const PICKED: u32 = 0x29;
@@ -155,6 +156,48 @@ impl Painter {
         x + (SIGN + SIGN_GAP) * scale
     }
 
+    /// Пишет строку кода `text` (участки подсветки `spans` в байтах, найденное `found` в
+    /// символах на подложке) моноширинным шрифтом не шире `room`; найденное правее края
+    /// сдвигает строку влево. Возвращает занятую ширину.
+    pub(super) fn code_in_row(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (text, spans, found): (&str, &[Span], (usize, usize)),
+        (x, top): (f32, i32),
+        room: f32,
+    ) -> f32 {
+        let theme = self.theme;
+        let cell = self.measure(Face::Mono, "0", scale).max(1.0);
+        let fits = (room / cell).max(0.0) as usize;
+        let skip = skip(found, fits);
+        let shown: String = text.chars().skip(skip).take(fits).collect();
+        let (from, to) = (
+            found.0.saturating_sub(skip),
+            found.1.saturating_sub(skip).min(fits),
+        );
+        if to > from {
+            let line = Face::Mono.line(scale);
+            let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
+            canvas.round((from, to), top, line, 2.0 * scale, theme.found);
+        }
+        let base = crate::fuzzy::byte(text, skip);
+        let laid = labels::label(&mut self.labels, &mut self.fonts, Face::Mono, &shown, scale);
+        let width = laid.width;
+        let tint = Some((spans, base, &theme));
+        draw_tinted(
+            canvas,
+            &mut self.fonts,
+            &mut self.glyphs,
+            laid,
+            (x, top),
+            theme.text,
+            tint,
+        );
+
+        width
+    }
+
     /// Подпись `text` начертанием `face` с правым краем `right` посередине строки с верхом
     /// `y` и высотой `height`: счётчик, клавиша, пометка. Возвращает её левый край; пустая
     /// подпись не рисуется.
@@ -194,9 +237,42 @@ impl Painter {
     }
 }
 
+/// Сколько символов строки пропустить слева, чтобы найденное `found` поместилось в `room`
+/// ячеек вместе с десятком символов после него; начало найденного не пропускается.
+fn skip(found: (usize, usize), room: usize) -> usize {
+    if found.1 <= room {
+        return 0;
+    }
+
+    (found.1 + 10).saturating_sub(room).min(found.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_in_row_stays_within_its_room() {
+        let mut painter = Painter::new();
+        let width = 400;
+        let mut pixels = vec![0; width * 30];
+        let canvas = &mut crate::paint::tests::whole(&mut pixels, width);
+        let cell = painter.measure(Face::Mono, "0", 1.0);
+        let text = "x".repeat(200);
+        let room = 20.5 * cell;
+        let wrote = painter.code_in_row(canvas, 1.0, (&text, &[], (150, 153)), (0.0, 0), room);
+        assert!(wrote <= room, "{wrote} > {room}");
+        assert!(wrote > room - cell);
+    }
+
+    #[test]
+    fn far_match_shifts_the_line_into_view() {
+        assert_eq!(skip((5, 10), 80), 0);
+        assert_eq!(skip((100, 110), 80), 40);
+        // Найденное длиннее места: видно его начало.
+        assert_eq!(skip((100, 300), 80), 100);
+        assert_eq!(crate::fuzzy::byte("аб", 1), 2);
+    }
 
     #[test]
     fn visible_rows_follow_the_fractional_top_and_stop_at_the_end() {

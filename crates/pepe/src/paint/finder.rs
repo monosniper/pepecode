@@ -3,11 +3,10 @@
 //! строки.
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, Zone, draw_tinted,
+    Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, Zone,
     field::{Frame, Look},
     float::{FOOT, Lift},
     hits::Role,
-    icons, labels,
     list::{ListRow, Mark, Under, list_part, visible_rows},
     size,
 };
@@ -320,29 +319,8 @@ impl Painter {
             (at, name_top, name_row),
             None,
         );
-        // Строка запроса: значок, поле, черта под ней.
-        let query = rect.top + size(NAME_ROW, scale) as i32;
-        let height = size(QUERY, scale);
-        let icon_top = Size::S16.top(query, height, scale);
-        let icon = rect.left + 16.0 * scale;
-        self.icons.draw(
-            canvas,
-            scale,
-            Icon::Search,
-            Size::S16,
-            (icon, icon_top),
-            theme.dim,
-        );
         let spot = self.finder_field(scale, (canvas.area, true, view.count));
-        let look = Look {
-            id: 0,
-            focus: true,
-            error: false,
-        };
-        self.input_field(canvas, scale, spot, view.input, look);
-        let ring = size(1.0, scale);
-        let rule = query + (height - ring) as i32;
-        canvas.fill(rect.left, rect.right(), rule, ring, self.raised_hair());
+        self.query_bar(canvas, scale, spot, (Icon::Search, ""), view.input);
         // Список.
         let pitch = size(TALL + ROW_GAP, scale);
         let tall = size(TALL, scale);
@@ -386,8 +364,7 @@ impl Painter {
                 },
             );
             let faint = ink.faint;
-            let sign = icons::file(row.name);
-            let color = self.file_color(row.name, faint);
+            let (sign, color) = self.file_sign(row.name, faint);
             let x = self.row_icon(list, scale, sign, (sides.0 + 8.0 * scale, y, tall), color);
             let top = Face::Plain.centered(y, tall, scale);
             let room = sides.1 - 8.0 * scale - x;
@@ -426,12 +403,7 @@ impl Painter {
         let canvas = &mut canvas.above(Layer::Modal);
         // Затемнённый редактор вокруг окна не наводится; нажатие мимо окна закрывает его и
         // срабатывает как обычное.
-        let whole = Rect {
-            left: 0.0,
-            top: 0,
-            width: canvas.area.width as f32,
-            height: canvas.area.height,
-        };
+        let whole = canvas.whole();
         self.hit(canvas, whole, Target::Nothing, Role::Area);
         self.float(canvas, scale, rect, Lift::High);
         // Шапка: название и клавиша.
@@ -560,8 +532,7 @@ impl Painter {
             let faint = ink.faint;
             match (view.row_at)(index) {
                 GrepRow::File { name, dir, count } => {
-                    let sign = icons::file(name);
-                    let color = self.file_color(name, faint);
+                    let (sign, color) = self.file_sign(name, faint);
                     let x = self.row_icon(
                         canvas_list,
                         scale,
@@ -603,10 +574,9 @@ impl Painter {
                     let at = (column - 12.0 * scale - width, small);
                     self.write(canvas_list, scale, Face::Small, &number, at, faint);
                     let room = sides.1 - 8.0 * scale - column;
-                    let mut clip =
-                        canvas_list.part(0, 0, (sides.1 - 8.0 * scale) as usize, usize::MAX);
                     let top = Face::Mono.centered(y, row, scale);
-                    self.grep_code(&mut clip, scale, (text, colors, found), (column, top), room);
+                    let code = (text, colors, found);
+                    self.code_in_row(canvas_list, scale, code, (column, top), room);
                 }
             }
         }
@@ -617,44 +587,6 @@ impl Painter {
             frame.foot,
             &[("Enter", "открыть"), ("Shift+Enter", "в соседней панели")],
             aside,
-        );
-    }
-
-    /// Строка кода `text` найденного: участки подсветки `colors` (байты), найденное `found`
-    /// (символы) на подложке; найденное правее края сдвигает строку влево.
-    fn grep_code(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (text, colors, found): (&str, &[crate::syntax::Span], (usize, usize)),
-        (x, top): (f32, i32),
-        room: f32,
-    ) {
-        let theme = self.theme;
-        let cell = self.measure(Face::Mono, "0", scale).max(1.0);
-        let fits = (room / cell).max(0.0) as usize;
-        let skip = skip(found, fits);
-        let shown: String = text.chars().skip(skip).take(fits + 1).collect();
-        let (from, to) = (
-            found.0.saturating_sub(skip),
-            found.1.saturating_sub(skip).min(fits),
-        );
-        if to > from {
-            let line = Face::Mono.line(scale);
-            let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
-            canvas.round((from, to), top, line, 2.0 * scale, theme.found);
-        }
-        let base = crate::fuzzy::byte(text, skip);
-        let laid = labels::label(&mut self.labels, &mut self.fonts, Face::Mono, &shown, scale);
-        let tint = Some((colors, base, &theme));
-        draw_tinted(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            (x, top),
-            theme.text,
-            tint,
         );
     }
 
@@ -788,16 +720,6 @@ impl Painter {
     }
 }
 
-/// Сколько символов строки пропустить слева, чтобы найденное `found` поместилось в `room`
-/// ячеек вместе с десятком символов после него; начало найденного не пропускается.
-pub(super) fn skip(found: (usize, usize), room: usize) -> usize {
-    if found.1 <= room {
-        return 0;
-    }
-
-    (found.1 + 10).saturating_sub(room).min(found.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -886,14 +808,5 @@ mod tests {
         let y = f64::from(files.list) + 37.0 * 1.5;
         let x = f64::from(files.rect.left) + 50.0;
         assert_eq!(at(&painter, (x, y)), Some(Target::Line(1)));
-    }
-
-    #[test]
-    fn far_match_shifts_the_line_into_view() {
-        assert_eq!(skip((5, 10), 80), 0);
-        assert_eq!(skip((100, 110), 80), 40);
-        // Найденное длиннее места: видно его начало.
-        assert_eq!(skip((100, 300), 80), 100);
-        assert_eq!(crate::fuzzy::byte("аб", 1), 2);
     }
 }

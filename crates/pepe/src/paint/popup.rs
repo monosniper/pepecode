@@ -4,7 +4,6 @@ use super::Icon;
 use super::{
     Area, Canvas, Face, Layer, Painter, Rect, Target,
     button::Ghost,
-    draw_tinted,
     float::{FOOT, Lift},
     hits::Role,
     labels,
@@ -35,12 +34,12 @@ const KEY_GAP: f32 = 24.0;
 
 /// Знак в начале строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sign {
+pub enum Sign<'a> {
     None,
     /// Значок набора.
     Icon(Icon),
-    /// Значок типа файла и тип для цвета.
-    File(Icon, Option<crate::theme::FileKind>),
+    /// Значок типа файла с этим именем.
+    File(&'a str),
     /// Буква вида варианта дополнения в рамке своего цвета.
     Kind(char, u32),
 }
@@ -55,7 +54,7 @@ pub struct PopRow<'a> {
     pub key: &'a str,
     /// Совпавшие с набранным символы `text` и `sub`: подчёркнуты.
     pub marks: (&'a [usize], &'a [usize]),
-    pub sign: Sign,
+    pub sign: Sign<'a>,
     /// `text` - код: участки подсветки и найденное имя (символы).
     pub code: Option<(&'a [Span], (usize, usize))>,
 }
@@ -161,19 +160,8 @@ impl Painter {
         };
         let width = width.min(area.width as f32);
         let height = (above + below) as usize + shown * row;
-        let left = (view.at.0 as f32).min(area.width as f32 - width).max(0.0);
-        let line = super::line_height(scale) as i32;
-        let below_at = view.at.1 as i32;
-        let top = match below_at + height as i32 <= area.height as i32 {
-            true => below_at,
-            false => (below_at - line - height as i32).max(0),
-        };
-        let rect = Rect {
-            left,
-            top,
-            width,
-            height,
-        };
+        let rect = super::float::anchor(scale, view.at, (width, height), area, (0, 0.0));
+        let Rect { left, top, .. } = rect;
         // Переключатели - справа в шапке, по порядку слева направо.
         let mut filters = Vec::new();
         if let Look::Places {
@@ -360,11 +348,9 @@ impl Painter {
         let faint = ink.faint;
         match row.sign {
             Sign::None => {}
-            Sign::Icon(sign) | Sign::File(sign, _) => {
-                let color = match row.sign {
-                    Sign::File(_, Some(kind)) => theme.files[kind as usize],
-                    _ => faint,
-                };
+            Sign::Icon(sign) => x = self.row_icon(canvas, scale, sign, (x, y, height), faint),
+            Sign::File(name) => {
+                let (sign, color) = self.file_sign(name, faint);
                 x = self.row_icon(canvas, scale, sign, (x, y, height), color);
             }
             Sign::Kind(letter, color) => {
@@ -469,51 +455,6 @@ impl Painter {
                 }
             }
         }
-    }
-
-    /// Пишет строку кода `text` (участки подсветки `spans`, найденное `found` на подложке)
-    /// моноширинным мелким шрифтом не шире `room`; найденное правее края сдвигает строку
-    /// влево. Возвращает занятую ширину.
-    fn code_in_row(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (text, spans, found): (&str, &[Span], (usize, usize)),
-        (x, top): (f32, i32),
-        room: f32,
-    ) -> f32 {
-        let theme = self.theme;
-        let cell = self.measure(Face::Mono, "0", scale).max(1.0);
-        let fits = (room / cell) as usize;
-        let skip = super::finder::skip(found, fits);
-        let shown: String = text.chars().skip(skip).take(fits).collect();
-        let (from, to) = (
-            found.0.saturating_sub(skip),
-            found.1.saturating_sub(skip).min(fits),
-        );
-        let line = Face::Mono.line(scale);
-        if to > from {
-            let (from, to) = (x + from as f32 * cell, x + to as f32 * cell);
-            canvas.round((from, to), top, line, 2.0 * scale, theme.found);
-        }
-        let base = text
-            .char_indices()
-            .nth(skip)
-            .map_or(text.len(), |(at, _)| at);
-        let laid = labels::label(&mut self.labels, &mut self.fonts, Face::Mono, &shown, scale);
-        let width = laid.width;
-        let tint = Some((spans, base, &theme));
-        draw_tinted(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            (x, top),
-            theme.text,
-            tint,
-        );
-
-        width
     }
 
     /// Подчёркивает розовой чертой символы `marks` подписи `text` начертания `face`, написанной

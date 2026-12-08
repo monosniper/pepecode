@@ -2,7 +2,9 @@
 //! поиска по проекту; общие части окошек: клавиша-подсказка, подвал с клавишами.
 
 use super::{
-    Canvas, FILL_ACTIVE, FILL_HOVER, Face, Layer, Painter, Rect, blend, canvas::Mask, hits::Tip,
+    Area, Canvas, FILL_ACTIVE, FILL_HOVER, Face, Layer, Painter, Rect, Target, blend,
+    canvas::Mask,
+    hits::{Role, Tip},
     size,
 };
 
@@ -74,6 +76,34 @@ const FOOT_PAD: f32 = 12.0;
 const FOOT_GAP: f32 = 12.0;
 /// Сколько масок тени помнит отрисовщик: окошек на экране одновременно немного.
 const SHADOWS: usize = 4;
+
+/// Место окошка `width` на `height` у точки `at` в области `area`: под точкой через `away`,
+/// а если не влезает - над строкой с точкой; левый край у точки, не ближе `margin` к краям.
+pub(super) fn anchor(
+    scale: f32,
+    at: (f64, f64),
+    (width, height): (f32, usize),
+    area: Area,
+    (away, margin): (i32, f32),
+) -> Rect {
+    let room = area.width as f32 - width;
+    let left = (at.0 as f32)
+        .min(room - margin)
+        .max(margin.min(room).max(0.0));
+    let below = at.1 as i32 + away;
+    let line = super::line_height(scale) as i32;
+    let top = match below + height as i32 <= area.height as i32 {
+        true => below,
+        false => (at.1 as i32 - line - height as i32 - away).max(0),
+    };
+
+    Rect {
+        left,
+        top,
+        width,
+        height,
+    }
+}
 
 /// Яркость цвета 0x00RRGGBB от 0 до 255.
 fn luma(color: u32) -> u32 {
@@ -173,6 +203,19 @@ impl Painter {
             .apply(canvas, color, (x as i32, rect.top));
     }
 
+    /// Подложка открытого окошка `rect`: весь холст в карте кадра - `outside`, вокруг окошка
+    /// затемнение.
+    pub(super) fn backdrop(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        rect: Rect,
+        outside: Target,
+    ) {
+        self.hit(canvas, canvas.whole(), outside, Role::Area);
+        self.scrim(canvas, scale, Some((rect, Lift::High)));
+    }
+
     /// Затемняет область `canvas`, кроме окна `hole` возвышения `lift` (`bg-scrim`).
     pub(super) fn scrim(&self, canvas: &mut Canvas, scale: f32, hole: Option<(Rect, Lift)>) {
         let alpha = if self.dark() { SCRIM.0 } else { SCRIM.1 };
@@ -243,7 +286,7 @@ impl Painter {
     }
 
     /// Плашка-подсказка (`Lift::Chip`) с левым верхним углом `at`: текст `text` начертанием
-    /// `face` и приглушённая подпись `hint` через промежуток.
+    /// `face` и приглушённая подпись `hint` через промежуток (пустая не рисуется).
     pub(super) fn chip(
         &mut self,
         canvas: &mut Canvas,
@@ -252,7 +295,12 @@ impl Painter {
         (face, text): (Face, &str),
         hint: &str,
     ) {
-        let (pad, space) = (CHIP_PAD * scale, CHIP_GAP * scale);
+        let pad = CHIP_PAD * scale;
+        let space = if hint.is_empty() {
+            0.0
+        } else {
+            CHIP_GAP * scale
+        };
         let wide =
             self.measure(face, text, scale) + space + self.measure(Face::Caption, hint, scale);
         let tall = size(CHIP, scale);
@@ -352,6 +400,61 @@ mod tests {
         assert!((0x7c..=0x80).contains(&(at(&pixels, 2, 2) & 0xff)));
         // Угол дыры скруглён: его самый край затемнён.
         assert!(at(&pixels, 20, 20) & 0xff < 0xff);
+    }
+
+    #[test]
+    fn anchor_puts_the_window_below_the_point_or_above_its_line() {
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 400,
+            height: 300,
+        };
+        let line = crate::paint::line_height(1.0) as i32;
+        let below = anchor(1.0, (390.0, 100.0), (100.0, 50), area, (4, 8.0));
+        assert_eq!((below.left, below.top), (292.0, 104));
+        let above = anchor(1.0, (0.0, 280.0), (100.0, 50), area, (4, 8.0));
+        assert_eq!((above.left, above.top), (8.0, 280 - line - 50 - 4));
+        // Шире области: у левого края.
+        let wide = anchor(1.0, (50.0, 0.0), (500.0, 50), area, (0, 0.0));
+        assert_eq!((wide.left, wide.top), (0.0, 0));
+    }
+
+    #[test]
+    fn backdrop_takes_the_whole_canvas_and_darkens_around_the_window() {
+        let mut painter = Painter::new();
+        let width = 100;
+        let mut pixels = vec![0xffffff_u32; width * 100];
+        let rect = Rect {
+            left: 30.0,
+            top: 30,
+            width: 40.0,
+            height: 40,
+        };
+        painter.begin();
+        let canvas = &mut crate::paint::tests::whole(&mut pixels, width);
+        painter.backdrop(canvas, 1.0, rect, Target::Info);
+        assert_eq!(
+            painter.hits().at((2.0, 2.0)).map(|hit| hit.target),
+            Some(Target::Info)
+        );
+        assert_eq!(pixels[50 * width + 50], 0xffffff);
+        assert!(pixels[2 * width + 2] & 0xff < 0xff);
+    }
+
+    #[test]
+    fn chip_without_hint_is_as_wide_as_its_text() {
+        let mut painter = Painter::new();
+        let theme = painter.theme;
+        let width = 300;
+        let mut pixels = vec![theme.chrome; width * 40];
+        let canvas = &mut crate::paint::tests::whole(&mut pixels, width);
+        painter.chip(canvas, 1.0, (10.0, 8), (Face::Small, "1920 × 1080"), "");
+        let text = painter.measure(Face::Small, "1920 × 1080", 1.0);
+        let right = (10.0 + text + 2.0 * CHIP_PAD).round() as usize;
+        let row = 20 * width;
+        assert_eq!(pixels[row + right - 2], theme.raised);
+        assert_ne!(pixels[row + right + 4], theme.raised);
     }
 
     #[test]
