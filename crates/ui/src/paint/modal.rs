@@ -4,11 +4,11 @@
 //! кнопок: тихие и опасная слева, вторичная и основная справа, выбранная клавишами - в кольце.
 
 use super::{
-    Area, Canvas, FILL_HOVER, Face, Icon, Layer, Painter, Rect, Size, Target, blend,
-    button::{Fill, Ghost, Solid},
-    float::Lift,
-    hits,
-    list::{ListRow, Mark, Under},
+    FILL_HOVER, Face, Painter, Rect,
+    kit::{
+        self, Area, Canvas, Fill, Ghost, Icon, Layer, Lift, ListRow, Mark, Size, Solid, Target,
+        Under, blend,
+    },
     size,
 };
 
@@ -262,7 +262,7 @@ impl Painter {
             canvas,
             grip,
             Target::Modal(ModalSpot::Head),
-            hits::Role::Drag,
+            kit::Role::Drag,
         );
         let mut title_left = x;
         if dialog.warning {
@@ -291,7 +291,7 @@ impl Painter {
                 radius: 4.0,
                 surface: theme.raised,
                 target: Target::Modal(ModalSpot::Close),
-                role: hits::Role::Button,
+                role: kit::Role::Button,
                 disabled: false,
             };
             self.icon_button(canvas, scale, (Icon::X, theme.dim), ghost, false);
@@ -346,7 +346,7 @@ impl Painter {
                         radius: 6.0,
                         surface: theme.raised,
                         target,
-                        role: hits::Role::Button,
+                        role: kit::Role::Button,
                         disabled: false,
                     };
                     let color = self.ghost(canvas, scale, ghost, false, theme.text);
@@ -414,7 +414,7 @@ impl Painter {
                 hit: rect,
                 fill: rect,
                 target,
-                role: hits::Role::Toggle,
+                role: kit::Role::Toggle,
                 mark,
                 under: Under::Inset,
             };
@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(place.buttons[0].left, place.rect.left + PAD_SIDE);
         let mut pixels = vec![0; 1000 * 700];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 1000);
-        painter.zone(&canvas, super::super::Zone::Pane, hits::Role::Text);
+        painter.zone(&canvas, super::super::Zone::Pane, kit::Role::Text);
         painter.modal(&mut canvas, 1.0, &dialog);
         let y = f64::from(primary.top) + 10.0;
         let hit = |x: f32| painter.hits().at((f64::from(x), y)).map(|hit| hit.target);
@@ -615,7 +615,7 @@ mod tests {
         };
         // Шапку тянут, кнопка закрытия в ней нажимается; кнопки - на сдвинутом месте.
         let head = (place.rect.left + 120.0, place.rect.top + 10);
-        let drag = (Target::Modal(ModalSpot::Head), hits::Role::Drag);
+        let drag = (Target::Modal(ModalSpot::Head), kit::Role::Drag);
         assert_eq!(hit(head.0, head.1), Some(drag));
         let close = place.rect.right() - PAD_SIDE;
         let close_hit = hit(close, place.rect.top + PAD_TOP as i32 + 10);

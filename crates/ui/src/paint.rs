@@ -25,23 +25,13 @@ use crate::{
 mod archive;
 mod blame;
 mod branches;
-mod button;
-mod canvas;
-mod chip;
-mod field;
 mod findbar;
 mod finder;
-mod float;
-mod focus_ring;
 mod form;
-mod hits;
-pub(crate) mod icons;
 mod image;
 mod info;
-mod kbd;
-mod labels;
+mod kit;
 mod layout;
-mod list;
 mod markdown;
 mod modal;
 mod pdf;
@@ -58,17 +48,14 @@ mod welcome;
 
 pub use archive::{ArchiveSheet, archive_rows};
 pub use branches::{BranchLine, BranchesView};
-pub(crate) use canvas::blend;
-pub(crate) use canvas::wave;
-pub use canvas::{Area, Canvas};
-pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, ROW as FORM_ROW, Spot, form_area};
-pub(crate) use hits::Layer;
-pub use hits::{Aim, Hits, Target, Tip, Zone};
-pub use icons::{Icon, Size, file as file_icon};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
+pub use kit::{
+    Aim, Area, Canvas, FieldSpot, Hits, Icon, Input, Size, Target, Tip, Zone, file_icon,
+};
+pub(crate) use kit::{Layer, blend, wave};
 pub use layout::{Grip, Halves, Layout, layout, pane_gap, panel_width};
 pub use modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use pdf::{PdfPages, PdfStrip};
@@ -289,9 +276,9 @@ pub struct Painter {
     /// Масштаб и ширина символа при нём.
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
-    labels: labels::Labels,
+    labels: kit::Labels,
     /// Растры значков при текущем масштабе.
-    icons: icons::Rasters,
+    icons: kit::Rasters,
     theme: Theme,
     /// Файлы с замечаниями по порядку путей и есть ли ошибка: их имена во вкладках и в дереве
     /// подчёркнуты волной цвета худшего уровня.
@@ -314,14 +301,14 @@ pub struct Painter {
     /// Нарисованная область картинки.
     scaled: image::Scaled,
     /// Маски теней по их ключу.
-    shadows: Vec<(ShadowKey, canvas::Mask)>,
+    shadows: Vec<(ShadowKey, kit::Mask)>,
     /// Адреса ссылок описания нарисованной подсказки по порядку.
     info_links: Vec<String>,
 }
 
 /// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
 /// ли тема.
-type ShadowKey = ((u32, usize, u32), float::Lift, f32, bool);
+type ShadowKey = ((u32, usize, u32), kit::Lift, f32, bool);
 
 /// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
 /// строки. По ширине символа из ключа поиск места под точкой сходится с разложенным.
@@ -353,8 +340,8 @@ impl Painter {
             other_rows: (HashMap::new(), (0, 0.0, 0, 0.0)),
             rows_right: false,
             cell: (0.0, 0.0),
-            labels: labels::Labels::default(),
-            icons: icons::Rasters::default(),
+            labels: kit::Labels::default(),
+            icons: kit::Rasters::default(),
             theme: Theme::DARK,
             flagged: Arc::default(),
             favicon: None,
@@ -597,7 +584,7 @@ impl Painter {
         (x, y): (f32, i32),
         color: u32,
     ) -> f32 {
-        let laid = labels::label(&mut self.labels, &mut self.fonts, face, text, scale);
+        let laid = kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
         draw(canvas, &mut self.fonts, &mut self.glyphs, laid, x, y, color);
 
         laid.width
@@ -605,7 +592,7 @@ impl Painter {
 
     /// Ширина подписи `text` начертанием `face`: из того же кэша, что и `write`.
     fn measure(&mut self, face: Face, text: impl AsRef<str>, scale: f32) -> f32 {
-        labels::label(&mut self.labels, &mut self.fonts, face, text, scale).width
+        kit::label(&mut self.labels, &mut self.fonts, face, text, scale).width
     }
 }
 

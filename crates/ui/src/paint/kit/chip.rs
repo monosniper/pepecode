@@ -1,6 +1,7 @@
 //! Плашка-подсказка (`Lift::Chip`) и подсказка кнопки под указателем из карты кадра.
 
-use super::{Canvas, Face, Layer, Painter, Rect, float::Lift, hits::Tip, size};
+use super::{Canvas, Layer, float::Lift, hits::Tip};
+use crate::paint::{Face, Painter, Rect, size};
 
 /// Плашка-подсказка: высота, поля, промежуток между текстом и подписью.
 pub(crate) const CHIP: f32 = 24.0;
@@ -10,7 +11,7 @@ const CHIP_GAP: f32 = 6.0;
 impl Painter {
     /// Плашка-подсказка (`Lift::Chip`) с левым верхним углом `at`: текст `text` начертанием
     /// `face` и приглушённая подпись `hint` через промежуток (пустая не рисуется).
-    pub(super) fn chip(
+    pub(in crate::paint) fn chip(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -99,7 +100,7 @@ mod tests {
             painter.hover(if lit { Target::Rail } else { Target::Nothing });
             painter.begin();
             let canvas = &mut crate::paint::tests::whole(pixels, width);
-            painter.hit(canvas, rect, Target::Rail, crate::paint::hits::Role::Button);
+            painter.hit(canvas, rect, Target::Rail, crate::paint::kit::Role::Button);
             let tip = Tip::Button {
                 name: "Файлы",
                 key: "· Alt+1",

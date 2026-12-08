@@ -8,14 +8,13 @@ use std::{
 use pepe_core::Tree;
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Input, Painter, Rect, Target,
-    button::Ghost,
-    field::{Frame, Look},
-    hits::{Role, Tip},
+    Face, Painter, Rect,
+    kit::{
+        Area, Canvas, FieldSpot, Frame, Ghost, Icon, Input, ListRow, Look, Mark, Role, Size,
+        Target, Tip, Under, visible_rows,
+    },
     layout::SPACE,
-    list::{ListRow, Mark, Under, visible_rows},
 };
-use super::{Icon, Size};
 
 /// Место значка в строке и промежуток после значка или стрелки.
 const ICON: f32 = 16.0;

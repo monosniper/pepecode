@@ -5,10 +5,8 @@
 use std::path::PathBuf;
 
 use super::{
-    Area, Canvas, Face, Icon, Painter, Rect, Target, blend,
-    button::{Fill, Ghost, Solid},
-    hits::Role,
-    list::{ListRow, Mark, Under},
+    Face, Painter, Rect,
+    kit::{Area, Canvas, Fill, Ghost, Icon, ListRow, Mark, Role, Solid, Target, Under, blend},
     size,
     title::shrink,
 };

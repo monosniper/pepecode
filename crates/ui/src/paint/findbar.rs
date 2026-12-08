@@ -2,8 +2,9 @@
 //! ввода, счётчик найденного, кнопки к предыдущему, следующему и закрытия.
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Icon, Layer, Painter, Rect, Size, Target, button::Ghost,
-    field::Look, float::Lift, hits::Role, size,
+    Face, Painter, Rect,
+    kit::{Area, Canvas, FieldSpot, Ghost, Icon, Layer, Lift, Look, Role, Size, Target},
+    size,
 };
 
 /// Размеры при масштабе 1 (`pc-search.is-floating`): ширина и высота окошка, поля слева и
@@ -177,7 +178,7 @@ mod tests {
         painter.zone(
             &canvas,
             super::super::Zone::Pane,
-            super::super::hits::Role::Text,
+            super::super::kit::Role::Text,
         );
         painter.findbar(&mut canvas, 1.0, input, None);
         let middle = |rect: Rect| {

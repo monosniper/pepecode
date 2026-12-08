@@ -5,14 +5,13 @@
 //! Подписи - Onest по измеренной ширине.
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Input, Layer, Painter, Rect, Target, Zone, blend,
-    button::Ghost,
-    field::{Frame as FieldFrame, Look},
-    float::Lift,
-    hits::Role,
+    Face, Painter, Rect,
+    kit::{
+        Area, Canvas, FieldSpot, Frame as FieldFrame, Ghost, Icon, Input, Layer, Lift, Look, Role,
+        Size, Target, Zone, blend,
+    },
     size,
 };
-use super::{Icon, Size};
 
 /// Чем управляет строка экрана.
 pub enum Control {

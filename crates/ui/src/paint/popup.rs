@@ -1,14 +1,11 @@
 //! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
-use super::Icon;
 use super::{
-    Area, Canvas, Face, Layer, Painter, Rect, Target,
-    button::Ghost,
-    float::Lift,
-    hits::Role,
-    labels,
-    list::FOOT,
-    list::{ListRow, Mark, NOTHING, Under, list_part, visible_rows},
+    Face, Painter, Rect,
+    kit::{
+        self, Area, Canvas, FOOT, Ghost, Icon, Layer, Lift, ListRow, Mark, NOTHING, Role, Target,
+        Under, list_part, visible_rows,
+    },
     size,
 };
 use crate::syntax::Span;
@@ -161,7 +158,7 @@ impl Painter {
         };
         let width = width.min(area.width as f32);
         let height = (above + below) as usize + shown * row;
-        let rect = super::float::anchor(scale, view.at, (width, height), area, (0, 0.0));
+        let rect = super::kit::anchor(scale, view.at, (width, height), area, (0, 0.0));
         let Rect { left, top, .. } = rect;
         // Переключатели - справа в шапке, по порядку слева направо.
         let mut filters = Vec::new();
@@ -473,7 +470,7 @@ impl Painter {
         if marks.is_empty() {
             return;
         }
-        let laid = labels::label(&mut self.labels, &mut self.fonts, face, text, scale);
+        let laid = kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
         let stops = &laid.stops;
         let under = top + laid.baseline.round() as i32 + size(3.0, scale) as i32 - 1;
         let thick = size(1.0, scale);

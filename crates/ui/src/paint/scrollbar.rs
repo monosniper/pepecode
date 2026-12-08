@@ -1,6 +1,9 @@
 //! Полоса прокрутки редактора: черта, ползунок, отметки строки курсора и замечаний.
 
-use super::*;
+use super::{
+    kit::{self},
+    *,
+};
 
 /// Ширина полосы прокрутки у правого края кадра и ширина ползунка посередине неё.
 const BAR_WIDTH: f32 = 14.0;
@@ -67,7 +70,7 @@ impl Painter {
                 width: right - track,
                 height,
             };
-            self.hit(canvas, bar, Target::Scrollbar, hits::Role::Scrollbar);
+            self.hit(canvas, bar, Target::Scrollbar, kit::Role::Scrollbar);
         }
         canvas.fill(track + inset, right - inset, caret, thick, theme.accent);
         // Ошибки поверх предупреждений; отметка ловит указатель на полосу шире себя.
@@ -85,12 +88,12 @@ impl Painter {
                     width: right - left,
                     height: thick + 2 * reach,
                 };
-                let tip = hits::Tip::Problem {
+                let tip = kit::Tip::Problem {
                     text: start.text.clone(),
                     error,
                 };
                 let target = Target::Mark(start.line);
-                self.hit_tip(canvas, place, target, hits::Role::Marker, tip);
+                self.hit_tip(canvas, place, target, kit::Role::Marker, tip);
             }
         }
     }

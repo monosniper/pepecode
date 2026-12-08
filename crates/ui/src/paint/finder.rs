@@ -3,15 +3,13 @@
 //! строки.
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, Zone,
-    field::{Frame, Look},
-    float::Lift,
-    hits::Role,
-    list::FOOT,
-    list::{ListRow, Mark, Under, list_part, visible_rows},
+    Face, Painter, Rect,
+    kit::{
+        Area, Canvas, FOOT, FieldSpot, Frame, Icon, Layer, Lift, ListRow, Look, Mark, Role, Size,
+        Target, Under, Zone, list_part, visible_rows,
+    },
     size,
 };
-use super::{Icon, Size};
 
 /// Окно поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, строка
 /// запроса, отступ списка, строка списка и промежуток между строками, наибольшее число строк.

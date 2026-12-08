@@ -1,7 +1,10 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
 //! редактор.
 
-use super::{Canvas, Face, Icon, Painter, Rect, Size, Target, blend, button::Ghost, hits::Role};
+use super::{
+    Face, Painter, Rect,
+    kit::{Canvas, Ghost, Icon, Role, Size, Target, blend},
+};
 use crate::picture::Picture;
 
 /// Высота заголовка (`size-titlebar`).

@@ -1,8 +1,10 @@
 //! Текст редактора: раскладка видимых строк, фон, подчёркивания, колонка номеров с её
 //! знаками и геометрия попадания указателя в текст и в знаки.
 
-use super::*;
-use super::{Icon, Size};
+use super::{
+    kit::{self, Icon, Size},
+    *,
+};
 
 /// Разложенное окно строки файла.
 pub(super) struct Row {
@@ -320,7 +322,7 @@ pub(super) fn margin(
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
     at: &OnScreen,
     (editor, decor): (&Editor, &Decor),
-    (theme, icons, lit): (&Theme, &mut super::icons::Rasters, bool),
+    (theme, icons, lit): (&Theme, &mut super::kit::Rasters, bool),
     scale: f32,
 ) {
     let (index, top, height) = (at.index, at.top, at.height);
@@ -465,7 +467,7 @@ impl Painter {
             width: width as f32,
             height,
         };
-        self.hit(canvas, whole, Target::Text, hits::Role::Text);
+        self.hit(canvas, whole, Target::Text, kit::Role::Text);
         // Знаки у номеров строк и плашки свёрнутого: места в карте после строк.
         let mut spots = Vec::new();
         let Self {
@@ -562,7 +564,7 @@ impl Painter {
             let ends = buffer.line_len(index) <= row.from + row.limit;
             if let Some(more) = folded_more(editor, index).filter(|_| ends) {
                 let left = at.stop(usize::MAX) + cell;
-                let laid = labels::label(labels, fonts, Face::Code, more, scale);
+                let laid = kit::label(labels, fonts, Face::Code, more, scale);
                 draw(canvas, fonts, glyphs, laid, left, at.top, theme.dim);
             }
             // Подпись строки стоит после её конца, если конец строки попал в разложенное окно.
@@ -571,7 +573,7 @@ impl Painter {
             {
                 let folded = folded_more(editor, index);
                 let left = note_left(at.stop(usize::MAX), cell, folded.as_deref(), scale);
-                let laid = labels::label(labels, fonts, Face::Caption, text.as_str(), scale);
+                let laid = kit::label(labels, fonts, Face::Caption, text.as_str(), scale);
                 let top = Face::Caption.centered(at.top, line_height, scale);
                 draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
             }
@@ -586,7 +588,7 @@ impl Painter {
             margin(canvas, painter, &at, (editor, decor), theme, scale);
         }
         for (rect, target) in spots {
-            self.hit(canvas, rect, target, hits::Role::Button);
+            self.hit(canvas, rect, target, kit::Role::Button);
         }
     }
 
@@ -1319,7 +1321,7 @@ pub(super) mod tests {
         // Номера 44, знак реализаций 18, git-полоса 8, свёртка 14, отступ 6.
         assert!(height > 30);
         let at = |x, y| painter.hits().at((x, y)).map(|hit| (hit.target, hit.role));
-        let (sign, text) = (hits::Role::Button, hits::Role::Text);
+        let (sign, text) = (kit::Role::Button, kit::Role::Text);
         assert_eq!(at(77.0, 10.0), Some((Target::Fold(0), sign)));
         assert_eq!(at(69.0, 10.0), Some((Target::Text, text)));
         assert_eq!(at(85.0, 10.0), Some((Target::Text, text)));

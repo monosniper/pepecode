@@ -1,8 +1,11 @@
 //! Общие части вкладок просмотра: полоса над просмотром (имя, сведения, кнопки), пилюля
 //! сведений в углу и надпись посреди просмотра (нетекстовый файл, ход и ошибки загрузки).
 
-use super::Icon;
-use super::{Canvas, Face, Painter, Rect, Target, button::Ghost, hits::Role, icons::BADGE, size};
+use super::{
+    Face, Painter, Rect,
+    kit::{BADGE, Canvas, Ghost, Icon, Role, Target},
+    size,
+};
 
 /// Высота полосы над просмотром (`size-head`).
 pub(crate) const VIEW_BAR: f32 = 36.0;

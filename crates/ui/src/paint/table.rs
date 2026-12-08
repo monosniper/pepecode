@@ -3,7 +3,11 @@
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Face, Painter, size};
+use super::{
+    Face, Painter,
+    kit::{Area, Canvas},
+    size,
+};
 use crate::{
     syntax::Class,
     table::{NARROW, Shape, cells},

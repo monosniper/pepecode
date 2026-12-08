@@ -5,8 +5,12 @@ use std::{collections::HashSet, path::PathBuf};
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Face, Painter, Rect, Target, hits::Role, layout::SPACE, tree::GAP};
-use super::{Icon, Size, float::Lift};
+use super::{
+    Face, Painter, Rect,
+    kit::{Area, Canvas, Icon, Lift, Role, Size, Target},
+    layout::SPACE,
+    tree::GAP,
+};
 
 /// Отступ над верхним рядом вкладок.
 const TABS_TOP: f32 = 6.0;

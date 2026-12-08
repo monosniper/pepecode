@@ -2,7 +2,8 @@
 //! курсором, рамка по состоянию (`pc-field`: покой, наведение, фокус) и попадание указателя.
 //! Поле само оставляет своё место в карте кадра с текстовым указателем.
 
-use super::{Canvas, Face, Icon, Painter, Rect, Size, Target, hits::Role, labels, size};
+use super::{Canvas, Icon, Size, Target, hits::Role, labels};
+use crate::paint::{Face, Painter, Rect, size};
 
 /// Курсор поля - брусок шириной 2.
 const CARET: f32 = 2.0;
@@ -47,7 +48,7 @@ pub(crate) struct Look {
 impl Painter {
     /// Строка набора окошка на месте поля `spot`: значок `icon`, поле в фокусе с надписью
     /// `empty` у пустого, волосяная черта под строкой.
-    pub(super) fn query_bar(
+    pub(in crate::paint) fn query_bar(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -82,7 +83,7 @@ impl Painter {
     /// Рисует поле `input` на месте `spot` и оставляет его в карте кадра: рамку по состоянию
     /// (покой - `control`, под указателем - `dim`, фокус `look` - `accent` с мягким кольцом,
     /// ошибка - `error`), выделение на подложке, курсор - только в фокусе.
-    pub(super) fn input_field(
+    pub(in crate::paint) fn input_field(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -139,7 +140,7 @@ impl Painter {
             clip.fill(origin + from, origin + to, y, line, theme.selection);
         }
         let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
-        super::draw(
+        crate::paint::draw(
             &mut clip,
             &mut self.fonts,
             &mut self.glyphs,

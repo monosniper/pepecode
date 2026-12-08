@@ -3,7 +3,11 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{Canvas, Face, Painter, Rect, Target, float::Lift, hits::Role, size};
+use super::{
+    Face, Painter, Rect,
+    kit::{Canvas, Lift, Role, Target},
+    size,
+};
 use crate::picture::Picture;
 
 /// Страницы PDF для отрисовки.

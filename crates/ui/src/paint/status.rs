@@ -1,7 +1,10 @@
 //! Строка статуса: путь файла, счётчики замечаний, сообщение, фоновая работа, строка ввода,
 //! пункты справа и позиция курсора.
 
-use super::*;
+use super::{
+    kit::{self},
+    *,
+};
 
 /// Строка статуса для отрисовки.
 #[derive(Clone, Copy)]
@@ -186,7 +189,7 @@ impl Painter {
         }
         if let Some(input) = status.input {
             let spot = self.status_spot(width, scale, status);
-            let look = field::Look {
+            let look = kit::Look {
                 id: 0,
                 focus: true,
                 error: false,
@@ -218,7 +221,7 @@ impl Painter {
             },
             text: (left, room),
             face: Face::Mono,
-            frame: Some(field::Frame {
+            frame: Some(kit::Frame {
                 radius: 4.0,
                 under: self.theme.chrome,
             }),

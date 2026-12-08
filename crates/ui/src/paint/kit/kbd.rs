@@ -1,6 +1,7 @@
 //! Клавиша-подсказка (`Kbd`): на поднятой поверхности и на основной кнопке.
 
-use super::{Canvas, Face, Painter, blend, size};
+use super::{Canvas, blend};
+use crate::paint::{Face, Painter, size};
 
 /// Высота клавиши-подсказки, её поля и скругление (`Kbd`).
 const KBD: f32 = 18.0;
@@ -12,7 +13,7 @@ impl Painter {
     /// Рисует клавишу-подсказку `key` с левым краем `x`, посередине полосы с верхом `top` и
     /// высотой `height`; возвращает её ширину. На основной кнопке с заливкой `on` клавиша -
     /// обводка и надпись цветом надписи кнопки, приглушённо.
-    pub(super) fn kbd(
+    pub(in crate::paint) fn kbd(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -45,7 +46,7 @@ impl Painter {
     }
 
     /// Ширина клавиши-подсказки `key`.
-    pub(super) fn kbd_width(&mut self, key: &str, scale: f32) -> f32 {
+    pub(in crate::paint) fn kbd_width(&mut self, key: &str, scale: f32) -> f32 {
         self.measure(Face::Small, key, scale) + 2.0 * KBD_PAD * scale
     }
 }

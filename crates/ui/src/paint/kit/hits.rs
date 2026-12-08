@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use winit::window::{CursorIcon, ResizeDirection};
 
-use super::{
-    Area, Button, Canvas, HeadSpot, Layout, ModalSpot, Painter, PopupSpot, Rect, form,
-    layout::SPACE,
+use super::{Area, Canvas};
+use crate::paint::{
+    Button, HeadSpot, Layout, ModalSpot, Painter, PopupSpot, Rect, form, layout::SPACE,
 };
 
 /// Ширина полосы у края окна, за которую меняют его размер.
@@ -301,12 +301,18 @@ impl Painter {
     /// Оставляет в карте кадра элемент `target` роли `role` на месте `rect` холста `canvas`, в
     /// его слое: видимая в холсте часть, в пикселях окна. При отрисовке другой панели элементы
     /// не оставляются: она вся - одно место.
-    pub(super) fn hit(&mut self, canvas: &Canvas, rect: Rect, target: Target, role: Role) {
+    pub(in crate::paint) fn hit(
+        &mut self,
+        canvas: &Canvas,
+        rect: Rect,
+        target: Target,
+        role: Role,
+    ) {
         self.put(canvas, rect, (target, role, false), None);
     }
 
     /// То же для элемента, отключённого при `disabled`.
-    pub(super) fn hit_off(
+    pub(in crate::paint) fn hit_off(
         &mut self,
         canvas: &Canvas,
         rect: Rect,
@@ -318,7 +324,7 @@ impl Painter {
     }
 
     /// То же с подсказкой `tip`.
-    pub(super) fn hit_tip(
+    pub(in crate::paint) fn hit_tip(
         &mut self,
         canvas: &Canvas,
         rect: Rect,
@@ -330,7 +336,7 @@ impl Painter {
     }
 
     /// Подсказка `tip` к последнему оставленному в карте элементу, если это `target`.
-    pub(super) fn tip(&mut self, target: Target, tip: Tip) {
+    pub(in crate::paint) fn tip(&mut self, target: Target, tip: Tip) {
         if let Some(hit) = self.hits.hits.last_mut().filter(|hit| hit.target == target) {
             hit.tip = Some(tip);
         }
@@ -372,7 +378,7 @@ impl Painter {
     }
 
     /// Поверхность окошка или списка на месте `rect`: под ней ничего не наводится.
-    pub(super) fn surface(&mut self, canvas: &Canvas, rect: Rect) {
+    pub(in crate::paint) fn surface(&mut self, canvas: &Canvas, rect: Rect) {
         self.hit(canvas, rect, Target::Zone(Zone::Float), Role::Area);
     }
 
@@ -453,7 +459,7 @@ impl Painter {
         if layout.other.width > 0 {
             zones.push((area(layout.other), Zone::Other));
         }
-        if let Some((from, gap)) = super::pane_gap(layout) {
+        if let Some((from, gap)) = crate::paint::pane_gap(layout) {
             let rect = Rect {
                 left: from as f32,
                 width: gap as f32,
@@ -628,7 +634,7 @@ mod tests {
         let canvas = Canvas::new(&mut pixels, 40, area);
         painter.zone(&canvas, Zone::Title, Role::Area);
         painter.hit(&canvas, rect(0.0, 0, 40.0, 20), Target::Row(0), Role::Item);
-        let button = Target::Title(super::super::Button::Branch);
+        let button = Target::Title(crate::paint::Button::Branch);
         painter.hit_off(&canvas, rect(0.0, 0, 20.0, 20), button, Role::Button, true);
         painter.hit_off(
             &canvas,
@@ -783,7 +789,7 @@ mod tests {
             &canvas,
             rect,
             Target::Footer,
-            crate::paint::hits::Role::Button,
+            crate::paint::kit::Role::Button,
         );
         let tip = Tip::Button {
             name: "a",

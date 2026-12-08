@@ -1,7 +1,12 @@
 //! Раскладка окна на части: панель, острова двух панелей редактора на раме, рама между ними,
 //! граница с подписью ширины.
 
-use super::{Area, Canvas, Face, Painter, tabs::tabs_height, tree::RAIL};
+use super::{
+    Face, Painter,
+    kit::{Area, Canvas},
+    tabs::tabs_height,
+    tree::RAIL,
+};
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
 pub(super) const SPACE: f32 = 6.0;
@@ -280,7 +285,7 @@ impl Painter {
         let Some((width, hint)) = tip else {
             return;
         };
-        let tall = super::size(super::chip::CHIP, scale) as i32;
+        let tall = super::size(super::kit::CHIP, scale) as i32;
         let at = (
             (left as f32 + 12.0 * scale),
             (top + height / 2) as i32 - tall / 2,

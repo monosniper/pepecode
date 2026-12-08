@@ -1,10 +1,8 @@
 //! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
 //! поиска по проекту, подложка открытого окошка, место окошка у точки.
 
-use super::{
-    Area, Canvas, FILL_ACTIVE, FILL_HOVER, Painter, Rect, Target, blend, canvas::Mask, hits::Role,
-    size,
-};
+use super::{Area, Canvas, Target, blend, canvas::Mask, hits::Role};
+use crate::paint::{FILL_ACTIVE, FILL_HOVER, Painter, Rect, size};
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,7 +60,7 @@ const SHADOWS: usize = 4;
 
 /// Место окошка `width` на `height` у точки `at` в области `area`: под точкой через `away`,
 /// а если не влезает - над строкой с точкой; левый край у точки, не ближе `margin` к краям.
-pub(super) fn anchor(
+pub(in crate::paint) fn anchor(
     scale: f32,
     at: (f64, f64),
     (width, height): (f32, usize),
@@ -74,7 +72,7 @@ pub(super) fn anchor(
         .min(room - margin)
         .max(margin.min(room).max(0.0));
     let below = at.1 as i32 + away;
-    let line = super::line_height(scale) as i32;
+    let line = crate::paint::line_height(scale) as i32;
     let top = match below + height as i32 <= area.height as i32 {
         true => below,
         false => (at.1 as i32 - line - height as i32 - away).max(0),
@@ -97,34 +95,40 @@ fn luma(color: u32) -> u32 {
 
 impl Painter {
     /// Тёмная ли тема: по яркости фона.
-    pub(super) fn dark(&self) -> bool {
+    pub(in crate::paint) fn dark(&self) -> bool {
         luma(self.theme.background) < 128
     }
 
     /// Подложка поверх поднятой поверхности: `text` долей `alpha`.
-    pub(super) fn on_raised(&self, alpha: u32) -> u32 {
+    pub(in crate::paint) fn on_raised(&self, alpha: u32) -> u32 {
         blend(self.theme.raised, self.theme.text, alpha)
     }
 
     /// Подложка строки под указателем на поднятой поверхности (`fill-hover`).
-    pub(super) fn raised_hover(&self) -> u32 {
+    pub(in crate::paint) fn raised_hover(&self) -> u32 {
         self.on_raised(FILL_HOVER)
     }
 
     /// Нажатая или включённая кнопка на поднятой поверхности (`fill-active`).
-    pub(super) fn raised_active(&self) -> u32 {
+    pub(in crate::paint) fn raised_active(&self) -> u32 {
         self.on_raised(FILL_ACTIVE)
     }
 
     /// Волосяная черта на поднятой поверхности (`line-hair`).
-    pub(super) fn raised_hair(&self) -> u32 {
+    pub(in crate::paint) fn raised_hair(&self) -> u32 {
         self.on_raised(HAIR)
     }
 
     /// Рисует поднятую поверхность `rect` возвышения `lift`: тень, кольцо `strong`, заливка
     /// `raised` и верхний свет (в светлых темах - тёмная нижняя кромка). Поверхность, кроме
     /// плашки (`Lift::Chip`), закрывает в карте кадра всё, что под ней.
-    pub(super) fn float(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Lift) {
+    pub(in crate::paint) fn float(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        rect: Rect,
+        lift: Lift,
+    ) {
         if lift != Lift::Chip {
             self.surface(canvas, rect);
         }
@@ -155,7 +159,13 @@ impl Painter {
     /// Тень возвышения `lift` под поверхностью `rect` (саму поверхность рисует вызывающий).
     /// Маска считается раз на размер поверхности и сдвигается к её месту: листы PDF и
     /// картинка при прокрутке и сдвиге её не пересчитывают.
-    pub(super) fn shadow(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Lift) {
+    pub(in crate::paint) fn shadow(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        rect: Rect,
+        lift: Lift,
+    ) {
         let dark = self.dark();
         let radius = lift.radius_of(rect, scale);
         let (x, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
@@ -188,7 +198,7 @@ impl Painter {
 
     /// Подложка открытого окошка `rect`: весь холст в карте кадра - `outside`, вокруг окошка
     /// затемнение.
-    pub(super) fn backdrop(
+    pub(in crate::paint) fn backdrop(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -200,7 +210,12 @@ impl Painter {
     }
 
     /// Затемняет область `canvas`, кроме окна `hole` возвышения `lift` (`bg-scrim`).
-    pub(super) fn scrim(&self, canvas: &mut Canvas, scale: f32, hole: Option<(Rect, Lift)>) {
+    pub(in crate::paint) fn scrim(
+        &self,
+        canvas: &mut Canvas,
+        scale: f32,
+        hole: Option<(Rect, Lift)>,
+    ) {
         let alpha = if self.dark() { SCRIM.0 } else { SCRIM.1 };
         let hole = hole.map(|(rect, lift)| {
             let shape = (rect.left, rect.right());

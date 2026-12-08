@@ -5,8 +5,8 @@
 //! Кнопка сама оставляет своё место в карте кадра со своей ролью; подсвечена, когда она под
 //! указателем.
 
-use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, Target, blend, hits::Role};
-use super::{Icon, Size, size};
+use super::{Canvas, Icon, Size, Target, blend, hits::Role};
+use crate::paint::{FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, size};
 
 /// Промежуток между значком, надписью и клавишей на кнопке (`space-1-5`).
 const GAP: f32 = 6.0;
@@ -21,7 +21,7 @@ const SOLID_PAD: (f32, f32) = (12.0, 16.0);
 /// Место кнопки: прямоугольник, скругление при масштабе 1, цвет поверхности под кнопкой, что
 /// это за кнопка в карте кадра, её роль (кнопка или переключатель) и отключена ли она.
 #[derive(Clone, Copy)]
-pub(super) struct Ghost {
+pub(in crate::paint) struct Ghost {
     pub(crate) rect: Rect,
     pub(crate) radius: f32,
     pub(crate) surface: u32,
@@ -32,7 +32,7 @@ pub(super) struct Ghost {
 
 /// Вид кнопки с заливкой.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Fill {
+pub(in crate::paint) enum Fill {
     /// Основная (`pc-btn-primary`): заливка `primary`, под указателем `primary-hover`.
     Primary,
     /// Вторичная (`pc-btn-secondary`): цвет поверхности в рамке `line-control`, под указателем
@@ -44,7 +44,7 @@ pub(super) enum Fill {
 /// отключена ли (заливка `fill-hover`, надпись `ink-disabled`), выбрана ли клавишами (кольцо
 /// фокуса); значок слева, надпись и клавиша-подсказка справа от неё.
 #[derive(Clone, Copy)]
-pub(super) struct Solid<'a> {
+pub(in crate::paint) struct Solid<'a> {
     pub(crate) rect: Rect,
     pub(crate) kind: Fill,
     pub(crate) surface: u32,
@@ -60,7 +60,7 @@ impl Painter {
     /// Рисует подложку кнопки `ghost` под указателем или включённой (`on`) и оставляет её
     /// в карте кадра; возвращает цвет её знака или надписи: `text` у подсвеченной и включённой,
     /// `disabled` темы у отключённой, `rest` у остальных.
-    pub(super) fn ghost(
+    pub(in crate::paint) fn ghost(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -90,7 +90,7 @@ impl Painter {
     }
 
     /// Рисует кнопку-значок `sign` посередине кнопки `ghost`; знак без подсветки - `rest`.
-    pub(super) fn icon_button(
+    pub(in crate::paint) fn icon_button(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -108,7 +108,7 @@ impl Painter {
     }
 
     /// Ширина кнопки "значок и подпись" с надписью `label` начертания `face`.
-    pub(super) fn labeled_width(&mut self, face: Face, label: &str, scale: f32) -> f32 {
+    pub(in crate::paint) fn labeled_width(&mut self, face: Face, label: &str, scale: f32) -> f32 {
         (2.0 * LABELED_PAD + GAP) * scale
             + Size::S16.width(scale)
             + self.measure(face, label, scale)
@@ -116,7 +116,7 @@ impl Painter {
 
     /// Рисует кнопку `ghost` со значком `sign` и надписью `label` начертания `face` слева;
     /// без подсветки они цвета `rest`.
-    pub(super) fn labeled_button(
+    pub(in crate::paint) fn labeled_button(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -138,7 +138,7 @@ impl Painter {
 
     /// Ширина кнопки с заливкой высотой `tall` (при масштабе 1) со значком `sign`, надписью
     /// `label` и клавишей `key`.
-    pub(super) fn solid_width(
+    pub(in crate::paint) fn solid_width(
         &mut self,
         scale: f32,
         tall: f32,
@@ -156,7 +156,7 @@ impl Painter {
     }
 
     /// Рисует кнопку с заливкой `solid` и оставляет её в карте кадра.
-    pub(super) fn solid(&mut self, canvas: &mut Canvas, scale: f32, solid: Solid) {
+    pub(in crate::paint) fn solid(&mut self, canvas: &mut Canvas, scale: f32, solid: Solid) {
         let theme = self.theme;
         let rect = solid.rect;
         self.hit_off(canvas, rect, solid.target, Role::Button, solid.disabled);

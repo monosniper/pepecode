@@ -4,8 +4,8 @@
 //! строка (место в карте кадра, подложка выбранной и под указателем от поверхности под
 //! списком, значок, подпись справа, цвет второстепенного текста), подвал с клавишами.
 
-use super::{Canvas, FILL_HOVER, Face, Painter, Rect, Target, blend, hits::Role, rows_from, size};
-use super::{Icon, Size, draw_tinted, labels};
+use super::{Canvas, Icon, Size, Target, blend, hits::Role, labels};
+use crate::paint::{FILL_HOVER, Face, Painter, Rect, draw_tinted, rows_from, size};
 use crate::syntax::Span;
 
 /// Доля `accent` поверх поверхности у выбранной строки (`snout-row`).
@@ -18,11 +18,11 @@ const TALL: f32 = 32.0;
 const RADIUS: f32 = 4.0;
 const TALL_RADIUS: f32 = 6.0;
 /// Надпись пустого списка, если место не даёт своей.
-pub(super) const NOTHING: &str = "ничего не найдено";
+pub(in crate::paint) const NOTHING: &str = "ничего не найдено";
 
 /// Поверхность под списком: от неё считаются подложки строк.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Under {
+pub(in crate::paint) enum Under {
     /// Окошко, меню (`raised`).
     Raised,
     /// Панель файлов на раме: выбранная и показанная строки - цвета темы `picked`, `shown`.
@@ -35,7 +35,7 @@ pub(super) enum Under {
 
 /// Отметка строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Mark {
+pub(in crate::paint) enum Mark {
     Plain,
     /// Выбранная клавишами.
     Picked,
@@ -47,7 +47,7 @@ pub(super) enum Mark {
 
 /// Строка списка: место в карте кадра `hit` с `target` и ролью `role`, подложка `fill`.
 #[derive(Clone, Copy)]
-pub(super) struct ListRow {
+pub(in crate::paint) struct ListRow {
     pub(crate) hit: Rect,
     pub(crate) fill: Rect,
     pub(crate) target: Target,
@@ -58,14 +58,14 @@ pub(super) struct ListRow {
 
 /// Цвета строки после подложки: второстепенный текст и цвет под содержимым строки.
 #[derive(Clone, Copy)]
-pub(super) struct RowInk {
+pub(in crate::paint) struct RowInk {
     pub(crate) faint: u32,
     pub(crate) fill: u32,
 }
 
 /// Видимые строки списка из `count` строк высотой `row` в полосе высотой `height` при
 /// дробном верхе `top` (в строках): номер строки и её верх от верха полосы.
-pub(super) fn visible_rows(
+pub(in crate::paint) fn visible_rows(
     top: f64,
     row: usize,
     height: usize,
@@ -80,7 +80,11 @@ pub(super) fn visible_rows(
 
 /// Часть холста `canvas` под строки списка: полоса с верхом `top` высотой `height` во всю
 /// ширину; сдвинутая на долю строки строка за её края не выходит.
-pub(super) fn list_part<'a>(canvas: &'a mut Canvas, top: i32, height: usize) -> Canvas<'a> {
+pub(in crate::paint) fn list_part<'a>(
+    canvas: &'a mut Canvas,
+    top: i32,
+    height: usize,
+) -> Canvas<'a> {
     let width = canvas.area.width;
 
     canvas.part(0, top.max(0) as usize, width, height)
@@ -94,7 +98,7 @@ const FOOT_GAP: f32 = 12.0;
 impl Painter {
     /// Рисует подвал списка в полосе `rect`: волосяная черта сверху, слева клавиши с
     /// подписями, справа `aside`.
-    pub(super) fn list_foot(
+    pub(in crate::paint) fn list_foot(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -127,7 +131,7 @@ impl Painter {
     }
 
     /// Подложка выбранной строки на поверхности `under`.
-    pub(super) fn picked_fill(&self, under: Under) -> u32 {
+    pub(in crate::paint) fn picked_fill(&self, under: Under) -> u32 {
         match under {
             Under::Frame => self.theme.picked,
             _ => blend(self.under_color(under), self.theme.accent, PICKED),
@@ -135,13 +139,18 @@ impl Painter {
     }
 
     /// Подложка строки под указателем на поверхности `under` (`fill-hover`).
-    pub(super) fn hover_fill(&self, under: Under) -> u32 {
+    pub(in crate::paint) fn hover_fill(&self, under: Under) -> u32 {
         blend(self.under_color(under), self.theme.text, FILL_HOVER)
     }
 
     /// Строка списка `row`: оставляет место в карте кадра и рисует подложку - выбранной,
     /// показанной или под указателем (наведение подсвечивает строку, выбор не двигает).
-    pub(super) fn list_row(&mut self, canvas: &mut Canvas, scale: f32, row: ListRow) -> RowInk {
+    pub(in crate::paint) fn list_row(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        row: ListRow,
+    ) -> RowInk {
         self.hit(canvas, row.hit, row.target, row.role);
         let fill = match row.mark {
             Mark::Picked | Mark::Drop => Some(self.picked_fill(row.under)),
@@ -160,7 +169,7 @@ impl Painter {
                 Mark::Drop => canvas.ringed(
                     sides,
                     (rect.top, rect.height),
-                    (radius * scale, super::size(1.0, scale) as f32),
+                    (radius * scale, crate::paint::size(1.0, scale) as f32),
                     (self.theme.accent, fill),
                 ),
                 _ => canvas.round(sides, rect.top, rect.height, radius * scale, fill),
@@ -179,7 +188,7 @@ impl Painter {
 
     /// Значок `icon` цветом `color` в ячейке 16 с левым краем `x` посередине строки с верхом
     /// `y` и высотой `height`; возвращает левый край подписи за ним.
-    pub(super) fn row_icon(
+    pub(in crate::paint) fn row_icon(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -199,7 +208,7 @@ impl Painter {
     /// Пишет строку кода `text` (участки подсветки `spans` в байтах, найденное `found` в
     /// символах на подложке) моноширинным шрифтом не шире `room`; найденное правее края
     /// сдвигает строку влево. Возвращает занятую ширину.
-    pub(super) fn code_in_row(
+    pub(in crate::paint) fn code_in_row(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -241,7 +250,7 @@ impl Painter {
     /// Подпись `text` начертанием `face` с правым краем `right` посередине строки с верхом
     /// `y` и высотой `height`: счётчик, клавиша, пометка. Возвращает её левый край; пустая
     /// подпись не рисуется.
-    pub(super) fn row_aside(
+    pub(in crate::paint) fn row_aside(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -261,7 +270,7 @@ impl Painter {
 
     /// Надпись пустого списка `text` посередине между `sides` в первой строке с верхом `top`
     /// и высотой `row`.
-    pub(super) fn list_empty(
+    pub(in crate::paint) fn list_empty(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,

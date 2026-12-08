@@ -1,0 +1,43 @@
+//! Общие элементы интерфейса, из которых собираются экраны `paint/*`. Экраны берут их только
+//! через этот перечень; элементы-методы отрисовщика (`Painter`) лежат в файле своего элемента.
+
+/// Кнопки без рамки (`Ghost`: `icon_button`, `labeled_button`) и с заливкой (`Solid`).
+mod button;
+/// Холст кадра: область, заливка, рамки, скругления, тень, затемнение, смешение цветов, волна.
+mod canvas;
+/// Плашка-подсказка (`chip`) и подсказка кнопки под указателем (`button_tip`).
+mod chip;
+/// Поле ввода: место, текст с выделением и курсором, рамка, попадание; строка набора
+/// (`query_bar`).
+mod field;
+/// Поднятые поверхности: тень, кольцо, верхний свет, затемнение, подложка окошка
+/// (`backdrop`), место окошка у точки (`anchor`).
+mod float;
+/// Кольцо фокуса (`focus_ring`).
+mod focus_ring;
+/// Карта попаданий кадра: `Target`, роли, подсказки, слои, части окна.
+mod hits;
+/// Значки набора ДС и типов файлов: растры, `file_sign`, `icon_badge`.
+mod icons;
+/// Клавиша-подсказка (`kbd`).
+mod kbd;
+/// Кэш разложенных подписей интерфейса.
+mod labels;
+/// Список: каркас, строка (`list_row`), пустой список, строка кода (`code_in_row`), подвал.
+mod list;
+
+pub(in crate::paint) use button::{Fill, Ghost, Solid};
+pub(in crate::paint) use canvas::Mask;
+pub use canvas::{Area, Canvas};
+pub(crate) use canvas::{blend, wave};
+pub(in crate::paint) use chip::CHIP;
+pub use field::{FieldSpot, Input};
+pub(in crate::paint) use field::{Frame, Look};
+pub(in crate::paint) use float::{Lift, anchor};
+pub(crate) use hits::Layer;
+pub(in crate::paint) use hits::Role;
+pub use hits::{Aim, Hits, Target, Tip, Zone};
+pub(in crate::paint) use icons::{BADGE, Rasters};
+pub use icons::{Icon, Size, file as file_icon};
+pub(in crate::paint) use labels::{Labels, label};
+pub(in crate::paint) use list::{FOOT, ListRow, Mark, NOTHING, Under, list_part, visible_rows};
