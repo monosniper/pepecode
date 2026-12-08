@@ -1,6 +1,12 @@
-//! Общие помощники: календарь, защита от паники разборщика чужих данных, путь после переезда.
+//! Общие помощники: календарь, защита от паники разборщика чужих данных, путь после переезда,
+//! чтение чужого файла.
 
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+/// Предел чтения чужого файла целиком.
+pub const WHOLE: u64 = 256 << 20;
 
 /// Год, месяц и день (UTC) по числу секунд с начала 1970 года.
 pub fn date(seconds: u64) -> (u64, u64, u64) {
@@ -50,6 +56,35 @@ pub fn plural(count: usize, forms: [&'static str; 3]) -> &'static str {
     }
 }
 
+/// Проверяет, что `path` - обычный файл не больше `limit` байт: канал или устройство читались бы
+/// без конца. Все чтения чужих путей (вкладки, строки мест, файлы от языкового сервера) идут через
+/// неё или `read_regular`.
+pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::other("не обычный файл"));
+    }
+    if meta.len() > limit {
+        return Err(io::Error::other(format!("файл больше {} МБ", limit >> 20)));
+    }
+
+    Ok(())
+}
+
+/// Читает обычный файл `path` не больше `limit` байт целиком, см. `regular`.
+pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    regular(path, limit)?;
+
+    fs::read(path)
+}
+
+/// Текст обычного файла `path` не больше `WHOLE`; не UTF-8 - с заменой битых знаков.
+pub fn read_text(path: &Path) -> io::Result<String> {
+    let bytes = read_regular(path, WHOLE)?;
+
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +99,22 @@ mod tests {
     fn panic_becomes_failure() {
         let failed: Result<(), String> = guarded("упал", || panic!("x"));
         assert_eq!(failed, Err("упал".into()));
+    }
+
+    #[test]
+    fn reads_only_small_regular_files() {
+        let dir = std::env::temp_dir().join(format!("pepe-regular-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        fs::write(&file, "abc").unwrap();
+        assert_eq!(read_regular(&file, 3).unwrap(), b"abc");
+        assert_eq!(
+            read_regular(&file, 2).unwrap_err().to_string(),
+            "файл больше 0 МБ"
+        );
+        let error = read_regular(&dir, WHOLE).unwrap_err().to_string();
+        assert_eq!(error, "не обычный файл");
+        assert!(read_regular(Path::new("/dev/zero"), WHOLE).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -91,12 +91,7 @@ impl App {
             let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
             let known = stamp(&path);
-            // Канал или устройство читались бы без конца, и клавиши ждали бы файла вечно.
-            let regular = created.and_then(|()| match fs::metadata(&path)?.is_file() {
-                true => Ok(()),
-                false => Err(io::Error::other("не обычный файл")),
-            });
-            let loaded = regular
+            let loaded = created
                 .and_then(|()| ViewKind::read(&path))
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.

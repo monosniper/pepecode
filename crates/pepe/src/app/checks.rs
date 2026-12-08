@@ -357,7 +357,7 @@ fn inspect(
                 }
                 let text = texts
                     .entry(file.clone())
-                    .or_insert_with(|| fs::read_to_string(&file).unwrap_or_default());
+                    .or_insert_with(|| crate::util::read_text(&file).unwrap_or_default());
                 if lines_only {
                     let lines = changed
                         .entry(file.clone())

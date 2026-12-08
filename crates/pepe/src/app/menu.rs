@@ -707,7 +707,7 @@ impl App {
                         None => {
                             let text = files
                                 .entry(file.clone())
-                                .or_insert_with(|| std::fs::read_to_string(file).ok());
+                                .or_insert_with(|| crate::util::read_text(file).ok());
                             text.as_deref()?.lines().nth(place.line)?.to_owned()
                         }
                     };

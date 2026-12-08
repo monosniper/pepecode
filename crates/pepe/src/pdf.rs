@@ -22,8 +22,6 @@ use crate::{picture::Picture, proxy::Proxy};
 /// Нарисованная страница или миниатюра: файл, что просили нарисовать, и картинка.
 pub type Page = (PathBuf, Job, Arc<Picture>);
 
-/// Файл крупнее этого не открывается.
-const MAX_FILE: u64 = 256 << 20;
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
 const MAX_SIDE: f32 = 16_384.0;
 
@@ -73,13 +71,8 @@ pub fn is_pdf(path: &Path) -> bool {
 /// Разбирает файл и запускает его поток отрисовки: вызывать не из UI-потока. Поток живёт,
 /// пока жив `Document`.
 pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
-    let size = std::fs::metadata(path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > MAX_FILE {
-        return Err(format!("PDF больше {} МБ", MAX_FILE >> 20));
-    }
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let bytes =
+        crate::util::read_regular(path, crate::util::WHOLE).map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
     let parsed = crate::util::guarded("PDF не разобран", || {
         let pdf = Pdf::new(bytes).map_err(|error| format!("PDF не разобран: {error:?}"))?;

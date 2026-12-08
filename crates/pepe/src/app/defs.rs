@@ -320,7 +320,7 @@ impl App {
         let proxy = self.proxy.clone();
         proxy.spawn(move || {
             let methods = Language::of(&target)
-                .zip(std::fs::read(&target).ok())
+                .zip(crate::util::read_regular(&target, crate::util::WHOLE).ok())
                 .map(|(language, text)| crate::syntax::declared(language, &text));
             let parent = (target, Arc::new(methods.unwrap_or_default()));
             Event::Parented(file, interface, parent)

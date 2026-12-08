@@ -7,7 +7,6 @@
 use std::{
     collections::HashSet,
     ffi::OsStr,
-    fs,
     io::{BufRead, BufReader},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -955,11 +954,8 @@ fn renumber(
             }
             continue;
         }
-        let small = fs::metadata(&line.path).is_ok_and(|meta| meta.len() <= BIG);
-        let lone = small
-            && fs::read(&line.path).is_ok_and(|bytes| {
-                (bytes.windows(2)).any(|pair| pair[0] == b'\r' && pair[1] != b'\n')
-            });
+        let lone = crate::util::read_regular(&line.path, BIG)
+            .is_ok_and(|bytes| (bytes.windows(2)).any(|pair| pair[0] == b'\r' && pair[1] != b'\n'));
         checked.push((line.path.clone(), lone));
         match lone {
             true => renumbered.extend(look(root, Path::new(&line.name), query)),
@@ -1071,9 +1067,7 @@ fn found(
 /// не похож на текст, пропускается.
 fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
     let path = root.join(file);
-    // Ссылка на устройство или канал читалась бы без конца.
-    let small = fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= BIG);
-    let Some(bytes) = small.then(|| fs::read(&path).ok()).flatten() else {
+    let Ok(bytes) = crate::util::read_regular(&path, BIG) else {
         return Vec::new();
     };
     if bytes.contains(&0) {
@@ -1103,6 +1097,7 @@ fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn php_line_is_tinted_without_its_added_opening_tag() {
