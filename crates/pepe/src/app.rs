@@ -256,6 +256,9 @@ struct App {
     clipboard: Option<Clipboard>,
     /// Кто ждёт ответа на запрос вставки: запросы идут по одному.
     pasting: Option<Pasting>,
+    /// Строка, вырезанная Ctrl+X без выделения и положенная в буфер обмена: такой же текст
+    /// вставляется целой строкой над строкой курсора.
+    line_copy: Option<String>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
     notice: Option<String>,
     /// Вид сообщения `notice`.
@@ -348,6 +351,7 @@ impl App {
             painter: Painter::new(),
             clipboard: None,
             pasting: None,
+            line_copy: None,
             notice: None,
             tone: paint::Tone::Plain,
             syntax: Some(syntax::start(

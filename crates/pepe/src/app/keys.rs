@@ -391,14 +391,29 @@ impl App {
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
                     clipboard.copy(text);
+                    self.line_copy = None;
                 }
                 if cut {
                     self.apply_silently(Command::Delete(Motion::Left), Follow::Reveal);
                 }
             }
+            Exchange::CutLine if !self.editable() => {
+                self.say("вырезать нельзя: текст этой вкладки сейчас не правится".into());
+            }
+            Exchange::CutLine => {
+                let text = editor.line_text();
+                clipboard.copy(text.clone());
+                self.cut_line(text);
+            }
             Exchange::Busy => self.say(CLIPBOARD_BUSY.into()),
             Exchange::Nothing => {}
         }
+    }
+
+    /// Строка курсора `text` уже в буфере обмена: она удаляется и помечается строчной копией.
+    fn cut_line(&mut self, text: String) {
+        self.line_copy = Some(text);
+        self.apply_silently(Command::CutLine, Follow::Reveal);
     }
 
     /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
@@ -431,7 +446,11 @@ impl App {
                     && !self.browsing
                     && (self.find.prompt.is_none() || self.peeking()) =>
             {
-                self.apply_silently(Command::Insert(text), Follow::Reveal);
+                let command = match asked.3 {
+                    None if self.line_copy.as_ref() == Some(&text) => Command::InsertLine(text),
+                    _ => Command::Insert(text),
+                };
+                self.apply_silently(command, Follow::Reveal);
             }
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
             Ok(None) => {}
@@ -505,6 +524,8 @@ pub(super) enum Exchange {
     Copy {
         cut: bool,
     },
+    /// Вырезать строку курсора целиком: выделения нет.
+    CutLine,
     /// Сообщить, что буфер обмена занят.
     Busy,
     Nothing,
@@ -515,8 +536,9 @@ pub(super) enum Exchange {
 pub(super) fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
     match (letter, busy, selected) {
         ('v', false, _) => Exchange::Paste,
-        ('v', true, _) | (_, true, true) => Exchange::Busy,
+        ('v' | 'x', true, _) | (_, true, true) => Exchange::Busy,
         (_, false, true) => Exchange::Copy { cut: letter == 'x' },
+        ('x', false, false) => Exchange::CutLine,
         (_, _, false) => Exchange::Nothing,
     }
 }
@@ -706,6 +728,24 @@ mod tests {
     }
 
     #[test]
+    fn line_cut_is_pasted_above_only_as_the_same_text() {
+        let (mut app, _events) = with_tab("line.txt", "раз\nдва\n");
+        app.cut_line(app.tabs[0].line_text());
+        assert_eq!(text(&app), "два\n");
+        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasted(Ok(Some("раз\n".into())));
+        assert_eq!(text(&app), "раз\nдва\n");
+        // Другой текст и вставка вместо выделения ложатся на место курсора.
+        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasted(Ok(Some("x".into())));
+        assert_eq!(text(&app), "раз\nxдва\n");
+        app.apply_silently(Command::SelectAll, Follow::Reveal);
+        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasted(Ok(Some("раз\n".into())));
+        assert_eq!(text(&app), "раз\n");
+    }
+
+    #[test]
     fn key_goes_to_whoever_waits_for_it_first() {
         let (enter, escape, letter) = (
             Key::Named(NamedKey::Enter),
@@ -838,7 +878,8 @@ mod tests {
         assert_eq!(exchange('v', false, true), Exchange::Paste);
         assert_eq!(exchange('c', false, true), Exchange::Copy { cut: false });
         assert_eq!(exchange('x', false, true), Exchange::Copy { cut: true });
-        assert_eq!(exchange('x', false, false), Exchange::Nothing);
+        assert_eq!(exchange('x', false, false), Exchange::CutLine);
+        assert_eq!(exchange('x', true, false), Exchange::Busy);
         assert_eq!(exchange('x', true, true), Exchange::Busy);
         assert_eq!(exchange('c', true, true), Exchange::Busy);
         assert_eq!(exchange('v', true, false), Exchange::Busy);

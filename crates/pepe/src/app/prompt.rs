@@ -258,6 +258,7 @@ impl App {
                     super::keys::Exchange::Copy { cut } => {
                         if let (Some(text), Some(clipboard)) = (text, &self.clipboard) {
                             clipboard.copy(text);
+                            self.line_copy = None;
                             if cut {
                                 prompt.field.erase(true, false);
                                 self.refresh();
