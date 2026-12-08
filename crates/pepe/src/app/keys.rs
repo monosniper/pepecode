@@ -215,9 +215,7 @@ impl App {
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
         if self.find.listing && event.logical_key == Key::Named(NamedKey::Escape) {
-            self.find.listing = false;
-
-            return self.redraw();
+            return self.close_listing();
         }
         // Картинка: `+`, `-`, `0` - масштаб.
         if let Some(text) = &event.text

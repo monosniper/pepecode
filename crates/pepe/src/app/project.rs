@@ -405,10 +405,7 @@ impl App {
             paint::Target::Footer => self.open_setup(0),
             paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
-            paint::Target::Head(paint::HeadSpot::Segment(0)) => {
-                self.find.listing = false;
-                self.redraw();
-            }
+            paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
             paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
             paint::Target::Row(row) if self.find.listing => self.pick_hit(row),
             paint::Target::Row(row) => {
@@ -470,12 +467,7 @@ impl App {
             }
             return match key {
                 NamedKey::Enter => self.open_hit(self.mouse.modifiers.shift_key()),
-                // Список найденного уступает место дереву файлов.
-                NamedKey::Escape => {
-                    self.find.listing = false;
-                    self.focus(false);
-                    self.redraw();
-                }
+                NamedKey::Escape => self.close_listing(),
                 _ => {}
             };
         }

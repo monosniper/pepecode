@@ -698,6 +698,14 @@ impl App {
         self.find.hits_scroll.show(self.find.hit, page);
     }
 
+    /// Убрать список найденного из панели (Esc в панели и в редакторе, сегмент шапки, повторное
+    /// нажатие открывшего) - единственная точка: на месте списка - дерево, клавиши - редактору.
+    pub(super) fn close_listing(&mut self) {
+        self.find.listing = false;
+        self.focus(false);
+        self.redraw();
+    }
+
     /// Выбирает строку списка `row` и открывает её; список файлов быстрого открытия на этом
     /// закрывается, как по Enter.
     pub(super) fn pick_hit(&mut self, row: usize) {
@@ -913,6 +921,15 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_listing_close_gives_the_keys_to_the_editor() {
+        let (mut app, _events) = crate::app::tests::headless();
+        (app.find.listing, app.browsing) = (true, true);
+        app.mouse.hot = paint::Target::Head(paint::HeadSpot::Segment(0));
+        app.pick();
+        assert!(!app.find.listing && !app.browsing);
+    }
 
     #[test]
     fn search_in_file_returns_back_to_where_it_started() {

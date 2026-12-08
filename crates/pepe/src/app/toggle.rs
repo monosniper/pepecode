@@ -93,7 +93,7 @@ impl App {
             Opened::Menu => self.menu = None,
             Opened::Prompt(_) => self.dismiss(),
             Opened::Setup => self.setup.shown = None,
-            Opened::Listing => self.find.listing = false,
+            Opened::Listing => self.close_listing(),
         }
         self.redraw();
     }
