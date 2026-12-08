@@ -241,12 +241,8 @@ impl Panes {
 /// Куда бросят вкладку, которую тянут мышью.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum TabDrop {
-    /// В ряд `row` правой (`right`) или левой панели перед вкладкой `slot` общего ряда.
-    Row {
-        right: bool,
-        slot: usize,
-        row: usize,
-    },
+    /// В ряд правой (`right`) или левой панели перед вкладкой `slot` общего ряда.
+    Row { right: bool, slot: usize },
     /// На правую часть редактора при одной панели: вкладка встанет в новую правую.
     Split,
 }
@@ -269,8 +265,8 @@ type Strip = (paint::Area, bool, Range<usize>, usize, usize);
 /// Вкладки во время протяжки и после неё.
 #[derive(Default)]
 pub(super) struct TabGlide {
-    /// Сдвиг каждой вкладки общего ряда по горизонтали, в пикселях.
-    pub(super) shifts: Vec<f32>,
+    /// Сдвиг каждой вкладки общего ряда по горизонтали и вертикали, в пикселях.
+    pub(super) shifts: Vec<(f32, f32)>,
     /// Призрак протягиваемой вкладки: её номер и левый верх в окне. После броска или отмены
     /// он доезжает до места вкладки, вкладка до того не рисуется.
     pub(super) ghost: Option<(usize, (f32, f32))>,
@@ -341,7 +337,7 @@ impl App {
         if !step(&mut self.panes, &mut self.tabs, &mut self.active) {
             return false;
         }
-        self.tab_glide.shifts.fill(0.0);
+        self.tab_glide.shifts.fill((0.0, 0.0));
         self.tab_glide.ghost = ghost.and_then(|(path, at)| Some((self.tab_of(&path)?, at)));
         self.focus(false);
         self.settle();
@@ -382,8 +378,8 @@ impl App {
     /// Куда встанет вкладка `index`, если бросить её под указателем.
     fn tab_target(&mut self, index: usize) -> Option<TabDrop> {
         let len = self.tabs.len();
-        if let Some((right, slot, row)) = self.tab_slot(index).filter(|_| len > 0) {
-            return Some(TabDrop::Row { right, slot, row });
+        if let Some((right, slot)) = self.tab_slot(index).filter(|_| len > 0) {
+            return Some(TabDrop::Row { right, slot });
         }
         let window = self.surface.as_ref()?.window();
         let (x, y) = (self.mouse.window.x, self.mouse.window.y);
@@ -424,8 +420,8 @@ impl App {
     }
 
     /// Ряд вкладок под указателем для протягиваемой вкладки `dragged`: панель (`true` - правая),
-    /// место броска в общем ряду и ряд места.
-    fn tab_slot(&mut self, dragged: usize) -> Option<(bool, usize, usize)> {
+    /// место броска в общем ряду.
+    fn tab_slot(&mut self, dragged: usize) -> Option<(bool, usize)> {
         let window = self.surface.as_ref()?.window();
         let scale = scale(window, self.split);
         let (x, y) = (self.mouse.window.x, self.mouse.window.y);
@@ -439,19 +435,20 @@ impl App {
         let inside = span.contains(&dragged).then(|| dragged - span.start);
         let tabs = &self.tabs[span.clone()];
         let room = (area.width, top);
-        let (slot, row) = (self.painter).tab_slot(point, scale, tabs, room, shown, inside);
+        let slot = (self.painter).tab_slot(point, scale, tabs, room, shown, inside);
 
-        Some((right, span.start + slot, row))
+        Some((right, span.start + slot))
     }
 
     /// Шаг сдвигов вкладок и призрака к их цели в кадре; `true` - ещё едут.
     pub(super) fn glide_tabs(&mut self, now: Instant) -> bool {
         let len = self.tabs.len();
         let glide = &mut self.tab_glide;
-        glide.shifts.resize(len, 0.0);
+        glide.shifts.resize(len, (0.0, 0.0));
         let drag = (self.mouse.tab_drag).filter(|drag| drag.moving && drag.index < len);
         glide.ghost = glide.ghost.filter(|(index, _)| *index < len);
-        if drag.is_none() && glide.ghost.is_none() && glide.shifts.iter().all(|&s| s == 0.0) {
+        if drag.is_none() && glide.ghost.is_none() && glide.shifts.iter().all(|&s| s == (0.0, 0.0))
+        {
             glide.at = None;
             return false;
         }
@@ -463,7 +460,7 @@ impl App {
         let scale = scale(window, self.split);
         // Место каждой вкладки в окне без сдвигов и цель сдвигов.
         let mut spots = vec![(0.0, 0.0); len];
-        let mut targets = vec![0.0; len];
+        let mut targets = vec![(0.0, 0.0); len];
         let dragged = drag.map(|drag| drag.index);
         let mut placed_all = Vec::new();
         for (area, right, span, shown, top) in self.strips() {
@@ -474,36 +471,36 @@ impl App {
                 let above = paint::tab_row_top(row.saturating_sub(top), scale);
                 spots[span.start + index] = (area.left as f32 + left, (area.top + above) as f32);
             }
-            placed_all.push((right, span, placed));
+            placed_all.push((right, span, placed, area.width, shown));
         }
         let room = dragged.and_then(|dragged| {
             (placed_all.iter())
-                .find(|(_, span, _)| span.contains(&dragged))
-                .map(|(_, span, placed)| {
+                .find(|(_, span, ..)| span.contains(&dragged))
+                .map(|(_, span, placed, ..)| {
                     let (_, left, right) = placed[dragged - span.start];
-                    right - left + scale
+                    right - left
                 })
         });
         if let (Some(drag), Some(room)) = (drag, room) {
-            for (right, span, placed) in &placed_all {
+            for (right, span, _, width, shown) in placed_all {
                 let inside = span.contains(&drag.index).then(|| drag.index - span.start);
                 let gap = match drag.target {
-                    Some(TabDrop::Row {
-                        right: to,
-                        slot,
-                        row,
-                    }) if to == *right => Some((slot - span.start, row)),
+                    Some(TabDrop::Row { right: to, slot }) if to == right => {
+                        Some((slot - span.start, room))
+                    }
                     _ => None,
                 };
-                let shifts = paint::spread(placed, inside, gap, room);
-                targets[span.clone()].copy_from_slice(&shifts);
+                let tabs = &self.tabs[span.clone()];
+                let strip = (width, shown);
+                let shifts = (self.painter).tab_spread(scale, tabs, strip, inside, gap);
+                targets[span].copy_from_slice(&shifts);
             }
         }
         let glide = &mut self.tab_glide;
         let step = step.as_secs_f32();
         let mut done = true;
         for (shift, target) in glide.shifts.iter_mut().zip(targets) {
-            done &= ease(shift, target, step);
+            done &= ease(&mut shift.0, target.0, step) & ease(&mut shift.1, target.1, step);
         }
         glide.ghost = match (drag, glide.ghost) {
             (Some(drag), _) => {
@@ -721,7 +718,11 @@ mod tests {
     fn every_tab_move_leaves_the_ghost_with_its_tab_and_the_panes_in_one_state() {
         let state = |app: &App| {
             let ghost = app.tab_glide.ghost.map(|(index, _)| index);
-            let shifted = app.tab_glide.shifts.iter().any(|&shift| shift != 0.0);
+            let shifted = app
+                .tab_glide
+                .shifts
+                .iter()
+                .any(|&shift| shift != (0.0, 0.0));
             let halves = app.split.halves.map(|halves| halves.right);
             (
                 names(app),
@@ -756,7 +757,7 @@ mod tests {
         // Призрак брошенной b ещё едет, а a уходит в правую панель: призрак остаётся у b.
         let mut app = with_tabs(&["a", "b", "c"]);
         app.tab_glide.ghost = Some((1, (0.0, 0.0)));
-        app.tab_glide.shifts = vec![4.0; 3];
+        app.tab_glide.shifts = vec![(4.0, 0.0); 3];
         app.carry(0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(state(&app).3, Some(0));

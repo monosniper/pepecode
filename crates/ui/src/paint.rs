@@ -63,7 +63,7 @@ pub use pdf::{PdfPages, PdfStrip};
 pub use popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
 pub use scrollbar::{bar_left, thumb, thumb_scroll};
 pub use status::{Job, Status, Tone};
-pub use tabs::{TAB_ROWS, spread, tab_row_top};
+pub use tabs::{TAB_ROWS, tab_row_top};
 pub use text::cursor_column;
 use text::{Row, rows_from};
 pub(crate) use title::title_height;

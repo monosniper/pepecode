@@ -1,5 +1,5 @@
-//! Вкладки: ряды, место броска вкладки, сдвиг соседей при протяжке (`spread`), призрак
-//! вкладки.
+//! Вкладки: ряды, место броска вкладки, раскладка соседей при протяжке (`tab_spread`),
+//! призрак вкладки.
 
 use std::{collections::HashSet, path::PathBuf};
 
@@ -29,10 +29,16 @@ pub(super) fn tabs_height(scale: f32, rows: usize) -> usize {
     super::size(TABS_TOP, scale) + rows * super::size(TAB, scale)
 }
 
-/// Ряд, левый и правый край каждой вкладки шириной из `sizes` в полосе шириной `width`
-/// пикселей с промежутком `gap` между вкладками: вкладка, не поместившаяся в ряд, начинает
-/// следующий. Ряд вкладки `active` - нижний: он срастается с листом редактора.
-fn places(sizes: Vec<f32>, width: f32, gap: f32, active: usize) -> Vec<(usize, f32, f32)> {
+/// Ряд, левый и правый край каждого места шириной из `sizes` в полосе шириной `width`
+/// пикселей с промежутком `gap` между местами: место, не поместившееся в ряд, начинает
+/// следующий. Ряд места `active` встаёт на видимый ряд `keep` (не ниже последнего), остальные
+/// ряды идут по порядку.
+fn places(
+    sizes: Vec<f32>,
+    width: f32,
+    gap: f32,
+    (active, keep): (usize, usize),
+) -> Vec<(usize, f32, f32)> {
     let (mut row, mut left) = (0, 0.0);
     let mut placed: Vec<_> = (sizes.into_iter())
         .map(|size| {
@@ -45,11 +51,13 @@ fn places(sizes: Vec<f32>, width: f32, gap: f32, active: usize) -> Vec<(usize, f
         })
         .collect();
     if let Some(&(shown, ..)) = placed.get(active) {
+        let keep = keep.min(row);
         for (at, ..) in &mut placed {
-            *at = match (*at).cmp(&shown) {
-                std::cmp::Ordering::Less => *at,
-                std::cmp::Ordering::Equal => row,
-                std::cmp::Ordering::Greater => *at - 1,
+            let rest = if *at > shown { *at - 1 } else { *at };
+            *at = match *at == shown {
+                true => keep,
+                false if rest >= keep => rest + 1,
+                false => rest,
             };
         }
     }
@@ -60,32 +68,6 @@ fn places(sizes: Vec<f32>, width: f32, gap: f32, active: usize) -> Vec<(usize, f
 /// Верх видимого ряда `row` от верха полосы вкладок.
 pub fn tab_row_top(row: usize, scale: f32) -> usize {
     tabs_height(scale, row)
-}
-
-/// Сдвиг вкладок ряда по горизонтали во время протяжки: вкладки за протянутой `dragged` в её
-/// ряду смыкаются на `room`, перед вкладкой `gap.0` в ряду `gap.1` открывается место `room`.
-/// `placed` - места из `tab_places`.
-pub fn spread(
-    placed: &[(usize, f32, f32)],
-    dragged: Option<usize>,
-    gap: Option<(usize, usize)>,
-    room: f32,
-) -> Vec<f32> {
-    let from = dragged.and_then(|index| Some((index, placed.get(index)?.0)));
-    (placed.iter().enumerate())
-        .map(|(index, &(row, ..))| {
-            if Some(index) == dragged {
-                return 0.0;
-            }
-            let closed = from.is_some_and(|(at, from)| row == from && index > at);
-            let opened = gap.is_some_and(|(slot, at)| row == at && index >= slot);
-            match (closed, opened) {
-                (true, false) => -room,
-                (false, true) => room,
-                _ => 0.0,
-            }
-        })
-        .collect()
 }
 
 impl Painter {
@@ -99,7 +81,7 @@ impl Painter {
     }
 
     /// Места вкладок в полосе шириной `width` пикселей, от её левого края: ряд, левый и правый
-    /// край.
+    /// край. Ряд показанной вкладки `active` - нижний: он срастается с листом редактора.
     pub fn tab_places(
         &mut self,
         scale: f32,
@@ -107,30 +89,98 @@ impl Painter {
         width: usize,
         active: usize,
     ) -> Vec<(usize, f32, f32)> {
+        let all = self.laid(scale, tabs, width, (active, usize::MAX), (None, None));
+
+        all.into_iter().flatten().collect()
+    }
+
+    /// Места вкладок, как у `tab_places`, когда протянутая вкладка `dragged` вынута (её места
+    /// нет), а перед вкладкой `gap.0` (число вкладок - в конце) открыто место шириной `gap.1`.
+    /// Ряд показанной вкладки `active` (вынута - открытого места или следующей за ней) стоит на
+    /// видимом ряду `keep`.
+    fn laid(
+        &mut self,
+        scale: f32,
+        tabs: &[Editor],
+        width: usize,
+        (active, keep): (usize, usize),
+        (dragged, gap): (Option<usize>, Option<(usize, f32)>),
+    ) -> Vec<Option<(usize, f32, f32)>> {
         let pad = SPACE * scale;
         let sizes = self.tab_sizes(scale, tabs);
-        let mut placed = places(sizes, width as f32 - 2.0 * pad, scale, active);
-        for (_, left, right) in &mut placed {
-            (*left, *right) = (*left + pad, *right + pad);
+        // Номер вкладки каждого места; `None` - открытое место.
+        let mut order: Vec<_> = (0..tabs.len())
+            .filter(|&index| Some(index) != dragged)
+            .map(Some)
+            .collect();
+        let after = |order: &[Option<usize>], from: usize| {
+            (order.iter())
+                .position(|index| index.is_some_and(|index| index >= from))
+                .unwrap_or(order.len())
+        };
+        if let Some((slot, _)) = gap {
+            order.insert(after(&order, slot), None);
+        }
+        let anchor = match gap.is_some() && Some(active) == dragged {
+            true => order.iter().position(Option::is_none),
+            false => Some(after(&order, active)),
+        };
+        let anchor = (anchor.unwrap_or_default()).min(order.len().saturating_sub(1));
+        let widths = (order.iter())
+            .map(|index| index.map_or_else(|| gap.map_or(0.0, |gap| gap.1), |index| sizes[index]))
+            .collect();
+        let row = width as f32 - 2.0 * pad;
+        let mut placed = vec![None; tabs.len()];
+        for (index, (at, left, right)) in
+            order
+                .into_iter()
+                .zip(places(widths, row, scale, (anchor, keep)))
+        {
+            if let Some(index) = index {
+                placed[index] = Some((at, left + pad, right + pad));
+            }
         }
 
         placed
     }
 
+    /// Сдвиг каждой вкладки по горизонтали и вертикали во время протяжки: от места из
+    /// `tab_places` к месту в рядах, где протянутая вкладка этой полосы `dragged` вынута, а перед
+    /// вкладкой `gap.0` (число вкладок - в конце) открыто место шириной `gap.1`. Вкладки, не
+    /// влезающие в ряд, переносятся на следующий, ряд показанной вкладки `active` остаётся на
+    /// своём видимом ряду.
+    pub fn tab_spread(
+        &mut self,
+        scale: f32,
+        tabs: &[Editor],
+        (width, active): (usize, usize),
+        dragged: Option<usize>,
+        gap: Option<(usize, f32)>,
+    ) -> Vec<(f32, f32)> {
+        let shown = self.tab_places(scale, tabs, width, active);
+        let keep = rows(&shown) - 1;
+        let moved = self.laid(scale, tabs, width, (active, keep), (dragged, gap));
+        let tab = super::size(TAB, scale) as f32;
+
+        (shown.iter().zip(moved))
+            .map(|(&(row, left, _), to)| {
+                to.map_or((0.0, 0.0), |(to, at, _)| {
+                    (at - left, (to as f32 - row as f32) * tab)
+                })
+            })
+            .collect()
+    }
+
     /// Число рядов, которые вкладки занимают в полосе шириной `width` пикселей, не меньше одного;
     /// ряд показанной вкладки - последний.
     pub fn tab_rows(&mut self, scale: f32, tabs: &[Editor], width: usize) -> usize {
-        (self.tab_places(scale, tabs, width, 0).iter())
-            .map(|&(row, ..)| row + 1)
-            .max()
-            .unwrap_or(1)
+        rows(&self.tab_places(scale, tabs, width, 0))
     }
 
     /// Место броска вкладки в точке (`x`, `y`) полосы шириной `width`, верхний видимый ряд
-    /// которой - `top`, при показанной вкладке `active`; `dragged` - протягиваемая вкладка этой
-    /// полосы, её место в ряду считается сомкнутым. Номер вкладки, перед которой встанет
-    /// брошенная (число вкладок - в конец), и ряд места.
-    #[allow(clippy::too_many_arguments)]
+    /// которой - `top`, при показанной вкладке `active`: номер вкладки, перед которой встанет
+    /// брошенная (число вкладок - в конец). `dragged` - протягиваемая вкладка этой полосы:
+    /// места считаются по рядам без неё, как в `tab_spread`.
     pub fn tab_slot(
         &mut self,
         (x, y): (f64, f64),
@@ -139,30 +189,19 @@ impl Painter {
         (width, top): (usize, usize),
         active: usize,
         dragged: Option<usize>,
-    ) -> (usize, usize) {
+    ) -> usize {
         let below = (y - f64::from(TABS_TOP * scale)).max(0.0);
         let (x, row) = (x as f32, top + below as usize / super::size(TAB, scale));
-        let mut placed = self.tab_places(scale, tabs, width, active);
-        if let Some(&(from, left, right)) = dragged.and_then(|index| placed.get(index)) {
-            let room = right - left + scale;
-            let index = dragged.unwrap_or_default();
-            for (at, place) in placed.iter_mut().enumerate() {
-                if place.0 == from && at > index {
-                    (place.1, place.2) = (place.1 - room, place.2 - room);
-                }
-            }
-        }
+        let keep = self.tab_rows(scale, tabs, width) - 1;
+        let placed = self.laid(scale, tabs, width, (active, keep), (dragged, None));
         let in_row: Vec<_> = (placed.iter().enumerate())
-            .filter(|(index, (at, ..))| *at == row && Some(*index) != dragged)
+            .filter_map(|(index, place)| Some((index, place.filter(|place| place.0 == row)?)))
             .collect();
-        let before = in_row
-            .iter()
-            .find(|(_, (_, left, right))| x < (left + right) / 2.0);
-        match (before, in_row.last(), placed.last()) {
-            (Some(&(index, &(at, ..))), ..) => (index, at),
-            (None, Some(&(index, &(at, ..))), _) => (index + 1, at),
-            (None, None, Some(&(at, ..))) => (tabs.len(), at),
-            (None, None, None) => (0, row),
+        let before = (in_row.iter()).find(|(_, (_, left, right))| x < (left + right) / 2.0);
+        match (before, in_row.last()) {
+            (Some(&(index, _)), _) => index,
+            (None, Some(&(index, _))) => index + 1,
+            (None, None) => tabs.len(),
         }
     }
 
@@ -266,7 +305,7 @@ impl Painter {
     /// цвете листа и срастается с ним, черта над ней яркая, пока клавиши у редактора (`focused`).
     /// Вкладки - часть общего ряда с номера `first`: по нему подсветка под указателем.
     /// У файла с несохранёнными правками на месте знака закрытия точка; имена из `marked`
-    /// написаны цветом изменённого. Вкладка сдвинута на свой `shifts`, вкладка `hidden`
+    /// написаны цветом изменённого. Вкладка сдвинута на свой `shifts` по горизонтали и вертикали, вкладка `hidden`
     /// (протягиваемая) не рисуется.
     /// В карте попаданий: вкладки - `Target::Tab` (роли `Tab` и `Button`).
     #[allow(clippy::too_many_arguments)]
@@ -278,7 +317,7 @@ impl Painter {
         (active, top, first): (usize, usize, usize),
         focused: bool,
         marked: &HashSet<PathBuf>,
-        (shifts, hidden): (&[f32], Option<usize>),
+        (shifts, hidden): (&[(f32, f32)], Option<usize>),
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -287,15 +326,14 @@ impl Painter {
         let shown = self.tab_places(scale, tabs, width, active);
         let mut sheet = None;
         for (index, (editor, &(row, left, right))) in tabs.iter().zip(&shown).enumerate() {
-            let Some(row) = row.checked_sub(top).filter(|&row| row < TAB_ROWS) else {
-                continue;
-            };
-            if Some(index) == hidden {
+            let shift = shifts.get(index).copied().unwrap_or_default();
+            let (left, right) = (left + shift.0, right + shift.0);
+            let row = row as i32 - top as i32;
+            let tab_top = (above as i32 + row * tab as i32) + shift.1.round() as i32;
+            let outside = tab_top + tab as i32 <= above as i32 || tab_top >= height as i32;
+            if outside || Some(index) == hidden {
                 continue;
             }
-            let shift = shifts.get(index).copied().unwrap_or(0.0);
-            let (left, right) = (left + shift, right + shift);
-            let tab_top = (above + row * tab) as i32;
             let close = right - (CLOSE + TAB_RIGHT) * scale;
             let place = Rect {
                 left,
@@ -369,6 +407,11 @@ impl Painter {
     }
 }
 
+/// Число рядов мест `placed`, не меньше одного.
+fn rows(placed: &[(usize, f32, f32)]) -> usize {
+    (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1)
+}
+
 fn name(editor: &Editor) -> std::borrow::Cow<'_, str> {
     editor
         .buffer()
@@ -391,52 +434,63 @@ mod tests {
         let slot = |painter: &mut Painter, x: f32, dragged| {
             painter.tab_slot((f64::from(x), 10.0), 1.0, &tabs, (5000, 0), 0, dragged)
         };
-        assert_eq!(slot(&mut painter, 0.0, None), (0, 0));
-        assert_eq!(slot(&mut painter, left + 1.0, None).0, 1);
-        assert_eq!(slot(&mut painter, right - 1.0, None), (2, 0));
-        assert_eq!(slot(&mut painter, 4000.0, None).0, 3);
+        assert_eq!(slot(&mut painter, 0.0, None), 0);
+        assert_eq!(slot(&mut painter, left + 1.0, None), 1);
+        assert_eq!(slot(&mut painter, right - 1.0, None), 2);
+        assert_eq!(slot(&mut painter, 4000.0, None), 3);
         // Ниже рядов - в конец.
         let below = painter.tab_slot((10.0, 200.0), 1.0, &tabs, (5000, 0), 0, None);
-        assert_eq!(below, (3, 0));
+        assert_eq!(below, 3);
         // Место протягиваемой первой вкладки сомкнуто: середина "c" сдвигается влево на её ширину.
         let room = places[0].2 - places[0].1 + 1.0;
         let c_middle = (places[2].1 + places[2].2) / 2.0 - room;
-        assert_eq!(slot(&mut painter, c_middle - 1.0, Some(0)).0, 2);
-        assert_eq!(slot(&mut painter, c_middle + 1.0, Some(0)).0, 3);
+        assert_eq!(slot(&mut painter, c_middle - 1.0, Some(0)), 2);
+        assert_eq!(slot(&mut painter, c_middle + 1.0, Some(0)), 3);
     }
 
     #[test]
-    fn neighbours_close_behind_the_dragged_tab_and_open_before_the_slot() {
-        // Два ряда: 0-2 и 3-4.
-        let placed = [
-            (0, 0.0, 50.0),
-            (0, 51.0, 101.0),
-            (0, 102.0, 152.0),
-            (1, 0.0, 50.0),
-            (1, 51.0, 101.0),
+    fn dragged_neighbours_wrap_to_the_next_row_like_the_rows_of_tabs() {
+        let mut painter = Painter::new();
+        let tabs = [
+            editor("a", ""),
+            editor("b", ""),
+            editor("c", ""),
+            editor("d", ""),
         ];
-        let room = 51.0;
+        let wide = painter.tab_places(1.0, &tabs, 5000, 0);
+        let size: Vec<f32> = wide.iter().map(|&(_, left, right)| right - left).collect();
+        let most = size.iter().copied().fold(0.0, f32::max);
+        let pad = wide[0].1;
+        // В ряд помещаются две вкладки: ряды a b и c d, показана d.
+        let width = (2.0 * pad + 2.0 * most + 3.0) as usize;
+        let shown = painter.tab_places(1.0, &tabs, width, 3);
+        assert_eq!(
+            shown.iter().map(|place| place.0).collect::<Vec<_>>(),
+            [0, 0, 1, 1]
+        );
+        let tab = super::super::size(TAB, 1.0) as f32;
+        let mut spread = |dragged, gap| painter.tab_spread(1.0, &tabs, (width, 3), dragged, gap);
         // Без протяжки и броска - на местах.
-        assert_eq!(spread(&placed, None, None, room), vec![0.0; 5]);
-        // Протянута 0-я, место - перед 2-й в том же ряду: 1-я смыкается, 2-я остаётся.
-        assert_eq!(
-            spread(&placed, Some(0), Some((2, 0)), room),
-            vec![0.0, -room, 0.0, 0.0, 0.0]
-        );
-        // Место там же, где была вкладка: никто не двигается.
-        assert_eq!(spread(&placed, Some(1), Some((1, 0)), room), vec![0.0; 5]);
-        assert_eq!(spread(&placed, Some(1), Some((2, 0)), room), vec![0.0; 5]);
-        // В другой ряд: свой ряд смыкается, в чужом раздвигаются вкладки с места броска.
-        assert_eq!(
-            spread(&placed, Some(1), Some((4, 1)), room),
-            vec![0.0, 0.0, -room, 0.0, room]
-        );
-        // Вкладка из другой панели: здесь только раздвижка; место в конце ряда - никого.
-        assert_eq!(
-            spread(&placed, None, Some((0, 0)), room),
-            vec![room, room, room, 0.0, 0.0]
-        );
-        assert_eq!(spread(&placed, None, Some((5, 1)), room), vec![0.0; 5]);
+        assert_eq!(spread(None, None), vec![(0.0, 0.0); 4]);
+        // a протянута к месту перед d: b и c смыкаются, c поднимается в первый ряд, d
+        // сдвигается на ширину a.
+        let moved = spread(Some(0), Some((3, size[0])));
+        assert_eq!(moved[0], (0.0, 0.0));
+        assert_eq!(moved[1], (pad - shown[1].1, 0.0));
+        assert_eq!(moved[2], (pad + size[1] + 1.0 - shown[2].1, -tab));
+        assert_eq!(moved[3], (pad + size[0] + 1.0 - shown[3].1, 0.0));
+        // Вкладка из другой панели перед a: b уходит во второй ряд, c - в новый третий; ряд
+        // показанной d остаётся вторым.
+        let moved = spread(None, Some((0, size[0])));
+        assert_eq!(moved[0], (pad + size[0] + 1.0 - shown[0].1, 0.0));
+        assert_eq!(moved[1], (pad - shown[1].1, 2.0 * tab));
+        assert_eq!(moved[2], (pad + size[1] + 1.0 - shown[2].1, tab));
+        assert_eq!(moved[3], (pad - shown[3].1, 0.0));
+        // Место броска считается по рядам без протянутой a: второй ряд - одна d.
+        let slot = painter.tab_slot((7.0, 46.0), 1.0, &tabs, (width, 0), 3, Some(0));
+        assert_eq!(slot, 3);
+        let slot = painter.tab_slot((7.0, 16.0), 1.0, &tabs, (width, 0), 3, Some(0));
+        assert_eq!(slot, 1);
     }
 
     #[test]
