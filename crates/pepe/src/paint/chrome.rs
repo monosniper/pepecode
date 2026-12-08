@@ -39,6 +39,8 @@ const GIT: f32 = 12.0;
 const GIT_RIGHT: f32 = 8.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.
 const BUTTON: f32 = 24.0;
+/// Полоска спрятанной панели файлов у левого края окна.
+const RAIL: f32 = 30.0;
 const SEGMENT_PAD: f32 = 8.0;
 /// Надпись кнопки настроек в подвале панели.
 const SETTINGS: &str = "Настройки";
@@ -51,6 +53,8 @@ pub struct Layout {
     pub title: Area,
     /// Панель файлов: слева на раме, между заголовком и строкой статуса.
     pub panel: Area,
+    /// Полоска спрятанной панели у левого края окна; без неё ширина нулевая.
+    pub rail: Area,
     /// Ряды вкладок: верх острова редактора, на раме.
     pub tabs: Area,
     /// Лист острова редактора под вкладками: отступ над текстом, колонка авторов, редактор,
@@ -132,7 +136,8 @@ impl Layout {
     }
 }
 
-/// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана), вкладках
+/// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана; `rail` - на её
+/// месте полоска с кнопкой, которая её возвращает), вкладках
 /// в `tab_rows` рядов и колонке авторов строк шириной `blame` (ноль - колонки нет); в узком окне
 /// панель занимает не больше его половины. Панель и остров редактора стоят на раме с зазорами.
 /// При двух панелях (`halves`) место под редактор делится зазором: раскладка - одной из них.
@@ -142,6 +147,7 @@ pub fn layout(
     height: usize,
     scale: f32,
     panel: f32,
+    rail: bool,
     tab_rows: usize,
     blame: f32,
     preview: f32,
@@ -152,7 +158,15 @@ pub fn layout(
     let middle = height - title - status;
     let gap = super::size(SPACE, scale);
     let panel = ((panel * scale) as usize).min(width / 2);
-    let island = if panel > 0 { 2 * gap + panel } else { gap };
+    let rail = match panel == 0 && rail {
+        true => super::size(RAIL, scale).min(width / 2),
+        false => 0,
+    };
+    let island = match (panel, rail) {
+        (0, 0) => gap,
+        (0, rail) => rail,
+        (panel, _) => 2 * gap + panel,
+    };
     let room = width.saturating_sub(island + gap);
     let (island, room, other) = match halves {
         Some(Halves { share, right }) => {
@@ -188,6 +202,7 @@ pub fn layout(
     Layout {
         title: area(0, 0, width, title),
         panel: area(gap.min(width), title, panel, middle),
+        rail: area(0, title, rail, middle),
         tabs: area(island.min(width), title, room, tabs),
         sheet: area(island.min(width), title + tabs, room, middle - tabs),
         blame: area(island.min(width), text, blame, below),
@@ -604,6 +619,51 @@ impl Painter {
         self.write(canvas, scale, Face::Caption, hint, at, theme.dim);
     }
 
+    /// Рисует полоску спрятанной панели на месте `rail` холста всего окна: кнопка-значок "Файлы",
+    /// под указателем - подсказка с клавишей справа от неё.
+    pub fn rail(&mut self, canvas: &mut Canvas, scale: f32, rail: Area) {
+        if rail.width == 0 {
+            return;
+        }
+        let theme = self.theme;
+        let side = super::size(BUTTON, scale);
+        let rect = Rect {
+            left: rail.left as f32 + (rail.width.saturating_sub(side) / 2) as f32,
+            top: (rail.top + super::size(SPACE, scale)) as i32,
+            width: side as f32,
+            height: side,
+        };
+        let ghost = Ghost {
+            rect,
+            radius: 4.0,
+            surface: theme.chrome,
+            target: Target::Rail,
+            role: Role::Button,
+            disabled: false,
+        };
+        self.icon_button(canvas, scale, icons::FOLDER, ghost, false);
+        if self.hover != Target::Rail {
+            return;
+        }
+        let (name, key) = ("Файлы", "· Alt+1");
+        let (pad, space) = (8.0 * scale, 6.0 * scale);
+        let wide = self.measure(Face::Caption, name, scale)
+            + space
+            + self.measure(Face::Caption, key, scale);
+        let tip = Rect {
+            left: (rect.right() + space).round(),
+            top: rect.top,
+            width: (wide + 2.0 * pad).round(),
+            height: side,
+        };
+        let mut over = canvas.above(super::Layer::Over);
+        self.float(&mut over, scale, tip, super::float::Lift::Chip);
+        let at = (tip.left + pad, Face::Caption.centered(tip.top, side, scale));
+        let wrote = self.write(&mut over, scale, Face::Caption, name, at, theme.text);
+        let at = (at.0 + wrote + space, at.1);
+        self.write(&mut over, scale, Face::Caption, key, at, theme.dim);
+    }
+
     /// Рисует список в панели файлов: строки `rows` (подпись и файл, о котором строка; пустой
     /// путь - строка не о файле) начиная с `top`, строка `picked` выделена.
     pub fn list<'a>(
@@ -901,7 +961,7 @@ pub struct Head<'a> {
 pub enum HeadSpot {
     Segment(usize),
     Add,
-    /// Спрятать панель файлов (вернуть - Alt+1).
+    /// Спрятать панель файлов в полоску у края окна.
     Hide,
 }
 
@@ -1090,7 +1150,7 @@ mod tests {
             pane,
             status,
             ..
-        } = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None);
+        } = layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, None);
 
         // Заголовок 38 сверху, строка статуса 24 во всю ширину снизу, между ними панель и остров
         // редактора с зазорами 6; под вкладками 36 - лист, текст на 6 ниже его верха.
@@ -1118,30 +1178,40 @@ mod tests {
             pane,
             status,
             ..
-        } = layout(300, 80, 2.0, 260.0, 1, 0.0, 0.0, None);
+        } = layout(300, 80, 2.0, 260.0, false, 1, 0.0, 0.0, None);
         assert_eq!(
             (title.height, status.height, panel.width, pane.height),
             (76, 4, 150, 0)
         );
-        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, 1, 0.0, 0.0, None);
+        let Layout { pane, .. } = layout(0, 0, 1.0, 260.0, false, 1, 0.0, 0.0, None);
         assert_eq!((pane.width, pane.height), (0, 0));
         // Спрятанная панель: остров редактора от зазора у левого края; три ряда вкладок.
-        let Layout { panel, pane, .. } = layout(1000, 562, 1.0, 0.0, 3, 0.0, 0.0, None);
+        let Layout { panel, pane, .. } = layout(1000, 562, 1.0, 0.0, false, 3, 0.0, 0.0, None);
         assert_eq!((panel.width, pane.left, pane.width), (0, 6, 988));
         assert_eq!((pane.top, pane.height), (140, 398));
+        // Полоска на месте спрятанной панели: остров редактора сразу за ней; у показанной
+        // панели полоски нет.
+        let Layout { rail, pane, .. } = layout(1000, 562, 1.0, 0.0, true, 1, 0.0, 0.0, None);
+        assert_eq!(
+            (rail.left, rail.top, rail.width, rail.height),
+            (0, 38, 30, 500)
+        );
+        assert_eq!((pane.left, pane.width), (30, 964));
+        let Layout { rail, pane, .. } = layout(1000, 562, 1.0, 260.0, true, 1, 0.0, 0.0, None);
+        assert_eq!((rail.width, pane.left), (0, 272));
         // Предпросмотр Markdown делит место редактора пополам.
         // Полоса просмотра 36 встаёт на место отступа над текстом.
         let Layout { bar, pane, .. } =
-            layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None).with_view_bar(1.0);
+            layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, None).with_view_bar(1.0);
         assert_eq!(
             (bar.left, bar.top, bar.width, bar.height),
             (272, 74, 722, 36)
         );
         assert_eq!((pane.top, pane.height), (110, 428));
-        let Layout { pane, preview, .. } = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5, None);
+        let Layout { pane, preview, .. } = layout(1000, 562, 1.0, 0.0, false, 1, 0.0, 0.5, None);
         assert_eq!((pane.width, preview.left, preview.width), (494, 500, 494));
         // Таблица - отдельный остров во всю высоту: лист и вкладки уже на остров и зазор.
-        let island = layout(1000, 562, 1.0, 0.0, 1, 0.0, 0.5, None).with_island(1.0);
+        let island = layout(1000, 562, 1.0, 0.0, false, 1, 0.0, 0.5, None).with_island(1.0);
         assert!(island.island);
         assert_eq!(
             island.preview.left,
@@ -1191,8 +1261,8 @@ mod tests {
     fn two_panes_share_the_editor_room_across_a_gap() {
         // Место под редактор 722, за вычетом зазора 716: левой - доля 0.5.
         let halves = |right| Some(Halves { share: 0.5, right });
-        let left = layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, halves(false));
-        let right = layout(1000, 562, 1.0, 260.0, 2, 0.0, 0.0, halves(true));
+        let left = layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, halves(false));
+        let right = layout(1000, 562, 1.0, 260.0, false, 2, 0.0, 0.0, halves(true));
         assert_eq!((left.tabs.left, left.tabs.width), (272, 358));
         assert_eq!((left.pane.left, left.pane.width), (272, 358));
         assert_eq!((right.pane.left, right.pane.width), (636, 358));
@@ -1203,7 +1273,7 @@ mod tests {
         assert_eq!(pane_gap(&left), Some((630, 6)));
         assert_eq!(pane_gap(&right), Some((630, 6)));
         assert_eq!(
-            pane_gap(&layout(1000, 562, 1.0, 260.0, 1, 0.0, 0.0, None)),
+            pane_gap(&layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, None)),
             None
         );
     }

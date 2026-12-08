@@ -75,7 +75,7 @@ impl App {
         self.find.forget_project();
         self.tree = Tree::new(root.clone());
         self.tree_glide.stop();
-        self.split.panel = self.kept;
+        (self.split.panel, self.split.project) = (self.kept, true);
         self.list(root.clone(), false);
         self.session.session_read = false;
         self.recall_session();
@@ -109,7 +109,8 @@ impl App {
     }
 
     /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки левой (`tab`) и правой
-    /// (`side`) панели, показанная вкладка, показанная в другой панели и доля левой. Сеанса
+    /// (`side`) панели, показанная вкладка, показанная в другой панели, доля левой и спрятана ли
+    /// панель файлов (`hidden`). Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
         let ready = self.has_project() && self.review.base.is_none() && self.session.session_read;
@@ -152,6 +153,9 @@ impl App {
         }
         if self.panes.cut.is_some() {
             text.extend(format!("share {}\n", self.panes.share).into_bytes());
+        }
+        if self.split.panel == 0.0 {
+            text.extend(b"hidden\n");
         }
 
         Some((session, text))
@@ -232,6 +236,9 @@ impl App {
             let share = (text.split(|&byte| byte == b'\n'))
                 .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"share ")?).ok())
                 .find_map(|share| share.trim().parse().ok());
+            let hidden = text
+                .split(|&byte| byte == b'\n')
+                .any(|line| line == b"hidden");
             Event::Resumed(Resume {
                 dirs: of("dir"),
                 tabs: exist("tab"),
@@ -239,6 +246,7 @@ impl App {
                 shown: of("shown").pop(),
                 other: of("other").pop(),
                 share,
+                hidden,
             })
         });
     }
@@ -253,8 +261,12 @@ impl App {
             shown,
             other,
             share,
+            hidden,
         } = resume;
         self.session.session_read = true;
+        if hidden && self.split.panel != 0.0 {
+            self.flip_panel();
+        }
         self.session.unfold = dirs.into_iter().collect();
         self.unfold();
         let fresh = self.tabs.is_empty() && !self.opening();
@@ -508,6 +520,8 @@ pub struct Resume {
     pub(super) other: Option<PathBuf>,
     /// Доля левой панели.
     pub(super) share: Option<f32>,
+    /// Панель файлов спрятана в полоску.
+    pub(super) hidden: bool,
 }
 
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
@@ -580,6 +594,40 @@ mod tests {
         app.session.kept_at -= KEEP;
         app.keep(Keep::Later);
         assert!(!app.session.keep_due && !app.session.touched);
+    }
+
+    #[test]
+    fn hidden_panel_comes_back_from_the_rail_and_the_session_keeps_it_hidden() {
+        let (mut app, _events) = crate::app::tests::headless();
+        app.tree = Tree::new(PathBuf::from("/p"));
+        (app.split.panel, app.split.project) = (200.0, true);
+        app.session.session_read = true;
+        let hidden = |app: &App| {
+            let (_, text) = app.session_state().expect("сеанс проекта");
+            text.split(|&byte| byte == b'\n')
+                .any(|line| line == b"hidden")
+        };
+        assert!(!hidden(&app));
+        // "−" в шапке прячет панель, кнопка на полоске возвращает её прежней ширины.
+        app.mouse.hot = paint::Target::Head(paint::HeadSpot::Hide);
+        app.toggling(App::pick);
+        assert_eq!((app.split.panel, app.kept), (0.0, 200.0));
+        assert!(hidden(&app) && !app.browsing);
+        app.mouse.hot = paint::Target::Rail;
+        app.toggling(App::pick);
+        assert_eq!(app.split.panel, 200.0);
+        assert!(!hidden(&app) && app.browsing);
+        // Сеанс, где панель была спрятана, прячет её снова.
+        app.resume(Resume {
+            dirs: Vec::new(),
+            tabs: Vec::new(),
+            sides: Vec::new(),
+            shown: None,
+            other: None,
+            share: None,
+            hidden: true,
+        });
+        assert_eq!((app.split.panel, app.kept), (0.0, 200.0));
     }
 
     #[test]

@@ -270,6 +270,7 @@ mod tests {
             shown: Some(paths[0].clone()),
             other: None,
             share: None,
+            hidden: false,
         });
         app.show(a);
         app.show(b);
@@ -293,6 +294,7 @@ mod tests {
             shown: Some(paths[1].clone()),
             other: None,
             share: None,
+            hidden: false,
         });
         app.show(c);
         app.show(b);

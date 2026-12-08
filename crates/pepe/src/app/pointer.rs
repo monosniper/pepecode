@@ -97,7 +97,7 @@ impl App {
             _ if self.listing_modal() && pane => WheelTarget::Finder,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
-            Zone::Bar => WheelTarget::Nothing,
+            Zone::Bar | Zone::Rail => WheelTarget::Nothing,
             Zone::Float if self.branch_popup() => WheelTarget::Nothing,
             Zone::Pane if self.setup.shown.is_some() => WheelTarget::Setup,
             _ if self.setup.shown.is_some() || self.is_welcome() => WheelTarget::Nothing,
@@ -332,7 +332,7 @@ impl App {
                 }
                 return self.left_press(event_loop);
             }
-            Zone::Panel => return self.pick(),
+            Zone::Panel | Zone::Rail => return self.pick(),
             Zone::Tabs => return self.tab(),
             Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
