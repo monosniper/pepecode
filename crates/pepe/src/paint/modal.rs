@@ -4,8 +4,8 @@
 //! кнопок: тихие и опасная слева, вторичная и основная справа, выбранная клавишами - в кольце.
 
 use super::{
-    Area, Canvas, FILL_HOVER, Face, Layer, Painter, Rect, Target, blend, button::Ghost,
-    float::Lift, hits, icons, size,
+    Area, Canvas, FILL_HOVER, Face, Icon, Layer, Painter, Rect, Size, Target, blend, button::Ghost,
+    float::Lift, hits, size,
 };
 
 /// Размеры доски при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка
@@ -247,9 +247,16 @@ impl Painter {
         let head_tall = size(HEAD, scale);
         let mut title_left = x;
         if dialog.warning {
-            let sign_top = Face::Icon.centered(head, head_tall, scale);
-            self.sign(canvas, scale, icons::WARNING, x, sign_top, theme.warning);
-            title_left += self.sign_width(scale, icons::WARNING) + 8.0 * scale;
+            let sign_top = Size::S16.top(head, head_tall, scale);
+            self.icons.draw(
+                canvas,
+                scale,
+                Icon::Warning,
+                Size::S16,
+                (x, sign_top),
+                theme.warning,
+            );
+            title_left += Size::S16.width(scale) + 8.0 * scale;
         }
         let title_top = Face::Dialog.centered(head, head_tall, scale);
         let at = (title_left, title_top);
@@ -268,7 +275,7 @@ impl Painter {
                 role: hits::Role::Button,
                 disabled: false,
             };
-            self.icon_button(canvas, scale, icons::CLOSE, ghost, false);
+            self.icon_button(canvas, scale, Icon::X, ghost, false);
         }
         let line = size(BODY_LINE, scale);
         let body = head + (head_tall as f32 + HEAD_GAP * scale) as i32;
@@ -454,15 +461,15 @@ impl Painter {
                     theme.primary
                 };
                 canvas.round(span, box_top, check, 4.0 * scale, fill);
-                let sign = self.sign_width(scale, icons::CHECK);
+                let sign = Size::S12.width(scale);
                 let sign_left = box_left + (check as f32 - sign) / 2.0;
-                let sign_top = Face::Icon.centered(box_top, check, scale);
-                self.sign(
+                let sign_top = Size::S12.top(box_top, check, scale);
+                self.icons.draw(
                     canvas,
                     scale,
-                    icons::CHECK,
-                    sign_left,
-                    sign_top,
+                    Icon::Check,
+                    Size::S12,
+                    (sign_left, sign_top),
                     theme.on_primary,
                 );
             } else {

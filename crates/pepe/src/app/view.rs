@@ -11,7 +11,7 @@ use std::{
 use super::{App, archives::ArchiveView, pdfview::PdfView};
 use crate::{
     archive,
-    paint::{self, Notice, Zoom, icons},
+    paint::{self, Icon, Notice, Zoom},
     picture::Picture,
     util::plural,
 };
@@ -78,14 +78,14 @@ pub(super) fn note_of(views: &Views, path: &Path) -> Option<Notice> {
     };
 
     match views.get(path)? {
-        View::Frame(None) => Some(notice(icons::MEDIA, false, "достаю кадр…", "")),
-        View::Frame(Some(error)) => Some(notice(icons::MEDIA, true, "кадр не получен", error)),
+        View::Frame(None) => Some(notice(Icon::Film, false, "достаю кадр…", "")),
+        View::Frame(Some(error)) => Some(notice(Icon::Film, true, "кадр не получен", error)),
         View::Broken(error) => {
             let title = match ViewKind::of(path) {
                 ViewKind::Pdf => "pdf не читается",
                 _ => "картинка не читается",
             };
-            Some(notice(icons::MEDIA, true, title, error))
+            Some(notice(Icon::Film, true, title, error))
         }
         _ => None,
     }
@@ -96,7 +96,7 @@ pub(super) struct BarTexts {
     pub(super) name: String,
     pub(super) facts: Vec<String>,
     pub(super) aside: String,
-    pub(super) actions: Vec<(char, &'static str)>,
+    pub(super) actions: Vec<(Icon, &'static str)>,
 }
 
 /// Расширение файла `path` прописными: "PNG".
@@ -258,9 +258,10 @@ impl App {
         }
         let facts = [format_of(path), self.bytes_of(path).unwrap_or_default()];
         let facts: Vec<_> = facts.into_iter().filter(|fact| !fact.is_empty()).collect();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
 
         Some(Notice {
-            sign: icons::BINARY,
+            sign: paint::file_icon(&name),
             error: false,
             title: "двоичный файл".into(),
             detail: facts.join(" · "),
@@ -308,7 +309,7 @@ impl App {
         }
         let video = (self.picture_view(path)).is_some_and(|view| view.video.is_some());
         let actions = match video || ViewKind::of(path) == ViewKind::Video {
-            true => vec![(icons::EXTERNAL, "Открыть в плеере")],
+            true => vec![(Icon::External, "Открыть в плеере")],
             false => Vec::new(),
         };
 

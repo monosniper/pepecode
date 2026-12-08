@@ -8,8 +8,9 @@ use super::{
     button::Ghost,
     field::{Frame as FieldFrame, Look},
     hits::Role,
-    icons, size,
+    size,
 };
+use super::{Icon, Size};
 
 /// Чем управляет строка экрана.
 pub enum Control {
@@ -438,14 +439,14 @@ impl Painter {
             (pad + 4.0 * scale, path_top),
             path_color,
         );
-        let sign_top = Face::Icon.centered(path_top, Face::Mono.line(scale), scale);
+        let sign_top = Size::S16.top(path_top, Face::Mono.line(scale), scale);
         let sign_left = pad + 4.0 * scale + path_width + 8.0 * scale;
-        self.sign(
+        self.icons.draw(
             canvas,
             scale,
-            icons::EXTERNAL,
-            sign_left,
-            sign_top,
+            Icon::External,
+            Size::S16,
+            (sign_left, sign_top),
             path_color,
         );
         canvas.fill(frame.nav, frame.nav + scale.max(1.0), 0, height, theme.hair);
@@ -539,7 +540,7 @@ impl Painter {
             role: Role::Button,
             disabled: false,
         };
-        self.icon_button(canvas, scale, icons::CLOSE, ghost, false);
+        self.icon_button(canvas, scale, Icon::X, ghost, false);
     }
 
     /// Строка раздела с верхом `top`: `picked` - выбрана клавишами, `part` - часть под
@@ -800,7 +801,7 @@ impl Painter {
                 );
                 let middle = (from + to) / 2.0;
                 let half = (to - from) / 2.0;
-                for (index, sign) in [icons::MINUS, icons::ADD].into_iter().enumerate() {
+                for (index, sign) in [Icon::Minus, Icon::Plus].into_iter().enumerate() {
                     let x = from + index as f32 * half;
                     let hovered = lit && part == Some(index);
                     if hovered {
@@ -816,19 +817,19 @@ impl Painter {
                     let side = if index == 0 {
                         x + 6.0 * scale
                     } else {
-                        to - 6.0 * scale - self.sign_width(scale, sign)
+                        to - 6.0 * scale - Size::S16.width(scale)
                     };
                     let color = match () {
                         _ if off[index] => theme.disabled,
                         _ if hovered => theme.text,
                         _ => theme.dim,
                     };
-                    self.sign(
+                    self.icons.draw(
                         canvas,
                         scale,
                         sign,
-                        side,
-                        Face::Icon.centered(top, tall, scale),
+                        Size::S16,
+                        (side, Size::S16.top(top, tall, scale)),
                         color,
                     );
                 }
@@ -1047,9 +1048,16 @@ impl Painter {
                 let caption_top = top + preview as i32 + (8.0 * scale) as i32;
                 let mut at = x + 2.0 * scale;
                 if chosen {
-                    let sign_top = Face::Icon.centered(caption_top, Face::Body.line(scale), scale);
-                    self.sign(canvas, scale, icons::CHECK, at, sign_top, theme.accent);
-                    at += self.sign_width(scale, icons::CHECK) + 4.0 * scale;
+                    let sign_top = Size::S16.top(caption_top, Face::Body.line(scale), scale);
+                    self.icons.draw(
+                        canvas,
+                        scale,
+                        Icon::Check,
+                        Size::S16,
+                        (at, sign_top),
+                        theme.accent,
+                    );
+                    at += Size::S16.width(scale) + 4.0 * scale;
                 }
                 let color = if hovered || chosen {
                     theme.text

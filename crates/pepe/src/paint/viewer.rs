@@ -2,6 +2,7 @@
 //! сведений в углу и надпись посреди просмотра (нетекстовый файл, ход и ошибки загрузки).
 
 use super::{Canvas, Face, Painter, Rect, Target, float::Lift, hits::Role, size};
+use super::{Icon, Size};
 
 /// Высота полосы над просмотром (`size-head`).
 pub const VIEW_BAR: f32 = 36.0;
@@ -28,13 +29,13 @@ pub struct ViewBar<'a> {
     pub name: &'a str,
     pub facts: &'a [&'a str],
     pub aside: &'a str,
-    pub actions: &'a [(char, &'a str)],
+    pub actions: &'a [(Icon, &'a str)],
 }
 
 /// Надпись посреди просмотра: значок, ошибка ли это, заголовок и пояснение.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
-    pub sign: char,
+    pub sign: Icon,
     pub error: bool,
     pub title: String,
     pub detail: String,
@@ -48,8 +49,8 @@ impl Painter {
         let top = (height as i32 - tall as i32) / 2;
         let mut right = width as f32 - BAR_RIGHT * scale;
         let mut places: Vec<_> = (bar.actions.iter().rev())
-            .map(|&(sign, label)| {
-                let inner = self.sign_width(scale, sign)
+            .map(|&(_, label)| {
+                let inner = Size::S16.width(scale)
                     + BUTTON_GAP * scale
                     + self.measure(Face::Caption, label, scale);
                 let wide = inner + 2.0 * BUTTON_PAD * scale;
@@ -135,9 +136,10 @@ impl Painter {
                 canvas.round(edges, place.top, place.height, 4.0 * scale, theme.hover);
             }
             let x = place.left + BUTTON_PAD * scale;
-            let icon = Face::Icon.centered(place.top, place.height, scale);
-            self.sign(canvas, scale, sign, x, icon, theme.text);
-            let x = x + self.sign_width(scale, sign) + BUTTON_GAP * scale;
+            let icon = Size::S16.top(place.top, place.height, scale);
+            self.icons
+                .draw(canvas, scale, sign, Size::S16, (x, icon), theme.text);
+            let x = x + Size::S16.width(scale) + BUTTON_GAP * scale;
             let y = Face::Caption.centered(place.top, place.height, scale);
             self.write(canvas, scale, Face::Caption, label, (x, y), theme.text);
         }
@@ -186,9 +188,16 @@ impl Painter {
             theme.hover,
         );
         let tint = if notice.error { theme.error } else { theme.dim };
-        let icon = self.sign_width(scale, notice.sign);
-        let at = Face::Icon.centered(y, badge, scale);
-        self.sign(canvas, scale, notice.sign, (width - icon) / 2.0, at, tint);
+        let icon = Size::S20.width(scale);
+        let at = Size::S20.top(y, badge, scale);
+        self.icons.draw(
+            canvas,
+            scale,
+            notice.sign,
+            Size::S20,
+            ((width - icon) / 2.0, at),
+            tint,
+        );
         y += (badge + size(BADGE_GAP, scale)) as i32;
         let wide = self.measure(Face::Title, &notice.title, scale);
         let x = ((width - wide) / 2.0).max(0.0);
@@ -213,12 +222,12 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paint::icons;
+    use crate::paint::Icon;
 
     #[test]
     fn bar_buttons_are_hit_where_they_are_drawn_from_the_right() {
         let mut painter = Painter::new();
-        let actions = [(icons::EXTERNAL, "Открыть в плеере")];
+        let actions = [(Icon::External, "Открыть в плеере")];
         let bar = ViewBar {
             name: "clip.mp4",
             facts: &["docs"],
@@ -240,7 +249,7 @@ mod tests {
         assert_eq!(at((20.0, 18.0)), None);
         painter.view_pill(&mut canvas, 1.0, "1 × 1 · PNG");
         let notice = Notice {
-            sign: icons::BINARY,
+            sign: Icon::File,
             error: false,
             title: "двоичный файл".into(),
             detail: "WOFF2 · 15.5 КБ".into(),

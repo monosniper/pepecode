@@ -9,6 +9,7 @@ use super::{
     hits::Role,
     icons, labels, size,
 };
+use super::{Icon, Size};
 
 /// Окно поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, строка
 /// запроса, отступ списка, строка списка и промежуток между строками, наибольшее число строк.
@@ -314,9 +315,16 @@ impl Painter {
         // Строка запроса: значок, поле, черта под ней.
         let query = rect.top + size(NAME_ROW, scale) as i32;
         let height = size(QUERY, scale);
-        let icon_top = Face::Icon.centered(query, height, scale);
+        let icon_top = Size::S16.top(query, height, scale);
         let icon = rect.left + 16.0 * scale;
-        self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Search,
+            Size::S16,
+            (icon, icon_top),
+            theme.dim,
+        );
         let spot = self.finder_field(scale, (canvas.area, true, view.count));
         let look = Look {
             id: 0,
@@ -369,14 +377,14 @@ impl Painter {
             let faint = if picked { theme.muted } else { theme.dim };
             let x = sides.0 + 8.0 * scale;
             let sign = icons::file(row.name);
-            let sign_top = Face::Icon.centered(y, tall, scale);
-            let width = self.sign_width(scale, sign);
-            self.sign(
+            let sign_top = Size::S16.top(y, tall, scale);
+            let width = Size::S16.width(scale);
+            self.icons.draw(
                 list,
                 scale,
                 sign,
-                x + (16.0 * scale - width) / 2.0,
-                sign_top,
+                Size::S16,
+                (x + (16.0 * scale - width) / 2.0, sign_top),
                 self.file_color(row.name, faint),
             );
             let x = x + 24.0 * scale;
@@ -449,13 +457,13 @@ impl Painter {
         self.input_field(canvas, scale, spot, view.input, look);
         let field = spot.rect;
         let ring = size(1.0, scale);
-        let icon_top = Face::Icon.centered(field.top, field.height, scale);
-        self.sign(
+        let icon_top = Size::S16.top(field.top, field.height, scale);
+        self.icons.draw(
             canvas,
             scale,
-            icons::SEARCH,
-            field.left + 8.0 * scale,
-            icon_top,
+            Icon::Search,
+            Size::S16,
+            (field.left + 8.0 * scale, icon_top),
             theme.dim,
         );
         let status_width = self.measure(Face::Small, view.status, scale);
@@ -553,14 +561,14 @@ impl Painter {
                 GrepRow::File { name, dir, count } => {
                     let x = sides.0 + 28.0 * scale;
                     let sign = icons::file(name);
-                    let sign_top = Face::Icon.centered(y, row, scale);
-                    let width = self.sign_width(scale, sign);
-                    self.sign(
+                    let sign_top = Size::S16.top(y, row, scale);
+                    let width = Size::S16.width(scale);
+                    self.icons.draw(
                         canvas_list,
                         scale,
                         sign,
-                        x - 4.0 * scale - width,
-                        sign_top,
+                        Size::S16,
+                        (x - 4.0 * scale - width, sign_top),
                         self.file_color(name, faint),
                     );
                     let count = count.to_string();
@@ -689,8 +697,15 @@ impl Painter {
         };
         canvas.round((left, right), top, height, 6.0 * scale, fill);
         let x = left + 12.0 * scale;
-        let icon_top = Face::Icon.centered(top, height, scale);
-        self.sign(canvas, scale, icons::INFO, x, icon_top, theme.dim);
+        let icon_top = Size::S16.top(top, height, scale);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Info,
+            Size::S16,
+            (x, icon_top),
+            theme.dim,
+        );
         let caption = Face::Caption.centered(top, height, scale);
         let x = x + 24.0 * scale;
         let x = x + self.write(

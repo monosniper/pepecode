@@ -2,7 +2,8 @@
 //! с шапкой "Имя / Размер".
 
 use super::{
-    Area, Canvas, Face, Notice, Painter, Rect, Target, hits::Role, icons, row_height, size,
+    Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target, hits::Role, icons, row_height,
+    size,
 };
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
@@ -112,10 +113,17 @@ impl Painter {
             6.0 * scale,
             theme.hover,
         );
-        let icon = self.sign_width(scale, icons::ARCHIVE);
-        let icon_top = Face::Icon.centered(badge_top, badge, scale);
+        let icon = Size::S20.width(scale);
+        let icon_top = Size::S20.top(badge_top, badge, scale);
         let at = x + (badge as f32 - icon) / 2.0;
-        self.sign(canvas, scale, icons::ARCHIVE, at, icon_top, theme.muted);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Archive,
+            Size::S20,
+            (at, icon_top),
+            theme.muted,
+        );
         let x = x + badge as f32 + 12.0 * scale;
         let lines = Face::Strong.line(scale) + size(2.0, scale) + Face::Small.line(scale);
         let y = badge_top + (badge as i32 - lines as i32) / 2;
@@ -197,10 +205,11 @@ impl Painter {
                 None => ("", path.as_str()),
             };
             let sign = icons::file(name);
-            let icon_top = Face::Icon.centered(y, row, scale);
+            let icon_top = Size::S16.top(y, row, scale);
             let color = self.file_color(name, theme.dim);
-            self.sign(&mut part, scale, sign, pad, icon_top, color);
-            let mut x = pad + self.sign_width(scale, sign) + ICON_GAP * scale;
+            self.icons
+                .draw(&mut part, scale, sign, Size::S16, (pad, icon_top), color);
+            let mut x = pad + Size::S16.width(scale) + ICON_GAP * scale;
             let text_top = Face::Body.centered(y, row, scale);
             x += self.write(
                 &mut part,
