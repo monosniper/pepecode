@@ -15,7 +15,8 @@ NAMES = [
     "file", "folder", "folder-open", "chevron-right", "chevron-down", "x", "search",
     "arrow-up", "arrow-down", "plus", "minus", "check", "sliders", "branch", "warning",
     "error", "info", "impl-up", "impl-down", "external", "archive", "fit", "film", "image",
-    "table", "book", "lock", "database", "terminal", "type", "layers", "chevron-left",
+    "table", "book", "lock", "database", "terminal", "type", "layers", "chevron-left", "play",
+    "win-min", "win-max", "win-restore",
 ]
 MASTERS = [("S16", "icons.json"), ("S12", "icons12.json"), ("S20", "icons20.json")]
 TARGET = pathlib.Path(__file__).resolve().parent.parent / "crates/pepe/src/paint/icons/set.rs"

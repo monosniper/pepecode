@@ -203,14 +203,10 @@ impl Painter {
             disabled: false,
         };
         self.ghost(canvas, scale, ghost, false, theme.text);
-        // Треугольник 24 со сдвигом вправо на 4, как значок в макете.
-        let half = 8.0 * scale;
-        let left = x - half * 0.75 + 2.0 * scale;
-        for row in 0..(2.0 * half) as i32 {
-            let off = (row as f32 + 0.5 - half).abs();
-            let length = 1.5 * half * (1.0 - off / half);
-            canvas.fill(left, left + length, (y - half) as i32 + row, 1, theme.text);
-        }
+        let side = Size::S20.width(scale);
+        let at = (x - side / 2.0, Size::S20.top(rect.top, rect.height, scale));
+        self.icons
+            .draw(canvas, scale, Icon::Play, Size::S20, at, theme.text);
     }
 
     /// Рисует картинку в области высотой `height` по `shot` ближайшим пикселем на `inset`

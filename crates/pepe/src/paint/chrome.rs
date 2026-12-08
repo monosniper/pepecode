@@ -479,8 +479,10 @@ impl Painter {
                 }
                 (false, true) => {
                     let color = if closing { theme.text } else { theme.dim };
-                    let half = (3.0 * scale).round();
-                    super::title::cross(canvas, mark, half, scale, color);
+                    let half = Size::S12.width(scale) / 2.0;
+                    let at = (mark.0 - half, (mark.1 - half).round() as i32);
+                    self.icons
+                        .draw(canvas, scale, Icon::X, Size::S12, at, color);
                 }
                 (false, false) => {}
             }

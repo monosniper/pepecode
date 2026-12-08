@@ -41,11 +41,15 @@ pub enum Icon {
     Type,
     Layers,
     ChevronLeft,
+    Play,
+    WinMin,
+    WinMax,
+    WinRestore,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 32] = [
+    pub(crate) const ALL: [Self; 36] = [
         Self::File,
         Self::Folder,
         Self::FolderOpen,
@@ -78,6 +82,10 @@ impl Icon {
         Self::Type,
         Self::Layers,
         Self::ChevronLeft,
+        Self::Play,
+        Self::WinMin,
+        Self::WinMax,
+        Self::WinRestore,
     ];
 
     /// Части рисунка мастера `size`.
@@ -452,6 +460,43 @@ impl Icon {
             (Self::ChevronLeft, S16) => &[Line("M9.5 4.5L5.5 8.5L9.5 12.5")],
             (Self::ChevronLeft, S12) => &[Line("M7.5 3.5L4.5 6.5L7.5 9.5")],
             (Self::ChevronLeft, S20) => &[Line("M9.75 3.75 5.5 8l4.25 4.25")],
+            (Self::Play, S16) => &[Line("M5.5 3.5L5.5 13.5L12.5 8.5z")],
+            (Self::Play, S12) => &[Line("M3.5 2.5L3.5 10.5L9.5 6.5z")],
+            (Self::Play, S20) => &[Line("M5 3.25v9.5L12.25 8z")],
+            (Self::WinMin, S16) => &[Line("M4.5 8.5L12.5 8.5")],
+            (Self::WinMin, S12) => &[Line("M3.5 6.5L9.5 6.5")],
+            (Self::WinMin, S20) => &[Line("M4 8.5h8")],
+            (Self::WinMax, S16) => &[Line(
+                "M5.5 4.5H11.5A1 1 0 0 1 12.5 5.5V11.5A1 1 0 0 1 11.5 12.5H5.5A1 1 0 0 1 4.5 11.5V5.5A1 1 0 0 1 5.5 4.5Z",
+            )],
+            (Self::WinMax, S12) => &[Line(
+                "M4.5 3.5H8.5A1 1 0 0 1 9.5 4.5V8.5A1 1 0 0 1 8.5 9.5H4.5A1 1 0 0 1 3.5 8.5V4.5A1 1 0 0 1 4.5 3.5Z",
+            )],
+            (Self::WinMax, S20) => &[Line(
+                "M5 4H11A1 1 0 0 1 12 5V11A1 1 0 0 1 11 12H5A1 1 0 0 1 4 11V5A1 1 0 0 1 5 4Z",
+            )],
+            (Self::WinRestore, S16) => &[
+                Line(
+                    "M3.5 5.5H9.5A1 1 0 0 1 10.5 6.5V12.5A1 1 0 0 1 9.5 13.5H3.5A1 1 0 0 1 2.5 12.5V6.5A1 1 0 0 1 3.5 5.5Z",
+                ),
+                Line(
+                    "M5.5 5.5L5.5 3.5A1 1 0 0 1 6.5 2.5L12.5 2.5A1 1 0 0 1 13.5 3.5L13.5 9.5A1 1 0 0 1 12.5 10.5L10.5 10.5",
+                ),
+            ],
+            (Self::WinRestore, S12) => &[
+                Line(
+                    "M3.5 3.5H7.5A1 1 0 0 1 8.5 4.5V8.5A1 1 0 0 1 7.5 9.5H3.5A1 1 0 0 1 2.5 8.5V4.5A1 1 0 0 1 3.5 3.5Z",
+                ),
+                Line(
+                    "M3.5 3.5L3.5 2.5A1 1 0 0 1 4.5 2.5L9.5 2.5A1 1 0 0 1 9.5 2.5L9.5 7.5A1 1 0 0 1 9.5 8.5L8.5 8.5",
+                ),
+            ],
+            (Self::WinRestore, S20) => &[
+                Line(
+                    "M3.75 5.25H9.75A1 1 0 0 1 10.75 6.25V12.25A1 1 0 0 1 9.75 13.25H3.75A1 1 0 0 1 2.75 12.25V6.25A1 1 0 0 1 3.75 5.25Z",
+                ),
+                Line("M5.25 5.25v-1.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1.5"),
+            ],
         }
     }
 }

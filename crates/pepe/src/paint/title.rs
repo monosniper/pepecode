@@ -187,14 +187,17 @@ impl Painter {
             } else {
                 theme.muted
             };
-            glyph(
-                canvas,
-                button,
-                maximized,
-                (center, height as f32 / 2.0),
-                scale,
-                color,
+            let sign = match button {
+                Button::Minimize => Icon::WinMin,
+                Button::Maximize if maximized => Icon::WinRestore,
+                Button::Maximize => Icon::WinMax,
+                _ => Icon::X,
+            };
+            let at = (
+                center - Size::S16.width(scale) / 2.0,
+                Size::S16.top(round_top, round, scale),
             );
+            self.icons.draw(canvas, scale, sign, Size::S16, at, color);
         }
     }
 }
@@ -233,56 +236,6 @@ pub(super) fn shrink(picture: &Picture, side: usize) -> Vec<u32> {
     }
 
     pixels
-}
-
-/// Значок кнопки окна с центром в `center`: черта, квадрат (два квадрата у развёрнутого окна)
-/// или крест.
-fn glyph(
-    canvas: &mut Canvas,
-    button: Button,
-    maximized: bool,
-    center: (f32, f32),
-    scale: f32,
-    color: u32,
-) {
-    let half = (4.0 * scale).round();
-    let thick = scale.round().max(1.0);
-    let (x, y) = center;
-    let square = |canvas: &mut Canvas, left: f32, top: f32, side: f32| {
-        let (top, side_px) = (top as i32, side as usize);
-        canvas.fill(left, left + side, top, thick as usize, color);
-        canvas.fill(
-            left,
-            left + side,
-            top + side_px as i32 - thick as i32,
-            thick as usize,
-            color,
-        );
-        canvas.fill(left, left + thick, top, side_px, color);
-        canvas.fill(left + side - thick, left + side, top, side_px, color);
-    };
-    match button {
-        Button::Minimize => canvas.fill(x - half, x + half, y as i32, thick as usize, color),
-        Button::Maximize if maximized => {
-            let side = half * 1.6;
-            let shift = half * 0.4;
-            square(canvas, x - half + shift, y - half - shift, side);
-            square(canvas, x - half, y - half + shift, side);
-        }
-        Button::Maximize => square(canvas, x - half, y - half, 2.0 * half),
-        _ => cross(canvas, center, half, scale, color),
-    }
-}
-
-/// Крест из двух диагоналей толщиной в пиксель с центром в `center`, полуширина `half`.
-pub(super) fn cross(canvas: &mut Canvas, (x, y): (f32, f32), half: f32, scale: f32, color: u32) {
-    let thick = scale.round().max(1.0);
-    for step in 0..(2.0 * half) as i32 {
-        let offset = step as f32 - half;
-        for (px, py) in [(x + offset, y + offset), (x - offset - 1.0, y + offset)] {
-            canvas.fill(px, px + thick, py as i32, thick as usize, color);
-        }
-    }
 }
 
 #[cfg(test)]
