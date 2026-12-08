@@ -201,6 +201,22 @@ impl PdfView {
     }
 }
 
+/// Листаемая часть вкладки PDF.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum PdfPart {
+    Pages,
+    /// Полоса миниатюр справа.
+    Strip,
+}
+
+/// Часть PDF в точке окна с левым краем `x`.
+fn part_at(x: f64, frame: Frame) -> PdfPart {
+    match x >= frame.strip as f64 {
+        true => PdfPart::Strip,
+        false => PdfPart::Pages,
+    }
+}
+
 /// Где стоят страницы: левый край и ширина страниц, промежуток, высота видимой части и
 /// строки; полоса миниатюр справа - её левый край, ширина миниатюр и отступ. В пикселях.
 #[derive(Clone, Copy)]
@@ -283,8 +299,8 @@ impl App {
             .map_or(1.0, |frame| (frame.view / frame.line).max(1) as f64)
     }
 
-    /// Клавиша во вкладке PDF: стрелки, страница, начало и конец листают документ. `false` -
-    /// клавиша не его.
+    /// Клавиша во вкладке PDF: стрелки, страница, начало и конец листают документ, где бы ни
+    /// стоял указатель. `false` - клавиша не его.
     pub(super) fn pdf_key(&mut self, key: &Key) -> bool {
         if self.shown_pdf().is_none() {
             return false;
@@ -292,31 +308,39 @@ impl App {
         let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
             return false;
         };
-        if self.pdf_wheel(Wheel::Push(lines)) {
+        if self.pdf_scroll(PdfPart::Pages, Wheel::Push(lines)) {
             self.redraw();
         }
 
         true
     }
 
-    /// Колесо или тачпад над PDF; `true` - нужен кадр.
-    pub(super) fn pdf_wheel(&mut self, wheel: Wheel) -> bool {
+    /// Часть PDF под указателем: её листает колесо.
+    pub(super) fn pdf_part_under(&mut self) -> PdfPart {
+        self.pdf_frame()
+            .map_or(PdfPart::Pages, |frame| part_at(self.mouse.at.x, frame))
+    }
+
+    /// Листает часть `part` показанного PDF; `true` - нужен кадр.
+    pub(super) fn pdf_scroll(&mut self, part: PdfPart, wheel: Wheel) -> bool {
         let Some(frame) = self.pdf_frame() else {
             return false;
         };
-        let over_strip = self.mouse.at.x >= frame.strip as f64;
         let Some(view) = self.shown_pdf_mut() else {
             return false;
         };
-        // Над полосой миниатюр колесо листает её.
-        if over_strip {
-            let (count, page) = strip_size(view, frame);
+        match part {
+            PdfPart::Strip => {
+                let (count, page) = strip_size(view, frame);
 
-            return view.strip.wheel(wheel, Instant::now(), count, page);
+                view.strip.wheel(wheel, Instant::now(), count, page)
+            }
+            PdfPart::Pages => {
+                let (count, page) = pdf_size(view, frame);
+
+                view.scroll.wheel(wheel, Instant::now(), count, page)
+            }
         }
-        let (count, page) = pdf_size(view, frame);
-
-        view.scroll.wheel(wheel, Instant::now(), count, page)
     }
 
     /// Нажатие на миниатюру: документ встаёт на начало её страницы. `true` - нажатие ей.
@@ -424,6 +448,23 @@ pub(super) fn visible(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_scrolls_the_part_under_pointer() {
+        let frame = Frame {
+            left: 0,
+            width: 500,
+            gap: 8,
+            view: 600,
+            line: 20,
+            strip: 700,
+            thumb: 100,
+            pad: 10,
+            thumb_gap: 4,
+        };
+        assert_eq!(part_at(699.0, frame), PdfPart::Pages);
+        assert_eq!(part_at(700.0, frame), PdfPart::Strip);
+    }
 
     #[test]
     fn only_pages_in_the_window_are_visible() {

@@ -179,8 +179,8 @@ impl App {
                 }
             }
             WheelTarget::Pdf => {
-                let wheel = self.wheel(delta, phase);
-                if self.pdf_wheel(wheel) {
+                let (wheel, part) = (self.wheel(delta, phase), self.pdf_part_under());
+                if self.pdf_scroll(part, wheel) {
                     self.redraw();
                 }
             }
