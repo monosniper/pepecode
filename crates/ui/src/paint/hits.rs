@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use winit::window::{CursorIcon, ResizeDirection};
 
-use super::{Area, Canvas, Layout, Painter, Rect, Target, chrome::SPACE};
+use super::{Area, Canvas, Layout, Painter, Rect, Target, layout::SPACE};
 
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
