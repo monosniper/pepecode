@@ -47,26 +47,100 @@ pub(super) enum Look {
     Strong,
     Italic,
     Code,
+    /// Строка блока кода: моноширинно, без подложки куска.
+    Block,
     /// Ссылка с адресом.
     Link(String),
 }
 
-impl Look {
-    fn face(&self) -> Face {
-        match self {
-            Look::Strong => Face::Strong,
-            Look::Code => Face::Mono,
-            _ => Face::Body,
+/// Начертания и отступы описания при масштабе 1.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Prose {
+    pub(super) body: Face,
+    pub(super) strong: Face,
+    pub(super) code: Face,
+    /// Отступ пункта списка со знаком и с номером на уровень вложенности.
+    pub(super) bullet: f32,
+    pub(super) number: f32,
+    /// Поле подложки кода в строке слева и справа.
+    pub(super) pad: f32,
+    /// Поле блока кода слева и справа.
+    pub(super) block: f32,
+    /// Зазор между первой ячейкой строки таблицы и остальными.
+    pub(super) cell: f32,
+}
+
+impl Prose {
+    pub(super) fn face(&self, look: &Look) -> Face {
+        match look {
+            Look::Strong => self.strong,
+            Look::Code | Look::Block => self.code,
+            _ => self.body,
         }
     }
 }
 
-/// Кусок строки описания: текст, вид и левый край от начала строки.
+/// Описание подсказки.
+const CARD: Prose = Prose {
+    body: Face::Body,
+    strong: Face::Strong,
+    code: Face::Mono,
+    bullet: ITEM,
+    number: ITEM,
+    pad: CODE_PAD,
+    block: 0.0,
+    cell: 8.0,
+};
+
+/// Цвета описания: обычный и полужирный текст, подложка кода в строке.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Ink {
+    pub(super) plain: u32,
+    pub(super) strong: u32,
+    pub(super) fill: u32,
+}
+
+/// Кусок строки описания: текст, вид, начертание и левый край от начала строки.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Piece {
-    text: String,
-    look: Look,
+    pub(super) text: String,
+    pub(super) look: Look,
+    pub(super) face: Face,
     pub(super) x: f32,
+}
+
+/// Строки блока описания, набираемые по словам: левый край и правая граница набора.
+struct Flow {
+    lines: Vec<Vec<Piece>>,
+    line: Vec<Piece>,
+    x: f32,
+    left: f32,
+    room: f32,
+}
+
+impl Flow {
+    fn new(left: f32, room: f32) -> Self {
+        Self {
+            lines: Vec::new(),
+            line: Vec::new(),
+            x: left,
+            left,
+            room,
+        }
+    }
+
+    fn wrap(&mut self) {
+        self.lines.push(std::mem::take(&mut self.line));
+        self.x = self.left;
+    }
+
+    fn finish(mut self) -> Vec<Vec<Piece>> {
+        if !self.line.is_empty() {
+            self.lines.push(self.line);
+        }
+
+        self.lines
+    }
 }
 
 /// Часть подсказки: замечание (перенесённые строки), код или описание (строки из кусков).
@@ -216,73 +290,164 @@ impl Painter {
         lines
     }
 
-    /// Раскладывает описание `source` (Markdown) на строки не шире `room`: абзацы через
-    /// пустую строку, пункты списка со знаком и отступом, слова по измеренной ширине; слово
-    /// шире строки - по знакам.
-    pub(super) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
-        let blocks = crate::markdown::blocks(source);
-        let mut lines: Vec<Vec<Piece>> = Vec::new();
-        let mut was_item = false;
-        for block in &blocks {
-            let item = matches!(block.kind, Kind::Item(..));
-            if !lines.is_empty() && !(item && was_item) {
-                lines.push(Vec::new());
-            }
-            was_item = item;
-            let left = match &block.kind {
-                Kind::Item(depth, _) => (*depth as f32 + 1.0) * ITEM * scale,
+    /// Набирает куски `runs` в `flow` по измеренной ширине слов; слово шире строки - по
+    /// знакам, `\n` в куске начинает новую строку.
+    fn flow(&mut self, flow: &mut Flow, runs: &[(String, Look)], prose: Prose, scale: f32) {
+        for (text, look) in runs {
+            let face = prose.face(look);
+            let pad = match look {
+                Look::Code => 2.0 * prose.pad * scale,
                 _ => 0.0,
             };
-            let mut line: Vec<Piece> = Vec::new();
-            if let Kind::Item(depth, mark) = &block.kind {
-                line.push(Piece {
-                    text: mark.clone(),
-                    look: Look::Plain,
-                    x: *depth as f32 * ITEM * scale,
-                });
-            }
-            let mut x = left;
-            for (text, look) in runs(block) {
-                for word in text.split_inclusive([' ', '\n']) {
-                    let broken = word.ends_with('\n');
-                    let word = word.trim_end_matches('\n');
-                    let face = look.face();
-                    let pad = match look {
-                        Look::Code => 2.0 * CODE_PAD * scale,
-                        _ => 0.0,
-                    };
-                    let bare = word.trim_end();
-                    let size = self.measure(face, bare, scale) + pad;
-                    if x > left && x + size > room {
-                        lines.push(std::mem::take(&mut line));
-                        x = left;
+            for word in text.split_inclusive([' ', '\n']) {
+                let broken = word.ends_with('\n');
+                let word = word.trim_end_matches('\n');
+                let size = self.measure(face, word.trim_end(), scale) + pad;
+                if flow.x > flow.left && flow.x + size > flow.room {
+                    flow.wrap();
+                }
+                let pieces = match size > flow.room - flow.left {
+                    true => self.chop(
+                        face,
+                        word,
+                        flow.room - flow.x - pad,
+                        flow.room - flow.left - pad,
+                        scale,
+                    ),
+                    false => vec![(word.to_owned(), false)],
+                };
+                for (text, fresh) in pieces {
+                    if fresh && flow.x > flow.left {
+                        flow.wrap();
                     }
-                    let pieces = match size > room - left {
-                        true => self.chop(face, word, room - x - pad, room - left - pad, scale),
-                        false => vec![(word.to_owned(), false)],
-                    };
-                    for (text, fresh) in pieces {
-                        if fresh && x > left {
-                            lines.push(std::mem::take(&mut line));
-                            x = left;
-                        }
-                        let width = self.measure(face, &text, scale) + pad;
-                        line.push(Piece {
-                            text,
-                            look: look.clone(),
-                            x,
-                        });
-                        x += width;
-                    }
-                    if broken {
-                        lines.push(std::mem::take(&mut line));
-                        x = left;
-                    }
+                    let width = self.measure(face, &text, scale) + pad;
+                    flow.line.push(Piece {
+                        text,
+                        look: look.clone(),
+                        face,
+                        x: flow.x,
+                    });
+                    flow.x += width;
+                }
+                if broken {
+                    flow.wrap();
                 }
             }
-            if !line.is_empty() {
-                lines.push(line);
+        }
+    }
+
+    /// Ширина кусков `runs` в одну строку.
+    fn run_width(&mut self, runs: &[(String, Look)], prose: Prose, scale: f32) -> f32 {
+        (runs.iter())
+            .map(|(text, look)| self.measure(prose.face(look), text, scale))
+            .sum()
+    }
+
+    /// Раскладывает описание `source` (Markdown) по блокам на строки не шире `room`: пункты
+    /// списка со знаком и отступом, заголовок полужирным, блок кода с полями `prose.block`,
+    /// строки таблицы - первая ячейка колонкой по самой широкой в таблице, остальные правее
+    /// неё; слова по измеренной ширине, слово шире строки - по знакам. Строка заголовка
+    /// таблицы без текста пропускается.
+    pub(super) fn lay_blocks(
+        &mut self,
+        source: &str,
+        room: f32,
+        scale: f32,
+        prose: Prose,
+    ) -> Vec<(Kind, Vec<Vec<Piece>>)> {
+        let blocks = crate::markdown::blocks(source);
+        let mut laid = Vec::new();
+        let mut column: Option<f32> = None;
+        for (at, block) in blocks.iter().enumerate() {
+            let mut pieces = runs(block);
+            // Блок кода в рамке (`prose.block`) - строками без подложки кусков.
+            let boxed = block.kind == Kind::Code && prose.block > 0.0;
+            for (_, look) in &mut pieces {
+                if boxed {
+                    *look = Look::Block;
+                } else if matches!(block.kind, Kind::Heading(_)) && *look == Look::Plain {
+                    *look = Look::Strong;
+                }
             }
+            let Kind::Row(_) = block.kind else {
+                column = None;
+                let mut flow = match &block.kind {
+                    Kind::Item(depth, mark) => {
+                        let step = match mark.ends_with('.') {
+                            true => prose.number,
+                            false => prose.bullet,
+                        } * scale;
+                        let mut flow = Flow::new((*depth as f32 + 1.0) * step, room);
+                        flow.line.push(Piece {
+                            text: mark.clone(),
+                            look: Look::Plain,
+                            face: prose.body,
+                            x: *depth as f32 * step,
+                        });
+                        flow
+                    }
+                    Kind::Code => Flow::new(prose.block * scale, room - prose.block * scale),
+                    _ => Flow::new(0.0, room),
+                };
+                self.flow(&mut flow, &pieces, prose, scale);
+                laid.push((block.kind.clone(), flow.finish()));
+                continue;
+            };
+            let parts = cells(&pieces);
+            if (parts.iter().flatten()).all(|(text, _)| text.trim().is_empty()) {
+                continue;
+            }
+            let column = match column {
+                Some(column) => column,
+                None => {
+                    let mut widest: f32 = 0.0;
+                    for next in &blocks[at..] {
+                        if !matches!(next.kind, Kind::Row(_)) {
+                            break;
+                        }
+                        let first = cells(&runs(next)).swap_remove(0);
+                        widest = widest.max(self.run_width(&first, prose, scale));
+                    }
+                    let found = (widest + prose.cell * scale).min(room / 2.0);
+                    column = Some(found);
+                    found
+                }
+            };
+            let mut label = Flow::new(0.0, column - prose.cell * scale);
+            self.flow(&mut label, &parts[0], prose, scale);
+            let mut rest = Flow::new(column, room);
+            for (place, cell) in parts.iter().enumerate().skip(1) {
+                if place > 1 && rest.x > rest.left {
+                    rest.x += self.measure(prose.body, " ", scale);
+                }
+                self.flow(&mut rest, cell, prose, scale);
+            }
+            let (label, rest) = (label.finish(), rest.finish());
+            let lines = (0..label.len().max(rest.len()))
+                .map(|index| {
+                    let mut line = label.get(index).cloned().unwrap_or_default();
+                    line.extend(rest.get(index).cloned().unwrap_or_default());
+                    line
+                })
+                .collect();
+            laid.push((block.kind.clone(), lines));
+        }
+
+        laid
+    }
+
+    /// Раскладывает описание `source` (Markdown) на строки не шире `room`: блоки через
+    /// пустую строку, пункты списка и строки таблицы подряд.
+    pub(super) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
+        let mut lines: Vec<Vec<Piece>> = Vec::new();
+        let mut was_tight = false;
+        for (kind, block) in self.lay_blocks(source, room, scale, CARD) {
+            let tight = matches!(kind, Kind::Item(..) | Kind::Row(_));
+            if !lines.is_empty() && !(tight && was_tight) {
+                lines.push(Vec::new());
+            }
+            was_tight = tight;
+            lines.extend(block);
         }
 
         lines
@@ -463,10 +628,15 @@ impl Painter {
                     }
                 }
                 Part::Doc(lines) => {
+                    let ink = Ink {
+                        plain: theme.muted,
+                        strong: theme.text,
+                        fill: self.on_raised(super::FILL_ACTIVE),
+                    };
                     for (index, pieces) in lines.iter().enumerate() {
                         let row = part_top + pad_y as i32 + (index * body) as i32;
                         for piece in pieces {
-                            self.doc_piece(canvas, scale, piece, (x, row), true);
+                            self.doc_piece(canvas, scale, piece, (x, row, body), (CARD, ink), true);
                         }
                     }
                 }
@@ -475,37 +645,43 @@ impl Painter {
         }
     }
 
-    /// Рисует кусок описания `piece` в строке с левым краем и верхом `at`; у ссылки при
-    /// `linked` - место в карте кадра для щелчка.
+    /// Рисует кусок описания `piece` в строке с левым краем, верхом и высотой `at` начертаниями
+    /// `prose` цветами `ink`; у ссылки при `linked` - место в карте кадра для щелчка.
     pub(super) fn doc_piece(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         piece: &Piece,
-        at: (f32, i32),
+        at: (f32, i32, usize),
+        (prose, ink): (Prose, Ink),
         linked: bool,
     ) {
         let theme = self.theme;
-        let body = Face::Body.line(scale);
-        let face = piece.look.face();
+        let (left, row, line) = at;
+        let face = piece.face;
         let text = piece.text.trim_end();
-        let mut x = at.0 + piece.x;
-        let top = face.centered(at.1, body, scale);
+        let mut x = left + piece.x;
+        let top = face.centered(row, line, scale);
         let laid = super::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
         let width = laid.width;
         let (color, slant) = match &piece.look {
-            Look::Plain => (theme.muted, ROMAN),
-            Look::Strong => (theme.text, ROMAN),
-            Look::Italic => (theme.muted, ITALIC),
-            Look::Code => (theme.text, ROMAN),
+            Look::Plain => (ink.plain, ROMAN),
+            Look::Strong => (ink.strong, ROMAN),
+            Look::Italic => (ink.plain, ITALIC),
+            Look::Code | Look::Block => (theme.text, ROMAN),
             Look::Link(_) => (theme.info, ROMAN),
         };
         if piece.look == Look::Code {
-            let pad = CODE_PAD * scale;
-            let fill = self.on_raised(super::FILL_ACTIVE);
-            let high = at.1 + size(1.0, scale) as i32;
-            let tall = body.saturating_sub(2 * size(1.0, scale));
-            canvas.round((x, x + width + 2.0 * pad), high, tall, 3.0 * scale, fill);
+            let pad = prose.pad * scale;
+            let high = row + size(1.0, scale) as i32;
+            let tall = line.saturating_sub(2 * size(1.0, scale));
+            canvas.round(
+                (x, x + width + 2.0 * pad),
+                high,
+                tall,
+                3.0 * scale,
+                ink.fill,
+            );
             x += pad;
         }
         let laid = super::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
@@ -521,15 +697,15 @@ impl Painter {
         {
             let target = Target::InfoLink(self.info_links.len());
             let hovered = self.hover == target;
-            let under = at.1 + body as i32 - size(2.0, scale) as i32;
+            let under = row + line as i32 - size(2.0, scale) as i32;
             let thick = size(1.0, scale);
-            let line = if hovered { theme.text } else { theme.info };
-            canvas.fill(x, x + width, under, thick, line);
+            let underline = if hovered { theme.text } else { theme.info };
+            canvas.fill(x, x + width, under, thick, underline);
             let rect = Rect {
                 left: x,
-                top: at.1,
+                top: row,
                 width,
-                height: body,
+                height: line,
             };
             self.hit(canvas, rect, target, Role::Link);
             self.info_links.push(url.clone());
@@ -545,6 +721,25 @@ impl Painter {
     pub fn info_url(&self, index: usize) -> Option<&str> {
         self.info_links.get(index).map(String::as_str)
     }
+}
+
+/// Куски строки таблицы `runs` по ячейкам.
+fn cells(runs: &[(String, Look)]) -> Vec<Vec<(String, Look)>> {
+    let mut cells = vec![Vec::new()];
+    for (text, look) in runs {
+        for (place, part) in text.split(crate::markdown::CELL).enumerate() {
+            if place > 0 {
+                cells.push(Vec::new());
+            }
+            if let Some(cell) = cells.last_mut()
+                && !part.is_empty()
+            {
+                cell.push((part.to_owned(), look.clone()));
+            }
+        }
+    }
+
+    cells
 }
 
 /// Куски блока описания с их видом.
@@ -657,7 +852,7 @@ mod tests {
         let room = 150.0;
         for line in painter.lay_doc(bare, room, 1.0) {
             let last = line.last().unwrap();
-            let right = last.x + painter.measure(last.look.face(), last.text.trim_end(), 1.0);
+            let right = last.x + painter.measure(last.face, last.text.trim_end(), 1.0);
             assert!(right <= room + 0.5, "{right}");
         }
     }

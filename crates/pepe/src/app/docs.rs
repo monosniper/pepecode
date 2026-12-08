@@ -21,8 +21,9 @@ pub(super) struct Docs {
     raw: bool,
     /// Блоки оформлены после открытия или возврата к оформленному виду.
     started: bool,
-    /// Ширина области, масштаб и номер текста, при которых посчитаны высоты блоков.
-    laid: Option<(usize, u32, u64)>,
+    /// Ширина области, масштаб, размер кода (по нему кегль блока) и номер текста, при которых
+    /// посчитаны высоты блоков.
+    laid: Option<(usize, u32, u32, u64)>,
     /// Ширина области и масштаб прошлого кадра: по ним считается высота блока при щелчке.
     room: Option<(usize, f32)>,
 }
@@ -73,6 +74,7 @@ impl App {
         if index >= self.tabs.len() || !self.documented(index) {
             return;
         }
+        let zoom = self.settings.code_zoom().to_bits();
         let editor = &mut self.tabs[index];
         let revision = editor.buffer().revision();
         let known = self.known.entry(editor.buffer().path().to_owned());
@@ -82,7 +84,7 @@ impl App {
             docs.revision = Some(revision);
         }
         docs.room = Some((width, scale));
-        let key = (width, scale.to_bits(), revision);
+        let key = (width, scale.to_bits(), zoom, revision);
         if docs.raw || (docs.started && docs.laid == Some(key)) {
             return;
         }
@@ -191,7 +193,7 @@ mod tests {
         assert!(
             app.known[app.tabs[0].buffer().path()].docs.blocks[0]
                 .text
-                .contains("**Параметры**")
+                .contains("| Параметры: | `int $a` \u{2013} первый |")
         );
         // Щелчок по блоку - текстом, по знаку - снова оформленным.
         app.toggle_doc(3);
@@ -272,5 +274,64 @@ mod tests {
         app.lay_docs(0, 600, 1.0);
         assert!(app.tabs[0].folds().is_empty());
         assert_eq!(app.docs_shown_raw(), None);
+    }
+
+    /// Снимок оформленных докблоков PHP-файла `PEPE_DOC_SHOT` темами Графит и светлой рядом в
+    /// PNG `PEPE_DOC_SHOT_PNG`:
+    /// `PEPE_DOC_SHOT=<файл> PEPE_DOC_SHOT_PNG=<снимок> cargo test -- --ignored doc_shot`.
+    #[test]
+    #[ignore = "нужен файл на диске"]
+    fn doc_shot() {
+        let (Ok(file), Ok(out)) = (
+            std::env::var("PEPE_DOC_SHOT"),
+            std::env::var("PEPE_DOC_SHOT_PNG"),
+        ) else {
+            return;
+        };
+        let text = std::fs::read_to_string(&file).unwrap();
+        let (width, height, scale) = (1000, 1600, 1.0);
+        let mut pixels = vec![0u32; 2 * width * height];
+        for (place, name) in ["dark", "light"].into_iter().enumerate() {
+            let mut painter = paint::Painter::new();
+            painter.set_theme(pepe_ui::theme::Theme::named(name).unwrap());
+            let mut editor = Editor::new(Buffer::open(std::path::Path::new(&file)).unwrap());
+            let found = blocks(editor.buffer());
+            for block in &found {
+                let rows = painter.doc_rows(&editor, block, width, scale);
+                let (head, last) = (block.head, block.last);
+                editor.apply(Command::Tall { head, last, rows });
+            }
+            // Тег `<?php` цвета снимают сами: строка тега - без цветов.
+            let body = text.split_once('\n').map_or("", |(_, body)| body);
+            let mut colors = crate::syntax::snippet_colors(Language::Php, body);
+            colors.insert(0, Default::default());
+            let decor = paint::Decor {
+                docs: Arc::new(found),
+                tints: Some(Arc::new(colors)),
+                ..paint::Decor::default()
+            };
+            let mut part = vec![0u32; width * height];
+            let area = paint::Area {
+                left: 0,
+                top: 0,
+                width,
+                height,
+            };
+            let canvas = &mut paint::Canvas::new(&mut part, width, area);
+            painter.pane(canvas, scale, (Some(&editor), &decor, None, None), false);
+            for (row, line) in part.chunks(width).enumerate() {
+                let at = row * 2 * width + place * width;
+                pixels[at..at + width].copy_from_slice(line);
+            }
+        }
+        let file = std::io::BufWriter::new(std::fs::File::create(out).unwrap());
+        let mut encoder = png::Encoder::new(file, (2 * width) as u32, height as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let data: Vec<u8> = (pixels.iter())
+            .flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8])
+            .collect();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&data).unwrap();
     }
 }

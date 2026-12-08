@@ -141,7 +141,7 @@ fn reference(target: &str) -> String {
     }
 }
 
-/// Встроенные теги `{@link X}`, `{@see X}` и простая разметка HTML - в Markdown.
+/// Встроенные теги `{@link X}`, `{@see X}` и строчная разметка HTML - в Markdown.
 fn inline(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -173,11 +173,8 @@ fn inline(text: &str) -> String {
         ("</i>", "*"),
         ("<em>", "*"),
         ("</em>", "*"),
-        ("<p>", "\n\n"),
-        ("</p>", "\n\n"),
-        ("<br>", "\n\n"),
-        ("<br/>", "\n\n"),
-        ("<br />", "\n\n"),
+        ("<tt>", "`"),
+        ("</tt>", "`"),
     ];
     for (tag, mark) in tags {
         out = out.replace(tag, mark);
@@ -186,13 +183,149 @@ fn inline(text: &str) -> String {
     out
 }
 
+/// Тег HTML в начале `text` из имён `names` (с `/` у закрывающего): имя в нижнем регистре,
+/// значение `href` и длина тега.
+fn tag<'a>(text: &'a str, names: &[&str]) -> Option<(String, &'a str, usize)> {
+    let end = text.find('>')?;
+    let inner = text[1..end].trim().trim_end_matches('/').trim_end();
+    let length = inner
+        .find(|sign: char| !(sign.is_ascii_alphanumeric() || sign == '/'))
+        .unwrap_or(inner.len());
+    let name = inner[..length].to_ascii_lowercase();
+    if !names.contains(&name.trim_start_matches('/')) {
+        return None;
+    }
+    let href = (inner.split_once("href="))
+        .map(|(_, value)| {
+            let value = value.trim_start();
+            let quote = value
+                .chars()
+                .next()
+                .filter(|sign| matches!(sign, '"' | '\''));
+            match quote {
+                Some(quote) => value[1..].split(quote).next().unwrap_or(""),
+                None => value.split_whitespace().next().unwrap_or(""),
+            }
+        })
+        .unwrap_or("");
+
+    Some((name, href, end + 1))
+}
+
+/// Знаки `&lt;` и подобные текста кода - сами знаки.
+fn unescape(text: &str) -> String {
+    (text.replace("&lt;", "<").replace("&gt;", ">"))
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+}
+
+/// Разметка HTML докблока `text` в Markdown: `<pre>` - блоком кода как есть, `<p>` - абзацем,
+/// `<br>` - переносом строки, `<ul>`, `<ol>`, `<li>` - пунктами списка, `<a href>` - ссылкой;
+/// остальное - `inline`.
+fn html(text: &str) -> String {
+    const NAMES: [&str; 7] = ["pre", "p", "br", "ul", "ol", "li", "a"];
+    let (mut out, mut prose) = (String::new(), String::new());
+    let mut lists: Vec<Option<usize>> = Vec::new();
+    let mut link = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        prose.push_str(&rest[..at]);
+        let Some((name, href, length)) = tag(&rest[at..], &NAMES) else {
+            prose.push('<');
+            rest = &rest[at + 1..];
+            continue;
+        };
+        // Перед блочным тегом пробелы и переводы строк в конце текста не нужны.
+        let text = std::mem::take(&mut prose);
+        let text = match name.trim_start_matches('/') {
+            "a" => text.as_str(),
+            _ => text.trim_end(),
+        };
+        out.push_str(&inline(text));
+        rest = &rest[at + length..];
+        match name.as_str() {
+            "pre" => {
+                let lower = rest.to_ascii_lowercase();
+                let close = lower.find("</pre>").unwrap_or(rest.len());
+                let body = rest[..close].trim_matches('\n');
+                let body = body
+                    .trim_start_matches("<code>")
+                    .trim_end_matches("</code>");
+                let fence = match body.contains("```") {
+                    true => "~~~~",
+                    false => "```",
+                };
+                let body = unescape(body.trim_matches('\n')).trim_end().to_owned();
+                out.push_str(&format!("\n\n{fence}\n{body}\n{fence}\n\n"));
+                rest = rest.get(close + "</pre>".len()..).unwrap_or("");
+            }
+            "p" | "/p" => out.push_str("\n\n"),
+            "br" => {
+                out.push_str("  \n");
+                rest = rest.strip_prefix('\n').unwrap_or(rest);
+            }
+            "ul" | "ol" => {
+                if lists.is_empty() {
+                    out.push_str("\n\n");
+                }
+                lists.push((name == "ol").then_some(1));
+            }
+            "/ul" | "/ol" => {
+                lists.pop();
+                if lists.is_empty() {
+                    out.push_str("\n\n");
+                }
+            }
+            "li" => {
+                let mark = match lists.last_mut() {
+                    Some(Some(number)) => {
+                        *number += 1;
+                        format!("{}.", *number - 1)
+                    }
+                    _ => "-".to_owned(),
+                };
+                let indent = "   ".repeat(lists.len().saturating_sub(1));
+                out.push_str(&format!("\n{indent}{mark} "));
+                rest = rest.trim_start();
+            }
+            "a" => {
+                link = href.to_owned();
+                out.push('[');
+            }
+            "/a" => out.push_str(&format!("]({link})")),
+            _ => {}
+        }
+    }
+    prose.push_str(rest);
+    out.push_str(&inline(&prose));
+
+    out
+}
+
 /// Текст тега в одну строку.
 fn flat(text: &str) -> String {
-    inline(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+    html(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Ячейка таблицы Markdown: `|` экранирована.
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|")
+}
+
+/// `text` кодом и через тире описание `about`, если оно есть.
+fn described(text: &str, about: &str) -> String {
+    match (text.is_empty(), flat(about)) {
+        (true, about) => about,
+        (false, about) if about.is_empty() => code(text),
+        (false, about) => format!("{} \u{2013} {about}", code(text)),
+    }
 }
 
 /// Разметка Markdown докблока из его строк `lines`: пометка об устаревании, описание, затем
-/// параметры, результат, исключения, ссылки и прочие теги.
+/// теги таблицей секций (как "Rendered view" IntelliJ IDEA): название секции в первой ячейке,
+/// каждый тег - строкой; параметры, результат, исключения, ссылки и прочие теги.
 pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
     let (description, tags) = parse(lines);
     let mut parts: Vec<String> = Vec::new();
@@ -204,11 +337,13 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
         );
     }
     if !description.is_empty() {
-        parts.push(inline(&description));
+        parts.push(html(&description).trim().to_owned());
     }
-    let list = |title: &str, items: Vec<String>, parts: &mut Vec<String>| {
-        if !items.is_empty() {
-            parts.push(format!("**{title}**\n\n{}", items.join("\n")));
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut section = |title: &str, items: Vec<String>| {
+        for (place, item) in items.into_iter().enumerate() {
+            let title = if place == 0 { title } else { "" };
+            rows.push((title.to_owned(), item));
         }
     };
     let of = |names: &'static [&'static str]| {
@@ -221,47 +356,32 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
             false => split_type(&tag.text),
         };
         let (name, about) = split_word(rest);
-        let kind = match kind {
-            "" => String::new(),
-            kind => format!(" {}", code(kind)),
-        };
+        let signature = format!("{kind} {name}");
 
-        format!("- **{name}**{kind} {}", flat(about))
-            .trim_end()
-            .to_owned()
+        described(signature.trim(), about)
     }))
     .collect();
-    list("Параметры", params, &mut parts);
-    for tag in of(&["return", "returns", "var"]) {
-        let (kind, about) = split_type(&tag.text);
-        let title = match tag.name.as_str() {
-            "var" => "Тип:",
-            _ => "Возвращает:",
-        };
-        parts.push(
-            format!("**{title}** {} {}", code(kind), flat(about))
-                .trim_end()
-                .to_owned(),
-        );
-    }
-    let thrown = (of(&["throws", "throw"]).map(|tag| {
-        let (kind, about) = split_type(&tag.text);
-
-        format!("- {} {}", code(kind), flat(about))
-            .trim_end()
-            .to_owned()
-    }))
-    .collect();
-    list("Исключения", thrown, &mut parts);
+    section("Параметры:", params);
+    let typed = |names: &'static [&'static str]| {
+        of(names)
+            .map(|tag| {
+                let (kind, about) = split_type(&tag.text);
+                described(kind, about)
+            })
+            .collect::<Vec<_>>()
+    };
+    section("Возвращает:", typed(&["return", "returns"]));
+    section("Тип:", typed(&["var"]));
+    section("Исключения:", typed(&["throws", "throw"]));
     let seen = (of(&["see", "link"]).map(|tag| {
         let (target, about) = split_word(&tag.text);
 
-        format!("- {} {}", reference(target), flat(about))
+        format!("{} {}", reference(target), flat(about))
             .trim_end()
             .to_owned()
     }))
     .collect();
-    list("См. также", seen, &mut parts);
+    section("См. также:", seen);
     let known = [
         "deprecated",
         "param",
@@ -273,15 +393,18 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
         "see",
         "link",
     ];
-    let other = (tags.iter())
+    for tag in tags
+        .iter()
         .filter(|tag| !known.contains(&tag.name.as_str()))
-        .map(|tag| {
-            format!("- *@{}* {}", tag.name, flat(&tag.text))
-                .trim_end()
-                .to_owned()
-        })
-        .collect();
-    list("Ещё", other, &mut parts);
+    {
+        section(&format!("@{}", tag.name), vec![flat(&tag.text)]);
+    }
+    if !rows.is_empty() {
+        let rows: Vec<String> = (rows.iter())
+            .map(|(title, item)| format!("| {} | {} |", cell(title), cell(item)))
+            .collect();
+        parts.push(format!("| | |\n|-|-|\n{}", rows.join("\n")));
+    }
 
     parts.join("\n\n")
 }
@@ -337,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_lists_tags_with_types_and_descriptions() {
+    fn markdown_puts_tags_into_a_table_of_sections() {
         let shown = markdown(DOC.lines());
         let parts: Vec<&str> = shown.split("\n\n").collect();
         assert_eq!(
@@ -346,23 +469,60 @@ mod tests {
                 "**Устарело.** используйте other()",
                 "Строит запрос из данных, см. `Builder::make()`.",
                 "Второй абзац с `$x`.",
-                "**Параметры**",
-                "- **$data** `array<string, int>` данные на двух строках\n- **$limit** `int`",
-                "**Возвращает:** `static|null`",
-                "**Исключения**",
-                "- `\\InvalidArgumentException` если пусто",
-                "**См. также**",
-                "- [https://php.net/manual](https://php.net/manual)",
-                "**Ещё**",
-                "- *@since* 2.0",
+                "| | |\n|-|-|\n\
+                 | Параметры: | `array<string, int> $data` \u{2013} данные на двух строках |\n\
+                 |  | `int $limit` |\n\
+                 | Возвращает: | `static\\|null` |\n\
+                 | Исключения: | `\\InvalidArgumentException` \u{2013} если пусто |\n\
+                 | См. также: | [https://php.net/manual](https://php.net/manual) |\n\
+                 | @since | 2.0 |",
             ]
         );
         // JSDoc: тип в фигурных скобках, имя без `$`.
         let js = "/**\n * Сумма.\n * @param {number} a первое\n * @returns {number}\n */";
         assert_eq!(
             markdown(js.lines()),
-            "Сумма.\n\n**Параметры**\n\n- **a** `number` первое\n\n**Возвращает:** `number`"
+            "Сумма.\n\n| | |\n|-|-|\n| Параметры: | `number a` \u{2013} первое |\n\
+             | Возвращает: | `number` |"
         );
+    }
+
+    #[test]
+    fn html_blocks_become_markdown() {
+        let doc = "/**
+     * Синтаксис:
+     *
+     * <pre>
+     * [user-info@]host[:port]
+     *     if (a &lt; b) {}
+     * </pre>
+     * <p>Абзац<br>
+     * с переносом и <a href=\"https://x.y\">ссылкой</a>.</p>
+     * <ul>
+     *   <li>один <b>жирно</b></li>
+     *   <li>два
+     *     <ol><li>вложенный</li></ol>
+     *   </li>
+     * </ul>
+     * <PRE><code>$a = 1;</code></PRE>
+     */";
+        let shown = markdown(doc.lines());
+        let blocks: Vec<&str> = (shown.split("\n\n"))
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                "Синтаксис:",
+                "```\n[user-info@]host[:port]\n    if (a < b) {}\n```",
+                "Абзац  \nс переносом и [ссылкой](https://x.y).",
+                "- один **жирно**\n- два\n   1. вложенный",
+                "```\n$a = 1;\n```",
+            ]
+        );
+        // Неизвестные теги и знак "меньше" остаются текстом.
+        assert_eq!(html("a < b, <foo>"), "a < b, <foo>");
     }
 
     #[test]
