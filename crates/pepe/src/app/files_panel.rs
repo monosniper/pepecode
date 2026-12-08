@@ -2,6 +2,7 @@
 //! показ и скрытие панели, прокрутка дерева.
 
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
     thread,
@@ -210,6 +211,48 @@ impl App {
             true => self.flip_panel(),
             false => self.focus(true),
         }
+    }
+
+    /// Показывает в дереве каталог или файл `path` проекта: панель показывается, каталоги над
+    /// ним и он сам раскрываются, строка выбирается, и дерево прокручивается к ней, как только
+    /// она появится.
+    pub(super) fn show_in_tree(&mut self, path: PathBuf) {
+        let root = self.tree.root().to_owned();
+        if !self.has_project() || path == root || !path.starts_with(&root) {
+            return;
+        }
+        if self.find.listing {
+            self.close_listing();
+        }
+        if self.split.panel == 0.0 {
+            self.split.panel = self.kept;
+        }
+        let opened: HashSet<&Path> = (self.tree.nodes().iter())
+            .filter(|node| node.open)
+            .map(|node| node.path.as_path())
+            .collect();
+        let dirs = (path.ancestors().skip(usize::from(!path.is_dir())))
+            .take_while(|dir| *dir != root)
+            .filter(|dir| !opened.contains(dir))
+            .map(Path::to_owned)
+            .collect::<Vec<_>>();
+        self.session.unfold.extend(dirs);
+        self.tree.choose(path.clone());
+        self.session.seek = Some(path);
+        self.unfold();
+        self.seek_in_tree();
+        self.redraw();
+    }
+
+    /// Строка, которую показывают в дереве, появилась: дерево прокручивается к ней.
+    pub(super) fn seek_in_tree(&mut self) {
+        let row = (self.tree.selected()).and_then(|row| self.tree.nodes().get(row));
+        if self.session.seek.is_none() || row.map(|node| &node.path) != self.session.seek.as_ref() {
+            return;
+        }
+        self.session.seek = None;
+        self.tree_glide.stop();
+        self.tree.reveal(self.tree_page());
     }
 
     /// Число строк дерева, помещающихся в панель файлов.

@@ -503,8 +503,10 @@ impl App {
         }
         let told = self.settle_servers(now);
         let unfold = self.unfold_due(now);
+        let hint = self.told_due(now);
 
         (self.hint.linger_at.into_iter())
+            .chain(hint)
             .chain(check)
             .chain(told)
             .chain(self.find.grep.due)
@@ -707,6 +709,7 @@ impl ApplicationHandler<Event> for App {
                 // Строк могло стать меньше, чем над областью просмотра дерева.
                 self.tree_glide.stop();
                 self.tree.scroll(0.0, self.tree_page());
+                self.seek_in_tree();
             }
             Event::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
             Event::Listed(_, Err(message), _) | Event::Failed(message) => {
@@ -865,6 +868,16 @@ impl ApplicationHandler<Event> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.session.touched |= event != WindowEvent::RedrawRequested;
+        // Нажатие клавиши или кнопки и колесо гасят подсказку о переходе.
+        let pressed = match &event {
+            WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed,
+            WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
+            WindowEvent::MouseWheel { .. } => true,
+            _ => false,
+        };
+        if pressed {
+            self.hush();
+        }
         match event {
             WindowEvent::CloseRequested => {
                 let next = self.guard.close(self.is_dirty());
@@ -941,6 +954,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.head_pull(position);
                 self.mouse.window = position;
+                self.hush_moved();
                 self.point();
                 self.pull_tab();
                 self.pull_tree();

@@ -1,6 +1,10 @@
 //! Плашка-подсказка (`Lift::Chip`) и подсказка кнопки под указателем из карты кадра.
 
-use super::{Canvas, Layer, float::Lift, hits::Tip};
+use super::{
+    Canvas, Layer,
+    float::{Lift, anchor},
+    hits::Tip,
+};
 use crate::paint::{Face, Painter, Rect, size};
 
 /// Плашка-подсказка: высота, поля, промежуток между текстом и подписью.
@@ -43,6 +47,28 @@ impl Painter {
             Face::Caption.centered(rect.top, tall, scale),
         );
         self.write(canvas, scale, Face::Caption, hint, at, self.theme.dim);
+    }
+
+    /// Короткая подсказка `text` у точки `at` холста `canvas` (под строкой с ней, у края - над
+    /// ней) поверх всего; в карту кадра не встаёт: гаснет от движения указателя.
+    pub fn point_tip(&mut self, canvas: &mut Canvas, scale: f32, at: (f64, f64), text: &str) {
+        let wide = (self.measure(Face::Caption, text, scale) + 2.0 * CHIP_PAD * scale).round();
+        let place = (wide, size(CHIP, scale));
+        let rect = anchor(
+            scale,
+            at,
+            place,
+            canvas.area,
+            (CHIP_GAP as i32, CHIP_PAD * scale),
+        );
+        let canvas = &mut canvas.above(Layer::Over);
+        self.chip(
+            canvas,
+            scale,
+            (rect.left, rect.top),
+            (Face::Caption, text),
+            "",
+        );
     }
 
     /// Подсказка кнопки под указателем из карты кадра (`Tip::Button`): плашка справа от кнопки
