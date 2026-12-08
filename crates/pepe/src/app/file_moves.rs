@@ -8,7 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{App, Work, file_ops::Filed, layout, scale};
+use super::{
+    App, Work,
+    file_ops::Filed,
+    file_undo::{Step, mark, to_trash},
+    layout, scale,
+};
 use crate::paint::{self, Target, Zone};
 
 /// Сдвиг призрака перетаскиваемых строк от указателя при масштабе 1.
@@ -178,7 +183,7 @@ fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Переносит `from` в `to`: переименованием, а между файловыми системами - копией и удалением.
-fn move_one(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_one(from: &Path, to: &Path) -> io::Result<()> {
     match fs::rename(from, to) {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
             copy_all(from, to)?;
@@ -191,14 +196,20 @@ fn move_one(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Делает путь `job`; `Ok(None)` - пропущен, иначе - куда он лёг.
-fn carry_one(job: &Job, copy: bool) -> Result<Option<PathBuf>, String> {
+/// Делает путь `job`; `Ok(None)` - пропущен, иначе - куда он лёг. Шаги отмены сделанного
+/// дописываются в `undo` в обратном порядке.
+fn carry_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathBuf>, String> {
     let dir = job.from.is_dir();
     let to = match job.take {
         Take::Skip | Take::Taken => return Ok(None),
         Take::Copy => free_copy(&job.to, dir),
         Take::Replace => {
-            super::file_ops::to_trash(&job.to)?;
+            if let Some(uri) = to_trash(&job.to)? {
+                undo.push(Step::Restore {
+                    path: job.to.clone(),
+                    uri,
+                });
+            }
             job.to.clone()
         }
         Take::Free => job.to.clone(),
@@ -211,13 +222,25 @@ fn carry_one(job: &Job, copy: bool) -> Result<Option<PathBuf>, String> {
         true => copy_all(&job.from, &to),
         false => move_one(&job.from, &to),
     };
-    done.map(|()| Some(to)).map_err(|error| {
+    done.map_err(|error| {
         let name = crate::util::name(&job.from);
         match error.kind() {
             io::ErrorKind::PermissionDenied => format!("{name}: нет прав"),
             _ => format!("{name}: {error}"),
         }
-    })
+    })?;
+    undo.push(match copy {
+        true => Step::Trash {
+            path: to.clone(),
+            mark: mark(&to),
+        },
+        false => Step::Move {
+            from: to.clone(),
+            to: job.from.clone(),
+        },
+    });
+
+    Ok(Some(to))
 }
 
 /// Папка, в которую ляжет бросок над `hot` в части окна `zone`: папка строки (у файла - его
@@ -483,19 +506,21 @@ impl App {
         });
         let Transfer { copy, jobs } = transfer;
         self.file(move || {
-            let (mut pairs, mut failed) = (Vec::new(), Vec::new());
+            let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
             for job in &jobs {
-                match carry_one(job, copy) {
+                match carry_one(job, copy, &mut undo) {
                     Ok(Some(to)) => pairs.push((job.from.clone(), to)),
                     Ok(None) => {}
                     Err(error) => failed.push(error),
                 }
             }
 
+            undo.reverse();
             Ok(Filed::Carried {
                 copy,
                 pairs,
                 failed,
+                undo,
             })
         });
     }
@@ -570,20 +595,26 @@ mod tests {
         // Копия папки со всем содержимым.
         let jobs = check(plan(std::slice::from_ref(&src), &dst, true).unwrap());
         assert_eq!(jobs[0].take, Take::Free);
-        assert_eq!(carry_one(&jobs[0], true), Ok(Some(dst.join("src"))));
+        assert_eq!(
+            carry_one(&jobs[0], true, &mut Vec::new()),
+            Ok(Some(dst.join("src")))
+        );
         assert_eq!(fs::read_to_string(dst.join("src/inner/a.rs")).unwrap(), "a");
         // Перенос на занятое место - вопрос; "оба оставить" - под именем копии.
         let from = src.join("inner/a.rs");
         let mut jobs = check(plan(std::slice::from_ref(&from), &dst, false).unwrap());
         assert_eq!(jobs[0].take, Take::Taken);
         jobs[0].take = Take::Copy;
-        assert_eq!(carry_one(&jobs[0], false), Ok(Some(dst.join("a копия.rs"))));
+        assert_eq!(
+            carry_one(&jobs[0], false, &mut Vec::new()),
+            Ok(Some(dst.join("a копия.rs")))
+        );
         assert!(!from.exists());
         assert_eq!(fs::read_to_string(dst.join("a.rs")).unwrap(), "old");
         // Копия в ту же папку - следующее свободное имя копии.
         let jobs = check(plan(&[dst.join("a.rs")], &dst, true).unwrap());
         assert_eq!(
-            carry_one(&jobs[0], true),
+            carry_one(&jobs[0], true, &mut Vec::new()),
             Ok(Some(dst.join("a копия 2.rs")))
         );
         // Пропущенное не трогается.
@@ -592,7 +623,7 @@ mod tests {
             take: Take::Skip,
             ..jobs[0].clone()
         };
-        assert_eq!(carry_one(&skipped, true), Ok(None));
+        assert_eq!(carry_one(&skipped, true, &mut Vec::new()), Ok(None));
     }
 
     /// Проект во временной папке: папка `box/` и файл `a.rs`, открытый во вкладке с правкой.

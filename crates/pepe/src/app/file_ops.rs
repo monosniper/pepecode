@@ -3,7 +3,6 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsStr,
     fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -14,17 +13,17 @@ use pepe_core::{Buffer, Command, Editor};
 use super::{
     App, Ask, Event, Prompt, Stamp,
     file_moves::{Job, Take, Transfer},
+    file_undo::{Ran, Step, about, mark, to_trash},
 };
 use crate::{
-    process::{self, LOCAL},
     settings,
-    util::moved,
+    util::{self, moved},
 };
 
 /// Что сделано с файлом или каталогом на диске.
 pub enum Filed {
-    /// Создан файл или каталог (`true`).
-    Made(PathBuf, bool),
+    /// Создан файл или каталог (`true`); шаги отмены.
+    Made(PathBuf, bool, Vec<Step>),
     /// Места назначения переноса или копирования проверены.
     Checked(Transfer),
     /// Перенесено или скопировано (`copy`): пары прежнего и нового пути, отказы.
@@ -32,9 +31,12 @@ pub enum Filed {
         copy: bool,
         pairs: Vec<(PathBuf, PathBuf)>,
         failed: Vec<String>,
+        undo: Vec<Step>,
     },
-    /// Убран в корзину.
-    Gone(PathBuf),
+    /// Убран в корзину; шаги отмены.
+    Gone(PathBuf, Vec<Step>),
+    /// Отмена или повтор сделаны.
+    Undone(Ran),
 }
 
 impl App {
@@ -193,6 +195,11 @@ impl App {
             return self.refuse_taken(&path);
         }
         self.file(move || {
+            let top = (path.ancestors())
+                .take_while(|path| path.symlink_metadata().is_err())
+                .last()
+                .unwrap_or(&path)
+                .to_owned();
             let made = if dir {
                 fs::create_dir_all(&path)
             } else {
@@ -201,8 +208,11 @@ impl App {
                     .map(|_| ())
             };
 
-            made.map(|()| Filed::Made(path.clone(), dir))
-                .map_err(|error| refusal(&path, &error))
+            made.map(|()| {
+                let mark = mark(&top);
+                Filed::Made(path.clone(), dir, vec![Step::Trash { path: top, mark }])
+            })
+            .map_err(|error| refusal(&path, &error))
         });
     }
 
@@ -294,7 +304,14 @@ impl App {
 
     /// Убирает `path` в корзину в фоновом потоке.
     pub(super) fn trash_now(&mut self, path: PathBuf) {
-        self.file(move || to_trash(&path).map(|()| Filed::Gone(path.clone())));
+        self.file(move || {
+            let uri = to_trash(&path)?;
+            let undo = uri.map(|uri| Step::Restore {
+                path: path.clone(),
+                uri,
+            });
+            Ok(Filed::Gone(path, undo.into_iter().collect()))
+        });
     }
 
     /// Выполняет работу с диском в фоновом потоке; итог приходит событием `Filed`.
@@ -322,8 +339,10 @@ impl App {
     /// Работа с диском завершена: дерево и вкладки приводятся к новому состоянию диска.
     pub(super) fn filed(&mut self, filed: Filed) {
         match filed {
-            Filed::Made(path, dir) => {
+            Filed::Made(path, dir, undo) => {
                 log!("создан {}", path.display());
+                let what = format!("создание {}", util::name(&path));
+                self.file_ops.history.record(what, undo);
                 self.close_name();
                 self.relist(&path);
                 self.tree.choose(path.clone());
@@ -336,7 +355,16 @@ impl App {
                 copy,
                 pairs,
                 failed,
+                undo,
             } => {
+                let what = match (copy, &pairs[..]) {
+                    (true, _) => about("копирование", &pairs),
+                    (false, [(old, new)]) if old.parent() == new.parent() => {
+                        about("переименование", &pairs)
+                    }
+                    (false, _) => about("перенос", &pairs),
+                };
+                self.file_ops.history.record(what, undo);
                 for (old, new) in &pairs {
                     match copy {
                         true => log!("скопирован {} в {}", old.display(), new.display()),
@@ -359,8 +387,11 @@ impl App {
                     false => self.refused(failed.join("; ")),
                 }
             }
-            Filed::Gone(path) => {
+            Filed::Undone(ran) => self.undone(ran),
+            Filed::Gone(path, undo) => {
                 log!("убран в корзину {}", path.display());
+                let what = format!("удаление {}", util::name(&path));
+                self.file_ops.history.record(what, undo);
                 // Вкладка, в которой за время удаления появились правки, остаётся: её текст
                 // больше нигде не лежит.
                 let gone = |editor: &Editor| {
@@ -471,14 +502,6 @@ impl App {
     }
 }
 
-/// Убирает `path` в корзину через `gio trash`.
-pub(super) fn to_trash(path: &Path) -> Result<(), String> {
-    let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
-    process::call("gio", &trash, None, None, LOCAL)
-        .map(|_| ())
-        .map_err(|reason| format!("корзина: {}: {reason}", path.display()))
-}
-
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
 /// допустима, только если `nested`. `None` - имя не годится.
 fn name(typed: &str, nested: bool) -> Option<&str> {
@@ -556,6 +579,8 @@ pub(super) struct FileOps {
     pub(super) answer_at: Option<usize>,
     /// Скопированное или вырезанное (`true`) в дереве до вставки.
     pub(super) clip: Option<(Vec<PathBuf>, bool)>,
+    /// Отмена и повтор действий с файлами.
+    pub(super) history: super::file_undo::History,
 }
 
 impl FileOps {
@@ -664,7 +689,7 @@ mod tests {
     fn made_file_opens_and_takes_the_keys_from_the_tree() {
         let mut app = project();
         app.browsing = true;
-        app.filed(Filed::Made(PathBuf::from("/p/new.rs"), false));
+        app.filed(Filed::Made(PathBuf::from("/p/new.rs"), false, Vec::new()));
         assert!(!app.browsing);
     }
 
@@ -680,6 +705,7 @@ mod tests {
             copy: false,
             pairs: vec![(old, new.clone())],
             failed: Vec::new(),
+            undo: Vec::new(),
         });
         let moved = new.join(path.file_name().unwrap());
         assert_eq!(app.tabs[0].buffer().path(), moved);
@@ -700,7 +726,7 @@ mod tests {
         edited.apply(Command::Insert("b".into()));
         assert!(edited.is_dirty());
         app.tabs.push(edited);
-        app.filed(Filed::Gone(dir.to_path_buf()));
+        app.filed(Filed::Gone(dir.to_path_buf(), Vec::new()));
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.tabs[0].buffer().path(), other);
     }

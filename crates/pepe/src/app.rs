@@ -45,6 +45,7 @@ mod completion;
 mod disk_changes;
 mod file_moves;
 mod file_ops;
+mod file_undo;
 mod files_panel;
 mod frame;
 mod hover;
