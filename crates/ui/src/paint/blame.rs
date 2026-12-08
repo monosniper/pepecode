@@ -57,9 +57,6 @@ impl Painter {
                 let tint = blend(theme.blame_old, theme.blame_new, (fresh * 255.0) as u32);
                 canvas.fill(0.0, width as f32, y, line_height, tint);
             }
-            if line == editor.cursor().line {
-                canvas.fill(0.0, width as f32, y, line_height, theme.current);
-            }
             let Some(written) = written else {
                 continue;
             };
