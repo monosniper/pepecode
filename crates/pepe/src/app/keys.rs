@@ -302,6 +302,10 @@ impl App {
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
+            'a' if self.browsing && !self.find.listing => {
+                self.tree.mark_all();
+                self.redraw();
+            }
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
                 self.say(refusal.into());
             }

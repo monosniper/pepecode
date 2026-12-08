@@ -800,7 +800,6 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let row_height = row_height(scale);
-        let selected = focused.then(|| tree.selected()).flatten();
         let row_left = SPACE * scale;
         let place = (row_left, width as f32 - row_left);
         let hair = super::on_frame(&theme, HAIR);
@@ -852,7 +851,7 @@ impl Painter {
             };
             if renamed.is_none() {
                 let mark = match () {
-                    _ if selected == Some(index) => Mark::Picked,
+                    _ if focused && tree.is_marked(index) => Mark::Picked,
                     _ if shown == Some(&node.path) => Mark::Shown,
                     _ => Mark::Plain,
                 };
