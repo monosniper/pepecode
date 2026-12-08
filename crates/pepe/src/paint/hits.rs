@@ -64,6 +64,8 @@ pub enum Zone {
 /// Роль элемента в карте: из неё выводятся вид указателя и подсветка под указателем.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
+    /// Откликается на наведение (меняет вид), но не нажимается: обычная стрелка.
+    Glance,
     /// Поверхность окошка, часть окна или область без своего действия: закрывает лежащее под
     /// ней.
     Area,
@@ -99,6 +101,7 @@ pub fn look(role: Role, disabled: bool) -> (CursorIcon, bool) {
     }
     match role {
         Role::Area => (CursorIcon::Default, false),
+        Role::Glance => (CursorIcon::Default, true),
         Role::Button
         | Role::Toggle
         | Role::Item
