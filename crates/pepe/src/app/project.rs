@@ -63,7 +63,7 @@ impl App {
     /// Показывает файл во вкладке: открытый - сразу, иначе читает его в фоновом потоке,
     /// текст приходит событием `Loaded`.
     pub(super) fn open_file(&mut self, path: PathBuf) {
-        self.load(path, None);
+        self.go(path, None);
     }
 
     /// Ctrl+запятая: файл настроек открывается вкладкой; если его нет, он создаётся с образцом.
@@ -434,10 +434,7 @@ impl App {
                 self.tree_glide.stop();
                 self.tree.scroll(0.0, self.tree_page());
             }
-            Some(node) => {
-                self.open_file(node.path.clone());
-                self.focus(false);
-            }
+            Some(node) => self.open_file(node.path.clone()),
             None => {}
         }
     }

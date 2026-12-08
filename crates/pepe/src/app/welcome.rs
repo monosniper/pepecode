@@ -283,11 +283,12 @@ impl App {
         }
         tabs.extend(sides);
         self.session.order = tabs.clone();
+        let how = super::jump::How {
+            untraced: true,
+            ..Default::default()
+        };
         for path in tabs {
-            if self.tab_of(&path).is_none() {
-                self.history.untraced.insert(path.clone());
-            }
-            self.open_file(path);
+            self.go_to(path, None, how);
         }
     }
 

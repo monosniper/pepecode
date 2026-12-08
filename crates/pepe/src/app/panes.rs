@@ -549,8 +549,12 @@ impl App {
     /// ответа языкового сервера): открытый в той же панели переезжает, ещё не открытый встанет
     /// в соседнюю, когда прочитается.
     pub(super) fn go_aside(&mut self, path: PathBuf, place: Option<Cursor>, utf16: bool) {
-        self.panes.aside = Some(path.clone());
-        self.go_to(path, place, utf16);
+        let how = super::jump::How {
+            utf16,
+            aside: true,
+            untraced: false,
+        };
+        self.go_to(path, place, how);
     }
 
     /// Файл `path` уже открыт во вкладке `index`: если его просили в соседнюю панель, а он в той

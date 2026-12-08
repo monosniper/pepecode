@@ -279,10 +279,10 @@ impl App {
         if let Some(path) = peek.temporary.as_ref().filter(|_| !keep) {
             self.drop_if_clean(path);
         }
-        if let Some(index) = peek.from.as_ref().and_then(|path| self.tab_of(path)) {
-            self.panes.focus(&mut self.active, index);
+        match peek.from.as_ref().and_then(|path| self.tab_of(path)) {
+            Some(index) => self.show_tab(index),
+            None => self.settle(),
         }
-        self.settle();
     }
 
     /// Показывает в предпросмотре файл выбранной строки: открытый - его вкладкой, иначе
@@ -313,15 +313,15 @@ impl App {
         self.find.peek_at = Some((path.clone(), start, end));
         match self.tab_of(&path) {
             Some(index) => {
-                self.panes.focus(&mut self.active, index);
-                self.settle();
+                self.show_tab(index);
                 self.place_peek();
             }
             None => {
                 if let Some(peek) = &mut self.find.grep.peek {
                     peek.temporary = Some(path.clone());
                 }
-                self.open_file(path.clone());
+                // Предпросмотр только читает файл: не переход, клавиши остаются у окошка.
+                self.load(path.clone(), None);
                 self.find.grep.loading.insert(path);
             }
         }

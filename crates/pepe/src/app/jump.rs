@@ -85,33 +85,60 @@ impl History {
     }
 }
 
+/// Как идти к месту.
+#[derive(Clone, Copy, Default)]
+pub(super) struct How {
+    /// Позиция в строке от языкового сервера - в единицах UTF-16.
+    pub(super) utf16: bool,
+    /// Файл показывается в соседней панели.
+    pub(super) aside: bool,
+    /// Уход с показанного места в историю не пишется: переход по истории, вкладки сеанса.
+    pub(super) untraced: bool,
+}
+
 impl App {
     /// Показывает файл `path`, а в нём ставит курсор на место `place`.
     pub(super) fn go(&mut self, path: PathBuf, place: Option<Cursor>) {
-        self.go_to(path, place, false);
+        self.go_to(path, place, How::default());
     }
 
     /// Показывает файл `path` с курсором на месте `place` из ответа языкового сервера.
     pub(super) fn go_served(&mut self, path: PathBuf, place: Cursor) {
-        self.go_to(path, Some(place), true);
+        let how = How {
+            utf16: true,
+            ..How::default()
+        };
+        self.go_to(path, Some(place), how);
     }
 
-    pub(super) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, utf16: bool) {
-        self.trace();
-        // Место прошлого открытия, которое не состоялось, забывается.
+    /// Открыть файл и перейти к месту - единственная точка: история, место курсора, соседняя
+    /// панель, клавиши редактору. Недоделанный прежний переход (файл ещё читается) забывается.
+    pub(super) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, how: How) {
+        if !how.untraced {
+            self.trace();
+        }
         self.history.landing = place.map(|cursor| Landing {
             path: path.clone(),
             cursor,
-            utf16,
+            utf16: how.utf16,
         });
+        self.panes.aside = how.aside.then(|| path.clone());
         self.focus(false);
         match self.tab_of(&path) {
             Some(index) => {
                 let index = self.aside_open(index);
-                self.activate(index);
+                match how.untraced {
+                    true => self.show_tab(index),
+                    false => self.activate(index),
+                }
                 self.land();
             }
-            None => self.open_file(path),
+            None => {
+                if how.untraced {
+                    self.history.untraced.insert(path.clone());
+                }
+                self.load(path, None);
+            }
         }
     }
 
@@ -165,22 +192,11 @@ impl App {
         let Some((path, cursor)) = self.history.step(backward, here) else {
             return;
         };
-        self.history.landing = Some(Landing {
-            path: path.clone(),
-            cursor,
-            utf16: false,
-        });
-        self.focus(false);
-        match self.tab_of(&path) {
-            Some(index) => {
-                self.show_tab(index);
-                self.land();
-            }
-            None => {
-                self.history.untraced.insert(path.clone());
-                self.open_file(path);
-            }
-        }
+        let how = How {
+            untraced: true,
+            ..How::default()
+        };
+        self.go_to(path, Some(cursor), how);
     }
 }
 
@@ -255,6 +271,21 @@ mod tests {
         assert_eq!(app.active, 0);
         assert_eq!(app.history.back, vec![there]);
         assert!(app.history.forward.is_empty());
+    }
+
+    #[test]
+    fn any_opening_forgets_the_unfinished_jump() {
+        let (mut app, _events) = with_tab("here.txt", "x\n");
+        let far = read("far.txt");
+        let path = far.path().to_owned();
+        app.go_aside(path.clone(), Some(Cursor { line: 2, column: 0 }), false);
+        assert!(app.panes.aside.is_some() && app.history.landing.is_some());
+        // Тот же файл открыт из дерева, пока прежний переход ещё читается.
+        app.open_file(path.clone());
+        assert!(app.panes.aside.is_none() && app.history.landing.is_none());
+        app.show(far);
+        assert_eq!(app.tabs[app.active].cursor().line, 0);
+        assert!(!app.browsing);
     }
 
     #[test]
