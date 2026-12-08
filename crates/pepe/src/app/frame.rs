@@ -451,11 +451,6 @@ impl App {
                     .peek(&mut pane, scale, (editor, &shown_decor), caret);
             }
         }
-        // Вопрос о файле встаёт и над модалкой настроек.
-        if let Some(question) = question.as_ref().filter(|_| setup.is_none()) {
-            self.dialog_shift =
-                question.paint(&mut self.painter, &mut pane, scale, self.dialog_shift);
-        }
         if let Some((step, rows)) = &steps {
             let rows: Vec<_> = (rows.iter())
                 .map(|(text, hint)| paint::PopRow {
@@ -706,12 +701,6 @@ impl App {
                 shift: self.setup.shift,
             };
             self.setup.shift = self.painter.form_modal(&mut whole, scale, &form);
-            if let Some(question) = &question {
-                let pane = layout.pane;
-                let mut pane = whole.part(pane.left, pane.top, pane.width, pane.height);
-                self.dialog_shift =
-                    question.paint(&mut self.painter, &mut pane, scale, self.dialog_shift);
-            }
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
@@ -755,6 +744,11 @@ impl App {
                 at.1 + file_moves::GHOST_SHIFT * scale,
             );
             self.painter.tree_ghost(&mut whole, scale, &name, count, at);
+        }
+        // Вопрос о файле - поверх всего окна, и над настройками.
+        if let Some(question) = &question {
+            self.dialog_shift =
+                question.paint(&mut self.painter, &mut whole, scale, self.dialog_shift);
         }
         if let Some(modal) = &window_modal {
             self.dialog_shift =

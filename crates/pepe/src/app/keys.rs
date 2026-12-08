@@ -137,7 +137,7 @@ impl App {
         let route = route(Keys {
             modal: self.modal.is_some(),
             menu: self.menu.as_ref().is_some_and(|menu| !menu.completing()),
-            asking: self.question().is_some() && !self.browsing && self.find.prompt.is_none(),
+            asking: self.question().is_some(),
             ctrl,
             // Место клавиши, а не её символ: сочетание не зависит от раскладки.
             panel: self.mouse.modifiers.alt_key()
