@@ -355,6 +355,8 @@ struct App {
     modal: Option<modal::Modal>,
     /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
     dialog_shift: (f32, f32),
+    /// Вкладки во время протяжки: сдвиги соседей и призрак.
+    tab_glide: panes::TabGlide,
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
     proxy: Proxy,
@@ -432,6 +434,7 @@ impl App {
             guard: Guard::default(),
             modal: None,
             dialog_shift: (0.0, 0.0),
+            tab_glide: panes::TabGlide::default(),
             saver: None,
             proxy,
             error: None,
@@ -572,7 +575,10 @@ impl App {
         self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
         self.busy.spun = self.spin().map(|(frame, _)| frame);
         self.derive();
-        let gliding = self.glide_lists(now) | self.pdf_step(now) | self.archive_step(now);
+        let gliding = self.glide_lists(now)
+            | self.pdf_step(now)
+            | self.archive_step(now)
+            | self.glide_tabs(now);
         // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
         let mut sideways = std::mem::replace(&mut self.sideways, Scroller::new(now));
         sideways.glide(now, |columns| self.slide(columns));
@@ -623,16 +629,10 @@ impl App {
         let now = Instant::now();
         let gliding = self.tick(now);
         let bar = self.bar(now);
-        // Протягиваемая вкладка: полоса и метка места броска или место новой панели.
+        // Протягиваемая вкладка над правой половиной редактора: место новой панели.
         let target = (self.mouse.tab_drag)
             .filter(|drag| drag.moving)
             .and_then(|drag| drag.target);
-        let drop_row = match target {
-            Some(panes::TabDrop::Row { .. }) => {
-                self.tab_slot().map(|(area, .., mark)| (area, mark))
-            }
-            _ => None,
-        };
         let drop_zone = (self.surface.as_ref())
             .filter(|_| target == Some(panes::TabDrop::Split))
             .map(|surface| {
@@ -1001,7 +1001,17 @@ impl App {
         );
         let marked = &self.review.reviewed;
         let shown_tabs = &self.tabs[own.clone()];
-        (self.painter).tabs(&mut tabs, scale, shown_tabs, places, !self.browsing, marked);
+        let ghost = self.tab_glide.ghost.map(|(index, _)| index);
+        let moved = |span: &std::ops::Range<usize>| {
+            let shifts = self.tab_glide.shifts.get(span.clone()).unwrap_or(&[]);
+            let hidden = ghost.filter(|index| span.contains(index));
+            (shifts, hidden.map(|index| index - span.start))
+        };
+        let own_moved = moved(&own);
+        let focused = !self.browsing;
+        (self.painter).tabs(
+            &mut tabs, scale, shown_tabs, places, focused, marked, own_moved,
+        );
         if let (Some((parts, index)), Some(other)) = (&other_parts, &other) {
             let editor = &self.tabs[*index];
             let path = editor.buffer().path();
@@ -1033,11 +1043,16 @@ impl App {
                 other_span.start,
             );
             let others = &self.tabs[other_span.clone()];
-            (self.painter).tabs(&mut tabs, scale, others, places, false, marked);
-        }
-        if let Some((area, mark)) = drop_row {
-            let mut strip = Canvas::new(&mut frame, stride, area);
-            self.painter.tab_mark(&mut strip, scale, mark);
+            let others_moved = moved(&other_span);
+            (self.painter).tabs(
+                &mut tabs,
+                scale,
+                others,
+                places,
+                false,
+                marked,
+                others_moved,
+            );
         }
         if let Some(area) = drop_zone {
             let mut zone = Canvas::new(&mut frame, stride, area);
@@ -1219,6 +1234,11 @@ impl App {
         // Меню над панелью и вкладками - поверх всего окна.
         if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
             menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
+        }
+        if let Some((index, at)) = self.tab_glide.ghost
+            && let Some(editor) = self.tabs.get(index)
+        {
+            self.painter.tab_ghost(&mut whole, scale, editor, at);
         }
         if let Some(modal) = &window_modal {
             self.dialog_shift =
