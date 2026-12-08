@@ -465,3 +465,40 @@ pub(crate) fn wave(
         canvas.fill(x as f32, x as f32 + 1.0, y, thick, color);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BACKGROUND: u32 = crate::theme::Theme::DARK.background;
+    const TEXT: u32 = crate::theme::Theme::DARK.text;
+
+    #[test]
+    fn rounded_shape_fills_its_middle_and_leaves_its_corners() {
+        let mut pixels = vec![0u32; 40 * 20];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 40,
+            height: 20,
+        };
+        Canvas::new(&mut pixels, 40, area).round((4.0, 36.0), 2, 16, 8.0, 0xffffff);
+        let at = |x: usize, y: usize| pixels[y * 40 + x];
+
+        assert_eq!(
+            (at(20, 10), at(5, 10), at(34, 10)),
+            (0xffffff, 0xffffff, 0xffffff)
+        );
+        assert_eq!((at(4, 2), at(35, 17), at(3, 10), at(20, 1)), (0, 0, 0, 0));
+        // Край сглажен: на дуге есть полутон.
+        assert!((0..40).any(|x| !matches!(at(x, 3), 0 | 0xffffff)));
+    }
+
+    #[test]
+    fn blend_spans_from_under_to_over() {
+        assert_eq!(blend(BACKGROUND, TEXT, 0), BACKGROUND);
+        assert_eq!(blend(BACKGROUND, TEXT, 255), TEXT);
+        assert_eq!(blend(0x000000, 0xffffff, 128), 0x808080);
+        assert_eq!(blend(0xff0000, 0x0000ff, 64), 0xbf003f);
+    }
+}
