@@ -3,8 +3,9 @@
 use super::Icon;
 use super::{
     Canvas, Face, FieldSpot, Input, Layer, Painter, Rect, Target,
-    float::{FOOT, Lift},
+    float::Lift,
     hits::Role,
+    list::FOOT,
     list::{ListRow, Mark, NOTHING, Under, list_part, visible_rows},
     size,
 };

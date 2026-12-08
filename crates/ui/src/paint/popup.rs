@@ -4,9 +4,10 @@ use super::Icon;
 use super::{
     Area, Canvas, Face, Layer, Painter, Rect, Target,
     button::Ghost,
-    float::{FOOT, Lift},
+    float::Lift,
     hits::Role,
     labels,
+    list::FOOT,
     list::{ListRow, Mark, NOTHING, Under, list_part, visible_rows},
     size,
 };

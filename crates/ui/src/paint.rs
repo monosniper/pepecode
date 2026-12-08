@@ -27,15 +27,18 @@ mod blame;
 mod branches;
 mod button;
 mod canvas;
+mod chip;
 mod field;
 mod findbar;
 mod finder;
 mod float;
+mod focus_ring;
 mod form;
 mod hits;
 pub(crate) mod icons;
 mod image;
 mod info;
+mod kbd;
 mod labels;
 mod layout;
 mod list;
@@ -439,13 +442,6 @@ impl Painter {
     /// Задаёт значок приложения в заголовке окна.
     pub fn favicon(&mut self, picture: Picture) {
         (self.favicon, self.favicon_scaled, self.logo_scaled) = (Some(picture), None, None);
-    }
-
-    /// Значок типа файла с именем `name` и его цвет: цвет типа из темы, у прочих - `plain`.
-    fn file_sign(&self, name: &str, plain: u32) -> (Icon, u32) {
-        let color = icons::kind(name).map_or(plain, |kind| self.theme.files[kind as usize]);
-
-        (icons::file(name), color)
     }
 
     /// Задаёт файлы с замечаниями и есть ли среди них ошибка.

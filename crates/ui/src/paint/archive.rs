@@ -5,9 +5,9 @@ use super::{
     Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target,
     button::{Fill, Solid},
     hits::Role,
+    icons::BADGE,
     list::visible_rows,
     row_height, size,
-    viewer::BADGE,
 };
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).

@@ -1,8 +1,8 @@
 //! Общие части вкладок просмотра: полоса над просмотром (имя, сведения, кнопки), пилюля
 //! сведений в углу и надпись посреди просмотра (нетекстовый файл, ход и ошибки загрузки).
 
-use super::{Canvas, Face, Painter, Rect, Target, button::Ghost, hits::Role, size};
-use super::{Icon, Size};
+use super::Icon;
+use super::{Canvas, Face, Painter, Rect, Target, button::Ghost, hits::Role, icons::BADGE, size};
 
 /// Высота полосы над просмотром (`size-head`).
 pub(crate) const VIEW_BAR: f32 = 36.0;
@@ -14,8 +14,6 @@ const BAR_GAP: f32 = 4.0;
 const BUTTON: f32 = 24.0;
 /// Пилюля сведений: отступ от угла просмотра.
 const PILL_AT: f32 = 12.0;
-/// Плашка значка (надпись посреди просмотра, карточка архива).
-pub(super) const BADGE: f32 = 36.0;
 /// Надпись посреди просмотра: промежутки до заголовка и до пояснения.
 const BADGE_GAP: f32 = 12.0;
 const DETAIL_GAP: f32 = 4.0;
@@ -149,24 +147,6 @@ impl Painter {
             let at = (PILL_AT * scale, size(PILL_AT, scale) as i32);
             self.chip(canvas, scale, at, (Face::Small, text), "");
         }
-    }
-
-    /// Значок `icon` цвета `tint` посередине плашки `BADGE` с левым верхним углом `at`.
-    pub(super) fn icon_badge(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        (left, top): (f32, i32),
-        (icon, tint): (Icon, u32),
-    ) {
-        let badge = size(BADGE, scale);
-        let edge = (left, left + badge as f32);
-        canvas.round(edge, top, badge, 6.0 * scale, self.theme.hover);
-        let at = (
-            left + (badge as f32 - Size::S20.width(scale)) / 2.0,
-            Size::S20.top(top, badge, scale),
-        );
-        self.icons.draw(canvas, scale, icon, Size::S20, at, tint);
     }
 
     /// Надпись `notice` посреди области `canvas`: значок на плашке, заголовок и пояснение.

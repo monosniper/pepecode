@@ -2,9 +2,9 @@
 //! всплывающие списки, список и дерево панели, недавние проекты, флажки модалки): каркас
 //! (часть холста под строки, видимые строки при дробном верхе, надпись пустого списка) и
 //! строка (место в карте кадра, подложка выбранной и под указателем от поверхности под
-//! списком, значок, подпись справа, цвет второстепенного текста).
+//! списком, значок, подпись справа, цвет второстепенного текста), подвал с клавишами.
 
-use super::{Canvas, FILL_HOVER, Face, Painter, Rect, Target, blend, hits::Role, rows_from};
+use super::{Canvas, FILL_HOVER, Face, Painter, Rect, Target, blend, hits::Role, rows_from, size};
 use super::{Icon, Size, draw_tinted, labels};
 use crate::syntax::Span;
 
@@ -86,7 +86,37 @@ pub(super) fn list_part<'a>(canvas: &'a mut Canvas, top: i32, height: usize) -> 
     canvas.part(0, top.max(0) as usize, width, height)
 }
 
+/// Подвал списка (`pc-list-foot`): высота, поля, промежуток между пунктами.
+pub(crate) const FOOT: f32 = 28.0;
+const FOOT_PAD: f32 = 12.0;
+const FOOT_GAP: f32 = 12.0;
+
 impl Painter {
+    /// Рисует подвал списка в полосе `rect`: волосяная черта сверху, слева клавиши с
+    /// подписями, справа `aside`.
+    pub(super) fn list_foot(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        rect: Rect,
+        keys: &[(&str, &str)],
+        aside: &str,
+    ) {
+        let theme = self.theme;
+        let ring = size(1.0, scale);
+        canvas.fill(rect.left, rect.right(), rect.top, ring, self.raised_hair());
+        let (pad, gap) = (FOOT_PAD * scale, FOOT_GAP * scale);
+        let top = Face::Caption.centered(rect.top, rect.height, scale);
+        let mut x = rect.left + pad;
+        for (key, text) in keys {
+            x += self.kbd(canvas, scale, key, (x, rect.top, rect.height), None) + 4.0 * scale;
+            x += self.write(canvas, scale, Face::Caption, text, (x, top), theme.dim) + gap;
+        }
+        let width = self.measure(Face::Caption, aside, scale);
+        let right = rect.right() - pad - width;
+        self.write(canvas, scale, Face::Caption, aside, (right, top), theme.dim);
+    }
+
     fn under_color(&self, under: Under) -> u32 {
         match under {
             Under::Raised => self.theme.raised,

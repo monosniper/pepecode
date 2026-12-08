@@ -5,8 +5,9 @@
 use super::{
     Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, Zone,
     field::{Frame, Look},
-    float::{FOOT, Lift},
+    float::Lift,
     hits::Role,
+    list::FOOT,
     list::{ListRow, Mark, Under, list_part, visible_rows},
     size,
 };

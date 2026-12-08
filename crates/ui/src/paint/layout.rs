@@ -280,7 +280,7 @@ impl Painter {
         let Some((width, hint)) = tip else {
             return;
         };
-        let tall = super::size(super::float::CHIP, scale) as i32;
+        let tall = super::size(super::chip::CHIP, scale) as i32;
         let at = (
             (left as f32 + 12.0 * scale),
             (top + height / 2) as i32 - tall / 2,

@@ -1,4 +1,5 @@
-//! Значки интерфейса и типов файлов: набор ДС (`set`), растр со сглаживанием и его кэш.
+//! Значки интерфейса и типов файлов: набор ДС (`set`), растр со сглаживанием и его кэш; значок
+//! типа файла с цветом (`file_sign`), значок на плашке (`icon_badge`).
 
 mod set;
 
@@ -8,7 +9,7 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 
 pub use set::Icon;
 
-use super::{Canvas, blend};
+use super::{Canvas, blend, size};
 use crate::theme::FileKind;
 
 /// Часть рисунка: путь SVG в сетке мастера, обведённый линией или залитый.
@@ -253,6 +254,36 @@ fn entry(name: &str) -> Option<&'static Entry> {
     let by_name = BY_NAME.iter().find(|(names, ..)| known(names, whole));
 
     by_name.or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| known(extensions, extension)))
+}
+
+/// Плашка значка (надпись посреди просмотра, карточка архива).
+pub(super) const BADGE: f32 = 36.0;
+
+impl super::Painter {
+    /// Значок типа файла с именем `name` и его цвет: цвет типа из темы, у прочих - `plain`.
+    pub(super) fn file_sign(&self, name: &str, plain: u32) -> (Icon, u32) {
+        let color = kind(name).map_or(plain, |kind| self.theme.files[kind as usize]);
+
+        (file(name), color)
+    }
+
+    /// Значок `icon` цвета `tint` посередине плашки `BADGE` с левым верхним углом `at`.
+    pub(super) fn icon_badge(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (left, top): (f32, i32),
+        (icon, tint): (Icon, u32),
+    ) {
+        let badge = size(BADGE, scale);
+        let edge = (left, left + badge as f32);
+        canvas.round(edge, top, badge, 6.0 * scale, self.theme.hover);
+        let at = (
+            left + (badge as f32 - Size::S20.width(scale)) / 2.0,
+            Size::S20.top(top, badge, scale),
+        );
+        self.icons.draw(canvas, scale, icon, Size::S20, at, tint);
+    }
 }
 
 #[cfg(test)]

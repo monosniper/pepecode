@@ -766,4 +766,32 @@ mod tests {
         assert_eq!(zone(&painter, 15.0, middle), Some(Zone::Rail));
         assert_eq!(zone(&painter, 33.0, middle), Some(Zone::Pane));
     }
+
+    #[test]
+    fn tip_goes_only_to_the_element_just_left() {
+        let mut painter = Painter::new();
+        let mut pixels = vec![0; 100 * 40];
+        let canvas = crate::paint::tests::whole(&mut pixels, 100);
+        let rect = Rect {
+            left: 0.0,
+            top: 0,
+            width: 20.0,
+            height: 20,
+        };
+        painter.begin();
+        painter.hit(
+            &canvas,
+            rect,
+            Target::Footer,
+            crate::paint::hits::Role::Button,
+        );
+        let tip = Tip::Button {
+            name: "a",
+            key: "b",
+        };
+        painter.tip(Target::Rail, tip.clone());
+        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, None);
+        painter.tip(Target::Footer, tip.clone());
+        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, Some(tip));
+    }
 }
