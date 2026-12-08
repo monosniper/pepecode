@@ -642,7 +642,7 @@ impl Painter {
             role: Role::Button,
             disabled: false,
         };
-        self.icon_button(canvas, scale, icons::FOLDER, ghost, false);
+        self.icon_button(canvas, scale, Icon::Folder, ghost, false);
         if self.hover != Target::Rail {
             return;
         }
