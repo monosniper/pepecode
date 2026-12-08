@@ -347,18 +347,24 @@ impl App {
         // Ширина полосы вкладок от числа их рядов не зависит.
         if let Some(other) = other_layout(window, self.split) {
             let span = self.panes.span(!self.panes.right(self.active), len);
-            let rows = (self.painter).tab_rows(scale, &self.tabs[span], other.tabs.width);
+            let shown = self.panes.other.saturating_sub(span.start);
+            let (rows, row) = tab_row(
+                &mut self.painter,
+                scale,
+                &self.tabs[span],
+                other.tabs.width,
+                shown,
+            );
             let page = rows.min(paint::TAB_ROWS);
-            self.panes.other_top = tab_top(self.panes.other_top, 0, rows, page, Some(rows - 1));
+            self.panes.other_top = tab_top(self.panes.other_top, 0, rows, page, row);
             self.split.other_rows = page;
         }
         let width = layout(window, self.split).tabs.width;
         let own = self.panes.own(self.active, len);
-        let rows = self.painter.tab_rows(scale, &self.tabs[own], width);
+        let shown = self.active.saturating_sub(own.start);
+        let (rows, row) = tab_row(&mut self.painter, scale, &self.tabs[own], width, shown);
         let page = rows.min(paint::TAB_ROWS);
-        // Ряд показанной вкладки - нижний.
-        let show = show.then_some(rows - 1);
-        let top = tab_top(self.tab_top, shift, rows, page, show);
+        let top = tab_top(self.tab_top, shift, rows, page, row.filter(|_| show));
         self.split.tab_rows = page;
 
         std::mem::replace(&mut self.tab_top, top) != top
@@ -387,7 +393,7 @@ impl App {
             }
             Some((index, false)) => {
                 let at = (self.mouse.window.x, self.mouse.window.y);
-                // Показанная вкладка уходит в нижний ряд: место берётся до переключения.
+                // Призрак идёт от места вкладки при нажатии.
                 let spot = (self.painter.hits())
                     .find(paint::Target::Tab(index, false))
                     .map_or((at.0 as f32, at.1 as f32), |hit| {
@@ -506,6 +512,20 @@ fn slot<'a>(order: &[PathBuf], tabs: impl Iterator<Item = &'a Path>, path: &Path
     }
 
     count
+}
+
+/// Число рядов вкладок `tabs` в полосе шириной `width` и ряд вкладки `shown` из них.
+fn tab_row(
+    painter: &mut paint::Painter,
+    scale: f32,
+    tabs: &[Editor],
+    width: usize,
+    shown: usize,
+) -> (usize, Option<usize>) {
+    let placed = painter.tab_places(scale, tabs, width);
+    let rows = (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1);
+
+    (rows, placed.get(shown).map(|&(row, ..)| row))
 }
 
 /// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
