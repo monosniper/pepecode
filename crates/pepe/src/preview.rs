@@ -3,11 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        mpsc::{self, Sender},
-    },
-    thread,
+    sync::{Arc, mpsc::Sender},
 };
 
 use pepe_core::Snapshot;
@@ -43,25 +39,19 @@ pub fn has(path: &Path) -> bool {
 /// Поток разбора: просьба - снимок текста файла, ответ - путь и разобранное. Из
 /// накопившихся просьб о файле разбирается последняя, от пришедшей позже всех.
 pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
-    let (asks, queue) = mpsc::channel::<Snapshot>();
-    thread::spawn(move || {
-        while let Ok(first) = queue.recv() {
-            let all = std::iter::once(first).chain(queue.try_iter());
-            for (path, text) in crate::syntax::newest_first(all, Snapshot::path) {
-                let text = text.text();
-                let ready = match is_table(&path) {
-                    true => Preview::Table(Arc::new(measure(&text))),
-                    false => Preview::Markdown(Arc::new(markdown::blocks(&text))),
-                };
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy.send_event((path, ready)).is_err() {
-                    return;
-                }
-            }
-        }
-    });
+    let same = |one: &Snapshot, other: &Snapshot| one.path() == other.path();
 
-    asks
+    crate::queue::worker(
+        move |all| crate::queue::newest_first(all, same),
+        move |snapshot: Snapshot| {
+            let (path, text) = (snapshot.path().to_owned(), snapshot.text());
+            let ready = match is_table(&path) {
+                true => Preview::Table(Arc::new(measure(&text))),
+                false => Preview::Markdown(Arc::new(markdown::blocks(&text))),
+            };
+            proxy.send_event((path, ready))
+        },
+    )
 }
 
 /// По скольким первым строкам считаются ширины колонок.

@@ -21,6 +21,7 @@ mod picture;
 mod preview;
 mod process;
 mod proxy;
+mod queue;
 mod review;
 mod save;
 mod scroll;

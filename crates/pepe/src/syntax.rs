@@ -5,11 +5,7 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, Sender},
-    },
-    thread,
+    sync::{Arc, mpsc::Sender},
 };
 
 use pepe_core::Snapshot;
@@ -1196,20 +1192,17 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
 /// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
 /// путём и цветами; грамматика языка готовится при первом его файле.
 pub fn start(proxy: Proxy<(PathBuf, Result<Parsed, String>)>) -> Sender<Request> {
-    let (sender, requests) = mpsc::channel();
-    thread::spawn(move || {
-        let mut grammars = HashMap::new();
-        while let Some(pending) = latest(&requests) {
-            for (path, request) in pending {
-                let text = request.text.text();
-                let colored = colors(&mut grammars, request.language, text.as_bytes());
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event((path, colored));
-            }
-        }
-    });
+    let mut grammars = HashMap::new();
+    let same = |one: &Request, other: &Request| one.text.path() == other.text.path();
 
-    sender
+    crate::queue::worker(
+        move |all| crate::queue::newest_first(all, same),
+        move |request: Request| {
+            let text = request.text.text();
+            let colored = colors(&mut grammars, request.language, text.as_bytes());
+            proxy.send_event((request.text.path().to_owned(), colored))
+        },
+    )
 }
 
 /// Цвета текста `text` языка `language` для предпросмотра; вызывать не из UI-потока.
@@ -1222,32 +1215,6 @@ pub fn preview_colors(language: Language, text: &[u8]) -> Option<Colors> {
     colors(grammars, language, text)
         .ok()
         .map(|parsed| parsed.colors)
-}
-
-/// Ждёт просьбу и забирает все накопившиеся: для каждого файла остаётся последняя.
-/// `None` - очередь закрыта.
-fn latest(requests: &Receiver<Request>) -> Option<Vec<(PathBuf, Request)>> {
-    let first = requests.recv().ok()?;
-    let all = std::iter::once(first).chain(requests.try_iter());
-
-    Some(newest_first(all, |request| request.text.path()))
-}
-
-/// Последняя просьба о каждом файле, от пришедшей позже всех: это почти всегда показанная
-/// вкладка, её текст меняется последним.
-pub fn newest_first<T>(
-    asks: impl IntoIterator<Item = T>,
-    path: impl Fn(&T) -> &Path,
-) -> Vec<(PathBuf, T)> {
-    let mut pending: Vec<(PathBuf, T)> = Vec::new();
-    for ask in asks {
-        let file = path(&ask).to_owned();
-        pending.retain(|(known, _)| *known != file);
-        pending.push((file, ask));
-    }
-    pending.reverse();
-
-    pending
 }
 
 #[cfg(test)]
@@ -1275,14 +1242,6 @@ mod tests {
 
         (colored.iter())
             .any(|(part, kind)| part == text && (*kind == class || base(*kind) == class.0))
-    }
-
-    #[test]
-    fn newest_ask_goes_first_once_per_file() {
-        let asks = [("a", 1), ("b", 2), ("a", 3), ("c", 4)];
-        let order = newest_first(asks, |(file, _)| Path::new(file));
-        let order: Vec<_> = order.into_iter().map(|(_, (_, number))| number).collect();
-        assert_eq!(order, [4, 3, 2]);
     }
 
     /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.

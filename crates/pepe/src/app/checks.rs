@@ -10,9 +10,8 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, Sender},
+        mpsc::Sender,
     },
-    thread,
     time::{Duration, Instant},
 };
 
@@ -216,21 +215,13 @@ fn coalesce(jobs: impl Iterator<Item = Job>) -> (Option<Job>, Option<Job>) {
 
 /// Рабочий поток проверок: задания, накопившиеся за прогон прошлого, сливаются (`coalesce`).
 fn worker(proxy: Proxy) -> Sender<Job> {
-    let (jobs, queue) = mpsc::channel::<Job>();
-    thread::spawn(move || {
-        while let Ok(first) = queue.recv() {
-            let (scope, files) = coalesce(std::iter::once(first).chain(queue.try_iter()));
-            for job in scope.into_iter().chain(files) {
-                let checked = inspect_job(job);
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy.send_event(Event::Checked(checked)).is_err() {
-                    return;
-                }
-            }
-        }
-    });
-
-    jobs
+    crate::queue::worker(
+        |jobs: Vec<Job>| {
+            let (scope, files) = coalesce(jobs.into_iter());
+            scope.into_iter().chain(files).collect()
+        },
+        move |job| proxy.send_event(Event::Checked(inspect_job(job))),
+    )
 }
 
 /// Прогоняет задание: файлы области (у проверки всей области) и файлы задания.
