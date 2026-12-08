@@ -237,7 +237,7 @@ impl App {
         let opaque =
             (self.tabs.get(self.active)).is_some_and(|editor| !editor.buffer().is_supported());
 
-        opaque && self.setup.shown.is_none() && !self.grepping()
+        opaque && !self.grepping()
     }
 
     /// Размер файла `path` на диске по отметке, прочитанной при открытии.

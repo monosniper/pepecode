@@ -58,7 +58,7 @@ pub use chrome::{
 };
 pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
-pub use form::{Card, Control, Field, Form, Spot};
+pub use form::{Card, Control, Field, Form, Spot, form_area};
 pub use hits::{Aim, Hits, Layer, Tip, Zone};
 pub use icons::{Icon, Size, file as file_icon, kind as file_kind};
 pub use image::{Shot, Zoom, fit_zoom};

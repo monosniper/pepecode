@@ -1,12 +1,14 @@
-//! Экран настроек на месте редактора по доскам "Настройки": слева разделы и файл настроек,
-//! справа шапка раздела и группы по ширине окна: карточки тем и стилей, короткие переключатели
+//! Настройки модалкой посреди окна по доскам "Настройки": затемнение, поднятое окно не больше
+//! 1100x760 с полями до края окна; слева разделы и файл настроек, справа шапка раздела и
+//! группы по ширине модалки: карточки тем и стилей, короткие переключатели
 //! сеткой в 1-4 колонки, строки 32 в рамке колонкой не шире 760 с полями, кнопками и сегментами.
 //! Подписи - Onest по измеренной ширине.
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Input, Painter, Rect, Target, blend,
+    Area, Canvas, Face, FieldSpot, Input, Layer, Painter, Rect, Target, Zone, blend,
     button::Ghost,
     field::{Frame as FieldFrame, Look},
+    float::Lift,
     hits::Role,
     size,
 };
@@ -71,6 +73,8 @@ pub enum Spot {
     Close,
     /// Путь файла настроек внизу разделов.
     File,
+    /// Затемнение вокруг модалки.
+    Outside,
 }
 
 /// Экран настроек для отрисовки: разделы и выбранный, строки и выбранная, сдвиг колонки,
@@ -92,6 +96,9 @@ pub struct Form<'a, A> {
 /// пункт сетки 28 шириной 240-340 через 12 и 2, не больше 4 в ряду, промежуток групп 24,
 /// карточки тем 134x158 и стилей 181x148 через 12.
 const NAV: f32 = 272.0;
+/// Модалка не больше 1100x760, поля до края окна 24.
+const MODAL: (f32, f32) = (1100.0, 760.0);
+const MODAL_MARGIN: f32 = 24.0;
 const NAV_PAD: f32 = 12.0;
 const NAV_ROW: f32 = 24.0;
 const NAV_TOP: f32 = 46.0;
@@ -141,6 +148,20 @@ struct Frame {
     left: f32,
     column: f32,
     body: f32,
+}
+
+/// Место модалки настроек в окне размером `width` на `height`: посередине.
+pub fn form_area((width, height): (usize, usize), scale: f32) -> Area {
+    let margin = 2.0 * MODAL_MARGIN * scale;
+    let fit = |most: f32, room: usize| (most * scale).min(room as f32 - margin).max(0.0) as usize;
+    let (inner_width, inner_height) = (fit(MODAL.0, width), fit(MODAL.1, height));
+
+    Area {
+        left: (width - inner_width) / 2,
+        top: (height - inner_height) / 2,
+        width: inner_width,
+        height: inner_height,
+    }
 }
 
 fn frame(width: usize, scale: f32) -> Frame {
@@ -355,8 +376,39 @@ impl Painter {
         scroll.clamp(0.0, (total - view).max(0.0))
     }
 
-    /// Рисует экран настроек на месте редактора.
-    pub fn form<A>(&mut self, canvas: &mut Canvas, scale: f32, form: &Form<A>) {
+    /// Рисует модалку настроек `form` посреди окна `whole` над затемнением: под ней ничего не
+    /// наводится, щелчок по затемнению - `Spot::Outside`.
+    pub fn form_modal<A>(&mut self, whole: &mut Canvas, scale: f32, form: &Form<A>) {
+        let area = form_area((whole.area.width, whole.area.height), scale);
+        let canvas = &mut whole.above(Layer::Modal);
+        self.zone(canvas, Zone::Pane, Role::Area);
+        let all = Rect {
+            left: 0.0,
+            top: 0,
+            width: canvas.area.width as f32,
+            height: canvas.area.height,
+        };
+        self.hit(canvas, all, Target::Form(Spot::Outside), Role::Area);
+        let rect = Rect {
+            left: area.left as f32,
+            top: area.top as i32,
+            width: area.width as f32,
+            height: area.height,
+        };
+        self.hit(canvas, rect, Target::Zone(Zone::Pane), Role::Area);
+        self.scrim(canvas, scale, Some((rect, Lift::High)));
+        self.shadow(canvas, scale, rect, Lift::High);
+        let ring = size(1.0, scale);
+        let wide = (rect.left - ring as f32, rect.right() + ring as f32);
+        let radius = Lift::High.radius() * scale + ring as f32;
+        let (top, tall) = (rect.top - ring as i32, rect.height + 2 * ring);
+        canvas.round(wide, top, tall, radius, self.theme.strong);
+        let mut inside = canvas.part(area.left, area.top, area.width, area.height);
+        self.form(&mut inside, scale, form);
+    }
+
+    /// Рисует содержимое модалки настроек на весь холст со скруглёнными углами.
+    fn form<A>(&mut self, canvas: &mut Canvas, scale: f32, form: &Form<A>) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let frame = frame(width, scale);
@@ -364,9 +416,12 @@ impl Painter {
             Target::Form(spot) => Some(spot),
             _ => None,
         };
-        canvas.fill(0.0, width as f32, 0, height, theme.background);
-        // Разделы: на раме, подвал с файлом настроек.
-        canvas.fill(0.0, frame.nav, 0, height, theme.chrome);
+        // Разделы на раме, содержимое на фоне; углы модалки скруглены.
+        let radius = Lift::High.radius() * scale;
+        canvas.round((0.0, width as f32), 0, height, radius, theme.chrome);
+        let seam = (frame.nav - radius).max(0.0);
+        canvas.round((seam, width as f32), 0, height, radius, theme.background);
+        canvas.fill(seam, frame.nav, 0, height, theme.chrome);
         let pad = NAV_PAD * scale;
         let title_top = Face::Title.centered((8.0 * scale) as i32, size(20.0, scale), scale);
         self.write(
@@ -497,14 +552,7 @@ impl Painter {
                 (picked, part, editing),
             );
         }
-        // Шапка поверх колонки: имя раздела, кнопка закрытия.
-        canvas.fill(
-            frame.nav + scale.max(1.0),
-            width as f32,
-            0,
-            body,
-            theme.background,
-        );
+        // Шапка над колонкой: имя раздела, кнопка закрытия.
         canvas.fill(
             frame.nav,
             width as f32,
@@ -1246,6 +1294,69 @@ mod tests {
             spot(left + 5.0, below),
             Some(Target::Form(Spot::Row(1 + per, None)))
         );
+    }
+
+    #[test]
+    fn modal_fits_the_window_with_margins() {
+        let area = |width, height, scale| {
+            let area = form_area((width, height), scale);
+            (area.left, area.top, area.width, area.height)
+        };
+        assert_eq!(area(1920, 1080, 1.0), (410, 160, 1100, 760));
+        assert_eq!(area(800, 600, 1.0), (24, 24, 752, 552));
+        assert_eq!(area(1920, 1080, 2.0), (48, 48, 1824, 984));
+        assert_eq!(area(1200, 700, 1.5), (36, 36, 1128, 628));
+        assert_eq!(area(30, 30, 1.0).2, 0);
+    }
+
+    #[test]
+    fn modal_covers_the_window_and_its_dim_is_hit() {
+        let rows = [row(Control::Toggle(true))];
+        let sections = ["Вид", "Языки"];
+        let form = Form {
+            sections: &sections,
+            section: 0,
+            rows: &rows,
+            picked: 0,
+            scroll: 0.0,
+            file: "",
+            editing: None,
+        };
+        let mut painter = Painter::new();
+        let (width, height) = (1400, 900);
+        let mut pixels = vec![0; width * height];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+        painter.form_modal(&mut canvas, 1.0, &form);
+        let area = form_area((width, height), 1.0);
+        let (left, top) = (area.left as f64, area.top as f64);
+        let right = left + area.width as f64;
+        let hits = painter.hits();
+        let target = |x: f64, y: f64| hits.at((x, y)).map(|hit| hit.target);
+        for corner in [(5.0, 5.0), (left - 3.0, top + 50.0), (1395.0, 895.0)] {
+            assert_eq!(
+                target(corner.0, corner.1),
+                Some(Target::Form(Spot::Outside))
+            );
+            assert_eq!(hits.zone(corner), Some(Zone::Pane));
+        }
+        let section = top + f64::from(NAV_TOP) + 30.0;
+        assert_eq!(
+            target(left + 40.0, section),
+            Some(Target::Form(Spot::Section(1)))
+        );
+        assert_eq!(
+            target(right - 20.0, top + 18.0),
+            Some(Target::Form(Spot::Close))
+        );
+        // Пустое место модалки - её поверхность: под ней ничего не нажимается.
+        assert_eq!(
+            target(right - 100.0, top + 600.0),
+            Some(Target::Zone(Zone::Pane))
+        );
+        assert_eq!(hits.aim((right - 100.0, top + 600.0)).hot, Target::Nothing);
+        // Угол модалки скруглён: там затемнение, а не заливка.
+        let at = |x: usize, y: usize| pixels[y * width + x];
+        assert_ne!(at(area.left, area.top), at(area.left + 20, area.top + 20));
     }
 
     #[test]

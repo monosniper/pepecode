@@ -92,6 +92,8 @@ impl App {
         let long_menu = (self.menu.as_ref()).is_some_and(|menu| menu.count() > super::menu::FEW);
         let zone = self.mouse.zone;
         match zone {
+            // Модалка настроек листается и над затемнением.
+            _ if self.setup.shown.is_some() => WheelTarget::Setup,
             _ if self.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu && self.over_menu() => WheelTarget::Menu,
             _ if self.listing_modal() && pane => WheelTarget::Finder,
@@ -99,8 +101,7 @@ impl App {
             Zone::Tabs => WheelTarget::Tabs,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
             Zone::Float if self.branch_popup() => WheelTarget::Nothing,
-            Zone::Pane if self.setup.shown.is_some() => WheelTarget::Setup,
-            _ if self.setup.shown.is_some() || self.is_welcome() => WheelTarget::Nothing,
+            _ if self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if self.shown_picture().is_some() => WheelTarget::Picture,
             Zone::Pane if self.shown_archive().is_some() => WheelTarget::Archive,
             Zone::Pane if self.shown_pdf().is_some() => WheelTarget::Pdf,

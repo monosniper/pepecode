@@ -251,7 +251,7 @@ impl App {
     /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов.
     pub(super) fn show_tab(&mut self, index: usize) {
         self.panes.focus(&mut self.active, index);
-        // Показанный файл сменяет экран настроек.
+        // Показанный файл закрывает настройки.
         self.setup.shown = None;
         self.settle();
     }

@@ -88,7 +88,7 @@ impl App {
     /// из репозитория. Их нет у файла с несохранёнными правками: номера строк в нём уже не те,
     /// что знает git.
     pub(super) fn authors(&self) -> Option<Arc<git::Blames>> {
-        if !self.review.blaming || self.setup.shown.is_some() {
+        if !self.review.blaming {
             return None;
         }
         let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;

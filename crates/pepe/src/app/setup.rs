@@ -1,4 +1,4 @@
-//! Экран настроек на месте редактора: разделы и строки с переключателями. Выбор записывается
+//! Настройки модалкой посреди окна: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
 use std::{
@@ -7,9 +7,12 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use winit::keyboard::{Key, NamedKey};
+use winit::{
+    keyboard::{Key, NamedKey},
+    window::Window,
+};
 
-use super::{App, Ask, Event, Prompt, Work, pane, scale};
+use super::{App, Ask, Event, Prompt, Split, Work, scale};
 use crate::{
     paint::{self, Control, Field, Spot},
     settings,
@@ -86,8 +89,26 @@ pub(super) struct Setup {
     pub(super) applied: String,
 }
 
+/// Место модалки настроек в окне `window` и масштаб.
+fn form_frame(window: &Window, split: Split) -> (paint::Area, f32) {
+    let (size, scale) = (window.inner_size(), scale(window, split));
+    let window = (size.width as usize, size.height as usize);
+
+    (paint::form_area(window, scale), scale)
+}
+
 impl App {
-    /// Показывает экран настроек на разделе `section`.
+    /// Ctrl+запятая (с Shift - раздел подключений) открывает настройки, при открытых -
+    /// закрывает их.
+    pub(super) fn setup_shortcut(&mut self, shift: bool) {
+        if self.setup.shown.is_some() {
+            self.setup.shown = None;
+            return self.redraw();
+        }
+        self.open_setup(if shift { CONNECTIONS } else { 0 });
+    }
+
+    /// Показывает модалку настроек на разделе `section`.
     pub(super) fn open_setup(&mut self, section: usize) {
         let acts: Vec<Act> = (self.setup_rows(section).iter())
             .map(|field| field.act)
@@ -358,8 +379,7 @@ impl App {
         let (Some((section, picked)), Some(surface)) = (self.setup.shown, &self.surface) else {
             return;
         };
-        let window = surface.window();
-        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+        let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
         let scroll = self.setup.scroll;
         self.setup.scroll = (self.painter).form_reveal(scale, (&rows, picked), scroll, area);
@@ -370,8 +390,7 @@ impl App {
         let (Some((section, _)), Some(surface)) = (self.setup.shown, &self.surface) else {
             return;
         };
-        let window = surface.window();
-        let (area, scale) = (pane(window, self.split), scale(window, self.split));
+        let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
         let total = self.painter.form_height(scale, &rows, area);
         let view = area.height as f32 - 36.0 * scale;
@@ -410,7 +429,7 @@ impl App {
                 self.input_click();
                 self.redraw();
             }
-            Some(Spot::Close) => {
+            Some(Spot::Close | Spot::Outside) => {
                 self.setup.shown = None;
                 self.redraw();
             }
@@ -816,6 +835,38 @@ fn pickable(acts: &[Act], row: usize, step: isize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_modal_closes_every_way() {
+        use crate::paint::Target;
+        let (mut app, _events) = crate::app::tests::headless();
+        app.setup_shortcut(false);
+        assert!(app.setup.shown.is_some());
+        app.setup_shortcut(false);
+        assert!(app.setup.shown.is_none());
+        app.open_setup(0);
+        app.setup_key(&Key::Named(NamedKey::Escape));
+        assert!(app.setup.shown.is_none());
+        for spot in [Spot::Close, Spot::Outside] {
+            app.open_setup(0);
+            app.mouse.hot = Target::Form(spot);
+            app.setup_click();
+            assert!(app.setup.shown.is_none());
+        }
+        // Кнопка "Настройки" открывает модалку; повторный щелчок по ней приходится на
+        // затемнение над ней и закрывает модалку вместе с запомненным местом.
+        app.mouse.hot = Target::Footer;
+        app.toggling(App::pick);
+        assert!(app.setup.shown.is_some() && app.opener.is_some());
+        app.mouse.hot = Target::Form(Spot::Outside);
+        app.toggling(App::setup_click);
+        assert!(app.setup.shown.is_none() && app.opener.is_none());
+        // Нажатие в самой модалке её не закрывает.
+        app.open_setup(0);
+        app.mouse.hot = Target::Form(Spot::Section(1));
+        app.setup_click();
+        assert_eq!(app.setup.shown.map(|(section, _)| section), Some(1));
+    }
 
     #[test]
     fn code_size_steps_by_a_point_within_limits() {

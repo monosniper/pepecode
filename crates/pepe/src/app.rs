@@ -598,8 +598,7 @@ impl App {
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
         let previewed = (self.tabs.get(self.active))
             .is_some_and(|editor| crate::preview::has(editor.buffer().path()));
-        self.split.preview =
-            self.preview_shown && previewed && self.setup.shown.is_none() && !self.grepping();
+        self.split.preview = self.preview_shown && previewed && !self.grepping();
         self.split.viewer = self.viewing();
         self.split.island = (self.tabs.get(self.active))
             .is_some_and(|editor| crate::preview::is_table(editor.buffer().path()));
@@ -772,11 +771,7 @@ impl App {
         self.painter.begin();
         let mut whole = Canvas::new(&mut frame, stride, window_area);
         self.painter.regions(&mut whole, scale, &layout, maximized);
-        // Экран настроек стоит на месте редактора.
-        let editor = self
-            .tabs
-            .get(self.active)
-            .filter(|_| self.setup.shown.is_none());
+        let editor = self.tabs.get(self.active);
         // Под окошком поиска по проекту - вкладка, показанная до него: показанная сейчас
         // вкладка - файл предпросмотра в окошке.
         let behind = match from {
@@ -828,20 +823,7 @@ impl App {
         if let Some(editor) = editor.filter(|editor| editor.buffer().is_supported() && !grepping) {
             self.painter.marks(&mut pane, scale, editor, &shown_decor);
         }
-        if let Some((section, row, rows, file)) = &setup {
-            let form = paint::Form {
-                sections: &setup::SECTIONS,
-                section: *section,
-                rows,
-                picked: *row,
-                scroll: self.setup.scroll,
-                file,
-                editing: (self.find.prompt.as_ref())
-                    .filter(|prompt| prompt.ask == Ask::Gitlab)
-                    .map(|prompt| prompt.field.input()),
-            };
-            self.painter.form(&mut pane, scale, &form);
-        } else if welcome {
+        if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.session.recent, self.session.picked);
         } else if self.tabs.is_empty() {
@@ -949,7 +931,8 @@ impl App {
                     .peek(&mut pane, scale, (editor, &shown_decor), caret);
             }
         }
-        if let Some(question) = &question {
+        // Вопрос о файле встаёт и над модалкой настроек.
+        if let Some(question) = question.as_ref().filter(|_| setup.is_none()) {
             question.paint(&mut self.painter, &mut pane, scale);
         }
         if let Some((step, rows)) = &steps {
@@ -1171,6 +1154,25 @@ impl App {
                 self.painter.splitter(&mut whole, scale, place, grip, tip);
             }
         }
+        if let Some((section, row, rows, file)) = &setup {
+            let form = paint::Form {
+                sections: &setup::SECTIONS,
+                section: *section,
+                rows,
+                picked: *row,
+                scroll: self.setup.scroll,
+                file,
+                editing: (self.find.prompt.as_ref())
+                    .filter(|prompt| prompt.ask == Ask::Gitlab)
+                    .map(|prompt| prompt.field.input()),
+            };
+            self.painter.form_modal(&mut whole, scale, &form);
+            if let Some(question) = &question {
+                let pane = layout.pane;
+                let mut pane = whole.part(pane.left, pane.top, pane.width, pane.height);
+                question.paint(&mut self.painter, &mut pane, scale);
+            }
+        }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
             let marks: Vec<Vec<usize>> = (self.find.hits.iter())
@@ -1350,7 +1352,7 @@ impl App {
     /// ли текст.
     #[must_use]
     fn apply(&mut self, command: Command, follow: Follow) -> bool {
-        // Экран настроек стоит на месте редактора: скрытый текст не правится и не движется.
+        // Под модалкой настроек текст не правится и не движется.
         if self.setup.shown.is_some() || (command.changes_text() && !self.editable()) {
             return false;
         }

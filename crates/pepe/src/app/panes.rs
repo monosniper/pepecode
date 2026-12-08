@@ -262,11 +262,8 @@ pub(super) const TAB_DRAG_START: f64 = 5.0;
 
 impl App {
     /// Раскладка окна по двум панелям: доля левой, какая раскладывается, что показано в другой.
-    /// Экран настроек стоит на месте всего редактора.
     pub(super) fn halve(&mut self) {
-        let other = (self.panes.shown_other())
-            .filter(|_| self.setup.shown.is_none())
-            .and_then(|other| self.tabs.get(other));
+        let other = (self.panes.shown_other()).and_then(|other| self.tabs.get(other));
         self.split.halves = other.map(|_| paint::Halves {
             share: self.panes.share,
             right: self.panes.right(self.active),

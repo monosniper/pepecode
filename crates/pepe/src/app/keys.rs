@@ -7,7 +7,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
-use super::{App, Ask, Follow, Pasting, Place, servers::Places, setup};
+use super::{App, Ask, Follow, Pasting, Place, servers::Places};
 
 pub(super) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
 /// Чаты Claude (Ctrl+L, Ctrl+Shift+L) на этапе 1 спрятаны: сочетания ничего не делают.
@@ -107,13 +107,8 @@ impl App {
             Route::Prompt => return self.typed(&event),
             Route::Rest => {}
         }
-        // Ctrl+запятая при открытых настройках закрывает их.
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
-            if self.setup.shown.is_some() {
-                self.setup.shown = None;
-                return self.redraw();
-            }
-            return self.open_setup(if shift { setup::CONNECTIONS } else { 0 });
+            return self.setup_shortcut(shift);
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             // Удержание клавиши не ставит запись в очередь повторно.
