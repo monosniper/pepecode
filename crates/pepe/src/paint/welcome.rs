@@ -96,7 +96,17 @@ impl Painter {
         let total = side as f32 + gap + title_height + gap + keys_height;
         let mut y = ((height as f32 - total) / 2.0).max(0.0);
         let center = width as f32 / 2.0;
-        self.logo(canvas, side, (center - side as f32 / 2.0, y), true);
+        let at = (center - side as f32 / 2.0, y);
+        let place = Rect {
+            left: at.0,
+            top: at.1 as i32,
+            width: side as f32,
+            height: side,
+        };
+        // Значок не нажимается: место в карте только ради цвета под указателем.
+        self.hit(canvas, place, Target::Logo, Role::Glance);
+        let quiet = self.hover != Target::Logo;
+        self.logo(canvas, side, at, quiet);
         y += side as f32 + gap;
         let title_left = center - self.measure(Face::Title, title, scale) / 2.0;
         self.write(
