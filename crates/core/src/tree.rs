@@ -239,13 +239,7 @@ impl Tree {
         let (at, depth) = if dir == self.root {
             (0, 0)
         } else {
-            let Some(index) = self
-                .nodes
-                .iter()
-                .position(|node| node.open && node.path == dir)
-            else {
-                return None;
-            };
+            let index = (self.nodes.iter()).position(|node| node.open && node.path == dir)?;
 
             (index + 1, self.nodes[index].depth + 1)
         };
@@ -639,7 +633,6 @@ mod tests {
         );
         assert_eq!(tree.kept().count(), 0);
         // Раскрытое едет с путём при переезде.
-        tree.toggle(2);
         tree.toggle(1);
         tree.moved(Path::new("/p/src"), Path::new("/p/code"));
         tree.list(Path::new("/p"), entries(&["code/", "A.md"]));
