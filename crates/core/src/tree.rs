@@ -107,6 +107,17 @@ impl Tree {
         self.find_selected();
     }
 
+    /// Выбирает строки с путями `paths` (их может ещё не быть в дереве); выбрана - последняя.
+    pub fn choose_all(&mut self, paths: Vec<PathBuf>) {
+        let Some(last) = paths.last().cloned() else {
+            return;
+        };
+        self.anchor = paths.first().cloned();
+        self.marked = paths.into_iter().collect();
+        self.selected = Some(last);
+        self.find_selected();
+    }
+
     /// Ctrl+щелчок: строка `index` добавляется к выделенным или убирается из них и становится
     /// выбранной и началом диапазона.
     pub fn flip(&mut self, index: usize) {

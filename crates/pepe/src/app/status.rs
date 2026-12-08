@@ -31,6 +31,8 @@ pub(super) enum Work {
     Indexing,
     Referencing,
     Framing,
+    Moving,
+    Copying,
 }
 
 impl Work {
@@ -53,6 +55,8 @@ impl Work {
             Work::Indexing => "Индексация",
             Work::Referencing => "Индекс использований",
             Work::Framing => "Кадр видео",
+            Work::Moving => "Перенос",
+            Work::Copying => "Копирование",
         }
     }
 }

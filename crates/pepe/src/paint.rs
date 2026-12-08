@@ -54,8 +54,8 @@ pub use branches::{BranchLine, BranchesView};
 pub(crate) use canvas::wave;
 pub use canvas::{Area, Canvas, blend};
 pub use chrome::{
-    Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, TreeEdit, footer_height, layout, pane_gap,
-    panel_width, row_height, spread, tab_row_top, tree_page,
+    Grip, Halves, Head, HeadSpot, Layout, TAB_ROWS, TreeEdit, TreeMarks, footer_height, layout,
+    pane_gap, panel_width, row_height, spread, tab_row_top, tree_page,
 };
 pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};

@@ -368,6 +368,7 @@ impl App {
         (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
         self.mouse.blame_sizing = false;
         self.drop_dragged_tab();
+        self.drop_tree();
         if std::mem::take(&mut self.mouse.pane_sizing) {
             self.redraw();
         }
@@ -476,8 +477,9 @@ impl App {
 
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(super) fn aim(&mut self) {
-        let grabbing =
-            self.mouse.tab_drag.is_some_and(|drag| drag.moving) || self.mouse.moving.is_some();
+        let grabbing = self.mouse.tab_drag.is_some_and(|drag| drag.moving)
+            || self.mouse.moving.is_some()
+            || self.tree_dragging();
         if grabbing
             && std::mem::replace(&mut self.mouse.icon, CursorIcon::Grabbing) != CursorIcon::Grabbing
             && let Some(surface) = &self.surface
@@ -756,7 +758,7 @@ impl App {
 /// Скорость автопрокрутки в строках или символах в секунду для указателя в точке `at` оси, вдоль
 /// которой текст занимает отрезок от `from` до `to`, при строке или символе размером `unit`:
 /// ноль внутри текста, за краем растёт с расстоянием до него.
-fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
+pub(super) fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
     let over = if at < from {
         at - from
     } else {
@@ -818,6 +820,8 @@ pub(super) struct Mouse {
     pub(super) input_clicks: Clicks<usize>,
     /// Нажатая вкладка, которую можно протянуть в другое место.
     pub(super) tab_drag: Option<super::panes::TabDrag>,
+    /// Нажатые строки дерева, которые можно протянуть в папку.
+    pub(super) tree_drag: Option<super::moves::TreeDrag>,
     /// Модалку тянут за шапку: какую и прошлое место указателя.
     pub(super) moving: Option<(super::modal::Moving, PhysicalPosition<f64>)>,
     /// Нажатия в шапке модалки: двойное возвращает её на место.
@@ -852,6 +856,7 @@ impl Default for Mouse {
             input_drag: None,
             input_clicks: Clicks::default(),
             tab_drag: None,
+            tree_drag: None,
             moving: None,
             head_clicks: Clicks::default(),
         }

@@ -117,6 +117,9 @@ impl App {
         if self.mouse.tab_drag.is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.cancel_tab_drag();
         }
+        if event.logical_key == Key::Named(NamedKey::Escape) && self.cancel_tree_drag() {
+            return;
+        }
         self.mouse.clicks.reset();
         self.problems.tip = None;
         self.hide_info();
