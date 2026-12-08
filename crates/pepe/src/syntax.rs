@@ -5,7 +5,7 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc::Sender},
+    sync::mpsc::Sender,
 };
 
 use pepe_core::Snapshot;
@@ -13,158 +13,14 @@ use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree, Tr
 
 use crate::proxy::Proxy;
 
+pub use pepe_ui::syntax::{Class, Colors, Contracts, Place, Span};
+
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
 pub const LIMIT: usize = 1 << 20;
 /// Порог для языков со своим разбором без дерева (Markdown, переводы gettext): байт классов
 /// на байт текста.
 const OWN_LIMIT: usize = 32 << 20;
-
-/// Участок строки одного цвета: байты начала и конца от начала строки и класс цвета.
-pub type Span = (u32, u32, Class);
-
-/// Цвета строк файла: по списку участков на строку, участки идут по порядку и не пересекаются.
-pub type Colors = Vec<Arc<[Span]>>;
-
-/// Вид подсветки: номер в `SCOPES`. Цвет каждому виду даёт стиль подсветки.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Class(pub u8);
-
-/// Базовые классы встроенных тем: у них по цвету на класс, а не на вид.
-const KEYWORD: u8 = 0;
-const STRING: u8 = 1;
-const COMMENT: u8 = 2;
-const FUNCTION: u8 = 3;
-const TYPE: u8 = 4;
-const CONSTANT: u8 = 5;
-const PROPERTY: u8 = 6;
-const TAG: u8 = 7;
-/// Без базового класса - цветом текста.
-pub const TEXT: u8 = u8::MAX;
-
-/// Виды подсветки (имена захватов Helix) и базовый класс каждого. Первые восемь - сами
-/// базовые классы, в их порядке.
-pub const SCOPES: [(&str, u8); 75] = [
-    ("keyword", KEYWORD),
-    ("string", STRING),
-    ("comment", COMMENT),
-    ("function", FUNCTION),
-    ("type", TYPE),
-    ("constant", CONSTANT),
-    ("variable.other.member", PROPERTY),
-    ("tag", TAG),
-    ("keyword.control", KEYWORD),
-    ("keyword.control.conditional", KEYWORD),
-    ("keyword.control.repeat", KEYWORD),
-    ("keyword.control.import", KEYWORD),
-    ("keyword.control.return", KEYWORD),
-    ("keyword.control.exception", KEYWORD),
-    ("keyword.operator", KEYWORD),
-    ("keyword.directive", KEYWORD),
-    ("keyword.function", KEYWORD),
-    ("keyword.storage", KEYWORD),
-    ("keyword.storage.type", KEYWORD),
-    ("keyword.storage.modifier", KEYWORD),
-    ("string.regexp", STRING),
-    ("string.special", STRING),
-    ("string.special.path", STRING),
-    ("string.special.symbol", STRING),
-    ("string.special.url", STRING),
-    ("comment.line", COMMENT),
-    ("comment.block", COMMENT),
-    ("comment.block.documentation", COMMENT),
-    ("comment.line.documentation", COMMENT),
-    ("function.method", FUNCTION),
-    ("function.builtin", FUNCTION),
-    ("function.macro", FUNCTION),
-    ("function.special", FUNCTION),
-    ("constructor", FUNCTION),
-    ("type.builtin", TYPE),
-    ("type.parameter", TYPE),
-    ("type.enum", TYPE),
-    ("type.enum.variant", TYPE),
-    ("constant.builtin", CONSTANT),
-    ("constant.builtin.boolean", CONSTANT),
-    ("constant.character", CONSTANT),
-    ("constant.character.escape", STRING),
-    ("constant.numeric", CONSTANT),
-    ("constant.numeric.integer", CONSTANT),
-    ("constant.numeric.float", CONSTANT),
-    ("constant.macro", CONSTANT),
-    ("variable", TEXT),
-    ("variable.builtin", KEYWORD),
-    ("variable.parameter", TEXT),
-    ("variable.other", TEXT),
-    ("namespace", TYPE),
-    ("attribute", PROPERTY),
-    ("label", CONSTANT),
-    ("operator", TEXT),
-    ("punctuation", TEXT),
-    ("punctuation.bracket", TEXT),
-    ("punctuation.delimiter", TEXT),
-    ("punctuation.special", TEXT),
-    ("special", TEXT),
-    ("markup.heading", FUNCTION),
-    ("markup.bold", TYPE),
-    ("markup.italic", TYPE),
-    ("markup.strikethrough", TEXT),
-    ("markup.link", PROPERTY),
-    ("markup.link.url", PROPERTY),
-    ("markup.link.text", PROPERTY),
-    ("markup.link.label", PROPERTY),
-    ("markup.raw", STRING),
-    ("markup.quote", TEXT),
-    ("markup.list", TEXT),
-    ("diff.plus", STRING),
-    ("diff.minus", TAG),
-    ("diff.delta", TYPE),
-    ("markup.heading.marker", FUNCTION),
-    ("markup.raw.block", STRING),
-];
-
-/// Захваты правил самих грамматик под именами, которых нет в Helix: их вид в `SCOPES`.
-const ALIASES: [(&str, &str); 7] = [
-    ("property", "variable.other.member"),
-    ("number", "constant.numeric"),
-    ("module", "namespace"),
-    ("escape", "constant.character.escape"),
-    ("variable.member", "variable.other.member"),
-    ("boolean", "constant.builtin.boolean"),
-    ("function.call", "function"),
-];
-
-#[allow(non_upper_case_globals)]
-impl Class {
-    pub const Keyword: Self = Self(KEYWORD);
-    pub const String: Self = Self(STRING);
-    pub const Comment: Self = Self(COMMENT);
-    pub const Function: Self = Self(FUNCTION);
-    pub const Type: Self = Self(TYPE);
-    pub const Constant: Self = Self(CONSTANT);
-    pub const Property: Self = Self(PROPERTY);
-    pub const Tag: Self = Self(TAG);
-    /// Число: вид `constant.numeric` (его номер в `SCOPES` проверяет тест).
-    pub const NUMBER: Self = Self(42);
-
-    /// Вид по имени захвата: сам захват или ближайший вид выше по точкам
-    /// (`keyword.control.php` - `keyword.control`); `None` - красится как текст.
-    pub fn of(capture: &str) -> Option<Self> {
-        let capture = (ALIASES.iter())
-            .find(|(alias, _)| capture == *alias || capture.starts_with(&format!("{alias}.")))
-            .map_or(capture, |(_, scope)| scope);
-        let mut name = capture;
-        loop {
-            if let Some(index) = SCOPES.iter().position(|(scope, _)| *scope == name) {
-                return Some(Self(index as u8));
-            }
-            name = &name[..name.rfind('.')?];
-        }
-    }
-
-    pub fn index(self) -> usize {
-        self.0 as usize
-    }
-}
 
 /// Дополнение запроса подсветки PHP: класс перед `::` у константы класса.
 const PHP_SCOPES: &str = r#"
@@ -928,16 +784,6 @@ const METHODS: [&str; 4] = [
 ];
 
 /// Место в тексте: строка и символ в ней.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub line: usize,
-    pub column: usize,
-}
-
-/// Имена интерфейсов (трейтов) и их методов: у таких строк редактор показывает знак перехода
-/// к реализациям.
-pub type Contracts = Vec<Place>;
-
 /// Итог разбора текста для окна.
 pub struct Parsed {
     pub colors: Colors,
@@ -1240,6 +1086,8 @@ pub fn line_colors(path: &Path, text: &str, enabled: &[bool]) -> Vec<Span> {
 mod tests {
     use std::collections::HashSet;
 
+    use pepe_ui::syntax::SCOPES;
+
     use super::*;
 
     /// Текст участков строки `line` с их классами.
@@ -1348,11 +1196,6 @@ mod tests {
             "{plural:?}"
         );
         assert!(has(&plural, "\"с\"", Class::String), "{plural:?}");
-    }
-
-    #[test]
-    fn named_classes_point_at_their_scopes() {
-        assert_eq!(Class::of("constant.numeric"), Some(Class::NUMBER));
     }
 
     #[test]

@@ -6,6 +6,8 @@ use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use crate::process;
 
+pub use pepe_ui::blame::{Blame, Blames, date};
+
 /// Отключает хуки репозитория: служебные вызовы редактора их скриптов не запускают. Хуки
 /// работают только при переключении ветки пользователем (`App::checkout`).
 const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
@@ -26,21 +28,6 @@ pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Stri
 pub fn output(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
     process::output("git", &quiet(arguments), Some(directory), limit)
 }
-
-/// Кто и когда последним менял строку.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Blame {
-    pub author: String,
-    /// Время правки: секунды с начала 1970 года.
-    pub time: u64,
-    pub summary: String,
-    /// Подпись в колонке авторов: автор, имя сокращено до первой буквы.
-    pub label: String,
-}
-
-/// Записи о строках файла: по записи на строку, `None` - строка ещё не записана в историю.
-/// Строки одного коммита делят одну запись.
-pub type Blames = Vec<Option<Arc<Blame>>>;
 
 /// Разбирает вывод `git blame --porcelain`.
 pub fn blame(porcelain: &str) -> Blames {
@@ -99,14 +86,6 @@ fn short_author(author: &str) -> String {
         _ => author.to_owned(),
     }
 }
-
-/// Дата правки в виде `ДД.ММ.ГГГГ` (UTC) по числу секунд с начала 1970 года.
-pub fn date(time: u64) -> String {
-    let (year, month, day) = crate::util::date(time);
-
-    format!("{day:02}.{month:02}.{year}")
-}
-
 /// Запрос на слияние по ссылке: где лежит репозиторий и какую ссылку git в нём забирать.
 #[derive(Debug, PartialEq)]
 pub struct Review {
@@ -316,12 +295,6 @@ mod tests {
         assert_eq!(short_author("Мария Котова"), "М. Котова");
         assert_eq!(short_author("Равиль"), "Равиль");
         assert_eq!(short_author("Anna Maria Lee"), "A. Maria Lee");
-    }
-
-    #[test]
-    fn date_is_day_month_year() {
-        assert_eq!(date(0), "01.01.1970");
-        assert_eq!(date(1_709_210_000), "29.02.2024");
     }
 
     #[test]

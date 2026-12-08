@@ -2,6 +2,8 @@
 //! поиск в списках, ветки, автодополнение, подсказка об опечатке. Без учёта регистра; набранное
 //! с заглавными ставит выше строки с тем же регистром.
 
+pub use pepe_ui::util::byte;
+
 /// Совпадение: очки (больше - лучше) и подсвечиваемые участки, номера символов.
 #[derive(Debug, PartialEq)]
 pub struct Match {
@@ -106,14 +108,6 @@ fn subsequence(wanted: &[char], text: &str) -> bool {
 fn lowercase(sign: char) -> char {
     sign.to_lowercase().next().unwrap_or(sign)
 }
-
-/// Байт, с которого начинается символ номер `index` строки `text`; за концом - её длина.
-pub fn byte(text: &str, index: usize) -> usize {
-    text.char_indices()
-        .nth(index)
-        .map_or(text.len(), |(at, _)| at)
-}
-
 /// Сколько правок (вставка, удаление, замена, перестановка соседних знаков) отделяет `typed`
 /// от начала `name`; `None` - больше допустимого: одна правка на каждые четыре знака, не
 /// меньше одной.
