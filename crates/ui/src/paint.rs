@@ -159,10 +159,17 @@ pub(crate) enum Face {
     Dialog,
     /// Знак "PepeCode" стартового экрана (`ui-display`: Onest 28/32, 600).
     Display,
+    /// Текст оформленного докблока: кегль кода, строка 125% (как "Rendered view" IDEA);
+    /// следует за размером кода.
+    Doc,
+    /// Полужирный текст оформленного докблока.
+    DocStrong,
+    /// Код оформленного докблока: 96% кегля кода, строка 120%.
+    DocCode,
 }
 
 impl Face {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Code,
         Self::Plain,
         Self::Body,
@@ -175,6 +182,9 @@ impl Face {
         Self::Title,
         Self::Dialog,
         Self::Display,
+        Self::Doc,
+        Self::DocStrong,
+        Self::DocCode,
     ];
 
     /// Семейство, кегль и высота строки при масштабе 1, вес.
@@ -191,6 +201,14 @@ impl Face {
             Self::Title => ("Onest", 14.0, 20.0, 600),
             Self::Dialog => ("Onest", 16.0, 22.0, 600),
             Self::Display => ("Onest", 28.0, 32.0, 600),
+            Self::Doc => ("Onest", FONT_SIZE, FONT_SIZE * 1.25, 400),
+            Self::DocStrong => ("Onest", FONT_SIZE, FONT_SIZE * 1.25, 700),
+            Self::DocCode => (
+                "JetBrains Mono",
+                FONT_SIZE * 0.96,
+                FONT_SIZE * 0.96 * 1.2,
+                400,
+            ),
         }
     }
 
@@ -203,7 +221,9 @@ impl Face {
     /// кода к размеру шрифта интерфейса.
     fn zoom(self) -> f32 {
         match self {
-            Self::Code => f32::from_bits(CODE_ZOOM.load(Ordering::Relaxed)),
+            Self::Code | Self::Doc | Self::DocStrong | Self::DocCode => {
+                f32::from_bits(CODE_ZOOM.load(Ordering::Relaxed))
+            }
             _ => 1.0,
         }
     }
@@ -483,7 +503,9 @@ impl Painter {
         }
         self.rows.clear();
         self.cell = (f32::NAN, 0.0);
-        self.labels.forget(Face::Code);
+        for face in [Face::Code, Face::Doc, Face::DocStrong, Face::DocCode] {
+            self.labels.forget(face);
+        }
     }
 
     /// Ширина символа в пикселях.
