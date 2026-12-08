@@ -75,6 +75,8 @@ pub(super) enum Act {
 pub(super) struct Setup {
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     pub(super) shown: Option<(usize, usize)>,
+    /// Сдвиг модалки от места посреди окна: помнится между открытиями.
+    pub(super) shift: (f32, f32),
     /// Сдвиг колонки раздела вверх: список в пикселях.
     pub(super) scroll: crate::scroll::List,
     /// Карточки стилей подсветки и тема, для которой они собраны.
@@ -457,6 +459,7 @@ impl App {
                 self.redraw();
             }
             Some(Spot::File) => self.open_settings(),
+            Some(Spot::Head) => self.head_press(super::modal::Moving::Setup),
             None => {}
         }
     }

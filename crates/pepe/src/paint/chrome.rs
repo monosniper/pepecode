@@ -15,7 +15,7 @@ use super::{
     icons,
     list::{ListRow, Mark, Under, visible_rows},
 };
-use super::{Icon, Size};
+use super::{Icon, Size, float::Lift};
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
 pub(super) const SPACE: f32 = 6.0;
@@ -276,6 +276,37 @@ fn places(sizes: Vec<f32>, width: f32, gap: f32, active: usize) -> Vec<(usize, f
     placed
 }
 
+/// Верх видимого ряда `row` от верха полосы вкладок.
+pub fn tab_row_top(row: usize, scale: f32) -> usize {
+    tabs_height(scale, row)
+}
+
+/// Сдвиг вкладок ряда по горизонтали во время протяжки: вкладки за протянутой `dragged` в её
+/// ряду смыкаются на `room`, перед вкладкой `gap.0` в ряду `gap.1` открывается место `room`.
+/// `placed` - места из `tab_places`.
+pub fn spread(
+    placed: &[(usize, f32, f32)],
+    dragged: Option<usize>,
+    gap: Option<(usize, usize)>,
+    room: f32,
+) -> Vec<f32> {
+    let from = dragged.and_then(|index| Some((index, placed.get(index)?.0)));
+    (placed.iter().enumerate())
+        .map(|(index, &(row, ..))| {
+            if Some(index) == dragged {
+                return 0.0;
+            }
+            let closed = from.is_some_and(|(at, from)| row == from && index > at);
+            let opened = gap.is_some_and(|(slot, at)| row == at && index >= slot);
+            match (closed, opened) {
+                (true, false) => -room,
+                (false, true) => room,
+                _ => 0.0,
+            }
+        })
+        .collect()
+}
+
 /// Число строк дерева, помещающихся в панель высотой `height`.
 pub fn tree_page(height: usize, scale: f32) -> f64 {
     height as f64 / row_height(scale) as f64
@@ -301,8 +332,9 @@ impl Painter {
             .collect()
     }
 
-    /// Места вкладок в полосе шириной `width` пикселей, от её левого края.
-    fn tab_places(
+    /// Места вкладок в полосе шириной `width` пикселей, от её левого края: ряд, левый и правый
+    /// край.
+    pub fn tab_places(
         &mut self,
         scale: f32,
         tabs: &[Editor],
@@ -329,9 +361,10 @@ impl Painter {
     }
 
     /// Место броска вкладки в точке (`x`, `y`) полосы шириной `width`, верхний видимый ряд
-    /// которой - `top`, при показанной вкладке `active`: номер вкладки, перед
-    /// которой встанет брошенная (число вкладок - в конец), и метка места - её середина от
-    /// левого края полосы и видимый ряд, если ряд на экране.
+    /// которой - `top`, при показанной вкладке `active`; `dragged` - протягиваемая вкладка этой
+    /// полосы, её место в ряду считается сомкнутым. Номер вкладки, перед которой встанет
+    /// брошенная (число вкладок - в конец), и ряд места.
+    #[allow(clippy::too_many_arguments)]
     pub fn tab_slot(
         &mut self,
         (x, y): (f64, f64),
@@ -339,44 +372,123 @@ impl Painter {
         tabs: &[Editor],
         (width, top): (usize, usize),
         active: usize,
-    ) -> (usize, Option<(f32, usize)>) {
+        dragged: Option<usize>,
+    ) -> (usize, usize) {
         let below = (y - f64::from(TABS_TOP * scale)).max(0.0);
         let (x, row) = (x as f32, top + below as usize / super::size(TAB, scale));
-        let placed = self.tab_places(scale, tabs, width, active);
-        let half = scale / 2.0;
+        let mut placed = self.tab_places(scale, tabs, width, active);
+        if let Some(&(from, left, right)) = dragged.and_then(|index| placed.get(index)) {
+            let room = right - left + scale;
+            let index = dragged.unwrap_or_default();
+            for (at, place) in placed.iter_mut().enumerate() {
+                if place.0 == from && at > index {
+                    (place.1, place.2) = (place.1 - room, place.2 - room);
+                }
+            }
+        }
         let in_row: Vec<_> = (placed.iter().enumerate())
-            .filter(|(_, (at, ..))| *at == row)
+            .filter(|(index, (at, ..))| *at == row && Some(*index) != dragged)
             .collect();
         let before = in_row
             .iter()
             .find(|(_, (_, left, right))| x < (left + right) / 2.0);
-        let (slot, mark) = match (before, in_row.last(), placed.last()) {
-            (Some(&(index, &(at, left, _))), ..) => (index, Some((left - half, at))),
-            (None, Some(&(index, &(at, _, right))), _) => (index + 1, Some((right + half, at))),
-            (None, None, Some(&(at, _, right))) => (tabs.len(), Some((right + half, at))),
-            (None, None, None) => (0, Some((SPACE * scale, row))),
-        };
-        let mark = mark.and_then(|(x, at)| {
-            let row = at.checked_sub(top).filter(|&row| row < TAB_ROWS)?;
-            Some((x, row))
-        });
-
-        (slot, mark)
+        match (before, in_row.last(), placed.last()) {
+            (Some(&(index, &(at, ..))), ..) => (index, at),
+            (None, Some(&(index, &(at, ..))), _) => (index + 1, at),
+            (None, None, Some(&(at, ..))) => (tabs.len(), at),
+            (None, None, None) => (0, row),
+        }
     }
 
-    /// Подсвечивает полосу вкладок, куда бросят вкладку, и метку места `mark` из `tab_slot`.
-    pub fn tab_mark(&mut self, canvas: &mut Canvas, scale: f32, mark: Option<(f32, usize)>) {
+    /// Протягиваемая вкладка `editor` под указателем: та же вкладка над всем окном, с тенью,
+    /// левый верх - `at`.
+    pub fn tab_ghost(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, at: (f32, f32)) {
         let theme = self.theme;
-        canvas.scrim((theme.accent, super::FILL_HOVER), None);
-        let Some((x, row)) = mark else {
-            return;
+        let width = self.tab_sizes(scale, std::slice::from_ref(editor))[0];
+        let tab = super::size(TAB, scale);
+        let place = Rect {
+            left: at.0,
+            top: at.1.round() as i32,
+            width,
+            height: tab,
         };
-        let (tab, above) = (super::size(TAB, scale), super::size(TABS_TOP, scale));
-        let inset = super::size(4.0, scale);
-        let thick = (2.0 * scale).round().max(1.0);
-        let top = (above + row * tab + inset) as i32;
-        let left = x - thick / 2.0;
-        canvas.fill(left, left + thick, top, tab - 2 * inset, theme.accent);
+        self.shadow(canvas, scale, place, Lift::Low);
+        let span = (place.left, place.right());
+        let radius = Lift::Low.radius() * scale;
+        canvas.round(span, place.top, tab, radius, theme.background);
+        let line = (place.left, place.right(), place.top);
+        self.tab_label(
+            canvas,
+            scale,
+            editor,
+            line,
+            theme.text,
+            (false, true, false),
+        );
+    }
+
+    /// Имя вкладки `editor` в месте (`left`, `right`, `top`) цветом `color` с точкой
+    /// несохранённого или знаком закрытия: `hovered` - под указателем, `shown` - показанная,
+    /// `closing` - указатель на знаке закрытия.
+    fn tab_label(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        editor: &Editor,
+        (left, right, tab_top): (f32, f32, i32),
+        color: u32,
+        (hovered, shown, closing): (bool, bool, bool),
+    ) {
+        let theme = self.theme;
+        let tab = super::size(TAB, scale);
+        let close = right - (CLOSE + TAB_RIGHT) * scale;
+        if closing {
+            let side = super::size(CLOSE, scale);
+            let top = tab_top + (tab as i32 - side as i32) / 2;
+            canvas.round(
+                (close, close + CLOSE * scale),
+                top,
+                side,
+                4.0 * scale,
+                theme.active,
+            );
+        }
+        let mark = (
+            close + CLOSE * scale / 2.0,
+            tab_top as f32 + tab as f32 / 2.0,
+        );
+        match (editor.is_dirty() && !hovered, shown || hovered) {
+            (true, _) => {
+                let side = super::size(5.0, scale);
+                let half = side as f32 / 2.0;
+                let top = (mark.1 - half).round() as i32;
+                let dot = (mark.0 - half, mark.0 + half);
+                canvas.round(dot, top, side, half, theme.muted);
+            }
+            (false, true) => {
+                let color = if closing { theme.text } else { theme.dim };
+                let half = Size::S12.width(scale) / 2.0;
+                let at = (mark.0 - half, (mark.1 - half).round() as i32);
+                self.icons
+                    .draw(canvas, scale, Icon::X, Size::S12, at, color);
+            }
+            (false, false) => {}
+        }
+        let text_left = left + TAB_LEFT * scale;
+        let text_top = Face::Body.centered(tab_top, tab, scale);
+        let named = self.write(
+            canvas,
+            scale,
+            Face::Body,
+            &*name(editor),
+            (text_left, text_top),
+            color,
+        );
+        // Имя файла с замечаниями подчёркнуто волной.
+        if let Some(color) = self.wave_color(editor.buffer().path(), false) {
+            let bottom = text_top + Face::Body.line(scale) as i32;
+            super::wave(canvas, text_left, text_left + named, bottom, scale, color);
+        }
     }
 
     /// Подсвечивает место редактора, бросок вкладки на которое откроет её в новой панели.
@@ -388,7 +500,8 @@ impl Painter {
     /// цвете листа и срастается с ним, черта над ней яркая, пока клавиши у редактора (`focused`).
     /// Вкладки - часть общего ряда с номера `first`: по нему подсветка под указателем.
     /// У файла с несохранёнными правками на месте знака закрытия точка; имена из `marked`
-    /// написаны цветом изменённого.
+    /// написаны цветом изменённого. Вкладка сдвинута на свой `shifts`, вкладка `hidden`
+    /// (протягиваемая) не рисуется.
     #[allow(clippy::too_many_arguments)]
     pub fn tabs(
         &mut self,
@@ -398,6 +511,7 @@ impl Painter {
         (active, top, first): (usize, usize, usize),
         focused: bool,
         marked: &HashSet<PathBuf>,
+        (shifts, hidden): (&[f32], Option<usize>),
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -409,6 +523,11 @@ impl Painter {
             let Some(row) = row.checked_sub(top).filter(|&row| row < TAB_ROWS) else {
                 continue;
             };
+            if Some(index) == hidden {
+                continue;
+            }
+            let shift = shifts.get(index).copied().unwrap_or(0.0);
+            let (left, right) = (left + shift, right + shift);
             let tab_top = (above + row * tab) as i32;
             let close = right - (CLOSE + TAB_RIGHT) * scale;
             let place = Rect {
@@ -455,53 +574,9 @@ impl Painter {
             // Знак закрытия виден у показанной вкладки и под указателем; под самим указателем
             // он на подложке и ярче.
             let closing = self.hover == Target::Tab(first + index, true);
-            if closing {
-                let side = super::size(CLOSE, scale);
-                let top = tab_top + (tab as i32 - side as i32) / 2;
-                canvas.round(
-                    (close, close + CLOSE * scale),
-                    top,
-                    side,
-                    4.0 * scale,
-                    theme.active,
-                );
-            }
-            let mark = (
-                close + CLOSE * scale / 2.0,
-                tab_top as f32 + tab as f32 / 2.0,
-            );
-            match (editor.is_dirty() && !hovered, index == active || hovered) {
-                (true, _) => {
-                    let side = super::size(5.0, scale);
-                    let half = side as f32 / 2.0;
-                    let top = (mark.1 - half).round() as i32;
-                    let dot = (mark.0 - half, mark.0 + half);
-                    canvas.round(dot, top, side, half, theme.muted);
-                }
-                (false, true) => {
-                    let color = if closing { theme.text } else { theme.dim };
-                    let half = Size::S12.width(scale) / 2.0;
-                    let at = (mark.0 - half, (mark.1 - half).round() as i32);
-                    self.icons
-                        .draw(canvas, scale, Icon::X, Size::S12, at, color);
-                }
-                (false, false) => {}
-            }
-            let text_left = left + TAB_LEFT * scale;
-            let text_top = Face::Body.centered(tab_top, tab, scale);
-            let named = self.write(
-                canvas,
-                scale,
-                Face::Body,
-                &*name(editor),
-                (text_left, text_top),
-                color,
-            );
-            // Имя файла с замечаниями подчёркнуто волной.
-            if let Some(color) = self.wave_color(editor.buffer().path(), false) {
-                let bottom = text_top + Face::Body.line(scale) as i32;
-                super::wave(canvas, text_left, text_left + named, bottom, scale, color);
-            }
+            let line = (left, right, tab_top);
+            let state = (hovered, index == active, closing);
+            self.tab_label(canvas, scale, editor, line, color, state);
         }
         // Показанная вкладка срастается с листом вогнутыми углами снизу, над ней - черта.
         if let Some((left, right, tab_top)) = sheet {
@@ -1298,19 +1373,58 @@ mod tests {
     #[test]
     fn dropped_tab_slot_is_before_the_tab_whose_middle_is_right_of_the_pointer() {
         let mut painter = Painter::new();
-        let tabs = [editor("a", ""), editor("b", "")];
+        let tabs = [editor("a", ""), editor("b", ""), editor("c", "")];
         let places = painter.tab_places(1.0, &tabs, 5000, 0);
         let (left, right) = (places[1].1, places[1].2);
-        let slot = |painter: &mut Painter, x: f32| {
-            painter.tab_slot((f64::from(x), 10.0), 1.0, &tabs, (5000, 0), 0)
+        let slot = |painter: &mut Painter, x: f32, dragged| {
+            painter.tab_slot((f64::from(x), 10.0), 1.0, &tabs, (5000, 0), 0, dragged)
         };
-        assert_eq!(slot(&mut painter, 0.0), (0, Some((places[0].1 - 0.5, 0))));
-        assert_eq!(slot(&mut painter, left + 1.0).0, 1);
-        assert_eq!(slot(&mut painter, right - 1.0), (2, Some((right + 0.5, 0))));
-        assert_eq!(slot(&mut painter, 4000.0).0, 2);
+        assert_eq!(slot(&mut painter, 0.0, None), (0, 0));
+        assert_eq!(slot(&mut painter, left + 1.0, None).0, 1);
+        assert_eq!(slot(&mut painter, right - 1.0, None), (2, 0));
+        assert_eq!(slot(&mut painter, 4000.0, None).0, 3);
         // Ниже рядов - в конец.
-        let below = painter.tab_slot((10.0, 200.0), 1.0, &tabs, (5000, 0), 0);
-        assert_eq!(below, (2, Some((right + 0.5, 0))));
+        let below = painter.tab_slot((10.0, 200.0), 1.0, &tabs, (5000, 0), 0, None);
+        assert_eq!(below, (3, 0));
+        // Место протягиваемой первой вкладки сомкнуто: середина "c" сдвигается влево на её ширину.
+        let room = places[0].2 - places[0].1 + 1.0;
+        let c_middle = (places[2].1 + places[2].2) / 2.0 - room;
+        assert_eq!(slot(&mut painter, c_middle - 1.0, Some(0)).0, 2);
+        assert_eq!(slot(&mut painter, c_middle + 1.0, Some(0)).0, 3);
+    }
+
+    #[test]
+    fn neighbours_close_behind_the_dragged_tab_and_open_before_the_slot() {
+        // Два ряда: 0-2 и 3-4.
+        let placed = [
+            (0, 0.0, 50.0),
+            (0, 51.0, 101.0),
+            (0, 102.0, 152.0),
+            (1, 0.0, 50.0),
+            (1, 51.0, 101.0),
+        ];
+        let room = 51.0;
+        // Без протяжки и броска - на местах.
+        assert_eq!(spread(&placed, None, None, room), vec![0.0; 5]);
+        // Протянута 0-я, место - перед 2-й в том же ряду: 1-я смыкается, 2-я остаётся.
+        assert_eq!(
+            spread(&placed, Some(0), Some((2, 0)), room),
+            vec![0.0, -room, 0.0, 0.0, 0.0]
+        );
+        // Место там же, где была вкладка: никто не двигается.
+        assert_eq!(spread(&placed, Some(1), Some((1, 0)), room), vec![0.0; 5]);
+        assert_eq!(spread(&placed, Some(1), Some((2, 0)), room), vec![0.0; 5]);
+        // В другой ряд: свой ряд смыкается, в чужом раздвигаются вкладки с места броска.
+        assert_eq!(
+            spread(&placed, Some(1), Some((4, 1)), room),
+            vec![0.0, 0.0, -room, 0.0, room]
+        );
+        // Вкладка из другой панели: здесь только раздвижка; место в конце ряда - никого.
+        assert_eq!(
+            spread(&placed, None, Some((0, 0)), room),
+            vec![room, room, room, 0.0, 0.0]
+        );
+        assert_eq!(spread(&placed, None, Some((5, 1)), room), vec![0.0; 5]);
     }
 
     #[test]
@@ -1337,7 +1451,15 @@ mod tests {
             painter.begin();
             let mut canvas = Canvas::new(&mut pixels, 5000, area);
             let places = (active, top, 0);
-            painter.tabs(&mut canvas, 1.0, &tabs, places, true, &HashSet::new());
+            painter.tabs(
+                &mut canvas,
+                1.0,
+                &tabs,
+                places,
+                true,
+                &HashSet::new(),
+                (&[], None),
+            );
             match painter.hits().at((x, y)).map(|hit| hit.target) {
                 Some(Target::Tab(index, close)) => Some((index, close)),
                 _ => None,
@@ -1401,7 +1523,15 @@ mod tests {
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
         let canvas = &mut Canvas::new(&mut pixels, WIDTH, area);
-        painter.tabs(canvas, 1.0, &tabs, (1, 0, 0), true, &HashSet::new());
+        painter.tabs(
+            canvas,
+            1.0,
+            &tabs,
+            (1, 0, 0),
+            true,
+            &HashSet::new(),
+            (&[], None),
+        );
         let second = 100 + 6 + painter.tab_sizes(1.0, &tabs)[0] as usize + 1;
 
         // Вне области ничего не тронуто; ряд на раме, вкладка 30 на его нижней кромке: вторая -

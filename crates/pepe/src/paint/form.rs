@@ -75,6 +75,8 @@ pub enum Spot {
     File,
     /// Затемнение вокруг модалки.
     Outside,
+    /// Шапка: за неё модалку тянут.
+    Head,
 }
 
 /// Экран настроек для отрисовки: разделы и выбранный, строки и выбранная, сдвиг колонки,
@@ -89,6 +91,8 @@ pub struct Form<'a, A> {
     pub file: &'a str,
     /// Правка значения выбранной строки: текст, курсор и выделение её поля.
     pub editing: Option<Input<'a>>,
+    /// Сдвиг модалки от места посреди окна, в пикселях.
+    pub shift: (f32, f32),
 }
 
 /// Размеры по доскам при масштабе 1: разделы 272 (строка 24, поля 12 и 8), подвал разделов
@@ -352,10 +356,24 @@ impl Painter {
         Some((row.top - 8.0 * scale, row.top + row.height + 8.0 * scale))
     }
 
-    /// Рисует модалку настроек `form` посреди окна `whole` над затемнением: под ней ничего не
-    /// наводится, щелчок по затемнению - `Spot::Outside`.
-    pub fn form_modal<A>(&mut self, whole: &mut Canvas, scale: f32, form: &Form<A>) {
-        let area = form_area((whole.area.width, whole.area.height), scale);
+    /// Рисует модалку настроек `form` посреди окна `whole` (со сдвигом) над затемнением: под ней
+    /// ничего не наводится, щелчок по затемнению - `Spot::Outside`. Возвращает сдвиг после упора
+    /// в края окна.
+    pub fn form_modal<A>(&mut self, whole: &mut Canvas, scale: f32, form: &Form<A>) -> (f32, f32) {
+        let window = (whole.area.width, whole.area.height);
+        let area = form_area(window, scale);
+        let middle = Rect {
+            left: area.left as f32,
+            top: area.top as i32,
+            width: area.width as f32,
+            height: area.height,
+        };
+        let (moved, shift) = super::modal::moved(middle, form.shift, window);
+        let area = Area {
+            left: moved.left as usize,
+            top: moved.top as usize,
+            ..area
+        };
         let canvas = &mut whole.above(Layer::Modal);
         self.zone(canvas, Zone::Pane, Role::Area);
         let all = Rect {
@@ -381,6 +399,8 @@ impl Painter {
         canvas.round(wide, top, tall, radius, self.theme.strong);
         let mut inside = canvas.part(area.left, area.top, area.width, area.height);
         self.form(&mut inside, scale, form);
+
+        shift
     }
 
     /// Рисует содержимое модалки настроек на весь холст со скруглёнными углами.
@@ -548,6 +568,13 @@ impl Painter {
             (x + wide + 8.0 * scale, note_top),
             theme.dim,
         );
+        let grip = super::Rect {
+            left: 0.0,
+            top: 0,
+            width: width as f32,
+            height: body,
+        };
+        self.hit(canvas, grip, Target::Form(Spot::Head), Role::Drag);
         let side = 24.0 * scale;
         let close = super::Rect {
             left: width as f32 - 8.0 * scale - side,
@@ -1137,6 +1164,7 @@ mod tests {
             scroll: 0.0,
             file: "~/.config/pepe/settings.conf",
             editing: None,
+            shift: (0.0, 0.0),
         };
         let mut painter = Painter::new();
         let mut pixels = vec![0; 1150 * 800];
@@ -1212,6 +1240,7 @@ mod tests {
             scroll: 0.0,
             file: "",
             editing: None,
+            shift: (0.0, 0.0),
         };
         let mut painter = Painter::new();
         let wide = 900 + (NAV + 2.0 * BODY_SIDE) as usize;
@@ -1261,6 +1290,7 @@ mod tests {
             scroll: 0.0,
             file: "",
             editing: None,
+            shift: (0.0, 0.0),
         };
         let mut painter = Painter::new();
         let (width, height) = (1400, 900);

@@ -66,6 +66,8 @@ pub enum ModalSpot {
     Check(usize),
     /// Кнопка закрытия в шапке.
     Close,
+    /// Шапка: за неё окошко тянут.
+    Head,
 }
 
 /// Строка списка: имя файла, каталог приглушённо, флажок.
@@ -92,11 +94,26 @@ pub struct Dialog<'a> {
     pub note: &'a str,
     pub buttons: &'a [(&'a str, Role)],
     pub focus: Focus,
+    /// Сдвиг от места посреди окна, в пикселях.
+    pub shift: (f32, f32),
+}
+
+/// Место окна `rect`, сдвинутого на `shift` и не выходящего за область `width` на `height`,
+/// и сдвиг после упора в края.
+pub fn moved(rect: Rect, shift: (f32, f32), (width, height): (usize, usize)) -> (Rect, (f32, f32)) {
+    let left = (rect.left + shift.0).clamp(0.0, (width as f32 - rect.width).max(0.0));
+    let most = (height as i32 - rect.height as i32).max(0);
+    let top = (rect.top + shift.1.round() as i32).clamp(0, most);
+    let shift = (left - rect.left, (top - rect.top) as f32);
+
+    (Rect { left, top, ..rect }, shift)
 }
 
 /// Где стоят части окошка.
 struct Place {
     rect: Rect,
+    /// Сдвиг после упора в края области.
+    shift: (f32, f32),
     /// Строки пояснения: первая начинается после плашки имени.
     lines: Vec<String>,
     /// Ширина плашки имени, ноль - без неё.
@@ -148,8 +165,14 @@ impl Painter {
             height += (NOTE_GAP + NOTE) * scale;
         }
         height += (FOOT_GAP + BUTTON + PAD_BOTTOM) * scale;
-        let left = ((area.width as f32 - width) / 2.0).max(0.0);
-        let top = ((area.height as f32 - height) / 3.0).max(0.0) as i32;
+        let middle = Rect {
+            left: ((area.width as f32 - width) / 2.0).max(0.0),
+            top: ((area.height as f32 - height) / 3.0).max(0.0) as i32,
+            width,
+            height: height as usize,
+        };
+        let (rect, shift) = moved(middle, dialog.shift, (area.width, area.height));
+        let (left, top) = (rect.left, rect.top);
         let foot = top + (height - (PAD_BOTTOM + BUTTON) * scale) as i32;
         let enter = matches!(dialog.focus, Focus::Button(index)
             if dialog.buttons.get(index).is_some_and(|(_, role)| *role == Role::Primary));
@@ -197,12 +220,8 @@ impl Painter {
         }
 
         Place {
-            rect: Rect {
-                left,
-                top,
-                width,
-                height: height as usize,
-            },
+            rect,
+            shift,
             lines,
             chip,
             list: top + (list + LIST_GAP * scale) as i32,
@@ -212,8 +231,9 @@ impl Painter {
         }
     }
 
-    /// Рисует окошко `dialog` над затемнённым холстом: под ним ничего не нажимается.
-    pub fn modal(&mut self, canvas: &mut Canvas, scale: f32, dialog: &Dialog) {
+    /// Рисует окошко `dialog` над затемнённым холстом: под ним ничего не нажимается. Возвращает
+    /// сдвиг после упора в края холста.
+    pub fn modal(&mut self, canvas: &mut Canvas, scale: f32, dialog: &Dialog) -> (f32, f32) {
         let theme = self.theme;
         let place = self.place(scale, dialog, canvas.area);
         let canvas = &mut canvas.above(Layer::Modal);
@@ -232,6 +252,18 @@ impl Painter {
         let x = left + PAD_SIDE * scale;
         let head = top + (PAD_TOP * scale) as i32;
         let head_tall = size(HEAD, scale);
+        let grip = Rect {
+            left,
+            top,
+            width,
+            height: (head - top) as usize + head_tall,
+        };
+        self.hit(
+            canvas,
+            grip,
+            Target::Modal(ModalSpot::Head),
+            hits::Role::Drag,
+        );
         let mut title_left = x;
         if dialog.warning {
             let sign_top = Size::S16.top(head, head_tall, scale);
@@ -344,6 +376,8 @@ impl Painter {
             };
             self.solid(canvas, scale, solid);
         }
+
+        place.shift
     }
 
     /// Список файлов с флажками в рамке (`rb-files`) с верхом `top` и шириной `width`.
@@ -465,6 +499,7 @@ mod tests {
                 ("Записать мои", Role::Primary),
             ],
             focus: Focus::Button(1),
+            shift: (0.0, 0.0),
         };
         let place = painter.place(1.0, &dialog, area());
         assert!(place.lines.len() >= 2);
@@ -523,6 +558,7 @@ mod tests {
                 ("Сохранить и выйти", Role::Primary),
             ],
             focus: Focus::Row(1),
+            shift: (0.0, 0.0),
         };
         let place = painter.place(1.0, &dialog, area());
         let mut pixels = vec![0; 1000 * 700];
@@ -547,5 +583,57 @@ mod tests {
         assert_eq!(hit, Some(Target::Modal(ModalSpot::Close)));
         // Без выбранной основной кнопки клавиши Enter на ней нет.
         assert!(!place.enter);
+    }
+
+    #[test]
+    fn shifted_dialog_is_drawn_and_hit_where_it_moved_and_stays_inside() {
+        let mut painter = Painter::new();
+        let mut dialog = Dialog {
+            width: 480.0,
+            warning: false,
+            title: "Убрать в корзину?",
+            close: true,
+            name: "a.php",
+            text: "уберётся в корзину",
+            checks: &[],
+            note: "",
+            buttons: &[("Отменить", Role::Secondary), ("В корзину", Role::Primary)],
+            focus: Focus::Button(1),
+            shift: (0.0, 0.0),
+        };
+        let middle = painter.place(1.0, &dialog, area()).rect;
+        dialog.shift = (-100.0, 50.0);
+        let mut pixels = vec![0; 1000 * 700];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, 1000);
+        assert_eq!(painter.modal(&mut canvas, 1.0, &dialog), (-100.0, 50.0));
+        let place = painter.place(1.0, &dialog, area());
+        assert_eq!(place.rect.left, middle.left - 100.0);
+        assert_eq!(place.rect.top, middle.top + 50);
+        let hit = |x: f32, y: i32| {
+            let hit = painter.hits().at((f64::from(x), f64::from(y))).cloned();
+            hit.map(|hit| (hit.target, hit.role))
+        };
+        // Шапку тянут, кнопка закрытия в ней нажимается; кнопки - на сдвинутом месте.
+        let head = (place.rect.left + 120.0, place.rect.top + 10);
+        let drag = (Target::Modal(ModalSpot::Head), hits::Role::Drag);
+        assert_eq!(hit(head.0, head.1), Some(drag));
+        let close = place.rect.right() - PAD_SIDE;
+        let close_hit = hit(close, place.rect.top + PAD_TOP as i32 + 10);
+        assert_eq!(
+            close_hit.map(|hit| hit.0),
+            Some(Target::Modal(ModalSpot::Close))
+        );
+        let button = place.buttons[1];
+        let pressed = hit(button.left + 5.0, button.top + 5).map(|hit| hit.0);
+        assert_eq!(pressed, Some(Target::Modal(ModalSpot::Button(1))));
+        // Сдвиг за край упирается: окошко целиком в окне, сдвиг - до края.
+        dialog.shift = (5000.0, -5000.0);
+        let place = painter.place(1.0, &dialog, area());
+        assert_eq!(place.rect.right(), 1000.0);
+        assert_eq!(place.rect.top, 0);
+        assert_eq!(
+            place.shift,
+            (1000.0 - 480.0 - middle.left, -middle.top as f32)
+        );
     }
 }
