@@ -174,7 +174,7 @@ impl App {
 
     /// Ответ языкового сервера о вариантах для файла `file` с номером текста `revision`.
     pub(super) fn completed(&mut self, file: PathBuf, revision: u64, result: &Value) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
@@ -312,7 +312,7 @@ impl App {
         let Some(item) = completing.items.get(row.unwrap_or(menu.picked)) else {
             return;
         };
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return;
         };
         let cursor = editor.cursor();

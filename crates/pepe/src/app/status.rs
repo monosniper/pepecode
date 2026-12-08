@@ -179,7 +179,7 @@ impl App {
             job: self.job(),
             ..StatusLine::default()
         };
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return line;
         };
         let path = editor.buffer().path();

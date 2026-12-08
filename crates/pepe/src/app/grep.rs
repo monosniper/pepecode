@@ -254,7 +254,7 @@ impl App {
     /// Окошко открылось: запоминается показанная вкладка.
     pub(super) fn start_peek(&mut self) {
         if self.find.grep.peek.is_none() {
-            let from = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
+            let from = self.shown_path().map(Path::to_owned);
             self.find.grep.peek = Some(Peek {
                 from,
                 temporary: None,
@@ -276,12 +276,8 @@ impl App {
         if keep && let Some(path) = &peek.temporary {
             self.find.grep.loading.remove(path);
         }
-        if let Some(index) = (peek.temporary.as_ref())
-            .filter(|_| !keep)
-            .and_then(|path| self.tab_of(path))
-            .filter(|&index| !self.tabs[index].is_dirty())
-        {
-            self.remove_tab(index);
+        if let Some(path) = peek.temporary.as_ref().filter(|_| !keep) {
+            self.drop_if_clean(path);
         }
         if let Some(index) = peek.from.as_ref().and_then(|path| self.tab_of(path)) {
             self.panes.focus(&mut self.active, index);
@@ -311,12 +307,8 @@ impl App {
         };
         peek.focused = false;
         let stale = peek.temporary.take_if(|temporary| *temporary != path);
-        if let Some(index) = stale
-            .as_ref()
-            .and_then(|stale| self.tab_of(stale))
-            .filter(|&index| !self.tabs[index].is_dirty())
-        {
-            self.remove_tab(index);
+        if let Some(stale) = stale {
+            self.drop_if_clean(&stale);
         }
         self.find.peek_at = Some((path.clone(), start, end));
         match self.tab_of(&path) {
@@ -338,7 +330,7 @@ impl App {
 
     /// Ставит предпросмотр на найденное: оно выделено, строка - в трети области сверху.
     pub(super) fn place_peek(&mut self) {
-        let shown = (self.tabs.get(self.active)).map(|editor| editor.buffer().path().to_owned());
+        let shown = self.shown_path().map(Path::to_owned);
         let Some((_, start, end)) = self
             .find
             .peek_at

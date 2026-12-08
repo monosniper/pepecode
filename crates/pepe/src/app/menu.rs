@@ -433,7 +433,7 @@ impl App {
             return;
         }
         let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
-        let Some(editor) = self.tabs.get(self.active).filter(text) else {
+        let Some(editor) = self.shown_tab().filter(text) else {
             return;
         };
         if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at.y)) {
@@ -623,7 +623,7 @@ impl App {
         (method, name): (Places, String),
         at: Spot,
     ) {
-        let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) else {
+        let Some(cursor) = self.shown_tab().map(pepe_core::Editor::cursor) else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {

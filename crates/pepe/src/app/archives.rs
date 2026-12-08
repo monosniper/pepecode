@@ -108,7 +108,7 @@ impl App {
 
     /// Архив показанной вкладки и путь к нему.
     pub(super) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
-        let path = self.tabs.get(self.active)?.buffer().path();
+        let path = self.shown_path()?;
 
         Some((path, self.archive(path)?))
     }

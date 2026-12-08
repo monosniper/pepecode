@@ -91,7 +91,7 @@ impl App {
         if !self.review.blaming {
             return None;
         }
-        let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
+        let editor = self.shown_clean()?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
         let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
@@ -102,7 +102,7 @@ impl App {
     /// Подпись строки под курсором: кто и когда менял её последним. Её нет у файла
     /// с несохранёнными правками: номера строк в нём уже не те, что знает git.
     pub(super) fn note(&self) -> Option<(usize, String)> {
-        let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty())?;
+        let editor = self.shown_clean()?;
         let line = editor.cursor().line;
         let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
         let blame = blames.get(line)?.as_ref()?;
@@ -117,7 +117,7 @@ impl App {
     /// Строки показанного файла, изменённые от ревизии просмотра. У файла с несохранёнными
     /// правками их нет: номера строк уже не те.
     pub(super) fn changed(&self) -> Arc<Vec<usize>> {
-        let editor = (self.tabs.get(self.active)).filter(|editor| !editor.is_dirty());
+        let editor = self.shown_clean();
         let parsed = editor.and_then(|editor| self.known.get(editor.buffer().path()));
 
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
@@ -403,7 +403,7 @@ impl App {
             return;
         }
         let first = lines.first().copied();
-        let fresh = self.tabs.get(self.active).is_some_and(|editor| {
+        let fresh = self.shown_tab().is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
         self.known.entry(path.clone()).or_default().changes = Arc::new(lines);
@@ -422,7 +422,7 @@ impl App {
     /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
     /// места показанного файла, по кругу.
     pub(super) fn hop(&mut self, step: isize) {
-        let (Some(editor), changed) = (self.tabs.get(self.active), self.changed()) else {
+        let (Some(editor), changed) = (self.shown_tab(), self.changed()) else {
             return;
         };
         let next = next_change(&changed, editor.cursor().line, step);

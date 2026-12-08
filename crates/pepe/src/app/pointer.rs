@@ -516,7 +516,7 @@ impl App {
     /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
     /// ставит ползунок серединой под указатель.
     pub(super) fn grab(&mut self) {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(self.active)) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.shown_tab()) else {
             return;
         };
         let window = surface.window();
@@ -561,7 +561,7 @@ impl App {
             y,
             pane(window, self.split).height,
             scale(window, self.split),
-            self.tabs.get(self.active)?,
+            self.shown_tab()?,
         )
     }
 
@@ -608,7 +608,7 @@ impl App {
     /// метод интерфейса, ведёт к этому методу; знак у интерфейса или его метода показывает
     /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
     fn sign_click(&mut self) -> bool {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return false;
         };
         let decor = self.signs(editor);
@@ -669,7 +669,7 @@ impl App {
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
     pub(super) fn select_line(&mut self, line: usize) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.shown_tab() else {
             return;
         };
         let end = Cursor {
@@ -702,7 +702,7 @@ impl App {
             self.mouse.at.y,
             pane(window, self.split).height,
             scale(window, self.split),
-            self.tabs.get(self.active)?,
+            self.shown_tab()?,
         )
     }
 

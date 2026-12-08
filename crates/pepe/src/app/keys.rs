@@ -304,7 +304,7 @@ impl App {
 
     /// Ctrl+C, Ctrl+X и Ctrl+V.
     pub(super) fn exchange(&mut self, letter: char) {
-        let (Some(clipboard), Some(editor)) = (&self.clipboard, self.tabs.get(self.active)) else {
+        let (Some(clipboard), Some(editor)) = (&self.clipboard, self.shown_tab()) else {
             return;
         };
         match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
@@ -352,7 +352,7 @@ impl App {
             // Ответ, которого никто не ждёт.
             None => return,
         };
-        let now = self.tabs.get(self.active).map(place);
+        let now = self.shown_tab().map(place);
         match pasted {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.

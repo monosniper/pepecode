@@ -32,7 +32,7 @@ impl App {
         let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
             return;
         };
-        let shown = self.tabs.get(self.active).map(|editor| editor.buffer());
+        let shown = self.shown_tab().map(|editor| editor.buffer());
         let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(home)) {
             Some(buffer) => {
                 let first = buffer.line(0, 0..buffer.line_len(0));

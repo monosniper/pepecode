@@ -149,7 +149,7 @@ impl App {
         if self.grepping() {
             return;
         }
-        if let Some(editor) = self.tabs.get(self.active) {
+        if let Some(editor) = self.shown_tab() {
             let place = (editor.buffer().path().to_owned(), editor.cursor());
             self.history.record(place);
         }

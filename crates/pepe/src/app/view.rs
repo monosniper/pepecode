@@ -235,8 +235,9 @@ impl App {
 
     /// Показан файл не с текстом: над ним полоса просмотра.
     pub(super) fn viewing(&self) -> bool {
-        let opaque =
-            (self.tabs.get(self.active)).is_some_and(|editor| !editor.buffer().is_supported());
+        let opaque = self
+            .shown_tab()
+            .is_some_and(|editor| !editor.buffer().is_supported());
 
         opaque && !self.grepping()
     }
@@ -329,7 +330,7 @@ impl App {
         if !pressed || self.menu.is_some() || self.question().is_some() {
             return false;
         }
-        if let Some(editor) = self.tabs.get(self.active)
+        if let Some(editor) = self.shown_tab()
             && let Err(error) = crate::process::open(editor.buffer().path().as_os_str())
         {
             self.fail(error);

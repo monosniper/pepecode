@@ -340,7 +340,7 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(super) fn question(&self) -> Option<Question> {
-        let editor = self.tabs.get(self.active)?;
+        let editor = self.shown_tab()?;
         let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
         let name = editor

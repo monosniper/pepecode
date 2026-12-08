@@ -14,7 +14,7 @@ const PER_LINE: f32 = 1.08;
 impl App {
     /// Картинка показанной вкладки и её размер.
     pub(super) fn shown_picture(&self) -> Option<(&Path, (usize, usize))> {
-        let path = self.tabs.get(self.active)?.buffer().path();
+        let path = self.shown_path()?;
         let picture = &self.picture_view(path)?.picture;
 
         Some((path, (picture.width, picture.height)))

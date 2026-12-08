@@ -151,8 +151,9 @@ impl App {
         if self.grepping() && ask != Ask::Grep {
             self.dismiss();
         }
-        let text =
-            (self.tabs.get(self.active)).is_some_and(|editor| editor.buffer().is_supported());
+        let text = self
+            .shown_tab()
+            .is_some_and(|editor| editor.buffer().is_supported());
         if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.has_project()) {
             return;
         }
@@ -160,7 +161,8 @@ impl App {
         let one_line = |editor: &&pepe_core::Editor| {
             (editor.selection()).is_some_and(|(start, end)| start.line == end.line)
         };
-        let selected = (self.tabs.get(self.active))
+        let selected = self
+            .shown_tab()
             .filter(|_| matches!(ask, Ask::Find | Ask::Grep))
             .filter(one_line)
             .and_then(|editor| editor.selected_text());
@@ -363,7 +365,7 @@ impl App {
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
     /// событием `Found`. Пустую строку искать незачем.
     fn seek(&mut self) {
-        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.tabs.get(self.active)) else {
+        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.shown_tab()) else {
             return;
         };
         let id = self.find.searched.fetch_add(1, Ordering::Relaxed) + 1;
@@ -398,7 +400,7 @@ impl App {
     /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
     /// по кругу.
     fn jump(&mut self, step: isize) {
-        let (Some(editor), false) = (self.tabs.get(self.active), self.find.found.is_empty()) else {
+        let (Some(editor), false) = (self.shown_tab(), self.find.found.is_empty()) else {
             return;
         };
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
@@ -427,7 +429,7 @@ impl App {
 
     /// Номер выделенного вхождения (от нуля) и число вхождений, для окошка поиска.
     pub(super) fn counter(&self) -> (Option<usize>, usize) {
-        let start = (self.tabs.get(self.active)).and_then(|editor| editor.selection());
+        let start = self.shown_tab().and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
 

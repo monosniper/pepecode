@@ -372,7 +372,7 @@ impl App {
             self.dismiss();
         }
         self.guard.acted();
-        self.shown = self.tabs.get(self.active).map_or(0.0, Editor::top);
+        self.shown = self.shown_tab().map_or(0.0, Editor::top);
         self.scrolled = None;
         self.mouse.hovered = self.over_bar();
         self.aim();
