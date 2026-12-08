@@ -120,6 +120,62 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.
+#[cfg(test)]
+pub struct TempDir(PathBuf);
+
+#[cfg(test)]
+impl TempDir {
+    /// Пустой каталог `pepe-<name>-<процесс>-<номер>`: номер свой у каждого вызова, тесты идут
+    /// параллельно.
+    pub fn new(name: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("pepe-{name}-{}-{number}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+
+        Self(path)
+    }
+
+    /// Запускает git с `args` в каталоге, с автором и без подписи коммитов; сбой - паника.
+    pub fn git(&self, args: &[&str]) {
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&self.0)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c"])
+            .arg("commit.gpgsign=false")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}");
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,8 +211,7 @@ mod tests {
 
     #[test]
     fn reads_only_small_regular_files() {
-        let dir = std::env::temp_dir().join(format!("pepe-regular-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir::new("regular");
         let file = dir.join("a.txt");
         fs::write(&file, "abc").unwrap();
         assert_eq!(read_regular(&file, 3).unwrap(), b"abc");
@@ -167,6 +222,5 @@ mod tests {
         let error = read_regular(&dir, WHOLE).unwrap_err().to_string();
         assert_eq!(error, "не обычный файл");
         assert!(read_regular(Path::new("/dev/zero"), WHOLE).is_err());
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

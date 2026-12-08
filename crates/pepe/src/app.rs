@@ -2196,10 +2196,10 @@ mod tests {
 
     /// Окно без дисплея с вкладкой файла `name` с текстом `text`.
     pub(super) fn with_tab(name: &str, text: &str) -> (App, std::sync::mpsc::Receiver<Event>) {
-        let path = std::env::temp_dir().join(format!("pepe-app-{}-{name}", std::process::id()));
+        let dir = crate::util::TempDir::new("app");
+        let path = dir.join(name);
         fs::write(&path, text).unwrap();
         let buffer = Buffer::open(&path).unwrap();
-        fs::remove_file(&path).unwrap();
         let (mut app, events) = headless();
         app.tabs.push(Editor::new(buffer));
 

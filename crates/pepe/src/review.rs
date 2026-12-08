@@ -263,8 +263,7 @@ mod tests {
 
     #[test]
     fn ignored_dependencies_are_linked_into_the_review() {
-        let root = std::env::temp_dir().join(format!("pepe-review-deps-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = crate::util::TempDir::new("review-deps");
         let (project, view) = (root.join("project"), root.join("view"));
         for dir in [
             "app/vendor/psr",
@@ -286,7 +285,6 @@ mod tests {
         );
         // Родителя `frontend` в просмотре нет - ссылка не кладётся.
         assert!(!view.join("frontend").exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

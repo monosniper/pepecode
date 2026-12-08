@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn command_finds_its_program_and_expands_home() {
-        let home = env::temp_dir().join(format!("pepe-command-{}", std::process::id()));
+        let home = crate::util::TempDir::new("command");
         fs::create_dir_all(home.join(".cargo/bin")).unwrap();
         fs::write(home.join(".cargo/bin/own-server"), "").unwrap();
         let words = |text| command(text, &home);
@@ -292,7 +292,6 @@ mod tests {
             "нет программы no-such-program-x"
         );
         assert!(words("~/.cargo/bin/missing").is_err());
-        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

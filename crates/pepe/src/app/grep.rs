@@ -1145,29 +1145,17 @@ mod tests {
 
     #[test]
     fn stale_search_drops_its_work() {
-        let root = std::env::temp_dir().join(format!("pepe-grep-stale-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let git = |arguments: &[&str]| {
-            let done = Process::new("git")
-                .arg("-C")
-                .arg(&root)
-                .args(arguments)
-                .output()
-                .unwrap();
-            assert!(done.status.success(), "{arguments:?}");
-        };
-        git(&["init", "-q"]);
+        let root = crate::util::TempDir::new("grep-stale");
+        root.git(&["init", "-q"]);
         // "noddle" равен "needle" по расстоянию и длине: подсказка - первый по алфавиту.
         std::fs::write(root.join("tracked.txt"), "a needle here\nnoddle\n").unwrap();
-        git(&["add", "tracked.txt"]);
+        root.git(&["add", "tracked.txt"]);
         std::fs::write(root.join("new.txt"), "another needle\n").unwrap();
         let (fresh, _) = search(&root, "needle", &|| false);
         assert_eq!(fresh.len(), 2);
         let (stale, _) = search(&root, "needle", &|| true);
         assert!(stale.is_empty());
         assert_eq!(guess(&root, "neddle", &|| false), Some("needle".into()));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1198,7 +1186,7 @@ mod tests {
 
     #[test]
     fn project_files_are_walked_and_searched() {
-        let root = std::env::temp_dir().join(format!("pepe-grep-{}", std::process::id()));
+        let root = crate::util::TempDir::new("grep");
         fs::create_dir_all(root.join("src/deep")).unwrap();
         fs::create_dir_all(root.join("target")).unwrap();
         fs::create_dir_all(root.join(".hidden")).unwrap();
@@ -1219,7 +1207,6 @@ mod tests {
             .iter()
             .flat_map(|file| look(&root, file, &query))
             .collect();
-        fs::remove_dir_all(&root).unwrap();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
         assert_eq!(listed, names.map(PathBuf::from));
@@ -1245,25 +1232,12 @@ mod tests {
 
     #[test]
     fn tracked_file_with_a_lone_carriage_return_gets_the_editor_line() {
-        let root = std::env::temp_dir().join(format!("pepe-cr-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = crate::util::TempDir::new("cr");
         fs::write(root.join("mac.txt"), "a\rneedle\n").unwrap();
         fs::write(root.join("unix.txt"), "a\nb\nneedle\n").unwrap();
-        let git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .output()
-                .unwrap()
-                .status;
-            assert!(status.success());
-        };
-        git(&["init", "-q"]);
-        git(&["add", "mac.txt", "unix.txt"]);
+        root.git(&["init", "-q"]);
+        root.git(&["add", "mac.txt", "unix.txt"]);
         let found = tracked(&root, "needle", &Query::new("needle"), &|| false);
-        fs::remove_dir_all(&root).unwrap();
 
         let places: Vec<_> = (found.iter())
             .map(|line| (line.name.as_str(), line.line))
@@ -1273,8 +1247,7 @@ mod tests {
 
     #[test]
     fn untracked_files_stop_being_read_once_enough_is_found() {
-        let root = std::env::temp_dir().join(format!("pepe-look-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root = crate::util::TempDir::new("look");
         let files: Vec<PathBuf> = (0..100)
             .map(|n| PathBuf::from(format!("{n}.txt")))
             .collect();
@@ -1282,7 +1255,6 @@ mod tests {
             fs::write(root.join(file), "needle\n").unwrap();
         }
         let found = look_all(&root, &files, &Query::new("needle"), 5, &|| false);
-        fs::remove_dir_all(&root).unwrap();
         let threads = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
             found.len() >= 5 && found.len() <= 5 * threads,
@@ -1300,8 +1272,7 @@ mod tests {
 
     #[test]
     fn peek_shows_only_the_file_it_still_points_at() {
-        let dir = std::env::temp_dir().join(format!("pepe-peek-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TempDir::new("peek");
         let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
         fs::write(&a, "a\n").unwrap();
         fs::write(&b, "b\n").unwrap();
@@ -1325,6 +1296,5 @@ mod tests {
         app.end_peek(false);
         app.show(pepe_core::Buffer::open(&a).unwrap());
         assert!(app.tabs.is_empty());
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

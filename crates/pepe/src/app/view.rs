@@ -398,10 +398,10 @@ mod tests {
     #[test]
     fn video_tab_waits_for_its_frame_and_keeps_the_failure() {
         let (mut app, _events) = crate::app::tests::headless();
-        let path = std::env::temp_dir().join(format!("pepe-frame-{}.mp4", std::process::id()));
+        let dir = crate::util::TempDir::new("frame");
+        let path = dir.join("frame.mp4");
         std::fs::write(&path, "").unwrap();
         let buffer = ViewKind::read(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
         app.show(buffer);
         let title = |app: &App| note_of(&app.views, &path).map(|notice| notice.title);
         assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));

@@ -152,23 +152,11 @@ fn replace_numbered(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        os::unix::fs::PermissionsExt,
-        path::{Path, PathBuf},
-    };
+    use std::{os::unix::fs::PermissionsExt, path::Path};
 
     use pepe_core::{Buffer, Command, Editor};
 
     use super::*;
-
-    /// Каталог теста; удаляется вызывающим.
-    fn directory(name: &str) -> PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("pepe-save-{}-{name}", std::process::id()));
-        fs::create_dir(&directory).unwrap();
-
-        directory
-    }
 
     /// Снимок файла `path` с добавленным в начало восклицательным знаком.
     fn edited(path: &Path) -> Snapshot {
@@ -190,7 +178,7 @@ mod tests {
 
     #[test]
     fn file_changed_on_disk_is_not_overwritten() {
-        let directory = directory("foreign-edit");
+        let directory = crate::util::TempDir::new("save-foreign-edit");
         let path = directory.join("файл.txt");
         fs::write(&path, "раз").unwrap();
         let job = |known| Job {
@@ -203,7 +191,6 @@ mod tests {
         fs::write(&path, "чужое, длиннее").unwrap();
         let refused = save(&job(known));
         let text = fs::read_to_string(&path).unwrap();
-        fs::remove_dir_all(&directory).unwrap();
 
         assert_eq!(unchanged, Ok(7));
         assert_eq!(refused, Err(Refused::Changed));
@@ -212,7 +199,7 @@ mod tests {
 
     #[test]
     fn file_is_replaced_keeping_its_permissions() {
-        let directory = directory("replace");
+        let directory = crate::util::TempDir::new("save-replace");
         let path = directory.join("файл.txt");
         fs::write(&path, "раз\r\nдва").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
@@ -220,7 +207,6 @@ mod tests {
         let written = fs::read_to_string(&path).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         let names = names(&directory);
-        fs::remove_dir_all(&directory).unwrap();
 
         assert_eq!(written, "!раз\r\nдва");
         assert_eq!(mode, 0o640);
@@ -229,7 +215,7 @@ mod tests {
 
     #[test]
     fn symlink_is_written_through_and_a_removed_file_is_recreated() {
-        let directory = directory("link");
+        let directory = crate::util::TempDir::new("save-link");
         let (target, link) = (directory.join("цель.txt"), directory.join("ссылка.txt"));
         fs::write(&target, "текст").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
@@ -241,7 +227,6 @@ mod tests {
         fs::remove_file(&target).unwrap();
         write(&snapshot).unwrap();
         let recreated = fs::read_to_string(&target).unwrap();
-        fs::remove_dir_all(&directory).unwrap();
 
         assert_eq!((through.as_str(), linked), ("!текст", true));
         assert_eq!(recreated, "!!текст");
@@ -249,20 +234,19 @@ mod tests {
 
     #[test]
     fn dangling_symlink_gets_its_target_written() {
-        let directory = directory("dangling");
+        let directory = crate::util::TempDir::new("save-dangling");
         let link = directory.join("ссылка.txt");
         std::os::unix::fs::symlink("цель.txt", &link).unwrap();
         replace(&link, |output| output.write_all("текст".as_bytes())).unwrap();
         let target = fs::read_to_string(directory.join("цель.txt")).unwrap();
         let linked = fs::symlink_metadata(&link).unwrap().is_symlink();
-        fs::remove_dir_all(&directory).unwrap();
 
         assert_eq!((target.as_str(), linked), ("текст", true));
     }
 
     #[test]
     fn foreign_temporary_file_is_not_overwritten() {
-        let directory = directory("foreign");
+        let directory = crate::util::TempDir::new("save-foreign");
         let path = directory.join("файл.txt");
         let temporary = directory.join(format!(".файл.txt.{}.7.pepe-save", std::process::id()));
         fs::write(&path, "текст").unwrap();
@@ -272,7 +256,6 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             fs::read_to_string(&temporary).unwrap(),
         );
-        fs::remove_dir_all(&directory).unwrap();
 
         assert_eq!(
             refused.map_err(|error| error.kind()),
@@ -284,7 +267,7 @@ mod tests {
 
     #[test]
     fn writes_of_one_file_do_not_share_a_temporary_file() {
-        let directory = directory("shared");
+        let directory = crate::util::TempDir::new("save-shared");
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
         let writers: Vec<_> = (0..4)
@@ -298,7 +281,6 @@ mod tests {
         let written = writers.into_iter().all(|writer| writer.join().unwrap());
         let kept = fs::read_to_string(&path).unwrap();
         let left = fs::read_dir(&directory).unwrap().count();
-        fs::remove_dir_all(&directory).unwrap();
 
         assert!(written);
         assert!(!is_temporary(path.file_name().unwrap()));
@@ -308,19 +290,18 @@ mod tests {
 
     #[test]
     fn read_only_directory_fails_without_leftovers() {
-        let directory = directory("locked");
+        let directory = crate::util::TempDir::new("save-locked");
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
         let snapshot = edited(&path);
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o555)).unwrap();
         // Суперпользователь пишет и в закрытый каталог: тогда проверять нечего.
         if File::create(directory.join("проба")).is_ok() {
-            return fs::remove_dir_all(&directory).unwrap();
+            return;
         }
         let failed = write(&snapshot).is_err();
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
         let kept = (fs::read_to_string(&path).unwrap(), names(&directory));
-        fs::remove_dir_all(&directory).unwrap();
 
         assert!(failed);
         assert_eq!(kept, ("текст".to_owned(), vec!["файл.txt".to_owned()]));

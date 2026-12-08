@@ -880,13 +880,12 @@ mod tests {
 
     #[test]
     fn settings_are_written_over_the_template() {
-        let dir = std::env::temp_dir().join(format!("pepe-tune-{}", std::process::id()));
+        let dir = crate::util::TempDir::new("tune");
         let path = dir.join("settings.conf");
         let values = [("theme".to_owned(), "forest".to_owned())];
         let written = write_settings(&path, &values).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), written);
         assert_eq!(settings::parse(&written).0.theme_name, "forest");
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -98,8 +98,7 @@ mod tests {
     #[test]
     #[ignore = "кодирует видео системным ffmpeg"]
     fn frame_and_info_come_from_ffmpeg() {
-        let place = std::env::temp_dir().join(format!("pepe-video-{}", std::process::id()));
-        std::fs::create_dir_all(&place).unwrap();
+        let place = crate::util::TempDir::new("video");
         let file = place.join("test.mp4");
         let made = Command::new("ffmpeg")
             .args([
@@ -115,7 +114,6 @@ mod tests {
             .stderr(Stdio::null())
             .status();
         let opened = open(&file);
-        let _ = std::fs::remove_dir_all(&place);
 
         assert!(made.is_ok_and(|status| status.success()), "нужен ffmpeg");
         let (picture, info) = opened.unwrap();

@@ -507,7 +507,6 @@ impl Checks {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
 
     use super::*;
 
@@ -598,18 +597,8 @@ mod tests {
 
     #[test]
     fn ignored_file_has_no_changed_lines_and_new_file_is_whole() {
-        let root = std::env::temp_dir().join(format!("pepe-ignored-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
-        let git = |args: &[&str]| {
-            let done = Command::new("git")
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(done.status.success(), "{args:?}");
-        };
-        git(&["init", "-q"]);
+        let root = crate::util::TempDir::new("ignored");
+        root.git(&["init", "-q"]);
         fs::write(root.join(".gitignore"), "ignored.php\n").unwrap();
         fs::write(root.join("ignored.php"), "a\n").unwrap();
         fs::write(root.join("new.php"), "a\n").unwrap();
@@ -618,35 +607,22 @@ mod tests {
             Some(Default::default())
         );
         assert_eq!(changed_lines(&root, &root.join("new.php"), "a\n"), None);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn changed_scope_of_a_subfolder_project_is_its_own_files() {
-        let repo = std::env::temp_dir().join(format!("pepe-scope-{}", std::process::id()));
+        let repo = crate::util::TempDir::new("scope");
         let (project, other) = (repo.join("sub"), repo.join("other"));
         fs::create_dir_all(&project).unwrap();
         fs::create_dir_all(&other).unwrap();
-        let git = |args: &[&str]| {
-            let done = Command::new("git")
-                .arg("-C")
-                .arg(&repo)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c"])
-                .arg("commit.gpgsign=false")
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(done.status.success(), "{args:?}");
-        };
-        git(&["init", "-q"]);
+        repo.git(&["init", "-q"]);
         fs::write(project.join("a.php"), "a\n").unwrap();
         fs::write(other.join("a.php"), "a\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "a"]);
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "a"]);
         fs::write(project.join("a.php"), "b\n").unwrap();
         fs::write(other.join("a.php"), "b\n").unwrap();
         assert_eq!(scope(&project, false), [project.join("a.php")]);
-        let _ = fs::remove_dir_all(&repo);
     }
 
     #[test]
@@ -665,8 +641,7 @@ mod tests {
 
     #[test]
     fn command_output_becomes_problems_of_the_real_file() {
-        let root = std::env::temp_dir().join(format!("pepe-check-test-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root = crate::util::TempDir::new("check-test");
         let file = root.join("a.php");
         fs::write(&file, "<?php\n    $x = 1;\n").unwrap();
         let check = Check {
@@ -691,7 +666,6 @@ mod tests {
             },
         ];
         let (found, checked) = inspect(&root, &[check], targets, false);
-        fs::remove_dir_all(&root).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, file);
         assert_eq!(found[0].1, vec![Problem::noted("тест", 1, 4, "плохо")]);

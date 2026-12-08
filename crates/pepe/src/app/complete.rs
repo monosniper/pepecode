@@ -1108,8 +1108,7 @@ mod tests {
 
     #[test]
     fn phrases_of_other_tabs_are_counted_once_per_text() {
-        let place = std::env::temp_dir().join(format!("pepe-phrases-{}", std::process::id()));
-        std::fs::create_dir_all(&place).unwrap();
+        let place = crate::util::TempDir::new("phrases");
         let (one, two) = (place.join("a.php"), place.join("b.php"));
         std::fs::write(&one, "\n    public function a\n").unwrap();
         std::fs::write(
@@ -1135,7 +1134,6 @@ mod tests {
         assert!(Arc::ptr_eq(&cached, &phrasing.tables[&two].1));
         assert!(Arc::ptr_eq(&near, &phrasing.near.as_ref().unwrap().1));
         assert!(!phrasing.tables.contains_key(&one));
-        std::fs::remove_dir_all(&place).unwrap();
     }
 
     #[test]
