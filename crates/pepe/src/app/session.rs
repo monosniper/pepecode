@@ -62,7 +62,8 @@ impl App {
             .nodes()
             .iter()
             .filter(|node| node.dir && node.open);
-        let mut text: Vec<u8> = dirs.flat_map(|node| line("dir", &node.path)).collect();
+        let dirs = dirs.map(|node| node.path.as_path()).chain(self.tree.kept());
+        let mut text: Vec<u8> = dirs.flat_map(|dir| line("dir", dir)).collect();
         let len = self.tabs.len();
         for (kind, right) in [("tab", false), ("side", true)] {
             let span = self.panes.span(right, len);

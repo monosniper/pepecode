@@ -4,7 +4,7 @@
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
 };
 
@@ -48,6 +48,8 @@ pub struct Tree {
     marked: HashSet<PathBuf>,
     /// Начало диапазона Shift: строка последнего выбора без Shift.
     anchor: Option<PathBuf>,
+    /// Раскрытые каталоги внутри свёрнутых: раскрываются снова, когда их строка появится.
+    kept: HashSet<PathBuf>,
 }
 
 impl Tree {
@@ -60,6 +62,7 @@ impl Tree {
             row: None,
             marked: HashSet::new(),
             anchor: None,
+            kept: HashSet::new(),
         }
     }
 
@@ -73,6 +76,22 @@ impl Tree {
 
     pub fn top(&self) -> f64 {
         self.top
+    }
+
+    /// Раскрытые каталоги внутри свёрнутых.
+    pub fn kept(&self) -> impl Iterator<Item = &Path> {
+        self.kept.iter().map(PathBuf::as_path)
+    }
+
+    /// Путь `old` переехал в `new`: раскрытые внутри свёрнутых едут за ним.
+    pub fn moved(&mut self, old: &Path, new: &Path) {
+        self.kept = std::mem::take(&mut self.kept)
+            .into_iter()
+            .map(|path| match path.strip_prefix(old) {
+                Ok(rest) => new.join(rest),
+                Err(_) => path,
+            })
+            .collect();
     }
 
     /// Номер выбранной строки.
@@ -212,9 +231,11 @@ impl Tree {
 
     /// Содержимое каталога `dir` прочитано: его строки встают под ним, каталоги первыми,
     /// по имени без учёта регистра. Каталог, который был раскрыт под ним, остаётся раскрытым
-    /// со своими строками; каталог, свёрнутый за время чтения, не трогается.
-    /// Возвращает, найден ли каталог в дереве.
-    pub fn list(&mut self, dir: &Path, mut entries: Vec<Entry>) -> bool {
+    /// со своими строками, раскрытый внутри свёрнутого раскрывается снова; каталог, свёрнутый
+    /// за время чтения, не трогается.
+    /// Возвращает каталоги, раскрытые снова, - их надо прочитать с диска; `None` - каталога
+    /// в дереве нет.
+    pub fn list(&mut self, dir: &Path, mut entries: Vec<Entry>) -> Option<Vec<PathBuf>> {
         let (at, depth) = if dir == self.root {
             (0, 0)
         } else {
@@ -223,7 +244,7 @@ impl Tree {
                 .iter()
                 .position(|node| node.open && node.path == dir)
             else {
-                return false;
+                return None;
             };
 
             (index + 1, self.nodes[index].depth + 1)
@@ -237,32 +258,49 @@ impl Tree {
             .enumerate()
             .filter(|(_, node)| node.depth == depth && node.open);
         let opened: HashMap<&Path, usize> = opened.map(|(at, node)| (&*node.path, at)).collect();
+        // Раскрытое внутри пропавшего с диска каталога забывается.
+        let dirs: HashSet<&OsStr> = (entries.iter())
+            .filter(|entry| entry.dir)
+            .map(|entry| entry.name.as_os_str())
+            .collect();
+        self.kept.retain(|path| {
+            let mut rest = path.strip_prefix(dir).map(Path::components);
+            let name = rest.as_mut().ok().and_then(Iterator::next);
+            name.is_none_or(|name| dirs.contains(name.as_os_str()))
+        });
         let mut fresh = Vec::with_capacity(old.len().max(entries.len()));
+        let mut unread = Vec::new();
         for entry in entries {
             let path = dir.join(entry.name);
             let kept = opened.get(&*path).copied().filter(|_| entry.dir);
             let under = kept.map_or(&[][..], |at| &old[at + 1..]);
+            let reopened = kept.is_none() && entry.dir && self.kept.remove(&path);
+            if reopened {
+                unread.push(path.clone());
+            }
             fresh.push(Node {
                 path,
                 depth,
                 dir: entry.dir,
-                open: kept.is_some(),
+                open: kept.is_some() || reopened,
             });
             fresh.extend(under.iter().take_while(|node| node.depth > depth).cloned());
         }
         self.nodes.splice(at..at, fresh);
         self.find_selected();
 
-        true
+        Some(unread)
     }
 
-    /// Щелчок по строке `index`: раскрытый каталог сворачивается, свёрнутый раскрывается.
-    /// Возвращает каталог, содержимое которого надо прочитать с диска.
+    /// Щелчок по строке `index`: раскрытый каталог сворачивается, помня раскрытые внутри,
+    /// свёрнутый раскрывается. Возвращает каталог, содержимое которого надо прочитать с диска.
     pub fn toggle(&mut self, index: usize) -> Option<&Path> {
         let node = self.nodes.get_mut(index).filter(|node| node.dir)?;
         node.open = !node.open;
         if !node.open {
             let end = self.end(index + 1, self.nodes[index].depth + 1);
+            let opened = self.nodes[index + 1..end].iter().filter(|node| node.open);
+            self.kept.extend(opened.map(|node| node.path.clone()));
             // Выбранная строка внутри свёрнутого каталога: выбор переходит на сам каталог.
             if self
                 .selected()
@@ -345,9 +383,15 @@ mod tests {
     fn opened_directory_shows_its_listing_and_collapses_with_its_subtree() {
         let mut tree = tree();
         assert_eq!(tree.toggle(1), Some(Path::new("/p/src")));
-        assert!(tree.list(Path::new("/p/src"), entries(&["main.rs", "app/"])));
+        assert!(
+            tree.list(Path::new("/p/src"), entries(&["main.rs", "app/"]))
+                .is_some()
+        );
         assert_eq!(tree.toggle(2), Some(Path::new("/p/src/app")));
-        assert!(tree.list(Path::new("/p/src/app"), entries(&["keys.rs"])));
+        assert!(
+            tree.list(Path::new("/p/src/app"), entries(&["keys.rs"]))
+                .is_some()
+        );
         assert_eq!(
             rows(&tree),
             [
@@ -363,11 +407,17 @@ mod tests {
         assert_eq!(tree.nodes()[3].path, Path::new("/p/src/app/keys.rs"));
 
         // Повторное чтение каталога заменяет его строки, а не дублирует их.
-        assert!(tree.list(Path::new("/p/src/app"), entries(&["keys.rs", "guard.rs"])));
+        assert!(
+            tree.list(Path::new("/p/src/app"), entries(&["keys.rs", "guard.rs"]))
+                .is_some()
+        );
         assert_eq!(tree.nodes().len(), 8);
         // Повторное чтение каталога выше оставляет раскрытые под ним каталоги раскрытыми,
         // а пропавшие с диска убирает вместе со строками под ними.
-        assert!(tree.list(Path::new("/p"), entries(&["src/", "new.rs", ".git/"])));
+        assert!(
+            tree.list(Path::new("/p"), entries(&["src/", "new.rs", ".git/"]))
+                .is_some()
+        );
         assert_eq!(
             rows(&tree),
             [
@@ -380,7 +430,10 @@ mod tests {
                 "new.rs"
             ]
         );
-        assert!(tree.list(Path::new("/p/src"), entries(&["main.rs"])));
+        assert!(
+            tree.list(Path::new("/p/src"), entries(&["main.rs"]))
+                .is_some()
+        );
         assert_eq!(rows(&tree), [".git/+", "src/-", " main.rs", "new.rs"]);
         // Раскрытый каталог стал файлом: строк под ним нет.
         tree.list(Path::new("/p"), entries(&["src", "new.rs"]));
@@ -401,7 +454,10 @@ mod tests {
         tree.toggle(1);
         tree.toggle(1);
 
-        assert!(!tree.list(Path::new("/p/src"), entries(&["main.rs"])));
+        assert!(
+            tree.list(Path::new("/p/src"), entries(&["main.rs"]))
+                .is_none()
+        );
         assert_eq!(tree.toggle(3), None);
         assert_eq!(tree.toggle(99), None);
         assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
@@ -540,5 +596,59 @@ mod tests {
         tree.select(29);
         assert!(tree.reveal(9.0, 1.0 / 3.0));
         assert_eq!(tree.top(), 21.0);
+    }
+
+    #[test]
+    fn collapsed_directory_keeps_the_opened_inside() {
+        let mut tree = tree();
+        tree.toggle(1);
+        tree.list(Path::new("/p/src"), entries(&["app/", "lib/", "main.rs"]));
+        tree.toggle(2);
+        tree.list(Path::new("/p/src/app"), entries(&["deep/", "keys.rs"]));
+        tree.toggle(3);
+        tree.list(Path::new("/p/src/app/deep"), entries(&["x.rs"]));
+        tree.toggle(1);
+        assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
+        let mut kept: Vec<&Path> = tree.kept().collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [Path::new("/p/src/app"), Path::new("/p/src/app/deep")]
+        );
+        // Повторное раскрытие раскрывает внутреннее по мере чтения каталогов.
+        assert_eq!(tree.toggle(1), Some(Path::new("/p/src")));
+        let unread = tree.list(Path::new("/p/src"), entries(&["app/", "lib/", "main.rs"]));
+        assert_eq!(unread, Some(vec![PathBuf::from("/p/src/app")]));
+        let unread = tree.list(Path::new("/p/src/app"), entries(&["deep/", "keys.rs"]));
+        assert_eq!(unread, Some(vec![PathBuf::from("/p/src/app/deep")]));
+        tree.list(Path::new("/p/src/app/deep"), entries(&["x.rs"]));
+        assert_eq!(
+            rows(&tree),
+            [
+                ".git/+",
+                "src/-",
+                " app/-",
+                "  deep/-",
+                "   x.rs",
+                "  keys.rs",
+                " lib/+",
+                " main.rs",
+                "A.md",
+                "b.rs"
+            ]
+        );
+        assert_eq!(tree.kept().count(), 0);
+        // Раскрытое едет с путём при переезде.
+        tree.toggle(2);
+        tree.toggle(1);
+        tree.moved(Path::new("/p/src"), Path::new("/p/code"));
+        tree.list(Path::new("/p"), entries(&["code/", "A.md"]));
+        assert_eq!(tree.toggle(0), Some(Path::new("/p/code")));
+        let unread = tree.list(Path::new("/p/code"), entries(&["app/"]));
+        assert_eq!(unread, Some(vec![PathBuf::from("/p/code/app")]));
+        // Каталог пропал с диска: раскрытое внутри него забыто.
+        tree.toggle(0);
+        tree.list(Path::new("/p"), entries(&["A.md"]));
+        assert_eq!(tree.kept().count(), 0);
     }
 }

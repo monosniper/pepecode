@@ -421,6 +421,7 @@ impl App {
             .filter(|node| node.open)
             .filter_map(|node| moved(&node.path, old, new));
         self.session.unfold.extend(opened);
+        self.tree.moved(old, new);
         // Найденное в панели ведёт к новому пути.
         for hit in &mut self.find.hits {
             if let super::prompt::Aim::File { path, .. } = &mut hit.aim
