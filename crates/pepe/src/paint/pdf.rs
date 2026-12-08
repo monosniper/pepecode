@@ -48,13 +48,7 @@ impl Painter {
         let height = canvas.area.height;
         canvas.fill(0.0, canvas.area.width as f32, 0, height, theme.inset);
         // Страницы закрывают текст вкладки: под ними ничего не нажимается.
-        let whole = Rect {
-            left: 0.0,
-            top: 0,
-            width: canvas.area.width as f32,
-            height,
-        };
-        self.hit(canvas, whole, Target::Nothing, Role::Area);
+        self.hit(canvas, canvas.whole(), Target::Nothing, Role::Area);
         let mut part = canvas.part(0, 0, canvas.area.width, height);
         let top = top.round() as i64;
         let hair = size(1.0, scale);

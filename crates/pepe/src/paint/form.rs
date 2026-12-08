@@ -376,21 +376,14 @@ impl Painter {
         };
         let canvas = &mut whole.above(Layer::Modal);
         self.zone(canvas, Zone::Pane, Role::Area);
-        let all = Rect {
-            left: 0.0,
-            top: 0,
-            width: canvas.area.width as f32,
-            height: canvas.area.height,
-        };
-        self.hit(canvas, all, Target::Form(Spot::Outside), Role::Area);
         let rect = Rect {
             left: area.left as f32,
             top: area.top as i32,
             width: area.width as f32,
             height: area.height,
         };
+        self.backdrop(canvas, scale, rect, Target::Form(Spot::Outside));
         self.hit(canvas, rect, Target::Zone(Zone::Pane), Role::Area);
-        self.scrim(canvas, scale, Some((rect, Lift::High)));
         self.shadow(canvas, scale, rect, Lift::High);
         let ring = size(1.0, scale);
         let wide = (rect.left - ring as f32, rect.right() + ring as f32);

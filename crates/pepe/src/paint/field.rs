@@ -2,7 +2,7 @@
 //! курсором, рамка по состоянию (`pc-field`: покой, наведение, фокус) и попадание указателя.
 //! Поле само оставляет своё место в карте кадра с текстовым указателем.
 
-use super::{Canvas, Face, Painter, Rect, Target, hits::Role, labels, size};
+use super::{Canvas, Face, Icon, Painter, Rect, Size, Target, hits::Role, labels, size};
 
 /// Курсор поля - брусок шириной 2.
 const CARET: f32 = 2.0;
@@ -45,6 +45,40 @@ pub struct Look {
 }
 
 impl Painter {
+    /// Строка набора окошка на месте поля `spot`: значок `icon`, поле в фокусе с надписью
+    /// `empty` у пустого, волосяная черта под строкой.
+    pub(super) fn query_bar(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        spot: FieldSpot,
+        (icon, empty): (Icon, &str),
+        input: Input,
+    ) {
+        let (rect, dim) = (spot.rect, self.theme.dim);
+        let at = (
+            rect.left + 16.0 * scale,
+            Size::S16.top(rect.top, rect.height, scale),
+        );
+        self.icons.draw(canvas, scale, icon, Size::S16, at, dim);
+        if input.text.is_empty() {
+            let at = (
+                spot.text.0,
+                Face::Body.centered(rect.top, rect.height, scale),
+            );
+            self.write(canvas, scale, Face::Body, empty, at, dim);
+        }
+        let look = Look {
+            id: 0,
+            focus: true,
+            error: false,
+        };
+        self.input_field(canvas, scale, spot, input, look);
+        let ring = size(1.0, scale);
+        let rule = rect.top + (rect.height - ring) as i32;
+        canvas.fill(rect.left, rect.right(), rule, ring, self.raised_hair());
+    }
+
     /// Рисует поле `input` на месте `spot` и оставляет его в карте кадра: рамку по состоянию
     /// (покой - `control`, под указателем - `dim`, фокус `look` - `accent` с мягким кольцом,
     /// ошибка - `error`), выделение на подложке, курсор - только в фокусе.
@@ -193,6 +227,28 @@ mod tests {
                 under: 0,
             }),
         }
+    }
+
+    #[test]
+    fn query_bar_is_a_field_with_a_rule_under_it() {
+        let mut painter = Painter::new();
+        let width = 300;
+        let mut pixels = vec![0; width * 40];
+        let canvas = &mut crate::paint::tests::whole(&mut pixels, width);
+        let spot = FieldSpot {
+            frame: None,
+            ..spot(200.0)
+        };
+        let input = Input {
+            text: "",
+            caret: Some(0),
+            selection: None,
+        };
+        painter.begin();
+        painter.query_bar(canvas, 1.0, spot, (Icon::Search, "Ветка"), input);
+        let hit = painter.hits().at((100.0, 10.0)).map(|hit| hit.role);
+        assert_eq!(hit, Some(Role::Input));
+        assert_eq!(pixels[27 * width + 100], painter.raised_hair());
     }
 
     #[test]

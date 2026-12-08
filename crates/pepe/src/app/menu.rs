@@ -1,6 +1,6 @@
 //! Всплывающие списки в редакторе: меню по правой кнопке и выбор из нескольких мест.
 
-use std::path::PathBuf;
+use std::{ffi::OsStr, path::PathBuf};
 
 use pepe_core::{Command, Cursor};
 use winit::keyboard::{Key, NamedKey};
@@ -209,7 +209,7 @@ pub(super) struct Item {
     pub(super) sub: String,
     /// Клавиша пункта меню.
     pub(super) key: String,
-    pub(super) sign: Option<paint::Sign>,
+    pub(super) sign: Option<paint::Sign<'static>>,
     /// `text` - строка кода места: участки подсветки и найденное имя (символы).
     pub(super) code: Option<(Vec<crate::syntax::Span>, (usize, usize))>,
     /// Виды места использования битами (`usage_kinds`); у строки без кода - ноль.
@@ -364,7 +364,13 @@ impl Menu {
                     sub: &item.sub,
                     key: &item.key,
                     marks: (&marks.0, &marks.1),
-                    sign: item.sign.unwrap_or(paint::Sign::None),
+                    sign: match &self.kind {
+                        Kind::Places { places, .. } => {
+                            let file = places.get(index).and_then(|(file, _)| file.file_name());
+                            paint::Sign::File(file.and_then(OsStr::to_str).unwrap_or_default())
+                        }
+                        _ => item.sign.unwrap_or(paint::Sign::None),
+                    },
                     code: (item.code.as_ref()).map(|(colors, found)| (colors.as_slice(), *found)),
                 }
             })
@@ -627,12 +633,9 @@ impl App {
                     true => format!(":{}", place.line + 1),
                     false => format!("{dir}:{}", place.line + 1),
                 };
-                let sign = paint::Sign::File(paint::file_icon(&name), paint::file_kind(&name));
-
                 Item {
                     text: name,
                     sub,
-                    sign: Some(sign),
                     ..Item::default()
                 }
             })

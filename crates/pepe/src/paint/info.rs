@@ -398,23 +398,9 @@ impl Painter {
         if height == 0 {
             return;
         }
-        let margin = MARGIN * scale;
-        let left = (at.0 as f32)
-            .min(canvas.area.width as f32 - width - margin)
-            .max(margin.min(canvas.area.width as f32 - width).max(0.0));
-        let away = (AWAY * scale) as i32;
-        let below = at.1 as i32 + away;
-        let line = super::line_height(scale) as i32;
-        let top = match below + height as i32 <= canvas.area.height as i32 {
-            true => below,
-            false => (at.1 as i32 - line - height as i32 - away).max(0),
-        };
-        let rect = Rect {
-            left,
-            top,
-            width,
-            height,
-        };
+        let away = ((AWAY * scale) as i32, MARGIN * scale);
+        let rect = super::float::anchor(scale, at, (width, height), canvas.area, away);
+        let Rect { left, top, .. } = rect;
         self.float(canvas, scale, rect, Lift::Low);
         self.hit(canvas, rect, Target::Info, Role::Area);
         let mut y = top;

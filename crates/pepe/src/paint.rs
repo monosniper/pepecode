@@ -61,7 +61,7 @@ pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, ROW as FORM_ROW, Spot, form_area};
 pub use hits::{Aim, Hits, Layer, Tip, Zone};
-pub use icons::{Icon, Size, file as file_icon, kind as file_kind};
+pub use icons::{Icon, Size, file as file_icon};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use modal::{Check, Dialog, Focus, ModalSpot, Role};
@@ -805,9 +805,11 @@ impl Painter {
         (self.favicon, self.favicon_scaled, self.logo_scaled) = (Some(picture), None, None);
     }
 
-    /// Цвет значка файла с именем `name`: цвет его типа из темы, у прочих - `plain`.
-    fn file_color(&self, name: &str, plain: u32) -> u32 {
-        icons::kind(name).map_or(plain, |kind| self.theme.files[kind as usize])
+    /// Значок типа файла с именем `name` и его цвет: цвет типа из темы, у прочих - `plain`.
+    fn file_sign(&self, name: &str, plain: u32) -> (Icon, u32) {
+        let color = icons::kind(name).map_or(plain, |kind| self.theme.files[kind as usize]);
+
+        (icons::file(name), color)
     }
 
     /// Задаёт файлы с замечаниями и есть ли среди них ошибка.

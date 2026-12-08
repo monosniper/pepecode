@@ -72,6 +72,16 @@ impl<'a> Canvas<'a> {
         &mut self.pixels[start..start + self.area.width]
     }
 
+    /// Весь холст от его левого верхнего угла.
+    pub(super) fn whole(&self) -> super::Rect {
+        super::Rect {
+            left: 0.0,
+            top: 0,
+            width: self.area.width as f32,
+            height: self.area.height,
+        }
+    }
+
     /// Прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом `fill` в
     /// рамке толщиной в пиксель цветом `border`.
     pub(super) fn framed(

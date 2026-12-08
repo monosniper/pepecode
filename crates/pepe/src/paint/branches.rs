@@ -1,14 +1,13 @@
 //! Окошко выбора ветки под кнопкой ветки в заголовке: строка набора, группы веток, подвал.
 
+use super::Icon;
 use super::{
     Canvas, Face, FieldSpot, Input, Layer, Painter, Rect, Target,
-    field::Look,
     float::{FOOT, Lift},
     hits::Role,
     list::{ListRow, Mark, NOTHING, Under, list_part, visible_rows},
     size,
 };
-use super::{Icon, Size};
 
 /// Окошко при масштабе 1 (доска "Ветки"): ширина, строка набора, строка списка, шапка группы,
 /// наибольшее число видимых строк, отступ списка от краёв.
@@ -110,37 +109,8 @@ impl Painter {
         let rect = frame.rect;
         let canvas = &mut canvas.above(Layer::Popup);
         self.float(canvas, scale, rect, Lift::High);
-        // Строка набора: значок ветки, поле, черта под ней.
-        let query = size(QUERY, scale);
-        let icon = rect.left + 14.0 * scale;
-        let icon_top = Size::S16.top(rect.top, query, scale);
-        self.icons.draw(
-            canvas,
-            scale,
-            Icon::Branch,
-            Size::S16,
-            (icon, icon_top),
-            theme.dim,
-        );
         let spot = self.branches_field(scale, area, (view.left, view.lines.len()));
-        if view.input.text.is_empty() {
-            let hint = (spot.text.0, Face::Body.centered(rect.top, query, scale));
-            self.write(canvas, scale, Face::Body, "Ветка", hint, theme.dim);
-        }
-        let look = Look {
-            id: 0,
-            focus: true,
-            error: false,
-        };
-        self.input_field(canvas, scale, spot, view.input, look);
-        let ring = size(1.0, scale);
-        canvas.fill(
-            rect.left,
-            rect.right(),
-            rect.top + (query - ring) as i32,
-            ring,
-            self.raised_hair(),
-        );
+        self.query_bar(canvas, scale, spot, (Icon::Branch, "Ветка"), view.input);
         // Список.
         let row = size(ROW, scale);
         let sides = (rect.left + INSET * scale, rect.right() - INSET * scale);
