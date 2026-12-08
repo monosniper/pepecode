@@ -2,7 +2,11 @@
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Face, Painter, blend, line_height};
+use super::{
+    Face, Painter,
+    kit::{Area, Canvas, blend},
+    line_height,
+};
 use crate::blame::{Blames, date};
 
 /// Отступы подписей от краёв колонки и между автором и датой.

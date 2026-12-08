@@ -1,4 +1,5 @@
-//! Значки интерфейса и типов файлов: набор ДС (`set`), растр со сглаживанием и его кэш.
+//! Значки интерфейса и типов файлов: набор ДС (`set`), растр со сглаживанием и его кэш; значок
+//! типа файла с цветом (`file_sign`), значок на плашке (`icon_badge`).
 
 mod set;
 
@@ -9,10 +10,11 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 pub use set::Icon;
 
 use super::{Canvas, blend};
+use crate::paint::size;
 use crate::theme::FileKind;
 
 /// Часть рисунка: путь SVG в сетке мастера, обведённый линией или залитый.
-pub(super) enum Part {
+pub(in crate::paint) enum Part {
     Line(&'static str),
     Fill(&'static str),
 }
@@ -38,7 +40,7 @@ impl Size {
 
     /// Сторона значка в пикселях.
     pub(crate) fn side(self, scale: f32) -> usize {
-        super::size(self.spec().0, scale)
+        crate::paint::size(self.spec().0, scale)
     }
 
     /// Сторона значка в пикселях для раскладки рядом с текстом.
@@ -54,14 +56,14 @@ impl Size {
 
 /// Растры значков при одном масштабе: доли покрытия по строкам квадрата со стороной значка.
 #[derive(Default)]
-pub(super) struct Rasters {
+pub(in crate::paint) struct Rasters {
     scale: f32,
     done: HashMap<(Icon, Size), Vec<u8>>,
 }
 
 impl Rasters {
     /// Растр значка `icon` мастера `size` при масштабе `scale`; масштаб сменился - кэш пустеет.
-    pub(super) fn get(&mut self, icon: Icon, size: Size, scale: f32) -> &[u8] {
+    pub(in crate::paint) fn get(&mut self, icon: Icon, size: Size, scale: f32) -> &[u8] {
         if self.scale != scale {
             *self = Self {
                 scale,
@@ -76,7 +78,7 @@ impl Rasters {
 impl Rasters {
     /// Единственное рисование значка: значок `icon` мастера `size` цветом `color` от точки `at`
     /// (левый край округляется до пикселя: линии набора стоят на сетке).
-    pub(super) fn draw(
+    pub(in crate::paint) fn draw(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -253,6 +255,36 @@ fn entry(name: &str) -> Option<&'static Entry> {
     let by_name = BY_NAME.iter().find(|(names, ..)| known(names, whole));
 
     by_name.or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| known(extensions, extension)))
+}
+
+/// Плашка значка (надпись посреди просмотра, карточка архива).
+pub(in crate::paint) const BADGE: f32 = 36.0;
+
+impl crate::paint::Painter {
+    /// Значок типа файла с именем `name` и его цвет: цвет типа из темы, у прочих - `plain`.
+    pub(in crate::paint) fn file_sign(&self, name: &str, plain: u32) -> (Icon, u32) {
+        let color = kind(name).map_or(plain, |kind| self.theme.files[kind as usize]);
+
+        (file(name), color)
+    }
+
+    /// Значок `icon` цвета `tint` посередине плашки `BADGE` с левым верхним углом `at`.
+    pub(in crate::paint) fn icon_badge(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (left, top): (f32, i32),
+        (icon, tint): (Icon, u32),
+    ) {
+        let badge = size(BADGE, scale);
+        let edge = (left, left + badge as f32);
+        canvas.round(edge, top, badge, 6.0 * scale, self.theme.hover);
+        let at = (
+            left + (badge as f32 - Size::S20.width(scale)) / 2.0,
+            Size::S20.top(top, badge, scale),
+        );
+        self.icons.draw(canvas, scale, icon, Size::S20, at, tint);
+    }
 }
 
 #[cfg(test)]

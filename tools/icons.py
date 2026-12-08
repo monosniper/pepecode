@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Собирает значки набора ДС, нужные редактору, в crates/ui/src/paint/icons/set.rs: перечисление
+"""Собирает значки набора ДС, нужные редактору, в crates/ui/src/paint/kit/icons/set.rs: перечисление
 `Icon` и рисунки мастеров 16, 12 и 20 путями SVG. Овалы, круги и прямоугольники переводятся в пути,
 залитые части (`fill="currentColor" stroke="none"`) помечаются `Fill`.
 
@@ -24,7 +24,7 @@ NAMES = [
     "logo-swift", "logo-symfony", "logo-toml", "logo-typescript", "logo-vuedotjs", "logo-yaml",
 ]
 MASTERS = [("S16", "icons.json"), ("S12", "icons12.json"), ("S20", "icons20.json")]
-TARGET = pathlib.Path(__file__).resolve().parent.parent / "crates/ui/src/paint/icons/set.rs"
+TARGET = pathlib.Path(__file__).resolve().parent.parent / "crates/ui/src/paint/kit/icons/set.rs"
 
 
 def num(value):

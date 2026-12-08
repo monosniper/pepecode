@@ -4,7 +4,7 @@ use std::{borrow::Cow, collections::HashMap};
 
 use cosmic_text::FontSystem;
 
-use super::{Face, Laid, Painter, shape_with};
+use crate::paint::{Face, Laid, Painter, shape_with};
 
 /// Число подписей, после которого кэш подписей сбрасывается.
 const LABELS: usize = 2048;
@@ -24,19 +24,19 @@ pub(crate) struct Labels {
 
 impl Labels {
     /// Начался новый кадр.
-    pub(super) fn next_frame(&mut self) {
+    pub(in crate::paint) fn next_frame(&mut self) {
         self.frame += 1;
     }
 
     /// Забывает подписи начертания `face`: его кегль сменился.
-    pub(super) fn forget(&mut self, face: Face) {
+    pub(in crate::paint) fn forget(&mut self, face: Face) {
         self.laid[face as usize].clear();
     }
 }
 
 /// Разложенная начертанием `face` подпись `text` из кэша; строка ключа выделяется только при
 /// промахе.
-pub(super) fn label<'a>(
+pub(in crate::paint) fn label<'a>(
     labels: &'a mut Labels,
     fonts: &mut FontSystem,
     face: Face,
@@ -73,7 +73,7 @@ pub(super) fn label<'a>(
 impl Painter {
     /// Подпись `text` начертанием `face`, укороченная с многоточием до ширины `room`; длина
     /// подбирается делением пополам.
-    pub(super) fn fit<'a>(
+    pub(in crate::paint) fn fit<'a>(
         &mut self,
         face: Face,
         text: &'a str,
@@ -98,7 +98,7 @@ impl Painter {
     }
 
     /// Подпись `text`, укороченная с начала многоточием до ширины `room`: у пути важен конец.
-    pub(super) fn fit_start<'a>(
+    pub(in crate::paint) fn fit_start<'a>(
         &mut self,
         face: Face,
         text: &'a str,

@@ -4,8 +4,9 @@
 use std::sync::{Arc, Weak};
 
 use super::{
-    Canvas, Face, Icon, Layer, Painter, Rect, Size, Target, blend, button::Ghost, float::Lift,
-    hits::Role, size,
+    Face, Painter, Rect,
+    kit::{Canvas, Ghost, Icon, Layer, Lift, Role, Size, Target, blend},
+    size,
 };
 use crate::picture::Picture;
 

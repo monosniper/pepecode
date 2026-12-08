@@ -2,8 +2,9 @@
 //! разметке Markdown.
 
 use super::{
-    Canvas, Face, Icon, Layer, Painter, Rect, Size, Target, draw_slanted, draw_tinted, float::Lift,
-    hits::Role, size,
+    Face, Painter, Rect, draw_slanted, draw_tinted,
+    kit::{Canvas, Icon, Layer, Lift, Role, Size, Target},
+    size,
 };
 use crate::{
     markdown::{Block, Kind},
@@ -399,7 +400,7 @@ impl Painter {
             return;
         }
         let away = ((AWAY * scale) as i32, MARGIN * scale);
-        let rect = super::float::anchor(scale, at, (width, height), canvas.area, away);
+        let rect = super::kit::anchor(scale, at, (width, height), canvas.area, away);
         let Rect { left, top, .. } = rect;
         self.float(canvas, scale, rect, Lift::Low);
         self.hit(canvas, rect, Target::Info, Role::Area);
@@ -450,7 +451,7 @@ impl Painter {
                     for (index, row) in code.iter().enumerate() {
                         let top = part_top + pad_y as i32 + (index * mono) as i32;
                         let tint = Some((row.colors.as_slice(), 0, &theme));
-                        let laid = super::labels::label(
+                        let laid = super::kit::label(
                             &mut self.labels,
                             &mut self.fonts,
                             Face::Mono,
@@ -482,7 +483,7 @@ impl Painter {
         let text = piece.text.trim_end();
         let mut x = at.0 + piece.x;
         let top = face.centered(at.1, body, scale);
-        let laid = super::labels::label(&mut self.labels, &mut self.fonts, face, text, scale);
+        let laid = super::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
         let width = laid.width;
         let (color, slant) = match &piece.look {
             Look::Plain => (theme.muted, ROMAN),
@@ -499,7 +500,7 @@ impl Painter {
             canvas.round((x, x + width + 2.0 * pad), high, tall, 3.0 * scale, fill);
             x += pad;
         }
-        let laid = super::labels::label(&mut self.labels, &mut self.fonts, face, text, scale);
+        let laid = super::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
         draw_slanted(
             canvas,
             (&mut self.fonts, &mut self.glyphs),

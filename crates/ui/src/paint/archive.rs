@@ -2,12 +2,9 @@
 //! с шапкой "Имя / Размер".
 
 use super::{
-    Area, Canvas, Face, Icon, Notice, Painter, Rect, Size, Target,
-    button::{Fill, Solid},
-    hits::Role,
-    list::visible_rows,
+    Face, Notice, Painter, Rect,
+    kit::{Area, BADGE, Canvas, Fill, Icon, Role, Size, Solid, Target, visible_rows},
     row_height, size,
-    viewer::BADGE,
 };
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).

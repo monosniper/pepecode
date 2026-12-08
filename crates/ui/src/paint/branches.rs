@@ -1,11 +1,11 @@
 //! Окошко выбора ветки под кнопкой ветки в заголовке: строка набора, группы веток, подвал.
 
-use super::Icon;
 use super::{
-    Canvas, Face, FieldSpot, Input, Layer, Painter, Rect, Target,
-    float::{FOOT, Lift},
-    hits::Role,
-    list::{ListRow, Mark, NOTHING, Under, list_part, visible_rows},
+    Face, Painter, Rect,
+    kit::{
+        Canvas, FOOT, FieldSpot, Icon, Input, Layer, Lift, ListRow, Mark, NOTHING, Role, Target,
+        Under, list_part, visible_rows,
+    },
     size,
 };
 

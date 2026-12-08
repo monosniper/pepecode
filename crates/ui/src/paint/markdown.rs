@@ -5,7 +5,11 @@ use std::{collections::HashMap, sync::Arc};
 
 use pepe_core::Editor;
 
-use super::{Area, Canvas, Font, Laid, Painter, draw_slanted, shape_font};
+use super::{
+    Font, Laid, Painter, draw_slanted,
+    kit::{Area, Canvas},
+    shape_font,
+};
 use crate::{
     markdown::{Block, CELL, Kind, Style},
     theme::{BOLD, ITALIC, ROMAN},

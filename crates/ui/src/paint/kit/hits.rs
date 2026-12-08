@@ -7,10 +7,82 @@ use std::sync::Arc;
 
 use winit::window::{CursorIcon, ResizeDirection};
 
-use super::{Area, Canvas, Layout, Painter, Rect, Target, chrome::SPACE};
+use super::{Area, Canvas};
+use crate::paint::{
+    Button, HeadSpot, Layout, ModalSpot, Painter, PopupSpot, Rect, form, layout::SPACE,
+};
 
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
+
+/// Элемент карты попаданий кадра: что под указателем подсвечено и что сработает при нажатии.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Target {
+    #[default]
+    Nothing,
+    /// Часть окна целиком.
+    Zone(Zone),
+    /// Сегмент или кнопка шапки панели файлов.
+    Head(HeadSpot),
+    /// Строка дерева или списка панели, номер в дереве или списке.
+    Row(usize),
+    /// Вкладка; `true` - указатель на её знаке закрытия.
+    Tab(usize, bool),
+    /// Кнопка настроек внизу панели.
+    Footer,
+    /// Кнопка "Файлы" на полоске спрятанной панели.
+    Rail,
+    /// Значок приложения на пустом редакторе: под указателем цветной, не нажимается.
+    Logo,
+    /// Строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
+    Welcome(usize),
+    /// Пункт пустого редактора проекта, номер в `EMPTY_KEYS`.
+    Empty(usize),
+    /// Место модального окошка.
+    Modal(ModalSpot),
+    /// Строка списка поиска по проекту.
+    Line(usize),
+    /// Кнопка окошка поиска по файлу: 0 - к предыдущему, 1 - к следующему, 2 - закрыть.
+    Find(usize),
+    /// Кнопка распаковки во вкладке архива.
+    Unpack,
+    /// Кнопка масштаба картинки: 0 - мельче, 1 - вписать или 100%, 2 - крупнее, 3 - вписать.
+    Zoom(usize),
+    /// Кнопка полосы над просмотром.
+    Bar(usize),
+    /// Кнопка проигрывания видео.
+    Play,
+    /// Миниатюра страницы PDF.
+    Thumb(usize),
+    /// Знак реализаций или перехода к методу интерфейса у строки файла с этим номером.
+    Sign(usize),
+    /// Знак свёртки у строки файла с этим номером.
+    Fold(usize),
+    /// Плашка свёрнутого у строки файла с этим номером.
+    Plate(usize),
+    /// Место во всплывающем списке.
+    Popup(PopupSpot),
+    /// Место на экране настроек.
+    Form(form::Spot),
+    /// Кнопка заголовка окна.
+    Title(Button),
+    /// Текст предпросмотра окошка поиска по проекту.
+    Peek,
+    /// Карточка подсказки о слове.
+    Info,
+    /// Текст редактора с клавишами: текст, колонка номеров и знаков.
+    Text,
+    /// Полоса прокрутки редактора.
+    Scrollbar,
+    /// Отметка замечаний у строки с этим номером на полосе прокрутки.
+    Mark(usize),
+    /// Картинка во вкладке: её тянут.
+    Picture,
+    /// Ссылка в описании подсказки о слове, по порядку.
+    InfoLink(usize),
+    /// Поле ввода: на экране настроек - номер его строки, в остальных местах поле одно, 0.
+    Field(usize),
+}
 
 /// Слой элемента: верхний слой закрывает нижние, в слое - нарисованный позже.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -229,12 +301,18 @@ impl Painter {
     /// Оставляет в карте кадра элемент `target` роли `role` на месте `rect` холста `canvas`, в
     /// его слое: видимая в холсте часть, в пикселях окна. При отрисовке другой панели элементы
     /// не оставляются: она вся - одно место.
-    pub(super) fn hit(&mut self, canvas: &Canvas, rect: Rect, target: Target, role: Role) {
+    pub(in crate::paint) fn hit(
+        &mut self,
+        canvas: &Canvas,
+        rect: Rect,
+        target: Target,
+        role: Role,
+    ) {
         self.put(canvas, rect, (target, role, false), None);
     }
 
     /// То же для элемента, отключённого при `disabled`.
-    pub(super) fn hit_off(
+    pub(in crate::paint) fn hit_off(
         &mut self,
         canvas: &Canvas,
         rect: Rect,
@@ -246,7 +324,7 @@ impl Painter {
     }
 
     /// То же с подсказкой `tip`.
-    pub(super) fn hit_tip(
+    pub(in crate::paint) fn hit_tip(
         &mut self,
         canvas: &Canvas,
         rect: Rect,
@@ -258,7 +336,7 @@ impl Painter {
     }
 
     /// Подсказка `tip` к последнему оставленному в карте элементу, если это `target`.
-    pub(super) fn tip(&mut self, target: Target, tip: Tip) {
+    pub(in crate::paint) fn tip(&mut self, target: Target, tip: Tip) {
         if let Some(hit) = self.hits.hits.last_mut().filter(|hit| hit.target == target) {
             hit.tip = Some(tip);
         }
@@ -300,7 +378,7 @@ impl Painter {
     }
 
     /// Поверхность окошка или списка на месте `rect`: под ней ничего не наводится.
-    pub(super) fn surface(&mut self, canvas: &Canvas, rect: Rect) {
+    pub(in crate::paint) fn surface(&mut self, canvas: &Canvas, rect: Rect) {
         self.hit(canvas, rect, Target::Zone(Zone::Float), Role::Area);
     }
 
@@ -381,7 +459,7 @@ impl Painter {
         if layout.other.width > 0 {
             zones.push((area(layout.other), Zone::Other));
         }
-        if let Some((from, gap)) = super::pane_gap(layout) {
+        if let Some((from, gap)) = crate::paint::pane_gap(layout) {
             let rect = Rect {
                 left: from as f32,
                 width: gap as f32,
@@ -556,7 +634,7 @@ mod tests {
         let canvas = Canvas::new(&mut pixels, 40, area);
         painter.zone(&canvas, Zone::Title, Role::Area);
         painter.hit(&canvas, rect(0.0, 0, 40.0, 20), Target::Row(0), Role::Item);
-        let button = Target::Title(super::super::Button::Branch);
+        let button = Target::Title(crate::paint::Button::Branch);
         painter.hit_off(&canvas, rect(0.0, 0, 20.0, 20), button, Role::Button, true);
         painter.hit_off(
             &canvas,
@@ -693,5 +771,33 @@ mod tests {
         painter.regions(&mut canvas, 1.0, &layout, true);
         assert_eq!(zone(&painter, 15.0, middle), Some(Zone::Rail));
         assert_eq!(zone(&painter, 33.0, middle), Some(Zone::Pane));
+    }
+
+    #[test]
+    fn tip_goes_only_to_the_element_just_left() {
+        let mut painter = Painter::new();
+        let mut pixels = vec![0; 100 * 40];
+        let canvas = crate::paint::tests::whole(&mut pixels, 100);
+        let rect = Rect {
+            left: 0.0,
+            top: 0,
+            width: 20.0,
+            height: 20,
+        };
+        painter.begin();
+        painter.hit(
+            &canvas,
+            rect,
+            Target::Footer,
+            crate::paint::kit::Role::Button,
+        );
+        let tip = Tip::Button {
+            name: "a",
+            key: "b",
+        };
+        painter.tip(Target::Rail, tip.clone());
+        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, None);
+        painter.tip(Target::Footer, tip.clone());
+        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, Some(tip));
     }
 }
