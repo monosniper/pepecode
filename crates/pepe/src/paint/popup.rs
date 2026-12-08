@@ -493,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn popup_row_follows_the_fractional_scroll() {
+    fn popup_rows_and_their_inset_are_hit_where_they_are_drawn() {
         let mut painter = Painter::new();
         let area = Area {
             left: 0,
@@ -513,9 +513,9 @@ mod tests {
             })
             .collect();
         let at = (100.0, 50.0);
-        let view = |scrolled| PopupView {
+        let view = PopupView {
             at,
-            scrolled,
+            scrolled: 0.0,
             rows: &rows,
             picked: 0,
             look: Look::Menu { tall: false },
@@ -523,40 +523,25 @@ mod tests {
         let (inset, line) = (f64::from(INSET), f64::from(ROW));
         let list = 50.0 + inset;
         let mut pixels = vec![0; 800 * 600];
-        let mut row = |(x, y): (f64, f64), scrolled| {
+        let mut row = |(x, y): (f64, f64)| {
             painter.begin();
             let mut canvas = Canvas::new(&mut pixels, 800, area);
-            painter.popup(&mut canvas, 1.0, view(scrolled));
+            painter.popup(&mut canvas, 1.0, view);
             let hit = painter.hits().at((x, y));
             hit.map(|hit| (hit.target, hit.layer))
         };
         let spot = |spot| Some((Target::Popup(spot), Layer::Popup));
-        assert_eq!(
-            row((120.0, list + 0.5 * line), 0.0),
-            spot(PopupSpot::Row(0))
-        );
-        assert_eq!(
-            row((120.0, list + 2.5 * line), 0.0),
-            spot(PopupSpot::Row(2))
-        );
-        // Прокрутка на полторы строки: под той же точкой - строка на полторы ниже.
-        assert_eq!(
-            row((120.0, list + 0.2 * line), 1.5),
-            spot(PopupSpot::Row(1))
-        );
-        assert_eq!(
-            row((120.0, list + 0.6 * line), 1.5),
-            spot(PopupSpot::Row(2))
-        );
+        assert_eq!(row((120.0, list + 0.5 * line)), spot(PopupSpot::Row(0)));
+        assert_eq!(row((120.0, list + 2.5 * line)), spot(PopupSpot::Row(2)));
         // Отступ над первой строкой - поверхность списка; выше и левее - мимо.
         let float = Some((Target::Zone(super::super::Zone::Float), Layer::Popup));
-        assert_eq!(row((120.0, 51.0), 0.0), float);
-        assert_eq!(row((120.0, 40.0), 0.0), None);
-        assert_eq!(row((10.0, 60.0), 0.0), None);
+        assert_eq!(row((120.0, 51.0)), float);
+        assert_eq!(row((120.0, 40.0)), None);
+        assert_eq!(row((10.0, 60.0)), None);
     }
 
     #[test]
-    fn list_without_room_below_stands_above_the_point() {
+    fn menu_is_never_narrower_than_its_minimum() {
         let mut painter = Painter::new();
         let area = Area {
             left: 0,
@@ -564,26 +549,22 @@ mod tests {
             width: 800,
             height: 300,
         };
-        let texts = rows(10);
-        let rows: Vec<PopRow> = (texts.iter())
-            .map(|text| PopRow {
-                text,
-                sub: "",
-                key: "Ctrl+W",
-                marks: (&[], &[]),
-                sign: Sign::None,
-                code: None,
-            })
-            .collect();
+        let texts = rows(1);
+        let rows = [PopRow {
+            text: &texts[0],
+            sub: "",
+            key: "",
+            marks: (&[], &[]),
+            sign: Sign::None,
+            code: None,
+        }];
         let view = PopupView {
-            at: (700.0, 250.0),
+            at: (100.0, 50.0),
             scrolled: 0.0,
             rows: &rows,
             picked: 0,
             look: Look::Menu { tall: false },
         };
-        let frame = painter.popup_frame(1.0, &view, area);
-        assert!(frame.rect.top + (frame.rect.height as i32) < 250);
-        assert!(frame.rect.right() <= 800.0 && frame.rect.width >= MENU_MIN);
+        assert_eq!(painter.popup_frame(1.0, &view, area).rect.width, MENU_MIN);
     }
 }

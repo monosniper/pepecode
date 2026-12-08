@@ -725,7 +725,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finder_rows_follow_the_fractional_scroll_and_the_window_covers_the_editor() {
+    fn finder_rows_are_hit_where_they_are_drawn_and_the_window_covers_the_editor() {
         let mut painter = Painter::new();
         let (width, height) = (1300, 800);
         let area = Area {
@@ -745,13 +745,13 @@ mod tests {
             dir: "src",
             count: 1,
         };
-        let mut grep = |painter: &mut Painter, top| {
+        let mut grep = |painter: &mut Painter| {
             let view = GrepView {
                 input,
                 focus: true,
                 count: 100,
                 row_at: &row,
-                top,
+                top: 0.0,
                 picked: 0,
                 status: "",
                 empty: "",
@@ -770,7 +770,7 @@ mod tests {
         let x = f64::from(frame.list.left) + 50.0;
         let at =
             |painter: &Painter, (x, y): (f64, f64)| painter.hits().at((x, y)).map(|hit| hit.target);
-        grep(&mut painter, 0.0);
+        grep(&mut painter);
         assert_eq!(at(&painter, (x, list + 0.5 * line)), Some(Target::Line(0)));
         assert_eq!(at(&painter, (x, list + 1.5 * line)), Some(Target::Line(1)));
         // Шапка - поверхность окна; мимо окна затемнённый редактор не наводится, но остаётся
@@ -779,9 +779,6 @@ mod tests {
         assert_eq!(at(&painter, head), Some(Target::Zone(Zone::Float)));
         assert_eq!(at(&painter, (1.0, list)), Some(Target::Nothing));
         assert_eq!(painter.hits().zone((1.0, list)), Some(Zone::Pane));
-        // Прокрутка на 2.5 строки: под той же точкой - строка на 2.5 ниже.
-        grep(&mut painter, 2.5);
-        assert_eq!(at(&painter, (x, list + 0.6 * line)), Some(Target::Line(3)));
         assert_eq!(
             painter.hits().at((x, list)).map(|hit| hit.layer),
             Some(Layer::Modal)

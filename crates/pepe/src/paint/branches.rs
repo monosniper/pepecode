@@ -209,7 +209,7 @@ mod tests {
         }
         let mut lines: Vec<BranchLine> = vec![BranchLine::Group("Локальные")];
         lines.extend((0..9).map(|_| BranchLine::Branch("main", false, &[])));
-        let view = |top| BranchesView {
+        let view = BranchesView {
             left: 150.0,
             input: Input {
                 text: "",
@@ -217,11 +217,11 @@ mod tests {
                 selection: None,
             },
             lines: &lines,
-            top,
+            top: 0.0,
             picked: 0,
             counter: "веток: 9",
         };
-        painter.branches(&mut canvas, 1.0, view(0.0));
+        painter.branches(&mut canvas, 1.0, view);
         let at =
             |painter: &Painter, x: f64, y: f64| painter.hits().at((x, y)).map(|hit| hit.target);
         // Окошко под кнопкой с левым краем 150: строки 24 под строкой набора 40 и отступом 4.
@@ -243,9 +243,5 @@ mod tests {
         assert_eq!(at(&painter, 200.0, foot), float);
         assert_eq!(at(&painter, 100.0, 50.0), Some(Target::Row(2)));
         assert_eq!(at(&painter, 200.0 + 420.0, 50.0), Some(Target::Row(2)));
-        // Прокрученный список: под первой видимой строкой - строка верха.
-        painter.begin();
-        painter.branches(&mut canvas, 1.0, view(5.0));
-        assert_eq!(at(&painter, 200.0, 49.0), Some(Target::Line(5)));
     }
 }

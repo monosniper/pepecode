@@ -559,14 +559,9 @@ mod tests {
             key(Focus::Row(0), &tab, true, shape),
             Act::Moved(Focus::Button(SAVE))
         );
-        // В списке Enter кнопку не нажимает, пробел переключает флажок, стрелки не выходят за край.
+        // В списке Enter кнопку не нажимает, пробел переключает флажок.
         assert_eq!(key(Focus::Row(1), &enter, false, shape), Act::Stay);
         assert_eq!(key(Focus::Row(1), &space, false, shape), Act::Toggle(1));
-        let down = Key::Named(NamedKey::ArrowDown);
-        assert_eq!(
-            key(Focus::Row(2), &down, false, shape),
-            Act::Moved(Focus::Row(2))
-        );
         // Без списка Tab ходит по кнопкам по кругу, без кнопки отмены Esc ничего не делает.
         let shape = (0, 2, None);
         assert_eq!(

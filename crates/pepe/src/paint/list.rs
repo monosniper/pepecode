@@ -296,6 +296,39 @@ mod tests {
     }
 
     #[test]
+    fn rows_of_the_list_part_are_hit_at_the_fractional_top_and_cut_by_the_part() {
+        let mut painter = Painter::new();
+        let width = 100;
+        let mut pixels = vec![0; width * 80];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+        let list = &mut list_part(&mut canvas, 20, 30);
+        for (index, y) in visible_rows(1.5, 10, 30, 100) {
+            let place = Rect {
+                left: 0.0,
+                top: y,
+                width: width as f32,
+                height: 10,
+            };
+            let row = ListRow {
+                hit: place,
+                fill: place,
+                target: Target::Line(index),
+                role: Role::Item,
+                mark: Mark::Plain,
+                under: Under::Raised,
+            };
+            painter.list_row(list, 1.0, row);
+        }
+        let at = |y| painter.hits().at((50.0, y)).map(|hit| hit.target);
+        // Верх на 1.5 строки: строка 1 видна нижней половиной, над частью и под ней - мимо.
+        assert_eq!(at(18.0), None);
+        assert_eq!(at(22.0), Some(Target::Line(1)));
+        assert_eq!(at(26.0), Some(Target::Line(2)));
+        assert_eq!(at(49.0), Some(Target::Line(4)));
+        assert_eq!(at(51.0), None);
+    }
+
+    #[test]
     fn row_fills_picked_shown_and_hovered_by_its_surface_and_leaves_its_place() {
         let mut painter = Painter::new();
         let theme = painter.theme;

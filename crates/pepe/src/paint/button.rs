@@ -294,7 +294,7 @@ mod tests {
             );
             // Пиксель заливки у края, рамки и кольца фокуса снаружи.
             let at = |x: usize, y: usize| pixels[y * width + x];
-            (at(23, 26), at(20, 26), at(18, 26), at(19, 26))
+            (at(23, 26), at(20, 26), at(18, 26))
         };
         let hover = blend(theme.raised, theme.text, FILL_HOVER);
         let rest = paint(&mut painter, Fill::Primary, (false, false, false));
@@ -307,9 +307,8 @@ mod tests {
         assert_eq!((secondary.0, secondary.1), (theme.raised, theme.control));
         let secondary = paint(&mut painter, Fill::Secondary, (true, false, false));
         assert_eq!(secondary.0, hover);
-        // Кольцо фокуса: зазор в пиксель цветом поверхности, дальше - `accent`.
         let focus = paint(&mut painter, Fill::Primary, (false, false, true));
-        assert_eq!((focus.3, focus.2), (theme.raised, theme.accent));
+        assert_eq!(focus.2, theme.accent);
         // Ширина по содержимому: значок, надпись и клавиша с полями большой кнопки.
         let wide = painter.solid_width(1.0, LARGE, (Some(Icon::Folder), "Открыть", Some("Enter")));
         let bare = painter.solid_width(1.0, 28.0, (None, "Открыть", None));

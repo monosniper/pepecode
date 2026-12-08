@@ -278,6 +278,10 @@ mod tests {
         // Заглавными набрано - точный регистр выше; строчными - регистр не важен.
         assert!(score("TOTP", "TOTPService") > score("TOTP", "TotpService"));
         assert_eq!(score("totp", "TOTPService"), score("totp", "TotpService"));
+        assert_eq!(
+            find("ABC", "abc").map(|found| found.letters()),
+            Some(vec![0, 1, 2])
+        );
         assert_eq!(score("аб", "аб"), score("ab", "ab"));
     }
 
