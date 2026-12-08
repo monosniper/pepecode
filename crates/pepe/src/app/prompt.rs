@@ -564,7 +564,7 @@ impl App {
     }
 
     /// Читает список файлов проекта в фоновом потоке; он приходит событием `Files`.
-    fn index(&mut self) {
+    pub(super) fn index(&mut self) {
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(Work::Searching);
         proxy.spawn(move || {

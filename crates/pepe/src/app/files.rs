@@ -348,6 +348,10 @@ impl App {
                     }
                     self.relist(new);
                 }
+                // Открытый поиск файла по имени ищет уже среди новых путей.
+                if !pairs.is_empty() && self.find.asking(&[Ask::File]) {
+                    self.index();
+                }
                 self.tree
                     .choose_all(pairs.into_iter().map(|(_, new)| new).collect());
                 match failed.is_empty() {
@@ -389,6 +393,14 @@ impl App {
             .filter(|node| node.open)
             .filter_map(|node| moved(&node.path, old, new));
         self.session.unfold.extend(opened);
+        // Найденное в панели ведёт к новому пути.
+        for hit in &mut self.find.hits {
+            if let super::prompt::Aim::File { path, .. } = &mut hit.aim
+                && let Some(moved) = moved(path, old, new)
+            {
+                *path = moved;
+            }
+        }
         for index in 0..self.tabs.len() {
             let path = self.tabs[index].buffer().path().to_owned();
             let Some(moved) = moved(&path, old, new) else {

@@ -704,4 +704,41 @@ mod tests {
         settle(&mut app, &events);
         assert!(dir.join("box копия 2").is_dir());
     }
+
+    #[test]
+    fn moved_folder_takes_its_tabs_open_folders_and_found_lines_along() {
+        use pepe_core::{Buffer, Editor, Entry};
+        let (dir, mut app, events) = project();
+        let inner = dir.join("box/inner");
+        fs::create_dir(&inner).unwrap();
+        fs::write(inner.join("b.rs"), "b").unwrap();
+        fs::create_dir(dir.join("dest")).unwrap();
+        app.tabs
+            .push(Editor::new(Buffer::open(&inner.join("b.rs")).unwrap()));
+        let folder = |name: &str| Entry {
+            name: name.into(),
+            dir: true,
+        };
+        app.tree.toggle(0);
+        app.tree.list(&dir.join("box"), vec![folder("inner")]);
+        app.tree.toggle(1);
+        let found = super::super::prompt::Hit::file("b.rs".into(), inner.join("b.rs"), None);
+        app.find.hits.push(found);
+        app.transfer(vec![dir.join("box")], dir.join("dest"), false);
+        settle(&mut app, &events);
+        let moved = dir.join("dest/box/inner/b.rs");
+        assert!(moved.exists());
+        assert_eq!(app.tabs[1].buffer().path(), moved);
+        // Раскрытые папки раскроются по новому пути, выбор - на перенесённой папке.
+        assert!(app.session.unfold.contains(&dir.join("dest/box")));
+        assert!(app.session.unfold.contains(&dir.join("dest/box/inner")));
+        app.tree.list(&dir, vec![folder("dest")]);
+        app.tree.toggle(0);
+        app.tree.list(&dir.join("dest"), vec![folder("box")]);
+        assert_eq!(app.tree.marked()[0].path, dir.join("dest/box"));
+        let super::super::prompt::Aim::File { path, .. } = &app.find.hits[0].aim else {
+            panic!("строка не о файле");
+        };
+        assert_eq!(*path, moved);
+    }
 }
