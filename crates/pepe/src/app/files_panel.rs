@@ -18,6 +18,9 @@ use winit::{
 use super::{App, Event, Work, layout, scale};
 use crate::paint;
 
+/// Доля высоты панели над строкой, которую показывают в дереве, если её не было видно.
+const SEEK_LEAD: f64 = 1.0 / 3.0;
+
 impl App {
     /// Читает каталог в фоновом потоке; содержимое приходит событием `Listed`.
     /// `quiet` - сверка с диском, о которой пользователь не просил: без подписи в строке
@@ -184,7 +187,7 @@ impl App {
         }
         // Клавиши показывают выбранную строку: оставшийся доезд колеса её не уносит.
         self.tree_glide.stop();
-        self.tree.reveal(self.tree_page());
+        self.tree.reveal(self.tree_page(), 0.0);
         self.blinked = Instant::now();
         self.redraw();
     }
@@ -214,8 +217,8 @@ impl App {
     }
 
     /// Показывает в дереве каталог или файл `path` проекта: панель показывается, каталоги над
-    /// ним и он сам раскрываются, строка выбирается, и дерево прокручивается к ней, как только
-    /// она появится.
+    /// ним и он сам раскрываются, строка выбирается и видна выбранной и без фокуса панели,
+    /// дерево прокручивается к ней, как только она появится.
     pub(super) fn show_in_tree(&mut self, path: PathBuf) {
         let root = self.tree.root().to_owned();
         if !self.has_project() || path == root || !path.starts_with(&root) {
@@ -238,6 +241,7 @@ impl App {
             .collect::<Vec<_>>();
         self.session.unfold.extend(dirs);
         self.tree.choose(path.clone());
+        self.session.found = Some(path.clone());
         self.session.seek = Some(path);
         self.unfold();
         self.seek_in_tree();
@@ -252,7 +256,7 @@ impl App {
         }
         self.session.seek = None;
         self.tree_glide.stop();
-        self.tree.reveal(self.tree_page());
+        self.tree.reveal(self.tree_page(), SEEK_LEAD);
     }
 
     /// Число строк дерева, помещающихся в панель файлов.
@@ -270,6 +274,9 @@ impl App {
 
     /// Клавиши переходят к панели файлов (`browsing`) или к редактору.
     pub(super) fn focus(&mut self, browsing: bool) {
+        if browsing {
+            self.session.found = None;
+        }
         if std::mem::replace(&mut self.browsing, browsing) != browsing {
             self.blinked = Instant::now();
             self.redraw();

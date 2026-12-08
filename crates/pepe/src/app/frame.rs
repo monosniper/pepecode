@@ -605,6 +605,7 @@ impl App {
             let edit = file_ops::tree_edit(self.find.prompt.as_ref(), &self.file_ops, &self.tree);
             let marks = paint::TreeMarks {
                 shown,
+                found: self.session.found.as_deref(),
                 focused: self.browsing,
                 changed: &self.review.reviewed,
                 drop: drop_row,

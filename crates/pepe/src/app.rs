@@ -704,8 +704,11 @@ impl ApplicationHandler<Event> for App {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
             Event::Listed(dir, Ok(entries), _) => {
                 // Каталог свернули, пока он читался: дерево не изменилось.
-                if !self.tree.list(&dir, entries) {
+                let Some(unread) = self.tree.list(&dir, entries) else {
                     return;
+                };
+                for dir in unread {
+                    self.list(dir, true);
                 }
                 // Показанный каталог отслеживается: его изменения сразу попадают в дерево.
                 self.watch(&dir);

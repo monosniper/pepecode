@@ -62,7 +62,8 @@ impl App {
             .nodes()
             .iter()
             .filter(|node| node.dir && node.open);
-        let mut text: Vec<u8> = dirs.flat_map(|node| line("dir", &node.path)).collect();
+        let dirs = dirs.map(|node| node.path.as_path()).chain(self.tree.kept());
+        let mut text: Vec<u8> = dirs.flat_map(|dir| line("dir", dir)).collect();
         let len = self.tabs.len();
         for (kind, right) in [("tab", false), ("side", true)] {
             let span = self.panes.span(right, len);
@@ -287,6 +288,8 @@ pub(super) struct Session {
     pub(super) unfold: HashSet<PathBuf>,
     /// Показываемое в дереве: к его строке дерево прокрутится, как только она появится.
     pub(super) seek: Option<PathBuf>,
+    /// Показанное в дереве: строка с подложкой выбранной и без фокуса панели, пока выбрана.
+    pub(super) found: Option<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
     pub(super) resumed: Option<PathBuf>,
     /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
@@ -316,6 +319,7 @@ impl Default for Session {
             touched: false,
             unfold: HashSet::new(),
             seek: None,
+            found: None,
             resumed: None,
             order: Vec::new(),
             cut: None,
