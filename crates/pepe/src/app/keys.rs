@@ -397,23 +397,27 @@ impl App {
                     self.apply_silently(Command::Delete(Motion::Left), Follow::Reveal);
                 }
             }
-            Exchange::CutLine if !self.editable() => {
+            Exchange::Line { cut: true } if !self.editable() => {
                 self.say("вырезать нельзя: текст этой вкладки сейчас не правится".into());
             }
-            Exchange::CutLine => {
+            Exchange::Line { cut } => {
                 let text = editor.line_text();
                 clipboard.copy(text.clone());
-                self.cut_line(text);
+                self.copy_line(text, cut);
             }
             Exchange::Busy => self.say(CLIPBOARD_BUSY.into()),
-            Exchange::Nothing => {}
         }
     }
 
-    /// Строка курсора `text` уже в буфере обмена: она удаляется и помечается строчной копией.
-    fn cut_line(&mut self, text: String) {
+    /// Строка курсора `text` уже в буфере обмена: она помечается строчной копией и при `cut`
+    /// удаляется, иначе выделяется.
+    fn copy_line(&mut self, text: String, cut: bool) {
         self.line_copy = Some(text);
-        self.apply_silently(Command::CutLine, Follow::Reveal);
+        match (cut, self.shown_tab()) {
+            (true, _) => self.apply_silently(Command::CutLine, Follow::Reveal),
+            (false, Some(editor)) => self.select_line(editor.cursor().line),
+            (false, None) => {}
+        }
     }
 
     /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
@@ -524,11 +528,12 @@ pub(super) enum Exchange {
     Copy {
         cut: bool,
     },
-    /// Вырезать строку курсора целиком: выделения нет.
-    CutLine,
+    /// Скопировать строку курсора целиком, `cut` - затем удалить её: выделения нет.
+    Line {
+        cut: bool,
+    },
     /// Сообщить, что буфер обмена занят.
     Busy,
-    Nothing,
 }
 
 /// Пока на запрос вставки нет ответа (`busy`), поток буфера обмена занят: копирование встало бы
@@ -536,10 +541,9 @@ pub(super) enum Exchange {
 pub(super) fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
     match (letter, busy, selected) {
         ('v', false, _) => Exchange::Paste,
-        ('v' | 'x', true, _) | (_, true, true) => Exchange::Busy,
+        (_, true, _) => Exchange::Busy,
         (_, false, true) => Exchange::Copy { cut: letter == 'x' },
-        ('x', false, false) => Exchange::CutLine,
-        (_, _, false) => Exchange::Nothing,
+        (_, false, false) => Exchange::Line { cut: letter == 'x' },
     }
 }
 
@@ -730,7 +734,7 @@ mod tests {
     #[test]
     fn line_cut_is_pasted_above_only_as_the_same_text() {
         let (mut app, _events) = with_tab("line.txt", "раз\nдва\n");
-        app.cut_line(app.tabs[0].line_text());
+        app.copy_line(app.tabs[0].line_text(), true);
         assert_eq!(text(&app), "два\n");
         app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
         app.pasted(Ok(Some("раз\n".into())));
@@ -743,6 +747,31 @@ mod tests {
         app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\n");
+    }
+
+    #[test]
+    fn copied_line_stays_selected_and_is_pasted_above() {
+        let (mut app, _events) = with_tab("line.txt", "раз\nдва\n");
+        app.apply_silently(
+            Command::Place {
+                cursor: pepe_core::Cursor { line: 0, column: 1 },
+                select: false,
+            },
+            Follow::Reveal,
+        );
+        app.copy_line(app.tabs[0].line_text(), false);
+        assert_eq!(text(&app), "раз\nдва\n");
+        assert_eq!(app.tabs[0].selected_text().as_deref(), Some("раз"));
+        app.apply_silently(
+            Command::Move {
+                motion: Motion::Lines(1),
+                select: false,
+            },
+            Follow::Reveal,
+        );
+        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasted(Ok(Some("раз\n".into())));
+        assert_eq!(text(&app), "раз\nраз\nдва\n");
     }
 
     #[test]
@@ -878,11 +907,12 @@ mod tests {
         assert_eq!(exchange('v', false, true), Exchange::Paste);
         assert_eq!(exchange('c', false, true), Exchange::Copy { cut: false });
         assert_eq!(exchange('x', false, true), Exchange::Copy { cut: true });
-        assert_eq!(exchange('x', false, false), Exchange::CutLine);
+        assert_eq!(exchange('x', false, false), Exchange::Line { cut: true });
+        assert_eq!(exchange('c', false, false), Exchange::Line { cut: false });
         assert_eq!(exchange('x', true, false), Exchange::Busy);
         assert_eq!(exchange('x', true, true), Exchange::Busy);
         assert_eq!(exchange('c', true, true), Exchange::Busy);
         assert_eq!(exchange('v', true, false), Exchange::Busy);
-        assert_eq!(exchange('c', true, false), Exchange::Nothing);
+        assert_eq!(exchange('c', true, false), Exchange::Busy);
     }
 }
