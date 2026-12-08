@@ -124,6 +124,8 @@ pub(super) enum Kind {
     },
     /// Недавние проекты; строка за ними - выбор папки.
     Projects(Vec<PathBuf>),
+    /// Меню недавнего проекта стартового экрана по правой кнопке.
+    Recent(PathBuf),
     /// Меню вкладки с этим номером по правой кнопке.
     Tab(usize),
     /// Меню строки дерева файлов по правой кнопке.
@@ -131,6 +133,9 @@ pub(super) enum Kind {
     /// Варианты дополнения.
     Completion(Completing),
 }
+/// Пункт меню и подсказка: убрать проект из недавних.
+const FORGET: &str = "Убрать из недавних";
+
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub(super) const FEW: usize = crate::paint::POPUP_ROWS;
 
@@ -220,6 +225,8 @@ pub(super) struct Item {
     pub(super) code: Option<(Vec<crate::syntax::Span>, (usize, usize))>,
     /// Виды места использования битами (`usage_kinds`); у строки без кода - ноль.
     pub(super) kinds: u8,
+    /// Недавний проект: у строки крестик "Убрать из недавних".
+    pub(super) forget: bool,
 }
 
 impl Item {
@@ -341,6 +348,16 @@ impl Menu {
         self.origin.get(row).copied()
     }
 
+    /// Строки `rows` вида `kind` вместо прежних: набранное остаётся, выбор - на том же
+    /// месте или на последней строке.
+    fn reload(&mut self, rows: Vec<Item>, kind: Kind) {
+        let picked = self.picked;
+        (self.all, self.kind) = (rows, kind);
+        self.refilter();
+        self.picked = picked.min(self.count().saturating_sub(1));
+        self.scroll.show(self.picked, FEW);
+    }
+
     /// Строки кода мест пришли: встают в свои строки, скрытые обращения через сам объект
     /// уходят из списка.
     pub(super) fn place_lines(&mut self, lines: Vec<PlaceLine>) {
@@ -378,6 +395,7 @@ impl Menu {
                         _ => item.sign.unwrap_or(paint::Sign::None),
                     },
                     code: (item.code.as_ref()).map(|(colors, found)| (colors.as_slice(), *found)),
+                    forget: item.forget,
                 }
             })
             .collect();
@@ -482,6 +500,20 @@ impl App {
     /// Щелчок по кнопке проекта в заголовке: недавние проекты (открываются в этом окне) и выбор
     /// папки (она открывается в новом окне).
     pub(super) fn project_menu(&mut self) {
+        let (rows, projects) = self.project_rows();
+        // Список встаёт под заголовком, у точки нажатия.
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let top = layout(surface.window(), self.split).title.height;
+        let at = (self.mouse.window.x, top as f64);
+        let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
+        menu.tall = true;
+        self.show_menu(menu);
+    }
+
+    /// Строки меню проекта: недавние проекты, кроме текущего, и выбор папки.
+    pub(super) fn project_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
         let root = self.tree.root();
         let recent = self
             .session
@@ -498,6 +530,7 @@ impl App {
                     text: name.unwrap_or_else(|| label.clone()),
                     sub: label.clone(),
                     sign: Some(paint::Sign::Icon(paint::Icon::Folder)),
+                    forget: true,
                     ..Item::default()
                 };
 
@@ -509,15 +542,53 @@ impl App {
             sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
             ..Item::plain("Открыть папку…", "Ctrl+O")
         });
-        // Список встаёт под заголовком, у точки нажатия.
-        let Some(surface) = &self.surface else {
+
+        (rows, projects)
+    }
+
+    /// Открытое меню проекта вслед за списком недавних.
+    pub(super) fn reload_project_menu(&mut self) {
+        if !(self.menu.as_ref()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
+            return;
+        }
+        let (rows, projects) = self.project_rows();
+        if let Some(menu) = &mut self.menu {
+            menu.reload(rows, Kind::Projects(projects));
+        }
+    }
+
+    /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню
+    /// у указателя.
+    pub(super) fn recent_menu(&mut self) {
+        let index = match self.mouse.hot {
+            paint::Target::Welcome(
+                paint::WelcomeSpot::Recent(index) | paint::WelcomeSpot::Forget(index),
+            ) => index,
+            _ => return,
+        };
+        let Some((root, _)) = self.session.recent.get(index) else {
             return;
         };
-        let top = layout(surface.window(), self.split).title.height;
-        let at = (self.mouse.window.x, top as f64);
-        let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
-        menu.tall = true;
-        self.show_menu(menu);
+        let kind = Kind::Recent(root.clone());
+        self.session.picked = index + 1;
+        let rows = vec![Item::plain(FORGET, "Delete")];
+        let at = (self.mouse.window.x, self.mouse.window.y);
+        self.show_menu(Menu::new(at, rows, kind).over_window());
+    }
+
+    /// Убирает из недавних проект строки `row` видимого меню проекта; у других строк и
+    /// других списков ничего не делает.
+    pub(super) fn forget_menu_row(&mut self, row: usize) {
+        let Some(menu) = &self.menu else {
+            return;
+        };
+        let root = match &menu.kind {
+            Kind::Projects(projects) => menu.original(row).and_then(|item| projects.get(item)),
+            _ => None,
+        };
+        if let Some(root) = root.cloned() {
+            self.forget_recent(&root);
+        }
     }
 
     /// Правая кнопка на вкладке: меню закрытия у указателя.
@@ -610,7 +681,7 @@ impl App {
     pub(super) fn menu_row(&self) -> Option<usize> {
         match self.menu_spot()? {
             paint::PopupSpot::Row(row) => Some(row),
-            paint::PopupSpot::Filter(_) => None,
+            paint::PopupSpot::Filter(_) | paint::PopupSpot::Forget(_) => None,
         }
     }
 
@@ -730,7 +801,7 @@ impl App {
         &mut self,
         key: &Key,
         text: Option<&str>,
-        physical: winit::keyboard::PhysicalKey,
+        (physical, repeat): (winit::keyboard::PhysicalKey, bool),
     ) {
         let held = self.mouse.modifiers.control_key() || self.mouse.modifiers.alt_key();
         let Some(menu) = &mut self.menu else {
@@ -748,6 +819,22 @@ impl App {
             && let Some(bit) = digit
         {
             return self.toggle_usage(bit);
+        }
+        // Delete в меню проекта и в меню недавнего проекта убирает проект из недавних.
+        if *key == Key::Named(NamedKey::Delete)
+            && matches!(menu.kind, Kind::Projects(_) | Kind::Recent(_))
+        {
+            let picked = menu.picked;
+            match &menu.kind {
+                _ if repeat => {}
+                Kind::Projects(_) => self.forget_menu_row(picked),
+                _ => {
+                    if let Some(menu) = self.menu.take() {
+                        self.choose_item(menu, None, false);
+                    }
+                }
+            }
+            return;
         }
         // Набранное, пока список открыт, - быстрый поиск по его строкам.
         match (key, text) {
@@ -794,6 +881,11 @@ impl App {
         match self.menu_spot() {
             Some(paint::PopupSpot::Filter(bit)) => {
                 self.toggle_usage(bit);
+
+                return true;
+            }
+            Some(paint::PopupSpot::Forget(row)) => {
+                self.forget_menu_row(row);
 
                 return true;
             }
@@ -866,6 +958,7 @@ impl App {
                 Some(root) => self.switch_project(root.clone()),
                 None => self.choose(),
             },
+            Kind::Recent(root) => self.forget_recent(&root),
             Kind::Places { mut places, .. } if item < places.len() => {
                 let (file, place) = places.swap_remove(item);
                 match aside {

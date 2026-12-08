@@ -23,7 +23,8 @@ mod icons;
 mod kbd;
 /// Кэш разложенных подписей интерфейса.
 mod labels;
-/// Список: каркас, строка (`list_row`), пустой список, строка кода (`code_in_row`), подвал.
+/// Список: каркас, строка (`list_row`) и её кнопка (`row_button`), пустой список, строка кода
+/// (`code_in_row`), подвал.
 mod list;
 
 pub(in crate::paint) use button::{Fill, Ghost, Solid};
@@ -42,4 +43,6 @@ pub use hits::{
 pub(in crate::paint) use icons::{BADGE, Rasters};
 pub use icons::{Icon, Size, file as file_icon};
 pub(in crate::paint) use labels::{Labels, label};
-pub(in crate::paint) use list::{FOOT, ListRow, Mark, NOTHING, Under, list_part, visible_rows};
+pub(in crate::paint) use list::{
+    FOOT, ListRow, Mark, NOTHING, ROW_BUTTON_ROOM, Under, list_part, visible_rows,
+};

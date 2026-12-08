@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use super::{
     Face, Painter, Rect,
     kit::{
-        Area, Canvas, EmptyItem, Fill, Ghost, Icon, ListRow, Mark, Role, Solid, Target, Under,
-        WelcomeSpot, blend,
+        Area, Canvas, EmptyItem, Fill, Ghost, Icon, ListRow, Mark, ROW_BUTTON_ROOM, Role, Solid,
+        Target, Tip, Under, WelcomeSpot, blend,
     },
     size,
     title::shrink,
@@ -29,6 +29,11 @@ const ROW: f32 = 52.0;
 const BOTTOM: f32 = 24.0;
 const OPEN: &str = "Открыть папку";
 const OPEN_KEY: &str = "Ctrl+O";
+/// Подсказка крестика недавнего проекта.
+pub(in crate::paint) const FORGET_TIP: Tip = Tip::Button {
+    name: "Убрать из недавних",
+    key: "· Delete",
+};
 
 /// Пустой редактор при масштабе 1: знак 56, промежутки между знаком, заголовком и сочетаниями
 /// 16, строки сочетаний 18 через 8, колонки через 24.
@@ -166,7 +171,8 @@ impl Painter {
     /// Рисует стартовый экран поверх пустого редактора: знак, кнопку "Открыть папку" и недавние
     /// проекты `recent` (путь и подпись); строка `picked` выбрана клавишами.
     /// В карте попаданий: кнопка "Открыть папку" - `WelcomeSpot::Open`, проекты -
-    /// `WelcomeSpot::Recent` с номером в `recent` (`Item`).
+    /// `WelcomeSpot::Recent` с номером в `recent` (`Item`), крестик у выбранного и под
+    /// указателем проекта - `WelcomeSpot::Forget` (`Button`, подсказка "Убрать из недавних").
     pub fn welcome(
         &mut self,
         canvas: &mut Canvas,
@@ -272,10 +278,17 @@ impl Painter {
                 under: Under::Ground,
             };
             let ink = self.list_row(canvas, scale, row);
+            let forget = (
+                Icon::X,
+                Target::Welcome(WelcomeSpot::Forget(index)),
+                FORGET_TIP,
+            );
+            let right = place.1 - 12.0 * scale;
+            self.row_button(canvas, scale, (&row, ink.fill, right), forget);
             let name = path
                 .file_name()
                 .map_or_else(|| label.clone(), |name| name.to_string_lossy().into_owned());
-            let room = place.1 - place.0 - 16.0 * scale;
+            let room = place.1 - place.0 - (16.0 + ROW_BUTTON_ROOM) * scale;
             let name = self.fit(Face::Strong, &name, room, scale).into_owned();
             self.write(
                 canvas,

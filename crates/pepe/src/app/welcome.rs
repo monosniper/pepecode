@@ -12,8 +12,8 @@ impl App {
     }
 
     /// Клавиша на стартовом экране: стрелки двигают выбор по видимым строкам, Enter открывает
-    /// выбранное.
-    pub(super) fn greet(&mut self, key: &Key) {
+    /// выбранное, Delete убирает выбранный проект из недавних (`repeat` - удержание, не убирает).
+    pub(super) fn greet(&mut self, key: &Key, repeat: bool) {
         let Some((area, scale)) = self.pane_frame() else {
             return;
         };
@@ -29,21 +29,37 @@ impl App {
                 self.session.picked = picked
             }
             Key::Named(NamedKey::Enter) => return self.accept(),
+            Key::Named(NamedKey::Delete) if !repeat => return self.forget_picked(),
             _ => return,
         }
         self.redraw();
     }
 
-    /// Нажатие на стартовом экране открывает строку под указателем.
+    /// Нажатие на стартовом экране открывает строку под указателем, крестик строки убирает
+    /// проект из недавних.
     pub(super) fn greet_click(&mut self) {
         let row = match self.mouse.hot {
             paint::Target::Welcome(paint::WelcomeSpot::Open) => 0,
             paint::Target::Welcome(paint::WelcomeSpot::Recent(index)) => index + 1,
+            paint::Target::Welcome(paint::WelcomeSpot::Forget(index)) => {
+                if let Some((root, _)) = self.session.recent.get(index) {
+                    self.forget_recent(&root.clone());
+                }
+                return;
+            }
             _ => return,
         };
         if row <= self.session.recent.len() {
             self.session.picked = row;
             self.accept();
+        }
+    }
+
+    /// Убирает из недавних проект выбранной строки стартового экрана.
+    pub(super) fn forget_picked(&mut self) {
+        let picked = self.session.picked.checked_sub(1);
+        if let Some((root, _)) = picked.and_then(|index| self.session.recent.get(index)) {
+            self.forget_recent(&root.clone());
         }
     }
 

@@ -82,21 +82,52 @@ impl App {
         self.heads();
         // Свои проверки проходят по области из настроек.
         self.check_scope();
-        // Запись недавних встаёт в цепочку записей сеанса: две смены проекта подряд не читают
-        // один и тот же прежний список. Ошибка записи работе не мешает.
-        let previous = self.session.writer.take();
-        self.session.writer = Some(thread::spawn(move || {
-            if let Some(previous) = previous {
-                let _ = previous.join();
-            }
-            let _ = remember(&root);
-        }));
+        self.rewrite_recent(move |listed| promote(&root, listed));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.title());
         }
         self.point();
         self.aim();
         self.redraw();
+    }
+
+    /// Убирает проект `root` из списка недавних - единственная точка (крестик строки, Delete,
+    /// пункт меню). Текущий проект не убирается, папка не трогается, файл списка пишется сразу.
+    /// Выбор стартового экрана и меню проекта встаёт на соседнюю строку.
+    pub(super) fn forget_recent(&mut self, root: &Path) {
+        let recent = &mut self.session.recent;
+        let Some(index) = recent.iter().position(|(path, _)| path == root) else {
+            return;
+        };
+        if root == self.tree.root() {
+            return;
+        }
+        recent.remove(index);
+        // Строка 0 стартового экрана - "Открыть папку", проекты - с первой.
+        let picked = &mut self.session.picked;
+        if *picked > index + 1 {
+            *picked -= 1;
+        }
+        *picked = (*picked).min(recent.len());
+        self.reload_project_menu();
+        let root = root.to_owned();
+        self.rewrite_recent(move |listed| without(&root, listed));
+        self.redraw();
+    }
+
+    /// Переписывает файл недавних: `change` получает прежний список и отдаёт новый. Запись
+    /// встаёт в цепочку записей сеанса: две правки подряд не читают один и тот же прежний
+    /// список. Ошибка записи работе не мешает.
+    fn rewrite_recent(&mut self, change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static) {
+        let previous = self.session.writer.take();
+        self.session.writer = Some(thread::spawn(move || {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            if let Some(store) = store() {
+                let _ = rewrite(&store, change);
+            }
+        }));
     }
 
     /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
@@ -170,8 +201,12 @@ impl App {
     }
 }
 
-/// Файл со списком недавних проектов: по пути в строке, последний открытый первым.
+/// Файл со списком недавних проектов: по пути в строке, последний открытый первым. Тесты
+/// его не читают и не пишут.
 fn store() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     Some(crate::dirs::state()?.join("recent"))
 }
 
@@ -196,17 +231,25 @@ fn parse(listed: &[u8]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Ставит проект первым в списке недавних.
-fn remember(root: &Path) -> io::Result<()> {
-    let Some(store) = store() else {
-        return Ok(());
-    };
-    let listed = fs::read(&store).unwrap_or_default();
+/// Переписывает файл недавних `store`: `change` получает прежний список и отдаёт новый.
+fn rewrite(store: &Path, change: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
+    let listed = fs::read(store).unwrap_or_default();
     if let Some(directory) = store.parent() {
         fs::create_dir_all(directory)?;
     }
 
-    crate::save::replace(&store, |writer| writer.write_all(&promote(root, &listed)))
+    crate::save::replace(store, |writer| writer.write_all(&change(&listed)))
+}
+
+/// Список недавних проектов без `root`.
+fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::new();
+    for path in parse(listed).into_iter().filter(|path| path != root) {
+        kept.extend(path.as_os_str().as_bytes());
+        kept.push(b'\n');
+    }
+
+    kept
 }
 
 /// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
@@ -241,6 +284,110 @@ mod tests {
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
         assert!(!app.has_project());
         assert_eq!(app.tabs.len(), 1);
+    }
+
+    /// Окно без проекта со стартовым экраном недавних `/a`, `/b`, `/c`; выбран `/b`.
+    fn welcome() -> super::App {
+        let (mut app, _events) = crate::app::tests::headless();
+        app.session.recent = ["/a", "/b", "/c"]
+            .map(|path| (PathBuf::from(path), path.to_owned()))
+            .into();
+        app.session.picked = 2;
+
+        app
+    }
+
+    fn listed(app: &super::App) -> Vec<&Path> {
+        (app.session.recent.iter())
+            .map(|(path, _)| path.as_path())
+            .collect()
+    }
+
+    #[test]
+    fn recent_project_is_forgotten_the_same_way_by_every_path() {
+        use crate::paint::{Target, WelcomeSpot};
+        use winit::keyboard::{Key, NamedKey, NativeKeyCode, PhysicalKey};
+        let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
+        let key =
+            |app: &mut super::App, named| app.menu_key(&Key::Named(named), None, (physical, false));
+        // Пункт меню по правой кнопке: Enter или Delete.
+        fn menu(app: &mut super::App, named: NamedKey) {
+            app.mouse.hot = Target::Welcome(WelcomeSpot::Recent(1));
+            app.recent_menu();
+            let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
+            app.menu_key(&Key::Named(named), None, (physical, false));
+        }
+        let welcome_paths: [fn(&mut super::App); 4] = [
+            // Крестик строки.
+            |app| {
+                app.mouse.hot = Target::Welcome(WelcomeSpot::Forget(1));
+                app.greet_click();
+            },
+            // Delete на выбранной строке.
+            super::App::forget_picked,
+            |app| menu(app, NamedKey::Enter),
+            |app| menu(app, NamedKey::Delete),
+        ];
+        for forget in welcome_paths {
+            let mut app = welcome();
+            forget(&mut app);
+            assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
+            // Выбор - на соседней строке.
+            assert_eq!(app.session.picked, 2);
+            assert!(app.menu.is_none());
+        }
+        // Меню проекта: Delete и крестик строки, меню остаётся открытым со своими строками.
+        for delete in [true, false] {
+            let mut app = welcome();
+            app.tree = Tree::new(PathBuf::from("/x"));
+            let (rows, projects) = app.project_rows();
+            let mut menu = super::super::menu::Menu::new(
+                (0.0, 0.0),
+                rows,
+                super::super::menu::Kind::Projects(projects),
+            );
+            menu.picked = 1;
+            app.menu = Some(menu);
+            match delete {
+                true => key(&mut app, NamedKey::Delete),
+                false => app.forget_menu_row(1),
+            }
+            assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
+            let menu = app.menu.as_ref().unwrap();
+            assert_eq!((menu.count(), menu.picked), (3, 1));
+            // Delete на строке "Открыть папку…" ничего не убирает.
+            app.menu.as_mut().unwrap().picked = 2;
+            key(&mut app, NamedKey::Delete);
+            assert_eq!(listed(&app).len(), 2);
+        }
+    }
+
+    #[test]
+    fn current_project_stays_and_last_row_passes_the_pick_up() {
+        let mut app = welcome();
+        app.tree = Tree::new(PathBuf::from("/b"));
+        app.forget_recent(Path::new("/b"));
+        assert_eq!(listed(&app).len(), 3);
+        app.tree = Tree::new(PathBuf::new());
+        app.session.picked = 3;
+        app.forget_recent(Path::new("/c"));
+        assert_eq!(app.session.picked, 2);
+        app.forget_picked();
+        app.forget_picked();
+        assert_eq!(listed(&app), Vec::<&Path>::new());
+        assert_eq!(app.session.picked, 0);
+    }
+
+    #[test]
+    fn forgotten_project_leaves_the_recent_file() {
+        let dir = crate::util::TempDir::new("recent");
+        let store = dir.join("state/recent");
+        rewrite(&store, |listed| promote(Path::new("/a"), listed)).unwrap();
+        rewrite(&store, |listed| promote(Path::new("/b"), listed)).unwrap();
+        rewrite(&store, |listed| without(Path::new("/a"), listed)).unwrap();
+        assert_eq!(fs::read(&store).unwrap(), b"/b\n");
+        assert_eq!(without(Path::new("/c"), b"/a\n/b\n"), b"/a\n/b\n");
+        assert_eq!(without(Path::new("/a"), b"/a\n"), b"");
     }
 
     #[test]
