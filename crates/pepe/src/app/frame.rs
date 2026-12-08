@@ -531,9 +531,9 @@ impl App {
             }
             _ => None,
         };
-        let tab_tip = tab_tip.as_deref();
+        let (tab_tip, root) = (tab_tip.as_deref(), self.tree.root());
         (self.painter).tabs(
-            &mut tabs, scale, shown_tabs, places, focused, marked, own_moved, tab_tip,
+            &mut tabs, scale, shown_tabs, places, focused, marked, own_moved, tab_tip, root,
         );
         if let (Some((parts, index)), Some(other)) = (&other_parts, &other) {
             let editor = &self.tabs[*index];
@@ -576,6 +576,7 @@ impl App {
                 marked,
                 others_moved,
                 tab_tip,
+                root,
             );
         }
         if let Some(area) = drop_zone {

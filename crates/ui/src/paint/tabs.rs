@@ -1,7 +1,10 @@
 //! Вкладки: ряды, место броска вкладки, раскладка соседей при протяжке (`tab_spread`),
 //! призрак вкладки.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use pepe_core::Editor;
 
@@ -302,7 +305,7 @@ impl Painter {
     /// цвете листа и срастается с ним, черта над ней яркая, пока клавиши у редактора (`focused`).
     /// Вкладки - часть общего ряда с номера `first`: по нему подсветка под указателем.
     /// У файла с несохранёнными правками на месте знака закрытия точка; имена из `marked`
-    /// написаны цветом изменённого. Вкладка сдвинута на свой `shifts` по горизонтали и вертикали, вкладка `hidden`
+    /// написаны цветом изменённого, имена файлов не из проекта `root` смещены к цвету чужого. Вкладка сдвинута на свой `shifts` по горизонтали и вертикали, вкладка `hidden`
     /// (протягиваемая) не рисуется.
     /// В карте попаданий: вкладки - `Target::Tab` (роли `Tab` и `Button`), у вкладки под
     /// указателем подсказка `tip`.
@@ -317,6 +320,7 @@ impl Painter {
         marked: &HashSet<PathBuf>,
         (shifts, hidden): (&[(f32, f32)], Option<usize>),
         tip: Option<&str>,
+        root: &Path,
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -375,9 +379,13 @@ impl Painter {
             } else {
                 theme.muted
             };
-            let color = match marked.contains(editor.buffer().path()) {
-                true => theme.modified,
-                false => color,
+            let path = editor.buffer().path();
+            let color = if marked.contains(path) {
+                theme.modified
+            } else if pepe_core::foreign(path, root) {
+                super::blend(color, theme.foreign, 170)
+            } else {
+                color
             };
             // Знак закрытия виден у показанной вкладки и под указателем; под самим указателем
             // он на подложке и ярче.
@@ -593,6 +601,7 @@ mod tests {
                 &HashSet::new(),
                 (&[], None),
                 None,
+                Path::new("/"),
             );
             match painter.hits().at((x, y)).map(|hit| hit.target) {
                 Some(Target::Tab(index, close)) => Some((index, close)),
@@ -669,6 +678,7 @@ mod tests {
             &marked,
             (&[], None),
             tip,
+            Path::new("/"),
         );
         let tip_of = |target| painter.hits().find(target).and_then(|hit| hit.tip.clone());
         assert_eq!(tip_of(second), Some(Tip::Text("src/b.rs".into())));

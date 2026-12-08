@@ -8,6 +8,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Каталоги чужих библиотек внутри проекта.
+const LIBRARIES: [&str; 2] = ["vendor", "node_modules"];
+
+/// Чужой ли файл `path` проекту с корнем `root`: вне каталога проекта или в чужой библиотеке.
+pub fn foreign(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(root).map_or(true, |inner| {
+        inner
+            .components()
+            .any(|part| LIBRARIES.iter().any(|name| part.as_os_str() == *name))
+    })
+}
+
 /// Запись каталога, прочитанная с диска.
 pub struct Entry {
     pub name: OsString,
@@ -334,6 +346,18 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreign_files_are_outside_the_project_or_in_libraries() {
+        let root = Path::new("/w/vendor/app");
+        assert!(!foreign(Path::new("/w/vendor/app/src/a.php"), root));
+        assert!(foreign(Path::new("/w/vendor/app/vendor/x/b.php"), root));
+        assert!(foreign(
+            Path::new("/w/vendor/app/web/node_modules/c.js"),
+            root
+        ));
+        assert!(foreign(Path::new("/w/other/d.php"), root));
+    }
 
     fn entries(names: &[&str]) -> Vec<Entry> {
         names

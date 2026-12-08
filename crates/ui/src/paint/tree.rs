@@ -663,6 +663,7 @@ mod tests {
             &HashSet::new(),
             (&[], None),
             None,
+            std::path::Path::new("/"),
         );
         let second = 100 + 6 + painter.tab_sizes(1.0, &tabs)[0] as usize + 1;
 
