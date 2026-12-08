@@ -386,11 +386,18 @@ impl App {
                 self.close(index);
             }
             Some((index, false)) => {
-                self.switch_tab(index);
                 let at = (self.mouse.window.x, self.mouse.window.y);
+                // Показанная вкладка уходит в нижний ряд: место берётся до переключения.
+                let spot = (self.painter.hits())
+                    .find(paint::Target::Tab(index, false))
+                    .map_or((at.0 as f32, at.1 as f32), |hit| {
+                        (hit.rect.left, hit.rect.top as f32)
+                    });
+                self.switch_tab(index);
                 self.mouse.tab_drag = Some(super::panes::TabDrag {
                     index: self.active,
                     from: at,
+                    spot,
                     moving: false,
                     target: None,
                 });
