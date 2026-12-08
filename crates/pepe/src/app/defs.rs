@@ -25,6 +25,16 @@ impl App {
     /// Спрашивает у языкового сервера место определения, реализации или использования того,
     /// что стоит под курсором; ответ приходит событием `Served`. Новый вопрос отменяет прежний,
     /// на который ответа ещё нет. Список нескольких мест встаёт у точки `at`, без неё - у курсора.
+    /// Ctrl+B и Ctrl+щелчок: ссылка под курсором открывается браузером, иначе - переход
+    /// к определению.
+    pub(super) fn follow_link(&mut self) {
+        let link = (self.tabs.get(self.active)).and_then(|editor| link_at(editor, editor.cursor()));
+        match link {
+            Some((_, address)) => self.open_url(&address),
+            None => self.define(Places::Definition, None),
+        }
+    }
+
     pub(super) fn define(&mut self, method: Places, at: Spot) {
         let Some(editor) = self.tabs.get(self.active) else {
             return;
@@ -130,10 +140,7 @@ impl App {
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
         let url = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at.y)?;
-            let buffer = editor.buffer();
-            let text = buffer.line(cursor.line, 0..buffer.line_len(cursor.line));
-            let (start, end) = crate::url::url_at(&text, cursor.column)?;
-            let address: String = text.chars().skip(start).take(end - start).collect();
+            let ((start, end), address) = link_at(editor, cursor)?;
 
             Some((
                 (editor.buffer().path().to_owned(), (cursor.line, start, end)),
@@ -478,9 +485,30 @@ pub(super) struct Defs {
     pub(super) url: Option<String>,
 }
 
+/// Ссылка в тексте `editor` на месте `cursor`: границы в символах строки и адрес.
+fn link_at(editor: &pepe_core::Editor, cursor: Cursor) -> Option<((usize, usize), String)> {
+    let buffer = editor.buffer();
+    let text = buffer.line(cursor.line, 0..buffer.line_len(cursor.line));
+    let (start, end) = crate::url::url_at(&text, cursor.column)?;
+    let address = text.chars().skip(start).take(end - start).collect();
+
+    Some(((start, end), address))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_under_cursor_is_found_for_ctrl_b_and_ctrl_click() {
+        let (app, _events) = crate::app::tests::with_tab("a.md", "see https://example.com/x now");
+        let at = |column| link_at(&app.tabs[0], Cursor { line: 0, column });
+        assert_eq!(
+            at(8).map(|(_, address)| address).as_deref(),
+            Some("https://example.com/x")
+        );
+        assert!(at(1).is_none());
+    }
 
     #[test]
     fn interface_of_a_closed_tab_is_only_cached() {

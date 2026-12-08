@@ -330,7 +330,7 @@ impl App {
             'g' if shift => self.ask(Ask::Checkout),
             'b' if repeat || self.opening() => {}
             'b' if self.mouse.modifiers.alt_key() => self.define(Places::Implementation, None),
-            'b' => self.define(Places::Definition, None),
+            'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
             'm' if shift && self.review.base.is_some() => self.review(true),
             'm' if shift => self.ask(Ask::Review),
