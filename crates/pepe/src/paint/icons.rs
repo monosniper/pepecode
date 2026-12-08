@@ -150,52 +150,59 @@ fn raster(icon: Icon, size: Size, scale: f32) -> Vec<u8> {
 type Entry = (&'static [&'static str], Icon, Option<FileKind>);
 
 /// Значки по имени файла целиком (без учёта регистра).
-const BY_NAME: [Entry; 4] = [
-    (&["dockerfile"], Icon::Layers, None),
+const BY_NAME: [Entry; 5] = [
+    (&["dockerfile"], Icon::LogoDocker, None),
     (&["makefile"], Icon::Terminal, None),
     (
+        &["license", "license.md", "copying"],
+        Icon::LogoLicense,
+        None,
+    ),
+    (
         &[".gitignore", ".gitattributes", ".gitmodules"],
-        Icon::Branch,
+        Icon::LogoGit,
         None,
     ),
     (&[".editorconfig"], Icon::Sliders, Some(FileKind::Config)),
 ];
 
-/// Значки по расширению (без учёта регистра); код - общий значок файла цветом своего типа.
-const BY_EXTENSION: [Entry; 28] = [
-    (&["php"], Icon::File, Some(FileKind::Php)),
-    (&["rs"], Icon::File, Some(FileKind::Rust)),
+/// Значки по расширению (без учёта регистра); языки - логотипами цвета своего типа.
+const BY_EXTENSION: [Entry; 37] = [
+    (&["php"], Icon::LogoPhp, Some(FileKind::Php)),
+    (&["rs"], Icon::LogoRust, Some(FileKind::Rust)),
     (
-        &["js", "mjs", "cjs", "ts", "jsx", "tsx", "vue"],
-        Icon::File,
+        &["js", "mjs", "cjs"],
+        Icon::LogoJavascript,
         Some(FileKind::Script),
     ),
+    (&["ts"], Icon::LogoTypescript, Some(FileKind::Script)),
+    (&["jsx", "tsx"], Icon::LogoReact, Some(FileKind::Script)),
+    (&["vue"], Icon::LogoVuedotjs, Some(FileKind::Script)),
+    (&["html", "htm"], Icon::LogoHtml5, Some(FileKind::Markup)),
+    (&["xml"], Icon::Code, Some(FileKind::Markup)),
+    (&["twig"], Icon::LogoSymfony, Some(FileKind::Markup)),
+    (&["css"], Icon::LogoCss, Some(FileKind::Style)),
+    (&["scss", "sass"], Icon::LogoSass, Some(FileKind::Style)),
+    (&["less"], Icon::LogoLess, Some(FileKind::Style)),
+    (&["json"], Icon::LogoJson, Some(FileKind::Json)),
+    (&["md"], Icon::LogoMarkdown, Some(FileKind::Markdown)),
+    (&["toml"], Icon::LogoToml, Some(FileKind::Config)),
+    (&["yml", "yaml"], Icon::LogoYaml, Some(FileKind::Config)),
     (
-        &["html", "htm", "xml", "twig"],
-        Icon::File,
-        Some(FileKind::Markup),
-    ),
-    (
-        &["css", "scss", "sass", "less"],
-        Icon::File,
-        Some(FileKind::Style),
-    ),
-    (&["json"], Icon::File, Some(FileKind::Json)),
-    (&["md"], Icon::File, Some(FileKind::Markdown)),
-    (
-        &["toml", "yml", "yaml", "conf", "ini", "cfg", "env"],
+        &["conf", "ini", "cfg", "env"],
         Icon::Sliders,
         Some(FileKind::Config),
     ),
+    (&["svg"], Icon::LogoSvg, Some(FileKind::Image)),
     (
-        &["svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"],
+        &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"],
         Icon::Image,
         Some(FileKind::Image),
     ),
-    (&["py"], Icon::File, Some(FileKind::Shell)),
+    (&["py"], Icon::LogoPython, Some(FileKind::Shell)),
     (
         &["sh", "bash", "zsh"],
-        Icon::Terminal,
+        Icon::LogoGnubash,
         Some(FileKind::Shell),
     ),
     (&["lock"], Icon::Lock, Some(FileKind::Config)),
@@ -213,16 +220,15 @@ const BY_EXTENSION: [Entry; 28] = [
     (&["pdf"], Icon::Book, None),
     (&["mp4", "webm", "mkv", "mov", "avi"], Icon::Film, None),
     (&["ttf", "otf", "woff", "woff2"], Icon::Type, None),
-    (&["go"], Icon::File, None),
-    (&["c", "h"], Icon::File, None),
-    (&["cpp", "cc", "hpp"], Icon::File, None),
-    (&["java"], Icon::File, None),
-    (&["lua"], Icon::File, None),
-    (&["rb"], Icon::File, None),
-    (&["kt"], Icon::File, None),
-    (&["swift"], Icon::File, None),
-    (&["txt", "log"], Icon::File, None),
-    (&["license", "copying"], Icon::File, None),
+    (&["go"], Icon::LogoGo, None),
+    (&["c", "h"], Icon::LogoC, None),
+    (&["cpp", "cc", "hpp"], Icon::LogoCplusplus, None),
+    (&["java"], Icon::LogoJava, None),
+    (&["lua"], Icon::LogoLua, None),
+    (&["rb"], Icon::LogoRuby, None),
+    (&["kt"], Icon::LogoKotlin, None),
+    (&["swift"], Icon::LogoSwift, None),
+    (&["txt", "log"], Icon::FileText, None),
 ];
 
 /// Значок файла с именем `name`: по имени целиком, иначе по расширению, иначе общий.
@@ -255,7 +261,10 @@ mod tests {
 
     #[test]
     fn icon_is_picked_by_the_name_then_by_the_extension() {
-        assert_eq!(file("main.rs"), Icon::File);
+        assert_eq!(file("main.rs"), Icon::LogoRust);
+        assert_eq!(file("INDEX.PHP"), Icon::LogoPhp);
+        assert_eq!(file("x.tsx"), Icon::LogoReact);
+        assert_eq!(file("LICENSE"), Icon::LogoLicense);
         assert_eq!(file("Makefile"), Icon::Terminal);
         assert_eq!(file("archive.tar.gz"), Icon::Archive);
         assert_eq!(file("logo.PNG"), Icon::Image);

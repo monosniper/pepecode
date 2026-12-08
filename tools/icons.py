@@ -15,8 +15,13 @@ NAMES = [
     "file", "folder", "folder-open", "chevron-right", "chevron-down", "x", "search",
     "arrow-up", "arrow-down", "plus", "minus", "check", "sliders", "branch", "warning",
     "error", "info", "impl-up", "impl-down", "external", "archive", "fit", "film", "image",
-    "table", "book", "lock", "database", "terminal", "type", "layers", "chevron-left", "play",
-    "win-min", "win-max", "win-restore",
+    "table", "book", "lock", "database", "terminal", "type", "chevron-left", "play",
+    "win-min", "win-max", "win-restore", "file-text", "code",
+    "logo-c", "logo-cplusplus", "logo-css", "logo-docker", "logo-git",
+    "logo-gnubash", "logo-go", "logo-html5", "logo-javascript", "logo-json", "logo-kotlin",
+    "logo-less", "logo-lua", "logo-markdown", "logo-java", "logo-license",
+    "logo-php", "logo-python", "logo-react", "logo-ruby", "logo-rust", "logo-sass", "logo-svg",
+    "logo-swift", "logo-symfony", "logo-toml", "logo-typescript", "logo-vuedotjs", "logo-yaml",
 ]
 MASTERS = [("S16", "icons.json"), ("S12", "icons12.json"), ("S20", "icons20.json")]
 TARGET = pathlib.Path(__file__).resolve().parent.parent / "crates/pepe/src/paint/icons/set.rs"
