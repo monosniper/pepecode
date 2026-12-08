@@ -226,6 +226,7 @@ impl App {
             .map(|info| info.word)
             .or(self.hint.lingering);
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
+        let told = self.told_at();
         let question = (self.question()).map(|question| question.view(self.file_ops.answer_at));
         let window_modal = self.modal_view();
         // Закрытое окошко забывает, куда его сдвигали.
@@ -361,6 +362,9 @@ impl App {
             .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
         let tip = (self.problems.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
         hover::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
+        if let Some((text, at)) = told {
+            self.painter.point_tip(&mut pane, scale, at, text);
+        }
         // Поиск файла - окошком посреди редактора, без предпросмотра.
         if modal {
             let root_name = (self.tree.root().file_name())

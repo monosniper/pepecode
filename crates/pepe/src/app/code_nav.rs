@@ -16,6 +16,13 @@ use super::{
 };
 use crate::syntax::Language;
 
+/// Ответ перехода, которому некуда вести.
+const NOTHING: &str = "ничего не найдено";
+/// Сколько держится подсказка о переходе.
+const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
+/// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
+const JITTER: f64 = 4.0;
+
 /// Файл интерфейса и объявленные в нём методы.
 pub type Parent = (PathBuf, Methods);
 /// Методы, объявленные в файле интерфейса: имя, строка и символ имени.
@@ -27,12 +34,74 @@ impl App {
     /// на который ответа ещё нет. Список нескольких мест встаёт у точки `at`, без неё - у курсора.
     /// Ctrl+B и Ctrl+щелчок: ссылка под курсором открывается браузером, иначе - переход
     /// к определению.
+    /// Часть пространства имён PHP под курсором открывает в дереве свой каталог.
     pub(super) fn follow_link(&mut self) {
-        let link = (self.tabs.get(self.active)).and_then(|editor| link_at(editor, editor.cursor()));
-        match link {
-            Some((_, address)) => self.open_url(&address),
-            None => self.define(Places::Definition, None),
+        let Some(editor) = self.tabs.get(self.active) else {
+            return;
+        };
+        let cursor = editor.cursor();
+        if let Some((_, address)) = link_at(editor, cursor) {
+            return self.open_url(&address);
         }
+        let (buffer, file) = (editor.buffer(), editor.buffer().path());
+        let namespace = (Language::of(file) == Some(Language::Php))
+            .then(|| buffer.line(cursor.line, 0..buffer.line_len(cursor.line)))
+            .and_then(|line| namespace_at(&line, cursor.column));
+        let Some(namespace) = namespace else {
+            return self.define(Places::Definition, None);
+        };
+        match namespace_dir(self.tree.root(), file, &namespace) {
+            Some(dir) => self.show_in_tree(dir),
+            None => self.nav_tip(NOTHING),
+        }
+    }
+
+    /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
+    /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
+    pub(super) fn nav_tip(&mut self, text: &'static str) {
+        self.defs.told = Some(Told {
+            text,
+            until: std::time::Instant::now() + TOLD,
+            from: self.mouse.window,
+        });
+        self.redraw();
+    }
+
+    /// Подсказка о переходе гаснет.
+    pub(super) fn hush(&mut self) {
+        if self.defs.told.take().is_some() {
+            self.redraw();
+        }
+    }
+
+    /// Указатель сдвинулся: подсказка о переходе гаснет, если он ушёл от места, где она
+    /// появилась, дальше дрожания руки.
+    pub(super) fn hush_moved(&mut self) {
+        let at = self.mouse.window;
+        let moved = (self.defs.told.as_ref())
+            .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
+        if moved {
+            self.hush();
+        }
+    }
+
+    /// Срок подсказки о переходе: вышедший гасит её, иначе - когда проснуться ради неё.
+    pub(super) fn told_due(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let until = self.defs.told.as_ref()?.until;
+        if until > now {
+            return Some(until);
+        }
+        self.hush();
+
+        None
+    }
+
+    /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
+    pub(super) fn told_at(&mut self) -> Option<(&'static str, (f64, f64))> {
+        let text = self.defs.told.as_ref()?.text;
+        let cursor = self.shown_tab()?.cursor();
+
+        Some((text, self.spot(cursor)?))
     }
 
     pub(super) fn define(&mut self, method: Places, at: Spot) {
@@ -411,7 +480,7 @@ impl App {
             places.truncate(1);
         }
         match places.as_slice() {
-            [] => self.say("ничего не найдено".into()),
+            [] => self.nav_tip(NOTHING),
             [(file, line, column)] => self.go_served(file.clone(), cursor(*line, *column)),
             _ => {
                 let places = (places.into_iter())
@@ -469,6 +538,98 @@ fn after_new(before: &str) -> bool {
     head.is_some_and(|head| !head.ends_with(|sign: char| pepe_core::is_word(sign) || sign == '$'))
 }
 
+/// Пространство имён PHP до сегмента под символом `column` строки `line` включительно, без `\`
+/// в начале: в `namespace` - любой сегмент, в `use` и в полном имени с `\` в начале - кроме
+/// последнего, это имя класса.
+fn namespace_at(line: &str, column: usize) -> Option<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let word = |at: usize| chars.get(at).is_some_and(|&sign| pepe_core::is_word(sign));
+    let column = match word(column) {
+        true => column,
+        false => column.checked_sub(1).filter(|&at| word(at))?,
+    };
+    let part = |sign: &char| pepe_core::is_word(*sign) || *sign == '\\';
+    let start = (chars[..column].iter())
+        .rposition(|sign| !part(sign))
+        .map_or(0, |at| at + 1);
+    let end = (chars[column..].iter())
+        .position(|sign| !part(sign))
+        .map_or(chars.len(), |at| column + at);
+    let head: String = chars[..start].iter().collect();
+    let every = match head.trim() {
+        "namespace" => true,
+        "use" | "use function" | "use const" => false,
+        _ if chars[start] == '\\' => false,
+        _ => return None,
+    };
+    // Сегмент перед `\` - пространство имён и в `use A\B\{C, D}`.
+    let tail = chars[column..end].iter().position(|&sign| sign == '\\');
+    if tail.is_none() && !every {
+        return None;
+    }
+    let name: String = chars[start..tail.map_or(end, |tail| column + tail)]
+        .iter()
+        .collect();
+
+    Some(name.trim_start_matches('\\').to_owned())
+}
+
+/// Каталог пространства имён `namespace`: по PSR-4 из `composer.json` (`autoload`
+/// и `autoload-dev`) в каталогах от файла `file` до корня проекта `root`, с самым длинным
+/// подходящим префиксом; без него - каталоги с именами сегментов от корня.
+fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option<PathBuf> {
+    let wanted = format!("{namespace}\\");
+    let homes = (file.ancestors().skip(1)).take_while(|dir| dir.starts_with(root));
+    let mut best: Option<(usize, PathBuf)> = None;
+    for home in homes.chain([root]) {
+        let Ok(text) = std::fs::read_to_string(home.join("composer.json")) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        for section in ["autoload", "autoload-dev"] {
+            let Some(prefixes) = manifest[section]["psr-4"].as_object() else {
+                continue;
+            };
+            for (prefix, bases) in prefixes {
+                let Some(rest) = wanted.strip_prefix(prefix.as_str()) else {
+                    continue;
+                };
+                if best
+                    .as_ref()
+                    .is_some_and(|(length, _)| *length >= prefix.len())
+                {
+                    continue;
+                }
+                let rest = rest.trim_end_matches('\\').replace('\\', "/");
+                let bases = match bases {
+                    serde_json::Value::Array(bases) => bases.iter().collect(),
+                    base => vec![base],
+                };
+                let found = (bases.into_iter())
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|base| home.join(base).join(&rest))
+                    .find(|dir| dir.is_dir());
+                if let Some(dir) = found {
+                    best = Some((prefix.len(), dir));
+                }
+            }
+        }
+    }
+    let by_path = || Some(root.join(namespace.replace('\\', "/"))).filter(|dir| dir.is_dir());
+
+    best.map(|(_, dir)| dir).or_else(by_path)
+}
+
+/// Подсказка о переходе у курсора: текст, до каких пор она держится, и место указателя в окне,
+/// когда она появилась.
+pub(super) struct Told {
+    pub(super) text: &'static str,
+    pub(super) until: std::time::Instant,
+    pub(super) from: winit::dpi::PhysicalPosition<f64>,
+}
+
 /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
 #[derive(Default)]
 pub(super) struct Defs {
@@ -483,6 +644,7 @@ pub(super) struct Defs {
     pub(super) hovering: Option<(usize, usize)>,
     /// Адрес ссылки под указателем при зажатом Ctrl: `link` - её место.
     pub(super) url: Option<String>,
+    pub(super) told: Option<Told>,
 }
 
 /// Ссылка в тексте `editor` на месте `cursor`: границы в символах строки и адрес.
@@ -551,6 +713,103 @@ mod tests {
         assert!(!is_own_definition(&[], at, Places::Definition));
         assert!(!is_own_definition(&own, at, Places::Implementation));
         assert!(!is_own_definition(&own, (file, 4), Places::Definition));
+    }
+
+    #[test]
+    fn namespace_segment_under_cursor_is_cut_up_to_itself() {
+        let line = "namespace Crm\\Bots\\Model;";
+        assert_eq!(namespace_at(line, 15).as_deref(), Some("Crm\\Bots"));
+        assert_eq!(namespace_at(line, 20).as_deref(), Some("Crm\\Bots\\Model"));
+        // Курсор сразу за словом - то же слово.
+        assert_eq!(namespace_at(line, 13).as_deref(), Some("Crm"));
+        let used = "use Crm\\Bots\\Foo;";
+        assert_eq!(namespace_at(used, 9).as_deref(), Some("Crm\\Bots"));
+        assert_eq!(namespace_at(used, 15), None);
+        assert_eq!(
+            namespace_at("use A\\B\\{C, D};", 6).as_deref(),
+            Some("A\\B")
+        );
+        let code = "$a = new \\Crm\\Bots\\Foo();";
+        assert_eq!(namespace_at(code, 10).as_deref(), Some("Crm"));
+        assert_eq!(namespace_at(code, 20), None);
+        assert_eq!(namespace_at("$a = new Bots\\Foo();", 10), None);
+        assert_eq!(namespace_at(line, 9), None);
+    }
+
+    #[test]
+    fn namespace_dir_follows_psr4_of_nearest_composer_then_path() {
+        let root = crate::util::TempDir::new("namespaces");
+        let model = root.join("app/src/Crm/Bots/Model");
+        std::fs::create_dir_all(&model).unwrap();
+        std::fs::create_dir_all(root.join("app/tests/Crm")).unwrap();
+        std::fs::create_dir_all(root.join("Libs/Mail")).unwrap();
+        let manifest = r#"{"autoload": {"psr-4": {"": "lib/", "Crm\\": ["none/", "src/Crm/"]}},
+            "autoload-dev": {"psr-4": {"Tests\\Crm\\": "tests/Crm"}}}"#;
+        std::fs::write(root.join("app/composer.json"), manifest).unwrap();
+        let file = model.join("Foo.php");
+        let dir = |namespace| namespace_dir(&root, &file, namespace);
+        assert_eq!(dir("Crm\\Bots"), Some(root.join("app/src/Crm/Bots")));
+        assert_eq!(dir("Crm"), Some(root.join("app/src/Crm/")));
+        assert_eq!(dir("Tests\\Crm"), Some(root.join("app/tests/Crm/")));
+        assert_eq!(dir("Libs\\Mail"), Some(root.join("Libs/Mail")));
+        assert_eq!(dir("Crm\\Nope"), None);
+    }
+
+    /// Вкладка PHP с текстом `text` в проекте - её каталоге - и курсором на символе `column`
+    /// второй строки.
+    fn php_tab(text: &str, column: usize) -> App {
+        let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
+        let root = app.tabs[0].buffer().path().parent().unwrap().to_owned();
+        app.tree = pepe_core::Tree::new(root);
+        let cursor = Cursor { line: 1, column };
+        app.tabs[0].apply(pepe_core::Command::Place {
+            cursor,
+            select: false,
+        });
+
+        app
+    }
+
+    #[test]
+    fn missing_namespace_dir_leaves_tree_and_tells_at_cursor() {
+        let mut app = php_tab("<?php\nnamespace Nope\\Here;\n", 11);
+        app.follow_link();
+        assert!(app.tree.nodes().is_empty() && app.tree.selected().is_none());
+        assert!(app.session.unfold.is_empty() && app.session.seek.is_none());
+        assert_eq!(app.defs.told.as_ref().map(|told| told.text), Some(NOTHING));
+        // Подсказка держится до срока и гаснет сама.
+        let now = std::time::Instant::now();
+        assert!(app.told_due(now).is_some() && app.defs.told.is_some());
+        assert_eq!(app.told_due(now + TOLD * 2), None);
+        assert!(app.defs.told.is_none());
+    }
+
+    #[test]
+    fn tip_goes_out_on_pointer_move_beyond_jitter() {
+        let mut app = php_tab("<?php\nnamespace Nope;\n", 11);
+        app.follow_link();
+        app.mouse.window.x += JITTER / 2.0;
+        app.hush_moved();
+        assert!(app.defs.told.is_some());
+        app.mouse.window.x += JITTER * 2.0;
+        app.hush_moved();
+        assert!(app.defs.told.is_none());
+    }
+
+    #[test]
+    fn found_namespace_dir_is_shown_in_tree() {
+        let mut app = php_tab("<?php\nnamespace Crm\\Bots\\Model;\n", 15);
+        let root = app.tree.root().to_owned();
+        std::fs::create_dir_all(root.join("Crm/Bots/Model")).unwrap();
+        app.split.panel = 0.0;
+        app.follow_link();
+        let bots = root.join("Crm/Bots");
+        assert!(app.split.panel > 0.0 && app.defs.told.is_none());
+        assert_eq!(app.session.seek.as_ref(), Some(&bots));
+        assert!(
+            app.session.unfold.contains(&bots) && app.session.unfold.contains(&root.join("Crm"))
+        );
+        assert!(!app.session.unfold.contains(&root.join("Crm/Bots/Model")));
     }
 
     #[test]
