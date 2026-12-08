@@ -253,6 +253,8 @@ pub(super) struct TabDrag {
     /// Номер вкладки в общем ряду и точка окна, где её нажали.
     pub(super) index: usize,
     pub(super) from: (f64, f64),
+    /// Левый верх вкладки в окне при нажатии: призрак идёт от него за указателем.
+    pub(super) spot: (f32, f32),
     /// Указатель ушёл от точки нажатия дальше порога: идёт протяжка.
     pub(super) moving: bool,
     pub(super) target: Option<TabDrop>,
@@ -504,7 +506,7 @@ impl App {
         }
         glide.ghost = match (drag, glide.ghost) {
             (Some(drag), _) => {
-                let (left, top) = spots[drag.index];
+                let (left, top) = drag.spot;
                 let at = self.mouse.window;
                 let moved = ((at.x - drag.from.0) as f32, (at.y - drag.from.1) as f32);
                 Some((drag.index, (left + moved.0, top + moved.1)))
@@ -739,6 +741,7 @@ mod tests {
         dropped.mouse.tab_drag = Some(TabDrag {
             index: 1,
             from: (0.0, 0.0),
+            spot: (0.0, 0.0),
             moving: true,
             target: Some(TabDrop::Split),
         });
