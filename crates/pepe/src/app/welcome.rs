@@ -36,21 +36,22 @@ impl App {
 
     /// Нажатие на стартовом экране открывает строку под указателем.
     pub(super) fn greet_click(&mut self) {
-        if let paint::Target::Welcome(row) = self.mouse.hot
-            && row <= self.session.recent.len()
-        {
+        let row = match self.mouse.hot {
+            paint::Target::Welcome(paint::WelcomeSpot::Open) => 0,
+            paint::Target::Welcome(paint::WelcomeSpot::Recent(index)) => index + 1,
+            _ => return,
+        };
+        if row <= self.session.recent.len() {
             self.session.picked = row;
             self.accept();
         }
     }
 
-    /// Нажатие на пункт пустого редактора `item` (номер в `EMPTY_KEYS`): то же, что его
-    /// сочетание.
-    pub(super) fn empty_click(&mut self, item: usize) {
+    /// Нажатие на пункт пустого редактора `item`: то же, что его сочетание.
+    pub(super) fn empty_click(&mut self, item: paint::EmptyItem) {
         match item {
-            0 => self.ask(super::Ask::File),
-            1 => self.ask(super::Ask::Grep),
-            _ => {}
+            paint::EmptyItem::File => self.ask(super::Ask::File),
+            paint::EmptyItem::Grep => self.ask(super::Ask::Grep),
         }
     }
 

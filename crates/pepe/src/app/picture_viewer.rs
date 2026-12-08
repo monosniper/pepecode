@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::{App, viewers::PictureView};
-use crate::paint::{Target, Zoom};
+use crate::paint::{Target, Zoom, ZoomButton};
 
 /// Шаг кнопки.
 const STEP: f32 = 1.25;
@@ -118,10 +118,10 @@ impl App {
         let middle = self.middle();
         match self.mouse.hot {
             Target::Play => return self.play_shown(),
-            Target::Zoom(0) => self.zoom_by(1.0 / STEP, middle),
-            Target::Zoom(1) => self.zoom_toggle(),
-            Target::Zoom(2) => self.zoom_by(STEP, middle),
-            Target::Zoom(_) => self.zoom_fit(),
+            Target::Zoom(ZoomButton::Out) => self.zoom_by(1.0 / STEP, middle),
+            Target::Zoom(ZoomButton::Toggle) => self.zoom_toggle(),
+            Target::Zoom(ZoomButton::In) => self.zoom_by(STEP, middle),
+            Target::Zoom(ZoomButton::Fit) => self.zoom_fit(),
             Target::Picture => {
                 self.mouse.panning = Some((self.mouse.at.x, self.mouse.at.y));
                 self.aim();

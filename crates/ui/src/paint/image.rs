@@ -5,13 +5,18 @@ use std::sync::{Arc, Weak};
 
 use super::{
     Face, Painter, Rect,
-    kit::{Canvas, Ghost, Icon, Layer, Lift, Role, Size, Target, blend},
+    kit::{Canvas, Ghost, Icon, Layer, Lift, Role, Size, Target, ZoomButton, blend},
     size,
 };
 use crate::picture::Picture;
 
-/// Кнопки масштаба по порядку: мельче, проценты (вписать или 100%), крупнее, вписать.
-pub(crate) const ZOOM_BUTTONS: usize = 4;
+/// Кнопки масштаба по порядку.
+const ZOOM_BUTTONS: [ZoomButton; 4] = [
+    ZoomButton::Out,
+    ZoomButton::Toggle,
+    ZoomButton::In,
+    ZoomButton::Fit,
+];
 /// Панель масштаба (`vw-dock`): высота, отступ снизу, поля, промежуток между кнопками.
 const DOCK: f32 = 36.0;
 const DOCK_BOTTOM: f32 = 16.0;
@@ -95,7 +100,7 @@ impl Painter {
         &mut self,
         scale: f32,
         (width, height): (usize, usize),
-    ) -> (Rect, [Rect; ZOOM_BUTTONS]) {
+    ) -> (Rect, [Rect; ZOOM_BUTTONS.len()]) {
         let dock = size(DOCK, scale);
         let button = size(DOCK_BUTTON, scale);
         let fit = self.labeled_width(Face::Caption, FIT, scale);
@@ -139,16 +144,16 @@ impl Painter {
         let canvas = &mut canvas.above(Layer::Over);
         self.float(canvas, scale, frame, Lift::Low);
         // Мельче и крупнее отключены на пределе масштаба.
-        let ghost = |rect, radius, index| Ghost {
+        let ghost = |rect, radius, button| Ghost {
             rect,
             radius,
             surface: theme.raised,
-            target: Target::Zoom(index),
+            target: Target::Zoom(button),
             role: Role::Button,
-            disabled: match index {
-                0 => zoom <= Zoom::LEAST,
-                2 => zoom >= Zoom::MOST,
-                _ => false,
+            disabled: match button {
+                ZoomButton::Out => zoom <= Zoom::LEAST,
+                ZoomButton::In => zoom >= Zoom::MOST,
+                ZoomButton::Toggle | ZoomButton::Fit => false,
             },
         };
         let [minus, percent, plus, fit] = places;
@@ -156,17 +161,23 @@ impl Painter {
             canvas,
             scale,
             (Icon::Minus, theme.dim),
-            ghost(minus, 4.0, 0),
+            ghost(minus, 4.0, ZoomButton::Out),
             false,
         );
         self.icon_button(
             canvas,
             scale,
             (Icon::Plus, theme.dim),
-            ghost(plus, 4.0, 2),
+            ghost(plus, 4.0, ZoomButton::In),
             false,
         );
-        self.ghost(canvas, scale, ghost(percent, 6.0, 1), false, theme.text);
+        self.ghost(
+            canvas,
+            scale,
+            ghost(percent, 6.0, ZoomButton::Toggle),
+            false,
+            theme.text,
+        );
         let label = format!("{:.0}%", zoom * 100.0);
         let wide = self.measure(Face::Mono, &label, scale);
         let x = percent.left + (percent.width - wide) / 2.0;
@@ -182,7 +193,13 @@ impl Painter {
             hair,
         );
         let sign = (Icon::Fit, FIT, Face::Caption);
-        self.labeled_button(canvas, scale, sign, ghost(fit, 4.0, 3), theme.text);
+        self.labeled_button(
+            canvas,
+            scale,
+            sign,
+            ghost(fit, 4.0, ZoomButton::Fit),
+            theme.text,
+        );
     }
 
     /// Кнопка проигрывания посреди области `room`: круг на `raised` с тенью и треугольник.
@@ -364,13 +381,13 @@ mod tests {
             |painter: &Painter, point| painter.hits().at(point).map(|hit| (hit.target, hit.role));
         paint(&mut painter, false);
         let (_, places) = painter.zoom_places(1.0, (width, height));
-        for (index, place) in places.iter().enumerate() {
+        for (&button, place) in ZOOM_BUTTONS.iter().zip(&places) {
             let middle = (
                 f64::from(place.left + place.width / 2.0),
                 f64::from(place.top) + place.height as f64 / 2.0,
             );
             let hit = painter.hits().at(middle).expect("кнопка масштаба");
-            assert_eq!((hit.target, hit.layer), (Target::Zoom(index), Layer::Over));
+            assert_eq!((hit.target, hit.layer), (Target::Zoom(button), Layer::Over));
         }
         assert_eq!(
             at(&painter, (10.0, 10.0)),

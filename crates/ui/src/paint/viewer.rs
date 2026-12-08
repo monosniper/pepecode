@@ -3,7 +3,7 @@
 
 use super::{
     Face, Painter, Rect,
-    kit::{BADGE, Canvas, Ghost, Icon, Role, Target},
+    kit::{BADGE, BarButton, Canvas, Ghost, Icon, Role, Target},
     size,
 };
 
@@ -27,7 +27,7 @@ pub struct ViewBar<'a> {
     pub name: &'a str,
     pub facts: &'a [&'a str],
     pub aside: &'a str,
-    pub actions: &'a [(Icon, &'a str)],
+    pub actions: &'a [(BarButton, Icon, &'a str)],
 }
 
 /// Надпись посреди просмотра: значок, ошибка ли это, заголовок и пояснение.
@@ -47,7 +47,7 @@ impl Painter {
         let top = (height as i32 - tall as i32) / 2;
         let mut right = width as f32 - BAR_RIGHT * scale;
         let mut places: Vec<_> = (bar.actions.iter().rev())
-            .map(|&(_, label)| {
+            .map(|&(_, _, label)| {
                 let wide = self.labeled_width(Face::Caption, label, scale);
                 right -= wide;
                 let place = Rect {
@@ -125,12 +125,12 @@ impl Painter {
                 );
             }
         }
-        for (index, (place, &(sign, label))) in places.iter().zip(bar.actions).enumerate() {
+        for (place, &(button, sign, label)) in places.iter().zip(bar.actions) {
             let ghost = Ghost {
                 rect: *place,
                 radius: 4.0,
                 surface: theme.background,
-                target: Target::Bar(index),
+                target: Target::Bar(button),
                 role: Role::Button,
                 disabled: false,
             };
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn bar_buttons_are_hit_where_they_are_drawn_from_the_right() {
         let mut painter = Painter::new();
-        let actions = [(Icon::External, "Открыть в плеере")];
+        let actions = [(BarButton::Player, Icon::External, "Открыть в плеере")];
         let bar = ViewBar {
             name: "clip.mp4",
             facts: &["docs"],
@@ -231,7 +231,7 @@ mod tests {
         let mut canvas = crate::paint::tests::whole(&mut pixels, 800);
         painter.view_bar(&mut canvas, 1.0, &bar);
         let at = |point| painter.hits().at(point).map(|hit| hit.target);
-        assert_eq!(at(middle), Some(Target::Bar(0)));
+        assert_eq!(at(middle), Some(Target::Bar(BarButton::Player)));
         assert_eq!(at((20.0, 18.0)), None);
         painter.view_pill(&mut canvas, 1.0, "1 × 1 · PNG");
         let notice = Notice {

@@ -1,7 +1,7 @@
 //! Кнопки, которые что-то открывают: повторное нажатие на ту же кнопку закрывает открытое ею.
 
 use super::{App, prompt::Ask};
-use crate::paint::{Button, HeadSpot, Target, Zone};
+use crate::paint::{Button, EmptyItem, HeadSpot, Target, Zone};
 
 /// Нажимаемое место, открывшее окошко, меню, список или экран.
 #[derive(Clone, Copy, PartialEq)]
@@ -18,7 +18,7 @@ pub(super) enum Source {
     Text,
     Row(usize),
     /// Пункт пустого редактора.
-    Empty(usize),
+    Empty(EmptyItem),
 }
 
 /// Что открыто поверх редактора.

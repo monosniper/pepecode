@@ -49,11 +49,12 @@ mod welcome;
 pub use archive::{ArchiveSheet, archive_rows};
 pub use branches::{BranchLine, BranchesView};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
-pub use form::{Card, Control, Field, Form, ROW as FORM_ROW, Spot, form_area};
+pub use form::{Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_area};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use kit::{
-    Aim, Area, Canvas, FieldSpot, Hits, Icon, Input, Size, Target, Tip, Zone, file_icon,
+    Aim, Area, BarButton, Canvas, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input, Size,
+    Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, wave};
 pub use layout::{Grip, Halves, Layout, layout, pane_gap, panel_width};

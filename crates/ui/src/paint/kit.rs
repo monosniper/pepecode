@@ -36,7 +36,9 @@ pub(in crate::paint) use field::{Frame, Look};
 pub(in crate::paint) use float::{Lift, anchor};
 pub(crate) use hits::Layer;
 pub(in crate::paint) use hits::Role;
-pub use hits::{Aim, Hits, Target, Tip, Zone};
+pub use hits::{
+    Aim, BarButton, EmptyItem, FindButton, Hits, Target, Tip, WelcomeSpot, Zone, ZoomButton,
+};
 pub(in crate::paint) use icons::{BADGE, Rasters};
 pub use icons::{Icon, Size, file as file_icon};
 pub(in crate::paint) use labels::{Labels, label};

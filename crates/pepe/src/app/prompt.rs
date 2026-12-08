@@ -419,9 +419,9 @@ impl App {
     /// и закрывают окошко. `true` - нажатие досталось окошку.
     pub(super) fn findbar_click(&mut self) -> bool {
         match self.mouse.hot {
-            paint::Target::Find(0) => self.jump(-1),
-            paint::Target::Find(1) => self.jump(1),
-            paint::Target::Find(_) => self.dismiss(),
+            paint::Target::Find(paint::FindButton::Previous) => self.jump(-1),
+            paint::Target::Find(paint::FindButton::Next) => self.jump(1),
+            paint::Target::Find(paint::FindButton::Close) => self.dismiss(),
             _ => return false,
         }
 
