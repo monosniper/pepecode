@@ -80,6 +80,11 @@ pub enum Command {
     Delete(Motion),
     /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
     Duplicate,
+    /// Удаляет строку курсора с переводом строки (у последней - с переводом перед ней); курсор -
+    /// в той же колонке строки, ставшей на её место. Текст строки - `line_text`.
+    CutLine,
+    /// Строка текста, вырезанная `CutLine`, над строкой курсора; курсор остаётся у своего текста.
+    InsertLine(String),
     Undo,
     Redo,
     /// Состояние `state`, снятое вместе со снимком, записано на диск.
@@ -98,6 +103,8 @@ impl Command {
                 | Command::Indent
                 | Command::Delete(_)
                 | Command::Duplicate
+                | Command::CutLine
+                | Command::InsertLine(_)
         )
     }
 
@@ -239,6 +246,17 @@ impl Editor {
         (!range.is_empty()).then(|| self.buffer.text.slice(range).to_string())
     }
 
+    /// Строка курсора с переводом строки файла: то, что вырезает `CutLine`.
+    pub fn line_text(&self) -> String {
+        let line = self.cursor.line;
+
+        format!(
+            "{}{}",
+            self.buffer.line(line, 0..self.len(line)),
+            self.buffer.line_break
+        )
+    }
+
     /// Отличается ли текст от записанного на диск.
     pub fn is_dirty(&self) -> bool {
         self.state() != self.saved
@@ -326,6 +344,8 @@ impl Editor {
                 self.edit(self.selected(), step, false)
             }
             Command::Duplicate => self.duplicate(),
+            Command::CutLine => self.cut_line(),
+            Command::InsertLine(text) => self.insert_line(&text),
             Command::Delete(motion) => self.delete(motion),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
@@ -520,6 +540,53 @@ impl Editor {
         };
         (self.cursor, self.anchor) = (down(cursor), down(anchor));
         self.goal = self.cursor.column;
+
+        true
+    }
+
+    /// См. `Command::CutLine`.
+    fn cut_line(&mut self) -> bool {
+        let Cursor { line, column } = self.cursor;
+        let start = |line| self.buffer.index(Cursor { line, column: 0 });
+        let (range, after) = match (line + 1 < self.buffer.line_count(), line) {
+            (true, _) => (start(line)..start(line + 1), line),
+            (false, 0) => (0..self.buffer.len_chars(), 0),
+            (false, above) => {
+                let end = Cursor {
+                    line: above - 1,
+                    column: self.len(above - 1),
+                };
+
+                (self.buffer.index(end)..self.buffer.len_chars(), above - 1)
+            }
+        };
+        if !self.edit(range, "", false) {
+            return false;
+        }
+        let cursor = Cursor {
+            line: after,
+            column: column.min(self.len(after)),
+        };
+        (self.cursor, self.anchor, self.goal) = (cursor, cursor, column);
+
+        true
+    }
+
+    /// См. `Command::InsertLine`.
+    fn insert_line(&mut self, text: &str) -> bool {
+        let (cursor, goal, lines) = (self.cursor, self.goal, self.buffer.line_count());
+        let at = self.buffer.index(Cursor {
+            line: cursor.line,
+            column: 0,
+        });
+        if !self.edit(at..at, &self.fit(text, at..at), false) {
+            return false;
+        }
+        let cursor = Cursor {
+            line: cursor.line + self.buffer.line_count() - lines,
+            ..cursor
+        };
+        (self.cursor, self.anchor, self.goal) = (cursor, cursor, goal);
 
         true
     }
@@ -1277,6 +1344,51 @@ mod tests {
         assert_eq!(editor.cursor(), Cursor { line: 4, column: 1 });
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "раз\nраз\nдва\nтри");
+    }
+
+    #[test]
+    fn line_is_cut_and_pasted_above_as_a_whole() {
+        let mut editor = Editor::new(buffer("cut", "раз\nдва\nтри"));
+        place(&mut editor, 0, 2, false);
+        let cut = editor.line_text();
+        assert_eq!(cut, "раз\n");
+        editor.apply(Command::CutLine);
+        assert_eq!(text(&editor), "два\nтри");
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 2 });
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "раз\nдва\nтри");
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 2 });
+        editor.apply(Command::Redo);
+        // Вставка - над строкой курсора, курсор остаётся у своего текста.
+        place(&mut editor, 1, 1, false);
+        editor.apply(Command::InsertLine(cut));
+        assert_eq!(text(&editor), "два\nраз\nтри");
+        assert_eq!(editor.cursor(), Cursor { line: 2, column: 1 });
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "два\nтри");
+    }
+
+    #[test]
+    fn last_line_is_cut_with_the_line_break_before_it() {
+        let mut editor = Editor::new(buffer("cut-last", "а\r\nдлинная"));
+        place(&mut editor, 1, 5, false);
+        assert_eq!(editor.line_text(), "длинная\r\n");
+        editor.apply(Command::CutLine);
+        assert_eq!(text(&editor), "а");
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 1 });
+        // Колонка, к которой курсор стремится, остаётся прежней.
+        editor.apply(Command::InsertLine("длинная\n".into()));
+        assert_eq!(text(&editor), "длинная\r\nа");
+        editor.apply(Command::Move {
+            motion: Motion::Lines(-1),
+            select: false,
+        });
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 5 });
+        // Единственная строка вырезается целиком, пустой файл не правится.
+        let mut editor = Editor::new(buffer("cut-only", "одна"));
+        editor.apply(Command::CutLine);
+        assert_eq!(text(&editor), "");
+        assert!(!editor.apply(Command::CutLine));
     }
 
     #[test]
