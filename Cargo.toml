@@ -4,3 +4,8 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
+
+# Тесты и проверки агентов - в dev (инкрементально); зависимости и там оптимизированы, чтобы
+# разбор, шрифты и PDF в тестах не ползли. Бинарник - release.
+[profile.dev.package."*"]
+opt-level = 2
