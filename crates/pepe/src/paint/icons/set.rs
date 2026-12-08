@@ -40,11 +40,12 @@ pub enum Icon {
     Terminal,
     Type,
     Layers,
+    ChevronLeft,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 31] = [
+    pub(crate) const ALL: [Self; 32] = [
         Self::File,
         Self::Folder,
         Self::FolderOpen,
@@ -76,6 +77,7 @@ impl Icon {
         Self::Terminal,
         Self::Type,
         Self::Layers,
+        Self::ChevronLeft,
     ];
 
     /// Части рисунка мастера `size`.
@@ -447,6 +449,9 @@ impl Icon {
                 Line("M2.25 5.5A5.75 2.75 0 1 1 13.75 5.5A5.75 2.75 0 1 1 2.25 5.5Z"),
                 Line("M2.25 8.5a5.75 2.75 0 0 0 11.5 0M2.25 11.25a5.75 2.75 0 0 0 11.5 0"),
             ],
+            (Self::ChevronLeft, S16) => &[Line("M9.5 4.5L5.5 8.5L9.5 12.5")],
+            (Self::ChevronLeft, S12) => &[Line("M7.5 3.5L4.5 6.5L7.5 9.5")],
+            (Self::ChevronLeft, S20) => &[Line("M9.75 3.75 5.5 8l4.25 4.25")],
         }
     }
 }

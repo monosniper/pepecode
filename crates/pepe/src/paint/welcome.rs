@@ -34,11 +34,9 @@ const KEY_ROW: f32 = 18.0;
 const KEY_ROW_GAP: f32 = 8.0;
 const KEY_COLUMN_GAP: f32 = 24.0;
 /// Сочетания пустого редактора: действие и клавиши. Порядок - номера `Target::Empty`.
-const EMPTY_KEYS: [(&str, &str); 4] = [
+const EMPTY_KEYS: [(&str, &str); 2] = [
     ("Найти файл", "Ctrl+Shift+N"),
     ("Поиск по проекту", "Ctrl+Shift+F"),
-    ("Ветки", "Ctrl+Shift+G"),
-    ("Настройки", "Ctrl+,"),
 ];
 
 /// Левый край текста колонки и верх экрана в области шириной `width`.

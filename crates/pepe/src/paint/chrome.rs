@@ -620,33 +620,58 @@ impl Painter {
         self.write(canvas, scale, Face::Caption, hint, at, theme.dim);
     }
 
-    /// Рисует полоску спрятанной панели на месте `rail` холста всего окна: кнопка-значок "Файлы",
-    /// под указателем - подсказка с клавишей справа от неё.
+    /// Рисует полоску спрятанной панели на месте `rail` холста всего окна: сверху кнопка-значок
+    /// "Файлы", внизу - "Настройки" (кнопка подвала спрятанной панели); под указателем -
+    /// подсказка с клавишей справа от кнопки.
     pub fn rail(&mut self, canvas: &mut Canvas, scale: f32, rail: Area) {
         if rail.width == 0 {
             return;
         }
-        let theme = self.theme;
         let side = super::size(BUTTON, scale);
-        let rect = Rect {
-            left: rail.left as f32 + (rail.width.saturating_sub(side) / 2) as f32,
-            top: (rail.top + super::size(SPACE, scale)) as i32,
+        let space = super::size(SPACE, scale);
+        let left = rail.left as f32 + (rail.width.saturating_sub(side) / 2) as f32;
+        let place = |top: usize| Rect {
+            left,
+            top: top as i32,
             width: side as f32,
             height: side,
         };
+        let files = place(rail.top + space);
+        let setup = place((rail.top + rail.height).saturating_sub(space + side));
+        self.rail_button(
+            canvas,
+            scale,
+            files,
+            (Icon::Folder, Target::Rail),
+            ("Файлы", "· Alt+1"),
+        );
+        let tip = ("Настройки", "· Ctrl+,");
+        self.rail_button(canvas, scale, setup, (Icon::Sliders, Target::Footer), tip);
+    }
+
+    /// Кнопка полоски спрятанной панели на месте `rect` и подсказка `(имя, клавиша)` справа от
+    /// неё под указателем.
+    fn rail_button(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        rect: Rect,
+        (icon, target): (Icon, Target),
+        (name, key): (&str, &str),
+    ) {
+        let theme = self.theme;
         let ghost = Ghost {
             rect,
             radius: 4.0,
             surface: theme.chrome,
-            target: Target::Rail,
+            target,
             role: Role::Button,
             disabled: false,
         };
-        self.icon_button(canvas, scale, Icon::Folder, ghost, false);
-        if self.hover != Target::Rail {
+        self.icon_button(canvas, scale, icon, ghost, false);
+        if self.hover != target {
             return;
         }
-        let (name, key) = ("Файлы", "· Alt+1");
         let (pad, space) = (8.0 * scale, 6.0 * scale);
         let wide = self.measure(Face::Caption, name, scale)
             + space
@@ -655,11 +680,14 @@ impl Painter {
             left: (rect.right() + space).round(),
             top: rect.top,
             width: (wide + 2.0 * pad).round(),
-            height: side,
+            height: rect.height,
         };
         let mut over = canvas.above(super::Layer::Over);
         self.float(&mut over, scale, tip, super::float::Lift::Chip);
-        let at = (tip.left + pad, Face::Caption.centered(tip.top, side, scale));
+        let at = (
+            tip.left + pad,
+            Face::Caption.centered(tip.top, rect.height, scale),
+        );
         let wrote = self.write(&mut over, scale, Face::Caption, name, at, theme.text);
         let at = (at.0 + wrote + space, at.1);
         self.write(&mut over, scale, Face::Caption, key, at, theme.dim);
@@ -1109,7 +1137,7 @@ impl Painter {
         self.icons.draw(
             canvas,
             scale,
-            Icon::Minus,
+            Icon::ChevronLeft,
             Size::S16,
             (sign, sign_top),
             color,
