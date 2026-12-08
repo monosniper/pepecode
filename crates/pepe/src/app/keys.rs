@@ -311,6 +311,9 @@ impl App {
                 self.clip_files(letter == 'x');
             }
             'v' if self.browsing && !shift && !self.find.listing => self.paste_files(),
+            'z' | 'y' if self.browsing && !self.find.listing => {
+                self.undo_files(letter == 'z' && !shift);
+            }
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
                 self.say(refusal.into());
             }
