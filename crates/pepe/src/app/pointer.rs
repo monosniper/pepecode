@@ -1,7 +1,10 @@
 //! Мышь: клик, протяжка выделения с автопрокруткой, колесо и тачпад, полоса прокрутки, края
 //! окна.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use pepe_core::{Command, Cursor};
 use winit::{
@@ -568,9 +571,23 @@ impl App {
         };
         // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
         let clicks = self.mouse.clicks.press(Instant::now(), cursor);
+
+        self.click_text(cursor, self.under_pointer(), clicks)
+    }
+
+    /// Нажатие `clicks`-е подряд в текст показанной вкладки - в редакторе и в предпросмотре
+    /// поиска: в место `cursor` над буквой `letter`, с Shift - с выделением, второе выделяет
+    /// слово, третье - строку; Ctrl+щелчок ведёт по ссылке или к определению. Возвращает,
+    /// начинается ли протяжка.
+    pub(super) fn click_text(
+        &mut self,
+        cursor: Cursor,
+        letter: Option<Cursor>,
+        clicks: usize,
+    ) -> bool {
         let double = clicks > 1;
         let select = self.mouse.modifiers.shift_key();
-        match (double, self.under_pointer()) {
+        match (double, letter) {
             (true, _) if clicks >= 3 => self.select_line(cursor.line),
             (true, Some(letter)) => {
                 self.apply_silently(Command::SelectWord(letter), Follow::Reveal)
@@ -579,12 +596,15 @@ impl App {
             // тут же выделила бы соседний символ.
             _ => self.apply_silently(Command::Place { cursor, select }, Follow::Stay),
         }
-        // Ctrl+щелчок: переход к определению того, по чему щёлкнули; протяжки он не начинает.
+        // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
         if self.mouse.modifiers.control_key() && !double && !self.opening() {
-            match self.defs.url.clone() {
-                Some(url) => self.open_url(&url),
-                None => self.define(Places::Definition, None),
+            // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
+            if self.grepping()
+                && let Some(path) = self.shown_path().map(Path::to_owned)
+            {
+                self.leave_grep(path, cursor, false);
             }
+            self.follow_link();
 
             return false;
         }

@@ -480,14 +480,10 @@ impl App {
             return true;
         };
         let clicks = peek.clicks.press(now, cursor);
-        (peek.focused, peek.dragging) = (true, clicks == 1);
-        match (clicks, letter) {
-            (3.., _) => self.select_line(cursor.line),
-            (2, Some(letter)) => self.apply_silently(Command::SelectWord(letter), Follow::Stay),
-            _ => {
-                let select = self.mouse.modifiers.shift_key();
-                self.apply_silently(Command::Place { cursor, select }, Follow::Stay);
-            }
+        peek.focused = true;
+        let dragging = self.click_text(cursor, letter, clicks);
+        if let Some(peek) = &mut self.find.grep.peek {
+            peek.dragging = dragging;
         }
         self.redraw();
 
@@ -708,6 +704,12 @@ impl App {
                 column: line.column,
             },
         );
+        self.leave_grep(path, place, aside);
+    }
+
+    /// Окошко поиска закрывается, файл `path` открывается насовсем с курсором на `place`;
+    /// `aside` - в соседней панели.
+    pub(super) fn leave_grep(&mut self, path: PathBuf, place: Cursor, aside: bool) {
         self.end_peek(true);
         self.dismiss();
         match aside {
