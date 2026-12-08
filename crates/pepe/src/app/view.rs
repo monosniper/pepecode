@@ -303,8 +303,7 @@ impl App {
             facts.extend(self.bytes_of(path));
             aside = format!("стр. {} из {count}", view.current + 1);
         }
-        let video = (self.picture_view(path)).is_some_and(|view| view.video.is_some());
-        let actions = match video || ViewKind::of(path) == ViewKind::Video {
+        let actions = match self.playable(path) {
             true => vec![(Icon::External, "Открыть в плеере")],
             false => Vec::new(),
         };
@@ -320,13 +319,25 @@ impl App {
     /// Нажатие на кнопку полосы над просмотром: у видео - внешний плеер. `true` - нажатие
     /// досталось кнопке.
     pub(super) fn bar_click(&mut self) -> bool {
-        let pressed = matches!(self.mouse.hot, paint::Target::Bar(_));
-        if !pressed || self.menu.is_some() || self.question().is_some() {
+        matches!(self.mouse.hot, paint::Target::Bar(_)) && self.play_shown()
+    }
+
+    /// Файл `path` - видео: его открывает внешний плеер.
+    fn playable(&self, path: &Path) -> bool {
+        (self.picture_view(path)).is_some_and(|view| view.video.is_some())
+            || ViewKind::of(path) == ViewKind::Video
+    }
+
+    /// Открывает видео показанной вкладки внешним плеером: кнопка на кадре и кнопка полосы.
+    /// Под меню и вопросом о файле не срабатывает. `true` - плеер запускается.
+    pub(super) fn play_shown(&mut self) -> bool {
+        if self.menu.is_some() || self.question().is_some() {
             return false;
         }
-        if let Some(editor) = self.shown_tab()
-            && let Err(error) = crate::process::open(editor.buffer().path().as_os_str())
-        {
+        let Some(path) = self.shown_path().filter(|path| self.playable(path)) else {
+            return false;
+        };
+        if let Err(error) = crate::process::open(path.as_os_str()) {
             self.fail(error);
         }
 
@@ -372,6 +383,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_buttons_share_one_check() {
+        use super::super::menu::{Kind, Menu};
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        // Не видео: ни одна кнопка не запускает плеер.
+        assert!(!app.play_shown());
+        let (mut app, _events) = crate::app::tests::with_tab("a.mp4", "a");
+        // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.
+        app.menu = Some(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
+        app.mouse.hot = paint::Target::Play;
+        assert!(!app.picture_press());
+        app.mouse.hot = paint::Target::Bar(0);
+        assert!(!app.bar_click());
+    }
 
     #[test]
     fn video_frame_of_a_closed_tab_is_dropped() {
