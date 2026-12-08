@@ -243,6 +243,14 @@ impl App {
         self.show_tab(index);
     }
 
+    /// Пользователь выбрал вкладку `index` (Ctrl+Tab, щелчок, Ctrl+1/2, переход): она
+    /// показывается, клавиши уходят редактору, раскладка следует за панелью.
+    pub(super) fn switch_tab(&mut self, index: usize) {
+        self.focus(false);
+        self.activate(index);
+        self.arrange();
+    }
+
     /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов.
     pub(super) fn show_tab(&mut self, index: usize) {
         self.panes.focus(&mut self.active, index);
@@ -276,7 +284,7 @@ impl App {
         let count = own.len() as isize;
         if count > 0 {
             let at = (self.active - own.start) as isize + step;
-            self.activate(own.start + at.rem_euclid(count) as usize);
+            self.switch_tab(own.start + at.rem_euclid(count) as usize);
         }
     }
 
@@ -606,12 +614,13 @@ impl App {
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
     pub(super) fn tab(&mut self) {
-        let hit = self.tab_hit();
-        self.focus(false);
-        match hit {
-            Some((index, true)) => self.close(index),
+        match self.tab_hit() {
+            Some((index, true)) => {
+                self.focus(false);
+                self.close(index);
+            }
             Some((index, false)) => {
-                self.activate(index);
+                self.switch_tab(index);
                 let at = (self.mouse.window.x, self.mouse.window.y);
                 self.mouse.tab_drag = Some(super::panes::TabDrag {
                     index: self.active,
@@ -620,7 +629,7 @@ impl App {
                     target: None,
                 });
             }
-            None => {}
+            None => self.focus(false),
         }
     }
 

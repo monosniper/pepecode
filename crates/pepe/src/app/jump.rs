@@ -129,7 +129,7 @@ impl App {
                 let index = self.aside_open(index);
                 match how.untraced {
                     true => self.show_tab(index),
-                    false => self.activate(index),
+                    false => self.switch_tab(index),
                 }
                 self.land();
             }

@@ -319,9 +319,7 @@ impl App {
         if right.is_some_and(|right| right == self.panes.right(self.active)) {
             return;
         }
-        self.focus(false);
-        self.activate(other);
-        self.arrange();
+        self.switch_tab(other);
     }
 
     /// Переносит вкладку `index` в другую панель (`to` - в правую или левую, `None` - в
@@ -779,6 +777,18 @@ mod tests {
         assert_eq!(after_close(2, 0, 3), 1);
         assert_eq!(after_close(1, 3, 3), 1);
         assert_eq!(after_close(0, 0, 0), 0);
+    }
+
+    #[test]
+    fn any_tab_switch_gives_the_keys_to_the_editor() {
+        let mut app = with_tabs(&["a", "b"]);
+        app.browsing = true;
+        app.cycle(1);
+        assert_eq!((app.active, app.browsing), (1, false));
+        app.browsing = true;
+        app.mouse.hot = paint::Target::Tab(0, false);
+        app.tab();
+        assert_eq!((app.active, app.browsing), (0, false));
     }
 
     #[test]
