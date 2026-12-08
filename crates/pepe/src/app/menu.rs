@@ -494,7 +494,7 @@ impl App {
                 let item = Item {
                     text: name.unwrap_or_else(|| label.clone()),
                     sub: label.clone(),
-                    sign: Some(paint::Sign::Icon(crate::paint::FOLDER)),
+                    sign: Some(paint::Sign::Icon(paint::Icon::Folder)),
                     ..Item::default()
                 };
 
@@ -503,7 +503,7 @@ impl App {
             .unzip();
         rows.push(Item {
             sub: "в новом окне".into(),
-            sign: Some(paint::Sign::Icon(crate::paint::FOLDER_OPEN)),
+            sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
             ..Item::plain("Открыть папку…", "Ctrl+O")
         });
         // Список встаёт под заголовком, у точки нажатия.

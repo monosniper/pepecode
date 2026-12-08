@@ -2,7 +2,8 @@
 //! указателем `fill-hover`, включённая `fill-active`) и цвет знака или надписи на ней. Кнопка
 //! сама оставляет своё место в карте кадра со своей ролью; подсвечена, когда она под указателем.
 
-use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Face, Painter, Rect, Target, blend, hits::Role};
+use super::{Canvas, FILL_ACTIVE, FILL_HOVER, Painter, Rect, Target, blend, hits::Role};
+use super::{Icon, Size};
 
 /// Место кнопки: прямоугольник, скругление при масштабе 1, цвет поверхности под кнопкой, что
 /// это за кнопка в карте кадра, её роль (кнопка или переключатель) и отключена ли она.
@@ -54,16 +55,17 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        sign: char,
+        sign: Icon,
         ghost: Ghost,
         on: bool,
     ) {
         let color = self.ghost(canvas, scale, ghost, on, self.theme.dim);
         let rect = ghost.rect;
-        let width = self.sign_width(scale, sign);
+        let width = Size::S16.width(scale);
         let x = rect.left + (rect.width - width) / 2.0;
-        let y = Face::Icon.centered(rect.top, rect.height, scale);
-        self.sign(canvas, scale, sign, x, y, color);
+        let y = Size::S16.top(rect.top, rect.height, scale);
+        self.icons
+            .draw(canvas, scale, sign, Size::S16, (x, y), color);
     }
 }
 

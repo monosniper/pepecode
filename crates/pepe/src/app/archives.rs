@@ -70,7 +70,7 @@ impl ArchiveView {
         };
 
         Some(paint::Notice {
-            sign: paint::icons::ARCHIVE,
+            sign: paint::Icon::Archive,
             error,
             title: title.into(),
             detail: detail.into(),

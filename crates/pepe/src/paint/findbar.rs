@@ -2,8 +2,8 @@
 //! ввода, счётчик найденного, кнопки к предыдущему, следующему и закрытия.
 
 use super::{
-    Area, Canvas, Face, FieldSpot, Layer, Painter, Rect, Target, button::Ghost, field::Look,
-    float::Lift, hits::Role, icons, size,
+    Area, Canvas, Face, FieldSpot, Icon, Layer, Painter, Rect, Size, Target, button::Ghost,
+    field::Look, float::Lift, hits::Role, size,
 };
 
 /// Размеры при масштабе 1 (`pc-search.is-floating`): ширина и высота окошка, поля слева и
@@ -20,7 +20,7 @@ const GAP: f32 = 4.0;
 const WIDEST: &str = "Нет совпадений";
 
 /// Кнопки окошка по порядку: к предыдущему, к следующему, закрыть.
-pub const BUTTONS: [char; 3] = [icons::UP, icons::DOWN, icons::CLOSE];
+pub const BUTTONS: [Icon; 3] = [Icon::ArrowUp, Icon::ArrowDown, Icon::X];
 
 /// Части окошка: оно само, строка ввода (левый край и ширина), счётчик и кнопки.
 struct Parts {
@@ -100,9 +100,16 @@ impl Painter {
         let frame = parts.frame;
         let canvas = &mut canvas.above(Layer::Over);
         self.float(canvas, scale, frame, Lift::Low);
-        let icon_top = Face::Icon.centered(frame.top, frame.height, scale);
+        let icon_top = Size::S16.top(frame.top, frame.height, scale);
         let icon = frame.left + LEFT * scale;
-        self.sign(canvas, scale, icons::SEARCH, icon, icon_top, theme.dim);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Search,
+            Size::S16,
+            (icon, icon_top),
+            theme.dim,
+        );
         let spot = self.findbar_field(scale, canvas.area);
         let look = Look {
             id: 0,

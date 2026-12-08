@@ -1,107 +1,233 @@
-//! Иконки интерфейса и типов файлов: знаки шрифта `assets/icons.ttf`, вырезанного из
-//! Symbols Nerd Font Mono скриптом `assets/subset-icons.sh`. Знак занимает две ячейки текста.
+//! Значки интерфейса и типов файлов: набор ДС (`set`), растр со сглаживанием и его кэш.
 
+mod set;
+
+use std::collections::HashMap;
+
+use zeno::{Cap, Join, Mask, Stroke, Transform};
+
+pub use set::Icon;
+
+use super::{Canvas, blend};
 use crate::theme::FileKind;
 
-/// Имя шрифта с иконками.
-pub const FAMILY: &str = "Symbols Nerd Font Mono";
+/// Часть рисунка: путь SVG в сетке мастера, обведённый линией или залитый.
+pub(super) enum Part {
+    Line(&'static str),
+    Fill(&'static str),
+}
 
-pub const CHEVRON_RIGHT: char = '\u{eab6}';
-pub const CHEVRON_DOWN: char = '\u{eab4}';
-pub const SETTINGS: char = '\u{e615}';
-pub const FOLDER: char = '\u{ea83}';
-pub const FOLDER_OPEN: char = '\u{eaf7}';
-pub const ADD: char = '\u{ea60}';
-pub const ERROR: char = '\u{ea87}';
-pub const WARNING: char = '\u{ea6c}';
-/// Переход от интерфейса к реализациям и от реализации к методу интерфейса.
-pub const IMPL_DOWN: char = '\u{ea9d}';
-pub const IMPL_UP: char = '\u{eaa0}';
-pub const BRANCH: char = '\u{f418}';
-pub const SEARCH: char = '\u{ea6d}';
-pub const UP: char = '\u{eaa1}';
-pub const DOWN: char = '\u{ea9a}';
-pub const CLOSE: char = '\u{ea76}';
-pub const INFO: char = '\u{ea74}';
-pub const EXTERNAL: char = '\u{eb14}';
-pub const MINUS: char = '\u{eb3b}';
-pub const FIT: char = '\u{eb4c}';
-pub const ARCHIVE: char = '\u{ea98}';
-pub const BINARY: char = '\u{eae8}';
-pub const MEDIA: char = '\u{eaea}';
-pub const CHECK: char = '\u{eab2}';
-const FILE: char = '\u{ea7b}';
+/// Мастер значка ДС: 12 - бейджи, пилюли, флажки; 16 - строки, кнопки, меню, заголовок;
+/// 20 - пустые состояния и крупные значки просмотра.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Size {
+    S12,
+    S16,
+    S20,
+}
 
-/// Имена или расширения, знак и тип файла со своим цветом.
-type Entry = (&'static [&'static str], char, Option<FileKind>);
+impl Size {
+    /// Сторона при масштабе 1, сторона сетки рисунка и толщина линии при масштабе 1.
+    const fn spec(self) -> (f32, f32, f32) {
+        match self {
+            Self::S12 => (12.0, 12.0, 1.0),
+            Self::S16 => (16.0, 16.0, 1.0),
+            Self::S20 => (20.0, 16.0, 1.35),
+        }
+    }
 
-/// Иконки по имени файла целиком (без учёта регистра): имена и знак.
-const BY_NAME: [Entry; 5] = [
-    (&["dockerfile"], '\u{e650}', None),
-    (&["makefile"], '\u{e673}', None),
-    (&["license", "license.md", "copying"], '\u{e60a}', None),
+    /// Сторона значка в пикселях.
+    pub fn side(self, scale: f32) -> usize {
+        super::size(self.spec().0, scale)
+    }
+
+    /// Сторона значка в пикселях для раскладки рядом с текстом.
+    pub fn width(self, scale: f32) -> f32 {
+        self.side(scale) as f32
+    }
+
+    /// Верх значка посередине полосы с верхом `top` и высотой `height`.
+    pub fn top(self, top: i32, height: usize, scale: f32) -> i32 {
+        top + (height as i32 - self.side(scale) as i32) / 2
+    }
+}
+
+/// Растры значков при одном масштабе: доли покрытия по строкам квадрата со стороной значка.
+#[derive(Default)]
+pub(super) struct Rasters {
+    scale: f32,
+    done: HashMap<(Icon, Size), Vec<u8>>,
+}
+
+impl Rasters {
+    /// Растр значка `icon` мастера `size` при масштабе `scale`; масштаб сменился - кэш пустеет.
+    pub(super) fn get(&mut self, icon: Icon, size: Size, scale: f32) -> &[u8] {
+        if self.scale != scale {
+            *self = Self {
+                scale,
+                done: HashMap::new(),
+            };
+        }
+
+        (self.done.entry((icon, size))).or_insert_with(|| raster(icon, size, scale))
+    }
+}
+
+impl Rasters {
+    /// Единственное рисование значка: значок `icon` мастера `size` цветом `color` от точки `at`
+    /// (левый край округляется до пикселя: линии набора стоят на сетке).
+    pub(super) fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        icon: Icon,
+        size: Size,
+        (left, top): (f32, i32),
+        color: u32,
+    ) {
+        let side = size.side(scale);
+        let alpha = self.get(icon, size, scale);
+        let left = left.round() as i32;
+        let width = canvas.area.width as i32;
+        let (from, to) = (
+            (-left).clamp(0, side as i32),
+            (width - left).clamp(0, side as i32),
+        );
+        if from >= to {
+            return;
+        }
+        for (row, coverage) in alpha.chunks_exact(side).enumerate() {
+            let y = top + row as i32;
+            if y < 0 {
+                continue;
+            }
+            let start = (left + from) as usize;
+            let Some(pixels) = canvas
+                .row(y as usize)
+                .get_mut(start..start + (to - from) as usize)
+            else {
+                break;
+            };
+            for (pixel, &alpha) in pixels.iter_mut().zip(&coverage[from as usize..]) {
+                *pixel = blend(*pixel, color, alpha as u32);
+            }
+        }
+    }
+}
+
+/// Растр значка: части рисуются со сглаживанием и складываются как наложенные слои одного цвета.
+fn raster(icon: Icon, size: Size, scale: f32) -> Vec<u8> {
+    let (_, grid, width) = size.spec();
+    let side = size.side(scale);
+    let zoom = side as f32 / grid;
+    let mut alpha = vec![0u8; side * side];
+    let mut layer = vec![0u8; side * side];
+    for part in icon.art(size) {
+        layer.fill(0);
+        let mut stroke = Stroke::new(width * scale);
+        stroke.cap(Cap::Butt).join(Join::Miter).scale(false);
+        let (path, line) = match *part {
+            Part::Line(path) => (path, true),
+            Part::Fill(path) => (path, false),
+        };
+        let mut mask = Mask::new(path);
+        if line {
+            mask.style(stroke);
+        }
+        mask.transform(Some(Transform::scale(zoom, zoom)))
+            .size(side as u32, side as u32)
+            .render_into(&mut layer, None);
+        for (under, &over) in alpha.iter_mut().zip(&layer) {
+            let (a, b) = (*under as u32, over as u32);
+            *under = (a + b - a * b / 255) as u8;
+        }
+    }
+
+    alpha
+}
+
+/// Имена или расширения, значок и тип файла со своим цветом.
+type Entry = (&'static [&'static str], Icon, Option<FileKind>);
+
+/// Значки по имени файла целиком (без учёта регистра).
+const BY_NAME: [Entry; 4] = [
+    (&["dockerfile"], Icon::Layers, None),
+    (&["makefile"], Icon::Terminal, None),
     (
         &[".gitignore", ".gitattributes", ".gitmodules"],
-        '\u{e702}',
+        Icon::Branch,
         None,
     ),
-    (&[".editorconfig"], '\u{e652}', None),
+    (&[".editorconfig"], Icon::Sliders, Some(FileKind::Config)),
 ];
 
-/// Иконки по расширению (без учёта регистра): расширения и знак.
-const BY_EXTENSION: [Entry; 35] = [
-    (&["php"], '\u{e608}', Some(FileKind::Php)),
-    (&["rs"], '\u{e68b}', Some(FileKind::Rust)),
-    (&["js", "mjs", "cjs"], '\u{e60c}', Some(FileKind::Script)),
-    (&["ts"], '\u{e628}', Some(FileKind::Script)),
-    (&["jsx", "tsx"], '\u{e7ba}', Some(FileKind::Script)),
-    (&["html", "htm"], '\u{e60e}', Some(FileKind::Markup)),
-    (&["css"], '\u{e614}', Some(FileKind::Style)),
-    (&["scss", "sass", "less"], '\u{e603}', Some(FileKind::Style)),
-    (&["json"], '\u{eb0f}', Some(FileKind::Json)),
-    (&["md"], '\u{e609}', Some(FileKind::Markdown)),
-    (&["toml"], '\u{e6b2}', Some(FileKind::Config)),
-    (&["yml", "yaml"], '\u{e6a8}', Some(FileKind::Config)),
-    (&["xml"], '\u{e619}', Some(FileKind::Markup)),
-    (&["svg"], '\u{e698}', Some(FileKind::Image)),
+/// Значки по расширению (без учёта регистра); код - общий значок файла цветом своего типа.
+const BY_EXTENSION: [Entry; 28] = [
+    (&["php"], Icon::File, Some(FileKind::Php)),
+    (&["rs"], Icon::File, Some(FileKind::Rust)),
     (
-        &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"],
-        '\u{e60d}',
-        Some(FileKind::Image),
+        &["js", "mjs", "cjs", "ts", "jsx", "tsx", "vue"],
+        Icon::File,
+        Some(FileKind::Script),
     ),
-    (&["py"], '\u{e606}', Some(FileKind::Shell)),
-    (&["sh", "bash", "zsh"], '\u{e691}', Some(FileKind::Shell)),
-    (&["lock"], '\u{e672}', Some(FileKind::Config)),
-    (&["sql", "db", "sqlite"], '\u{e64d}', Some(FileKind::Sql)),
-    (&["go"], '\u{e627}', None),
-    (&["c", "h"], '\u{e61e}', None),
-    (&["cpp", "cc", "hpp"], '\u{e61d}', None),
-    (&["java"], '\u{e738}', None),
-    (&["lua"], '\u{e620}', None),
-    (&["vue"], '\u{e6a0}', Some(FileKind::Script)),
-    (&["twig"], '\u{e61c}', Some(FileKind::Markup)),
-    (&["rb"], '\u{e739}', None),
-    (&["kt"], '\u{e634}', None),
-    (&["swift"], '\u{e755}', None),
-    (&["txt", "log"], '\u{e64e}', None),
-    (&["pdf"], '\u{e67d}', None),
     (
-        &["zip", "gz", "tar", "7z", "xz"],
-        '\u{e6aa}',
-        Some(FileKind::Archive),
+        &["html", "htm", "xml", "twig"],
+        Icon::File,
+        Some(FileKind::Markup),
     ),
-    (&["ttf", "otf", "woff", "woff2"], '\u{e659}', None),
-    (&["csv"], '\u{e64a}', Some(FileKind::Sql)),
     (
-        &["conf", "ini", "cfg", "env"],
-        '\u{e615}',
+        &["css", "scss", "sass", "less"],
+        Icon::File,
+        Some(FileKind::Style),
+    ),
+    (&["json"], Icon::File, Some(FileKind::Json)),
+    (&["md"], Icon::File, Some(FileKind::Markdown)),
+    (
+        &["toml", "yml", "yaml", "conf", "ini", "cfg", "env"],
+        Icon::Sliders,
         Some(FileKind::Config),
     ),
+    (
+        &["svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"],
+        Icon::Image,
+        Some(FileKind::Image),
+    ),
+    (&["py"], Icon::File, Some(FileKind::Shell)),
+    (
+        &["sh", "bash", "zsh"],
+        Icon::Terminal,
+        Some(FileKind::Shell),
+    ),
+    (&["lock"], Icon::Lock, Some(FileKind::Config)),
+    (
+        &["sql", "db", "sqlite"],
+        Icon::Database,
+        Some(FileKind::Sql),
+    ),
+    (&["csv", "tsv"], Icon::Table, Some(FileKind::Sql)),
+    (
+        &["zip", "gz", "tar", "7z", "xz"],
+        Icon::Archive,
+        Some(FileKind::Archive),
+    ),
+    (&["pdf"], Icon::Book, None),
+    (&["mp4", "webm", "mkv", "mov", "avi"], Icon::Film, None),
+    (&["ttf", "otf", "woff", "woff2"], Icon::Type, None),
+    (&["go"], Icon::File, None),
+    (&["c", "h"], Icon::File, None),
+    (&["cpp", "cc", "hpp"], Icon::File, None),
+    (&["java"], Icon::File, None),
+    (&["lua"], Icon::File, None),
+    (&["rb"], Icon::File, None),
+    (&["kt"], Icon::File, None),
+    (&["swift"], Icon::File, None),
+    (&["txt", "log"], Icon::File, None),
+    (&["license", "copying"], Icon::File, None),
 ];
 
-/// Иконка файла с именем `name`: по имени целиком, иначе по расширению, иначе общая.
-pub fn file(name: &str) -> char {
-    entry(name).map_or(FILE, |&(_, sign, _)| sign)
+/// Значок файла с именем `name`: по имени целиком, иначе по расширению, иначе общий.
+pub fn file(name: &str) -> Icon {
+    entry(name).map_or(Icon::File, |&(_, icon, _)| icon)
 }
 
 /// Тип файла с именем `name` для цвета значка; `None` - значок цвета третичного текста.
@@ -129,15 +255,14 @@ mod tests {
 
     #[test]
     fn icon_is_picked_by_the_name_then_by_the_extension() {
-        assert_eq!(file("main.rs"), '\u{e68b}');
-        assert_eq!(file("INDEX.PHP"), '\u{e608}');
-        assert_eq!(file("Makefile"), '\u{e673}');
-        assert_eq!(file("archive.tar.gz"), '\u{e6aa}');
-        assert_eq!(file("README"), FILE);
-        assert_eq!(file(".env"), '\u{e615}');
+        assert_eq!(file("main.rs"), Icon::File);
+        assert_eq!(file("Makefile"), Icon::Terminal);
+        assert_eq!(file("archive.tar.gz"), Icon::Archive);
+        assert_eq!(file("logo.PNG"), Icon::Image);
+        assert_eq!(file("README"), Icon::File);
+        assert_eq!(file(".env"), Icon::Sliders);
         assert_eq!(file("Dockerfile.dev"), file("dockerfile"));
         assert_eq!(file("dockerfile-notes.md"), file("a.md"));
-        assert_eq!(file("license"), '\u{e60a}');
         assert_eq!(kind("a.PHP"), Some(FileKind::Php));
         assert_eq!(kind("x.tsx"), Some(FileKind::Script));
         assert_eq!(kind("pack.tar.gz"), Some(FileKind::Archive));
@@ -145,34 +270,59 @@ mod tests {
     }
 
     #[test]
-    fn every_icon_is_in_the_font() {
-        let mut painter = crate::paint::Painter::new();
-        let files = BY_NAME
-            .iter()
-            .chain(&BY_EXTENSION)
-            .map(|&(_, sign, _)| sign);
-        let ui = [
-            CHEVRON_RIGHT,
-            CHEVRON_DOWN,
-            SETTINGS,
-            FOLDER,
-            FOLDER_OPEN,
-            FILE,
-            ADD,
-            ERROR,
-            WARNING,
-            IMPL_DOWN,
-            IMPL_UP,
-            BRANCH,
-            SEARCH,
-            UP,
-            DOWN,
-            CLOSE,
-            INFO,
-        ];
-        for sign in files.chain(ui) {
-            assert!(painter.has_glyph(sign), "нет знака {sign:?}");
+    fn every_icon_rasterizes_to_its_side_at_every_scale() {
+        let mut rasters = Rasters::default();
+        for scale in [1.0, 1.25, 2.0] {
+            for icon in Icon::ALL {
+                for size in [Size::S12, Size::S16, Size::S20] {
+                    let side = size.side(scale);
+                    let alpha = rasters.get(icon, size, scale);
+                    assert_eq!(alpha.len(), side * side, "{icon:?} {size:?} {scale}");
+                    assert!(alpha.iter().any(|&a| a > 128), "{icon:?} {size:?} {scale}");
+                }
+            }
         }
-        assert!(!painter.has_glyph('\u{e001}'));
+    }
+
+    #[test]
+    fn line_of_the_16_master_is_one_crisp_pixel_at_scale_1_and_two_at_2() {
+        let mut rasters = Rasters::default();
+        // Минус - линия по y = 8.5 от x = 3.5 до 13.5.
+        let alpha = rasters.get(Icon::Minus, Size::S16, 1.0).to_vec();
+        let column = |alpha: &[u8], side: usize, x: usize| -> Vec<u8> {
+            (0..side).map(|y| alpha[y * side + x]).collect()
+        };
+        let lit = |column: Vec<u8>| column.iter().filter(|&&a| a > 0).count();
+        assert_eq!(column(&alpha, 16, 8)[8], 255);
+        assert_eq!(lit(column(&alpha, 16, 8)), 1);
+        let alpha = rasters.get(Icon::Minus, Size::S16, 2.0).to_vec();
+        assert_eq!(lit(column(&alpha, 32, 16)), 2);
+        assert_eq!(column(&alpha, 32, 16)[17], 255);
+    }
+
+    #[test]
+    fn icon_is_tinted_by_its_coverage_and_clipped_by_the_canvas() {
+        let mut rasters = Rasters::default();
+        let (width, height) = (20, 20);
+        let mut pixels = vec![0x10_10_10; width * height];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+        let red = 0xff_00_00;
+        rasters.draw(&mut canvas, 1.0, Icon::Minus, Size::S16, (2.4, 1), red);
+        // Линия y = 8.5 от x = 3.5 до 13.5: строка 9 холста, полные столбцы 2 + 4..13.
+        assert_eq!(pixels[9 * width + 10], red);
+        assert_eq!(pixels[8 * width + 10], 0x10_10_10);
+        assert_eq!(pixels[9 * width + 4], 0x10_10_10);
+        // Значок за краем холста рисуется своей видимой частью.
+        let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+        rasters.draw(
+            &mut canvas,
+            1.0,
+            Icon::Minus,
+            Size::S16,
+            (-8.0, 1),
+            0x00_ff_00,
+        );
+        assert_eq!(pixels[9 * width], 0x00_ff_00);
+        assert_eq!(pixels[9 * width + 6], red);
     }
 }

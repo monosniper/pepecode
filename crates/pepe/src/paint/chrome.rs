@@ -14,6 +14,7 @@ use super::{
     hits::Role,
     icons,
 };
+use super::{Icon, Size};
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
 pub(super) const SPACE: f32 = 6.0;
@@ -699,14 +700,15 @@ impl Painter {
                 let fill = super::on_frame(&theme, super::FILL_HOVER);
                 canvas.round(place, y, row_height, radius, fill);
             }
-            // Строка о файле начинается с иконки его типа.
+            // Строка о файле начинается со значка его типа.
             let name = path.file_name().map(|name| name.to_string_lossy());
             let indent = match name {
                 Some(name) => {
                     let sign = icons::file(&name);
-                    let top = Face::Icon.centered(y, row_height, scale);
+                    let top = Size::S16.top(y, row_height, scale);
                     let color = self.file_color(&name, theme.dim);
-                    self.sign(canvas, scale, sign, left, top, color);
+                    self.icons
+                        .draw(canvas, scale, sign, Size::S16, (left, top), color);
 
                     left + (ICON + GAP) * scale
                 }
@@ -755,16 +757,23 @@ impl Painter {
                 canvas.fill(x, x + scale.round().max(1.0), top, row_height, hair);
             }
             let left = row_left + depth as f32 * step;
-            let icon_top = Face::Icon.centered(top, row_height, scale);
+            let icon_top = Size::S16.top(top, row_height, scale);
             let text_left = left + 2.0 * step;
             let Some(index) = index else {
                 match (slot, edit) {
                     (Slot::New, Some(edit)) => {
                         let sign = match edit.new == Some(true) {
-                            true => icons::FOLDER,
+                            true => Icon::Folder,
                             false => icons::file(edit.input.text),
                         };
-                        self.sign(canvas, scale, sign, left + step, icon_top, theme.dim);
+                        self.icons.draw(
+                            canvas,
+                            scale,
+                            sign,
+                            Size::S16,
+                            (left + step, icon_top),
+                            theme.dim,
+                        );
                         self.tree_field(canvas, scale, (text_left, place.1, top), edit);
                     }
                     (_, Some(edit)) => self.tree_error(canvas, scale, (left + step, top), edit),
@@ -793,23 +802,37 @@ impl Painter {
             }
             let name = node.name();
             let sign = match (node.dir, node.open) {
-                (true, true) => icons::FOLDER_OPEN,
-                (true, false) => icons::FOLDER,
+                (true, true) => Icon::FolderOpen,
+                (true, false) => Icon::Folder,
                 _ => icons::file(&name),
             };
             if node.dir {
                 let chevron = if node.open {
-                    icons::CHEVRON_DOWN
+                    Icon::ChevronDown
                 } else {
-                    icons::CHEVRON_RIGHT
+                    Icon::ChevronRight
                 };
-                self.sign(canvas, scale, chevron, left, icon_top, theme.dim);
+                self.icons.draw(
+                    canvas,
+                    scale,
+                    chevron,
+                    Size::S16,
+                    (left, icon_top),
+                    theme.dim,
+                );
             }
             let color = match node.dir {
                 true => theme.dim,
                 false => self.file_color(&name, theme.dim),
             };
-            self.sign(canvas, scale, sign, left + step, icon_top, color);
+            self.icons.draw(
+                canvas,
+                scale,
+                sign,
+                Size::S16,
+                (left + step, icon_top),
+                color,
+            );
             if let Some(edit) = renamed {
                 self.tree_field(canvas, scale, (text_left, place.1, top), edit);
                 continue;
@@ -891,8 +914,15 @@ impl Painter {
     ) {
         let (theme, row) = (self.theme, row_height(scale));
         let text = edit.error.unwrap_or_default();
-        let icon_top = Face::Icon.centered(top, row, scale);
-        self.sign(canvas, scale, icons::WARNING, left, icon_top, theme.error);
+        let icon_top = Size::S16.top(top, row, scale);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Warning,
+            Size::S16,
+            (left, icon_top),
+            theme.error,
+        );
         let at = (
             left + (ICON + GAP) * scale,
             Face::Caption.centered(top, row, scale),
@@ -1047,9 +1077,16 @@ impl Painter {
                 disabled: false,
             };
             let color = self.ghost(canvas, scale, ghost, false, theme.muted);
-            let sign = left + (side as f32 - self.sign_width(scale, icons::ADD)) / 2.0;
-            let sign_top = Face::Icon.centered(top, side, scale);
-            self.sign(canvas, scale, icons::ADD, sign, sign_top, color);
+            let sign = left + (side as f32 - Size::S16.width(scale)) / 2.0;
+            let sign_top = Size::S16.top(top, side, scale);
+            self.icons.draw(
+                canvas,
+                scale,
+                Icon::Plus,
+                Size::S16,
+                (sign, sign_top),
+                color,
+            );
         }
         // Кнопка, прячущая панель, - самая правая; "+" - левее неё.
         let left = width as f32 - (SPACE + BUTTON) * scale;
@@ -1067,9 +1104,16 @@ impl Painter {
             disabled: false,
         };
         let color = self.ghost(canvas, scale, ghost, false, theme.muted);
-        let sign = left + (side as f32 - self.sign_width(scale, icons::MINUS)) / 2.0;
-        let sign_top = Face::Icon.centered(top, side, scale);
-        self.sign(canvas, scale, icons::MINUS, sign, sign_top, color);
+        let sign = left + (side as f32 - Size::S16.width(scale)) / 2.0;
+        let sign_top = Size::S16.top(top, side, scale);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Minus,
+            Size::S16,
+            (sign, sign_top),
+            color,
+        );
     }
 
     /// Рисует подвал панели файлов: волосяная черта сверху и кнопка настроек - значок и
@@ -1100,9 +1144,16 @@ impl Painter {
         };
         let color = self.ghost(canvas, scale, ghost, false, theme.muted);
         let sign_left = left + SEGMENT_PAD * scale;
-        let sign_top = Face::Icon.centered(top, footer, scale);
-        self.sign(canvas, scale, icons::SETTINGS, sign_left, sign_top, color);
-        let text_left = sign_left + self.sign_width(scale, icons::SETTINGS) + GAP * scale;
+        let sign_top = Size::S16.top(top, footer, scale);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Sliders,
+            Size::S16,
+            (sign_left, sign_top),
+            color,
+        );
+        let text_left = sign_left + Size::S16.width(scale) + GAP * scale;
         let at = (text_left, Face::Body.centered(top, footer, scale));
         self.write(canvas, scale, Face::Body, SETTINGS, at, color);
     }
@@ -1110,9 +1161,8 @@ impl Painter {
     /// Левый и правый край кнопки настроек в подвале.
     fn footer_button(&mut self, scale: f32) -> (f32, f32) {
         let left = SPACE * scale;
-        let inner = self.sign_width(scale, icons::SETTINGS)
-            + GAP * scale
-            + self.measure(Face::Body, SETTINGS, scale);
+        let inner =
+            Size::S16.width(scale) + GAP * scale + self.measure(Face::Body, SETTINGS, scale);
 
         (left, left + inner + 2.0 * SEGMENT_PAD * scale)
     }

@@ -1,10 +1,10 @@
-//! Кэш разложенных подписей и иконок интерфейса.
+//! Кэш разложенных подписей интерфейса.
 
 use std::{borrow::Cow, collections::HashMap};
 
 use cosmic_text::FontSystem;
 
-use super::{Canvas, Face, Laid, Painter, draw, shape_with};
+use super::{Face, Laid, Painter, shape_with};
 
 /// Число подписей, после которого кэш подписей сбрасывается.
 const LABELS: usize = 2048;
@@ -70,27 +70,7 @@ pub(super) fn label<'a>(
     &laid[text].0
 }
 
-/// Иконка `sign` из кэша иконок `signs`, разложенная при масштабе `scale`.
-pub(super) fn icon<'a>(
-    signs: &'a mut (f32, HashMap<char, Laid>),
-    fonts: &mut FontSystem,
-    sign: char,
-    scale: f32,
-) -> &'a Laid {
-    if signs.0 != scale {
-        *signs = (scale, HashMap::new());
-    }
-
-    (signs.1.entry(sign))
-        .or_insert_with(|| shape_with(fonts, sign.encode_utf8(&mut [0; 4]), scale, Face::Icon))
-}
-
 impl Painter {
-    /// Иконка `sign`, разложенная при масштабе `scale`.
-    fn laid_sign(&mut self, scale: f32, sign: char) -> &Laid {
-        icon(&mut self.signs, &mut self.fonts, sign, scale)
-    }
-
     /// Подпись `text` начертанием `face`, укороченная с многоточием до ширины `room`; длина
     /// подбирается делением пополам.
     pub(super) fn fit<'a>(
@@ -143,34 +123,6 @@ impl Painter {
             Some(&at) => format!("…{}", &text[at..]).into(),
             None => "…".into(),
         }
-    }
-
-    /// Ширина иконки `sign`.
-    pub(super) fn sign_width(&mut self, scale: f32, sign: char) -> f32 {
-        self.laid_sign(scale, sign).width
-    }
-
-    /// Рисует иконку `sign` цветом `color` от точки (`left`, `top`).
-    pub(super) fn sign(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        sign: char,
-        left: f32,
-        top: i32,
-        color: u32,
-    ) {
-        self.laid_sign(scale, sign);
-        let laid = &self.signs.1[&sign];
-        draw(
-            canvas,
-            &mut self.fonts,
-            &mut self.glyphs,
-            laid,
-            left,
-            top,
-            color,
-        );
     }
 }
 

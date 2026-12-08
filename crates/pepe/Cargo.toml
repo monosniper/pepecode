@@ -40,6 +40,7 @@ tree-sitter-typescript = "0.23"
 tree-sitter-xml = "0.7"
 tree-sitter-yaml = "0.7"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
+zeno = { version = "0.3", default-features = false, features = ["eval", "std"] }
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }

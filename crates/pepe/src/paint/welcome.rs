@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use super::{
-    Area, Canvas, Face, Painter, Rect, Target, blend, button::Ghost, hits::Role, icons, size,
+    Area, Canvas, Face, Icon, Painter, Rect, Size, Target, blend, button::Ghost, hits::Role, size,
     title::shrink,
 };
 
@@ -147,7 +147,7 @@ impl Painter {
     fn open_button(&mut self, left: f32, scale: f32) -> (f32, f32) {
         let pad = BUTTON_PAD * scale;
         let width = pad
-            + self.sign_width(scale, icons::FOLDER)
+            + Size::S16.width(scale)
             + 8.0 * scale
             + self.measure(Face::Body, OPEN, scale)
             + 8.0 * scale
@@ -224,9 +224,16 @@ impl Painter {
         }
         canvas.round((from, to), button_top, tall, 6.0 * scale, fill);
         let mut x = from + BUTTON_PAD * scale;
-        let sign_top = Face::Icon.centered(button_top, tall, scale);
-        self.sign(canvas, scale, icons::FOLDER, x, sign_top, theme.on_primary);
-        x += self.sign_width(scale, icons::FOLDER) + 8.0 * scale;
+        let sign_top = Size::S16.top(button_top, tall, scale);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Folder,
+            Size::S16,
+            (x, sign_top),
+            theme.on_primary,
+        );
+        x += Size::S16.width(scale) + 8.0 * scale;
         let text_top = Face::Body.centered(button_top, tall, scale);
         x += self.write(
             canvas,

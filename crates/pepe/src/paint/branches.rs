@@ -5,8 +5,9 @@ use super::{
     field::Look,
     float::{FOOT, Lift},
     hits::Role,
-    icons, size,
+    size,
 };
+use super::{Icon, Size};
 
 /// Окошко при масштабе 1 (доска "Ветки"): ширина, строка набора, строка списка, шапка группы,
 /// наибольшее число видимых строк, отступ списка от краёв.
@@ -106,8 +107,15 @@ impl Painter {
         // Строка набора: значок ветки, поле, черта под ней.
         let query = size(QUERY, scale);
         let icon = rect.left + 14.0 * scale;
-        let icon_top = Face::Icon.centered(rect.top, query, scale);
-        self.sign(canvas, scale, icons::BRANCH, icon, icon_top, theme.dim);
+        let icon_top = Size::S16.top(rect.top, query, scale);
+        self.icons.draw(
+            canvas,
+            scale,
+            Icon::Branch,
+            Size::S16,
+            (icon, icon_top),
+            theme.dim,
+        );
         let spot = self.branches_field(scale, area, (view.left, view.lines.len()));
         if view.input.text.is_empty() {
             let hint = (spot.text.0, Face::Body.centered(rect.top, query, scale));
@@ -170,9 +178,16 @@ impl Painter {
                     if let Some(fill) = fill {
                         list.round(sides, y, row, 4.0 * scale, fill);
                     }
-                    let top = Face::Icon.centered(y, row, scale);
+                    let top = Size::S16.top(y, row, scale);
                     let color = if current { theme.accent } else { theme.dim };
-                    self.sign(list, scale, icons::BRANCH, sides.0 + pad, top, color);
+                    self.icons.draw(
+                        list,
+                        scale,
+                        Icon::Branch,
+                        Size::S16,
+                        (sides.0 + pad, top),
+                        color,
+                    );
                     let x = sides.0 + pad + 24.0 * scale;
                     let mark = if current { "текущая" } else { "" };
                     let mark_width = self.measure(Face::Caption, mark, scale);

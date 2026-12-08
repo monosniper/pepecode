@@ -4,8 +4,8 @@
 use std::sync::{Arc, Weak};
 
 use super::{
-    Canvas, Face, Layer, Painter, Rect, Target, blend, button::Ghost, float::Lift, hits::Role,
-    icons, size,
+    Canvas, Face, Icon, Layer, Painter, Rect, Size, Target, blend, button::Ghost, float::Lift,
+    hits::Role, size,
 };
 use crate::picture::Picture;
 
@@ -99,7 +99,7 @@ impl Painter {
         let dock = size(DOCK, scale);
         let button = size(DOCK_BUTTON, scale);
         let fit = 2.0 * FIT_PAD * scale
-            + self.sign_width(scale, icons::FIT)
+            + Size::S16.width(scale)
             + FIT_GAP * scale
             + self.measure(Face::Caption, FIT, scale);
         let gap = DOCK_GAP * scale;
@@ -155,8 +155,8 @@ impl Painter {
             },
         };
         let [minus, percent, plus, fit] = places;
-        self.icon_button(canvas, scale, icons::MINUS, ghost(minus, 4.0, 0), false);
-        self.icon_button(canvas, scale, icons::ADD, ghost(plus, 4.0, 2), false);
+        self.icon_button(canvas, scale, Icon::Minus, ghost(minus, 4.0, 0), false);
+        self.icon_button(canvas, scale, Icon::Plus, ghost(plus, 4.0, 2), false);
         self.ghost(canvas, scale, ghost(percent, 6.0, 1), false, theme.text);
         let label = format!("{:.0}%", zoom * 100.0);
         let wide = self.measure(Face::Mono, &label, scale);
@@ -174,9 +174,10 @@ impl Painter {
         );
         self.ghost(canvas, scale, ghost(fit, 4.0, 3), false, theme.text);
         let x = fit.left + FIT_PAD * scale;
-        let icon = Face::Icon.centered(fit.top, fit.height, scale);
-        self.sign(canvas, scale, icons::FIT, x, icon, theme.text);
-        let x = x + self.sign_width(scale, icons::FIT) + FIT_GAP * scale;
+        let icon = Size::S16.top(fit.top, fit.height, scale);
+        self.icons
+            .draw(canvas, scale, Icon::Fit, Size::S16, (x, icon), theme.text);
+        let x = x + Size::S16.width(scale) + FIT_GAP * scale;
         let y = Face::Caption.centered(fit.top, fit.height, scale);
         self.write(canvas, scale, Face::Caption, FIT, (x, y), theme.text);
     }

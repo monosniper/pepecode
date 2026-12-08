@@ -60,7 +60,7 @@ pub use field::{FieldSpot, Input};
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Spot};
 pub use hits::{Aim, Hits, Layer, Tip, Zone};
-pub use icons::{FOLDER, FOLDER_OPEN, file as file_icon, kind as file_kind};
+pub use icons::{Icon, Size, file as file_icon, kind as file_kind};
 pub use image::{Shot, Zoom, fit_zoom};
 pub use info::InfoRow;
 pub use modal::{Check, Dialog, Focus, ModalSpot, Role};
@@ -209,7 +209,6 @@ pub enum Target {
 
 const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
 const UI_FONT: &[u8] = include_bytes!("../assets/Onest.ttf");
-const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
 /// Кегль кода при масштабе 1: от него считается масштаб из размера шрифта в настройках.
 pub const FONT_SIZE: f32 = 13.0;
 /// Размер кода к размеру шрифта интерфейса (`Face::Code`). Общий на процесс: высоту строки кода
@@ -258,8 +257,6 @@ pub enum Face {
     Label,
     /// Счётчики, git-буквы, даты в колонке авторов (`code-micro`).
     Small,
-    /// Знаки шрифта иконок.
-    Icon,
     /// Код в списках, подсказках и полях поиска (`code-small`).
     Mono,
     /// Поле запроса окна поиска файла (JetBrains Mono 15/20).
@@ -273,7 +270,7 @@ pub enum Face {
 }
 
 impl Face {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 12] = [
         Self::Code,
         Self::Plain,
         Self::Body,
@@ -281,7 +278,6 @@ impl Face {
         Self::Caption,
         Self::Label,
         Self::Small,
-        Self::Icon,
         Self::Mono,
         Self::Query,
         Self::Title,
@@ -298,7 +294,6 @@ impl Face {
             Self::Caption => ("Onest", 12.0, 16.0, 400),
             Self::Label => ("Onest", 12.0, 16.0, 560),
             Self::Small => ("JetBrains Mono", 11.0, 16.0, 400),
-            Self::Icon => (icons::FAMILY, 14.0, LINE_HEIGHT, 400),
             Self::Mono => ("JetBrains Mono", 12.0, 18.0, 400),
             Self::Query => ("JetBrains Mono", 15.0, 20.0, 400),
             Self::Title => ("Onest", 14.0, 20.0, 600),
@@ -405,8 +400,8 @@ pub struct Painter {
     cell: (f32, f32),
     /// Масштаб и разложенные при нём подписи вкладок и строк дерева.
     labels: labels::Labels,
-    /// Масштаб и разложенные при нём иконки.
-    signs: (f32, HashMap<char, Laid>),
+    /// Растры значков при текущем масштабе.
+    icons: icons::Rasters,
     theme: Theme,
     /// Файлы с замечаниями по порядку путей и есть ли ошибка: их имена во вкладках и в дереве
     /// подчёркнуты волной цвета худшего уровня.
@@ -456,7 +451,6 @@ impl Painter {
         let mut db = fontdb::Database::new();
         db.load_font_source(fontdb::Source::Binary(Arc::new(CODE_FONT)));
         db.load_font_source(fontdb::Source::Binary(Arc::new(UI_FONT)));
-        db.load_font_source(fontdb::Source::Binary(Arc::new(ICONS)));
 
         Self {
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
@@ -468,7 +462,7 @@ impl Painter {
             rows_right: false,
             cell: (0.0, 0.0),
             labels: labels::Labels::default(),
-            signs: (0.0, HashMap::new()),
+            icons: icons::Rasters::default(),
             theme: Theme::DARK,
             flagged: Arc::default(),
             favicon: None,
@@ -550,7 +544,7 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let top = Face::Caption.centered(0, height, scale);
-        let icon_top = Face::Icon.centered(0, height, scale);
+        let icon_top = Size::S16.top(0, height, scale);
         let (pad, gap) = (STATUS_LEFT * scale, STATUS_GAP * scale);
         let mut left = pad;
         if !status.path.is_empty() {
@@ -566,12 +560,13 @@ impl Painter {
         }
         let (errors, warnings) = status.problems;
         let counters = [
-            (errors, icons::ERROR, theme.error),
-            (warnings, icons::WARNING, theme.warning),
+            (errors, Icon::Error, theme.error),
+            (warnings, Icon::Warning, theme.warning),
         ];
         for (count, sign, color) in counters.into_iter().filter(|counter| counter.0 > 0) {
-            self.sign(canvas, scale, sign, left, icon_top, color);
-            left += self.sign_width(scale, sign) + 4.0 * scale;
+            self.icons
+                .draw(canvas, scale, sign, Size::S16, (left, icon_top), color);
+            left += Size::S16.width(scale) + 4.0 * scale;
             let count = count.to_string();
             left += self.write(
                 canvas,
@@ -586,12 +581,13 @@ impl Painter {
         if let Some((text, tone)) = status.notice {
             let (sign, color, ink) = match tone {
                 Tone::Plain => (None, theme.muted, theme.muted),
-                Tone::Error => (Some(icons::ERROR), theme.error, theme.error),
-                Tone::Done => (Some(icons::CHECK), theme.success, theme.muted),
+                Tone::Error => (Some(Icon::Error), theme.error, theme.error),
+                Tone::Done => (Some(Icon::Check), theme.success, theme.muted),
             };
             if let Some(sign) = sign {
-                self.sign(canvas, scale, sign, left, icon_top, color);
-                left += self.sign_width(scale, sign) + 6.0 * scale;
+                self.icons
+                    .draw(canvas, scale, sign, Size::S16, (left, icon_top), color);
+                left += Size::S16.width(scale) + 6.0 * scale;
             }
             left += self.write(canvas, scale, Face::Caption, text, (left, top), ink) + gap;
         }
@@ -789,14 +785,6 @@ impl Painter {
                 self.hit_tip(canvas, place, target, hits::Role::Marker, tip);
             }
         }
-    }
-
-    /// Есть ли у знака рисунок в шрифте, которым он раскладывается.
-    #[cfg(test)]
-    fn has_glyph(&mut self, sign: char) -> bool {
-        let laid = shape_with(&mut self.fonts, &sign.to_string(), 1.0, Face::Icon);
-
-        laid.glyphs.first().is_some_and(|glyph| glyph.glyph_id != 0)
     }
 
     /// Рисуемое дальше не оставляет мест в карте кадра (`true`): оно о другой панели.
@@ -2152,7 +2140,7 @@ mod tests {
         let mut pixels = vec![0; WIDTH * height];
         let mut canvas = tests::whole(&mut pixels, WIDTH);
         let notice = Notice {
-            sign: icons::BINARY,
+            sign: Icon::File,
             error: false,
             title: "двоичный файл".into(),
             detail: "1 Б".into(),
@@ -2167,17 +2155,6 @@ mod tests {
         assert!((0..height).all(|y| row(y)[..40].iter().all(|&pixel| pixel == BACKGROUND)));
         let drawn = (height / 3..2 * height / 3).any(|y| row(y).iter().any(|&p| p != BACKGROUND));
         assert!(drawn);
-    }
-
-    #[test]
-    fn line_starting_with_an_icon_is_laid_out_as_text() {
-        let mut painter = Painter::new();
-        let cell = painter.cell_width(1.0);
-        let laid = shape(&mut painter.fonts, "\u{e68b}абв", 1.0);
-
-        // Знак иконки в начале строки файла не меняет шрифт остального текста.
-        assert_eq!(laid.stops.len(), 5);
-        assert!((laid.stops[4] - laid.stops[1] - 3.0 * cell).abs() < 0.01);
     }
 
     #[test]

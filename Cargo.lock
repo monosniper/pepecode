@@ -1399,6 +1399,7 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "winit",
+ "zeno",
  "zip",
  "zune-core",
  "zune-jpeg",

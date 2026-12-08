@@ -2,6 +2,7 @@
 //! знаками и геометрия попадания указателя в текст и в знаки.
 
 use super::*;
+use super::{Icon, Size};
 
 /// Разложенное окно строки файла.
 pub(super) struct Row {
@@ -319,7 +320,7 @@ pub(super) fn margin(
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
     at: &OnScreen,
     (editor, decor): (&Editor, &Decor),
-    (theme, signs, lit): (&Theme, &mut (f32, HashMap<char, Laid>), bool),
+    (theme, icons, lit): (&Theme, &mut super::icons::Rasters, bool),
     scale: f32,
 ) {
     let (index, top, height) = (at.index, at.top, at.height);
@@ -356,40 +357,43 @@ pub(super) fn margin(
         .binary_search_by_key(&index, |fold| fold.0)
         .is_ok();
     // Знак под указателем - на подложке, цветом текста.
-    let mut sign = |canvas: &mut Canvas, sign: char, left: f32, room: f32, color: u32| {
-        let color = match lit {
-            true => {
-                let place = (left, left + room * scale);
-                canvas.round(place, top, height, 4.0 * scale, theme.active);
+    let mut sign =
+        |canvas: &mut Canvas, (icon, size): (Icon, Size), left: f32, room: f32, color: u32| {
+            let color = match lit {
+                true => {
+                    let place = (left, left + room * scale);
+                    canvas.round(place, top, height, 4.0 * scale, theme.active);
 
-                theme.text
-            }
-            false => color,
+                    theme.text
+                }
+                false => color,
+            };
+            let x = left + (room * scale - size.width(scale)) / 2.0;
+            icons.draw(
+                canvas,
+                scale,
+                icon,
+                size,
+                (x, size.top(top, height, scale)),
+                color,
+            );
         };
-        let laid = labels::icon(signs, fonts, sign, scale);
-        let x = left + (room * scale - laid.width) / 2.0;
-        let y = Face::Icon.centered(top, height, scale);
-        draw(canvas, fonts, glyphs, laid, x, y, color);
-    };
     // Стрелка вниз - к реализациям, вверх - к методу интерфейса.
     let down = (decor
         .contracts
         .get(decor.contracts.partition_point(|mark| mark.line < index)))
     .is_some_and(|mark| mark.line == index);
     if down || decor.ups.binary_search(&index).is_ok() {
-        let icon = if down {
-            icons::IMPL_DOWN
-        } else {
-            icons::IMPL_UP
-        };
-        sign(canvas, icon, column, MARK, theme.success);
+        let icon = if down { Icon::ImplDown } else { Icon::ImplUp };
+        sign(canvas, (icon, Size::S16), column, MARK, theme.success);
     }
     if folded.is_some() || foldable {
         let icon = match folded {
-            Some(_) => icons::CHEVRON_RIGHT,
-            None => icons::CHEVRON_DOWN,
+            Some(_) => Icon::ChevronRight,
+            None => Icon::ChevronDown,
         };
-        sign(canvas, icon, column + (MARK + GIT) * scale, FOLD, theme.dim);
+        let at = column + (MARK + GIT) * scale;
+        sign(canvas, (icon, Size::S12), at, FOLD, theme.dim);
     }
 }
 
@@ -470,7 +474,7 @@ impl Painter {
             rows,
             rows_for,
             labels,
-            signs,
+            icons,
             ..
         } = self;
         let laid_for = (width, scale, digits, cell);
@@ -578,7 +582,7 @@ impl Painter {
                 canvas.fill(left, left + thick, at.top, line_height, theme.cursor);
             }
             let painter = (&mut *fonts, &mut *glyphs);
-            let theme = (&theme, &mut *signs, lit == Some(index));
+            let theme = (&theme, &mut *icons, lit == Some(index));
             margin(canvas, painter, &at, (editor, decor), theme, scale);
         }
         for (rect, target) in spots {

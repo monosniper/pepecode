@@ -1,7 +1,7 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
 //! редактор.
 
-use super::{Canvas, Face, Painter, Rect, Target, blend, button::Ghost, hits::Role, icons};
+use super::{Canvas, Face, Icon, Painter, Rect, Size, Target, blend, button::Ghost, hits::Role};
 use crate::picture::Picture;
 
 /// Высота заголовка (`size-titlebar`).
@@ -52,7 +52,7 @@ impl Painter {
             "" => 0.0,
             name => {
                 let name = self.measure(Face::Strong, name, scale);
-                let chevron = self.sign_width(scale, icons::CHEVRON_DOWN);
+                let chevron = Size::S16.width(scale);
                 (2.0 * PAD + ICON + 2.0 * GAP) * scale + name + chevron
             }
         };
@@ -60,8 +60,7 @@ impl Painter {
             "" => 0.0,
             name => {
                 let name = self.measure(Face::Body, name, scale);
-                let signs = self.sign_width(scale, icons::BRANCH)
-                    + self.sign_width(scale, icons::CHEVRON_DOWN);
+                let signs = Size::S16.width(scale) + Size::S16.width(scale);
                 (2.0 * PAD + 2.0 * GAP) * scale + name + signs
             }
         };
@@ -113,7 +112,7 @@ impl Painter {
                 self.ghost(canvas, scale, ghost, false, theme.muted);
             }
         }
-        let icon_top = Face::Icon.centered(0, height, scale);
+        let icon_top = Size::S16.top(0, height, scale);
         if project.1 > project.0 {
             let left = project.0 + PAD * scale;
             if let Some((_, pixels)) = &self.favicon_scaled {
@@ -133,28 +132,35 @@ impl Painter {
             );
             let name = self.write(canvas, scale, Face::Strong, heading.project, at, theme.text);
             let chevron = at.0 + name + GAP * scale;
-            self.sign(
+            self.icons.draw(
                 canvas,
                 scale,
-                icons::CHEVRON_DOWN,
-                chevron,
-                icon_top,
+                Icon::ChevronDown,
+                Size::S16,
+                (chevron, icon_top),
                 theme.muted,
             );
         }
         if branch.1 > branch.0 {
             let left = branch.0 + PAD * scale;
-            self.sign(canvas, scale, icons::BRANCH, left, icon_top, theme.muted);
-            let left = left + self.sign_width(scale, icons::BRANCH) + GAP * scale;
+            self.icons.draw(
+                canvas,
+                scale,
+                Icon::Branch,
+                Size::S16,
+                (left, icon_top),
+                theme.muted,
+            );
+            let left = left + Size::S16.width(scale) + GAP * scale;
             let at = (left, Face::Body.centered(0, height, scale));
             let name = self.write(canvas, scale, Face::Body, heading.branch, at, theme.muted);
             let chevron = left + name + GAP * scale;
-            self.sign(
+            self.icons.draw(
                 canvas,
                 scale,
-                icons::CHEVRON_DOWN,
-                chevron,
-                icon_top,
+                Icon::ChevronDown,
+                Size::S16,
+                (chevron, icon_top),
                 theme.muted,
             );
         }

@@ -2,8 +2,8 @@
 //! разметке Markdown.
 
 use super::{
-    Canvas, Face, Layer, Painter, Rect, Target, draw_slanted, draw_tinted, float::Lift, hits::Role,
-    icons, size,
+    Canvas, Face, Icon, Layer, Painter, Rect, Size, Target, draw_slanted, draw_tinted, float::Lift,
+    hits::Role, size,
 };
 use crate::{
     markdown::{Block, Kind},
@@ -426,12 +426,13 @@ impl Painter {
             match part {
                 Part::Diag(lines) => {
                     let (sign, color) = match error {
-                        Some((_, false)) => (icons::WARNING, theme.warning),
-                        _ => (icons::ERROR, theme.error),
+                        Some((_, false)) => (Icon::Warning, theme.warning),
+                        _ => (Icon::Error, theme.error),
                     };
                     let row_top = part_top + pad_y as i32;
-                    let sign_top = Face::Icon.centered(row_top, diag, scale);
-                    self.sign(canvas, scale, sign, x, sign_top, color);
+                    let sign_top = Size::S16.top(row_top, diag, scale);
+                    self.icons
+                        .draw(canvas, scale, sign, Size::S16, (x, sign_top), color);
                     for (index, text) in lines.iter().enumerate() {
                         let row = row_top + (index * diag) as i32;
                         let top = Face::Body.centered(row, diag, scale);
