@@ -460,6 +460,7 @@ impl App {
                     marks: (&[], &[]),
                     sign: paint::Sign::None,
                     code: None,
+                    forget: false,
                 })
                 .collect();
             let at = (

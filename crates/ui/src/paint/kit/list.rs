@@ -4,7 +4,7 @@
 //! строка (место в карте кадра, подложка выбранной и под указателем от поверхности под
 //! списком, значок, подпись справа, цвет второстепенного текста), подвал с клавишами.
 
-use super::{Canvas, Icon, Size, Target, blend, hits::Role, labels};
+use super::{Canvas, Ghost, Icon, Size, Target, Tip, blend, hits::Role, labels};
 use crate::paint::{FILL_HOVER, Face, Painter, Rect, draw_tinted, rows_from, size};
 use crate::syntax::Span;
 
@@ -17,6 +17,9 @@ const SIGN_GAP: f32 = 8.0;
 const TALL: f32 = 32.0;
 const RADIUS: f32 = 4.0;
 const TALL_RADIUS: f32 = 6.0;
+/// Кнопка строки при масштабе 1: сторона и место под ней с промежутком до текста.
+const ROW_BUTTON: f32 = 24.0;
+pub(in crate::paint) const ROW_BUTTON_ROOM: f32 = 32.0;
 /// Надпись пустого списка, если место не даёт своей.
 pub(in crate::paint) const NOTHING: &str = "ничего не найдено";
 
@@ -245,6 +248,38 @@ impl Painter {
         );
 
         width
+    }
+
+    /// Кнопка-значок `sign` с правым краем `right` посередине строки `row` на её подложке
+    /// `fill`: видна у выбранной клавишами строки, под указателем строки и самой кнопки.
+    /// Оставляет себя в карте кадра поверх строки: `target` (`Button`) с подсказкой `tip`.
+    pub(in crate::paint) fn row_button(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (row, fill, right): (&ListRow, u32, f32),
+        (sign, target, tip): (Icon, Target, Tip),
+    ) {
+        let shown = row.mark == Mark::Picked || self.hover == row.target || self.hover == target;
+        if !shown {
+            return;
+        }
+        let side = ROW_BUTTON * scale;
+        let ghost = Ghost {
+            rect: Rect {
+                left: right - side,
+                top: row.fill.top + (row.fill.height as i32 - side as i32) / 2,
+                width: side,
+                height: side as usize,
+            },
+            radius: RADIUS,
+            surface: fill,
+            target,
+            role: Role::Button,
+            disabled: false,
+        };
+        self.icon_button(canvas, scale, (sign, self.theme.dim), ghost, false);
+        self.tip(target, tip);
     }
 
     /// Подпись `text` начертанием `face` с правым краем `right` посередине строки с верхом

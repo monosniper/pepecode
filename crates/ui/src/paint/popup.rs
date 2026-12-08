@@ -3,10 +3,11 @@
 use super::{
     Face, Painter, Rect,
     kit::{
-        self, Area, Canvas, FOOT, Ghost, Icon, Layer, Lift, ListRow, Mark, NOTHING, Role, Target,
-        Under, list_part, visible_rows,
+        self, Area, Canvas, FOOT, Ghost, Icon, Layer, Lift, ListRow, Mark, NOTHING,
+        ROW_BUTTON_ROOM, Role, Target, Under, list_part, visible_rows,
     },
     size,
+    welcome::FORGET_TIP,
 };
 use crate::syntax::Span;
 
@@ -55,6 +56,9 @@ pub struct PopRow<'a> {
     pub sign: Sign<'a>,
     /// `text` - код: участки подсветки и найденное имя (символы).
     pub code: Option<(&'a [Span], (usize, usize))>,
+    /// Недавний проект: у выбранной и под указателем строки меню крестик "Убрать из
+    /// недавних" (`PopupSpot::Forget`).
+    pub forget: bool,
 }
 
 /// Вид всплывающего списка.
@@ -96,6 +100,8 @@ pub enum PopupSpot {
     Row(usize),
     /// Переключатель вида мест в шапке с этим номером.
     Filter(usize),
+    /// Крестик "Убрать из недавних" у строки с этим номером среди видимых.
+    Forget(usize),
 }
 
 /// Место частей списка.
@@ -125,8 +131,13 @@ impl Painter {
                             true => 0.0,
                             false => KEY_GAP * scale + self.measure(Face::Small, row.key, scale),
                         };
+                        let forget = if row.forget {
+                            ROW_BUTTON_ROOM * scale
+                        } else {
+                            0.0
+                        };
 
-                        text.max(sub) + key
+                        text.max(sub) + key + forget
                     })
                     .fold(0.0, f32::max);
                 let width = (widest + 2.0 * (pad + inset)).max(MENU_MIN * scale);
@@ -194,7 +205,8 @@ impl Painter {
 
     /// Рисует всплывающий список `view`. Видно не больше `POPUP_ROWS` строк.
     /// В карте попаданий: строки - `PopupSpot::Row` (`Item`), фильтры подвала - `PopupSpot::Filter`
-    /// (`Toggle`), все в `Target::Popup`.
+    /// (`Toggle`), крестики строк меню с `forget` - `PopupSpot::Forget` (`Button`), все
+    /// в `Target::Popup`.
     pub fn popup(&mut self, canvas: &mut Canvas, scale: f32, view: PopupView) {
         let theme = self.theme;
         let frame = self.popup_frame(scale, &view, canvas.area);
@@ -327,22 +339,26 @@ impl Painter {
             true => Mark::Picked,
             false => Mark::Plain,
         };
-        let ink = self.list_row(
-            canvas,
-            scale,
-            ListRow {
-                hit: line,
-                fill: Rect {
-                    left,
-                    width: right - left,
-                    ..line
-                },
-                target: Target::Popup(PopupSpot::Row(index)),
-                role: Role::Item,
-                mark,
-                under: Under::Raised,
+        let list_row = ListRow {
+            hit: line,
+            fill: Rect {
+                left,
+                width: right - left,
+                ..line
             },
-        );
+            target: Target::Popup(PopupSpot::Row(index)),
+            role: Role::Item,
+            mark,
+            under: Under::Raised,
+        };
+        let ink = self.list_row(canvas, scale, list_row);
+        let mut right = right;
+        if row.forget {
+            let forget = (Icon::X, Target::Popup(PopupSpot::Forget(index)), FORGET_TIP);
+            let edge = right - 4.0 * scale;
+            self.row_button(canvas, scale, (&list_row, ink.fill, edge), forget);
+            right -= ROW_BUTTON_ROOM * scale;
+        }
         let pad = PAD * scale;
         let mut x = left + pad;
         let faint = ink.faint;
@@ -510,6 +526,7 @@ mod tests {
                 marks: (&[], &[]),
                 sign: Sign::None,
                 code: None,
+                forget: false,
             })
             .collect();
         let at = (100.0, 50.0);
@@ -557,6 +574,7 @@ mod tests {
             marks: (&[], &[]),
             sign: Sign::None,
             code: None,
+            forget: false,
         }];
         let view = PopupView {
             at: (100.0, 50.0),

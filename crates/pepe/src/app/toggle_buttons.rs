@@ -75,12 +75,13 @@ impl App {
         self.toggling_from(self.source_under(), act);
     }
 
-    /// Правая кнопка: меню вкладки, дерева или текста; повторное нажатие на то же место
+    /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
     /// закрывает открытое им меню.
     pub(super) fn right_press(&mut self) {
         match self.mouse.zone {
             Zone::Tabs => self.toggling(Self::tab_menu),
             Zone::Panel => self.toggling(Self::tree_menu),
+            Zone::Pane if self.is_welcome() => self.recent_menu(),
             Zone::Pane if self.setup.shown.is_none() => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
                 let source = (self.mouse.hot == Target::Text).then_some(Source::Text);

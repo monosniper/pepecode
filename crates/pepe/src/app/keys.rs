@@ -151,7 +151,7 @@ impl App {
             Route::Menu => {
                 let text = event.text.as_deref();
 
-                return self.menu_key(&event.logical_key, text, event.physical_key);
+                return self.menu_key(&event.logical_key, text, (event.physical_key, event.repeat));
             }
             Route::Modal => return self.modal_key(&event.logical_key, event_loop),
             Route::Question => return self.question_key(&event.logical_key, event_loop),
@@ -207,7 +207,7 @@ impl App {
             return self.setup_key(&event.logical_key);
         }
         if self.is_welcome() {
-            return self.greet(&event.logical_key);
+            return self.greet(&event.logical_key, event.repeat);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
         if self.opening() {
