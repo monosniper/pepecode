@@ -376,7 +376,7 @@ impl App {
         let tip = (self.problems.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
         hover::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         if let Some((text, at)) = told {
-            self.painter.point_tip(&mut pane, scale, at, text);
+            self.painter.point_tip(&mut pane, scale, at, &text);
         }
         // Поиск файла - окошком посреди редактора, без предпросмотра.
         if modal {
