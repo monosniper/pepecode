@@ -363,7 +363,7 @@ impl App {
     /// Отпускание левой кнопки: кончаются все жесты. Отпускание над предпросмотром тоже
     /// заканчивает протяжку выделения и ползунка.
     pub(super) fn left_release(&mut self) {
-        if self.mouse.panning.take().is_some() {
+        if self.mouse.panning.take().is_some() | self.mouse.moving.take().is_some() {
             self.aim();
         }
         self.mouse.input_drag = None;
@@ -479,7 +479,8 @@ impl App {
 
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(super) fn aim(&mut self) {
-        let grabbing = self.mouse.tab_drag.is_some_and(|drag| drag.moving);
+        let grabbing =
+            self.mouse.tab_drag.is_some_and(|drag| drag.moving) || self.mouse.moving.is_some();
         if grabbing
             && std::mem::replace(&mut self.mouse.icon, CursorIcon::Grabbing) != CursorIcon::Grabbing
             && let Some(surface) = &self.surface
@@ -833,6 +834,10 @@ pub(super) struct Mouse {
     pub(super) input_clicks: Clicks<usize>,
     /// Нажатая вкладка, которую можно протянуть в другое место.
     pub(super) tab_drag: Option<super::panes::TabDrag>,
+    /// Модалку тянут за шапку: какую и прошлое место указателя.
+    pub(super) moving: Option<(super::modal::Moving, PhysicalPosition<f64>)>,
+    /// Нажатия в шапке модалки: двойное возвращает её на место.
+    pub(super) head_clicks: Clicks<super::modal::Moving>,
 }
 
 impl Default for Mouse {
@@ -863,6 +868,8 @@ impl Default for Mouse {
             input_drag: None,
             input_clicks: Clicks::default(),
             tab_drag: None,
+            moving: None,
+            head_clicks: Clicks::default(),
         }
     }
 }

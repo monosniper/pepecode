@@ -353,6 +353,8 @@ struct App {
     guard: Guard,
     /// Модальное окошко окна: несохранённые правки, удаление в корзину.
     modal: Option<modal::Modal>,
+    /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
+    dialog_shift: (f32, f32),
     /// Поток, пишущий файл.
     saver: Option<JoinHandle<()>>,
     proxy: Proxy,
@@ -429,6 +431,7 @@ impl App {
             caret: true,
             guard: Guard::default(),
             modal: None,
+            dialog_shift: (0.0, 0.0),
             saver: None,
             proxy,
             error: None,
@@ -713,6 +716,10 @@ impl App {
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let question = (self.question()).map(|question| question.view(self.file_ops.answer_at));
         let window_modal = self.modal_view();
+        // Закрытое окошко забывает, куда его сдвигали.
+        if window_modal.is_none() && question.is_none() {
+            self.dialog_shift = (0.0, 0.0);
+        }
         let grepping = self.grepping();
         let modal = self.listing_modal();
         let from = (self.find.grep.peek.as_ref())
@@ -933,7 +940,8 @@ impl App {
         }
         // Вопрос о файле встаёт и над модалкой настроек.
         if let Some(question) = question.as_ref().filter(|_| setup.is_none()) {
-            question.paint(&mut self.painter, &mut pane, scale);
+            self.dialog_shift =
+                question.paint(&mut self.painter, &mut pane, scale, self.dialog_shift);
         }
         if let Some((step, rows)) = &steps {
             let rows: Vec<_> = (rows.iter())
@@ -1165,12 +1173,14 @@ impl App {
                 editing: (self.find.prompt.as_ref())
                     .filter(|prompt| prompt.ask == Ask::Gitlab)
                     .map(|prompt| prompt.field.input()),
+                shift: self.setup.shift,
             };
-            self.painter.form_modal(&mut whole, scale, &form);
+            self.setup.shift = self.painter.form_modal(&mut whole, scale, &form);
             if let Some(question) = &question {
                 let pane = layout.pane;
                 let mut pane = whole.part(pane.left, pane.top, pane.width, pane.height);
-                question.paint(&mut self.painter, &mut pane, scale);
+                self.dialog_shift =
+                    question.paint(&mut self.painter, &mut pane, scale, self.dialog_shift);
             }
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
@@ -1211,7 +1221,8 @@ impl App {
             menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
         }
         if let Some(modal) = &window_modal {
-            modal.paint(&mut self.painter, &mut whole, scale);
+            self.dialog_shift =
+                modal.paint(&mut self.painter, &mut whole, scale, self.dialog_shift);
         }
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
@@ -1809,6 +1820,7 @@ impl ApplicationHandler<Event> for App {
                     self.split.share = share.clamp(0.15, 0.85);
                     window.request_redraw();
                 }
+                self.head_pull(position);
                 self.mouse.window = position;
                 self.point();
                 self.pull_tab();

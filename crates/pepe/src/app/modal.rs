@@ -1,9 +1,13 @@
 //! Модальные окошки: несохранённые правки при закрытии вкладок и окна, удаление в корзину;
 //! клавиши и нажатия всех окошек, включая вопрос о файле на диске.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use winit::{
+    dpi::PhysicalPosition,
     event_loop::ActiveEventLoop,
     keyboard::{Key, NamedKey},
 };
@@ -18,6 +22,22 @@ const SAVE: usize = 2;
 
 /// Подпись под списком, когда клавиши у флажков.
 const LIST_NOTE: &str = "Enter не нажимает кнопку: Tab - к кнопке";
+
+/// Модалка, которую тянут за шапку.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Moving {
+    /// Окошко окна или вопрос о файле.
+    Dialog,
+    Setup,
+}
+
+/// Сдвиг `shift` модалки после шага указателя из `from` в `to`.
+fn pulled(shift: (f32, f32), from: PhysicalPosition<f64>, to: PhysicalPosition<f64>) -> (f32, f32) {
+    (
+        shift.0 + (to.x - from.x) as f32,
+        shift.1 + (to.y - from.y) as f32,
+    )
+}
 
 /// О чём спрашивает окошко.
 pub(super) enum Kind {
@@ -50,13 +70,15 @@ pub(super) struct View {
 }
 
 impl View {
-    /// Рисует окошко на холсте `canvas`.
+    /// Рисует окошко на холсте `canvas` со сдвигом `shift` от места посреди; возвращает сдвиг
+    /// после упора в края.
     pub(super) fn paint(
         &self,
         painter: &mut paint::Painter,
         canvas: &mut paint::Canvas,
         scale: f32,
-    ) {
+        shift: (f32, f32),
+    ) -> (f32, f32) {
         let checks: Vec<paint::Check> = (self.checks.iter())
             .map(|(name, dir, on)| paint::Check { name, dir, on: *on })
             .collect();
@@ -78,8 +100,9 @@ impl View {
             },
             buttons: &buttons,
             focus: self.focus,
+            shift,
         };
-        painter.modal(canvas, scale, &dialog);
+        painter.modal(canvas, scale, &dialog)
     }
 }
 
@@ -304,8 +327,40 @@ impl App {
         }
     }
 
+    fn shift_of(&mut self, which: Moving) -> &mut (f32, f32) {
+        match which {
+            Moving::Dialog => &mut self.dialog_shift,
+            Moving::Setup => &mut self.setup.shift,
+        }
+    }
+
+    /// Нажатие в шапке модалки `which`: начало протяжки; двойное возвращает её посреди окна.
+    pub(super) fn head_press(&mut self, which: Moving) {
+        if self.mouse.head_clicks.press(Instant::now(), which) > 1 {
+            self.mouse.head_clicks.reset();
+            *self.shift_of(which) = (0.0, 0.0);
+            return self.redraw();
+        }
+        self.mouse.moving = Some((which, self.mouse.window));
+        self.aim();
+    }
+
+    /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
+    pub(super) fn head_pull(&mut self, to: PhysicalPosition<f64>) {
+        let Some((which, from)) = self.mouse.moving else {
+            return;
+        };
+        self.mouse.moving = Some((which, to));
+        let shift = self.shift_of(which);
+        *shift = pulled(*shift, from, to);
+        self.redraw();
+    }
+
     /// Нажатие в окошке: окна, если оно открыто, иначе вопроса о файле.
     pub(super) fn modal_click(&mut self, spot: ModalSpot, event_loop: &ActiveEventLoop) {
+        if spot == ModalSpot::Head {
+            return self.head_press(Moving::Dialog);
+        }
         if self.modal.is_none() {
             if let ModalSpot::Button(button) = spot {
                 self.answer(button, event_loop);
@@ -319,6 +374,7 @@ impl App {
                 self.modal = None;
                 self.redraw();
             }
+            ModalSpot::Head => {}
         }
     }
 
@@ -468,5 +524,26 @@ mod tests {
             key(Focus::Button(0), &left, false, shape),
             Act::Moved(Focus::Button(1))
         );
+    }
+
+    #[test]
+    fn head_drag_moves_the_modal_and_double_press_brings_it_back() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let at = |x, y| PhysicalPosition::new(x, y);
+        app.mouse.window = at(100.0, 50.0);
+        app.head_press(Moving::Setup);
+        app.head_pull(at(130.0, 40.0));
+        app.head_pull(at(160.0, 45.0));
+        assert_eq!(app.setup.shift, (60.0, -5.0));
+        assert_eq!(app.dialog_shift, (0.0, 0.0));
+        app.left_release();
+        assert!(app.mouse.moving.is_none());
+        // После отпускания указатель модалку не тянет.
+        app.head_pull(at(400.0, 400.0));
+        assert_eq!(app.setup.shift, (60.0, -5.0));
+        app.head_press(Moving::Setup);
+        app.left_release();
+        app.head_press(Moving::Setup);
+        assert_eq!(app.setup.shift, (0.0, 0.0));
     }
 }
