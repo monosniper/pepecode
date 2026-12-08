@@ -2200,7 +2200,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     app.review.label = label;
     app.notice = problems.into_iter().next();
     if let Some(root) = root {
-        app.open_project(root);
+        app.switch_project(root);
         app.review(false);
     }
     app.recall();
