@@ -63,10 +63,10 @@ impl Row {
 /// краю с отступом), знак реализаций, git-полоса, знак свёртки, отступ текста.
 const NUMBERS: f32 = 44.0;
 const NUMBER_PAD: f32 = 2.0;
-const MARK: f32 = 18.0;
-const GIT: f32 = 8.0;
-const FOLD: f32 = 14.0;
-const TEXT_PAD: f32 = 6.0;
+pub(super) const MARK: f32 = 18.0;
+pub(super) const GIT: f32 = 8.0;
+pub(super) const FOLD: f32 = 14.0;
+pub(super) const TEXT_PAD: f32 = 6.0;
 
 /// Ширина колонки номеров строк файла с номерами из `digits` цифр шириной `cell`.
 fn numbers(digits: usize, scale: f32, cell: f32) -> f32 {
@@ -353,7 +353,7 @@ pub(super) fn margin(
         number_color,
     );
     let folded = (editor.folds())
-        .binary_search_by_key(&index, |fold| fold.0)
+        .binary_search_by_key(&index, |fold| fold.head)
         .ok();
     let foldable = (decor.foldable)
         .binary_search_by_key(&index, |fold| fold.0)
@@ -430,9 +430,9 @@ fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
 
 pub(super) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
     let at = (editor.folds())
-        .binary_search_by_key(&index, |fold| fold.0)
+        .binary_search_by_key(&index, |fold| fold.head)
         .ok()?;
-    let hidden = editor.folds()[at].1 - index;
+    let hidden = editor.folds()[at].last - index;
 
     Some(format!("… {hidden} {}", lines_word(hidden)))
 }
@@ -489,10 +489,12 @@ impl Painter {
         let count = (height + hidden)
             .div_ceil(line_height)
             .min(editor.rows() - first);
-        // Строки файла в рядах экрана: свёрнутые строки пропущены.
-        let lines: Vec<usize> = (first..first + count)
+        // Строки файла в рядах экрана: свёрнутые строки пропущены, высокая строка - одна.
+        let mut lines: Vec<usize> = (first..first + count)
             .map(|row| editor.line_at(row))
             .collect();
+        lines.dedup();
+        let mut shown = Vec::with_capacity(lines.len());
         let cursor = editor.cursor();
         let gutter = gutter_width(digits, scale, cell);
         // Сдвиг текста влево в целых пикселях и видимые ячейки строки: от `start` до `end`.
@@ -502,16 +504,17 @@ impl Painter {
             ((shift + width as f32) / cell).ceil() as usize,
         );
         rows.retain(|index, _| lines.binary_search(index).is_ok());
-        for (place, index) in lines.into_iter().enumerate() {
+        for index in lines {
             lay_row(rows, fonts, editor, index, cells, scale);
             let tinted = (decor.tints.as_ref()).and_then(|tints| tints.get(index));
             if let (Some(tints), Some(tokens)) = (tinted, &decor.tokens) {
                 paint_tokens(rows.get_mut(&index), buffer, index, tints, tokens);
             }
             let row = &rows[&index];
+            let top = (editor.row_of(index) as i64 - first as i64) * line_height as i64;
             let at = OnScreen {
                 index,
-                top: (place * line_height) as i32 - hidden as i32,
+                top: (top - hidden as i64) as i32,
                 row,
                 gutter,
                 shift,
@@ -525,9 +528,13 @@ impl Painter {
                 width: right - left,
                 height: line_height,
             };
-            let folds =
-                |folds: &[(usize, usize)]| folds.binary_search_by_key(&index, |fold| fold.0);
-            if folds(editor.folds()).is_ok() || folds(&decor.foldable).is_ok() {
+            let folded = (editor.folds())
+                .binary_search_by_key(&index, |fold| fold.head)
+                .is_ok();
+            let foldable = (decor.foldable)
+                .binary_search_by_key(&index, |fold| fold.0)
+                .is_ok();
+            if folded || foldable {
                 let right = gutter - TEXT_PAD * scale;
                 spots.push((line(right - FOLD * scale, right), Target::Fold(index)));
             }
@@ -538,6 +545,18 @@ impl Painter {
             if contract || decor.ups.binary_search(&index).is_ok() {
                 let left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
                 spots.push((line(left, left + MARK * scale), Target::Sign(index)));
+            }
+            shown.push((index, at.top));
+            // Оформленный докблок рисуется поверх своих рядов после строк.
+            let doc = editor.rows_of(index) > 1
+                && (decor.docs)
+                    .binary_search_by_key(&index, |block| block.head)
+                    .is_ok();
+            if doc {
+                let painter = (&mut *fonts, &mut *glyphs);
+                let theme = (&theme, &mut *icons, lit == Some(index));
+                margin(canvas, painter, &at, (editor, decor), theme, scale);
+                continue;
             }
             if let Some(more) = folded_more(editor, index) {
                 let (left, right) = plate_span(&at, &more, scale);
@@ -587,6 +606,8 @@ impl Painter {
             let theme = (&theme, &mut *icons, lit == Some(index));
             margin(canvas, painter, &at, (editor, decor), theme, scale);
         }
+        let docs = Arc::clone(&decor.docs);
+        self.docs(canvas, scale, (editor, &docs), &shown, (gutter, shift));
         for (rect, target) in spots {
             self.hit(canvas, rect, target, kit::Role::Button);
         }
@@ -598,7 +619,7 @@ impl Painter {
     }
 
     /// Левый край текста, при котором разложены строки.
-    fn laid_gutter(&self) -> f32 {
+    pub(super) fn laid_gutter(&self) -> f32 {
         let (_, scale, digits, cell) = self.rows_for;
 
         gutter_width(digits, scale, cell)

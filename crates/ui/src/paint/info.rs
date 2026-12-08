@@ -42,7 +42,7 @@ struct CodeLine {
 
 /// Вид куска описания.
 #[derive(Clone, Debug, PartialEq)]
-enum Look {
+pub(super) enum Look {
     Plain,
     Strong,
     Italic,
@@ -63,10 +63,10 @@ impl Look {
 
 /// Кусок строки описания: текст, вид и левый край от начала строки.
 #[derive(Clone, Debug, PartialEq)]
-struct Piece {
+pub(super) struct Piece {
     text: String,
     look: Look,
-    x: f32,
+    pub(super) x: f32,
 }
 
 /// Часть подсказки: замечание (перенесённые строки), код или описание (строки из кусков).
@@ -219,7 +219,7 @@ impl Painter {
     /// Раскладывает описание `source` (Markdown) на строки не шире `room`: абзацы через
     /// пустую строку, пункты списка со знаком и отступом, слова по измеренной ширине; слово
     /// шире строки - по знакам.
-    fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
+    pub(super) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
         let blocks = crate::markdown::blocks(source);
         let mut lines: Vec<Vec<Piece>> = Vec::new();
         let mut was_item = false;
@@ -466,7 +466,7 @@ impl Painter {
                     for (index, pieces) in lines.iter().enumerate() {
                         let row = part_top + pad_y as i32 + (index * body) as i32;
                         for piece in pieces {
-                            self.doc_piece(canvas, scale, piece, (x, row));
+                            self.doc_piece(canvas, scale, piece, (x, row), true);
                         }
                     }
                 }
@@ -475,8 +475,16 @@ impl Painter {
         }
     }
 
-    /// Рисует кусок описания `piece` в строке с левым краем и верхом `at`.
-    fn doc_piece(&mut self, canvas: &mut Canvas, scale: f32, piece: &Piece, at: (f32, i32)) {
+    /// Рисует кусок описания `piece` в строке с левым краем и верхом `at`; у ссылки при
+    /// `linked` - место в карте кадра для щелчка.
+    pub(super) fn doc_piece(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        piece: &Piece,
+        at: (f32, i32),
+        linked: bool,
+    ) {
         let theme = self.theme;
         let body = Face::Body.line(scale);
         let face = piece.look.face();
@@ -508,7 +516,9 @@ impl Painter {
             (x, top),
             (color, slant),
         );
-        if let Look::Link(url) = &piece.look {
+        if let Look::Link(url) = &piece.look
+            && linked
+        {
             let target = Target::InfoLink(self.info_links.len());
             let hovered = self.hover == target;
             let under = at.1 + body as i32 - size(2.0, scale) as i32;

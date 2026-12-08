@@ -25,6 +25,7 @@ use crate::{
 mod archive;
 mod blame;
 mod branches;
+mod doc;
 mod findbar;
 mod finder;
 mod form;
@@ -48,6 +49,7 @@ mod welcome;
 
 pub use archive::{ArchiveSheet, archive_rows};
 pub use branches::{BranchLine, BranchesView};
+pub use doc::DocBlock;
 pub use finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use form::{Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_area};
 pub use image::{Shot, Zoom, fit_zoom};
@@ -246,6 +248,9 @@ pub struct Decor {
     pub note: Option<(usize, String)>,
     /// Изменённые строки, по порядку: их фон подкрашен.
     pub changed: Arc<Vec<usize>>,
+    /// Докблоки, которые показываются оформленными, по порядку: у первой строки каждого знак
+    /// переключения вида, а свёрнутый высокой строкой рисуется оформленным.
+    pub docs: Arc<Vec<DocBlock>>,
 }
 
 /// Строка, с которой начинаются замечания: среди них есть ошибка, их тексты через точку.
