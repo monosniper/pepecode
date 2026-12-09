@@ -10,7 +10,7 @@ use std::{
 use pepe_core::Cursor;
 use serde_json::Value;
 
-use crate::app::App;
+use crate::{app::App, editor::text_analysis::moved};
 use crate::{
     lsp,
     paint::{Start, Target},
@@ -104,6 +104,40 @@ impl App {
             Some(lines) => self.problems.underlined.insert(file.to_owned(), lines),
             None => self.problems.underlined.remove(file),
         };
+    }
+
+    /// Замечания файла `file` едут вслед за правками `moves` до нового ответа о нём; замечание,
+    /// начало которого заменено, снимается.
+    pub(crate) fn follow_problems(&mut self, file: &Path, moves: &[pepe_core::Change]) {
+        if moves.is_empty() {
+            return;
+        }
+        let shift = |problems: &mut Vec<Problem>, unit: fn(&pepe_core::Spot) -> usize| {
+            problems.retain_mut(|problem| {
+                let at = |at: Cursor| {
+                    let ((line, column), kept) = moved((at.line, at.column), moves, unit);
+
+                    (Cursor { line, column }, kept)
+                };
+                let ((start, kept), (end, _)) = (at(problem.start), at(problem.end));
+                (problem.start, problem.end) = (start, end);
+
+                kept
+            });
+        };
+        let served = self.problems.served.values_mut();
+        let mut found = false;
+        for problems in served.filter_map(|files| files.get_mut(file)) {
+            shift(problems, |spot| spot.utf16);
+            found = true;
+        }
+        if let Some(problems) = self.checks.checked.get_mut(file) {
+            shift(problems, |spot| spot.chars);
+            found = true;
+        }
+        if found {
+            self.remerge(file);
+        }
     }
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.

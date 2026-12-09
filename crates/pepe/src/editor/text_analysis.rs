@@ -30,14 +30,20 @@ impl App {
         if !ViewKind::of(self.tabs[index].buffer().path()).edits_text() {
             return;
         }
-        let buffer = self.tabs[index].buffer();
-        if let Some(known) = self.known.get_mut(buffer.path()) {
-            known.follow(buffer);
-        }
+        self.follow_text(index);
         self.ask_preview();
         self.highlight(index);
         self.tell_server(index);
         self.check_soon(index);
+    }
+
+    /// Всё известное о тексте вкладки `index` по номерам строк (цвета, токены, знаки у номеров,
+    /// замечания, авторы и изменённые строки) едет вслед за правками до ответов о нём.
+    fn follow_text(&mut self, index: usize) {
+        let buffer = self.tabs[index].buffer();
+        let path = buffer.path().to_owned();
+        let moves = self.known.entry(path.clone()).or_default().follow(buffer);
+        self.follow_problems(&path, &moves);
     }
 
     /// Предпросмотр справа (Markdown, таблица) показанной вкладки разбирается в фоне, если он
@@ -125,12 +131,19 @@ impl App {
                 contracts,
                 heirs,
             }) => {
+                let buffer = self.tabs[index].buffer();
+                let fresh = Known {
+                    heirs,
+                    foldable: Arc::new(folds),
+                    contracts: Arc::new(contracts),
+                    ..Known::default()
+                }
+                .caught_up(revision, buffer);
                 let parsed = self.known.entry(path.clone()).or_default();
-                parsed.heirs = heirs;
-                parsed.foldable = Arc::new(folds);
-                parsed.contracts = Arc::new(contracts);
+                (parsed.heirs, parsed.foldable) = (fresh.heirs, fresh.foldable);
+                parsed.contracts = fresh.contracts;
                 (parsed.plain, parsed.plain_at) = (Some(Arc::new(colors)), revision);
-                parsed.follow(self.tabs[index].buffer());
+                self.follow_text(index);
                 self.resolve(&path);
                 if index == self.active {
                     self.redraw();
@@ -151,14 +164,13 @@ impl App {
         else {
             return;
         };
-        let buffer = self.tabs[index].buffer();
-        let known = self.known.entry(file.clone()).or_default();
-        known.tokens = Some(Tokens {
+        let lines = self.tabs[index].buffer().line_count();
+        self.known.entry(file.clone()).or_default().tokens = Some(Tokens {
             revision,
-            lines: buffer.line_count(),
+            lines,
             tokens: tokens.into(),
         });
-        known.follow(buffer);
+        self.follow_text(index);
         if index == self.active {
             self.redraw();
         }
@@ -217,6 +229,11 @@ pub(crate) struct Known {
     pub(crate) blame: Option<Arc<crate::vcs::git::Blames>>,
     /// Номер последнего вопроса git о строках файла: ответы на прежние отбрасываются.
     pub(crate) blame_asked: u64,
+    /// Номер текста, о строках которого спрошен git.
+    pub(crate) blame_text: u64,
+    /// Номер текста, к которому относятся строки свёрток, знаков интерфейсов, изменённых строк
+    /// и авторов; `None` - текста ещё не было.
+    pub(crate) marks_at: Option<u64>,
     /// Докблоки файла чужой библиотеки и их вид.
     pub(crate) docs: crate::lang::docs::Docs,
 }
@@ -236,10 +253,11 @@ impl Known {
         had
     }
 
-    /// Цвета и токены едут вслед за правками текста `buffer`, сделанными после их текста, до
-    /// ответа о нём: строки ниже правки - вместе с ней, текст по краям правки - с ним, у
-    /// вставленного цвета нет. Неизвестные буферу правки оставляют их как есть.
-    pub(crate) fn follow(&mut self, buffer: &pepe_core::Buffer) {
+    /// Цвета, токены и отметки строк едут вслед за правками текста `buffer`, сделанными после
+    /// их текста, до ответа о нём: строки ниже правки - вместе с ней, текст по краям правки -
+    /// с ним, у вставленного цвета и отметок нет. Неизвестные буферу правки оставляют их как
+    /// есть. Возвращает правки, по которым сдвинуты отметки строк.
+    pub(crate) fn follow(&mut self, buffer: &pepe_core::Buffer) -> Vec<pepe_core::Change> {
         let revision = buffer.revision();
         if let Some(plain) = self.plain.as_mut().filter(|_| self.plain_at != revision)
             && let Some(changes) = buffer.changes_since(self.plain_at)
@@ -264,7 +282,112 @@ impl Known {
             (tokens.tokens, tokens.revision) = (shifted.into(), revision);
             tokens.lines = buffer.line_count();
         }
+        let moves = match self.marks_at.replace(revision) {
+            Some(at) => (buffer.changes_since(at).into_iter().flatten().copied()).collect(),
+            None => Vec::new(),
+        };
+        self.shift_marks(&moves, buffer.line_count());
+
+        moves
     }
+
+    /// Отметки строк `self`, найденные для текста с номером `revision`, сдвинутые до нынешнего
+    /// текста `buffer`.
+    pub(crate) fn caught_up(mut self, revision: u64, buffer: &pepe_core::Buffer) -> Self {
+        self.marks_at = Some(revision);
+        self.follow(buffer);
+
+        self
+    }
+
+    /// Отметки строк после правок `moves`; `lines` - число строк после них.
+    fn shift_marks(&mut self, moves: &[pepe_core::Change], lines: usize) {
+        if moves.is_empty() {
+            return;
+        }
+        let line = |line| moved_line(line, moves);
+        let place = |place: syntax::Place| {
+            let ((line, column), kept) =
+                moved((place.line, place.column), moves, |spot| spot.chars);
+
+            kept.then_some(syntax::Place { line, column })
+        };
+        let folds = self.foldable.iter().filter_map(|&(head, last)| {
+            Some((line(head)?, line(last)?)).filter(|(head, last)| head < last)
+        });
+        self.foldable = Arc::new(folds.collect());
+        self.contracts = Arc::new(self.contracts.iter().filter_map(|&at| place(at)).collect());
+        self.heirs
+            .retain_mut(|heir| match (place(heir.method), place(heir.interface)) {
+                (Some(method), Some(interface)) => {
+                    (heir.method, heir.interface) = (method, interface);
+                    true
+                }
+                _ => false,
+            });
+        self.ups
+            .retain_mut(|up| line(up.line).map(|at| up.line = at).is_some());
+        let lines_of = |found: &[usize]| {
+            let mut found: Vec<usize> = found.iter().filter_map(|&at| line(at)).collect();
+            found.dedup();
+
+            Arc::new(found)
+        };
+        self.up_lines = lines_of(&self.up_lines);
+        self.changes = lines_of(&self.changes);
+        if let Some(blame) = self.blame.as_mut().filter(|blame| !blame.is_empty()) {
+            let mut moved = vec![None; lines];
+            for (at, author) in blame.iter().enumerate() {
+                if let Some(slot) = line(at).and_then(|at| moved.get_mut(at))
+                    && slot.is_none()
+                {
+                    slot.clone_from(author);
+                }
+            }
+            *blame = Arc::new(moved);
+        }
+    }
+}
+
+/// Строка `line` после правок `moves`: до начала правки - на месте, после её конца - вслед за
+/// ним; `None` - начало строки заменено.
+fn moved_line(line: usize, moves: &[pepe_core::Change]) -> Option<usize> {
+    moves.iter().try_fold(line, |line, change| {
+        let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
+        if line < start.line || (line == start.line && start.chars > 0) {
+            Some(line)
+        } else if line > old_end.line {
+            Some(line - old_end.line + new_end.line)
+        } else {
+            (line == old_end.line).then_some(new_end.line)
+        }
+    })
+}
+
+/// Место `at` (строка и столбец в единицах `unit`) после правок `moves`: до начала правки - на
+/// месте, с её конца - вслед за ним, внутри неё - в конце вставленного. `false` - место было
+/// внутри заменённого текста.
+pub(crate) fn moved(
+    at: (usize, usize),
+    moves: &[pepe_core::Change],
+    unit: fn(&pepe_core::Spot) -> usize,
+) -> ((usize, usize), bool) {
+    moves
+        .iter()
+        .fold((at, true), |((line, column), kept), change| {
+            let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
+            if (line, column) < (start.line, unit(&start)) {
+                ((line, column), kept)
+            } else if (line, column) < (old_end.line, unit(&old_end)) {
+                ((new_end.line, unit(&new_end)), false)
+            } else if line == old_end.line {
+                let column = (column - unit(&old_end)).saturating_add(unit(&new_end));
+
+                ((new_end.line, column), kept)
+            } else {
+                ((line - old_end.line + new_end.line, column), kept)
+            }
+        })
 }
 
 /// Цвета строк после правки `change`: участки до её начала и после её конца остаются на своём
@@ -408,6 +531,80 @@ mod tests {
         assert_eq!(line(&app, 2), (Some(class(2)), Some(class(2))));
         apply(&mut app, pepe_core::Command::Undo);
         assert_eq!(line(&app, 1), (Some(class(2)), Some(class(2))));
+    }
+
+    #[test]
+    fn line_marks_below_an_inserted_line_follow_their_text() {
+        let source = "<?php\ninterface A\n{\n    function a();\n}\n";
+        let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
+        let path = app.tabs[0].buffer().path().to_owned();
+        let at = |line, column| syntax::Place { line, column };
+        let blame = Arc::new(crate::vcs::git::Blame {
+            author: "А".into(),
+            time: 0,
+            summary: String::new(),
+            label: "А".into(),
+        });
+        let old = app.tabs[0].buffer().revision();
+        let known = app.known.entry(path.clone()).or_default();
+        known.marks_at = Some(old);
+        known.foldable = Arc::new(vec![(2, 4)]);
+        known.contracts = Arc::new(vec![at(1, 10), at(3, 13)]);
+        known.heirs = vec![syntax::Heir {
+            method: at(3, 13),
+            method_name: "a".into(),
+            interface: at(1, 10),
+            interface_name: "A".into(),
+        }];
+        known.ups = vec![Up {
+            line: 3,
+            file: path.clone(),
+            at: pepe_core::Cursor { line: 0, column: 0 },
+        }];
+        known.up_lines = Arc::new(vec![3]);
+        known.changes = Arc::new(vec![3]);
+        known.blame = Some(Arc::new(vec![None, None, None, Some(blame), None]));
+        let noted = || vec![crate::lang::problems::Problem::noted("x", 3, 4, "м")];
+        app.checks.checked.insert(path.clone(), noted());
+        let served = [(path.clone(), noted())].into_iter().collect();
+        app.problems.served.insert(1, served);
+        app.remerge(&path);
+        app.review.blaming = true;
+        app.tabs[0].apply(pepe_core::Command::Place {
+            cursor: pepe_core::Cursor { line: 0, column: 5 },
+            select: false,
+        });
+        app.tabs[0].apply(pepe_core::Command::NewLine);
+        app.text_changed(0);
+
+        let decor = app.decor(&app.tabs[0]);
+        assert_eq!(*decor.foldable, [(3, 5)]);
+        assert_eq!(*decor.contracts, [at(2, 10), at(4, 13)]);
+        assert_eq!((&*decor.ups, &*decor.changed), (&vec![4], &vec![4]));
+        let known = &app.known[&path];
+        assert_eq!(
+            (known.heirs[0].method, known.heirs[0].interface),
+            (at(4, 13), at(2, 10))
+        );
+        assert_eq!(known.ups[0].line, 4);
+        let authors = app.authors().expect("авторы сдвинуты, а не сняты");
+        assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
+        let (underlines, starts) = &app.problems.underlined[&path];
+        assert!(underlines.iter().all(|line| line.0 == 4) && underlines.len() == 2);
+        assert!(starts.iter().all(|start| start.line == 4) && !starts.is_empty());
+
+        let parsed = syntax::Parsed {
+            colors: Vec::new(),
+            folds: vec![(2, 4)],
+            contracts: vec![at(1, 10)],
+            heirs: Vec::new(),
+        };
+        app.colored(path.clone(), old, Ok(parsed));
+        let known = &app.known[&path];
+        assert_eq!(
+            (&*known.foldable, &*known.contracts),
+            (&vec![(3, 5)], &vec![at(2, 10)])
+        );
     }
 
     #[test]
