@@ -24,10 +24,13 @@ pub(crate) enum Action {
     DocsRaw,
     /// Докблоки файла оформленными.
     DocsRendered,
+    /// Недостающий `use` класса у курсора.
+    Import,
 }
 
 impl Action {
-    const ALL: [Action; 6] = [
+    const ALL: [Action; 7] = [
+        Action::Import,
         Action::Blame,
         Action::Cut,
         Action::Copy,
@@ -45,6 +48,7 @@ impl Action {
             Action::Paste => (t(Text::Paste), "Ctrl+V"),
             Action::DocsRaw => (t(Text::DocsAsText), ""),
             Action::DocsRendered => (t(Text::DocsRendered), ""),
+            Action::Import => (t(Text::ImportClass), "Alt+Enter"),
         }
     }
 }
@@ -156,10 +160,12 @@ impl App {
             .is_some_and(|editor| editor.selection().is_some());
         let editable = self.editable();
         let docs = self.docs_shown_raw();
+        let imports = self.offers_imports();
         let actions: Vec<Action> = (Action::ALL.into_iter())
             .filter(|action| match action {
                 Action::DocsRaw => docs == Some(false),
                 Action::DocsRendered => docs == Some(true),
+                Action::Import => editable && imports,
                 _ => true,
             })
             .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
@@ -399,6 +405,10 @@ impl App {
                 (Some(&encoding), false) => self.save_in(path, encoding),
                 (None, _) => {}
             },
+            Kind::Imports(asking, mut list) if item < list.len() => {
+                self.import(asking, list.swap_remove(item));
+            }
+            Kind::Imports(..) => {}
             Kind::Actions(actions) => match actions.get(item) {
                 Some(Action::Blame) => self.toggle_blame(),
                 Some(Action::Cut) => self.exchange('x'),
@@ -406,6 +416,7 @@ impl App {
                 Some(Action::Paste) => self.exchange('v'),
                 Some(Action::DocsRaw) => self.show_docs_raw(true),
                 Some(Action::DocsRendered) => self.show_docs_raw(false),
+                Some(Action::Import) => self.offer_imports(),
                 None => {}
             },
         }

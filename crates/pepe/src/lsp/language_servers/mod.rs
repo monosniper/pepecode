@@ -47,6 +47,10 @@ pub(crate) enum Asked {
     Signature(PathBuf, u64, Cursor),
     /// Структуры файла с этим номером текста.
     Symbols(PathBuf, u64),
+    /// Действий импорта у места файла с этим номером текста.
+    Imports(PathBuf, u64, Cursor),
+    /// Правки действия импорта для файла с этим номером текста.
+    Resolved(PathBuf, u64),
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
@@ -111,6 +115,8 @@ pub(crate) struct Abilities {
     pub(crate) signature: Option<Vec<char>>,
     /// Сервер отдаёт структуру файла (`documentSymbol`).
     pub(crate) symbols: bool,
+    /// Сервер отдаёт действия у места (`codeAction`).
+    pub(crate) actions: bool,
 }
 
 impl Abilities {
@@ -128,13 +134,16 @@ impl Abilities {
                 .collect()
         });
 
-        let symbols = (capabilities.get("documentSymbolProvider"))
-            .is_some_and(|provider| provider.as_bool() == Some(true) || provider.is_object());
+        let offered = |name: &str| {
+            (capabilities.get(name))
+                .is_some_and(|provider| provider.as_bool() == Some(true) || provider.is_object())
+        };
 
         Self {
             sync: sync::incremental(capabilities),
             signature,
-            symbols,
+            symbols: offered("documentSymbolProvider"),
+            actions: offered("codeActionProvider"),
         }
     }
 }
@@ -244,6 +253,8 @@ pub(crate) enum Kind {
     Info(crate::lang::hover::Word),
     /// Параметров вызова у курсора.
     Signature(crate::lang::signature::Call),
+    /// Действий импорта у курсора.
+    Imports,
 }
 
 impl Kind {
@@ -254,6 +265,7 @@ impl Kind {
             Kind::Complete => "textDocument/completion",
             Kind::Info(_) => "textDocument/hover",
             Kind::Signature(_) => "textDocument/signatureHelp",
+            Kind::Imports => "textDocument/codeAction",
         }
     }
 }
@@ -399,6 +411,7 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
         }
         Kind::Complete => params["context"] = json!({"triggerKind": 1}),
         Kind::Signature(ref call) => params["context"] = call.context(),
+        Kind::Imports => params = crate::lang::imports::params(&address, question.position),
         _ => {}
     }
     let id = service.server.request(question.kind.method(), params);
@@ -410,6 +423,7 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
         Kind::Complete => Asked::Complete(file, revision),
         Kind::Info(word) => Asked::Info(file, revision, word),
         Kind::Signature(_) => Asked::Signature(file, revision, question.at),
+        Kind::Imports => Asked::Imports(file, revision, question.at),
     };
     service.asked.insert(id, asked);
 }

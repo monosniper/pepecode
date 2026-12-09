@@ -125,6 +125,17 @@ impl App {
                 self.answered_symbols(file, revision, result);
             }
             (Asked::Symbols(..), Some(failure)) => log!("структура файла: {failure}"),
+            (Asked::Imports(file, revision, at), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.answered_imports((file, revision, at), result);
+            }
+            (Asked::Resolved(file, revision), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.resolved(file, revision, result);
+            }
+            (Asked::Imports(..) | Asked::Resolved(..), Some(failure)) => {
+                log!("действия импорта: {failure}");
+            }
             (Asked::Signature(file, revision, at), failure) => {
                 let result = message.get("result").filter(|_| failure.is_none());
                 self.answered_signature((file, revision, at), result.unwrap_or(&Value::Null));

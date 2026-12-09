@@ -9,6 +9,7 @@ pub(crate) mod docblock;
 pub(crate) mod docs;
 pub(crate) mod grammars;
 pub(crate) mod hover;
+pub(crate) mod imports;
 pub(crate) mod problems;
 pub(crate) mod semantic_tokens;
 pub(crate) mod signature;

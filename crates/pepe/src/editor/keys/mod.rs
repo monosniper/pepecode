@@ -274,6 +274,8 @@ impl App {
             Key::Named(NamedKey::End) => self.press(Motion::LineEnd),
             Key::Named(NamedKey::PageUp) => self.turn_page(-1),
             Key::Named(NamedKey::PageDown) => self.turn_page(1),
+            // Alt+Enter - недостающий `use`, как в IDEA.
+            Key::Named(NamedKey::Enter) if self.mouse.modifiers().alt_key() => self.offer_imports(),
             Key::Named(NamedKey::Enter) => self.apply_silently(Command::NewLine, Follow::Reveal),
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}

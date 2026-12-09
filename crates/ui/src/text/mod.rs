@@ -31,6 +31,8 @@ pub enum Text {
     SwitchTo,
     Close,
     NothingFound,
+    NothingToImport,
+    ImportClass,
     Name,
     Size,
     Fit,
