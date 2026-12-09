@@ -938,8 +938,8 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
 }
 
 /// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
-/// путём и цветами; грамматика языка готовится при первом его файле.
-pub fn start(proxy: Proxy<(PathBuf, Result<Parsed, String>)>) -> Sender<Request> {
+/// путём, номером разобранного текста и цветами; грамматика языка готовится при первом его файле.
+pub fn start(proxy: Proxy<(PathBuf, u64, Result<Parsed, String>)>) -> Sender<Request> {
     let mut grammars = HashMap::new();
     let same = |one: &Request, other: &Request| one.text.path() == other.text.path();
 
@@ -949,7 +949,8 @@ pub fn start(proxy: Proxy<(PathBuf, Result<Parsed, String>)>) -> Sender<Request>
         move |request: Request| {
             let text = request.text.text();
             let colored = colors(&mut grammars, request.language, text.as_bytes());
-            proxy.send_event((request.text.path().to_owned(), colored))
+            let path = request.text.path().to_owned();
+            proxy.send_event((path, request.text.revision(), colored))
         },
     )
 }

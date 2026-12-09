@@ -30,6 +30,10 @@ impl App {
         if !ViewKind::of(self.tabs[index].buffer().path()).edits_text() {
             return;
         }
+        let buffer = self.tabs[index].buffer();
+        if let Some(known) = self.known.get_mut(buffer.path()) {
+            known.follow(buffer);
+        }
         self.ask_preview();
         self.highlight(index);
         self.tell_server(index);
@@ -98,9 +102,15 @@ impl App {
         }
     }
 
-    /// Цвета подсветки файла `path`. Ответ для текста, уже изменённого, тоже применяется: он
-    /// ближе к тексту, чем прежние цвета, а за ним идёт ответ для нынешнего.
-    pub(crate) fn colored(&mut self, path: PathBuf, colored: Result<syntax::Parsed, String>) {
+    /// Цвета подсветки файла `path` для текста с номером `revision`. Ответ для текста, уже
+    /// изменённого, тоже применяется со сдвигом вслед за правками: за ним идёт ответ для
+    /// нынешнего.
+    pub(crate) fn colored(
+        &mut self,
+        path: PathBuf,
+        revision: u64,
+        colored: Result<syntax::Parsed, String>,
+    ) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
             .tab_of(&path)
@@ -119,7 +129,8 @@ impl App {
                 parsed.heirs = heirs;
                 parsed.foldable = Arc::new(folds);
                 parsed.contracts = Arc::new(contracts);
-                parsed.plain = Some(Arc::new(colors));
+                (parsed.plain, parsed.plain_at) = (Some(Arc::new(colors)), revision);
+                parsed.follow(self.tabs[index].buffer());
                 self.resolve(&path);
                 if index == self.active {
                     self.redraw();
@@ -140,12 +151,14 @@ impl App {
         else {
             return;
         };
-        let lines = self.tabs[index].buffer().line_count();
-        self.known.entry(file.clone()).or_default().tokens = Some(Tokens {
+        let buffer = self.tabs[index].buffer();
+        let known = self.known.entry(file.clone()).or_default();
+        known.tokens = Some(Tokens {
             revision,
-            lines,
+            lines: buffer.line_count(),
             tokens: tokens.into(),
         });
+        known.follow(buffer);
         if index == self.active {
             self.redraw();
         }
@@ -160,8 +173,8 @@ pub(crate) struct Tokens {
 }
 
 impl Tokens {
-    /// Годятся ли токены для текста `buffer`: пока ответ о новом тексте не пришёл, остаются
-    /// прежние токены, если строк столько же, иначе цвета сервера мигали бы на каждую букву.
+    /// Годятся ли токены для текста `buffer`: сдвинутые за правками до него или, если правки
+    /// не известны, с тем же числом строк.
     pub(crate) fn fit(&self, buffer: &pepe_core::Buffer) -> bool {
         self.revision == buffer.revision() || self.lines == buffer.line_count()
     }
@@ -181,6 +194,8 @@ pub(crate) struct Up {
 pub(crate) struct Known {
     /// Подсветка грамматики: токены сервера накладываются на неё при отрисовке строки.
     pub(crate) plain: Option<Arc<Colors>>,
+    /// Номер текста, к которому относятся цвета `plain`.
+    pub(crate) plain_at: u64,
     pub(crate) tokens: Option<Tokens>,
     /// Места свёртки: первая и последняя строка.
     pub(crate) foldable: Arc<Vec<(usize, usize)>>,
@@ -220,6 +235,100 @@ impl Known {
 
         had
     }
+
+    /// Цвета и токены едут вслед за правками текста `buffer`, сделанными после их текста, до
+    /// ответа о нём: строки ниже правки - вместе с ней, текст по краям правки - с ним, у
+    /// вставленного цвета нет. Неизвестные буферу правки оставляют их как есть.
+    pub(crate) fn follow(&mut self, buffer: &pepe_core::Buffer) {
+        let revision = buffer.revision();
+        if let Some(plain) = self.plain.as_mut().filter(|_| self.plain_at != revision)
+            && let Some(changes) = buffer.changes_since(self.plain_at)
+        {
+            *plain = Arc::new(changes.fold(Vec::clone(plain), |colors, change| {
+                shift_colors(&colors, change)
+            }));
+            self.plain_at = revision;
+        }
+        if let Some(tokens) = self
+            .tokens
+            .as_mut()
+            .filter(|known| known.revision != revision)
+            && let Some(changes) = buffer.changes_since(tokens.revision)
+        {
+            let shifted = changes.fold(tokens.tokens.to_vec(), |tokens, change| {
+                tokens
+                    .iter()
+                    .filter_map(|&token| shift_token(token, change))
+                    .collect()
+            });
+            (tokens.tokens, tokens.revision) = (shifted.into(), revision);
+            tokens.lines = buffer.line_count();
+        }
+    }
+}
+
+/// Цвета строк после правки `change`: участки до её начала и после её конца остаются на своём
+/// тексте, у вставленного цвета нет.
+fn shift_colors(colors: &Colors, change: &pepe_core::Change) -> Colors {
+    let pepe_core::Change {
+        start,
+        old_end,
+        new_end,
+        ..
+    } = *change;
+    if start.line >= colors.len() {
+        return colors.clone();
+    }
+    let line = |index: usize| colors.get(index).map_or(&[][..], |spans| &spans[..]);
+    let cut = start.byte as u32;
+    let head = (line(start.line).iter())
+        .filter(|span| span.0 < cut)
+        .map(|&(from, to, class)| (from, to.min(cut), class));
+    let (end, by) = (
+        old_end.byte as u32,
+        new_end.byte as i64 - old_end.byte as i64,
+    );
+    let moved = |at: u32| (at as i64 + by) as u32;
+    let tail = (line(old_end.line).iter())
+        .filter(|span| span.1 > end)
+        .map(|&(from, to, class)| (moved(from.max(end)), moved(to), class));
+    let mut out = Vec::with_capacity(colors.len() + new_end.line - start.line);
+    out.extend_from_slice(&colors[..start.line]);
+    if new_end.line == start.line {
+        out.push(head.chain(tail).collect());
+    } else {
+        out.push(head.collect());
+        out.extend((start.line + 1..new_end.line).map(|_| Arc::from([])));
+        out.push(tail.collect());
+    }
+    out.extend_from_slice(colors.get(old_end.line + 1..).unwrap_or_default());
+
+    out
+}
+
+/// Токен после правки `change`: до её начала - на месте, после её конца - вслед за ним,
+/// задетый правкой - снят.
+fn shift_token(token: Token, change: &pepe_core::Change) -> Option<Token> {
+    let pepe_core::Change {
+        start,
+        old_end,
+        new_end,
+        ..
+    } = *change;
+    let end = token.start + token.length;
+    if token.line < start.line || (token.line == start.line && end <= start.utf16) {
+        return Some(token);
+    }
+    if token.line > old_end.line {
+        let line = token.line - old_end.line + new_end.line;
+
+        return Some(Token { line, ..token });
+    }
+    (token.line == old_end.line && token.start >= old_end.utf16).then(|| Token {
+        line: new_end.line,
+        start: token.start - old_end.utf16 + new_end.utf16,
+        ..token
+    })
 }
 
 #[cfg(test)]
@@ -251,6 +360,54 @@ mod tests {
         let decor = app.decor(&app.tabs[0]);
         assert!(decor.foldable.is_empty() && decor.contracts.is_empty() && decor.ups.is_empty());
         assert!(decor.tints.is_none() && !app.known[&path].changes.is_empty());
+    }
+
+    #[test]
+    fn colors_below_an_edit_that_moves_lines_follow_their_text() {
+        let (mut app, _events) = crate::app::tests::with_tab("follow.php", "<?php\n$a;\n$b;\n");
+        let path = app.tabs[0].buffer().path().to_owned();
+        let class = |line: usize| syntax::Class(line as u8);
+        let buffer = app.tabs[0].buffer();
+        let known = app.known.entry(path).or_default();
+        let spans = (0..4).map(|line| Arc::from([(0, 2, class(line))]));
+        (known.plain, known.plain_at) = (Some(Arc::new(spans.collect())), buffer.revision());
+        let tokens = (0..4).map(|line| Token {
+            line,
+            start: 0,
+            length: 2,
+            class: class(line),
+        });
+        known.tokens = Some(Tokens {
+            revision: buffer.revision(),
+            lines: buffer.line_count(),
+            tokens: tokens.collect(),
+        });
+        let line = |app: &App, line: usize| {
+            let decor = app.decor(&app.tabs[0]);
+            let tint = decor.tints.unwrap()[line].first().map(|span| span.2);
+            let tokens = decor.tokens.expect("токены сдвинуты, а не сняты");
+            let token = tokens.iter().find(|token| token.line == line);
+
+            (tint, token.map(|token| token.class))
+        };
+        let apply = |app: &mut App, command| {
+            app.tabs[0].apply(command);
+            app.text_changed(0);
+        };
+        let place = |line, column| pepe_core::Command::Place {
+            cursor: pepe_core::Cursor { line, column },
+            select: false,
+        };
+        apply(&mut app, place(1, 0));
+        apply(&mut app, pepe_core::Command::CutLine);
+        assert_eq!(line(&app, 1), (Some(class(2)), Some(class(2))));
+        apply(&mut app, place(0, 5));
+        apply(&mut app, pepe_core::Command::NewLine);
+        assert_eq!(line(&app, 0), (Some(class(0)), Some(class(0))));
+        assert_eq!(line(&app, 1), (None, None));
+        assert_eq!(line(&app, 2), (Some(class(2)), Some(class(2))));
+        apply(&mut app, pepe_core::Command::Undo);
+        assert_eq!(line(&app, 1), (Some(class(2)), Some(class(2))));
     }
 
     #[test]

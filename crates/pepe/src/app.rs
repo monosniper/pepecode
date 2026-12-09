@@ -117,8 +117,8 @@ pub enum Event {
     /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
     /// обхода без git.
     Files(PathBuf, Vec<String>, bool),
-    /// Цвета подсветки синтаксиса файла либо текст ошибки.
-    Colored(PathBuf, Result<syntax::Parsed, String>),
+    /// Цвета подсветки синтаксиса файла с номером его разобранного текста либо текст ошибки.
+    Colored(PathBuf, u64, Result<syntax::Parsed, String>),
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
     /// Текущая ветка проекта и его локальные ветки.
@@ -346,9 +346,9 @@ impl App {
             line_copy: None,
             notice: None,
             tone: paint::Tone::Plain,
-            syntax: Some(syntax::start(
-                proxy.map(|(path, colored)| Event::Colored(path, colored)),
-            )),
+            syntax: Some(syntax::start(proxy.map(|(path, revision, colored)| {
+                Event::Colored(path, revision, colored)
+            }))),
             views: HashMap::new(),
             shown_frame: None,
             known: HashMap::new(),
@@ -849,7 +849,9 @@ impl App {
             }
             Event::Filed(Ok(filed)) => return self.filed(filed),
             Event::Filed(Err(error)) => return self.refused(error),
-            Event::Colored(path, colored) => return self.colored(path, colored),
+            Event::Colored(path, revision, colored) => {
+                return self.colored(path, revision, colored);
+            }
             Event::Rescued(root, found) => return self.rescued_found(&root, found),
             Event::Fallen(thread) => {
                 log!("паника фонового потока {thread}");
