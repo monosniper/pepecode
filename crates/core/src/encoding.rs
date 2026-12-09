@@ -131,7 +131,7 @@ impl Encoding {
 
     /// Пишет куски текста `chunks` в `output` в этой кодировке с её меткой. Знак, которого
     /// в кодировке нет, - ошибка `InvalidData` с `Unencodable`.
-    pub(crate) fn write<'a>(
+    pub fn write<'a>(
         self,
         chunks: impl Iterator<Item = &'a str>,
         output: &mut dyn io::Write,
@@ -181,7 +181,7 @@ impl Encoding {
     }
 
     /// Первый знак кусков текста `chunks`, которого нет в этой кодировке.
-    pub(crate) fn unencodable<'a>(self, chunks: impl Iterator<Item = &'a str>) -> Option<char> {
+    pub fn unencodable<'a>(self, chunks: impl Iterator<Item = &'a str>) -> Option<char> {
         if self.is_unicode() {
             return None;
         }

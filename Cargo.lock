@@ -1571,6 +1571,8 @@ version = "0.0.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
+ "regex",
+ "regex-syntax",
  "ropey",
 ]
 

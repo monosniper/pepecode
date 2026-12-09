@@ -12,6 +12,7 @@ use crate::paint::{
 use crate::text::{Text, t};
 
 mod grep;
+mod grep_head;
 
 pub use grep::{GrepRow, GrepView};
 
@@ -272,10 +273,15 @@ mod tests {
             name: "a.rs",
             dir: "src",
             count: 1,
+            checked: Some(true),
         };
         let mut grep = |painter: &mut Painter| {
             let view = GrepView {
                 input,
+                replace: Some(input),
+                on_replace: false,
+                switches: [false; 3],
+                bad: false,
                 focus: true,
                 count: 100,
                 row_at: &row,
@@ -300,6 +306,15 @@ mod tests {
             |painter: &Painter, (x, y): (f64, f64)| painter.hits().at((x, y)).map(|hit| hit.target);
         grep(&mut painter);
         assert_eq!(at(&painter, (x, list + 0.5 * line)), Some(Target::Line(0)));
+        // При замене у строки файла - флажок, в шапке - поле замены рядом с полем запроса.
+        let check = (f64::from(frame.list.left) + 14.0, list + 1.5 * line);
+        assert_eq!(at(&painter, check), Some(Target::Check(1)));
+        let (query, replace) = (
+            painter.field_spot(0).unwrap(),
+            painter.field_spot(1).unwrap(),
+        );
+        assert!(query.rect.right() < replace.rect.left);
+        assert_eq!(query.rect.top, replace.rect.top);
         assert_eq!(at(&painter, (x, list + 1.5 * line)), Some(Target::Line(1)));
         // Шапка - поверхность окна; мимо окна затемнённый редактор не наводится, но остаётся
         // частью окна под указателем.

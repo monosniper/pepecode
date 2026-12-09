@@ -1,0 +1,261 @@
+//! Фразы интерфейса с подстановками и числом: ключи; сами фразы - в файле языка.
+
+use std::fmt::{self, Debug, Display};
+
+use super::{Text, lang};
+
+/// Фраза интерфейса с подстановками: показывается через `Display` (`format!`, `to_string`).
+#[derive(Clone, Copy)]
+pub enum Phrase<'a> {
+    AndMore(usize),
+    Version(&'a str),
+    OfTotal {
+        at: usize,
+        total: usize,
+    },
+    MatchesInFiles {
+        matches: usize,
+        more: bool,
+        files: usize,
+    },
+    Page(usize),
+    FoldedLines(usize),
+    Count(Counted, usize),
+    OfTotalHidden {
+        at: usize,
+        total: usize,
+        hidden: usize,
+    },
+    SaveAnd {
+        count: usize,
+        exit: bool,
+    },
+    SaveWithout {
+        count: usize,
+        skipped: &'a dyn Display,
+    },
+    SaveOf {
+        count: usize,
+        total: usize,
+    },
+    ForAllTaken(usize),
+    RescueFound(usize),
+    SettingsUnreadable(&'a dyn Display),
+    NoColor(&'a dyn Display),
+    BadColor(&'a dyn Display),
+    SettingsLine {
+        line: usize,
+        problem: &'a dyn Display,
+    },
+    NoTheme(&'a dyn Display),
+    NoStyle(&'a dyn Display),
+    BadScope(&'a dyn Display),
+    BadFontSize(&'a dyn Display),
+    BadCodeSize(&'a dyn Display),
+    BadGitlabHost(&'a dyn Display),
+    NoSetting(&'a dyn Display),
+    NoCheckSetting(&'a dyn Display),
+    UnknownModule(&'a dyn Display),
+    OnOff {
+        what: &'a dyn Display,
+        value: &'a dyn Display,
+    },
+    CheckCode(&'a dyn Display),
+    Missing(usize),
+    ServerFor(&'a dyn Display),
+    HighlightFor(&'a dyn Display),
+    CopiedText(&'a dyn Display),
+    CodeSizeIs(&'a dyn Display),
+    SettingsNotWritten(&'a dyn Display),
+    Seconds(&'a dyn Display),
+    ClaudeAsks(&'a dyn Display),
+    PageOf {
+        page: usize,
+        pages: usize,
+    },
+    Selected {
+        chars: usize,
+        lines: usize,
+    },
+    ChangedOutside(&'a dyn Display),
+    NotWrittenFiles {
+        first: &'a dyn Display,
+        count: usize,
+    },
+    BadPattern {
+        at: usize,
+        problem: pepe_core::Problem,
+    },
+    Replaced {
+        count: usize,
+        files: usize,
+    },
+    NotReplaced {
+        done: &'a dyn Display,
+        failed: &'a dyn Display,
+    },
+    NotRead {
+        path: &'a dyn Display,
+        error: &'a dyn Display,
+    },
+    CopyName {
+        stem: &'a str,
+        ext: &'a str,
+        number: usize,
+    },
+    Exists(&'a dyn Display),
+    NoRights(&'a dyn Display),
+    Clipped {
+        cut: bool,
+        count: usize,
+    },
+    NoLongerText(&'a dyn Display),
+    BadName(&'a dyn Display),
+    UnsavedIn(&'a dyn Display),
+    Act {
+        act: Text,
+        name: &'a dyn Display,
+    },
+    ActCount {
+        act: Text,
+        count: usize,
+    },
+    Done {
+        back: bool,
+        what: &'a dyn Display,
+    },
+    NotDone {
+        back: bool,
+        what: &'a dyn Display,
+        reason: &'a dyn Display,
+    },
+    NotInPlace(&'a dyn Display),
+    PlaceTaken(&'a dyn Display),
+    Gone(&'a dyn Display),
+    ChangedSince(&'a dyn Display),
+    NotInTrash(&'a dyn Display),
+    NotSaved {
+        path: &'a dyn Display,
+        error: &'a dyn Display,
+    },
+    NotRevision(&'a dyn Display),
+    TrashFailed {
+        path: &'a dyn Display,
+        reason: &'a dyn Display,
+    },
+    FolderDialogFailed(&'a dyn Display),
+    NotStarted {
+        program: &'a dyn Display,
+        error: &'a dyn Display,
+    },
+    NoAnswerIn(&'a dyn Display),
+    NoProgram(&'a dyn Display),
+    FileOverMb(u64),
+    ServerSays(&'a dyn Display),
+    CtrlBRestarts(&'a dyn Display),
+    PhpServerNotInstalled(&'a dyn Display),
+    ServerNotInstalled(&'a dyn Display),
+    RustAnalyzerNotInstalled(&'a dyn Display),
+    WalkLimit(usize),
+    OfFiles {
+        found: usize,
+        files: usize,
+    },
+    GitUser(&'a dyn Display),
+    BranchIs(&'a dyn Display),
+    Locals(usize),
+    BadBranchName(&'a dyn Display),
+    NotSwitched(&'a dyn Display),
+    ChatRefusal(&'a dyn Display),
+    ChatHook {
+        hook: &'a dyn Display,
+        code: i64,
+        said: &'a dyn Display,
+    },
+    ChatPermission(&'a dyn Display),
+    ChatError(&'a dyn Display),
+    ServerNotAsked(&'a dyn Display),
+    NoServerFor(&'a dyn Display),
+    Opening(&'a dyn Display),
+    OnlyInLibraries(usize),
+    Deprecated(&'a dyn Display),
+    NoGrammarFile(&'a dyn Display),
+    GrammarFailed {
+        name: &'a dyn Display,
+        error: &'a dyn Display,
+    },
+    GrammarAbi {
+        name: &'a dyn Display,
+        abi: usize,
+        min: usize,
+        max: usize,
+    },
+    Package(&'a dyn Display),
+    HighlightFailed {
+        language: &'a dyn Display,
+        error: &'a dyn Display,
+    },
+    NeedPackage {
+        error: &'a dyn Display,
+        package: &'a str,
+    },
+    UnpackToFile(&'a dyn Display),
+    UnpackToFolder(&'a dyn Display),
+    AfterUnpack(&'a dyn Display),
+    Unpacked(&'a dyn Display),
+    NotUnpacked(&'a dyn Display),
+    ArchiveOver(&'a dyn Display),
+    ArchiveFiles(usize),
+    OutputOverMb {
+        program: &'a dyn Display,
+        megabytes: usize,
+    },
+    LineSkipped(u64),
+    PdfNotParsedBecause(&'a dyn Debug),
+    PictureTooBig {
+        width: usize,
+        height: usize,
+    },
+    UnexpectedColor(&'a dyn Debug),
+    PreviewTooBig(usize),
+    SplitTo(f32),
+    ShownFirst(usize),
+    Branches(usize),
+    Clipboard(&'a dyn Display),
+    ReadFailed(&'a dyn Display),
+    SecondWindowFailed(&'a dyn Display),
+    WindowNotOpened(&'a dyn Display),
+    Unencodable(&'a dyn Display, char),
+    NotInEncoding {
+        sign: char,
+        encoding: &'a dyn Display,
+    },
+    RereadIn(&'a dyn Display),
+    NotReadIn {
+        path: &'a dyn Display,
+        encoding: &'a dyn Display,
+    },
+}
+
+/// Что считает `Phrase::Count`: число и слово в форме для него.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counted {
+    Files,
+    Frames,
+    Pages,
+    Phrases,
+    Methods,
+    Properties,
+    Classes,
+    Constants,
+    Keywords,
+    Variables,
+    Words,
+    Carets,
+}
+
+impl fmt::Display for Phrase<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        lang::phrase(*self, f)
+    }
+}

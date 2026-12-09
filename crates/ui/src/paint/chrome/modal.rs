@@ -23,7 +23,6 @@ const BODY_LINE: f32 = 20.0;
 const LIST_GAP: f32 = 12.0;
 const LIST_PAD: f32 = 12.0;
 const ROW: f32 = 24.0;
-const CHECK: f32 = 16.0;
 const NOTE_GAP: f32 = 8.0;
 const NOTE: f32 = 16.0;
 const FOOT_GAP: f32 = 20.0;
@@ -401,7 +400,7 @@ impl Painter {
         let span = (x, x + width);
         let ring = (10.0 * scale, 1.0);
         canvas.ringed(span, (top, height), ring, (theme.hair, theme.inset));
-        let check = size(CHECK, scale);
+        let check = size(kit::CHECK, scale);
         for (index, item) in dialog.checks.iter().enumerate() {
             let y = top + pad as i32 + (index * row) as i32;
             let rect = Rect {
@@ -427,30 +426,13 @@ impl Painter {
             let hovered = self.hover == target;
             let box_left = x + pad;
             let box_top = y + (row as i32 - check as i32) / 2;
-            let span = (box_left, box_left + check as f32);
-            if item.on {
-                let fill = if hovered {
-                    theme.primary_hover
-                } else {
-                    theme.primary
-                };
-                canvas.round(span, box_top, check, 4.0 * scale, fill);
-                let sign = Size::S12.width(scale);
-                let sign_left = box_left + (check as f32 - sign) / 2.0;
-                let sign_top = Size::S12.top(box_top, check, scale);
-                self.icons.draw(
-                    canvas,
-                    scale,
-                    Icon::Check,
-                    Size::S12,
-                    (sign_left, sign_top),
-                    theme.on_primary,
-                );
-            } else {
-                let edge = if hovered { theme.dim } else { theme.control };
-                let ring = (4.0 * scale, 1.0);
-                canvas.ringed(span, (box_top, check), ring, (edge, ink.fill));
-            }
+            self.check_box(
+                canvas,
+                scale,
+                (box_left, box_top),
+                (item.on, hovered),
+                ink.fill,
+            );
             let text_left = box_left + check as f32 + 8.0 * scale;
             let text_top = Face::Body.centered(y, row, scale);
             let end = x + width - pad;

@@ -333,7 +333,7 @@ impl App {
             }
             // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
             // настроек.
-            'w' | 'b' | 'f' | 'c' if !shift && self.chrome.setup_shown() => {}
+            'w' | 'b' | 'f' | 'r' | 'c' if !shift && self.chrome.setup_shown() => {}
             'd' => self.apply_silently(Command::Duplicate, Follow::Reveal),
             'z' if shift => self.apply_silently(Command::Redo, Follow::Reveal),
             'z' => self.apply_silently(Command::Undo, Follow::Reveal),
@@ -343,6 +343,8 @@ impl App {
             'o' if !repeat => self.choose(),
             'f' if shift => self.ask(Ask::Grep),
             'f' => self.ask(Ask::Find),
+            'r' if shift => self.ask_replace(Ask::Grep),
+            'r' => self.ask_replace(Ask::Find),
             // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
             'p' => self.ask(Ask::File),
             'l' if CHATS && shift => {

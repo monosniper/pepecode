@@ -9,7 +9,7 @@ use crate::{
     editor::frame::paint_views,
     lang::hover,
     paint::{self, Painter},
-    search::{finders::paint_finders, prompt::Ask},
+    search::finders::paint_finders,
     viewers::{self, Viewers, preview::Preview},
 };
 
@@ -76,18 +76,10 @@ pub(super) fn editor(
     } else if tabs.list.is_empty() {
         painter.empty_editor(&mut pane, scale);
     }
-    // Поиск по файлу - окошком в правом верхнем углу редактора: набранное и счётчик
-    // найденного, без счётчика - пока пусто.
-    let finding = (parts.find.prompt())
-        .filter(|prompt| prompt.ask == Ask::Find)
-        .map(|prompt| {
-            let counter = Some(scene.counter)
-                .filter(|&(_, count)| count > 0 || !prompt.field.text.is_empty());
-
-            (prompt.field.input(), counter)
-        });
-    if let Some((input, counter)) = finding {
-        painter.findbar(&mut pane, scale, input, counter);
+    // Поиск по файлу - окошком в правом верхнем углу редактора.
+    let bad = parts.find.bad();
+    if let Some(view) = parts.find.findbar_view(scene.counter, bad.as_deref()) {
+        painter.findbar(&mut pane, scale, view);
     }
     if let Some(menu) = chrome.menu().filter(|menu| !menu.window) {
         menu::paint_menu(painter, &mut pane, scale, menu);

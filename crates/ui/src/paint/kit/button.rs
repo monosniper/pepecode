@@ -17,6 +17,8 @@ const LABELED_PAD: f32 = 8.0;
 const SOLID_RADIUS: f32 = 6.0;
 const LARGE: f32 = 32.0;
 const SOLID_PAD: (f32, f32) = (12.0, 16.0);
+/// Сторона флажка при масштабе 1.
+pub(in crate::paint) const CHECK: f32 = 16.0;
 
 /// Место кнопки: прямоугольник, скругление при масштабе 1, цвет поверхности под кнопкой, что
 /// это за кнопка в карте кадра, её роль (кнопка или переключатель) и отключена ли она.
@@ -196,6 +198,40 @@ impl Painter {
             let spot = (x + GAP * scale, rect.top, rect.height);
             self.kbd(canvas, scale, key, spot, on);
         }
+    }
+
+    /// Флажок от левого верхнего угла `left`, `top`: включённый (`on`) - заливка `primary`
+    /// (под указателем, `lit`, - `primary-hover`) с галочкой, выключенный - рамка (под
+    /// указателем `dim`) на подложке `under`. В карту кадра его кладёт строка с ним.
+    pub(in crate::paint) fn check_box(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (left, top): (f32, i32),
+        (on, lit): (bool, bool),
+        under: u32,
+    ) {
+        let theme = self.theme;
+        let check = size(CHECK, scale);
+        let span = (left, left + check as f32);
+        if !on {
+            let edge = if lit { theme.dim } else { theme.control };
+            canvas.ringed(span, (top, check), (4.0 * scale, 1.0), (edge, under));
+            return;
+        }
+        let fill = if lit {
+            theme.primary_hover
+        } else {
+            theme.primary
+        };
+        canvas.round(span, top, check, 4.0 * scale, fill);
+        let sign = Size::S12.width(scale);
+        let at = (
+            left + (check as f32 - sign) / 2.0,
+            Size::S12.top(top, check, scale),
+        );
+        self.icons
+            .draw(canvas, scale, Icon::Check, Size::S12, at, theme.on_primary);
     }
 }
 

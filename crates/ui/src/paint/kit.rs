@@ -28,7 +28,7 @@ mod labels;
 /// (`code_in_row`), подвал.
 mod list;
 
-pub(in crate::paint) use button::{Fill, Ghost, Solid};
+pub(in crate::paint) use button::{CHECK, Fill, Ghost, Solid};
 pub(in crate::paint) use canvas::Mask;
 pub use canvas::{Area, Canvas};
 pub(crate) use canvas::{blend, wave};
@@ -38,7 +38,7 @@ pub(in crate::paint) use field::{Frame, Look};
 pub(in crate::paint) use float::{Lift, anchor};
 pub(in crate::paint) use hits::Role;
 pub use hits::{
-    Aim, BarButton, EmptyItem, FindButton, Hits, Target, Tip, WelcomeSpot, Zone, ZoomButton,
+    Aim, BarButton, EmptyItem, FindButton, Hits, Switch, Target, Tip, WelcomeSpot, Zone, ZoomButton,
 };
 pub(crate) use hits::{Layer, TipWait};
 pub(in crate::paint) use icons::{BADGE, Rasters};

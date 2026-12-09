@@ -1,4 +1,5 @@
-//! Поиск в файле: вхождения набранного, шаг по ним, счётчик и кнопки окошка.
+//! Поиск в файле: искомое с переключателями (ошибка в выражении - вместо поиска), вхождения
+//! набранного, шаг по ним, счётчик и кнопки окошка; нажатия на кнопки поиска - `findbar_click`.
 
 use crate::app::SearchEvent;
 use std::sync::Arc;
@@ -14,19 +15,31 @@ use crate::{
 };
 
 impl App {
+    /// Искомое строки ввода с переключателями. Ошибка в выражении запоминается для показа,
+    /// и искать нечего; пустую строку искать незачем.
+    pub(crate) fn query(&mut self) -> Option<Query> {
+        let text = &self.find.prompt.as_ref()?.field.text;
+        self.find.bad = None;
+        if text.is_empty() {
+            return None;
+        }
+        Query::new(text, self.find.flags)
+            .map_err(|bad| self.find.bad = Some(bad))
+            .ok()
+    }
+
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
-    /// событием `Found`. Пустую строку искать незачем.
+    /// событием `Found`.
     pub(super) fn seek(&mut self) {
-        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.tabs.shown()) else {
-            return;
-        };
-        let id = self.find.searched.next();
-        if prompt.field.text.is_empty() {
-            self.find.found = Arc::default();
+        if self.find.prompt.is_none() || self.tabs.shown().is_none() {
             return;
         }
+        let id = self.find.searched.next();
+        let (Some(query), Some(editor)) = (self.query(), self.tabs.shown()) else {
+            self.find.found = Arc::default();
+            return;
+        };
         let snapshot = editor.buffer().snapshot();
-        let query = Query::new(&prompt.field.text);
         let (proxy, searched) = (self.proxy.clone(), self.find.searched.clone());
         self.begin(Work::Searching);
         // Поток на каждую букву; поиск, сменённый следующей буквой, бросается, но отвечает:
@@ -34,16 +47,17 @@ impl App {
         proxy.spawn(move || {
             let wanted = || searched.is_current(id);
             let found = snapshot.find(&query, wanted).unwrap_or_default();
-            Event::Search(SearchEvent::Found(id, found))
+            Event::Search(SearchEvent::Found(id, snapshot.revision(), found))
         });
     }
 
-    /// Вхождения поиска `id` в показанном файле. Ответ на устаревший запрос и ответ, пришедший
-    /// после закрытия строки поиска, отбрасываются.
-    pub(crate) fn found(&mut self, id: u64, found: Vec<(usize, usize, usize)>) {
+    /// Вхождения поиска `id` в тексте номер `revision` показанного файла. Ответ на устаревший
+    /// запрос и ответ, пришедший после закрытия строки поиска, отбрасываются.
+    pub(crate) fn found(&mut self, id: u64, revision: u64, found: Vec<(usize, usize, usize)>) {
         let finding = self.find.asking(&[Ask::Find]);
         if self.find.searched.is_current(id) && finding {
             self.find.found = Arc::new(found);
+            self.find.found_in = revision;
             self.jump(0);
             self.redraw();
         }
@@ -89,13 +103,20 @@ impl App {
         self.apply_silently(Command::Carets(spots), Follow::Reveal);
     }
 
-    /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
-    /// и закрывают окошко. `true` - нажатие досталось окошку.
+    /// Нажатие на кнопку поиска: в окошке поиска по файлу - к предыдущему и следующему
+    /// найденному, закрытие, строка замены и замена; переключатели и замена с флажками файлов -
+    /// и в окне поиска по проекту. `true` - нажатие досталось кнопке.
     pub(crate) fn findbar_click(&mut self) -> bool {
+        use paint::FindButton;
         match self.mouse.hot() {
-            paint::Target::Find(paint::FindButton::Previous) => self.jump(-1),
-            paint::Target::Find(paint::FindButton::Next) => self.jump(1),
-            paint::Target::Find(paint::FindButton::Close) => self.dismiss(),
+            paint::Target::Find(FindButton::Previous) => self.jump(-1),
+            paint::Target::Find(FindButton::Next) => self.jump(1),
+            paint::Target::Find(FindButton::Close) => self.dismiss(),
+            paint::Target::Find(FindButton::Expand) => self.toggle_replace(),
+            paint::Target::Find(FindButton::Replace) => self.replace_one(),
+            paint::Target::Find(FindButton::ReplaceAll) => self.replace_all(),
+            paint::Target::Switch(switch) => self.switch(switch),
+            paint::Target::Check(row) => self.check_file(row),
             _ => return false,
         }
 

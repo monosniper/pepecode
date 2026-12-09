@@ -1,20 +1,23 @@
-//! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: значок поиска, строка
-//! ввода, счётчик найденного, кнопки к предыдущему, следующему и закрытия.
+//! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: кнопка строки замены,
+//! строка ввода, переключатели, счётчик найденного, кнопки к предыдущему, следующему и
+//! закрытия; под ним - строка замены с полем и кнопками "заменить" и "заменить все".
 
+use super::switches::switches_width;
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
-        Area, Canvas, FieldSpot, FindButton, Ghost, Icon, Layer, Lift, Look, Role, Size, Target,
+        Area, Canvas, FieldSpot, Fill, FindButton, Ghost, Icon, Layer, Lift, Look, Role, Solid,
+        Target,
     },
     size,
 };
 use crate::text::{Phrase, Text, t};
 
-/// Размеры при масштабе 1 (`pc-search.is-floating`): ширина и высота окошка, поля слева и
-/// справа, отступ от верха и от полосы прокрутки, кнопка-значок, промежуток.
-const WIDTH: f32 = 440.0;
+/// Размеры при масштабе 1 (`pc-search.is-floating`): ширина окошка и высота его строки, поля
+/// слева и справа, отступ от верха и от полосы прокрутки, кнопка-значок, промежуток.
+const WIDTH: f32 = 560.0;
 const HEIGHT: f32 = 36.0;
-const LEFT: f32 = 12.0;
+const LEFT: f32 = 6.0;
 const RIGHT: f32 = 4.0;
 const TOP: f32 = 8.0;
 const AWAY: f32 = 22.0;
@@ -30,106 +33,138 @@ const BUTTONS: [(FindButton, Icon); 3] = [
     (FindButton::Close, Icon::X),
 ];
 
-/// Части окошка: оно само, строка ввода (левый край и ширина), счётчик и кнопки.
+/// Окошко поиска по файлу для отрисовки.
+pub struct FindView<'a> {
+    pub input: crate::paint::Input<'a>,
+    /// Поле замены, если строка замены открыта; клавиши у него, а не у поля поиска - `on_replace`.
+    pub replace: Option<crate::paint::Input<'a>>,
+    pub on_replace: bool,
+    /// Включены ли учёт регистра, целое слово и регулярное выражение.
+    pub switches: [bool; 3],
+    /// Номер выделенного вхождения от нуля, если оно выделено, и число вхождений; `None` -
+    /// искать нечего.
+    pub counter: Option<(Option<usize>, usize)>,
+    /// Ошибка в выражении - на месте счётчика.
+    pub bad: Option<&'a str>,
+}
+
+/// Части окошка: оно само, кнопка строки замены, строка ввода (левый край и ширина),
+/// переключатели (левый край), счётчик, кнопки и строка замены: поле, кнопки "заменить"
+/// и "заменить все".
 struct Parts {
     frame: Rect,
+    expand: Rect,
     field: (f32, f32),
+    switches: f32,
     counter: (f32, f32),
     buttons: [Rect; 3],
+    replace: Option<((f32, f32), [Rect; 2])>,
 }
 
 impl Painter {
-    fn findbar_parts(&mut self, scale: f32, area: Area) -> Parts {
+    /// Части окошка в редакторе `area`; `counter` - надпись на месте счётчика, `replacing` -
+    /// открыта строка замены.
+    fn findbar_parts(
+        &mut self,
+        scale: f32,
+        area: Area,
+        (counter, replacing): (&str, bool),
+    ) -> Parts {
         let width = (WIDTH * scale).min(area.width as f32);
-        let height = size(HEIGHT, scale);
+        let row = size(HEIGHT, scale);
         let left = (area.width as f32 - width - AWAY * scale).max(0.0);
         let frame = Rect {
             left,
             top: (TOP * scale) as i32,
             width,
-            height,
+            height: if replacing { 2 * row } else { row },
         };
         let side = size(BUTTON, scale);
-        let button_top = frame.top + (height as i32 - side as i32) / 2;
+        let button_top = frame.top + (row as i32 - side as i32) / 2;
+        let square = |left: f32, top: i32| Rect {
+            left,
+            top,
+            width: side as f32,
+            height: side,
+        };
         let mut right = frame.right() - RIGHT * scale;
         let mut buttons = [frame; 3];
         for button in buttons.iter_mut().rev() {
             right -= side as f32;
-            *button = Rect {
-                left: right,
-                top: button_top,
-                width: side as f32,
-                height: side,
-            };
+            *button = square(right, button_top);
             right -= GAP * scale;
         }
-        let counter_width = self.measure(Face::Small, WIDEST, scale) + 12.0 * scale;
+        let widest = self.measure(Face::Small, WIDEST, scale);
+        let counter_width = widest.max(self.measure(Face::Small, counter, scale)) + 12.0 * scale;
         let counter = (right - counter_width, counter_width);
-        let field_left = left + (LEFT + 16.0 + 8.0) * scale;
-        let field = (field_left, (counter.0 - 8.0 * scale - field_left).max(0.0));
+        let switches = counter.0 - GAP * scale - switches_width(scale);
+        let expand = square(left + LEFT * scale, button_top);
+        let field_left = expand.right() + 8.0 * scale;
+        let field = (field_left, (switches - 8.0 * scale - field_left).max(0.0));
+        let replace = replacing.then(|| {
+            let top = frame.top + row as i32 + (row as i32 - side as i32) / 2;
+            let mut right = frame.right() - RIGHT * scale;
+            let mut solid = [frame; 2];
+            for (button, label) in solid.iter_mut().zip([Text::ReplaceAll, Text::Replace]) {
+                let width = self.solid_width(scale, BUTTON, (None, t(label), None));
+                *button = Rect {
+                    left: right - width,
+                    top,
+                    width,
+                    height: side,
+                };
+                right -= width + GAP * scale;
+            }
+            let field = (field_left, (right - 8.0 * scale - field_left).max(0.0));
+
+            (field, solid)
+        });
 
         Parts {
             frame,
+            expand,
             field,
+            switches,
             counter,
             buttons,
+            replace,
         }
     }
 
-    /// Строка ввода окошка: от значка поиска до счётчика по всей высоте окошка, без своей
-    /// рамки.
-    fn findbar_field(&mut self, scale: f32, area: Area) -> FieldSpot {
-        let parts = self.findbar_parts(scale, area);
-        let (left, width) = parts.field;
+    /// Поле поиска (`replace` - поле замены) окошка: от кнопки строки замены до переключателей
+    /// (у поля замены - до кнопок) по всей высоте своей строки, без своей рамки.
+    fn findbar_field(&mut self, parts: &Parts, scale: f32, replace: bool) -> Option<FieldSpot> {
+        let row = size(HEIGHT, scale);
+        let ((left, width), top) = match (replace, parts.replace) {
+            (false, _) => (parts.field, parts.frame.top),
+            (true, Some((field, _))) => (field, parts.frame.top + row as i32),
+            (true, None) => return None,
+        };
 
-        FieldSpot {
+        Some(FieldSpot {
             rect: Rect {
                 left: left - 4.0 * scale,
+                top,
                 width: width + 4.0 * scale,
-                ..parts.frame
+                height: row,
             },
             text: (left, width),
             face: Face::Mono,
             frame: None,
-        }
+        })
     }
 
-    /// Рисует окошко: набранное в поле `input` и счётчик `counter`: номер выделенного
-    /// вхождения от нуля, если оно выделено, и число вхождений ("3 из 17").
-    /// В карте попаданий: кнопки окошка - `Target::Find` (`Button`), поле - своим полем ввода.
-    pub fn findbar(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        input: crate::paint::Input,
-        counter: Option<(Option<usize>, usize)>,
-    ) {
+    /// Рисует окошко `view`.
+    /// В карте попаданий: кнопки окошка - `Target::Find` (`Button`), переключатели -
+    /// `Target::Switch` (`Toggle`), поле поиска - полем 0, поле замены - полем 1.
+    pub fn findbar(&mut self, canvas: &mut Canvas, scale: f32, view: FindView) {
         let theme = self.theme;
-        let parts = self.findbar_parts(scale, canvas.area);
-        let frame = parts.frame;
-        let canvas = &mut canvas.above(Layer::Over);
-        self.float(canvas, scale, frame, Lift::Low);
-        let icon_top = Size::S16.top(frame.top, frame.height, scale);
-        let icon = frame.left + LEFT * scale;
-        self.icons.draw(
-            canvas,
-            scale,
-            Icon::Search,
-            Size::S16,
-            (icon, icon_top),
-            theme.dim,
-        );
-        let spot = self.findbar_field(scale, canvas.area);
-        let look = Look {
-            id: 0,
-            focus: true,
-            error: false,
-        };
-        self.input_field(canvas, scale, spot, input, look);
-        let (text, color) = match counter {
-            None => (String::new(), theme.dim),
-            Some((_, 0)) => (WIDEST.to_owned(), theme.error),
-            Some((Some(at), count)) => (
+        let counter = view.counter;
+        let (text, color) = match (view.bad, counter) {
+            (Some(bad), _) => (bad.to_owned(), theme.error),
+            (None, None) => (String::new(), theme.dim),
+            (None, Some((_, 0))) => (WIDEST.to_owned(), theme.error),
+            (None, Some((Some(at), count))) => (
                 Phrase::OfTotal {
                     at: at + 1,
                     total: count,
@@ -137,33 +172,93 @@ impl Painter {
                 .to_string(),
                 theme.dim,
             ),
-            Some((None, count)) => (count.to_string(), theme.dim),
+            (None, Some((None, count))) => (count.to_string(), theme.dim),
         };
+        let parts = self.findbar_parts(scale, canvas.area, (&text, view.replace.is_some()));
+        let frame = parts.frame;
+        let row = size(HEIGHT, scale);
+        let canvas = &mut canvas.above(Layer::Over);
+        self.float(canvas, scale, frame, Lift::Low);
+        let ghost = |target, rect| Ghost {
+            rect,
+            radius: 4.0,
+            surface: theme.raised,
+            target: Target::Find(target),
+            role: Role::Button,
+            disabled: false,
+        };
+        let chevron = match view.replace {
+            Some(_) => Icon::ChevronDown,
+            None => Icon::ChevronRight,
+        };
+        let expand = ghost(FindButton::Expand, parts.expand);
+        self.icon_button(canvas, scale, (chevron, theme.dim), expand, false);
+        self.tip(
+            Target::Find(FindButton::Expand),
+            crate::paint::Tip::Button {
+                name: t(Text::ReplaceRow),
+                key: "Ctrl+R",
+            },
+        );
+        let fields = [Some(view.input), view.replace];
+        for (id, input) in fields.into_iter().enumerate() {
+            let (Some(input), Some(spot)) = (input, self.findbar_field(&parts, scale, id == 1))
+            else {
+                continue;
+            };
+            let look = Look {
+                id,
+                focus: view.on_replace == (id == 1),
+                error: false,
+            };
+            self.input_field(canvas, scale, spot, input, look);
+        }
+        let place = (parts.switches, frame.top, row);
+        self.switches(canvas, scale, place, (theme.raised, view.switches));
         let (from, room) = parts.counter;
         let wide = self.measure(Face::Small, &text, scale);
         let at = (
             from + room - 6.0 * scale - wide,
-            Face::Small.centered(frame.top, frame.height, scale),
+            Face::Small.centered(frame.top, row, scale),
         );
         self.write(canvas, scale, Face::Small, &text, at, color);
         // Черта между счётчиком и кнопками.
         let ring = size(1.0, scale);
         let rule = from + room + 2.0 * scale;
         let tall = size(24.0, scale);
-        let rule_top = frame.top + (frame.height as i32 - tall as i32) / 2;
+        let rule_top = frame.top + (row as i32 - tall as i32) / 2;
         canvas.fill(rule, rule + ring as f32, rule_top, tall, self.raised_hair());
+        // К соседнему вхождению и к замене - только когда они есть.
+        let none = view.bad.is_some() || counter.is_none_or(|(_, count)| count == 0);
         for (&(target, sign), &button) in BUTTONS.iter().zip(&parts.buttons) {
             let ghost = Ghost {
-                rect: button,
-                radius: 4.0,
-                surface: theme.raised,
-                target: Target::Find(target),
-                role: Role::Button,
-                // К соседнему вхождению - только когда они есть.
-                disabled: target != FindButton::Close
-                    && counter.is_none_or(|(_, count)| count == 0),
+                disabled: target != FindButton::Close && none,
+                ..ghost(target, button)
             };
             self.icon_button(canvas, scale, (sign, self.theme.dim), ghost, false);
+        }
+        if let Some((_, solid)) = parts.replace {
+            let hair = self.raised_hair();
+            let under = frame.top + row as i32;
+            canvas.fill(frame.left, frame.right(), under, ring, hair);
+            let labels = [
+                (FindButton::ReplaceAll, Text::ReplaceAll),
+                (FindButton::Replace, Text::Replace),
+            ];
+            for (rect, (target, label)) in solid.into_iter().zip(labels) {
+                let button = Solid {
+                    rect,
+                    kind: Fill::Secondary,
+                    surface: theme.raised,
+                    target: Target::Find(target),
+                    disabled: none,
+                    focus: false,
+                    sign: None,
+                    label: t(label),
+                    key: None,
+                };
+                self.solid(canvas, scale, button);
+            }
         }
     }
 }
@@ -182,7 +277,7 @@ mod tests {
             width,
             height,
         };
-        let parts = painter.findbar_parts(1.0, area);
+        let parts = painter.findbar_parts(1.0, area, ("", false));
         let input = crate::paint::Input {
             text: "поиск",
             caret: Some(0),
@@ -195,7 +290,15 @@ mod tests {
             crate::paint::Zone::Pane,
             crate::paint::kit::Role::Text,
         );
-        painter.findbar(&mut canvas, 1.0, input, None);
+        let view = FindView {
+            input,
+            replace: None,
+            on_replace: false,
+            switches: [false; 3],
+            counter: None,
+            bad: None,
+        };
+        painter.findbar(&mut canvas, 1.0, view);
         let middle = |rect: Rect| {
             (
                 f64::from(rect.left + rect.width / 2.0),
@@ -228,5 +331,53 @@ mod tests {
         assert_eq!(at(&painter, (x, y)), Some((Target::Field(0), Layer::Over)));
         let field = painter.field_spot(0).expect("поле окошка");
         assert_eq!(painter.field_hit(1.0, field, input, (x, y)), Some(2));
+    }
+
+    #[test]
+    fn replace_row_holds_its_field_and_buttons_and_switches_show_their_state() {
+        let mut painter = Painter::new();
+        let (width, height) = (1000, 600);
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        let input = |text| crate::paint::Input {
+            text,
+            caret: Some(0),
+            selection: None,
+        };
+        let mut pixels = vec![0; width * height];
+        let mut canvas = Canvas::new(&mut pixels, width, area);
+        let view = FindView {
+            input: input("a"),
+            replace: Some(input("b")),
+            on_replace: true,
+            switches: [true, false, true],
+            counter: Some((None, 3)),
+            bad: None,
+        };
+        painter.findbar(&mut canvas, 1.0, view);
+        let parts = painter.findbar_parts(1.0, area, ("3", true));
+        let ((left, _), solid) = parts.replace.expect("строка замены");
+        let y = f64::from(solid[0].top) + 4.0;
+        let hit = |x: f32| painter.hits().at((f64::from(x) + 2.0, y)).unwrap();
+        assert_eq!(hit(left).target, Target::Field(1));
+        assert_eq!(
+            hit(solid[0].left).target,
+            Target::Find(FindButton::ReplaceAll)
+        );
+        assert_eq!(hit(solid[1].left).target, Target::Find(FindButton::Replace));
+        assert!(!hit(solid[0].left).disabled);
+        let switch = (painter.hits())
+            .find(Target::Switch(crate::paint::Switch::Word))
+            .unwrap();
+        assert_eq!(switch.role, Role::Toggle);
+        assert!(
+            painter
+                .field_spot(1)
+                .is_some_and(|spot| spot.rect.top > parts.frame.top)
+        );
     }
 }

@@ -1,11 +1,15 @@
-//! Окно поиска по проекту: строка запроса, список найденного по файлам и предпросмотр файла
-//! выбранной строки.
+//! Окно поиска по проекту: строка запроса с переключателями (при замене - и поле замены с
+//! кнопкой), список найденного по файлам (при замене - с флажками файлов и заменой в строках)
+//! и предпросмотр файла выбранной строки.
+
+use std::borrow::Cow;
 
 use super::LIST_PAD;
+use crate::paint::search::switches::switches_width;
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
-        Area, Canvas, FOOT, Icon, Layer, Lift, ListRow, Look, Mark, Role, Size, Target, Under,
+        Area, CHECK, Canvas, FOOT, Icon, Layer, Lift, ListRow, Mark, Role, Size, Target, Under,
         Zone, list_part, visible_rows,
     },
     size,
@@ -18,7 +22,7 @@ use crate::text::{Phrase, Text, t};
 const GREP_WIDTH: f32 = 1160.0;
 const GREP_HEIGHT: f32 = 740.0;
 const GREP_MARGIN: f32 = 12.0;
-const HEAD: f32 = 36.0;
+pub(super) const HEAD: f32 = 36.0;
 const FIELD: f32 = 32.0;
 const FIELD_BAND: f32 = 44.0;
 const LIST_WIDTH: f32 = 464.0;
@@ -28,17 +32,19 @@ const NUMBER: f32 = 36.0;
 
 /// Строка списка поиска по проекту.
 pub enum GrepRow<'a> {
-    /// Файл: имя, каталог и сколько в нём найдено.
+    /// Файл: имя, каталог, сколько в нём найдено и, при замене, отмечен ли он к замене.
     File {
         name: &'a str,
         dir: &'a str,
         count: usize,
+        checked: Option<bool>,
     },
-    /// Найденная строка: номер, текст, цвета подсветки (байты) и найденное (символы).
+    /// Найденная строка: номер, текст (при замене - с заменой на месте найденного), цвета
+    /// подсветки (байты) и найденное или замена (символы).
     Hit {
         line: usize,
-        text: &'a str,
-        colors: &'a [crate::syntax::Span],
+        text: Cow<'a, str>,
+        colors: Cow<'a, [crate::syntax::Span]>,
         found: (usize, usize),
     },
 }
@@ -46,6 +52,13 @@ pub enum GrepRow<'a> {
 /// Окно поиска по проекту для отрисовки.
 pub struct GrepView<'a, 'r> {
     pub input: crate::paint::Input<'a>,
+    /// Поле замены, если окно открыто заменой; клавиши у него - `on_replace`.
+    pub replace: Option<crate::paint::Input<'a>>,
+    pub on_replace: bool,
+    /// Включены ли учёт регистра, целое слово и регулярное выражение.
+    pub switches: [bool; 3],
+    /// Ошибка в выражении - красным вместо сводки.
+    pub bad: bool,
     /// Клавиши у поля запроса, а не у предпросмотра.
     pub focus: bool,
     pub count: usize,
@@ -92,10 +105,11 @@ impl Painter {
         };
         let pad = 12.0 * scale;
         let field_top = top + size(HEAD, scale) as i32;
+        // Справа от поля - переключатели.
         let field = Rect {
             left: left + pad,
             top: field_top,
-            width: width - 2.0 * pad,
+            width: width - 2.0 * pad - switches_width(scale) - 8.0 * scale,
             height: size(FIELD, scale),
         };
         let status = self.measure(
@@ -193,48 +207,8 @@ impl Painter {
         let whole = canvas.whole();
         self.hit(canvas, whole, Target::Nothing, Role::Area);
         self.float(canvas, scale, rect, Lift::High);
-        // Шапка: название и клавиша.
-        let head = size(HEAD, scale);
-        let x = rect.left + 16.0 * scale;
-        let top = Face::Title.centered(rect.top, head, scale);
-        let title = t(Text::ProjectSearch);
-        let wrote = self.write(canvas, scale, Face::Title, title, (x, top), theme.text);
-        self.kbd(
-            canvas,
-            scale,
-            "Ctrl+Shift+F",
-            (x + wrote + 8.0 * scale, rect.top, head),
-            None,
-        );
-        let spot = self.finder_field(scale, (canvas.area, false, view.count));
-        let look = Look {
-            id: 0,
-            focus: view.focus,
-            error: false,
-        };
-        self.input_field(canvas, scale, spot, view.input, look);
-        let field = spot.rect;
+        self.grep_head(canvas, scale, &frame, &view);
         let ring = size(1.0, scale);
-        let icon_top = Size::S16.top(field.top, field.height, scale);
-        self.icons.draw(
-            canvas,
-            scale,
-            Icon::Search,
-            Size::S16,
-            (field.left + 8.0 * scale, icon_top),
-            theme.dim,
-        );
-        let status_width = self.measure(Face::Small, view.status, scale);
-        let at = field.right() - 10.0 * scale - status_width;
-        let top = Face::Small.centered(field.top, field.height, scale);
-        self.write(
-            canvas,
-            scale,
-            Face::Small,
-            view.status,
-            (at, top),
-            theme.dim,
-        );
         // Тело: черта сверху, список слева, предпросмотр справа.
         let list = frame.list;
         let hair = self.raised_hair();
@@ -318,15 +292,31 @@ impl Painter {
             );
             let faint = ink.faint;
             match (view.row_at)(index) {
-                GrepRow::File { name, dir, count } => {
+                GrepRow::File {
+                    name,
+                    dir,
+                    count,
+                    checked,
+                } => {
+                    let mut x = sides.0 + 4.0 * scale;
+                    // Флажок замены: файл без него не правится.
+                    if let Some(on) = checked {
+                        let check = size(CHECK, scale);
+                        let target = Target::Check(index);
+                        let place = Rect {
+                            left: x,
+                            top: y,
+                            width: check as f32 + 4.0 * scale,
+                            height: row,
+                        };
+                        self.hit(canvas_list, place, target, Role::Toggle);
+                        let lit = self.hover == target;
+                        let top = y + (row as i32 - check as i32) / 2;
+                        self.check_box(canvas_list, scale, (x, top), (on, lit), ink.fill);
+                        x += check as f32 + 6.0 * scale;
+                    }
                     let (sign, color) = self.file_sign(name, faint);
-                    let x = self.row_icon(
-                        canvas_list,
-                        scale,
-                        sign,
-                        (sides.0 + 4.0 * scale, y, row),
-                        color,
-                    );
+                    let x = self.row_icon(canvas_list, scale, sign, (x, y, row), color);
                     let count = count.to_string();
                     let right = (sides.1 - 8.0 * scale, y, row);
                     let count_at =
@@ -362,7 +352,7 @@ impl Painter {
                     self.write(canvas_list, scale, Face::Small, &number, at, faint);
                     let room = sides.1 - 8.0 * scale - column;
                     let top = Face::Mono.centered(y, row, scale);
-                    let code = (text, colors, found);
+                    let code = (&*text, &*colors, found);
                     self.code_in_row(canvas_list, scale, code, (column, top), room);
                 }
             }

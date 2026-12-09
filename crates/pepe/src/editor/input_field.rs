@@ -39,7 +39,7 @@ impl crate::app::App {
     fn field_point(&mut self, id: usize) -> Option<usize> {
         let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
-        let input = self.find.prompt()?.field.input();
+        let input = self.find.prompt()?.field(id).input();
         let point = (self.mouse.window().x, self.mouse.window().y);
 
         self.painter.field_hit(scale, spot, input, point)
@@ -57,7 +57,8 @@ impl crate::app::App {
         let count = self.mouse.input_press(id, at);
         let extend = self.mouse.modifiers().shift_key();
         if let Some(prompt) = self.find.prompt_mut() {
-            prompt.field.press(at, count, extend);
+            prompt.field_mut(id).press(at, count, extend);
+            prompt.on_replace = id == 1 && prompt.replace.is_some();
         }
         // Клавиши - у поля, а не у редактора предпросмотра.
         self.find.unfocus_peek();
@@ -74,7 +75,7 @@ impl crate::app::App {
         if let Some(at) = self.field_point(id)
             && let Some(prompt) = self.find.prompt_mut()
         {
-            prompt.field.place(at, true);
+            prompt.field_mut(id).place(at, true);
             self.redraw();
         }
     }

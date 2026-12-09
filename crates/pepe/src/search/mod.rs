@@ -10,12 +10,13 @@ mod state;
 pub(crate) use state::Finder;
 
 impl App {
-    /// Событие поиска: найденное в файле, файлы проекта, найденное по проекту.
+    /// Событие поиска: найденное в файле, файлы проекта, найденное по проекту, итог замены.
     pub(crate) fn on_search(&mut self, event: SearchEvent) {
         match event {
-            SearchEvent::Found(id, found) => self.found(id, found),
+            SearchEvent::Found(id, revision, found) => self.found(id, revision, found),
             SearchEvent::Ranked(id, files) => self.ranked(id, files),
             SearchEvent::Grepped(id, lines, more, guess) => self.grepped(id, lines, more, guess),
+            SearchEvent::Replaced(replaced) => self.replaced(replaced),
             SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
         }
     }

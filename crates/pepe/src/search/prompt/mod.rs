@@ -1,5 +1,6 @@
-//! Строка ввода на месте строки статуса и в окошках: поиск в файле, поиск по проекту,
-//! быстрое открытие файла, символы, ветки; список найденного в панели.
+//! Строка ввода на месте строки статуса и в окошках: поиск в файле, поиск по проекту (у обоих -
+//! поле замены и переключатели по Alt+C, Alt+W, Alt+R), быстрое открытие файла, символы, ветки;
+//! список найденного в панели.
 
 use std::{
     path::{Path, PathBuf},
@@ -15,6 +16,7 @@ use winit::{
     keyboard::{Key, NamedKey, PhysicalKey},
 };
 
+use crate::paint;
 use crate::text::{Text, t};
 use crate::vcs::{branch_review::Target, git};
 use crate::{
@@ -28,6 +30,7 @@ use crate::{
 mod branches;
 mod files;
 mod find_in_file;
+mod replace;
 
 pub(crate) use files::walk;
 
@@ -77,6 +80,10 @@ impl Ask {
 pub(crate) struct Prompt {
     pub(crate) ask: Ask,
     pub(crate) field: Field,
+    /// Поле замены у поиска в файле и по проекту, если строка замены открыта.
+    pub(crate) replace: Option<Field>,
+    /// Клавиши у поля замены, а не у поля поиска.
+    pub(crate) on_replace: bool,
     /// Номер строки ввода, свой у каждой открытой: по нему ответ буфера обмена находит ту,
     /// что его просила.
     pub(crate) id: u64,
@@ -90,8 +97,39 @@ impl Prompt {
         Self {
             ask,
             field: Field::new(text),
+            replace: None,
+            on_replace: false,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    /// Поле с номером `id` в карте кадра: при открытой строке замены 1 - поле замены, иначе
+    /// поле строки ввода (на экране настроек номер - строка настройки).
+    pub(crate) fn field(&self, id: usize) -> &Field {
+        match (id, &self.replace) {
+            (1, Some(replace)) => replace,
+            _ => &self.field,
+        }
+    }
+
+    pub(crate) fn field_mut(&mut self, id: usize) -> &mut Field {
+        match (id, &mut self.replace) {
+            (1, Some(replace)) => replace,
+            _ => &mut self.field,
+        }
+    }
+
+    /// Поле, у которого клавиши.
+    pub(crate) fn typing(&mut self) -> &mut Field {
+        match (self.on_replace, &mut self.replace) {
+            (true, Some(replace)) => replace,
+            _ => &mut self.field,
+        }
+    }
+
+    /// Текст замены; без строки замены - `None`.
+    pub(crate) fn with(&self) -> Option<&str> {
+        self.replace.as_ref().map(|field| field.text.as_str())
     }
 }
 
@@ -214,7 +252,37 @@ impl App {
         let Some(prompt) = &mut self.find.prompt else {
             return;
         };
+        let searching = matches!(prompt.ask, Ask::Find | Ask::Grep);
+        // Переключатели поиска - Alt с буквой по месту клавиши.
+        let switch = match letter {
+            Some('c') => Some(paint::Switch::Case),
+            Some('w') => Some(paint::Switch::Word),
+            Some('r') => Some(paint::Switch::Regex),
+            _ => None,
+        };
+        if let Some(switch) =
+            switch.filter(|_| searching && modifiers.alt_key() && !modifiers.control_key())
+        {
+            return self.switch(switch);
+        }
+        // Строку замены открывает и закрывает её сочетание: Ctrl+R в файле, Ctrl+Shift+R по
+        // проекту.
+        let replacer = if modifiers.shift_key() {
+            Ask::Grep
+        } else {
+            Ask::Find
+        };
+        if modifiers.control_key() && letter == Some('r') && prompt.ask == replacer {
+            return self.toggle_replace();
+        }
         match key {
+            Key::Named(NamedKey::Tab) if prompt.replace.is_some() => {
+                prompt.on_replace = !prompt.on_replace;
+                return self.redraw();
+            }
+            Key::Named(NamedKey::Enter) if prompt.ask == Ask::Find && prompt.on_replace => {
+                return self.replace_one();
+            }
             // Набранное в поле настройки не теряется ни одним путём закрытия.
             Key::Named(NamedKey::Escape) if prompt.ask == Ask::Gitlab => {
                 return self.typed_setting();
@@ -245,12 +313,12 @@ impl App {
             }
             _ => {}
         }
-        match prompt.field.key(key, text, letter, modifiers) {
+        match prompt.typing().key(key, text, letter, modifiers) {
             Keyed::Passed => return,
             Keyed::Moved => return self.redraw(),
             Keyed::Edited => {}
             Keyed::Copy(cut) => {
-                let text = prompt.field.selected_text();
+                let text = prompt.typing().selected_text();
                 match crate::editor::keys::exchange(
                     if cut { 'x' } else { 'c' },
                     self.pasting.is_some(),
@@ -264,7 +332,7 @@ impl App {
                             clipboard.copy(text);
                             self.line_copy = None;
                             if cut {
-                                prompt.field.erase(true, false);
+                                prompt.typing().erase(true, false);
                                 self.refresh();
                             }
                         }
@@ -433,5 +501,40 @@ mod tests {
         app.prompt_key(&letter("y"), PhysicalKey::Code(KeyCode::KeyY), None, false);
         assert_eq!(app.find.prompt().unwrap().field.text, "x");
         assert_eq!(crate::app::tests::text(&app), "ba");
+    }
+
+    #[test]
+    fn alt_letters_flip_switches_and_ctrl_r_toggles_the_replace_row() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        app.ask(Ask::Find);
+        let press = |app: &mut App, text: &str, code, typed: Option<&str>| {
+            let key = Key::Character(text.into());
+            app.prompt_key(&key, PhysicalKey::Code(code), typed, false);
+        };
+        app.mouse.modifiers_changed(ModifiersState::ALT);
+        // Буква по месту клавиши: Ц в русской раскладке - на месте W.
+        press(&mut app, "c", KeyCode::KeyC, Some("c"));
+        press(&mut app, "ц", KeyCode::KeyW, Some("ц"));
+        press(&mut app, "r", KeyCode::KeyR, Some("r"));
+        assert_eq!(app.find.switches(), [true, true, true]);
+        press(&mut app, "c", KeyCode::KeyC, Some("c"));
+        assert_eq!(app.find.switches(), [false, true, true]);
+        assert_eq!(app.find.prompt().unwrap().field.text, "");
+        app.mouse.modifiers_changed(ModifiersState::CONTROL);
+        press(&mut app, "r", KeyCode::KeyR, None);
+        assert!(app.find.prompt().unwrap().on_replace);
+        app.mouse.modifiers_changed(ModifiersState::empty());
+        press(&mut app, "x", KeyCode::KeyX, Some("x"));
+        let tab = Key::Named(NamedKey::Tab);
+        app.prompt_key(&tab, PhysicalKey::Code(KeyCode::Tab), None, false);
+        press(&mut app, "y", KeyCode::KeyY, Some("y"));
+        let prompt = app.find.prompt().unwrap();
+        assert_eq!(
+            (prompt.field.text.as_str(), prompt.with()),
+            ("y", Some("x"))
+        );
+        app.mouse.modifiers_changed(ModifiersState::CONTROL);
+        press(&mut app, "r", KeyCode::KeyR, None);
+        assert!(app.find.prompt().unwrap().replace.is_none());
     }
 }

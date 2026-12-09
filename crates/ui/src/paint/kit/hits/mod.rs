@@ -15,7 +15,7 @@ use crate::paint::{Layout, Painter, Rect, editor::layout::SPACE};
 
 mod target;
 
-pub use target::{BarButton, EmptyItem, FindButton, Target, WelcomeSpot, ZoomButton};
+pub use target::{BarButton, EmptyItem, FindButton, Switch, Target, WelcomeSpot, ZoomButton};
 
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;

@@ -80,13 +80,16 @@ pub enum ProjectEvent {
 
 /// Поиск: в файле, файлы проекта, по проекту.
 pub enum SearchEvent {
-    /// Вхождения поиска в показанном файле: номер запроса, строка и столбцы начала и конца.
-    Found(u64, Vec<(usize, usize, usize)>),
+    /// Вхождения поиска в показанном файле: номер запроса, номер текста, строка и столбцы
+    /// начала и конца.
+    Found(u64, u64, Vec<(usize, usize, usize)>),
     /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
     Ranked(u64, Vec<String>),
     /// Строки, найденные поиском по проекту: номер запроса, строки, есть ли их больше и
     /// близкое имя из проекта, если не нашлось ничего.
     Grepped(u64, Vec<project_search::Line>, bool, Option<String>),
+    /// Итог замены по проекту.
+    Replaced(project_search::Replaced),
     /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
     /// обхода без git.
     Files(PathBuf, Vec<String>, bool),
@@ -209,6 +212,7 @@ pub(crate) fn finished(event: &Event) -> Option<Work> {
         Event::Search(SearchEvent::Found(..))
         | Event::Search(SearchEvent::Files(..))
         | Event::Claude(ClaudeEvent::Chats(_)) => Some(Work::Searching),
+        Event::Search(SearchEvent::Replaced(_)) => Some(Work::Replacing),
         Event::File(FileEvent::Filed(Ok(file_ops::Filed::Carried { copy: true, .. }))) => {
             Some(Work::Copying)
         }

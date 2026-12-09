@@ -1,5 +1,5 @@
-//! Состояние поиска: строка ввода, списки найденного (файлы проекта, найденное в файле и по
-//! проекту, ветки), предпросмотр найденного.
+//! Состояние поиска: строка ввода, переключатели поиска на сеанс, списки найденного (файлы
+//! проекта, найденное в файле и по проекту, ветки), предпросмотр найденного.
 
 use std::{
     path::{Path, PathBuf},
@@ -28,6 +28,12 @@ pub(crate) struct Finder {
     pub(super) listing: bool,
     /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
     pub(super) found: Arc<Vec<(usize, usize, usize)>>,
+    /// Номер текста вкладки, в котором найдены вхождения `found`.
+    pub(super) found_in: u64,
+    /// Переключатели поиска в файле и по проекту: одни на сеанс.
+    pub(super) flags: pepe_core::Flags,
+    /// Ошибка в выражении строки поиска: искать нечего.
+    pub(super) bad: Option<pepe_core::BadPattern>,
     /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
     pub(super) searched: crate::infra::work_queue::Latest,
     /// Окошко поиска по проекту: найденное и выбранное.
@@ -142,6 +148,41 @@ impl Finder {
     /// Найденное в показанном файле: строка, начало и конец.
     pub(crate) fn found(&self) -> Arc<Vec<(usize, usize, usize)>> {
         Arc::clone(&self.found)
+    }
+
+    /// Окошко поиска по файлу для кадра: `counter` - номер выделенного вхождения и число
+    /// вхождений (`App::counter`), `bad` - ошибка в выражении для показа.
+    pub(crate) fn findbar_view<'a>(
+        &'a self,
+        counter: (Option<usize>, usize),
+        bad: Option<&'a str>,
+    ) -> Option<paint::FindView<'a>> {
+        let prompt = self.prompt().filter(|prompt| prompt.ask == Ask::Find)?;
+        let counter =
+            Some(counter).filter(|&(_, count)| count > 0 || !prompt.field.text.is_empty());
+
+        Some(paint::FindView {
+            input: prompt.field.input(),
+            replace: prompt.replace.as_ref().map(|field| field.input()),
+            on_replace: prompt.on_replace,
+            switches: self.switches(),
+            counter,
+            bad,
+        })
+    }
+
+    /// Включены ли учёт регистра, целое слово и регулярное выражение.
+    pub(crate) fn switches(&self) -> [bool; 3] {
+        let flags = self.flags;
+
+        [flags.case, flags.word, flags.regex]
+    }
+
+    /// Ошибка в выражении строки поиска для показа.
+    pub(crate) fn bad(&self) -> Option<String> {
+        let pepe_core::BadPattern { at, problem } = self.bad?;
+
+        Some(Phrase::BadPattern { at, problem }.to_string())
     }
 
     /// Поиск по проекту для чтения: найденное, предпросмотр, сроки.

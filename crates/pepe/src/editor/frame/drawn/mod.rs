@@ -16,6 +16,8 @@ use crate::paint::{
 };
 use crate::text::{Counted, Phrase};
 
+mod search;
+
 const HEIGHT: u32 = 900;
 
 /// Кадр тем же путём, что в окно: раскладка, кадр в память, место под указателем после кадра.
