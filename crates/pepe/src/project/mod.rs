@@ -77,7 +77,8 @@ impl App {
         // Свои проверки проходят по области из настроек.
         self.check_scope();
         self.survey_project();
-        self.rewrite_recent(move |listed| promote(&root, listed));
+        self.session
+            .rewrite_recent(move |listed| promote(&root, listed));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.files.title());
         }
@@ -106,26 +107,9 @@ impl App {
         *picked = (*picked).min(recent.len());
         self.reload_project_menu();
         let root = root.to_owned();
-        self.rewrite_recent(move |listed| without(&root, listed));
+        self.session
+            .rewrite_recent(move |listed| without(&root, listed));
         self.redraw();
-    }
-
-    /// Переписывает файл недавних: `change` получает прежний список и отдаёт новый. Запись
-    /// встаёт в цепочку записей сеанса: две правки подряд не читают один и тот же прежний
-    /// список. Ошибка записи работе не мешает.
-    fn rewrite_recent(&mut self, change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static) {
-        let previous = self.session.writer.take();
-        self.session.writer = Some(crate::infra::guard::spawn(
-            "недавние проекты",
-            move || {
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-                if let Some(store) = store() {
-                    let _ = rewrite(&store, change);
-                }
-            },
-        ));
     }
 
     /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
@@ -266,6 +250,29 @@ fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
     promoted.push(b'\n');
 
     promoted
+}
+
+impl crate::project::session::Session {
+    /// Переписывает файл недавних: `change` получает прежний список и отдаёт новый. Запись
+    /// встаёт в цепочку записей сеанса: две правки подряд не читают один и тот же прежний
+    /// список. Ошибка записи работе не мешает.
+    pub(crate) fn rewrite_recent(
+        &mut self,
+        change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static,
+    ) {
+        let previous = self.writer.take();
+        self.writer = Some(crate::infra::guard::spawn(
+            "недавние проекты",
+            move || {
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+                if let Some(store) = store() {
+                    let _ = rewrite(&store, change);
+                }
+            },
+        ));
+    }
 }
 
 #[cfg(test)]
