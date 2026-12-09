@@ -1,7 +1,7 @@
 //! Проверки смысла вида по списку нарисованного (`paint::drawn`): кадр рисуется в память тем же
 //! путём, что в окно, на реальных экранах; без картинок и эталонов.
 
-use crate::app::{SearchEvent, VcsEvent};
+use crate::app::VcsEvent;
 use std::{fs, sync::Arc, sync::mpsc::Receiver, time::Duration};
 
 use pepe_core::{Buffer, Command, Cursor, Editor, Entry};
@@ -14,7 +14,9 @@ use crate::paint::{
     self, Icon, Target,
     drawn::{self, Drawn, Kind, Place},
 };
-use crate::text::{Text, t};
+use crate::text::{Counted, Phrase};
+
+mod search;
 
 const HEIGHT: u32 = 900;
 
@@ -462,72 +464,6 @@ fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
     }
 }
 
-/// Значки, нарисованные внутри места `place`.
-fn icons_in(list: &[Drawn], place: &Place) -> Vec<Icon> {
-    (list.iter())
-        .filter(|drawn| drawn.place.within(place))
-        .filter_map(|drawn| match drawn.kind {
-            Kind::Icon(icon) => Some(icon),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn search_switches_show_their_state_and_the_replace_row_holds_its_field_and_buttons() {
-    let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "foo foo\n");
-    app.ask_replace(crate::search::prompt::Ask::Find);
-    app.switch(paint::Switch::Case);
-    let (_, list) = frame(&mut app);
-    let case = hit(&app, Target::Switch(paint::Switch::Case));
-    let word = hit(&app, Target::Switch(paint::Switch::Word));
-    assert_eq!(icons_in(&list, &case), [Icon::MatchCase]);
-    assert_eq!(icons_in(&list, &word), [Icon::WholeWord]);
-    // Включённый переключатель - на подложке, выключенный - без неё.
-    let backed = |place: &Place| {
-        (list.iter()).any(|drawn| drawn.kind == Kind::Rect && drawn.place.within(place))
-    };
-    assert!(backed(&case) && !backed(&word));
-    let expand = hit(&app, Target::Find(paint::FindButton::Expand));
-    assert_eq!(icons_in(&list, &expand), [Icon::ChevronDown]);
-    // Строка замены - под строкой поиска: поле и обе кнопки.
-    let (search, replace) = (hit(&app, Target::Field(0)), hit(&app, Target::Field(1)));
-    assert!(replace.top >= search.bottom);
-    for label in [t(Text::Replace), t(Text::ReplaceAll)] {
-        let button = drawn::text(&list, label).unwrap_or_else(|| panic!("{label}"));
-        assert!(button.place.top >= replace.top && button.place.left > replace.right);
-    }
-}
-
-#[test]
-fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
-    let (_dir, mut app, events) = project(1400, &["a.rs"], &[], "let x = run(1);\n");
-    app.ask_replace(crate::search::prompt::Ask::Grep);
-    let prompt = app.find.prompt_mut().unwrap();
-    prompt.field.set("run".into());
-    prompt.replace.as_mut().unwrap().set("go".into());
-    app.grep();
-    app.grep_due();
-    let (id, lines, more, guess) = loop {
-        match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Search(SearchEvent::Grepped(id, lines, more, guess)) => {
-                break (id, lines, more, guess);
-            }
-            _ => continue,
-        }
-    };
-    app.grepped(id, lines, more, guess);
-    let (_, list) = frame(&mut app);
-    let check = hit(&app, Target::Check(0));
-    assert_eq!(icons_in(&list, &check), [Icon::Check]);
-    assert!(drawn::text(&list, "let x = go(1);").is_some());
-    assert!(drawn::text(&list, t(Text::ProjectReplace)).is_some());
-    // Снятый флажок - пустая рамка без галочки.
-    app.check_file(0);
-    let (_, list) = frame(&mut app);
-    assert!(icons_in(&list, &hit(&app, Target::Check(0))).is_empty());
-}
-
 #[test]
 fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     let (dir, mut app, _events) = project(1400, &["a.txt"], &[], "x\n");
@@ -572,4 +508,41 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     let row = row.expect("кодировка в списке над строкой статуса");
     assert_eq!(drawn::icon_at(&list, row), Some(Icon::Check));
     assert!(drawn::text(&list, "KOI8-R").is_some());
+}
+
+#[test]
+fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
+    let names = ["carets.txt"];
+    let (_dir, mut app, _events) = project(1400, &names, &names, "one two\nthree\nfour\n");
+    let at = |line, column| Cursor { line, column };
+    app.tabs[0].apply(Command::Carets(vec![
+        (at(0, 0), at(0, 3)),
+        (at(2, 1), at(2, 4)),
+    ]));
+    app.focused = true;
+    let (_, list) = frame(&mut app);
+    let text = Place::from(layout(screen(&app), app.split).pane);
+    let rects = |name: &str| -> Vec<Place> {
+        let color = color(&app, name);
+        (list.iter())
+            .filter(|drawn| drawn.kind == Kind::Rect && drawn.color == color)
+            .map(|drawn| drawn.place)
+            .filter(|place| place.within(&text))
+            .collect()
+    };
+    let (carets, selections) = (rects("cursor"), rects("selection"));
+    // Черта строки главного курсора у края области и отметка на полосе прокрутки - не курсоры.
+    let carets: Vec<_> = (carets.into_iter())
+        .filter(|place| place.left > text.left && place.width() < 4.0)
+        .collect();
+    assert_eq!(carets.len(), 2, "курсор у каждого");
+    assert!(carets[0].top < carets[1].top);
+    assert_eq!(selections.len(), 2, "выделение у каждого");
+    for (caret, selection) in carets.iter().zip(&selections) {
+        assert_eq!((caret.top, caret.left), (selection.top, selection.right));
+    }
+    let count = Phrase::Count(Counted::Carets, 2).to_string();
+    let counted =
+        (list.iter()).any(|drawn| matches!(&drawn.kind, Kind::Text { text, .. } if *text == count));
+    assert!(counted, "в строке статуса - число курсоров");
 }

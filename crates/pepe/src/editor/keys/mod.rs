@@ -12,6 +12,7 @@ use crate::{
     app::App, editor::commands::Follow, lsp::language_servers::Places, search::prompt::Ask,
 };
 
+mod carets;
 mod clipboard;
 
 pub(crate) use clipboard::{CLIPBOARD_BUSY, Exchange, exchange};
@@ -174,6 +175,9 @@ impl App {
             Route::Dismiss => return self.dismiss(),
             Route::Prompt => return self.typed(&event),
             Route::Rest => {}
+        }
+        if self.caret_key(&event.logical_key, event.physical_key) {
+            return;
         }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {
             return self.setup_shortcut(shift);

@@ -1,6 +1,6 @@
 //! Отмена и возврат, состояние текста и признак несохранённых правок.
 
-use super::Editor;
+use super::{Editor, carets::Caret};
 use crate::buffer::Cursor;
 
 /// Правка текста и то, что нужно для её отмены.
@@ -13,6 +13,8 @@ pub(super) struct Edit {
     /// Курсор и якорь до правки.
     pub(super) cursor: Cursor,
     pub(super) anchor: Cursor,
+    /// Остальные курсоры до правки: у первой правки команды, сделанной несколькими курсорами.
+    pub(super) others: Vec<Caret>,
     /// Отменяется и возвращается вместе с правкой под ней в стопке.
     pub(super) joined: bool,
 }
@@ -49,6 +51,7 @@ impl Editor {
             self.buffer.replace(edit.at..end, &edit.removed);
             (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
             self.goal = edit.cursor.column;
+            self.others.clone_from(&edit.others);
             let joined = edit.joined;
             self.redo.push(edit);
             undone = true;
@@ -66,6 +69,7 @@ impl Editor {
             let end = edit.at + edit.removed.chars().count();
             self.buffer.replace(edit.at..end, &edit.inserted);
             self.settle(edit.at + edit.inserted.chars().count());
+            self.others.clear();
             self.undo.push(edit);
             redone = true;
         }

@@ -270,5 +270,6 @@ const fn forms(counted: Counted) -> [&'static str; 3] {
         Counted::Keywords => ["слово языка", "слова языка", "слов языка"],
         Counted::Variables => ["переменная", "переменные", "переменных"],
         Counted::Words => ["слово", "слова", "слов"],
+        Counted::Carets => ["курсор", "курсора", "курсоров"],
     }
 }

@@ -89,6 +89,7 @@ impl Editor {
             self.folds.insert(at, Fold { head, last, rows });
             // Курсор со скрытой строки встаёт в конец строки, которая осталась видна.
             let hidden = |cursor: Cursor| head < cursor.line && cursor.line <= last;
+            (self.others).retain(|caret| !hidden(caret.cursor) && !hidden(caret.anchor));
             if hidden(self.cursor) || hidden(self.anchor) {
                 let end = Cursor {
                     line: head,

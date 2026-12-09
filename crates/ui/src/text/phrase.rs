@@ -251,6 +251,7 @@ pub enum Counted {
     Keywords,
     Variables,
     Words,
+    Carets,
 }
 
 impl fmt::Display for Phrase<'_> {

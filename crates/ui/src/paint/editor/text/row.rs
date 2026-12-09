@@ -81,11 +81,11 @@ pub(super) fn paint_tokens(
 }
 
 /// Фоны строки под текстом: изменённая строка, плашка свёрнутого (под указателем, `lit`, -
-/// ярче), вхождения поиска, слово-ссылка, выделение.
+/// ярче), вхождения поиска, слово-ссылка, выделения курсоров `selected` (начало и конец).
 pub(in crate::paint) fn backgrounds(
     canvas: &mut Canvas,
     at: &OnScreen,
-    (editor, decor): (&Editor, &Decor),
+    (editor, decor, selected): (&Editor, &Decor, &[(Cursor, Cursor)]),
     (theme, lit): (&Theme, bool),
     scale: f32,
 ) {
@@ -122,9 +122,10 @@ pub(in crate::paint) fn backgrounds(
         canvas.fill(at.stop(from), at.stop(to), top, height, theme.shown);
         canvas.fill(at.stop(from), at.stop(to), under, thick, theme.text);
     }
-    if let Some((from, to)) = editor.selection()
-        && (from.line..=to.line).contains(&index)
-    {
+    let here = selected
+        .iter()
+        .filter(|(from, to)| (from.line..=to.line).contains(&index));
+    for &(from, to) in here {
         let left = match index == from.line {
             true => at.stop(from.column),
             false => at.gutter,

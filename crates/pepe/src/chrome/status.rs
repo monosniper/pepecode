@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Counted, Phrase, Text, t};
 use crate::{
     app::App,
     search::prompt::{Ask, Prompt},
@@ -184,7 +184,12 @@ impl App {
             });
             return line;
         }
-        if let Some((start, end)) = editor.selection().filter(|_| self.find.prompt().is_none()) {
+        if editor.caret_count() > 1 {
+            let carets = Phrase::Count(Counted::Carets, editor.caret_count());
+            line.items.push(carets.to_string());
+        } else if let Some((start, end)) =
+            editor.selection().filter(|_| self.find.prompt().is_none())
+        {
             let selected = Phrase::Selected {
                 chars: editor.selected_len(),
                 lines: end.line - start.line + 1,
