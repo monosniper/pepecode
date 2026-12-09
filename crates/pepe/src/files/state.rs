@@ -49,11 +49,6 @@ impl FileOps {
         self.stamps.get(path).map(|(_, bytes)| *bytes)
     }
 
-    #[cfg(test)]
-    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: crate::files::save::Stamp) {
-        self.stamps.insert(path, stamp);
-    }
-
     /// Строка ввода сменилась: ошибка под полем имени гаснет.
     pub(crate) fn clear_error(&mut self) {
         self.error = None;

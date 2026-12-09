@@ -290,14 +290,6 @@ impl App {
         }
     }
 
-    /// Отметка диска файла `path` прочитана; `None` - файла нет.
-    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: Option<Stamp>) {
-        match stamp {
-            Some(stamp) => self.file_ops.stamps.insert(path, stamp),
-            None => self.file_ops.stamps.remove(&path),
-        };
-    }
-
     /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
     pub(crate) fn saved(
         &mut self,
@@ -336,6 +328,16 @@ impl App {
         self.redraw();
 
         failure
+    }
+}
+
+impl crate::files::FileOps {
+    /// Отметка диска файла `path` прочитана; `None` - файла нет.
+    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: Option<Stamp>) {
+        match stamp {
+            Some(stamp) => self.stamps.insert(path, stamp),
+            None => self.stamps.remove(&path),
+        };
     }
 }
 

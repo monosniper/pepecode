@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
         // Нетекстовый файл без вида - формат и размер по отметке диска.
         let font = PathBuf::from("/fonts/a.woff2");
-        app.file_ops.stamped(font.clone(), (None, 15_872));
+        app.file_ops.stamped(font.clone(), Some((None, 15_872)));
         let binary = app.notice_of(&font).unwrap();
         assert_eq!(
             (binary.title.as_str(), binary.detail.as_str()),

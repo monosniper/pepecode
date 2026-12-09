@@ -263,7 +263,7 @@ impl App {
             Event::Surveyed(needs) => return self.surveyed(needs),
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
-            Event::Stamped(path, stamp) => return self.stamped(path, stamp),
+            Event::Stamped(path, stamp) => return self.file_ops.stamped(path, stamp),
             Event::Pictured(path, pictured) => {
                 let failure = self.viewers.pictured(path, pictured);
                 return self.report(failure);
