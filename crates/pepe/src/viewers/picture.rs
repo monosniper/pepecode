@@ -3,6 +3,7 @@
 
 use std::{io::Cursor, path::Path};
 
+use crate::text::{Phrase, Text, t};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 /// Наибольшие сторона и число пикселей картинки: картинка 20000x20000 заняла бы 1.6 ГБ.
@@ -23,7 +24,7 @@ pub fn is_picture(path: &Path) -> bool {
 /// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
-    crate::infra::guard::guarded("декодер картинки остановился с ошибкой", || decode(path))
+    crate::infra::guard::guarded(t(Text::DecoderFailed), || decode(path))
 }
 
 fn decode(path: &Path) -> Result<Picture, String> {
@@ -36,14 +37,14 @@ fn decode(path: &Path) -> Result<Picture, String> {
     } else if bytes.starts_with(b"GIF8") {
         gif(&bytes)
     } else {
-        Err("не PNG, не JPEG и не GIF".into())
+        Err(t(Text::NotPicture).into())
     }
 }
 
 /// Проверяет размеры из заголовка до выделения памяти под пиксели.
 fn check(width: usize, height: usize) -> Result<(), String> {
     if width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS {
-        return Err(format!("картинка {width}x{height} слишком большая"));
+        return Err(Phrase::PictureTooBig { width, height }.to_string());
     }
 
     Ok(())
@@ -65,7 +66,7 @@ pub fn png(bytes: &[u8]) -> Result<Picture, String> {
     check(width, height)?;
     let size = reader
         .output_buffer_size()
-        .ok_or("размер картинки не помещается в память")?;
+        .ok_or(t(Text::PictureTooBigForMemory))?;
     let mut buffer = vec![0; size];
     reader
         .next_frame(&mut buffer)
@@ -85,7 +86,7 @@ pub fn png(bytes: &[u8]) -> Result<Picture, String> {
                 .map(|&[gray, alpha]| pixel([gray, gray, gray, alpha]))
                 .collect()
         }
-        kind => return Err(format!("неожиданный вид цвета {kind:?}")),
+        kind => return Err(Phrase::UnexpectedColor(&kind).to_string()),
     };
 
     Ok(Picture {
@@ -106,9 +107,7 @@ fn jpeg(bytes: &[u8]) -> Result<Picture, String> {
     decoder
         .decode_headers()
         .map_err(|error| error.to_string())?;
-    let (width, height) = decoder
-        .dimensions()
-        .ok_or("в файле нет размеров картинки")?;
+    let (width, height) = decoder.dimensions().ok_or(t(Text::NoPictureSize))?;
     check(width, height)?;
     let rgb = decoder.decode().map_err(|error| error.to_string())?;
     let (pixels, _) = rgb.as_chunks::<3>();
@@ -179,7 +178,7 @@ fn gif(bytes: &[u8]) -> Result<Picture, String> {
     }
     let first = (frames.first_mut())
         .map(|(pixels, _)| std::mem::take(pixels))
-        .ok_or("в GIF нет кадров")?;
+        .ok_or(t(Text::GifNoFrames))?;
     if !whole || frames.len() == 1 {
         frames.clear();
     }

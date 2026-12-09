@@ -23,6 +23,7 @@ use winit::{
     window::{CursorIcon, Window, WindowId},
 };
 
+use crate::text::{Text, t};
 use crate::{
     chat::chats,
     chrome::{busy, menu, modal, settings, settings_dialog, status, toggle_buttons},
@@ -470,7 +471,7 @@ impl App {
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
         let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {
-            return Err("буфер обмена работает только под Wayland".into());
+            return Err(t(Text::WaylandOnly).into());
         };
         // SAFETY: соединение с дисплеем живёт до конца цикла событий. Поток буфера обмена
         // останавливается раньше, в `exiting`; если он не остановился, процесс завершается там же,
@@ -738,9 +739,8 @@ impl App {
         crate::infra::guard::catch(|| self.rescue());
         if self.fuse.trip(Instant::now()) {
             log!("три паники за 10 с: выход");
-            self.error.get_or_insert_with(|| {
-                "три внутренние ошибки подряд: подробности в журнале".into()
-            });
+            self.error
+                .get_or_insert_with(|| t(Text::PanicSeries).into());
             return false;
         }
         self.fail(crate::infra::guard::NOTICE.into());

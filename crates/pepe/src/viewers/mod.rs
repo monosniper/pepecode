@@ -17,12 +17,12 @@ use std::{
     time::Instant,
 };
 
+use crate::text::{Counted, Phrase, Text, t};
 use crate::{
     app::App,
     viewers::{archive_viewer::ArchiveView, pdf_viewer::PdfView},
 };
 use crate::{
-    infra::util::plural,
     paint::{self, BarButton, Icon, Notice, Zoom},
     viewers::picture::Picture,
 };
@@ -89,12 +89,12 @@ pub(crate) fn note_of(views: &Views, path: &Path) -> Option<Notice> {
     };
 
     match views.get(path)? {
-        View::Frame(None) => Some(notice(Icon::Film, false, "достаю кадр…", "")),
-        View::Frame(Some(error)) => Some(notice(Icon::Film, true, "кадр не получен", error)),
+        View::Frame(None) => Some(notice(Icon::Film, false, t(Text::GettingFrame), "")),
+        View::Frame(Some(error)) => Some(notice(Icon::Film, true, t(Text::FrameFailed), error)),
         View::Broken(error) => {
             let title = match ViewKind::of(path) {
-                ViewKind::Pdf => "pdf не читается",
-                _ => "картинка не читается",
+                ViewKind::Pdf => t(Text::PdfUnreadable),
+                _ => t(Text::PictureUnreadable),
             };
             Some(notice(Icon::Film, true, title, error))
         }
@@ -276,7 +276,7 @@ impl App {
         Some(Notice {
             sign: paint::file_icon(&name),
             error: false,
-            title: "двоичный файл".into(),
+            title: t(Text::BinaryFile).into(),
             detail: facts.join(" · "),
         })
     }
@@ -292,8 +292,7 @@ impl App {
         }
         let frames = picture.frames.len();
         if frames > 1 {
-            let noun = plural(frames, ["кадр", "кадра", "кадров"]);
-            facts.push(format!("{frames} {noun}"));
+            facts.push(Phrase::Count(Counted::Frames, frames).to_string());
         }
         facts.extend(self.bytes_of(path));
         facts.retain(|fact| !fact.is_empty());
@@ -310,13 +309,16 @@ impl App {
         let mut aside = String::new();
         if let Some(view) = self.pdf(path) {
             let count = view.document.pages.len();
-            let noun = plural(count, ["страница", "страницы", "страниц"]);
-            facts.push(format!("{count} {noun}"));
+            facts.push(Phrase::Count(Counted::Pages, count).to_string());
             facts.extend(self.bytes_of(path));
-            aside = format!("стр. {} из {count}", view.current + 1);
+            aside = Phrase::PageOf {
+                page: view.current + 1,
+                pages: count,
+            }
+            .to_string();
         }
         let actions = match self.playable(path) {
-            true => vec![(BarButton::Player, Icon::External, "Открыть в плеере")],
+            true => vec![(BarButton::Player, Icon::External, t(Text::OpenInPlayer))],
             false => Vec::new(),
         };
 

@@ -10,9 +10,10 @@ use std::{
 };
 
 use crate::infra::proxy::Proxy;
+use crate::text::{Text, t};
 
 /// Сообщение в строке статуса о перехваченной панике; щелчок по нему открывает журнал.
-pub const NOTICE: &str = "Внутренняя ошибка - подробности в журнале";
+pub const NOTICE: &str = t(Text::InternalError);
 /// Имя потока журнала: его паника не ждёт записи журнала.
 pub const LOG_THREAD: &str = "журнал";
 /// Предохранитель: столько паник за `SPAN` - выход.
@@ -27,13 +28,13 @@ pub fn install() {
     let default = panic::take_hook();
     panic::set_hook(Box::new(move |panic| {
         let thread = thread::current();
-        let name = thread.name().unwrap_or("без имени");
         log!(
-            "паника в потоке {name}, pepe {}: {panic}\n{}",
+            "паника в потоке {}, pepe {}: {panic}\n{}",
+            thread.name().unwrap_or("без имени"),
             env!("CARGO_PKG_VERSION"),
             Backtrace::force_capture()
         );
-        if name != LOG_THREAD {
+        if thread.name() != Some(LOG_THREAD) {
             crate::infra::log::flush();
         }
         default(panic);

@@ -1,5 +1,6 @@
 //! Дочерние процессы: запуск со сроком и завершение вместе с группой.
 
+use crate::text::{Phrase, Text, t};
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -101,9 +102,13 @@ fn launch(
     if let Some(directory) = directory {
         command.current_dir(directory);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("не удалось запустить {}: {error}", program.display()))?;
+    let mut child = command.spawn().map_err(|error| {
+        Phrase::NotStarted {
+            program: &program.display(),
+            error: &error,
+        }
+        .to_string()
+    })?;
     // Конец программы и конец каждого канала вывода приходят в один канал событий.
     let (done, ends) = mpsc::channel();
     // Вывод читают отдельные потоки: заполненный канал остановил бы программу. Прочитанное
@@ -158,7 +163,7 @@ fn launch(
         got.map_or_else(Vec::new, |got| std::mem::take(&mut *lock(&got)))
     };
     let (said, failed) = (take(said), take(failed));
-    let status = status.ok_or_else(|| format!("нет ответа за {} с", limit.as_secs_f64()))?;
+    let status = status.ok_or_else(|| Phrase::NoAnswerIn(&limit.as_secs_f64()).to_string())?;
 
     Ok((status.success(), said, failed))
 }
@@ -228,12 +233,12 @@ pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
 pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
     let expanded = crate::infra::dirs::expand_home(text, home);
     let mut words = expanded.split_whitespace();
-    let program = words.next().ok_or("команда пуста")?;
+    let program = words.next().ok_or(t(Text::EmptyCommand))?;
     let found = match program.contains('/') {
         true => Some(PathBuf::from(program)).filter(|path| path.is_relative() || path.is_file()),
         false => tool(program, home),
     };
-    let found = found.ok_or_else(|| format!("нет программы {program}"))?;
+    let found = found.ok_or_else(|| Phrase::NoProgram(&program).to_string())?;
 
     Ok([found.into()]
         .into_iter()

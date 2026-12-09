@@ -10,6 +10,7 @@ use pepe_core::Snapshot;
 
 pub use pepe_ui::table::{NARROW, Shape, cells};
 
+use crate::text::Phrase;
 use crate::{
     infra::proxy::Proxy,
     markdown::{self, Block},
@@ -28,7 +29,7 @@ pub const LIMIT: usize = 256 << 10;
 
 /// Надпись вместо предпросмотра файла крупнее `LIMIT`.
 pub fn too_large() -> Preview {
-    let note = format!("Файл больше {} КБ: предпросмотр не строится.", LIMIT >> 10);
+    let note = Phrase::PreviewTooBig(LIMIT >> 10).to_string();
 
     Preview::Markdown(Arc::new(markdown::blocks(&note)))
 }

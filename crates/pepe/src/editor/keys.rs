@@ -7,6 +7,7 @@ use winit::{
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
 };
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Pasting, Place},
     editor::commands::Follow,
@@ -14,14 +15,14 @@ use crate::{
     search::prompt::Ask,
 };
 
-pub(crate) const CLIPBOARD_BUSY: &str = "буфер обмена ждёт ответа на прошлую вставку";
+pub(crate) const CLIPBOARD_BUSY: &str = t(Text::ClipboardBusy);
 /// Чаты Claude (Ctrl+L, Ctrl+Shift+L) на этапе 1 спрятаны: сочетания ничего не делают.
 const CHATS: bool = false;
-const UNDER_SETUP: &str = "правка не сделана: открыты настройки, Esc - вернуться к тексту";
-const BROWSING: &str = "правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту";
-const OPENING: &str = "правка не сделана: файл ещё открывается";
-const NOT_EDITABLE: &str = "правка не сделана: текст этой вкладки сейчас не правится";
-const PASTE_DROPPED: &str = "вставка отменена: текст или курсор изменились, пока она шла";
+const UNDER_SETUP: &str = t(Text::EditInSettings);
+const BROWSING: &str = t(Text::EditInFiles);
+const OPENING: &str = t(Text::EditWhileOpening);
+const NOT_EDITABLE: &str = t(Text::EditNotEditable);
+const PASTE_DROPPED: &str = t(Text::PasteDropped);
 /// Сдвиг в строках, который заведомо доводит список до края.
 const TO_EDGE: f64 = 1e9;
 
@@ -384,14 +385,14 @@ impl App {
         };
         match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
             Exchange::Paste if !self.editable() => {
-                self.say("вставить нельзя: текст этой вкладки сейчас не правится".into());
+                self.say(t(Text::PasteNotEditable).into());
             }
             Exchange::Paste => {
                 self.pasting = Some(Pasting::Editor(place(editor)));
                 clipboard.paste();
             }
             Exchange::Copy { cut: true } if !self.editable() => {
-                self.say("вырезать нельзя: текст этой вкладки сейчас не правится".into());
+                self.say(t(Text::CutNotEditable).into());
             }
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
@@ -403,7 +404,7 @@ impl App {
                 }
             }
             Exchange::Line { cut: true } if !self.editable() => {
-                self.say("вырезать нельзя: текст этой вкладки сейчас не правится".into());
+                self.say(t(Text::CutNotEditable).into());
             }
             Exchange::Line { cut } => {
                 let text = editor.line_text();
@@ -463,7 +464,7 @@ impl App {
             }
             Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
             Ok(None) => {}
-            Err(error) => self.fail(format!("буфер обмена: {error}")),
+            Err(error) => self.fail(Phrase::Clipboard(&error).to_string()),
         }
     }
 }

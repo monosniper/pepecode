@@ -10,6 +10,7 @@ use std::{
 
 use pepe_core::{Command, Cursor, Editor};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, BLINK, EMPTY, Outcome, PANEL_WIDTH},
     chrome::{menu, settings_dialog},
@@ -217,15 +218,12 @@ impl App {
             _ => None,
         };
         let grip_tip = match grip {
-            Some((true, paint::Grip::Drag)) => self.left_pane_width().map(|width| {
-                (
-                    format!("{width} px"),
-                    "· двойной щелчок - поровну".to_owned(),
-                )
-            }),
+            Some((true, paint::Grip::Drag)) => self
+                .left_pane_width()
+                .map(|width| (format!("{width} px"), t(Text::SplitEven).to_owned())),
             Some((false, paint::Grip::Drag)) => Some((
                 format!("{} px", self.split.panel.round()),
-                format!("· двойной щелчок - {}", PANEL_WIDTH),
+                Phrase::SplitTo(PANEL_WIDTH).to_string(),
             )),
             _ => None,
         };
@@ -442,7 +440,7 @@ impl App {
                 }
             });
             let more = match self.find.grep.more {
-                true => format!("показаны первые {}", self.find.grep.lines.len()),
+                true => Phrase::ShownFirst(self.find.grep.lines.len()).to_string(),
                 false => String::new(),
             };
             let view = paint::GrepView {
@@ -760,7 +758,7 @@ impl App {
                 .iter()
                 .filter(|line| matches!(line, paint::BranchLine::Branch(..)))
                 .count();
-            let counter = format!("веток: {count}");
+            let counter = Phrase::Branches(count).to_string();
             let input = (self.find.prompt.as_ref()).map_or(EMPTY, |prompt| prompt.field.input());
             let view = paint::BranchesView {
                 left: *left,

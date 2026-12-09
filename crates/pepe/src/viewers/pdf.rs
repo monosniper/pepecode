@@ -16,6 +16,7 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 
+use crate::text::{Phrase, Text, t};
 use crate::{infra::proxy::Proxy, viewers::picture::Picture};
 
 /// Нарисованная страница или миниатюра: файл, что просили нарисовать, и картинка.
@@ -73,8 +74,9 @@ pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
     let bytes = crate::infra::util::read_regular(path, crate::infra::util::WHOLE)
         .map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
-    let parsed = crate::infra::guard::guarded("PDF не разобран", || {
-        let pdf = Pdf::new(bytes).map_err(|error| format!("PDF не разобран: {error:?}"))?;
+    let parsed = crate::infra::guard::guarded(t(Text::PdfNotParsed), || {
+        let pdf =
+            Pdf::new(bytes).map_err(|error| Phrase::PdfNotParsedBecause(&error).to_string())?;
         let pages = (pdf.pages().iter())
             .map(|page| page.render_dimensions())
             .collect::<Vec<_>>();
@@ -83,7 +85,7 @@ pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
     });
     let (pdf, pages) = parsed?;
     if pages.is_empty() {
-        return Err("в PDF нет страниц".into());
+        return Err(t(Text::PdfNoPages).into());
     }
     let (jobs, queue) = mpsc::channel::<Job>();
     let wanted = Arc::new(Mutex::new(HashSet::new()));

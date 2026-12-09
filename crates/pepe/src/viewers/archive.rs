@@ -12,6 +12,7 @@ use std::{
 };
 
 use crate::infra::process;
+use crate::text::{Phrase, Text, t};
 
 /// Срок распаковки системной программой.
 const UNPACK: Duration = Duration::from_secs(600);
@@ -125,7 +126,7 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
             let reader: Box<dyn Read> = match (format, &mut unpacker) {
                 (Format::TarGz, _) => Box::new(flate2::read::GzDecoder::new(BufReader::new(file))),
                 (_, Some(unpacker)) => {
-                    Box::new(unpacker.stdout.take().ok_or("нет вывода распаковки")?)
+                    Box::new(unpacker.stdout.take().ok_or(t(Text::NoUnpackOutput))?)
                 }
                 _ => Box::new(BufReader::new(file)),
             };
@@ -153,9 +154,9 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
             }
             listed?;
         }
-        Format::Gz => return Err("сжатый файл, не архив: распаковка даст один файл".into()),
-        Format::SevenZ => return Err("архивы 7z читаются только распаковкой".into()),
-        Format::Rar => return Err("архивы RAR читаются только распаковкой".into()),
+        Format::Gz => return Err(t(Text::GzNotArchive).into()),
+        Format::SevenZ => return Err(t(Text::SevenZOnlyUnpack).into()),
+        Format::Rar => return Err(t(Text::RarOnlyUnpack).into()),
     }
     let (count, size) = (entries.len(), entries.iter().map(|(_, size)| size).sum());
     entries.sort();
@@ -188,7 +189,11 @@ pub fn target(path: &Path) -> PathBuf {
         );
     let stem = &name[..cut];
     let parent = path.parent().unwrap_or(Path::new("."));
-    let stem = if stem.is_empty() { "архив" } else { stem };
+    let stem = if stem.is_empty() {
+        t(Text::ArchiveStem)
+    } else {
+        stem
+    };
     let mut target = parent.join(stem);
     let mut number = 2;
     while target.exists() {
@@ -270,7 +275,13 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
                 "7z",
                 &["x".as_ref(), "-y".as_ref(), path.as_os_str(), out.as_ref()],
             )
-            .map_err(|error| format!("{error} (пакет p7zip-full)"))
+            .map_err(|error| {
+                Phrase::NeedPackage {
+                    error: &error,
+                    package: "p7zip-full",
+                }
+                .to_string()
+            })
         }
         Format::Rar => run(
             "unrar",
@@ -282,7 +293,13 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
                 target.as_os_str(),
             ],
         )
-        .map_err(|error| format!("{error} (пакет unrar)")),
+        .map_err(|error| {
+            Phrase::NeedPackage {
+                error: &error,
+                package: "unrar",
+            }
+            .to_string()
+        }),
     }
 }
 
