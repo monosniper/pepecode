@@ -308,6 +308,10 @@ pub enum Text {
     ServerStopped,
     HighlightStopped,
     ChatLimit,
+    SvgFailed,
+    SvgNoSize,
+    SvgTooLarge,
+    SvgNotParsed,
 }
 
 /// Фраза интерфейса с подстановками: показывается через `Display` (`format!`, `to_string`).

@@ -271,7 +271,7 @@ impl Painter {
                 let notice = Notice {
                     sign: Icon::Image,
                     error: true,
-                    title: "SVG не разбирается".into(),
+                    title: t(Text::SvgNotParsed).into(),
                     detail: error.into(),
                 };
                 self.notice(canvas, scale, &notice);

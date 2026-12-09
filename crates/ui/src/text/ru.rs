@@ -375,6 +375,10 @@ done
         Text::ServerStopped => "языковой сервер остановился",
         Text::HighlightStopped => "поток подсветки синтаксиса остановился: подробности в журнале",
         Text::ChatLimit => "[лимит подписки исчерпан]",
+        Text::SvgFailed => "отрисовка SVG остановилась с ошибкой",
+        Text::SvgNoSize => "нет размеров: width и height или viewBox",
+        Text::SvgTooLarge => "растр SVG не помещается в память",
+        Text::SvgNotParsed => "SVG не разбирается",
     }
 }
 

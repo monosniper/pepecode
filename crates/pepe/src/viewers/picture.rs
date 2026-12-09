@@ -53,7 +53,7 @@ static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolve
 /// Рисует SVG `text` в растр: вызывать не из UI-потока. Ошибка разбора - с местом:
 /// "строка:столбец: что не так".
 pub fn svg(text: &str) -> Result<Picture, String> {
-    crate::infra::guard::guarded("отрисовка SVG остановилась с ошибкой", || render_svg(text))
+    crate::infra::guard::guarded(t(Text::SvgFailed), || render_svg(text))
 }
 
 fn render_svg(text: &str) -> Result<Picture, String> {
@@ -72,7 +72,7 @@ fn render_svg(text: &str) -> Result<Picture, String> {
                         .unwrap_or(&message);
                     format!("{at}: {message}")
                 }
-                usvg::Error::InvalidSize => "нет размеров: width и height или viewBox".into(),
+                usvg::Error::InvalidSize => t(Text::SvgNoSize).into(),
                 error => error.to_string(),
             }
         })?;
@@ -82,8 +82,8 @@ fn render_svg(text: &str) -> Result<Picture, String> {
     let side = |side: f32| ((side * zoom).ceil() as usize).max(1);
     let (width, height) = (side(size.width()), side(size.height()));
     check(width, height)?;
-    let mut pixmap = tiny_skia::Pixmap::new(width as u32, height as u32)
-        .ok_or("растр SVG не помещается в память")?;
+    let mut pixmap =
+        tiny_skia::Pixmap::new(width as u32, height as u32).ok_or(t(Text::SvgTooLarge))?;
     let transform = tiny_skia::Transform::from_scale(zoom, zoom);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     let pixels = pixmap.pixels().iter().map(|pixel| {
