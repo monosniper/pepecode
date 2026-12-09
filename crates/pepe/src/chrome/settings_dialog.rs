@@ -8,6 +8,7 @@ use winit::{
     window::Window,
 };
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
@@ -22,31 +23,27 @@ use crate::{
     theme::{self, Theme},
 };
 
-pub(crate) const SECTIONS: [&str; 4] = ["Вид", "Языки", "Подключения", "Проверки"];
+pub(crate) const SECTIONS: [&str; 4] = [
+    t(Text::SectionView),
+    t(Text::SectionLanguages),
+    t(Text::SectionConnections),
+    t(Text::SectionChecks),
+];
 /// Номер раздела своих проверок.
 const CHECKS: usize = 3;
 /// Образец своей проверки: что она получает и что печатает.
-const CHECK_TEMPLATE: &str = "#!/bin/sh
-# Своя проверка PepeCode. Получает пути файлов, печатает замечания строками
-#   файл:строка: сообщение
-# Редактор показывает их жёлтой волной по ходу набора и в фоне - по изменённым файлам
-# или всему проекту (настройки, раздел \"Проверки\").
-# Пример: строки длиннее 120 символов.
-for file in \"$@\"; do
-    awk -v file=\"$file\" 'length > 120 { print file \":\" NR \": строка длиннее 120 символов\" }' \"$file\"
-done
-";
+const CHECK_TEMPLATE: &str = t(Text::CheckTemplate);
 /// Номера разделов, по порядку `SECTIONS`.
 const VIEW: usize = 0;
 const LANGUAGES: usize = 1;
 pub(crate) const CONNECTIONS: usize = 2;
 /// Подписи тем на карточках: имя и пояснение, по порядку `theme::NAMES`.
 const THEMES: [(&str, &str); 5] = [
-    ("Графит", "тёмная"),
-    ("Бумага", "светлая"),
-    ("Полночь", "для OLED"),
-    ("Песок", "тёплая"),
-    ("Лес", "тёмная зелёная"),
+    (t(Text::ThemeGraphite), t(Text::ThemeDark)),
+    (t(Text::ThemePaper), t(Text::ThemeLight)),
+    (t(Text::ThemeMidnight), t(Text::ThemeForOled)),
+    (t(Text::ThemeSand), t(Text::ThemeWarm)),
+    (t(Text::ThemeForest), t(Text::ThemeDarkGreen)),
 ];
 
 /// Что делает строка настроек.
@@ -189,7 +186,7 @@ impl App {
                                 ],
                                 vec![
                                     ("// TTL", color(Class::Comment)),
-                                    ("из", color(Class::Comment)),
+                                    (t(Text::SampleFrom), color(Class::Comment)),
                                 ],
                                 vec![
                                     ("return", color(Class::Keyword)),
@@ -206,37 +203,37 @@ impl App {
                     .map_or_else(Vec::new, |(_, cards)| cards.clone());
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
                 vec![
-                    group("Тема", ""),
+                    group(t(Text::Theme), ""),
                     row(
                         "",
                         "",
                         Control::Cards(cards.collect(), chosen.unwrap_or(0)),
                         Act::Theme,
                     ),
-                    group("Стиль подсветки", "поверх любой темы"),
+                    group(t(Text::HighlightStyle), t(Text::OverAnyTheme)),
                     row(
                         "",
                         "",
                         Control::Cards(palettes, style.unwrap_or(0)),
                         Act::Style,
                     ),
-                    group("Шрифт", ""),
+                    group(t(Text::Font), ""),
                     row(
-                        "Размер шрифта",
-                        "Весь интерфейс крупнее или мельче вместе с ним · от 8 до 40",
+                        t(Text::FontSize),
+                        t(Text::FontSizeNote),
                         Control::Stepper(size.to_string(), at_ends(size)),
                         Act::FontSize,
                     ),
                     row(
-                        "Размер шрифта кода",
-                        "Только текст в редакторе · Ctrl+колесо, Ctrl+0 - как у интерфейса",
+                        t(Text::CodeSize),
+                        t(Text::CodeSizeNote),
                         Control::Stepper(now.code_size().to_string(), at_ends(now.code_size())),
                         Act::CodeSize,
                     ),
                     row(
-                        "Свои цвета поверх темы",
-                        "Ключи color.* в файле настроек",
-                        Control::Button("Открыть файл".into()),
+                        t(Text::OwnColors),
+                        t(Text::OwnColorsNote),
+                        Control::Button(t(Text::OpenFile).into()),
                         Act::OpenSettings,
                     ),
                 ]
@@ -251,15 +248,12 @@ impl App {
                 };
                 let (served, plain): (Vec<usize>, Vec<usize>) = (0..Language::MODULES.len())
                     .partition(|&module| crate::lsp::has_server(module));
-                let mut rows = vec![group(
-                    "С языковым сервером",
-                    "переходы, использования, ошибки",
-                )];
+                let mut rows = vec![group(t(Text::WithServer), t(Text::WithServerNote))];
                 rows.extend(served.into_iter().map(switch));
-                rows.push(group("Только подсветка", ""));
+                rows.push(group(t(Text::HighlightOnly), ""));
                 rows.extend(plain.into_iter().map(switch));
-                rows.push(note("Сервер даёт переход к определению (Ctrl+B), к реализации (Ctrl+Alt+B) и использования (Alt+F7)."));
-                rows.push(note("Сервера нет - редактор ставит его сам."));
+                rows.push(note(t(Text::ServerGives)));
+                rows.push(note(t(Text::ServerInstalled)));
 
                 rows
             }
@@ -269,49 +263,49 @@ impl App {
                     (self.find.prompt.as_ref()).filter(|prompt| prompt.ask == Ask::Gitlab);
                 let host = match editing {
                     Some(prompt) => prompt.field.text.clone(),
-                    None if now.gitlab.is_empty() => "не задан".to_owned(),
+                    None if now.gitlab.is_empty() => t(Text::NotSet).to_owned(),
                     None => now.gitlab.clone(),
                 };
                 let mut rows = vec![
                     group("GitLab", ""),
                     row(
-                        "Узел GitLab",
-                        "Токен берётся из переменной GITLAB_TOKEN и уходит только на этот узел",
+                        t(Text::GitlabHost),
+                        t(Text::GitlabHostNote),
                         Control::Value(host),
                         Act::Gitlab,
                     ),
                     row(
-                        "Подключения",
-                        "git, GitHub, GitLab и ключи SSH",
-                        Control::Button("Проверить".into()),
+                        t(Text::SectionConnections),
+                        t(Text::ConnectionsNote),
+                        Control::Button(t(Text::Check).into()),
                         Act::Connectors,
                     ),
                 ];
                 if !self.setup.report.is_empty() {
-                    rows.push(group("Отчёт", ""));
+                    rows.push(group(t(Text::Report), ""));
                     rows.extend(self.setup.report.iter().map(|line| note(line)));
                 }
 
                 rows
             }
             CHECKS => {
-                let segments = vec!["Изменённые строки".to_owned(), "Весь проект".to_owned()];
+                let segments = vec![
+                    t(Text::ChangedLines).to_owned(),
+                    t(Text::WholeProject).to_owned(),
+                ];
                 let mut rows = vec![
-                    group("Когда и что", ""),
+                    group(t(Text::WhenAndWhat), ""),
                     row(
-                        "Что проверять в фоне",
-                        "Изменённые от HEAD строки или все файлы проекта",
+                        t(Text::WhatToCheck),
+                        t(Text::WhatToCheckNote),
                         Control::Segments(segments, usize::from(now.whole_project)),
                         Act::Scope,
                     ),
-                    group(
-                        "Проверки",
-                        "команды: получают пути файлов, печатают \"файл:строка: сообщение\"",
-                    ),
+                    group(t(Text::SectionChecks), t(Text::ChecksNote)),
                 ];
                 for (number, check) in now.checks.iter().enumerate() {
                     let files = match check.extensions.is_empty() {
-                        true => "любые файлы".to_owned(),
+                        true => t(Text::AnyFiles).to_owned(),
                         false => check
                             .extensions
                             .iter()
@@ -327,22 +321,20 @@ impl App {
                         Act::CheckSwitch(number),
                     ));
                     rows.push(row(
-                        &format!("Код проверки {}", check.name),
+                        &Phrase::CheckCode(&check.name).to_string(),
                         &code,
-                        Control::Button("Открыть".into()),
+                        Control::Button(t(Text::OpenButton).into()),
                         Act::CheckCode(number),
                     ));
                 }
                 rows.push(row(
-                    "Новая проверка",
-                    "Образец на sh откроется вкладкой",
-                    Control::Button("Добавить".into()),
+                    t(Text::NewCheck),
+                    t(Text::NewCheckNote),
+                    Control::Button(t(Text::Add).into()),
                     Act::AddCheck,
                 ));
-                rows.push(note(
-                    "Замечания - жёлтая волна, отметки у полосы прокрутки и подсказка.",
-                ));
-                rows.push(note("В файле настроек: check.имя = команда {files}."));
+                rows.push(note(t(Text::ChecksMarks)));
+                rows.push(note(t(Text::ChecksInSettings)));
 
                 rows
             }
@@ -602,7 +594,7 @@ impl App {
         }
         self.settings.code_size = Some(size);
         self.painter.set_code_zoom(self.settings.code_zoom());
-        self.say(format!("размер шрифта кода: {size}"));
+        self.say(Phrase::CodeSizeIs(&size).to_string());
         self.store("code_size".into(), size.to_string());
         self.redraw();
     }
@@ -621,7 +613,7 @@ impl App {
             return self.setup.pending.extend(values);
         }
         let Some(path) = settings::path() else {
-            return self.fail("не найден каталог настроек: не задан HOME".into());
+            return self.fail(t(Text::NoSettingsDir).into());
         };
         let proxy = self.proxy.clone();
         self.begin(Work::Tuning);
@@ -750,12 +742,12 @@ fn language_state(
     on: bool,
 ) -> &'static str {
     match (on, lsp.provided.get(&module)) {
-        (false, _) => "выключен",
+        (false, _) => t(Text::LanguageOff),
         _ if !crate::lsp::has_server(module) => "",
-        _ if lsp.providing.contains(&module) => "готовлю сервер…",
-        (_, Some(command)) if command.is_empty() => "только подсветка",
-        (_, Some(command)) if lsp.services.contains_key(command) => "сервер запущен",
-        _ => "сервер - с первым файлом",
+        _ if lsp.providing.contains(&module) => t(Text::PreparingServer),
+        (_, Some(command)) if command.is_empty() => t(Text::HighlightOnlyState),
+        (_, Some(command)) if lsp.services.contains_key(command) => t(Text::ServerRunning),
+        _ => t(Text::ServerWithFirstFile),
     }
 }
 
@@ -800,7 +792,7 @@ fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, St
         Ok(text)
     });
 
-    written.map_err(|error| format!("настройки не записаны: {error}"))
+    written.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
 }
 
 /// Карточки стилей подсветки поверх темы `base`: фон темы и образец кода цветами стиля.
@@ -829,7 +821,7 @@ fn style_cards(base: Theme) -> Vec<paint::Card> {
                 (")", punct),
             ],
             vec![("{", punct)],
-            vec![("    // TTL из конфига", comment)],
+            vec![(t(Text::SampleComment), comment)],
             vec![
                 ("    $ttl", variable),
                 (" = ", punct),

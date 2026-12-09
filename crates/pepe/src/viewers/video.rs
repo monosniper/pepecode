@@ -3,6 +3,7 @@
 
 use std::{ffi::OsStr, path::Path, time::Duration};
 
+use crate::text::{Phrase, Text, t};
 use crate::{infra::process::output, viewers::picture::Picture};
 
 /// Сколько ждать ffprobe и ffmpeg: битый или сетевой файл не держит поток вечно.
@@ -33,8 +34,13 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         .chain([video])
         .collect();
     let probe = crate::platform::low_priority(&probe);
-    let probed = output(&probe[0], &probe[1..], None, LIMIT)
-        .map_err(|error| format!("{error} (пакет ffmpeg)"))?;
+    let probed = output(&probe[0], &probe[1..], None, LIMIT).map_err(|error| {
+        Phrase::NeedPackage {
+            error: &error,
+            package: "ffmpeg",
+        }
+        .to_string()
+    })?;
     let text = String::from_utf8_lossy(&probed);
     let value = |key: &str| {
         text.lines()
@@ -52,13 +58,18 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
     let tail = ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"].map(OsStr::new);
     let grab: Vec<&OsStr> = grab.into_iter().chain([video]).chain(tail).collect();
     let grab = crate::platform::low_priority(&grab);
-    let frame = output(&grab[0], &grab[1..], None, LIMIT)
-        .map_err(|error| format!("{error} (пакет ffmpeg)"))?;
+    let frame = output(&grab[0], &grab[1..], None, LIMIT).map_err(|error| {
+        Phrase::NeedPackage {
+            error: &error,
+            package: "ffmpeg",
+        }
+        .to_string()
+    })?;
     if frame.is_empty() {
-        return Err("ffmpeg не достал кадр".into());
+        return Err(t(Text::FfmpegNoFrame).into());
     }
     let decoded = || crate::viewers::picture::png(&frame);
-    let picture = crate::infra::guard::guarded("кадр видео не разобран", decoded)?;
+    let picture = crate::infra::guard::guarded(t(Text::VideoFrameNotParsed), decoded)?;
     let info = [length(duration), codec]
         .into_iter()
         .filter(|part| !part.is_empty())

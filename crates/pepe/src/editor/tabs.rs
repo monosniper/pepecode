@@ -11,6 +11,7 @@ use std::{
 use pepe_core::{Buffer, Editor};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
@@ -35,7 +36,7 @@ impl App {
     pub(crate) fn open_settings(&mut self) {
         match settings::path() {
             Some(path) => self.load(path, Some(settings::TEMPLATE.into())),
-            None => self.fail("не найден каталог настроек: не задан HOME".into()),
+            None => self.fail(t(Text::NoSettingsDir).into()),
         }
     }
 
@@ -494,10 +495,7 @@ impl Answer {
 impl Drop for Answer {
     fn drop(&mut self) {
         if let Some((path, _)) = &self.0 {
-            let failure = format!(
-                "{}: файл не прочитан, чтение остановилось с ошибкой",
-                path.display()
-            );
+            let failure = Phrase::ReadFailed(&path.display()).to_string();
             self.send(Err((path.clone(), failure)));
         }
     }

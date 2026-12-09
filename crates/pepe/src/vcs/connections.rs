@@ -2,6 +2,7 @@
 
 use std::{env, fs, path::Path, thread, time::Duration};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     infra::process::{LOCAL, call},
     vcs::git,
@@ -41,11 +42,14 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         // Узел отвечает приветствием и кодом отказа: оболочки он не даёт.
         let said = said.unwrap_or_else(|error| error);
 
-        or(said.lines().last().map(str::to_owned), "не отвечает")
+        or(
+            said.lines().last().map(str::to_owned),
+            t(Text::NotResponding),
+        )
     };
     let origin = root.and_then(|root| git::run(root, &["remote", "get-url", "origin"], LOCAL).ok());
     let origin = origin.as_deref().and_then(git::origin);
-    let origin = origin.map_or("нет".into(), |(host, path)| format!("{host}: {path}"));
+    let origin = origin.map_or(t(Text::No).into(), |(host, path)| format!("{host}: {path}"));
     let token = env::var("GITLAB_TOKEN")
         .ok()
         .filter(|token| !token.is_empty());
@@ -58,7 +62,7 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         let said: serde_json::Value = serde_json::from_str(&said).ok()?;
         let name = said.get("username")?.as_str()?;
 
-        Some(format!("пользователь {name}"))
+        Some(Phrase::GitUser(&name).to_string())
     };
     // Узлы спрашиваются одновременно: без сети отчёт ждёт один срок, а не сумму.
     let (version, name, email, gh, github, lab) = thread::scope(|scope| {
@@ -81,32 +85,38 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         )
     });
     let mut report = vec![
-        format!("git: {}", or(version, "не установлен")),
-        format!("  имя: {}", or(name, "не задано")),
-        format!("  почта: {}", or(email, "не задана")),
-        format!("  origin проекта: {origin}"),
+        format!("git: {}", or(version, t(Text::NotInstalled))),
+        format!(
+            "  {}: {}",
+            t(Text::GitName),
+            or(name, t(Text::NotSetNeuter))
+        ),
+        format!(
+            "  {}: {}",
+            t(Text::GitEmail),
+            or(email, t(Text::NotSetFeminine))
+        ),
+        format!("  {}: {origin}", t(Text::ProjectOrigin)),
         String::new(),
         "GitHub".to_owned(),
-        format!("  gh: {}", or(gh, "не установлен или не вошёл")),
+        format!("  gh: {}", or(gh, t(Text::GhNotInstalled))),
         format!("  SSH: {github}"),
         String::new(),
     ];
     match lab {
-        None => report.push("GitLab: узел не задан".into()),
+        None => report.push(t(Text::GitlabNoHost).into()),
         Some((user, ssh)) => report.extend([
             format!("GitLab ({gitlab})"),
             format!(
-                "  токен GITLAB_TOKEN: {}",
+                "  {}: {}",
+                t(Text::GitlabToken),
                 if token.is_some() {
-                    "задан"
+                    t(Text::IsSet)
                 } else {
-                    "не задан"
+                    t(Text::NotSet)
                 }
             ),
-            format!(
-                "  API: {}",
-                user.unwrap_or("не отвечает или токен не принят".into())
-            ),
+            format!("  API: {}", user.unwrap_or(t(Text::ApiNoAnswer).into())),
             format!("  SSH: {ssh}"),
         ]),
     }
@@ -116,11 +126,11 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
     let mut keys: Vec<_> = keys.filter(|name| name.ends_with(".pub")).collect();
     keys.sort();
     let keys = if keys.is_empty() {
-        "нет".into()
+        t(Text::No).into()
     } else {
         keys.join(", ")
     };
-    report.extend([String::new(), format!("Ключи SSH: {keys}")]);
+    report.extend([String::new(), format!("{}: {keys}", t(Text::SshKeys))]);
 
     report.join("\n") + "\n"
 }

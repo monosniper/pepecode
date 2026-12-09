@@ -7,6 +7,7 @@ use std::{
 
 use winit::keyboard::{Key, NamedKey};
 
+use crate::text::{Counted, Phrase, Text, t};
 use crate::{
     app::{App, Event},
     editor::keys::scroll_lines,
@@ -43,10 +44,10 @@ impl ArchiveView {
     /// Подпись кнопки распаковки; пока список читается, имя места распаковки неизвестно.
     pub(crate) fn button(&self) -> String {
         match (self.unpacking, &self.target, self.format) {
-            (true, ..) => "Распаковка…".into(),
-            (_, None, _) => "Распаковать".into(),
-            (_, Some(name), Format::Gz) => format!("Распаковать в файл {name}"),
-            (_, Some(name), _) => format!("Распаковать в папку {name}/"),
+            (true, ..) => t(Text::Unpacking).into(),
+            (_, None, _) => t(Text::Unpack).into(),
+            (_, Some(name), Format::Gz) => Phrase::UnpackToFile(&name).to_string(),
+            (_, Some(name), _) => Phrase::UnpackToFolder(&name).to_string(),
         }
     }
 
@@ -56,12 +57,9 @@ impl ArchiveView {
         let mut facts = vec![self.format.name().to_owned()];
         facts.extend(bytes.map(crate::infra::util::size));
         if let Some(Ok(listing)) = &self.listing {
-            let noun = crate::infra::util::plural(listing.count, ["файл", "файла", "файлов"]);
-            facts.push(format!("{} {noun}", listing.count));
-            facts.push(format!(
-                "{} после распаковки",
-                crate::infra::util::size(listing.size)
-            ));
+            facts.push(Phrase::Count(Counted::Files, listing.count).to_string());
+            let size = crate::infra::util::size(listing.size);
+            facts.push(Phrase::AfterUnpack(&size).to_string());
         }
 
         facts.join(" · ")
@@ -70,8 +68,8 @@ impl ArchiveView {
     /// Надпись на месте таблицы: список читается или не прочитан.
     pub(crate) fn notice(&self) -> Option<paint::Notice> {
         let (error, title, detail) = match &self.listing {
-            None => (false, "читаю содержимое…", ""),
-            Some(Err(error)) => (true, "архив не читается", error.as_str()),
+            None => (false, t(Text::ReadingContents), ""),
+            Some(Err(error)) => (true, t(Text::ArchiveUnreadable), error.as_str()),
             Some(Ok(_)) => return None,
         };
 
@@ -230,8 +228,8 @@ impl App {
                 .to_string()
         };
         match done {
-            Ok(target) => self.done(format!("распаковано: {}", shown(&target))),
-            Err(error) => self.fail(format!("не распаковано: {error}")),
+            Ok(target) => self.done(Phrase::Unpacked(&shown(&target)).to_string()),
+            Err(error) => self.fail(Phrase::NotUnpacked(&error).to_string()),
         }
     }
 }

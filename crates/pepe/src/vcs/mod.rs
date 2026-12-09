@@ -15,6 +15,7 @@ use std::{
 
 use pepe_core::{Command, Cursor};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
@@ -145,7 +146,7 @@ impl App {
         self.sync();
         self.heads();
         match switched {
-            Ok(name) => self.done(format!("ветка: {name}")),
+            Ok(name) => self.done(Phrase::BranchIs(&name).to_string()),
             Err(error) => self.fail(error),
         }
     }
@@ -208,8 +209,8 @@ impl App {
         let mut hits: Vec<Hit> = Vec::new();
         let counts = (locals.len(), remote.len());
         for (title, names, far) in [
-            ("Недавние".to_owned(), recent, false),
-            (format!("Локальные · {}", counts.0), locals, false),
+            (t(Text::Recent).to_owned(), recent, false),
+            (Phrase::Locals(counts.0).to_string(), locals, false),
             (format!("origin · {}", counts.1), remote, true),
         ] {
             if names.is_empty() {
@@ -240,11 +241,10 @@ impl App {
     /// с сервера и заводится локально. Итог приходит событием `Switched`.
     pub(crate) fn checkout(&mut self, name: String, remote: bool) {
         if !git::is_branch(&name) {
-            return self.say(format!("\"{name}\" не годится как имя ветки"));
+            return self.say(Phrase::BadBranchName(&name).to_string());
         }
         if self.is_dirty() {
-            return self
-                .say("есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой ветки".into());
+            return self.say(t(Text::SaveBeforeBranch).into());
         }
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(Work::Switching);
@@ -263,7 +263,7 @@ impl App {
             };
             let switched = switched
                 .map(|_| name)
-                .map_err(|error| format!("ветка не переключена: {error}"));
+                .map_err(|error| Phrase::NotSwitched(&error).to_string());
             Event::Switched(switched)
         });
     }
@@ -338,7 +338,7 @@ impl App {
         if let Target::Branch(name) = &target
             && !git::is_branch(name)
         {
-            return self.say(format!("\"{name}\" не годится как имя ветки"));
+            return self.say(Phrase::BadBranchName(&name).to_string());
         }
         let root = self.has_project().then(|| self.tree.root().to_owned());
         let proxy = self.proxy.clone();
@@ -394,7 +394,7 @@ impl App {
             std::mem::take(&mut self.review.listing_review),
             hits.is_empty(),
         ) {
-            (true, true) => self.say("от ревизии просмотра изменений нет".into()),
+            (true, true) => self.say(t(Text::NoChangesFromBase).into()),
             (true, false) => {
                 self.offer(hits);
                 self.focus(true);
@@ -436,7 +436,7 @@ impl App {
         let next = next_change(&changed, editor.cursor().line, step);
         match next {
             Some(line) => self.reach(Cursor { line, column: 0 }, None),
-            None => self.say("в этом файле нет изменённых строк".into()),
+            None => self.say(t(Text::NoChangedLines).into()),
         }
     }
 

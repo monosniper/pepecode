@@ -2,73 +2,14 @@
 
 use std::{fs, io, path::PathBuf};
 
+use crate::text::{Phrase, Text, t};
 use crate::{lang::syntax::Language, paint::FONT_SIZE, theme::Theme};
 
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
-pub const TEMPLATE: &str = "\
-# Настройки PepeCode. Строка - `ключ = значение`, решётка начинает комментарий.
-# Настройки применяются при сохранении этого файла.
-
-# Тема: dark, light, midnight, sand, forest.
-theme = dark
-
-# Стиль подсветки синтаксиса поверх темы: theme (как в теме), idea (Darcula из IDEA), темы
-# Helix darcula, onedark, monokai, dracula, nord, solarized_dark, gruvbox, catppuccin_mocha,
-# tokyonight, github_dark, github_light.
-syntax = theme
-
-# Размер шрифта в пикселях, от 8 до 40. Вместе с ним масштабируется весь интерфейс.
-font_size = 13
-
-# Размер шрифта кода в редакторе, от 8 до 40; без него - как font_size. Его меняют Ctrl+колесо
-# и щипок над текстом, Ctrl+0 возвращает font_size; интерфейс при этом не меняется.
-# code_size = 13
-
-# Отдельный цвет поверх темы, в виде #rrggbb:
-# background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,
-# hover, active, shown, current, cursor, accent, selection, picked, primary, primary_hover,
-# on_primary, thumb, thumb_hover, found, found_current, changed, changed_word, removed,
-# removed_word, error, error_tint, warning, warning_tint, success, info, info_tint, added,
-# modified, deleted, untracked, conflict, foreign, blame_new, blame_old,
-# значки типов файлов - file.php, file.script, file.json, file.markdown, file.style,
-# file.markup, file.rust, file.config, file.sql, file.image, file.archive, file.shell,
-# а для подсветки синтаксиса - вид: keyword, string, comment, function, type, constant,
-# property, tag, namespace, punctuation, operator, variable.parameter...
-# color.cursor = #fcaccb
-
-# Модули языков: подсветка синтаксиса. Выключенный язык не разбирается вовсе.
-language.php = on
-language.javascript = on
-language.typescript = on
-language.rust = on
-language.html = on
-language.json = on
-language.css = on
-language.sql = on
-
-# Включённый язык - это подсветка и языковой сервер (переход к определению Ctrl+B, реализации
-# Ctrl+Alt+B, использования Alt+F7). Сервер редактор находит или ставит сам и запускает, когда
-# открыт первый файл языка. Своя команда сервера вместо встроенной:
-# server.php = программа аргументы
-
-# Узел GitLab для отчёта о подключениях (Ctrl+Shift+запятая). Токен из переменной
-# окружения GITLAB_TOKEN отправляется только на этот узел.
-# gitlab = git.example.ru
-
-# Свои проверки кода (раздел Проверки на экране настроек): команда получает пути файлов
-# и печатает замечания строками файл:строка: сообщение; {files} - место путей в команде.
-# Область: changed - изменённые в git файлы и только изменённые строки, project - весь проект.
-# checks.scope = changed
-# check.my-rule = php ~/.config/pepe/checks/my-rule.php {files}
-# check.my-rule.files = php
-
-# Чаты Claude Code: команда запуска (в редакторе чаты пока спрятаны).
-# Режим разрешений и модель задаются её аргументами.
-# claude = claude --permission-mode acceptEdits
-";
+pub const TEMPLATE: &str = t(Text::SettingsTemplate);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -151,7 +92,10 @@ pub fn load() -> (Settings, Vec<String>) {
     };
     match read {
         Ok(text) => parse(&text),
-        Err(error) => (Settings::default(), vec![format!("настройки: {error}")]),
+        Err(error) => (
+            Settings::default(),
+            vec![Phrase::SettingsUnreadable(&error).to_string()],
+        ),
     }
 }
 
@@ -168,7 +112,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            problems.push((number, "нет знака равенства".into()));
+            problems.push((number, t(Text::NoEquals).into()));
             continue;
         };
         let (key, value) = (key.trim(), uncommented(value.trim()));
@@ -199,8 +143,8 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         let color = color.and_then(|hex| u32::from_str_radix(hex, 16).ok());
         match (settings.theme.color(name), color) {
             (Some(place), Some(color)) => *place = color,
-            (None, _) => problems.push((number, format!("нет цвета \"{name}\""))),
-            (_, None) => problems.push((number, format!("цвет \"{value}\" не в виде #rrggbb"))),
+            (None, _) => problems.push((number, Phrase::NoColor(&name).to_string())),
+            (_, None) => problems.push((number, Phrase::BadColor(&value).to_string())),
         }
     }
     // Проверка без команды ничего не проверит.
@@ -211,7 +155,15 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     (
         settings,
         problems
-            .map(|(number, problem)| format!("настройки, строка {}: {problem}", number + 1))
+            .map(|(number, problem)| {
+                let problem = &problem;
+
+                Phrase::SettingsLine {
+                    line: number + 1,
+                    problem,
+                }
+                .to_string()
+            })
             .collect(),
     )
 }
@@ -220,7 +172,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
 fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     match key {
         "theme" => {
-            settings.theme = Theme::named(value).ok_or(format!("нет темы \"{value}\""))?;
+            settings.theme = Theme::named(value).ok_or(Phrase::NoTheme(&value).to_string())?;
             settings.theme_name = value.to_owned();
         }
         "syntax" => match crate::theme::STYLES
@@ -228,27 +180,19 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
             .any(|(known, _)| *known == value)
         {
             true => settings.syntax_name = value.to_owned(),
-            false => return Err(format!("нет стиля подсветки \"{value}\"")),
+            false => return Err(Phrase::NoStyle(&value).to_string()),
         },
         "checks.scope" => match value {
             "changed" | "project" => settings.whole_project = value == "project",
-            other => {
-                return Err(format!(
-                    "область проверок - changed или project, а не \"{other}\""
-                ));
-            }
+            other => return Err(Phrase::BadScope(&other).to_string()),
         },
         "font_size" => match value.parse::<f32>() {
             Ok(size) if FONT_SIZES.contains(&size) => settings.zoom = size / FONT_SIZE,
-            _ => return Err(format!("размер шрифта \"{value}\" не число от 8 до 40")),
+            _ => return Err(Phrase::BadFontSize(&value).to_string()),
         },
         "code_size" => match value.parse::<f32>() {
             Ok(size) if FONT_SIZES.contains(&size) => settings.code_size = Some(size),
-            _ => {
-                return Err(format!(
-                    "размер шрифта кода \"{value}\" не число от 8 до 40"
-                ));
-            }
+            _ => return Err(Phrase::BadCodeSize(&value).to_string()),
         },
         "claude" => settings.claude = value.to_owned(),
         "gitlab" => {
@@ -256,13 +200,13 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
                 .chars()
                 .all(|sign| sign.is_alphanumeric() || ".-:".contains(sign));
             if !named || value.starts_with('-') {
-                return Err(format!("узел GitLab \"{value}\" - не имя узла"));
+                return Err(Phrase::BadGitlabHost(&value).to_string());
             }
             settings.gitlab = value.to_owned();
         }
         // Колонка авторов строк включается на ходу: ключ принимается, но не действует.
         "blame" => {}
-        _ => return Err(format!("нет настройки \"{key}\"")),
+        _ => return Err(Phrase::NoSetting(&key).to_string()),
     }
 
     Ok(())
@@ -295,8 +239,8 @@ fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String>
                 .map(str::to_owned)
                 .collect();
         }
-        "enabled" => check.enabled = switch("проверка", value)?,
-        other => return Err(format!("у проверки нет настройки \"{other}\"")),
+        "enabled" => check.enabled = switch(t(Text::CheckSubject), value)?,
+        other => return Err(Phrase::NoCheckSetting(&other).to_string()),
     }
 
     Ok(())
@@ -306,10 +250,10 @@ fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String>
 fn language(settings: &mut Settings, key: &str, name: &str, value: &str) -> Result<(), String> {
     let module = (Language::MODULES.iter())
         .position(|&module| module == name)
-        .ok_or(format!("нет модуля языка \"{name}\""))?;
+        .ok_or(Phrase::UnknownModule(&name).to_string())?;
     match key.starts_with("server.") {
         true => settings.servers[module] = value.to_owned(),
-        false => settings.languages[module] = switch("модуль языка", value)?,
+        false => settings.languages[module] = switch(t(Text::ModuleSubject), value)?,
     }
 
     Ok(())
@@ -320,9 +264,11 @@ fn switch(what: &str, value: &str) -> Result<bool, String> {
     match value {
         "on" => Ok(true),
         "off" => Ok(false),
-        other => Err(format!(
-            "{what} включается словом on или off, а не \"{other}\""
-        )),
+        other => Err(Phrase::OnOff {
+            what: &what,
+            value: &other,
+        }
+        .to_string()),
     }
 }
 

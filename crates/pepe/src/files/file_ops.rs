@@ -10,6 +10,7 @@ use std::{
 
 use pepe_core::{Buffer, Command, Editor};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     files::{
@@ -93,9 +94,7 @@ impl App {
         if !buffer.is_supported() {
             let name = buffer.path().display();
 
-            return self.say(format!(
-                "{name}: файл на диске больше не текст, вкладка не обновлена"
-            ));
+            return self.say(Phrase::NoLongerText(&name).to_string());
         }
         log!("перечитан с диска {}", buffer.path().display());
         self.tabs[index].apply(Command::Reload(buffer));
@@ -260,8 +259,8 @@ impl App {
     /// Негодное имя `typed`: ошибка под полем.
     fn refuse(&mut self, typed: &str) {
         self.file_ops.error = Some(match typed.is_empty() {
-            true => "нужно имя".into(),
-            false => format!("имя \"{typed}\" не годится"),
+            true => t(Text::NeedName).into(),
+            false => Phrase::BadName(&typed).to_string(),
         });
         self.redraw();
     }
@@ -299,9 +298,7 @@ impl App {
             .iter()
             .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(&path));
         if dirty {
-            return self.say(format!(
-                "в \"{name}\" несохранённые правки: сначала сохраните или закройте вкладку"
-            ));
+            return self.say(Phrase::UnsavedIn(&name).to_string());
         }
         self.ask_trash(path, dir);
     }
@@ -345,7 +342,11 @@ impl App {
         match filed {
             Filed::Made(path, dir, undo) => {
                 log!("создан {}", path.display());
-                let what = format!("создание {}", util::name(&path));
+                let what = Phrase::Act {
+                    act: Text::ActCreating,
+                    name: &util::name(&path),
+                }
+                .to_string();
                 self.file_ops.history.record(what, undo);
                 self.close_name();
                 self.relist(&path);
@@ -362,11 +363,11 @@ impl App {
                 undo,
             } => {
                 let what = match (copy, &pairs[..]) {
-                    (true, _) => about("копирование", &pairs),
+                    (true, _) => about(Text::ActCopying, &pairs),
                     (false, [(old, new)]) if old.parent() == new.parent() => {
-                        about("переименование", &pairs)
+                        about(Text::ActRenaming, &pairs)
                     }
-                    (false, _) => about("перенос", &pairs),
+                    (false, _) => about(Text::ActMoving, &pairs),
                 };
                 self.file_ops.history.record(what, undo);
                 for (old, new) in &pairs {
@@ -394,7 +395,11 @@ impl App {
             Filed::Undone(ran) => self.undone(ran),
             Filed::Gone(path, undo) => {
                 log!("убран в корзину {}", path.display());
-                let what = format!("удаление {}", util::name(&path));
+                let what = Phrase::Act {
+                    act: Text::ActDeleting,
+                    name: &util::name(&path),
+                }
+                .to_string();
                 self.file_ops.history.record(what, undo);
                 // Вкладка, в которой за время удаления появились правки, остаётся: её текст
                 // больше нигде не лежит.
@@ -537,8 +542,8 @@ fn refusal(path: &Path, error: &io::Error) -> String {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into());
     match error.kind() {
-        io::ErrorKind::AlreadyExists => format!("{name} уже есть в этой папке"),
-        io::ErrorKind::PermissionDenied => "нет прав на запись в эту папку".into(),
+        io::ErrorKind::AlreadyExists => Phrase::Exists(&name).to_string(),
+        io::ErrorKind::PermissionDenied => t(Text::NoWriteRights).into(),
         _ => error.to_string(),
     }
 }

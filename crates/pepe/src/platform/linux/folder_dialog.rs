@@ -1,5 +1,6 @@
 //! Системный диалог выбора папки.
 
+use crate::text::{Phrase, Text, t};
 use std::{
     ffi::OsString,
     fs,
@@ -34,17 +35,16 @@ impl Chooser {
             return Ok(None);
         }
         let mut dialog = Command::new("zenity")
-            .args(["--file-selection", "--directory", "--title=Открыть папку"])
+            .args(["--file-selection", "--directory"])
+            .arg(format!("--title={}", t(Text::OpenFolder)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             // Предупреждения GTK не должны попадать в терминал редактора.
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => {
-                    "не найден zenity: установите его или запустите pepe <каталог>".into()
-                }
-                _ => format!("диалог выбора папки: {error}"),
+                io::ErrorKind::NotFound => t(Text::NoZenity).into(),
+                _ => Phrase::FolderDialogFailed(&error).to_string(),
             })?;
         let stdout = dialog.stdout.take();
         shown.dialog = Some(dialog);

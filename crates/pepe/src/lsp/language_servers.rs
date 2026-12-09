@@ -10,6 +10,7 @@ use std::{
 use pepe_core::{Cursor, Snapshot};
 use serde_json::{Value, json};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
@@ -447,9 +448,9 @@ impl App {
             let reason = error
                 .get("message")
                 .and_then(Value::as_str)
-                .unwrap_or("без объяснения");
+                .unwrap_or(t(Text::NoExplanation));
 
-            format!("языковой сервер: {reason}")
+            Phrase::ServerSays(&reason).to_string()
         });
         match (asked, failure) {
             (Asked::Start, None) => {
@@ -467,7 +468,7 @@ impl App {
                 self.lsp.services.remove(&command);
                 self.hold(&command);
                 self.rest();
-                self.fail(format!("{failure}: Ctrl+B запустит его заново"));
+                self.fail(Phrase::CtrlBRestarts(&failure).to_string());
             }
             (Asked::Target(file, revision, word), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
@@ -529,11 +530,11 @@ impl App {
         match lived {
             true => {
                 self.warm_open();
-                self.say("языковой сервер остановился и запущен заново".into());
+                self.say(t(Text::ServerRestarted).into());
             }
             false => {
                 self.hold(&command);
-                self.fail("языковой сервер остановился: Ctrl+B запустит его заново".into());
+                self.fail(Phrase::CtrlBRestarts(&t(Text::ServerStopped)).to_string());
             }
         }
     }

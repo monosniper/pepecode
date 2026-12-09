@@ -1,12 +1,13 @@
 //! Общие помощники: календарь, путь после переезда, чтение чужого файла.
 
+use crate::text::{Phrase, Text, t};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// Предел чтения чужого файла целиком.
 pub const WHOLE: u64 = 256 << 20;
-pub use pepe_ui::util::{date, plural};
+pub use pepe_ui::util::date;
 
 /// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
 pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
@@ -50,7 +51,13 @@ pub fn located(path: &Path, root: &Path, home: &Path) -> String {
 
 /// Размер в байтах, как его пишет файловый менеджер.
 pub fn size(bytes: u64) -> String {
-    let units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    let units = [
+        t(Text::UnitB),
+        t(Text::UnitKb),
+        t(Text::UnitMb),
+        t(Text::UnitGb),
+        t(Text::UnitTb),
+    ];
     let (mut value, mut unit) = (bytes as f64, 0);
     while value >= 1024.0 && unit + 1 < units.len() {
         value /= 1024.0;
@@ -58,7 +65,7 @@ pub fn size(bytes: u64) -> String {
     }
 
     match unit {
-        0 => format!("{bytes} Б"),
+        0 => format!("{bytes} {}", units[0]),
         _ => format!("{value:.1} {}", units[unit]),
     }
 }
@@ -69,10 +76,12 @@ pub fn size(bytes: u64) -> String {
 pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
     let meta = fs::metadata(path)?;
     if !meta.is_file() {
-        return Err(io::Error::other("не обычный файл"));
+        return Err(io::Error::other(t(Text::NotRegularFile)));
     }
     if meta.len() > limit {
-        return Err(io::Error::other(format!("файл больше {} МБ", limit >> 20)));
+        return Err(io::Error::other(
+            Phrase::FileOverMb(limit >> 20).to_string(),
+        ));
     }
 
     Ok(())

@@ -21,6 +21,7 @@ use std::{
 use pepe_core::{Command, Cursor, Query};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     editor::{commands::Follow, pointer::Clicks},
@@ -189,24 +190,24 @@ impl Grep {
     pub(crate) fn status(&self, typed: bool) -> String {
         let files = self.entries().len() - self.lines.len();
         match (self.busy, self.lines.len()) {
-            (true, _) => "ищу…".to_owned(),
+            (true, _) => t(Text::Searching).to_owned(),
             (_, 0) if !typed => String::new(),
-            (_, 0) => "нет совпадений".to_owned(),
-            (_, count) => format!(
-                "{count}{} {} · {files} {}",
-                if self.more { "+" } else { "" },
-                crate::infra::util::plural(count, ["совпадение", "совпадения", "совпадений"]),
-                crate::infra::util::plural(files, ["файл", "файла", "файлов"]),
-            ),
+            (_, 0) => t(Text::NoMatches).to_owned(),
+            (_, matches) => Phrase::MatchesInFiles {
+                matches,
+                more: self.more,
+                files,
+            }
+            .to_string(),
         }
     }
 
     /// Надпись на месте пустого списка; `typed` - набрано ли что-то.
     pub(crate) fn empty(&self, typed: bool) -> &'static str {
         match (self.busy, typed) {
-            (true, _) => "ищу…",
-            (_, false) => "что искать: текст в файлах проекта",
-            (_, true) => "ничего не найдено",
+            (true, _) => t(Text::Searching),
+            (_, false) => t(Text::WhatToSearch),
+            (_, true) => t(Text::NothingFound),
         }
     }
 

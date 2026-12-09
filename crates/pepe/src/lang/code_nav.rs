@@ -12,13 +12,14 @@ use std::{
 use pepe_core::Cursor;
 
 use crate::lang::syntax::Language;
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     lsp::language_servers::{Asked, Kind, Places, Question, Spot, ask, send},
 };
 
 /// Ответ перехода, которому некуда вести.
-const NOTHING: &str = "ничего не найдено";
+const NOTHING: &str = t(Text::NothingFound);
 /// Сколько держится подсказка о переходе.
 const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
@@ -130,14 +131,14 @@ impl App {
             .language(self.active)
             .filter(|_| editor.buffer().is_supported());
         let Some(language) = language else {
-            let why = "нет включённого модуля языка, файл не текст или больше 1 МБ";
+            let why = t(Text::NoLanguageForFile);
 
-            return self.say(format!("языковой сервер не спрошен: {why}"));
+            return self.say(Phrase::ServerNotAsked(&why).to_string());
         };
         self.lsp.held.remove(&language.module());
         let command = match self.lsp.provided.get(&language.module()) {
             Some(command) if command.is_empty() => {
-                return self.say(format!("у языка {} нет языкового сервера", language.id()));
+                return self.say(Phrase::NoServerFor(&language.id()).to_string());
             }
             Some(command) => command.clone(),
             None => {
@@ -336,7 +337,7 @@ impl App {
     /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
     pub(crate) fn open_url(&mut self, url: &str) {
         match crate::platform::open(std::ffi::OsStr::new(url)) {
-            Ok(()) => self.say(format!("открываю {url}")),
+            Ok(()) => self.say(Phrase::Opening(&url).to_string()),
             Err(error) => self.fail(error),
         }
     }
@@ -531,7 +532,7 @@ impl App {
             _ => (places, 0),
         };
         if places.is_empty() && hidden > 0 {
-            return self.nav_tip(format!("реализации только в библиотеках: {hidden}"));
+            return self.nav_tip(Phrase::OnlyInLibraries(hidden).to_string());
         }
         match is_own_definition(&places, (&file, from.line), method) {
             true => self.define_at(Places::References, at, from),

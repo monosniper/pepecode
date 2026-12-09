@@ -5,6 +5,7 @@ use crate::paint::{
     kit::{self, Icon, Size},
     *,
 };
+use crate::text::Phrase;
 
 /// Разложенное окно строки файла.
 pub(in crate::paint) struct Row {
@@ -443,12 +444,7 @@ pub(in crate::paint) fn folded_more(editor: &Editor, index: usize) -> Option<Str
         .ok()?;
     let hidden = editor.folds()[at].last - index;
 
-    Some(format!("… {hidden} {}", lines_word(hidden)))
-}
-
-/// Слово "строка" в числе `count`.
-fn lines_word(count: usize) -> &'static str {
-    crate::util::plural(count, ["строка", "строки", "строк"])
+    Some(Phrase::FoldedLines(hidden).to_string())
 }
 
 impl Painter {

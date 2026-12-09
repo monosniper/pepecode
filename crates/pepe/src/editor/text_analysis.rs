@@ -7,6 +7,7 @@ use crate::lang::{
     semantic_tokens::Token,
     syntax::{self, Colors, Contracts, Heirs, Language, Request},
 };
+use crate::text::{Text, t};
 use crate::{
     app::{App, Event},
     viewers::ViewKind,
@@ -102,7 +103,7 @@ impl App {
             self.known.values_mut().for_each(|parsed| {
                 parsed.forget_syntax();
             });
-            self.fail("поток подсветки синтаксиса остановился: подробности в логе".into());
+            self.fail(t(Text::HighlightStopped).into());
         }
     }
 

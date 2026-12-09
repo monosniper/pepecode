@@ -8,6 +8,7 @@ use crate::paint::{
     },
     size,
 };
+use crate::text::{Text, t};
 
 /// Окошко при масштабе 1 (доска "Ветки"): ширина, строка набора, строка списка, шапка группы,
 /// наибольшее число видимых строк, отступ списка от краёв.
@@ -111,7 +112,13 @@ impl Painter {
         let canvas = &mut canvas.above(Layer::Popup);
         self.float(canvas, scale, rect, Lift::High);
         let spot = self.branches_field(scale, area, (view.left, view.lines.len()));
-        self.query_bar(canvas, scale, spot, (Icon::Branch, "Ветка"), view.input);
+        self.query_bar(
+            canvas,
+            scale,
+            spot,
+            (Icon::Branch, t(Text::Branch)),
+            view.input,
+        );
         // Список.
         let row = size(ROW, scale);
         let sides = (rect.left + INSET * scale, rect.right() - INSET * scale);
@@ -160,7 +167,7 @@ impl Painter {
                     let color = if current { theme.accent } else { ink.faint };
                     let x =
                         self.row_icon(list, scale, Icon::Branch, (sides.0 + pad, y, row), color);
-                    let note = if current { "текущая" } else { "" };
+                    let note = if current { t(Text::Current) } else { "" };
                     let aside = (Face::Caption, note);
                     let right =
                         self.row_aside(list, scale, aside, (sides.1 - pad, y, row), ink.faint);
@@ -182,7 +189,7 @@ impl Painter {
             canvas,
             scale,
             foot,
-            &[("Enter", "переключиться"), ("Esc", "закрыть")],
+            &[("Enter", t(Text::SwitchTo)), ("Esc", t(Text::Close))],
             view.counter,
         );
     }

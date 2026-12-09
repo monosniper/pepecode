@@ -12,8 +12,9 @@ use std::{
 
 use super::Change;
 use crate::infra::proxy::Proxy;
+use crate::text::{Text, t};
 
-const UNSUPPORTED: &str = "не поддерживается на этой системе: pepe работает только под Linux";
+const UNSUPPORTED: &str = t(Text::Unsupported);
 
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED)

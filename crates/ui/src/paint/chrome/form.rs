@@ -12,6 +12,7 @@ use crate::paint::{
     },
     size,
 };
+use crate::text::{Text, t};
 
 /// Чем управляет строка экрана.
 pub enum Control {
@@ -430,7 +431,7 @@ impl Painter {
             canvas,
             scale,
             Face::Title,
-            "Настройки",
+            t(Text::Settings),
             (pad + 6.0 * scale, title_top),
             theme.text,
         );
@@ -479,7 +480,7 @@ impl Painter {
             canvas,
             scale,
             Face::Caption,
-            "Хранятся в файле",
+            t(Text::StoredInFile),
             (pad + 4.0 * scale, caption_top),
             theme.dim,
         );
@@ -570,7 +571,7 @@ impl Painter {
             canvas,
             scale,
             Face::Caption,
-            "применяется сразу",
+            t(Text::AppliedAtOnce),
             (x + wide + 8.0 * scale, note_top),
             theme.dim,
         );

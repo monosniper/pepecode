@@ -19,6 +19,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::infra::proxy::Proxy;
+use crate::text::{Phrase, Text, t};
 
 /// Начало первой строки стенограммы: за ним каталог, в котором работает чат.
 pub const TITLE: &str = "# Claude: ";
@@ -60,7 +61,7 @@ pub struct Launch {
 /// для сессии `session`: ищет программу и запись сессии на диске, поэтому вызывается из фонового
 /// потока.
 pub fn prepare(command: &str, root: &Path, session: &str) -> Result<Launch, String> {
-    let home = crate::platform::home().ok_or("не задан HOME")?;
+    let home = crate::platform::home().ok_or(t(Text::NoHome))?;
     let words = crate::infra::process::command(command, &home)?;
     let resume = recorded(root, session).is_some_and(|file| file.exists());
 
@@ -88,7 +89,7 @@ impl Chat {
             resume,
         } = launch;
         let mut words = words.into_iter();
-        let program = words.next().ok_or("команда claude пуста")?;
+        let program = words.next().ok_or(t(Text::EmptyClaudeCommand))?;
         let stream = [
             "--input-format",
             "stream-json",
@@ -115,7 +116,13 @@ impl Chat {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("не удалось запустить \"{command}\": {error}"))?;
+            .map_err(|error| {
+                Phrase::NotStarted {
+                    program: &command,
+                    error: &error,
+                }
+                .to_string()
+            })?;
         let pipes = (
             process.stdin.take(),
             process.stdout.take(),
@@ -124,7 +131,7 @@ impl Chat {
         let (Some(mut pipe), Some(output), Some(mut errors)) = pipes else {
             crate::infra::process::end(process);
 
-            return Err("у claude нет каналов ввода и вывода".into());
+            return Err(t(Text::ClaudeNoPipes).into());
         };
         let (input, lines) = mpsc::channel::<String>();
         crate::infra::guard::spawn("ввод чата", move || {
@@ -198,7 +205,7 @@ impl Chat {
         let verdict = match input {
             Some(input) => json!({"behavior": "allow", "updatedInput": input}),
             None => {
-                json!({"behavior": "deny", "message": "пользователь не разрешил", "interrupt": false})
+                json!({"behavior": "deny", "message": t(Text::UserDenied), "interrupt": false})
             }
         };
         let response = json!({"subtype": "success", "request_id": id, "response": verdict});
@@ -285,7 +292,7 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
             }
             let failed = content.as_array().into_iter().flatten();
             for failure in failed.filter(|block| block["is_error"] == true && !nested) {
-                lines += &format!("[отказ] {}\n", brief(&failure["content"]));
+                lines += &format!("{}\n", Phrase::ChatRefusal(&brief(&failure["content"])));
             }
         }
         (Some("system"), Some("hook_response")) => {
@@ -297,7 +304,16 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
             let code = event["exit_code"].as_i64().unwrap_or(0);
             // В стенограмму идёт только отказ хука: успешные срабатывают на каждый вызов.
             if code != 0 {
-                lines += &format!("[хук {}, код {code}] {said}\n", text(&event["hook_name"]));
+                let hook = text(&event["hook_name"]);
+                let said = &said;
+                lines += &format!(
+                    "{}\n",
+                    Phrase::ChatHook {
+                        hook: &hook,
+                        code,
+                        said
+                    }
+                );
             }
         }
         (Some("control_request"), _) if event["request"]["subtype"] == "can_use_tool" => {
@@ -307,7 +323,7 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
                 text(&request["tool_name"]),
                 brief(&request["input"])
             );
-            lines += &format!("[нужно разрешение] {about}\n");
+            lines += &format!("{}\n", Phrase::ChatPermission(&about));
             told = Some(Told::Asks(
                 text(&event["request_id"]),
                 about,
@@ -315,7 +331,7 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
             ));
         }
         (Some("rate_limit_event"), _) if event["rate_limit_info"]["status"] == "rejected" => {
-            lines += "[лимит подписки исчерпан]\n";
+            lines += &format!("{}\n", t(Text::ChatLimit));
         }
         (Some("result"), _) => {
             if event["is_error"] == true {
@@ -325,7 +341,7 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
                     .map(brief)
                     .into_iter()
                     .find(|cause| !cause.is_empty());
-                lines += &format!("[ошибка] {}\n", cause.unwrap_or_default());
+                lines += &format!("{}\n", Phrase::ChatError(&cause.unwrap_or_default()));
             }
             lines += "\n";
             told = Some(Told::Done);

@@ -22,6 +22,7 @@ use std::{
 use pepe_core::{Buffer, Cursor, Snapshot};
 use serde_json::{Value, json};
 
+use crate::text::{self, Phrase, t};
 use crate::{
     infra::{
         process::{call, tool},
@@ -68,7 +69,7 @@ impl Server {
         proxy: Proxy<(u64, Option<Value>)>,
     ) -> Result<Self, String> {
         if command.is_empty() {
-            return Err("команда сервера пуста".into());
+            return Err(t(text::Text::EmptyServerCommand).into());
         }
         // Пониженный приоритет: полная индексация большого проекта идёт минутами на нескольких
         // ядрах и не должна отнимать процессор у окна и остальной системы.
@@ -83,11 +84,17 @@ impl Server {
             // Журнал сервера не нужен ни терминалу редактора, ни его каналам.
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|error| format!("не удалось запустить \"{}\": {error}", shown(command)))?;
+            .map_err(|error| {
+                Phrase::NotStarted {
+                    program: &shown(command),
+                    error: &error,
+                }
+                .to_string()
+            })?;
         let (pipe, output) = (process.stdin.take(), process.stdout.take());
         let (Some(mut pipe), Some(output)) = (pipe, output) else {
             crate::infra::process::end(process);
-            return Err("у сервера нет каналов ввода и вывода".into());
+            return Err(t(text::Text::ServerNoPipes).into());
         };
         let id = SERVERS.fetch_add(1, Ordering::Relaxed);
         let (input, letters) = mpsc::channel::<(Value, Text)>();
@@ -208,7 +215,7 @@ pub fn has_server(module: usize) -> bool {
 /// Сервер, которого на машине нет, ставится в каталог данных редактора: вызывать из фонового
 /// потока. `custom` - команда из настроек (`process::command`).
 pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
-    let home = crate::platform::home().ok_or("не задан HOME")?;
+    let home = crate::platform::home().ok_or(t(text::Text::NoHome))?;
     if !custom.is_empty() {
         return crate::infra::process::command(custom, &home).map(Some);
     }
@@ -217,7 +224,7 @@ pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
     else {
         return Ok(None);
     };
-    let data = crate::platform::data().ok_or("не задан HOME")?;
+    let data = crate::platform::data().ok_or(t(text::Text::NoHome))?;
 
     provider(&home, &data.join("servers")).map(Some)
 }
@@ -230,7 +237,7 @@ fn phpantom(home: &Path, servers: &Path) -> Result<Program, String> {
     let place = servers.join("phpantom");
     let binary = place.join("phpantom_lsp");
     if !binary.is_file() {
-        let failed = |why: String| format!("языковой сервер PHP не установлен: {why}");
+        let failed = |why: String| Phrase::PhpServerNotInstalled(&why).to_string();
         fs::create_dir_all(&place).map_err(|error| failed(error.to_string()))?;
         let archive = place.join("phpantom.tar.gz");
         let fetched = fetch(&archive).and_then(|()| {
@@ -245,7 +252,7 @@ fn phpantom(home: &Path, servers: &Path) -> Result<Program, String> {
         let _ = fs::remove_file(&archive);
         fetched.map_err(failed)?;
         if !binary.is_file() {
-            return Err(failed("в архиве нет phpantom_lsp".into()));
+            return Err(failed(t(text::Text::NoPhpantomInArchive).into()));
         }
     }
 
@@ -254,7 +261,7 @@ fn phpantom(home: &Path, servers: &Path) -> Result<Program, String> {
 
 /// Скачивает готовую сборку PHPantom под эту систему в `archive` и сверяет её SHA-256.
 fn fetch(archive: &Path) -> Result<(), String> {
-    let (url, sum) = crate::platform::PHPANTOM.ok_or("готовой сборки под эту систему нет")?;
+    let (url, sum) = crate::platform::PHPANTOM.ok_or(t(text::Text::NoBuildForSystem))?;
     let download: [&OsStr; 5] = [
         "-sfL".as_ref(),
         "-m".as_ref(),
@@ -266,7 +273,7 @@ fn fetch(archive: &Path) -> Result<(), String> {
     call("curl", &download.collect::<Vec<_>>(), None, None, INSTALL)?;
     match crate::platform::sha256(archive, INSTALL)? == sum {
         true => Ok(()),
-        false => Err("контрольная сумма архива не сошлась".into()),
+        false => Err(t(text::Text::ChecksumMismatch).into()),
     }
 }
 
@@ -274,13 +281,13 @@ fn fetch(archive: &Path) -> Result<(), String> {
 fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
     let prefix = servers.join("typescript");
     let script = prefix.join("node_modules/typescript-language-server/lib/cli.mjs");
-    let node = tool("node", home).ok_or("для языкового сервера нужен node: он не найден")?;
+    let node = tool("node", home).ok_or(t(text::Text::NeedNode))?;
     // Модули javascript и typescript ставят один сервер в один каталог: установки идут по
     // одной, вторая находит готовый. Подготовку серверов других языков замок не держит.
     static INSTALLING: Mutex<()> = Mutex::new(());
     let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     if !script.exists() {
-        let npm = tool("npm", home).ok_or("для установки языкового сервера нужен npm")?;
+        let npm = tool("npm", home).ok_or(t(text::Text::NeedNpm))?;
         // npm запускает node по имени: каталог найденного node встаёт в начало PATH.
         let bin = node.parent().unwrap_or(Path::new("/"));
         let path = env::join_paths(
@@ -302,12 +309,16 @@ fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
         let packages = ["typescript-language-server", "typescript"].map(OsStr::new);
         let install: Vec<&OsStr> = install.into_iter().chain(packages).collect();
         call("env", &install, None, None, INSTALL).map_err(|said| {
-            let last = said.trim().lines().last().unwrap_or("без объяснения");
+            let last = said
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or(t(text::Text::NoExplanation));
 
-            format!("языковой сервер не установлен: {last}")
+            Phrase::ServerNotInstalled(&last).to_string()
         })?;
         if !script.exists() {
-            return Err("языковой сервер не установлен: npm не положил его скрипт".into());
+            return Err(t(text::Text::NpmNoScript).into());
         }
     }
 
@@ -316,12 +327,12 @@ fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
 
 /// rust-analyzer: компонент rustup, ставится им же.
 fn rust_analyzer(home: &Path, _: &Path) -> Result<Program, String> {
-    let rustup = tool("rustup", home).ok_or("для rust-analyzer нужен rustup")?;
+    let rustup = tool("rustup", home).ok_or(t(text::Text::NeedRustup))?;
     let run = |arguments: &[&str]| call(&rustup, arguments, None, None, INSTALL);
     let listed = run(&["component", "list", "--installed"])?;
     if !listed.contains("rust-analyzer") {
         run(&["component", "add", "rust-analyzer"])
-            .map_err(|why| format!("rust-analyzer не установлен: {why}"))?;
+            .map_err(|why| Phrase::RustAnalyzerNotInstalled(&why).to_string())?;
     }
 
     Ok(vec![rustup.with_file_name("rust-analyzer").into()])

@@ -2,6 +2,7 @@
 //! (`<имя>.so` с символом `tree_sitter_<имя>` и правила подсветки грамматики `<имя>.scm`),
 //! их собирает и ставит `tools/grammars.py`. В тестах грамматики вкомпилированы.
 
+use crate::text::Phrase;
 use std::{collections::HashMap, path::Path, sync::Mutex};
 
 type Loaded = Result<(tree_sitter::Language, String), String>;
@@ -14,7 +15,7 @@ pub fn load(name: &str) -> Loaded {
     let found = loaded.entry(name.to_owned()).or_insert_with(|| {
         #[cfg(not(test))]
         {
-            let dir = crate::platform::data().ok_or("нет домашнего каталога")?;
+            let dir = crate::platform::data().ok_or(crate::text::t(crate::text::Text::NoHome))?;
             installed(&dir.join("grammars"), name)
         }
         #[cfg(test)]
@@ -31,28 +32,40 @@ pub fn installed(dir: &Path, name: &str) -> Loaded {
         || path.display().to_string(),
         |home| crate::infra::dirs::shorten_home(&path, &home),
     );
-    let install = "поставить: tools/grammars.py в исходниках pepe";
     if !path.is_file() {
-        return Err(format!("нет грамматики {shown}; {install}"));
+        return Err(Phrase::NoGrammarFile(&shown).to_string());
     }
     // SAFETY: библиотека - грамматика tree-sitter, её код при загрузке ничего не делает.
-    let library = unsafe { libloading::Library::new(&path) }
-        .map_err(|error| format!("грамматика {shown}: {error}"))?;
+    let library = unsafe { libloading::Library::new(&path) }.map_err(|error| {
+        Phrase::GrammarFailed {
+            name: &shown,
+            error: &error,
+        }
+        .to_string()
+    })?;
     let library = Box::leak(Box::new(library));
     let symbol = format!("tree_sitter_{name}");
     // SAFETY: символ грамматики - функция без аргументов, возвращающая `TSLanguage`.
     let function = unsafe { library.get::<unsafe extern "C" fn() -> *const ()>(symbol.as_bytes()) }
-        .map_err(|error| format!("грамматика {shown}: {error}"))?;
+        .map_err(|error| {
+            Phrase::GrammarFailed {
+                name: &shown,
+                error: &error,
+            }
+            .to_string()
+        })?;
     // SAFETY: указатель на статические данные загруженной и не выгружаемой библиотеки.
     let language = unsafe { tree_sitter::Language::from_raw(function().cast()) };
     let abi = language.abi_version();
     let fits = tree_sitter::MIN_COMPATIBLE_LANGUAGE_VERSION..=tree_sitter::LANGUAGE_VERSION;
     if !fits.contains(&abi) {
-        return Err(format!(
-            "грамматика {shown}: версия ABI {abi}, редактор читает {}-{}; {install}",
-            fits.start(),
-            fits.end()
-        ));
+        return Err(Phrase::GrammarAbi {
+            name: &shown,
+            abi,
+            min: *fits.start(),
+            max: *fits.end(),
+        }
+        .to_string());
     }
     let rules = std::fs::read_to_string(dir.join(format!("{name}.scm"))).unwrap_or_default();
 

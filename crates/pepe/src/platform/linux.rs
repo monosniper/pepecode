@@ -22,6 +22,7 @@ pub use folder_dialog::Chooser;
 pub use watch::Watcher;
 
 use crate::infra::process::{self, LOCAL};
+use crate::text::Phrase;
 
 /// Готовая сборка языкового сервера PHP (PHPantom) и SHA-256 её архива: версия закреплена,
 /// чтобы установка давала один и тот же сервер.
@@ -84,8 +85,13 @@ pub fn open(target: &OsStr) -> Result<(), String> {
 pub fn trash(path: &Path) -> Result<Option<String>, String> {
     let before = trashed(path);
     let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
-    process::call("gio", &trash, None, None, LOCAL)
-        .map_err(|reason| format!("корзина: {}: {reason}", path.display()))?;
+    process::call("gio", &trash, None, None, LOCAL).map_err(|reason| {
+        Phrase::TrashFailed {
+            path: &path.display(),
+            reason: &reason,
+        }
+        .to_string()
+    })?;
 
     Ok(trashed(path).into_iter().find(|uri| !before.contains(uri)))
 }

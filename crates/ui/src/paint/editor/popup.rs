@@ -10,6 +10,7 @@ use crate::paint::{
     size,
 };
 use crate::syntax::Span;
+use crate::text::{Text, t};
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub const POPUP_ROWS: usize = 15;
@@ -270,7 +271,7 @@ impl Painter {
                 let top = Face::Mono.centered(bottom, head, scale);
                 match typed.is_empty() {
                     true => {
-                        let hint = "набор букв - фильтр";
+                        let hint = t(Text::TypeToFilter);
                         let top = Face::Caption.centered(bottom, head, scale);
                         self.write(canvas, scale, Face::Caption, hint, (x, top), theme.dim);
                     }
@@ -297,7 +298,13 @@ impl Painter {
                     height: foot,
                     ..rect
                 };
-                self.list_foot(canvas, scale, bottom, &[("Tab", "- вставить")], summary);
+                self.list_foot(
+                    canvas,
+                    scale,
+                    bottom,
+                    &[("Tab", t(Text::DashInsert))],
+                    summary,
+                );
             }
             Look::Menu { .. } => {}
         }

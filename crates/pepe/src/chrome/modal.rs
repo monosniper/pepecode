@@ -13,6 +13,7 @@ use winit::{
 };
 
 use crate::paint::{self, Focus, ModalSpot, Role};
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
     files::{
@@ -27,7 +28,7 @@ const CANCEL: usize = 1;
 const SAVE: usize = 2;
 
 /// Подпись под списком, когда клавиши у флажков.
-const LIST_NOTE: &str = "Enter не нажимает кнопку: Tab - к кнопке";
+const LIST_NOTE: &str = t(Text::EnterNotButton);
 
 /// Модалка, которую тянут за шапку.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -208,24 +209,25 @@ fn decide(files: &[(PathBuf, bool)], button: usize) -> Decision {
 
 /// Надпись основной кнопки окошка несохранённых правок по флажкам.
 fn save_label(exit: bool, files: &[(PathBuf, bool)]) -> String {
-    let verb = if exit { "выйти" } else { "закрыть" };
     let total = files.len();
     let on = files.iter().filter(|(_, on)| *on).count();
     match (on, total - on) {
-        (0, _) if exit => "Выйти без сохранения".into(),
-        (0, _) => "Закрыть без сохранения".into(),
-        (1, 0) => format!("Сохранить и {verb}"),
-        (on, 0) => format!("Сохранить {on} и {verb}"),
-        (on, 1) => {
+        (0, _) if exit => t(Text::QuitWithoutSaving).into(),
+        (0, _) => t(Text::CloseWithoutSaving).into(),
+        (count, 0) => Phrase::SaveAnd { count, exit }.to_string(),
+        (count, 1) => {
             let skipped = files.iter().find(|(_, on)| !on).map(|(path, _)| path);
-            format!(
-                "Сохранить {on}, без {}",
-                skipped
-                    .map(|path| crate::infra::util::name(path))
-                    .unwrap_or_default()
-            )
+            let skipped = skipped
+                .map(|path| crate::infra::util::name(path))
+                .unwrap_or_default();
+
+            Phrase::SaveWithout {
+                count,
+                skipped: &skipped,
+            }
+            .to_string()
         }
-        (on, _) => format!("Сохранить {on} из {total}"),
+        (count, _) => Phrase::SaveOf { count, total }.to_string(),
     }
 }
 
@@ -246,13 +248,13 @@ impl Modal {
                 width: 560.0,
                 warning: false,
                 title: match exit {
-                    true => "Сохранить изменения перед выходом?",
-                    false => "Сохранить изменения перед закрытием?",
+                    true => t(Text::SaveBeforeQuit),
+                    false => t(Text::SaveBeforeClose),
                 }
                 .into(),
                 close: true,
                 name: String::new(),
-                text: "несохранённые правки пропадут",
+                text: t(Text::UnsavedWillBeLost),
                 checks: (files.iter())
                     .map(|(path, on)| {
                         (
@@ -263,8 +265,8 @@ impl Modal {
                     })
                     .collect(),
                 buttons: vec![
-                    ("Не сохранять".into(), Role::Danger),
-                    ("Отменить".into(), Role::Secondary),
+                    (t(Text::DontSave).into(), Role::Danger),
+                    (t(Text::Cancel).into(), Role::Secondary),
                     (save_label(*exit, files), Role::Primary),
                 ],
                 focus: self.focus,
@@ -272,17 +274,17 @@ impl Modal {
             Kind::Trash(path, dir) => View {
                 width: 480.0,
                 warning: false,
-                title: "Убрать в корзину?".into(),
+                title: t(Text::TrashQuestion).into(),
                 close: true,
                 name: crate::infra::util::name(path),
                 text: match dir {
-                    true => "уберётся в корзину со всем содержимым",
-                    false => "уберётся в корзину",
+                    true => t(Text::TrashGoesWithContents),
+                    false => t(Text::TrashGoes),
                 },
                 checks: Vec::new(),
                 buttons: vec![
-                    ("Отменить".into(), Role::Secondary),
-                    ("В корзину".into(), Role::Primary),
+                    (t(Text::Cancel).into(), Role::Secondary),
+                    (t(Text::ToTrash).into(), Role::Primary),
                 ],
                 focus: self.focus,
             },
@@ -292,42 +294,41 @@ impl Modal {
                 View {
                     width: 520.0,
                     warning: true,
-                    title: "Имя уже занято".into(),
+                    title: t(Text::NameTaken).into(),
                     close: true,
                     name: job.map_or_else(String::new, |job| crate::infra::util::name(&job.to)),
                     text: match transfer.copy {
-                        true => "уже есть в папке, куда копируется",
-                        false => "уже есть в папке, куда переносится",
+                        true => t(Text::TakenWhereCopied),
+                        false => t(Text::TakenWhereMoved),
                     },
                     checks: match left > 1 {
-                        true => vec![(format!("Для всех занятых ({left})"), String::new(), *all)],
+                        true => vec![(Phrase::ForAllTaken(left).to_string(), String::new(), *all)],
                         false => Vec::new(),
                     },
                     buttons: vec![
-                        ("Заменить".into(), Role::Danger),
-                        ("Пропустить".into(), Role::Secondary),
-                        ("Оставить оба".into(), Role::Primary),
+                        (t(Text::Replace).into(), Role::Danger),
+                        (t(Text::Skip).into(), Role::Secondary),
+                        (t(Text::KeepBoth).into(), Role::Primary),
                     ],
                     focus: self.focus,
                 }
             }
             Kind::Rescued(found) => {
                 let count = found.len();
-                let files = crate::infra::util::plural(count, ["файл", "файла", "файлов"]);
                 let names: Vec<String> = (found.iter())
                     .map(|rescued| crate::infra::util::name(&rescued.path))
                     .collect();
                 View {
                     width: 520.0,
                     warning: true,
-                    title: format!("Найдены несохранённые правки после сбоя: {count} {files}"),
+                    title: Phrase::RescueFound(count).to_string(),
                     close: true,
                     name: names.join(", "),
-                    text: "восстановить - открыть вкладками с несохранёнными правками",
+                    text: t(Text::RestoreHint),
                     checks: Vec::new(),
                     buttons: vec![
-                        ("Отбросить".into(), Role::Danger),
-                        ("Восстановить".into(), Role::Primary),
+                        (t(Text::Discard).into(), Role::Danger),
+                        (t(Text::Restore).into(), Role::Primary),
                     ],
                     focus: self.focus,
                 }

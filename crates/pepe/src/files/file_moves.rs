@@ -9,6 +9,7 @@ use std::{
 };
 
 use crate::paint::{self, Target, Zone};
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
     chrome::status::Work,
@@ -110,8 +111,8 @@ pub(crate) fn plan(from: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<Job>,
     for path in tops {
         if dir.starts_with(path) {
             return Err(match copy {
-                true => "папку нельзя скопировать в неё саму",
-                false => "папку нельзя перенести в неё саму",
+                true => t(Text::CannotCopyIntoItself),
+                false => t(Text::CannotMoveIntoItself),
             });
         }
         let Some(name) = path.file_name() else {
@@ -141,10 +142,7 @@ pub(crate) fn copy_name(name: &str, dir: bool, number: usize) -> String {
         .unwrap_or(name.len());
     let (stem, ext) = name.split_at(stem);
 
-    match number {
-        1 => format!("{stem} копия{ext}"),
-        _ => format!("{stem} копия {number}{ext}"),
-    }
+    Phrase::CopyName { stem, ext, number }.to_string()
 }
 
 /// Первое свободное на диске имя копии для `to`.
@@ -219,10 +217,7 @@ fn carry_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathB
     };
     // Место, занятое после проверки, не затирается.
     if to.symlink_metadata().is_ok() {
-        return Err(format!(
-            "{} уже есть в этой папке",
-            crate::infra::util::name(&to)
-        ));
+        return Err(Phrase::Exists(&crate::infra::util::name(&to)).to_string());
     }
     let done = match copy {
         true => copy_all(&job.from, &to),
@@ -231,7 +226,7 @@ fn carry_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathB
     done.map_err(|error| {
         let name = crate::infra::util::name(&job.from);
         match error.kind() {
-            io::ErrorKind::PermissionDenied => format!("{name}: нет прав"),
+            io::ErrorKind::PermissionDenied => Phrase::NoRights(&name).to_string(),
             _ => format!("{name}: {error}"),
         }
     })?;
@@ -456,21 +451,16 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        let what = match (cut, paths.len()) {
-            (true, 1) => "вырезано".to_owned(),
-            (false, 1) => "скопировано".to_owned(),
-            (true, count) => format!("вырезано: {count}"),
-            (false, count) => format!("скопировано: {count}"),
-        };
+        let count = paths.len();
         self.file_ops.clip = Some((paths, cut));
-        self.say(format!("{what} - Ctrl+V вставит в выбранную папку"));
+        self.say(Phrase::Clipped { cut, count }.to_string());
     }
 
     /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
     /// папку (папку выбранного файла, корень).
     pub(crate) fn paste_files(&mut self) {
         let Some((paths, cut)) = self.file_ops.clip.clone() else {
-            return self.say("вставлять нечего: сначала Ctrl+C или Ctrl+X в дереве".into());
+            return self.say(t(Text::NothingToPaste).into());
         };
         if cut {
             self.file_ops.clip = None;

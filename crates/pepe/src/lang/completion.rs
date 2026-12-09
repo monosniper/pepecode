@@ -12,6 +12,7 @@ use serde_json::Value;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::lsp;
+use crate::text::{Counted, Phrase, Text, t};
 use crate::{
     app::App,
     chrome::menu::{Kind, Menu},
@@ -21,7 +22,7 @@ use crate::{
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEAR: usize = 2000;
 /// Пояснение у фразы кода, развёрнутой из сокращения.
-const PHRASE: &str = "фраза";
+const PHRASE: &str = t(Text::PhraseKind);
 /// Сокращение фразы - от двух до стольких букв.
 const ABBREVIATION: usize = 6;
 
@@ -85,46 +86,34 @@ pub(crate) struct Completing {
     typed: String,
 }
 
-/// Буква вида варианта, вид подсветки её цвета и формы его названия для сводки.
-fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::Class>, [&'static str; 3]) {
+/// Буква вида варианта, вид подсветки её цвета и что он для сводки.
+fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::Class>, Counted) {
     use crate::lang::syntax::Class;
     match item.kind {
-        _ if item.phrase => ('s', Some(Class::String), ["фраза", "фразы", "фраз"]),
-        Some(2..=4) => ('m', Some(Class::Function), ["метод", "метода", "методов"]),
-        Some(5 | 10) => (
-            'p',
-            Some(Class::Property),
-            ["свойство", "свойства", "свойств"],
-        ),
-        Some(7 | 8 | 13 | 22) => ('t', Some(Class::Type), ["класс", "класса", "классов"]),
-        Some(20 | 21) => (
-            'c',
-            Some(Class::Constant),
-            ["константа", "константы", "констант"],
-        ),
-        Some(14) => (
-            'k',
-            Some(Class::Keyword),
-            ["слово языка", "слова языка", "слов языка"],
-        ),
-        Some(6) => ('v', None, ["переменная", "переменные", "переменных"]),
-        _ => ('w', None, ["слово", "слова", "слов"]),
+        _ if item.phrase => ('s', Some(Class::String), Counted::Phrases),
+        Some(2..=4) => ('m', Some(Class::Function), Counted::Methods),
+        Some(5 | 10) => ('p', Some(Class::Property), Counted::Properties),
+        Some(7 | 8 | 13 | 22) => ('t', Some(Class::Type), Counted::Classes),
+        Some(20 | 21) => ('c', Some(Class::Constant), Counted::Constants),
+        Some(14) => ('k', Some(Class::Keyword), Counted::Keywords),
+        Some(6) => ('v', None, Counted::Variables),
+        _ => ('w', None, Counted::Words),
     }
 }
 
 impl Completing {
     /// Сводка вариантов по видам в порядке первого появления: "4 метода · 1 константа".
     pub(crate) fn summary(&self) -> String {
-        let mut counts: Vec<([&str; 3], usize)> = Vec::new();
+        let mut counts: Vec<(Counted, usize)> = Vec::new();
         for item in &self.items {
-            let forms = kind_of(item).2;
-            match counts.iter_mut().find(|(known, _)| *known == forms) {
+            let counted = kind_of(item).2;
+            match counts.iter_mut().find(|(known, _)| *known == counted) {
                 Some((_, count)) => *count += 1,
-                None => counts.push((forms, 1)),
+                None => counts.push((counted, 1)),
             }
         }
         let parts: Vec<String> = (counts.into_iter())
-            .map(|(forms, count)| format!("{count} {}", crate::infra::util::plural(count, forms)))
+            .map(|(counted, count)| Phrase::Count(counted, count).to_string())
             .collect();
 
         parts.join(" · ")
@@ -364,8 +353,7 @@ impl App {
             at(*start) < at(end) && at(*stop) > at(word)
         };
         if edits.iter().any(touches) {
-            return self
-                .say("дополнение не вставлено: правка сервера задевает набранное слово".into());
+            return self.say(t(Text::CompletionClash).into());
         }
         let text = match item.keyword {
             true => format!("{} ", item.text),

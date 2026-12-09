@@ -13,6 +13,7 @@ use std::{
 
 use pepe_core::Tree;
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
@@ -46,9 +47,7 @@ impl App {
     /// закрываются.
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
         if self.is_dirty() {
-            return self.say(
-                "есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой проекта".into(),
-            );
+            return self.say(t(Text::SaveBeforeProject).into());
         }
         self.keep(crate::project::session::Keep::Now);
         let all: Vec<PathBuf> = (self.tabs.iter())
@@ -199,8 +198,8 @@ impl App {
                 .spawn();
             let failure = match run.and_then(|mut window| window.wait()) {
                 Ok(status) if status.success() => return,
-                Ok(status) => format!("второе окно завершилось с ошибкой: {status}"),
-                Err(error) => format!("не удалось открыть окно: {error}"),
+                Ok(status) => Phrase::SecondWindowFailed(&status).to_string(),
+                Err(error) => Phrase::WindowNotOpened(&error).to_string(),
             };
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Failed(failure));

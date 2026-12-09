@@ -17,8 +17,9 @@ mod search;
 mod vcs;
 mod viewers;
 
-use pepe_ui::{markdown, paint, theme};
+use pepe_ui::{markdown, paint, text, theme};
 
+use crate::text::Phrase;
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -30,7 +31,7 @@ fn main() -> ExitCode {
     // Второй аргумент - ревизия git, от которой окно показывает изменения: её полный хеш.
     let base = base.map(|base| base.to_string_lossy().into_owned());
     if let Some(base) = base.as_ref().filter(|base| !is_revision(base)) {
-        eprintln!("pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита");
+        eprintln!("{}", Phrase::NotRevision(&base));
 
         return ExitCode::from(2);
     }
