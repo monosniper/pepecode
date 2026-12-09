@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Weak};
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
     kit::{Canvas, Ghost, Icon, Layer, Lift, Role, Size, Target, ZoomButton, blend},
     size,
@@ -53,7 +53,7 @@ type ColumnsKey = (usize, usize, u32, u64);
 /// Нарисованная область картинки. Буфер и таблица колонок живут между кадрами анимации: смена
 /// кадра перерисовывает пиксели в тот же буфер.
 #[derive(Default)]
-pub(super) struct Scaled {
+pub(in crate::paint) struct Scaled {
     /// Картинка, нарисованная в `pixels`; закрытая вкладка её отпускает.
     of: Weak<Picture>,
     key: Option<Key>,
@@ -64,7 +64,7 @@ pub(super) struct Scaled {
 
 impl Scaled {
     /// Картинка сменилась: область рисуется заново.
-    pub(super) fn reset(&mut self) {
+    pub(in crate::paint) fn reset(&mut self) {
         (self.key, self.columns) = (None, None);
     }
 }
@@ -231,7 +231,13 @@ impl Painter {
 
     /// Рисует картинку в области высотой `height` по `shot` ближайшим пикселем на `inset`
     /// с чертой вокруг, кнопку проигрывания у кадра видео и панель масштаба.
-    pub(super) fn image(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: Shot) {
+    pub(in crate::paint) fn image(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        height: usize,
+        shot: Shot,
+    ) {
         let picture = shot.picture;
         let drawn = Arc::downgrade(picture);
         if !self.scaled.of.ptr_eq(&drawn) {

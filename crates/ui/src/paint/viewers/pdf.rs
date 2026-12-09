@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
     kit::{Canvas, Lift, Role, Target},
     size,

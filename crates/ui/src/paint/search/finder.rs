@@ -2,7 +2,7 @@
 //! проекту - строка запроса, список найденного по файлам и предпросмотр файла выбранной
 //! строки.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
     kit::{
         Area, Canvas, FOOT, FieldSpot, Frame, Icon, Layer, Lift, ListRow, Look, Mark, Role, Size,
@@ -44,7 +44,7 @@ pub struct FileRow<'a> {
 
 /// Окно поиска файла для отрисовки.
 pub struct FilesView<'a, 'r> {
-    pub input: super::Input<'a>,
+    pub input: crate::paint::Input<'a>,
     /// Строк в списке; строку по номеру даёт `row_at`, спрашиваются только видимые.
     pub count: usize,
     pub row_at: &'a dyn Fn(usize) -> FileRow<'r>,
@@ -75,7 +75,7 @@ pub enum GrepRow<'a> {
 
 /// Окно поиска по проекту для отрисовки.
 pub struct GrepView<'a, 'r> {
-    pub input: super::Input<'a>,
+    pub input: crate::paint::Input<'a>,
     /// Клавиши у поля запроса, а не у предпросмотра.
     pub focus: bool,
     pub count: usize,
@@ -281,7 +281,7 @@ impl Painter {
     pub fn peek_area(&mut self, scale: f32, area: Area) -> Option<Area> {
         let peek = self.grep_frame(scale, area).peek;
 
-        (peek.height >= super::line_height(scale) && peek.width >= 1.0).then(|| Area {
+        (peek.height >= crate::paint::line_height(scale) && peek.width >= 1.0).then(|| Area {
             left: peek.left as usize,
             top: peek.top.max(0) as usize,
             width: peek.width as usize,
@@ -666,7 +666,7 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        (editor, decor): (&pepe_core::Editor, &super::Decor),
+        (editor, decor): (&pepe_core::Editor, &crate::paint::Decor),
         caret: bool,
     ) {
         let Some(Area {
@@ -738,7 +738,7 @@ mod tests {
             height,
         };
         let mut pixels = vec![0; width * height];
-        let input = super::super::Input {
+        let input = crate::paint::Input {
             text: "",
             caret: Some(0),
             selection: None,

@@ -1,9 +1,6 @@
 //! Полоса прокрутки редактора: черта, ползунок, отметки строки курсора и замечаний.
 
-use super::{
-    kit::{self},
-    *,
-};
+use crate::paint::{kit, *};
 
 /// Ширина полосы прокрутки у правого края кадра и ширина ползунка посередине неё.
 const BAR_WIDTH: f32 = 14.0;
@@ -154,8 +151,8 @@ mod tests {
     use pepe_core::Command;
 
     use super::*;
+    use crate::paint::editor::text::tests::{ROW, WIDTH, paint, tall};
     use crate::paint::tests::{editor, whole};
-    use crate::paint::text::tests::{ROW, WIDTH, paint, tall};
 
     const THUMB: u32 = Theme::DARK.thumb;
 

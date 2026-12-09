@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use pepe_core::Editor;
 
-use super::{
+use crate::paint::{
     Font, Laid, Painter, draw_slanted,
     kit::{Area, Canvas},
     shape_font,
@@ -248,7 +248,7 @@ impl Painter {
                     let pad = CODE_PAD * scale;
                     let (high, tall) =
                         (y + (2.0 * scale) as i32, (font.line - 4.0 * scale) as usize);
-                    let fill = super::on_frame(&theme, 0x0d);
+                    let fill = crate::paint::on_frame(&theme, 0x0d);
                     canvas.round(
                         (x, x + laid.width + 2.0 * pad),
                         high,

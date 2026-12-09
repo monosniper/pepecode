@@ -3,7 +3,7 @@
 //! (первой строкой может идти имя файла плашкой кода), список файлов с флажками, подпись и ряд
 //! кнопок: тихие и опасная слева, вторичная и основная справа, выбранная клавишами - в кольце.
 
-use super::{
+use crate::paint::{
     FILL_HOVER, Face, Painter, Rect,
     kit::{
         self, Area, Canvas, Fill, Ghost, Icon, Layer, Lift, ListRow, Mark, Size, Solid, Target,
@@ -244,7 +244,12 @@ impl Painter {
         let theme = self.theme;
         let place = self.place(scale, dialog, canvas.area);
         let canvas = &mut canvas.above(Layer::Modal);
-        self.backdrop(canvas, scale, place.rect, Target::Zone(super::Zone::Float));
+        self.backdrop(
+            canvas,
+            scale,
+            place.rect,
+            Target::Zone(crate::paint::Zone::Float),
+        );
         self.float(canvas, scale, place.rect, Lift::High);
         let Rect {
             left, top, width, ..
@@ -510,7 +515,7 @@ mod tests {
         assert_eq!(place.buttons[0].left, place.rect.left + PAD_SIDE);
         let mut pixels = vec![0; 1000 * 700];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 1000);
-        painter.zone(&canvas, super::super::Zone::Pane, kit::Role::Text);
+        painter.zone(&canvas, crate::paint::Zone::Pane, kit::Role::Text);
         painter.modal(&mut canvas, 1.0, &dialog);
         let y = f64::from(primary.top) + 10.0;
         let hit = |x: f32| painter.hits().at((f64::from(x), y)).map(|hit| hit.target);
@@ -518,7 +523,7 @@ mod tests {
         assert_eq!(hit(primary.left + 5.0), button(1));
         assert_eq!(hit(place.buttons[0].left + 5.0), button(0));
         // Мимо кнопок, и даже мимо окошка, редактор под затемнением не нажимается.
-        let float = Some(Target::Zone(super::super::Zone::Float));
+        let float = Some(Target::Zone(crate::paint::Zone::Float));
         assert_eq!(hit(primary.left - 30.0), float);
         assert_eq!(hit(2.0), float);
         // Внутри окна - заливка поднятой поверхности, основная кнопка залита.

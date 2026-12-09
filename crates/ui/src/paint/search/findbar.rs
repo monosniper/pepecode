@@ -1,7 +1,7 @@
 //! Окошко поиска по файлу в правом верхнем углу редактора, как в IDEA: значок поиска, строка
 //! ввода, счётчик найденного, кнопки к предыдущему, следующему и закрытия.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
     kit::{
         Area, Canvas, FieldSpot, FindButton, Ghost, Icon, Layer, Lift, Look, Role, Size, Target,
@@ -100,7 +100,7 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        input: super::Input,
+        input: crate::paint::Input,
         counter: Option<(Option<usize>, usize)>,
     ) {
         let theme = self.theme;
@@ -175,7 +175,7 @@ mod tests {
             height,
         };
         let parts = painter.findbar_parts(1.0, area);
-        let input = super::super::Input {
+        let input = crate::paint::Input {
             text: "поиск",
             caret: Some(0),
             selection: None,
@@ -184,8 +184,8 @@ mod tests {
         let mut canvas = Canvas::new(&mut pixels, width, area);
         painter.zone(
             &canvas,
-            super::super::Zone::Pane,
-            super::super::kit::Role::Text,
+            crate::paint::Zone::Pane,
+            crate::paint::kit::Role::Text,
         );
         painter.findbar(&mut canvas, 1.0, input, None);
         let middle = |rect: Rect| {
@@ -210,9 +210,9 @@ mod tests {
         let y = middle(parts.frame).1;
         // В окошке на счётчике - его поверхность, мимо окошка - редактор.
         let counter = f64::from(parts.counter.0 + 2.0);
-        let float = Target::Zone(super::super::Zone::Float);
+        let float = Target::Zone(crate::paint::Zone::Float);
         assert_eq!(at(&painter, (counter, y)), Some((float, Layer::Over)));
-        let pane = Target::Zone(super::super::Zone::Pane);
+        let pane = Target::Zone(crate::paint::Zone::Pane);
         assert_eq!(at(&painter, (5.0, y)), Some((pane, Layer::Base)));
         assert!(parts.frame.right() <= 1000.0 - AWAY);
         let cell = painter.measure(Face::Mono, "п", 1.0);

@@ -8,11 +8,11 @@ use std::{
 
 use pepe_core::Editor;
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
+    editor::layout::SPACE,
+    files::tree::GAP,
     kit::{Area, Canvas, Icon, Lift, Role, Size, Target, Tip},
-    layout::SPACE,
-    tree::GAP,
 };
 
 /// Отступ над верхним рядом вкладок.
@@ -28,8 +28,8 @@ const TAB_RIGHT: f32 = 4.0;
 const CLOSE: f32 = 18.0;
 
 /// Высота рядов вкладок: над верхним рядом отступ, ряды стоят вплотную.
-pub(super) fn tabs_height(scale: f32, rows: usize) -> usize {
-    super::size(TABS_TOP, scale) + rows * super::size(TAB, scale)
+pub(in crate::paint) fn tabs_height(scale: f32, rows: usize) -> usize {
+    crate::paint::size(TABS_TOP, scale) + rows * crate::paint::size(TAB, scale)
 }
 
 /// Ряд, левый и правый край каждого места шириной из `sizes` в полосе шириной `width`
@@ -57,7 +57,7 @@ pub fn tab_row_top(row: usize, scale: f32) -> usize {
 
 impl Painter {
     /// Ширины вкладок: имя файла с отступами и местом знака закрытия.
-    pub(super) fn tab_sizes(&mut self, scale: f32, tabs: &[Editor]) -> Vec<f32> {
+    pub(in crate::paint) fn tab_sizes(&mut self, scale: f32, tabs: &[Editor]) -> Vec<f32> {
         let around = (TAB_LEFT + GAP + CLOSE + TAB_RIGHT) * scale;
 
         (tabs.iter())
@@ -128,7 +128,7 @@ impl Painter {
     ) -> Vec<(f32, f32)> {
         let shown = self.tab_places(scale, tabs, width);
         let moved = self.laid(scale, tabs, width, (dragged, gap));
-        let tab = super::size(TAB, scale) as f32;
+        let tab = crate::paint::size(TAB, scale) as f32;
 
         (shown.iter().zip(moved))
             .map(|(&(row, left, _), to)| {
@@ -152,7 +152,10 @@ impl Painter {
         dragged: Option<usize>,
     ) -> usize {
         let below = (y - f64::from(TABS_TOP * scale)).max(0.0);
-        let (x, row) = (x as f32, top + below as usize / super::size(TAB, scale));
+        let (x, row) = (
+            x as f32,
+            top + below as usize / crate::paint::size(TAB, scale),
+        );
         let placed = self.laid(scale, tabs, width, (dragged, None));
         let in_row: Vec<_> = (placed.iter().enumerate())
             .filter_map(|(index, place)| Some((index, place.filter(|place| place.0 == row)?)))
@@ -170,7 +173,7 @@ impl Painter {
     pub fn tab_ghost(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, at: (f32, f32)) {
         let theme = self.theme;
         let width = self.tab_sizes(scale, std::slice::from_ref(editor))[0];
-        let tab = super::size(TAB, scale);
+        let tab = crate::paint::size(TAB, scale);
         let place = Rect {
             left: at.0,
             top: at.1.round() as i32,
@@ -205,10 +208,10 @@ impl Painter {
         (hovered, shown, closing): (bool, bool, bool),
     ) {
         let theme = self.theme;
-        let tab = super::size(TAB, scale);
+        let tab = crate::paint::size(TAB, scale);
         let close = right - (CLOSE + TAB_RIGHT) * scale;
         if closing {
-            let side = super::size(CLOSE, scale);
+            let side = crate::paint::size(CLOSE, scale);
             let top = tab_top + (tab as i32 - side as i32) / 2;
             canvas.round(
                 (close, close + CLOSE * scale),
@@ -224,7 +227,7 @@ impl Painter {
         );
         match (editor.is_dirty() && !hovered, shown || hovered) {
             (true, _) => {
-                let side = super::size(5.0, scale);
+                let side = crate::paint::size(5.0, scale);
                 let half = side as f32 / 2.0;
                 let top = (mark.1 - half).round() as i32;
                 let dot = (mark.0 - half, mark.0 + half);
@@ -252,13 +255,13 @@ impl Painter {
         // Имя файла с замечаниями подчёркнуто волной.
         if let Some(color) = self.wave_color(editor.buffer().path(), false) {
             let bottom = text_top + Face::Body.line(scale) as i32;
-            super::wave(canvas, text_left, text_left + named, bottom, scale, color);
+            crate::paint::wave(canvas, text_left, text_left + named, bottom, scale, color);
         }
     }
 
     /// Подсвечивает место редактора, бросок вкладки на которое откроет её в новой панели.
     pub fn drop_zone(&mut self, canvas: &mut Canvas) {
-        canvas.scrim((self.theme.accent, super::FILL_SELECTED), None);
+        canvas.scrim((self.theme.accent, crate::paint::FILL_SELECTED), None);
     }
 
     /// Рисует ряды вкладок начиная с ряда `top`: имена открытых файлов, вкладка `active` - на
@@ -286,7 +289,10 @@ impl Painter {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
-        let (tab, above) = (super::size(TAB, scale), super::size(TABS_TOP, scale));
+        let (tab, above) = (
+            crate::paint::size(TAB, scale),
+            crate::paint::size(TABS_TOP, scale),
+        );
         let shown = self.tab_places(scale, tabs, width);
         let mut sheet = None;
         for (index, (editor, &(row, left, right))) in tabs.iter().zip(&shown).enumerate() {
@@ -334,7 +340,7 @@ impl Painter {
             } else if hovered {
                 let radius = 6.0 * scale;
                 let reach = if low { tab + radius as usize } else { tab };
-                let lit = super::on_frame(&theme, super::FILL_HOVER);
+                let lit = crate::paint::on_frame(&theme, crate::paint::FILL_HOVER);
                 canvas.round((left, right), tab_top, reach, radius, lit);
 
                 theme.text
@@ -345,7 +351,7 @@ impl Painter {
             let color = if marked.contains(path) {
                 theme.modified
             } else if pepe_core::foreign(path, root) {
-                super::blend(color, theme.foreign, 170)
+                crate::paint::blend(color, theme.foreign, 170)
             } else {
                 color
             };
@@ -377,7 +383,7 @@ impl Painter {
             }
             let line = if focused { theme.accent } else { theme.dim };
             let inset = 8.0 * scale;
-            let thick = super::size(2.0, scale);
+            let thick = crate::paint::size(2.0, scale);
             canvas.fill(left + inset, right - inset, tab_top, thick, line);
         }
     }
@@ -394,7 +400,8 @@ fn name(editor: &Editor) -> std::borrow::Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::tests::editor, *};
+    use super::*;
+    use crate::paint::tests::editor;
 
     fn rows(placed: &[(usize, f32, f32)]) -> usize {
         (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1)
@@ -443,7 +450,7 @@ mod tests {
             shown.iter().map(|place| place.0).collect::<Vec<_>>(),
             [0, 0, 1, 1]
         );
-        let tab = super::super::size(TAB, 1.0) as f32;
+        let tab = crate::paint::size(TAB, 1.0) as f32;
         let mut spread = |dragged, gap| painter.tab_spread(1.0, &tabs, width, dragged, gap);
         // Без протяжки и броска - на местах.
         assert_eq!(spread(None, None), vec![(0.0, 0.0); 4]);
@@ -484,7 +491,7 @@ mod tests {
         let pad = wide[0].1;
         // В ряд помещаются три вкладки: три ряда по три.
         let width = (2.0 * pad + 3.0 * most + 3.0) as usize;
-        let tab = super::super::size(TAB, 1.0) as f32;
+        let tab = crate::paint::size(TAB, 1.0) as f32;
         // Открытое место шириной вкладки "f9".
         let spare = painter.tab_places(1.0, &named(&[9]), 5000)[0];
         let room = spare.2 - spare.1;
@@ -574,7 +581,7 @@ mod tests {
         for active in [1, 4, 7] {
             assert_eq!(drawn(active), first, "{active}");
         }
-        let tab = super::super::size(TAB, 1.0) as i32;
+        let tab = crate::paint::size(TAB, 1.0) as i32;
         for (index, rect) in first.iter().enumerate() {
             assert_eq!(
                 rect.top,

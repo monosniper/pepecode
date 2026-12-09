@@ -3,7 +3,7 @@
 
 use pepe_core::Editor;
 
-use super::{
+use crate::paint::{
     Face, Painter,
     kit::{Area, Canvas},
     size,

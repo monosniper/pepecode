@@ -1,12 +1,12 @@
 //! Докблок, показанный оформленным вместо исходного текста: раскладка по ширине области и
 //! отрисовка в рядах высокой строки (`Command::Tall`), знак переключения у номера строки.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
-    info::{Ink, Piece, Prose},
+    editor::text::{MARK, TEXT_PAD, digits, gutter_width, seek},
     kit::{Canvas, Icon, Role, Size, Target, blend},
+    lang::info::{Ink, Piece, Prose},
     line_height, size,
-    text::{MARK, TEXT_PAD, digits, gutter_width, seek},
 };
 use crate::{markdown::Kind, syntax::Class};
 use pepe_core::Editor;
@@ -158,7 +158,7 @@ impl Painter {
     /// рядов. Знак у исходного блока - книга, у оформленного - код; место знака и весь
     /// оформленный блок в карте - `Target::Doc`, его ссылки поверх - `Target::Link`; под
     /// указателем у блока подложка.
-    pub(super) fn docs(
+    pub(in crate::paint) fn docs(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -183,7 +183,12 @@ impl Painter {
             // Тот же признак, по которому строки текста уступают блоку место.
             let rendered = editor.rows_of(index) > 1;
             let lit = self.hover == Target::Doc(index);
-            let column = gutter - (MARK + super::text::GIT + super::text::FOLD + TEXT_PAD) * scale;
+            let column = gutter
+                - (MARK
+                    + crate::paint::editor::text::GIT
+                    + crate::paint::editor::text::FOLD
+                    + TEXT_PAD)
+                    * scale;
             if rendered {
                 let rows = editor.rows_of(index);
                 let height = rows * line;
@@ -276,7 +281,7 @@ mod tests {
     use pepe_core::Command;
 
     use super::*;
-    use crate::paint::{Decor, Link, info::Look, tests};
+    use crate::paint::{Decor, Link, lang::info::Look, tests};
 
     const SOURCE: &str =
         "<?php\nclass A {\n    /**\n     * x\n     * y\n     */\n    function a() {}\n}\n";

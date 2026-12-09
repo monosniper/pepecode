@@ -1,6 +1,6 @@
 //! Окошко выбора ветки под кнопкой ветки в заголовке: строка набора, группы веток, подвал.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
     kit::{
         Canvas, FOOT, FieldSpot, Icon, Input, Layer, Lift, ListRow, Mark, NOTHING, Role, Target,

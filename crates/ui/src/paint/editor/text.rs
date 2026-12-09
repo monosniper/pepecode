@@ -1,31 +1,31 @@
 //! Текст редактора: раскладка видимых строк, фон, подчёркивания, колонка номеров с её
 //! знаками и геометрия попадания указателя в текст и в знаки.
 
-use super::{
+use crate::paint::{
     kit::{self, Icon, Size},
     *,
 };
 
 /// Разложенное окно строки файла.
-pub(super) struct Row {
-    pub(super) number: Laid,
-    pub(super) text: Laid,
+pub(in crate::paint) struct Row {
+    pub(in crate::paint) number: Laid,
+    pub(in crate::paint) text: Laid,
     /// Символы строки, разложенные в `text`: с номера `from`, запрошено `limit` штук.
-    pub(super) source: String,
-    pub(super) from: usize,
-    pub(super) limit: usize,
+    pub(in crate::paint) source: String,
+    pub(in crate::paint) from: usize,
+    pub(in crate::paint) limit: usize,
     /// Ячейка, с которой начинается символ `from`.
-    pub(super) from_cell: usize,
+    pub(in crate::paint) from_cell: usize,
     /// Номер текста (`Buffer::revision`), при котором окно разложено.
-    pub(super) revision: u64,
+    pub(in crate::paint) revision: u64,
     /// Участки цветов окна с токенами сервера поверх.
-    pub(super) painted: Option<Painted>,
+    pub(in crate::paint) painted: Option<Painted>,
 }
 
 /// Участки цветов окна строки с токенами сервера поверх и то, из чего они сложены: номер текста,
 /// участки грамматики строки и токены файла. Ссылки держат прежние участки и токены живыми:
 /// новые не займут их адрес, и сравнение по адресу не ошибётся.
-pub(super) struct Painted {
+pub(in crate::paint) struct Painted {
     revision: u64,
     tints: Arc<[crate::syntax::Span]>,
     tokens: Arc<[crate::semantic::Token]>,
@@ -34,7 +34,13 @@ pub(super) struct Painted {
 
 impl Row {
     /// Показывает ли окно ячейки от `start` до `end` строки `index` в её нынешнем виде.
-    pub(super) fn shows(&self, editor: &Editor, index: usize, start: usize, end: usize) -> bool {
+    pub(in crate::paint) fn shows(
+        &self,
+        editor: &Editor,
+        index: usize,
+        start: usize,
+        end: usize,
+    ) -> bool {
         let (buffer, window) = (editor.buffer(), self.from..self.from + self.limit);
         // Символ не уже ячейки: `limit` символов занимают не меньше `limit` ячеек.
         let reaches = buffer.line_len(index) <= window.end || self.from_cell + self.limit >= end;
@@ -50,7 +56,7 @@ impl Row {
 
     /// Положение символа `column` в пикселях от начала строки файла; для символа вне окна -
     /// ближайший край окна.
-    pub(super) fn stop(&self, column: usize, cell: f32) -> f32 {
+    pub(in crate::paint) fn stop(&self, column: usize, cell: f32) -> f32 {
         let within = column
             .saturating_sub(self.from)
             .min(self.text.stops.len() - 1);
@@ -63,10 +69,10 @@ impl Row {
 /// краю с отступом), знак реализаций, git-полоса, знак свёртки, отступ текста.
 const NUMBERS: f32 = 44.0;
 const NUMBER_PAD: f32 = 2.0;
-pub(super) const MARK: f32 = 18.0;
-pub(super) const GIT: f32 = 8.0;
-pub(super) const FOLD: f32 = 14.0;
-pub(super) const TEXT_PAD: f32 = 6.0;
+pub(in crate::paint) const MARK: f32 = 18.0;
+pub(in crate::paint) const GIT: f32 = 8.0;
+pub(in crate::paint) const FOLD: f32 = 14.0;
+pub(in crate::paint) const TEXT_PAD: f32 = 6.0;
 
 /// Ширина колонки номеров строк файла с номерами из `digits` цифр шириной `cell`.
 fn numbers(digits: usize, scale: f32, cell: f32) -> f32 {
@@ -74,12 +80,12 @@ fn numbers(digits: usize, scale: f32, cell: f32) -> f32 {
 }
 
 /// Левый край текста: ширина колонок номеров и знаков.
-pub(super) fn gutter_width(digits: usize, scale: f32, cell: f32) -> f32 {
+pub(in crate::paint) fn gutter_width(digits: usize, scale: f32, cell: f32) -> f32 {
     numbers(digits, scale, cell) + (MARK + GIT + FOLD + TEXT_PAD) * scale
 }
 
 /// Число цифр в номерах строк редактора.
-pub(super) fn digits(editor: &Editor) -> usize {
+pub(in crate::paint) fn digits(editor: &Editor) -> usize {
     editor.buffer().line_count().ilog10() as usize + 1
 }
 
@@ -95,7 +101,10 @@ pub fn cursor_column(editor: &Editor) -> f64 {
 /// Номер первого символа текста из кусков `chunks`, который начинается в ячейке не левее
 /// `cell`, и его ячейка; если такого нет - число символов и ячейка за последним из них. Символ
 /// занимает одну ячейку, таб тянется до ячейки, кратной `TAB_WIDTH`.
-pub(super) fn seek<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (usize, usize) {
+pub(in crate::paint) fn seek<'a>(
+    chunks: impl Iterator<Item = &'a str>,
+    cell: usize,
+) -> (usize, usize) {
     let tab = TAB_WIDTH as usize;
     let mut at = (0, 0);
     for chunk in chunks {
@@ -128,13 +137,13 @@ pub(super) fn seek<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (u
 
 /// Позиция области просмотра в целых пикселях:
 /// первая видимая строка и её часть, ушедшая за верхний край.
-pub(super) fn origin(editor: &Editor, scale: f32) -> (usize, usize) {
+pub(in crate::paint) fn origin(editor: &Editor, scale: f32) -> (usize, usize) {
     rows_from(editor.top(), line_height(scale))
 }
 
 /// Первая видимая строка списка с дробным верхом `top` (в строках высотой `line` пикселей) и
 /// её часть в пикселях, ушедшая за верхний край.
-pub(super) fn rows_from(top: f64, line: usize) -> (usize, usize) {
+pub(in crate::paint) fn rows_from(top: f64, line: usize) -> (usize, usize) {
     let offset = (top * line as f64).round() as usize;
 
     (offset / line, offset % line)
@@ -142,19 +151,19 @@ pub(super) fn rows_from(top: f64, line: usize) -> (usize, usize) {
 
 /// Строка файла на экране: номер, верх, разложенное окно, ширина колонки номеров, сдвиг
 /// текста влево, ширина символа и высота строки.
-pub(super) struct OnScreen<'a> {
-    pub(super) index: usize,
-    pub(super) top: i32,
-    pub(super) row: &'a Row,
-    pub(super) gutter: f32,
-    pub(super) shift: f32,
-    pub(super) cell: f32,
-    pub(super) height: usize,
+pub(in crate::paint) struct OnScreen<'a> {
+    pub(in crate::paint) index: usize,
+    pub(in crate::paint) top: i32,
+    pub(in crate::paint) row: &'a Row,
+    pub(in crate::paint) gutter: f32,
+    pub(in crate::paint) shift: f32,
+    pub(in crate::paint) cell: f32,
+    pub(in crate::paint) height: usize,
 }
 
 impl OnScreen<'_> {
     /// Граница символа `column` от левого края кадра.
-    pub(super) fn stop(&self, column: usize) -> f32 {
+    pub(in crate::paint) fn stop(&self, column: usize) -> f32 {
         self.gutter - self.shift + self.row.stop(column, self.cell)
     }
 }
@@ -163,7 +172,7 @@ impl OnScreen<'_> {
 /// нынешнем виде. При сдвиге окно раскладывается с запасом по краям, чтобы следующий сдвиг его
 /// не раскладывал заново, и с ячейки, кратной ширине таба: от неё шейпер считает позиции табов
 /// так же, как от начала строки.
-pub(super) fn lay_row(
+pub(in crate::paint) fn lay_row(
     rows: &mut HashMap<usize, Row>,
     fonts: &mut FontSystem,
     editor: &Editor,
@@ -237,7 +246,7 @@ fn paint_tokens(
 
 /// Фоны строки под текстом: изменённая строка, плашка свёрнутого (под указателем, `lit`, -
 /// ярче), вхождения поиска, слово-ссылка, выделение.
-pub(super) fn backgrounds(
+pub(in crate::paint) fn backgrounds(
     canvas: &mut Canvas,
     at: &OnScreen,
     (editor, decor): (&Editor, &Decor),
@@ -257,7 +266,7 @@ pub(super) fn backgrounds(
         let (left, right) = plate_span(at, &more, scale);
         let fill = if lit { FILL_ACTIVE } else { FILL_SELECTED };
         let plate = blend(theme.background, theme.text, fill);
-        let inset = super::size(1.0, scale);
+        let inset = crate::paint::size(1.0, scale);
         canvas.round(
             (left, right),
             top + inset as i32,
@@ -294,7 +303,7 @@ pub(super) fn backgrounds(
 }
 
 /// Волны замечаний под строкой; конец за пределом строки - до её конца.
-pub(super) fn underlines(
+pub(in crate::paint) fn underlines(
     canvas: &mut Canvas,
     at: &OnScreen,
     problems: &[(usize, usize, usize, bool)],
@@ -317,12 +326,12 @@ pub(super) fn underlines(
 /// (у строки курсора - цветом `accent`, слева черта), знак перехода между интерфейсом и
 /// реализацией и знак свёртки (вниз - развёрнуто, вправо - свёрнуто); `lit` - знак строки под
 /// указателем.
-pub(super) fn margin(
+pub(in crate::paint) fn margin(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
     at: &OnScreen,
     (editor, decor): (&Editor, &Decor),
-    (theme, icons, lit): (&Theme, &mut super::kit::Rasters, bool),
+    (theme, icons, lit): (&Theme, &mut crate::paint::kit::Rasters, bool),
     scale: f32,
 ) {
     let (index, top, height) = (at.index, at.top, at.height);
@@ -334,7 +343,7 @@ pub(super) fn margin(
     };
     canvas.fill(0.0, at.gutter, top, height, fill);
     let number_color = if current {
-        let thick = super::size(2.0, scale);
+        let thick = crate::paint::size(2.0, scale);
         canvas.fill(0.0, thick as f32, top, height, theme.accent);
 
         theme.accent
@@ -405,7 +414,7 @@ const PLATE_PAD: f32 = 4.0;
 
 /// Левый и правый край плашки свёрнутой строки `at` с подписью `more`: от начала текста
 /// строки до конца подписи. По ним и рисуется плашка, и ищется щелчок по ней.
-pub(super) fn plate_span(at: &OnScreen, more: &str, scale: f32) -> (f32, f32) {
+pub(in crate::paint) fn plate_span(at: &OnScreen, more: &str, scale: f32) -> (f32, f32) {
     let indent = (at.row.source.chars())
         .take_while(|sign| sign.is_whitespace())
         .count();
@@ -428,7 +437,7 @@ fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
     end + NOTE_GAP * cell
 }
 
-pub(super) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
+pub(in crate::paint) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
     let at = (editor.folds())
         .binary_search_by_key(&index, |fold| fold.head)
         .ok()?;
@@ -443,7 +452,7 @@ fn lines_word(count: usize) -> &'static str {
 }
 
 impl Painter {
-    pub(super) fn text(
+    pub(in crate::paint) fn text(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -619,7 +628,7 @@ impl Painter {
     }
 
     /// Левый край текста, при котором разложены строки.
-    pub(super) fn laid_gutter(&self) -> f32 {
+    pub(in crate::paint) fn laid_gutter(&self) -> f32 {
         let (_, scale, digits, cell) = self.rows_for;
 
         gutter_width(digits, scale, cell)
@@ -672,7 +681,7 @@ impl Painter {
     }
 
     /// Строка файла под точкой, положение точки от начала разложенного окна строки и само окно.
-    pub(super) fn row(
+    pub(in crate::paint) fn row(
         &self,
         x: f64,
         y: f64,
@@ -699,7 +708,7 @@ impl Painter {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::paint) mod tests {
     use std::time::Instant;
 
     use pepe_core::{Command, Motion};

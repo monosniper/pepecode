@@ -4,14 +4,14 @@
 
 use std::path::PathBuf;
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
+    chrome::title::shrink,
     kit::{
         Area, Canvas, EmptyItem, Fill, Ghost, Icon, ListRow, Mark, ROW_BUTTON_ROOM, Role, Solid,
         Target, Tip, Under, WelcomeSpot, blend,
     },
     size,
-    title::shrink,
 };
 
 /// Размеры доски при масштабе 1: колонка 680 с полями 24, отступ сверху 48, знак 88, кнопка

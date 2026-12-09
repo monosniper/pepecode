@@ -4,7 +4,7 @@
 //! сеткой в 1-4 колонки, строки 32 в рамке колонкой не шире 760 с полями, кнопками и сегментами.
 //! Подписи - Onest по измеренной ширине.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
     kit::{
         Area, Canvas, FieldSpot, Frame as FieldFrame, Ghost, Icon, Input, Layer, Lift, Look, Role,
@@ -381,7 +381,7 @@ impl Painter {
             width: area.width as f32,
             height: area.height,
         };
-        let (moved, shift) = super::modal::moved(middle, form.shift, window);
+        let (moved, shift) = crate::paint::chrome::modal::moved(middle, form.shift, window);
         let area = Area {
             left: moved.left as usize,
             top: moved.top as usize,
@@ -448,9 +448,9 @@ impl Painter {
             self.hit(canvas, line, target, Role::Item);
             let chosen = index == form.section;
             let fill = match () {
-                _ if chosen => Some(super::on_frame(&theme, super::FILL_SELECTED)),
+                _ if chosen => Some(crate::paint::on_frame(&theme, crate::paint::FILL_SELECTED)),
                 _ if hover == Some(Spot::Section(index)) => {
-                    Some(super::on_frame(&theme, super::FILL_HOVER))
+                    Some(crate::paint::on_frame(&theme, crate::paint::FILL_HOVER))
                 }
                 _ => None,
             };
@@ -574,7 +574,7 @@ impl Painter {
             (x + wide + 8.0 * scale, note_top),
             theme.dim,
         );
-        let grip = super::Rect {
+        let grip = crate::paint::Rect {
             left: 0.0,
             top: 0,
             width: width as f32,
@@ -582,7 +582,7 @@ impl Painter {
         };
         self.hit(canvas, grip, Target::Form(Spot::Head), Role::Drag);
         let side = 24.0 * scale;
-        let close = super::Rect {
+        let close = crate::paint::Rect {
             left: width as f32 - 8.0 * scale - side,
             top: (body as i32 - side as i32) / 2,
             width: side,
@@ -666,7 +666,7 @@ impl Painter {
                 }
                 // Пункт сетки без рамки: под указателем - подложка.
                 if place.framed.is_none() && lit {
-                    let fill = blend(theme.background, theme.text, super::FILL_HOVER);
+                    let fill = blend(theme.background, theme.text, crate::paint::FILL_HOVER);
                     canvas.round((x, x + wide), y, tall, 6.0 * scale, fill);
                 }
                 let (from, to) = control_edges(self, control, right, scale);
@@ -848,7 +848,7 @@ impl Painter {
                     let x = from + index as f32 * half;
                     let hovered = lit && part == Some(step);
                     if hovered {
-                        let fill = blend(theme.inset, theme.text, super::FILL_HOVER);
+                        let fill = blend(theme.inset, theme.text, crate::paint::FILL_HOVER);
                         canvas.round(
                             (x + 2.0 * scale, x + half - 2.0 * scale),
                             top + 2 * ring as i32,
@@ -907,7 +907,7 @@ impl Painter {
                             theme.text
                         }
                         _ if hovered => {
-                            let fill = blend(theme.inset, theme.text, super::FILL_HOVER);
+                            let fill = blend(theme.inset, theme.text, crate::paint::FILL_HOVER);
                             canvas.round((left, right), y, inner, 4.0 * scale, fill);
                             theme.text
                         }

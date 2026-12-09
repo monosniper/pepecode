@@ -1,7 +1,7 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа. Рамку окна рисует сам
 //! редактор.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
     kit::{Canvas, Ghost, Icon, Role, Size, Target, blend},
 };
@@ -36,7 +36,7 @@ pub enum Button {
 const WINDOW: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
 
 pub(crate) fn title_height(scale: f32) -> usize {
-    super::size(HEIGHT, scale)
+    crate::paint::size(HEIGHT, scale)
 }
 
 /// Что написано на кнопках проекта и ветки; пустое имя - кнопки нет.
@@ -95,7 +95,7 @@ impl Painter {
             self.favicon_scaled = Some((side, shrink(picture, side)));
         }
         let [project, branch] = self.heading_places(scale, heading);
-        let button = super::size(BUTTON, scale);
+        let button = crate::paint::size(BUTTON, scale);
         let button_top = (height as i32 - button as i32) / 2;
         for (place, kind) in [(project, Button::Project), (branch, Button::Branch)] {
             if place.1 > place.0 {
@@ -168,13 +168,13 @@ impl Painter {
                 theme.muted,
             );
         }
-        let round = super::size(ROUND, scale);
+        let round = crate::paint::size(ROUND, scale);
         let round_top = (height as i32 - round as i32) / 2;
         for (index, button) in WINDOW.into_iter().enumerate() {
             let center = window_center(index, width, scale);
             let alpha = match hovered == Some(button) {
-                true => super::FILL_ACTIVE,
-                false => super::FILL_HOVER,
+                true => crate::paint::FILL_ACTIVE,
+                false => crate::paint::FILL_HOVER,
             };
             let half = round as f32 / 2.0;
             let place = Rect {
@@ -184,7 +184,7 @@ impl Painter {
                 height: round,
             };
             self.hit(canvas, place, Target::Title(button), Role::Button);
-            let fill = super::on_frame(&theme, alpha);
+            let fill = crate::paint::on_frame(&theme, alpha);
             canvas.round((center - half, center + half), round_top, round, half, fill);
             let color = if hovered == Some(button) {
                 theme.text
@@ -213,7 +213,7 @@ fn window_center(index: usize, width: usize, scale: f32) -> f32 {
 
 /// Картинка, уменьшенная до квадрата `side`: каждый пиксель - среднее по своему участку
 /// исходной картинки с учётом прозрачности. Пиксели 0xAARRGGBB.
-pub(super) fn shrink(picture: &Picture, side: usize) -> Vec<u32> {
+pub(in crate::paint) fn shrink(picture: &Picture, side: usize) -> Vec<u32> {
     let mut pixels = Vec::with_capacity(side * side);
     for y in 0..side {
         let rows = y * picture.height / side
@@ -269,7 +269,7 @@ mod tests {
         };
         let (width, height) = (1000, title_height(1.0));
         let mut pixels = vec![0; width * height];
-        let area = super::super::Area {
+        let area = crate::paint::Area {
             left: 0,
             top: 0,
             width,

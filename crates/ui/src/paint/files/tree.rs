@@ -7,25 +7,25 @@ use std::{
 
 use pepe_core::Tree;
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
+    editor::layout::SPACE,
     kit::{
         Area, Canvas, FieldSpot, Frame, Ghost, Icon, Input, ListRow, Look, Mark, Role, Size,
         Target, Tip, Under, visible_rows,
     },
-    layout::SPACE,
 };
 
 /// Место значка в строке и промежуток после значка или стрелки.
 const ICON: f32 = 16.0;
-pub(super) const GAP: f32 = 6.0;
+pub(in crate::paint) const GAP: f32 = 6.0;
 /// Буква git-состояния в строке дерева: место и отступ от правого края строки.
 const GIT: f32 = 12.0;
 const GIT_RIGHT: f32 = 8.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.
 const BUTTON: f32 = 24.0;
 /// Полоска спрятанной панели файлов у левого края окна.
-pub(super) const RAIL: f32 = 30.0;
+pub(in crate::paint) const RAIL: f32 = 30.0;
 const SEGMENT_PAD: f32 = 8.0;
 /// Надпись кнопки настроек в подвале панели.
 const SETTINGS: &str = "Настройки";
@@ -39,12 +39,12 @@ pub fn tree_page(height: usize, scale: f32) -> f64 {
 
 /// Высота строки дерева, списка и шапки панели (`size-row`).
 pub fn row_height(scale: f32) -> usize {
-    super::size(super::ROW, scale)
+    crate::paint::size(crate::paint::ROW, scale)
 }
 
 /// Высота подвала панели (`size-head`).
 pub fn footer_height(scale: f32) -> usize {
-    super::size(super::HEAD, scale)
+    crate::paint::size(crate::paint::HEAD, scale)
 }
 
 impl Painter {
@@ -62,7 +62,7 @@ impl Painter {
             0 | 1 => String::new(),
             _ => format!("и ещё {}", count - 1),
         };
-        let canvas = &mut canvas.above(super::Layer::Over);
+        let canvas = &mut canvas.above(crate::paint::Layer::Over);
         self.chip(
             canvas,
             scale,
@@ -80,8 +80,8 @@ impl Painter {
         if rail.width == 0 {
             return;
         }
-        let side = super::size(BUTTON, scale);
-        let space = super::size(SPACE, scale);
+        let side = crate::paint::size(BUTTON, scale);
+        let space = crate::paint::size(SPACE, scale);
         let left = rail.left as f32 + (rail.width.saturating_sub(side) / 2) as f32;
         let place = |top: usize| Rect {
             left,
@@ -197,7 +197,7 @@ impl Painter {
         let row_height = row_height(scale);
         let row_left = SPACE * scale;
         let place = (row_left, width as f32 - row_left);
-        let hair = super::on_frame(&theme, HAIR);
+        let hair = crate::paint::on_frame(&theme, HAIR);
         let step = (ICON + GAP) * scale;
         let total = tree.nodes().len() + edit.map_or(0, |edit| edit.extra());
         for (line, top) in visible_rows(tree.top(), row_height, height, total) {
@@ -333,7 +333,7 @@ impl Painter {
             // Файл с замечаниями и каталоги над ним подчёркнуты волной.
             if let Some(color) = self.wave_color(&node.path, node.dir) {
                 let bottom = text_top + Face::Body.line(scale) as i32;
-                super::wave(canvas, text_left, text_left + named, bottom, scale, color);
+                crate::paint::wave(canvas, text_left, text_left + named, bottom, scale, color);
             }
         }
     }
@@ -347,8 +347,11 @@ impl Painter {
         (left, right, top): (f32, f32, i32),
         edit: TreeEdit,
     ) {
-        let (row, inline) = (row_height(scale), super::size(super::INLINE, scale));
-        let pad = super::FIELD_PAD * scale;
+        let (row, inline) = (
+            row_height(scale),
+            crate::paint::size(crate::paint::INLINE, scale),
+        );
+        let pad = crate::paint::FIELD_PAD * scale;
         let spot = FieldSpot {
             rect: Rect {
                 left,
@@ -509,9 +512,9 @@ impl Painter {
     pub fn header(&mut self, canvas: &mut Canvas, scale: f32, head: Head) {
         let theme = self.theme;
         let width = canvas.area.width;
-        let height = super::size(super::HEAD, scale);
+        let height = crate::paint::size(crate::paint::HEAD, scale);
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
-        let side = super::size(BUTTON, scale);
+        let side = crate::paint::size(BUTTON, scale);
         let top = (height - side) as i32 / 2;
         // Переключатель из одного варианта не показывается.
         let shown = if head.segments.len() > 1 {
@@ -597,10 +600,10 @@ impl Painter {
         let footer = footer_height(scale);
         let top = height.saturating_sub(footer) as i32;
         canvas.fill(0.0, width as f32, top, footer, theme.chrome);
-        let hair = super::on_frame(&theme, HAIR);
-        canvas.fill(0.0, width as f32, top, super::size(1.0, scale), hair);
+        let hair = crate::paint::on_frame(&theme, HAIR);
+        canvas.fill(0.0, width as f32, top, crate::paint::size(1.0, scale), hair);
         let (left, right) = self.footer_button(scale);
-        let side = super::size(BUTTON, scale);
+        let side = crate::paint::size(BUTTON, scale);
         let button_top = top + (footer as i32 - side as i32) / 2;
         let ghost = Ghost {
             rect: Rect {
@@ -631,7 +634,8 @@ impl Painter {
 mod tests {
     use pepe_core::Entry;
 
-    use super::{super::tests::editor, *};
+    use super::*;
+    use crate::paint::tests::editor;
     use crate::theme::Theme;
 
     const BACKGROUND: u32 = Theme::DARK.background;

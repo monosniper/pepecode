@@ -1,15 +1,15 @@
 //! Раскладка окна на части: панель, острова двух панелей редактора на раме, рама между ними,
 //! граница с подписью ширины.
 
-use super::{
+use crate::paint::{
     Face, Painter,
+    editor::tabs::tabs_height,
+    files::tree::RAIL,
     kit::{Area, Canvas},
-    tabs::tabs_height,
-    tree::RAIL,
 };
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
-pub(super) const SPACE: f32 = 6.0;
+pub(in crate::paint) const SPACE: f32 = 6.0;
 /// Отступ над первой строкой текста на листе редактора.
 const SHEET_TOP: f32 = 6.0;
 /// Скругление нижних углов листа редактора (`radius-sheet`).
@@ -69,7 +69,7 @@ impl Layout {
         if self.preview.width == 0 {
             return self;
         }
-        let gap = super::size(SPACE, scale).min(self.pane.width);
+        let gap = crate::paint::size(SPACE, scale).min(self.pane.width);
         let aside = self.preview.width;
         self.tabs.width -= aside + gap;
         self.sheet.width -= aside + gap;
@@ -90,7 +90,7 @@ impl Layout {
     pub fn with_view_bar(mut self, scale: f32) -> Self {
         let top = self.sheet.top;
         let bottom = self.pane.top + self.pane.height;
-        let height = super::size(super::VIEW_BAR, scale).min(bottom - top);
+        let height = crate::paint::size(crate::paint::VIEW_BAR, scale).min(bottom - top);
         self.bar = Area {
             left: self.pane.left,
             top,
@@ -121,13 +121,13 @@ pub fn layout(
     preview: f32,
     halves: Option<Halves>,
 ) -> Layout {
-    let title = super::title_height(scale).min(height);
-    let status = super::size(super::STATUS, scale).min(height - title);
+    let title = crate::paint::title_height(scale).min(height);
+    let status = crate::paint::size(crate::paint::STATUS, scale).min(height - title);
     let middle = height - title - status;
-    let gap = super::size(SPACE, scale);
+    let gap = crate::paint::size(SPACE, scale);
     let panel = ((panel * scale) as usize).min(width / 2);
     let rail = match panel == 0 && rail {
-        true => super::size(RAIL, scale).min(width / 2),
+        true => crate::paint::size(RAIL, scale).min(width / 2),
         false => 0,
     };
     let island = match (panel, rail) {
@@ -152,7 +152,7 @@ pub fn layout(
         None => (island, room, (0, 0)),
     };
     let tabs = tabs_height(scale, tab_rows).min(middle);
-    let pad = super::size(SHEET_TOP, scale).min(middle - tabs);
+    let pad = crate::paint::size(SHEET_TOP, scale).min(middle - tabs);
     let below = middle - tabs - pad;
     let blame = ((blame * scale) as usize).min(room / 2);
     // Предпросмотр Markdown занимает долю `preview` места редактора справа.
@@ -288,7 +288,10 @@ impl Painter {
             Grip::Lit => theme.strong,
             Grip::Drag => theme.dim,
         };
-        let (line, inset) = (super::size(2.0, scale), super::size(12.0, scale));
+        let (line, inset) = (
+            crate::paint::size(2.0, scale),
+            crate::paint::size(12.0, scale),
+        );
         let x = (left + gap.saturating_sub(line) / 2) as f32;
         let tall = height.saturating_sub(2 * inset);
         canvas.round(
@@ -301,7 +304,7 @@ impl Painter {
         let Some((width, hint)) = tip else {
             return;
         };
-        let tall = super::size(super::kit::CHIP, scale) as i32;
+        let tall = crate::paint::size(crate::paint::kit::CHIP, scale) as i32;
         let at = (
             (left as f32 + 12.0 * scale),
             (top + height / 2) as i32 - tall / 2,

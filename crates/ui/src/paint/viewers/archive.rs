@@ -1,7 +1,7 @@
 //! Вкладка архива: карточка (значок, имя, сведения, кнопка распаковки) и таблица файлов
 //! с шапкой "Имя / Размер".
 
-use super::{
+use crate::paint::{
     Face, Notice, Painter, Rect,
     kit::{Area, BADGE, Canvas, Fill, Icon, Role, Size, Solid, Target, visible_rows},
     row_height, size,

@@ -2,12 +2,12 @@
 
 use pepe_core::Editor;
 
-use super::{
+use crate::blame::{Blames, date};
+use crate::paint::{
     Face, Painter,
     kit::{Area, Canvas, blend},
     line_height,
 };
-use crate::blame::{Blames, date};
 
 /// Отступы подписей от краёв колонки и между автором и датой.
 const PAD: f32 = 6.0;
@@ -43,7 +43,7 @@ impl Painter {
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
         let line_height = line_height(scale);
-        let (first, hidden) = super::rows_from(top, line_height);
+        let (first, hidden) = crate::paint::rows_from(top, line_height);
         let rows = (height + hidden).div_ceil(line_height);
         let pad = PAD * scale;
         let shown = (first..(first + rows).min(editor.rows())).map(|row| editor.line_at(row));
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn every_line_of_one_commit_is_signed() {
         let mut painter = Painter::new();
-        let editor = super::super::tests::editor("signed", "a\nb\nc\n");
+        let editor = crate::paint::tests::editor("signed", "a\nb\nc\n");
         let written = std::sync::Arc::new(crate::blame::Blame {
             author: "Мария Котова".into(),
             time: 0,
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn line_without_blame_has_no_tint() {
         let mut painter = Painter::new();
-        let editor = super::super::tests::editor("untinted", "a\nb\nc");
+        let editor = crate::paint::tests::editor("untinted", "a\nb\nc");
         let at = |time| {
             Some(std::sync::Arc::new(crate::blame::Blame {
                 author: "Мария Котова".into(),

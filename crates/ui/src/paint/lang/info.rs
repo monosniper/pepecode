@@ -1,7 +1,7 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, код с подсветкой и описание по
 //! разметке Markdown.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect, draw_slanted, draw_tinted,
     kit::{Canvas, Icon, Layer, Lift, Role, Size, Target},
     size,
@@ -42,7 +42,7 @@ struct CodeLine {
 
 /// Вид куска описания.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Look {
+pub(in crate::paint) enum Look {
     Plain,
     Strong,
     Italic,
@@ -55,23 +55,23 @@ pub(super) enum Look {
 
 /// Начертания и отступы описания при масштабе 1.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Prose {
-    pub(super) body: Face,
-    pub(super) strong: Face,
-    pub(super) code: Face,
+pub(in crate::paint) struct Prose {
+    pub(in crate::paint) body: Face,
+    pub(in crate::paint) strong: Face,
+    pub(in crate::paint) code: Face,
     /// Отступ пункта списка со знаком и с номером на уровень вложенности.
-    pub(super) bullet: f32,
-    pub(super) number: f32,
+    pub(in crate::paint) bullet: f32,
+    pub(in crate::paint) number: f32,
     /// Поле подложки кода в строке слева и справа.
-    pub(super) pad: f32,
+    pub(in crate::paint) pad: f32,
     /// Поле блока кода слева и справа.
-    pub(super) block: f32,
+    pub(in crate::paint) block: f32,
     /// Зазор между первой ячейкой строки таблицы и остальными.
-    pub(super) cell: f32,
+    pub(in crate::paint) cell: f32,
 }
 
 impl Prose {
-    pub(super) fn face(&self, look: &Look) -> Face {
+    pub(in crate::paint) fn face(&self, look: &Look) -> Face {
         match look {
             Look::Strong => self.strong,
             Look::Code | Look::Block => self.code,
@@ -94,19 +94,19 @@ const CARD: Prose = Prose {
 
 /// Цвета описания: обычный и полужирный текст, подложка кода в строке.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Ink {
-    pub(super) plain: u32,
-    pub(super) strong: u32,
-    pub(super) fill: u32,
+pub(in crate::paint) struct Ink {
+    pub(in crate::paint) plain: u32,
+    pub(in crate::paint) strong: u32,
+    pub(in crate::paint) fill: u32,
 }
 
 /// Кусок строки описания: текст, вид, начертание и левый край от начала строки.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Piece {
-    pub(super) text: String,
-    pub(super) look: Look,
-    pub(super) face: Face,
-    pub(super) x: f32,
+pub(in crate::paint) struct Piece {
+    pub(in crate::paint) text: String,
+    pub(in crate::paint) look: Look,
+    pub(in crate::paint) face: Face,
+    pub(in crate::paint) x: f32,
 }
 
 /// Строки блока описания, набираемые по словам: левый край и правая граница набора.
@@ -348,7 +348,7 @@ impl Painter {
     /// строки таблицы - первая ячейка колонкой по самой широкой в таблице, остальные правее
     /// неё; слова по измеренной ширине, слово шире строки - по знакам. Строка заголовка
     /// таблицы без текста пропускается.
-    pub(super) fn lay_blocks(
+    pub(in crate::paint) fn lay_blocks(
         &mut self,
         source: &str,
         room: f32,
@@ -438,7 +438,12 @@ impl Painter {
 
     /// Раскладывает описание `source` (Markdown) на строки не шире `room`: блоки через
     /// пустую строку, пункты списка и строки таблицы подряд.
-    pub(super) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
+    pub(in crate::paint) fn lay_doc(
+        &mut self,
+        source: &str,
+        room: f32,
+        scale: f32,
+    ) -> Vec<Vec<Piece>> {
         let mut lines: Vec<Vec<Piece>> = Vec::new();
         let mut was_tight = false;
         for (kind, block) in self.lay_blocks(source, room, scale, CARD) {
@@ -564,7 +569,7 @@ impl Painter {
             return;
         }
         let away = ((AWAY * scale) as i32, MARGIN * scale);
-        let rect = super::kit::anchor(scale, at, (width, height), canvas.area, away);
+        let rect = crate::paint::kit::anchor(scale, at, (width, height), canvas.area, away);
         let Rect { left, top, .. } = rect;
         self.float(canvas, scale, rect, Lift::Low);
         self.hit(canvas, rect, Target::Info, Role::Area);
@@ -615,7 +620,7 @@ impl Painter {
                     for (index, row) in code.iter().enumerate() {
                         let top = part_top + pad_y as i32 + (index * mono) as i32;
                         let tint = Some((row.colors.as_slice(), 0, &theme));
-                        let laid = super::kit::label(
+                        let laid = crate::paint::kit::label(
                             &mut self.labels,
                             &mut self.fonts,
                             Face::Mono,
@@ -630,7 +635,7 @@ impl Painter {
                     let ink = Ink {
                         plain: theme.muted,
                         strong: theme.text,
-                        fill: self.on_raised(super::FILL_ACTIVE),
+                        fill: self.on_raised(crate::paint::FILL_ACTIVE),
                     };
                     for (index, pieces) in lines.iter().enumerate() {
                         let row = part_top + pad_y as i32 + (index * body) as i32;
@@ -647,7 +652,7 @@ impl Painter {
     /// Рисует кусок описания `piece` в строке с левым краем, верхом и высотой `at` начертаниями
     /// `prose` цветами `ink`. Ссылка встаёт в ссылки кадра с первой строкой докблока `doc`
     /// (у описания подсказки его нет) и оставляет место в карте кадра для щелчка.
-    pub(super) fn doc_piece(
+    pub(in crate::paint) fn doc_piece(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -662,7 +667,7 @@ impl Painter {
         let text = piece.text.trim_end();
         let mut x = left + piece.x;
         let top = face.centered(row, line, scale);
-        let laid = super::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
+        let laid = crate::paint::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
         let width = laid.width;
         let (color, slant) = match &piece.look {
             Look::Plain => (ink.plain, ROMAN),
@@ -684,7 +689,7 @@ impl Painter {
             );
             x += pad;
         }
-        let laid = super::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
+        let laid = crate::paint::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
         draw_slanted(
             canvas,
             (&mut self.fonts, &mut self.glyphs),

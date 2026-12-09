@@ -1,13 +1,13 @@
 //! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
-use super::{
+use crate::paint::{
     Face, Painter, Rect,
+    chrome::welcome::FORGET_TIP,
     kit::{
         self, Area, Canvas, FOOT, Ghost, Icon, Layer, Lift, ListRow, Mark, NOTHING,
         ROW_BUTTON_ROOM, Role, Target, Under, list_part, visible_rows,
     },
     size,
-    welcome::FORGET_TIP,
 };
 use crate::syntax::Span;
 
@@ -169,7 +169,7 @@ impl Painter {
         };
         let width = width.min(area.width as f32);
         let height = (above + below) as usize + shown * row;
-        let rect = super::kit::anchor(scale, view.at, (width, height), area, (0, 0.0));
+        let rect = crate::paint::kit::anchor(scale, view.at, (width, height), area, (0, 0.0));
         let Rect { left, top, .. } = rect;
         // Переключатели - справа в шапке, по порядку слева направо.
         let mut filters = Vec::new();
@@ -475,7 +475,7 @@ impl Painter {
 
     /// Подчёркивает розовой чертой символы `marks` подписи `text` начертания `face`, написанной
     /// от точки `at` (верх строки начертания).
-    pub(super) fn underline(
+    pub(in crate::paint) fn underline(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -551,7 +551,7 @@ mod tests {
         assert_eq!(row((120.0, list + 0.5 * line)), spot(PopupSpot::Row(0)));
         assert_eq!(row((120.0, list + 2.5 * line)), spot(PopupSpot::Row(2)));
         // Отступ над первой строкой - поверхность списка; выше и левее - мимо.
-        let float = Some((Target::Zone(super::super::Zone::Float), Layer::Popup));
+        let float = Some((Target::Zone(crate::paint::Zone::Float), Layer::Popup));
         assert_eq!(row((120.0, 51.0)), float);
         assert_eq!(row((120.0, 40.0)), None);
         assert_eq!(row((10.0, 60.0)), None);
