@@ -2,6 +2,7 @@
 //! каталоге проекта. Сам файл вкладки не трогается. Файл восстановления: исходный путь, время
 //! сбоя (секунды UTC) и текст, по строке на путь и время.
 
+use crate::text::{Text, t};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -26,7 +27,7 @@ fn file_of(dir: &Path, path: &Path) -> PathBuf {
 /// Пишет текст `text` файла `path` в каталог восстановления `dir`.
 pub fn write(dir: &Path, path: &Path, text: &str) -> io::Result<()> {
     let Some(shown) = path.to_str().filter(|path| !path.contains('\n')) else {
-        return Err(io::Error::other("путь не записывается строкой"));
+        return Err(io::Error::other(t(Text::PathNotString)));
     };
     fs::create_dir_all(dir)?;
     let now = SystemTime::now()

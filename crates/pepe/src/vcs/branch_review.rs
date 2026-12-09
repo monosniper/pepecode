@@ -7,6 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use crate::text::{Text, t};
 use crate::{
     infra::process::LOCAL,
     vcs::git::{self, Review},
@@ -14,11 +15,11 @@ use crate::{
 
 /// Шаги подготовки просмотра, по порядку: их номера приходят событием `Step`.
 pub const STEPS: [&str; 5] = [
-    "нахожу репозиторий",
-    "спрашиваю сервер об основной ветке",
-    "получаю ветку с сервера",
-    "раскладываю файлы в отдельный каталог",
-    "считаю изменения",
+    t(Text::StepRepository),
+    t(Text::StepMainBranch),
+    t(Text::StepFetch),
+    t(Text::StepWorktree),
+    t(Text::StepDiff),
 ];
 
 /// Срок на команду git, идущую в сеть.
@@ -45,11 +46,11 @@ pub fn prepare(
     target: &Target,
     step: &dyn Fn(usize),
 ) -> Result<(PathBuf, Option<String>, String), String> {
-    let cache = crate::platform::cache().ok_or("не найден каталог кэша: не задан HOME")?;
+    let cache = crate::platform::cache().ok_or(t(Text::NoCacheDir))?;
     step(0);
     let (repository, reference, name) = match target {
         Target::Branch(branch) => {
-            let root = root.ok_or("ветку показывает открытый проект")?;
+            let root = root.ok_or(t(Text::BranchNeedsProject))?;
 
             (
                 root.to_owned(),
@@ -110,7 +111,7 @@ pub fn prepare(
     if place.join(".git").exists() {
         git::run(&place, &["checkout", "--detach", &head], NETWORK)?;
     } else {
-        let parent = place.parent().ok_or("у каталога кэша нет родителя")?;
+        let parent = place.parent().ok_or(t(Text::CacheNoParent))?;
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         git::run(
             &repository,

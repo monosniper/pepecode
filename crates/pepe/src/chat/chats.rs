@@ -11,6 +11,7 @@ use std::{
 use pepe_core::Command;
 
 use crate::chat::{self, Chat, Told};
+use crate::text::{Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
@@ -151,7 +152,7 @@ impl App {
             }
             Told::Ended => {
                 if self.hang_up(script) {
-                    self.say("чат Claude завершился: следующее сообщение в его вкладке запустит его заново".into());
+                    self.say(t(Text::ChatEnded).into());
                 }
             }
         }
@@ -256,7 +257,7 @@ impl App {
             return;
         }
         if chats.is_empty() {
-            return self.say("сохранённых чатов нет".into());
+            return self.say(t(Text::NoSavedChats).into());
         }
         self.offer(chats);
         self.focus(true);

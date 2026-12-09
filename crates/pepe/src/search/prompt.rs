@@ -16,6 +16,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
@@ -68,15 +69,15 @@ impl Ask {
     /// Подпись строки ввода в строке статуса или заголовок её окошка.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Ask::Find => "Найти",
-            Ask::Grep => "Найти в проекте",
-            Ask::File => "Файл",
-            Ask::Branch => "Показать ветку",
-            Ask::Checkout => "Переключить ветку",
-            Ask::Review => "Ссылка на merge request или pull request (Ctrl+V)",
+            Ask::Find => t(Text::AskFind),
+            Ask::Grep => t(Text::AskGrep),
+            Ask::File => t(Text::AskFile),
+            Ask::Branch => t(Text::AskBranch),
+            Ask::Checkout => t(Text::AskCheckout),
+            Ask::Review => t(Text::AskReview),
             Ask::Chat => "Claude",
-            Ask::Gitlab => "Узел GitLab, например git.example.ru",
-            Ask::Create | Ask::Rename => "Имя",
+            Ask::Gitlab => t(Text::AskGitlab),
+            Ask::Create | Ask::Rename => t(Text::Name),
         }
     }
 }
@@ -336,7 +337,7 @@ impl App {
                 self.dismiss();
                 match git::review(&link) {
                     Some(review) => self.view(Target::Review(review)),
-                    None => self.say("не похоже на ссылку merge request или pull request".into()),
+                    None => self.say(t(Text::NotReviewLink).into()),
                 }
             }
             Some(Ask::Checkout) => {
@@ -586,9 +587,7 @@ impl App {
             return;
         }
         if cut {
-            self.say(format!(
-                "в проекте без git больше {WALKED} файлов: ищутся только первые"
-            ));
+            self.say(Phrase::WalkLimit(WALKED).to_string());
         }
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
         let changed = *self.find.files != files;
@@ -903,16 +902,16 @@ impl Finder {
     pub(crate) fn hit_heading(&self) -> (&'static str, String) {
         let typed = (self.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
         let empty = match (self.files.is_empty(), typed) {
-            (true, _) => "читаю список файлов…",
-            (false, false) => "имя файла или его части: SesLoTe",
-            (false, true) => "ничего не найдено",
+            (true, _) => t(Text::ReadingFileList),
+            (false, false) => t(Text::FileNameHint),
+            (false, true) => t(Text::NothingFound),
         };
         let files = self.files.len();
-        let total = format!(
-            "{} из {files} {}",
-            self.hits.len(),
-            crate::infra::util::plural(files, ["файла", "файлов", "файлов"])
-        );
+        let total = Phrase::OfFiles {
+            found: self.hits.len(),
+            files,
+        }
+        .to_string();
 
         (empty, total)
     }
