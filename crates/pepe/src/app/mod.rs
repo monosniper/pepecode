@@ -222,7 +222,11 @@ impl App {
             }
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
             Event::Checked(checked) => return self.checked(checked),
-            Event::Informed(id, info) => return self.informed(id, info),
+            Event::Informed(id, info) => {
+                if !self.lang.informed(id, info) {
+                    return;
+                }
+            }
             Event::Files(root, files, cut) => return self.files(&root, files, cut),
             Event::Blamed(path, asked, lines) => return self.blamed(path, asked, lines),
             Event::Resumed(resume) => return self.resume(resume),

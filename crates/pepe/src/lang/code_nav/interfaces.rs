@@ -21,7 +21,8 @@ impl App {
     /// по ним у методов, реализующих метод интерфейса, встаёт знак перехода к нему. Об
     /// интерфейсе спрашивается один раз; сервер, который не готов, спросят позже.
     pub(crate) fn resolve(&mut self, path: &Path) {
-        self.raise(path);
+        self.lang.raise(path);
+        self.redraw();
         let heirs = self.lang.known.get(path).map(|parsed| &parsed.heirs);
         let (Some(index), Some(heirs)) = (self.tabs.index_of(path), heirs) else {
             return;
@@ -61,41 +62,6 @@ impl App {
                 .parents
                 .insert((path.to_owned(), interface), None);
         }
-    }
-
-    /// Пересчитывает знаки перехода к методу интерфейса у методов файла `path` по тому, что
-    /// известно об интерфейсах его классов.
-    pub(crate) fn raise(&mut self, path: &Path) {
-        let heirs = (self.lang.known.get(path))
-            .map(|parsed| parsed.heirs.as_slice())
-            .unwrap_or_default();
-        let ups = heirs.iter().filter_map(|heir| {
-            let (line, method, interface) =
-                (&heir.method.line, &heir.method_name, &heir.interface_name);
-            let (target, methods) = self
-                .lang
-                .defs
-                .parents
-                .get(&(path.to_owned(), interface.clone()))?
-                .as_ref()?;
-            let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
-
-            Some(crate::lang::text_analysis::Up {
-                line: *line,
-                file: target.clone(),
-                at: Cursor {
-                    line: *row,
-                    column: *column,
-                },
-            })
-        });
-        let ups: Vec<_> = ups.collect();
-        let parsed = self.lang.known.entry(path.to_owned()).or_default();
-        let mut lines: Vec<usize> = ups.iter().map(|up| up.line).collect();
-        lines.sort_unstable();
-        parsed.up_lines = std::sync::Arc::new(lines);
-        parsed.ups = ups;
-        self.redraw();
     }
 
     /// Место интерфейса `interface`, названного в файле `file`: его методы читаются в фоне,
@@ -163,7 +129,43 @@ impl App {
             .defs
             .parents
             .insert((file.clone(), interface), Some(parent));
-        self.raise(&file);
+        self.lang.raise(&file);
+        self.redraw();
+    }
+}
+
+impl crate::lang::Lang {
+    /// Пересчитывает знаки перехода к методу интерфейса у методов файла `path` по тому, что
+    /// известно об интерфейсах его классов.
+    pub(crate) fn raise(&mut self, path: &Path) {
+        let heirs = (self.known.get(path))
+            .map(|parsed| parsed.heirs.as_slice())
+            .unwrap_or_default();
+        let ups = heirs.iter().filter_map(|heir| {
+            let (line, method, interface) =
+                (&heir.method.line, &heir.method_name, &heir.interface_name);
+            let (target, methods) = self
+                .defs
+                .parents
+                .get(&(path.to_owned(), interface.clone()))?
+                .as_ref()?;
+            let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
+
+            Some(crate::lang::text_analysis::Up {
+                line: *line,
+                file: target.clone(),
+                at: Cursor {
+                    line: *row,
+                    column: *column,
+                },
+            })
+        });
+        let ups: Vec<_> = ups.collect();
+        let parsed = self.known.entry(path.to_owned()).or_default();
+        let mut lines: Vec<usize> = ups.iter().map(|up| up.line).collect();
+        lines.sort_unstable();
+        parsed.up_lines = std::sync::Arc::new(lines);
+        parsed.ups = ups;
     }
 }
 

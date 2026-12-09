@@ -138,20 +138,6 @@ impl App {
         });
     }
 
-    /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
-    pub(crate) fn informed(&mut self, id: u64, info: Info) {
-        // Разросшийся кэш сбрасывается целиком.
-        if self.lang.hint.infos.len() > 500 {
-            self.lang.hint.infos.clear();
-        }
-        let key = (info.file.clone(), info.revision, info.word);
-        self.lang.hint.infos.insert(key, Arc::clone(&info.lines));
-        if id == self.lang.hint.linger_id && self.lang.hint.lingering == Some(info.word) {
-            self.lang.hint.info = Some(info);
-            self.redraw();
-        }
-    }
-
     /// Ключ кэша подсказок: файл показанной вкладки, номер его текста и слово.
     fn info_key(&self, word: Word) -> Option<(PathBuf, u64, Word)> {
         let buffer = self.tabs.shown()?.buffer();
@@ -169,6 +155,25 @@ impl App {
         if self.lang.hint.info.take().is_some() {
             self.redraw();
         }
+    }
+}
+
+impl crate::lang::Lang {
+    /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
+    /// `true` - показывается.
+    pub(crate) fn informed(&mut self, id: u64, info: Info) -> bool {
+        // Разросшийся кэш сбрасывается целиком.
+        if self.hint.infos.len() > 500 {
+            self.hint.infos.clear();
+        }
+        let key = (info.file.clone(), info.revision, info.word);
+        self.hint.infos.insert(key, Arc::clone(&info.lines));
+        let shown = id == self.hint.linger_id && self.hint.lingering == Some(info.word);
+        if shown {
+            self.hint.info = Some(info);
+        }
+
+        shown
     }
 }
 
