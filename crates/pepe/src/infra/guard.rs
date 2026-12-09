@@ -144,16 +144,19 @@ mod tests {
         let (asks, queue) = std::sync::mpsc::channel::<u32>();
         let (done, results) = std::sync::mpsc::channel();
         let worker = spawn_lasting("тест", move || {
-            for ask in queue.try_iter() {
+            // Просьбы кончились и очередь закрыта: поток завершается.
+            for ask in queue.iter() {
                 assert_ne!(ask, 1, "просьба 1 роняет поток");
                 done.send(ask).unwrap();
             }
-            // Очередь пуста: поток завершается.
         });
         for ask in [2, 1, 3] {
             asks.send(ask).unwrap();
         }
+        drop(asks);
+        let wait = Duration::from_secs(10);
+        assert_eq!(results.recv_timeout(wait), Ok(2));
+        assert_eq!(results.recv_timeout(wait), Ok(3));
         worker.join().unwrap();
-        assert_eq!(results.try_iter().collect::<Vec<_>>(), [2, 3]);
     }
 }
