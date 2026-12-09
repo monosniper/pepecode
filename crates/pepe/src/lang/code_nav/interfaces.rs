@@ -22,7 +22,7 @@ impl App {
     /// интерфейсе спрашивается один раз; сервер, который не готов, спросят позже.
     pub(crate) fn resolve(&mut self, path: &Path) {
         self.raise(path);
-        let heirs = self.known.get(path).map(|parsed| &parsed.heirs);
+        let heirs = self.lang.known.get(path).map(|parsed| &parsed.heirs);
         let (Some(index), Some(heirs)) = (self.tab_of(path), heirs) else {
             return;
         };
@@ -44,7 +44,7 @@ impl App {
                 &heir.interface_name,
             );
             let key = (path.to_owned(), interface.clone());
-            if self.defs.parents.contains_key(&key) || asked.contains(interface) {
+            if self.lang.defs.parents.contains_key(&key) || asked.contains(interface) {
                 continue;
             }
             asked.push(interface.clone());
@@ -56,27 +56,31 @@ impl App {
             send(service, question);
         }
         for interface in asked {
-            self.defs.parents.insert((path.to_owned(), interface), None);
+            self.lang
+                .defs
+                .parents
+                .insert((path.to_owned(), interface), None);
         }
     }
 
     /// Пересчитывает знаки перехода к методу интерфейса у методов файла `path` по тому, что
     /// известно об интерфейсах его классов.
     pub(crate) fn raise(&mut self, path: &Path) {
-        let heirs = (self.known.get(path))
+        let heirs = (self.lang.known.get(path))
             .map(|parsed| parsed.heirs.as_slice())
             .unwrap_or_default();
         let ups = heirs.iter().filter_map(|heir| {
             let (line, method, interface) =
                 (&heir.method.line, &heir.method_name, &heir.interface_name);
             let (target, methods) = self
+                .lang
                 .defs
                 .parents
                 .get(&(path.to_owned(), interface.clone()))?
                 .as_ref()?;
             let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
 
-            Some(crate::editor::text_analysis::Up {
+            Some(crate::lang::text_analysis::Up {
                 line: *line,
                 file: target.clone(),
                 at: Cursor {
@@ -86,7 +90,7 @@ impl App {
             })
         });
         let ups: Vec<_> = ups.collect();
-        let parsed = self.known.entry(path.to_owned()).or_default();
+        let parsed = self.lang.known.entry(path.to_owned()).or_default();
         let mut lines: Vec<usize> = ups.iter().map(|up| up.line).collect();
         lines.sort_unstable();
         parsed.up_lines = std::sync::Arc::new(lines);
@@ -109,7 +113,7 @@ impl App {
             return;
         }
         // Файл интерфейса, уже разобранный для другого класса, с диска не читается.
-        if let Some(methods) = self.defs.declared.get(&target) {
+        if let Some(methods) = self.lang.defs.declared.get(&target) {
             let parent = (target, Arc::clone(methods));
 
             return self.parented(file, interface, parent);
@@ -128,13 +132,13 @@ impl App {
     /// забываются, а классы, ссылавшиеся на них, спрашивают о своих интерфейсах заново.
     pub(crate) fn forget_declared<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
         let stale: HashSet<&Path> = (paths.into_iter())
-            .filter(|path| self.defs.declared.remove(*path).is_some())
+            .filter(|path| self.lang.defs.declared.remove(*path).is_some())
             .collect();
         if stale.is_empty() {
             return;
         }
         let mut files = HashSet::new();
-        self.defs.parents.retain(|(file, _), parent| {
+        self.lang.defs.parents.retain(|(file, _), parent| {
             let gone =
                 (parent.as_ref()).is_some_and(|(target, _)| stale.contains(target.as_path()));
             if gone {
@@ -150,12 +154,13 @@ impl App {
 
     /// Методы интерфейса `interface`, названного в файле `file`, прочитаны.
     pub(crate) fn parented(&mut self, file: PathBuf, interface: String, parent: Parent) {
-        (self.defs.declared).insert(parent.0.clone(), Arc::clone(&parent.1));
+        (self.lang.defs.declared).insert(parent.0.clone(), Arc::clone(&parent.1));
         // Вкладку закрыли, пока файл интерфейса читался.
         if self.tab_of(&file).is_none() {
             return;
         }
-        self.defs
+        self.lang
+            .defs
             .parents
             .insert((file.clone(), interface), Some(parent));
         self.raise(&file);
@@ -172,8 +177,13 @@ mod tests {
         let closed = PathBuf::from("/p/closed.php");
         let parent = (PathBuf::from("/p/Contract.php"), Arc::new(Vec::new()));
         app.parented(closed.clone(), "Contract".into(), parent);
-        assert!(app.defs.declared.contains_key(Path::new("/p/Contract.php")));
-        assert!(app.defs.parents.is_empty() && !app.known.contains_key(&closed));
+        assert!(
+            app.lang
+                .defs
+                .declared
+                .contains_key(Path::new("/p/Contract.php"))
+        );
+        assert!(app.lang.defs.parents.is_empty() && !app.lang.known.contains_key(&closed));
     }
 
     #[test]
@@ -181,7 +191,7 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("class.php", "<?php\n");
         let file = app.tabs[0].buffer().path().to_owned();
         let place = |line| crate::lang::syntax::Place { line, column: 0 };
-        app.known.entry(file.clone()).or_default().heirs = vec![crate::lang::syntax::Heir {
+        app.lang.known.entry(file.clone()).or_default().heirs = vec![crate::lang::syntax::Heir {
             method: place(3),
             method_name: "run".into(),
             interface: place(1),
@@ -190,11 +200,11 @@ mod tests {
         let contract = PathBuf::from("/p/Contract.php");
         let methods = Arc::new(vec![("run".to_owned(), 7, 4)]);
         app.parented(file.clone(), "Contract".into(), (contract.clone(), methods));
-        assert_eq!(app.known[&file].ups.len(), 1);
+        assert_eq!(app.lang.known[&file].ups.len(), 1);
         app.forget_declared([Path::new("/p/Other.php")]);
-        assert_eq!(app.known[&file].ups.len(), 1);
+        assert_eq!(app.lang.known[&file].ups.len(), 1);
         app.forget_declared([contract.as_path()]);
-        assert!(app.known[&file].ups.is_empty() && app.defs.declared.is_empty());
-        assert!(app.defs.parents.is_empty());
+        assert!(app.lang.known[&file].ups.is_empty() && app.lang.defs.declared.is_empty());
+        assert!(app.lang.defs.parents.is_empty());
     }
 }

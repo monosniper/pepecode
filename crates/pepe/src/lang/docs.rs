@@ -81,7 +81,7 @@ impl App {
         let zoom = self.chrome.settings().code_zoom().to_bits();
         let editor = &mut self.tabs[index];
         let revision = editor.buffer().revision();
-        let known = self.known.entry(editor.buffer().path().to_owned());
+        let known = self.lang.known.entry(editor.buffer().path().to_owned());
         let docs = &mut known.or_default().docs;
         if docs.revision != Some(revision) {
             docs.blocks = Arc::new(blocks(editor.buffer()));
@@ -111,7 +111,8 @@ impl App {
         let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
-        let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        let Some(docs) =
+            (self.lang.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
         else {
             return;
         };
@@ -137,7 +138,7 @@ impl App {
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
     pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
         let editor = self.shown_tab()?;
-        let docs = &self.known.get(editor.buffer().path())?.docs;
+        let docs = &self.lang.known.get(editor.buffer().path())?.docs;
 
         (self.documented(self.tabs.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
     }
@@ -147,7 +148,8 @@ impl App {
         let Some(editor) = self.tabs.shown_mut() else {
             return;
         };
-        let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        let Some(docs) =
+            (self.lang.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
         else {
             return;
         };
@@ -198,7 +200,7 @@ mod tests {
         assert!(rendered(&app));
         assert_eq!(app.docs_shown_raw(), Some(false));
         assert!(
-            app.known[app.tabs[0].buffer().path()].docs.blocks[0]
+            app.lang.known[app.tabs[0].buffer().path()].docs.blocks[0]
                 .text
                 .contains("| Параметры: | `int $a` \u{2013} первый |")
         );
@@ -281,7 +283,7 @@ mod tests {
         app.files
             .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         app.lay_docs(0, 600, 1.0);
-        let block = app.known[app.tabs[0].buffer().path()].docs.blocks[0].clone();
+        let block = app.lang.known[app.tabs[0].buffer().path()].docs.blocks[0].clone();
         let editor = &app.tabs[0];
         let decor = paint::Decor {
             docs: Arc::new(vec![block]),

@@ -43,7 +43,7 @@ impl App {
                 origin: (0.0, 0.0),
             });
         }
-        let known = self.known.get(path)?;
+        let known = self.lang.known(path)?;
         let Some(Preview::Svg(svg)) = &known.preview else {
             return None;
         };
@@ -71,7 +71,7 @@ impl App {
             return (self.shown_view_mut()?.as_picture_mut()).map(|view| &mut view.zoom);
         }
 
-        Some(&mut self.known.get_mut(&path)?.zoom)
+        Some(&mut self.lang.known_mut(&path)?.zoom)
     }
 
     /// Масштаб масштабируемой картинки: заданный или вписанный целиком.

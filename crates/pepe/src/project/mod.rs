@@ -67,8 +67,7 @@ impl App {
         // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
         // останавливает, иначе следующий файл ждал бы полной индексации заново.
         // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
-        self.checks.checked.clear();
-        self.checks.seen.clear();
+        self.lang.forget_checks();
         self.stop_servers();
         self.find.forget_project();
         self.files.open_project(root.clone());

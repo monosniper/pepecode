@@ -120,9 +120,7 @@ impl App {
         });
         let heading = self.heading();
         // Подсказка о слове и ошибка под указателем встают под начало слова.
-        let word = (self.hint.info.as_ref())
-            .map(|info| info.word)
-            .or(self.hint.lingering);
+        let word = self.lang.hint_word();
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let told = self.told_at();
         let question = (self.question()).map(|question| question.view(self.file_ops.answer_at));
@@ -197,7 +195,7 @@ impl App {
             Some(index) => self.tabs.list.get(index),
             None => editor.filter(|_| !grepping),
         };
-        self.painter.flagged(Arc::clone(&self.problems.flagged));
+        self.painter.flagged(self.lang.flagged());
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
         let animation = animated
             .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
@@ -259,9 +257,13 @@ impl App {
             menu::paint_menu(&mut self.painter, &mut pane, scale, menu);
         }
         let shown = editor.map(|editor| editor.buffer().path());
-        let info = (self.hint.info.as_ref())
+        let info = self
+            .lang
+            .hint_info()
             .filter(|info| Some(info.file.as_path()) == shown && self.chrome.menu().is_none());
-        let tip = (self.problems.tip.as_ref())
+        let tip = self
+            .lang
+            .problem_tip()
             .filter(|_| self.chrome.menu().is_none() && editor.is_some());
         hover::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         if let Some((text, at)) = told {
@@ -305,7 +307,7 @@ impl App {
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
             let mut aside = Canvas::new(&mut frame, stride, layout.preview);
-            let ready = self.known.get(editor.buffer().path());
+            let ready = self.lang.known(editor.buffer().path());
             match ready.and_then(|parsed| parsed.preview.clone()) {
                 Some(Preview::Table(shape)) => {
                     self.painter.table(&mut aside, scale, editor, &shape)

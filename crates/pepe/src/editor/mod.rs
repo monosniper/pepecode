@@ -11,6 +11,5 @@ pub(crate) mod pointer;
 pub(crate) mod scroll;
 mod state;
 pub(crate) mod tabs;
-pub(crate) mod text_analysis;
 
 pub(crate) use state::{Resumed, Tabs};

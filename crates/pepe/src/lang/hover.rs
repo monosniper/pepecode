@@ -60,7 +60,7 @@ impl App {
             }
             _ => false,
         };
-        if self.hint.info.is_some() && over {
+        if self.lang.hint.info.is_some() && over {
             return;
         }
         let calm = self.pane_free()
@@ -71,12 +71,12 @@ impl App {
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
-        if word == self.hint.lingering {
+        if word == self.lang.hint.lingering {
             return;
         }
-        self.hint.lingering = word;
-        (self.hint.linger_id, self.hint.linger_at) = (self.hint.linger_id + 1, None);
-        if self.hint.info.take().is_some() {
+        self.lang.hint.lingering = word;
+        (self.lang.hint.linger_id, self.lang.hint.linger_at) = (self.lang.hint.linger_id + 1, None);
+        if self.lang.hint.info.take().is_some() {
             self.redraw();
         }
         let Some(word) = word else {
@@ -84,9 +84,9 @@ impl App {
         };
         // О слове уже спрашивали, и текст с тех пор не правили: подсказка из кэша сразу.
         if let Some(key) = self.info_key(word)
-            && let Some(lines) = self.hint.infos.get(&key)
+            && let Some(lines) = self.lang.hint.infos.get(&key)
         {
-            self.hint.info = Some(Info {
+            self.lang.hint.info = Some(Info {
                 file: key.0,
                 revision: key.1,
                 word,
@@ -95,12 +95,12 @@ impl App {
             return self.redraw();
         }
         // Наступит срок - о слове спросит цикл событий.
-        self.hint.linger_at = Some(Instant::now() + REST);
+        self.lang.hint.linger_at = Some(Instant::now() + REST);
     }
 
     /// Указатель простоял на слове: о нём спрашивается языковой сервер.
     pub(crate) fn lingered(&mut self) {
-        if let Some(word) = self.hint.lingering {
+        if let Some(word) = self.lang.hint.lingering {
             self.ask_info(word);
         }
     }
@@ -123,7 +123,7 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
-        let (proxy, id) = (self.proxy.clone(), self.hint.linger_id);
+        let (proxy, id) = (self.proxy.clone(), self.lang.hint.linger_id);
         let language = Language::of(&file);
         proxy.spawn(move || {
             let lines = lines(&text, language).into();
@@ -140,13 +140,13 @@ impl App {
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     pub(crate) fn informed(&mut self, id: u64, info: Info) {
         // Разросшийся кэш сбрасывается целиком.
-        if self.hint.infos.len() > 500 {
-            self.hint.infos.clear();
+        if self.lang.hint.infos.len() > 500 {
+            self.lang.hint.infos.clear();
         }
         let key = (info.file.clone(), info.revision, info.word);
-        self.hint.infos.insert(key, Arc::clone(&info.lines));
-        if id == self.hint.linger_id && self.hint.lingering == Some(info.word) {
-            self.hint.info = Some(info);
+        self.lang.hint.infos.insert(key, Arc::clone(&info.lines));
+        if id == self.lang.hint.linger_id && self.lang.hint.lingering == Some(info.word) {
+            self.lang.hint.info = Some(info);
             self.redraw();
         }
     }
@@ -161,11 +161,11 @@ impl App {
     /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
     pub(crate) fn hide_info(&mut self) {
         (
-            self.hint.lingering,
-            self.hint.linger_id,
-            self.hint.linger_at,
-        ) = (None, self.hint.linger_id + 1, None);
-        if self.hint.info.take().is_some() {
+            self.lang.hint.lingering,
+            self.lang.hint.linger_id,
+            self.lang.hint.linger_at,
+        ) = (None, self.lang.hint.linger_id + 1, None);
+        if self.lang.hint.info.take().is_some() {
             self.redraw();
         }
     }

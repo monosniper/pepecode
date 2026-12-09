@@ -290,7 +290,7 @@ impl App {
             self.forget_path(&path);
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
             // заново из `text_changed`.
-            self.checks.checked.remove(&path);
+            self.lang.forget_checked_file(&path);
             self.remerge(&path);
             self.tabs[index].apply(Command::Retarget(moved));
             self.text_changed(index);
@@ -416,7 +416,7 @@ mod tests {
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.file_ops.stamps.insert(path.clone(), (None, 7));
-        app.known.entry(path.clone()).or_default();
+        app.lang.known_entry(path.clone());
         app.filed(Filed::Carried {
             copy: false,
             pairs: vec![(old, new.clone())],
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(app.tabs[0].buffer().path(), moved);
         assert_eq!(app.file_ops.stamps.get(&moved), Some(&(None, 7)));
         assert!(!app.file_ops.stamps.contains_key(&path));
-        assert!(!app.known.contains_key(&path));
+        assert!(app.lang.known(&path).is_none());
     }
 
     #[test]

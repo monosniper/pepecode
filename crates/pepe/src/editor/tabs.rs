@@ -320,12 +320,9 @@ impl App {
     pub(crate) fn forget_path(&mut self, path: &Path) {
         self.file_ops.disk.remove(path);
         self.shut(path);
-        self.known.remove(path);
-        self.defs.parents.retain(|(file, _), _| file != path);
+        self.lang.forget_file(path);
         self.viewers.forget(path);
         self.file_ops.stamps.remove(path);
-        self.hint.infos.retain(|(file, ..), _| file != path);
-        self.problems.underlined.remove(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.

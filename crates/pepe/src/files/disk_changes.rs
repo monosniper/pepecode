@@ -207,7 +207,7 @@ impl App {
         let mut sorted = sort_out(changes, |path| writing.contains_key(path));
         sorted.scope |= lost;
         let declared: Vec<PathBuf> = match lost {
-            true => self.defs.declared.keys().cloned().collect(),
+            true => self.lang.declared_files(),
             false => sorted.tabs.clone(),
         };
         self.forget_declared(declared.iter().map(PathBuf::as_path));

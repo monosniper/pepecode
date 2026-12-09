@@ -19,7 +19,8 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
-    editor::{commands::Follow, text_analysis::Known},
+    editor::commands::Follow,
+    lang::text_analysis::Known,
     search::prompt::{Ask, Hit},
 };
 use crate::{
@@ -43,7 +44,7 @@ impl App {
         let path = buffer.path().to_owned();
         self.review.blame_question += 1;
         let (asked, proxy) = (self.review.blame_question, self.proxy.clone());
-        let parsed = self.known.entry(path.clone()).or_default();
+        let parsed = self.lang.known_entry(path.clone());
         (parsed.blame_asked, parsed.blame_text) = (asked, buffer.revision());
         // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
         if index != self.tabs.active() {
@@ -63,7 +64,7 @@ impl App {
             .get(self.tabs.active())
             .map(|editor| editor.buffer().path());
         let known = shown
-            .and_then(|path| self.known.get(path))
+            .and_then(|path| self.lang.known(path))
             .is_some_and(|parsed| parsed.blame.is_some());
         if shown.is_some() && !known {
             self.blame(self.tabs.active());
@@ -76,7 +77,7 @@ impl App {
         let Some(index) = self.tab_of(&path) else {
             return;
         };
-        let parsed = self.known.entry(path).or_default();
+        let parsed = self.lang.known_entry(path);
         if parsed.blame_asked == asked {
             // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
             // в каждом кадре без прохода по строкам.
@@ -106,7 +107,7 @@ impl App {
         let editor = self.shown_tab()?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
-        let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
+        let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
 
         (!blames.is_empty()).then(|| blames.clone())
     }
@@ -115,7 +116,7 @@ impl App {
     pub(crate) fn note(&self) -> Option<(usize, String)> {
         let editor = self.shown_tab()?;
         let line = editor.cursor().line;
-        let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
+        let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
         let blame = blames.get(line)?.as_ref()?;
         let date = git::date(blame.time);
 
@@ -128,7 +129,7 @@ impl App {
     /// Строки показанного файла, изменённые от ревизии просмотра.
     pub(crate) fn changed(&self) -> Arc<Vec<usize>> {
         let editor = self.shown_tab();
-        let parsed = editor.and_then(|editor| self.known.get(editor.buffer().path()));
+        let parsed = editor.and_then(|editor| self.lang.known(editor.buffer().path()));
 
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
     }
@@ -418,7 +419,7 @@ impl App {
         let fresh = self.shown_tab().is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
-        self.known.entry(path.clone()).or_default().changes = Arc::new(lines);
+        self.lang.known_entry(path.clone()).changes = Arc::new(lines);
         match first.filter(|_| fresh && self.review.base.is_some()) {
             Some(line) => self.apply_silently(
                 Command::Place {

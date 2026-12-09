@@ -131,7 +131,7 @@ impl App {
             items = words(
                 &self.tabs[self.tabs.active()],
                 prefix,
-                &mut self.phrasing.words,
+                &mut self.lang.phrasing.words,
             );
         }
         self.show_completion(file, items, typing);
@@ -173,17 +173,17 @@ impl App {
             cursor.line,
             prefix.clone(),
         );
-        let found = match &self.phrasing.last {
+        let found = match &self.lang.phrasing.last {
             Some((known, found)) if *known == key => found.clone(),
             _ => {
                 let found = phrases(
                     &self.tabs,
                     self.tabs.active(),
-                    &mut self.phrasing,
+                    &mut self.lang.phrasing,
                     &before,
                     &prefix,
                 );
-                self.phrasing.last = Some((key, found.clone()));
+                self.lang.phrasing.last = Some((key, found.clone()));
                 found
             }
         };

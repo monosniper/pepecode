@@ -90,7 +90,7 @@ impl App {
         let languages = self.chrome.settings.languages;
         // Проверки или их область сменились: замечания собираются заново.
         if checks != (settings.checks.clone(), settings.whole_project) {
-            self.checks.checked.clear();
+            self.lang.forget_checked();
             self.remerge_all();
             self.check_scope();
         }

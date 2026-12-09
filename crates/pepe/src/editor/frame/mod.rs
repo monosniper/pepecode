@@ -33,7 +33,7 @@ impl App {
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
     /// интерфейсу. Их хватает проверке попадания указателя.
     pub(crate) fn signs(&self, editor: &Editor) -> paint::Decor {
-        let parsed = self.known.get(editor.buffer().path());
+        let parsed = self.lang.known(editor.buffer().path());
 
         parsed.map_or_else(Default::default, |parsed| paint::Decor {
             foldable: Arc::clone(&parsed.foldable),
@@ -49,18 +49,18 @@ impl App {
     pub(crate) fn decor(&self, editor: &Editor) -> paint::Decor {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        if let Some(parsed) = self.known.get(path) {
+        if let Some(parsed) = self.lang.known(path) {
             decor.tints = parsed.plain.clone();
             decor.tokens = (parsed.tokens.as_ref())
                 .filter(|known| known.fit(editor.buffer()))
                 .map(|known| Arc::clone(&known.tokens));
         }
-        (decor.problems, decor.starts) = (self.problems.underlined.get(path))
-            .cloned()
-            .unwrap_or_default();
-        decor.link = (self.defs.link.as_ref())
-            .filter(|(file, _)| file == path)
-            .map(|(_, word)| *word);
+        (decor.problems, decor.starts) = self.lang.underlined(path).cloned().unwrap_or_default();
+        decor.link = self
+            .lang
+            .link()
+            .filter(|(file, _)| *file == path)
+            .map(|(_, word)| word);
         let shown = self
             .tabs
             .get(self.tabs.active)

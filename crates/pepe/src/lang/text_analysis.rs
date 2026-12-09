@@ -14,7 +14,7 @@ impl App {
     /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
     /// порога.
     pub(crate) fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.tabs.list[index].buffer();
+        let buffer = self.tabs[index].buffer();
         let language = Language::of(buffer.path())
             .filter(|language| self.chrome.settings().languages[language.module()]);
 
@@ -25,7 +25,7 @@ impl App {
     /// потоку подсветки (цвета приходят событием `Colored`; файл выключенного языка и файл
     /// больше порога остаются без цветов), языковому серверу и на проверку.
     pub(crate) fn text_changed(&mut self, index: usize) {
-        if !ViewKind::of(self.tabs.list[index].buffer().path()).edits_text() {
+        if !ViewKind::of(self.tabs[index].buffer().path()).edits_text() {
             return;
         }
         self.follow_text(index);
@@ -38,9 +38,14 @@ impl App {
     /// Всё известное о тексте вкладки `index` по номерам строк (цвета, токены, знаки у номеров,
     /// замечания, авторы и изменённые строки) едет вслед за правками до ответов о нём.
     fn follow_text(&mut self, index: usize) {
-        let buffer = self.tabs.list[index].buffer();
+        let buffer = self.tabs[index].buffer();
         let path = buffer.path().to_owned();
-        let moves = self.known.entry(path.clone()).or_default().follow(buffer);
+        let moves = self
+            .lang
+            .known
+            .entry(path.clone())
+            .or_default()
+            .follow(buffer);
         self.follow_problems(&path, &moves);
     }
 
@@ -50,8 +55,7 @@ impl App {
     pub(crate) fn ask_preview(&mut self) {
         let Some(buffer) = self
             .tabs
-            .list
-            .get(self.tabs.active)
+            .get(self.tabs.active())
             .map(pepe_core::Editor::buffer)
         else {
             return;
@@ -63,7 +67,7 @@ impl App {
         {
             return;
         }
-        let parsed = self.known.entry(path.to_owned()).or_default();
+        let parsed = self.lang.known.entry(path.to_owned()).or_default();
         if parsed.preview_asked == Some(buffer.revision()) {
             return;
         }
@@ -78,7 +82,7 @@ impl App {
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
         if self.tab_of(&path).is_some() {
-            let known = self.known.entry(path).or_default();
+            let known = self.lang.known.entry(path).or_default();
             known.preview = Some(crate::viewers::preview::keep_last(
                 known.preview.as_ref(),
                 ready,
@@ -90,21 +94,22 @@ impl App {
     /// Текст вкладки `index` уходит потоку подсветки; без языка снимается всё полученное
     /// разбором.
     fn highlight(&mut self, index: usize) {
-        let buffer = self.tabs.list[index].buffer();
+        let buffer = self.tabs[index].buffer();
         let Some(language) = self.language(index) else {
-            let had = (self.known.get_mut(buffer.path())).is_some_and(Known::forget_syntax);
-            if had && index == self.tabs.active {
+            let had = (self.lang.known.get_mut(buffer.path())).is_some_and(Known::forget_syntax);
+            if had && index == self.tabs.active() {
                 self.redraw();
             }
             return;
         };
         let text = buffer.snapshot();
-        let sent = (self.syntax.as_ref()).map(|syntax| syntax.send(Request { language, text }));
+        let sent =
+            (self.lang.syntax.as_ref()).map(|syntax| syntax.send(Request { language, text }));
         if sent.is_some_and(|sent| sent.is_err()) {
             // Поток завершён паникой: она уже в логе. Новые просьбы не шлются, а прежние цвета
             // и знаки снимаются: без него они разошлись бы с текстом.
-            self.syntax = None;
-            self.known.values_mut().for_each(|parsed| {
+            self.lang.syntax = None;
+            self.lang.known.values_mut().for_each(|parsed| {
                 parsed.forget_syntax();
             });
             self.fail(t(Text::HighlightStopped).into());
@@ -134,7 +139,7 @@ impl App {
                 contracts,
                 heirs,
             }) => {
-                let buffer = self.tabs.list[index].buffer();
+                let buffer = self.tabs[index].buffer();
                 let fresh = Known {
                     heirs,
                     foldable: Arc::new(folds),
@@ -142,13 +147,13 @@ impl App {
                     ..Known::default()
                 }
                 .caught_up(revision, buffer);
-                let parsed = self.known.entry(path.clone()).or_default();
+                let parsed = self.lang.known.entry(path.clone()).or_default();
                 (parsed.heirs, parsed.foldable) = (fresh.heirs, fresh.foldable);
                 parsed.contracts = fresh.contracts;
                 (parsed.plain, parsed.plain_at) = (Some(Arc::new(colors)), revision);
                 self.follow_text(index);
                 self.resolve(&path);
-                if index == self.tabs.active {
+                if index == self.tabs.active() {
                     self.redraw();
                 }
             }
@@ -167,14 +172,14 @@ impl App {
         else {
             return;
         };
-        let lines = self.tabs.list[index].buffer().line_count();
-        self.known.entry(file.clone()).or_default().tokens = Some(Tokens {
+        let lines = self.tabs[index].buffer().line_count();
+        self.lang.known.entry(file.clone()).or_default().tokens = Some(Tokens {
             revision,
             lines,
             tokens: tokens.into(),
         });
         self.follow_text(index);
-        if index == self.tabs.active {
+        if index == self.tabs.active() {
             self.redraw();
         }
     }
@@ -471,32 +476,32 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("large.md", &text);
         app.viewers.set_preview(true);
         app.ask_preview();
-        let path = app.tabs.list[0].buffer().path();
-        assert!(app.known[path].preview.is_some() && !app.viewers.preview_started());
+        let path = app.tabs[0].buffer().path();
+        assert!(app.lang.known[path].preview.is_some() && !app.viewers.preview_started());
     }
 
     #[test]
     fn forgotten_syntax_leaves_no_signs_and_no_colors() {
         let (mut app, _events) = crate::app::tests::with_tab("forget.php", "<?php\n");
-        let path = app.tabs.list[0].buffer().path().to_owned();
-        let known = app.known.entry(path.clone()).or_default();
+        let path = app.tabs[0].buffer().path().to_owned();
+        let known = app.lang.known.entry(path.clone()).or_default();
         known.plain = Some(Arc::new(vec![Arc::from([])]));
         known.foldable = Arc::new(vec![(0, 1)]);
         known.up_lines = Arc::new(vec![0]);
         known.changes = Arc::new(vec![1]);
         assert!(known.forget_syntax() && !known.forget_syntax());
-        let decor = app.decor(&app.tabs.list[0]);
+        let decor = app.decor(&app.tabs[0]);
         assert!(decor.foldable.is_empty() && decor.contracts.is_empty() && decor.ups.is_empty());
-        assert!(decor.tints.is_none() && !app.known[&path].changes.is_empty());
+        assert!(decor.tints.is_none() && !app.lang.known[&path].changes.is_empty());
     }
 
     #[test]
     fn colors_below_an_edit_that_moves_lines_follow_their_text() {
         let (mut app, _events) = crate::app::tests::with_tab("follow.php", "<?php\n$a;\n$b;\n");
-        let path = app.tabs.list[0].buffer().path().to_owned();
+        let path = app.tabs[0].buffer().path().to_owned();
         let class = |line: usize| syntax::Class(line as u8);
-        let buffer = app.tabs.list[0].buffer();
-        let known = app.known.entry(path).or_default();
+        let buffer = app.tabs[0].buffer();
+        let known = app.lang.known.entry(path).or_default();
         let spans = (0..4).map(|line| Arc::from([(0, 2, class(line))]));
         (known.plain, known.plain_at) = (Some(Arc::new(spans.collect())), buffer.revision());
         let tokens = (0..4).map(|line| Token {
@@ -511,7 +516,7 @@ mod tests {
             tokens: tokens.collect(),
         });
         let line = |app: &App, line: usize| {
-            let decor = app.decor(&app.tabs.list[0]);
+            let decor = app.decor(&app.tabs[0]);
             let tint = decor.tints.unwrap()[line].first().map(|span| span.2);
             let tokens = decor.tokens.expect("токены сдвинуты, а не сняты");
             let token = tokens.iter().find(|token| token.line == line);
@@ -519,7 +524,7 @@ mod tests {
             (tint, token.map(|token| token.class))
         };
         let apply = |app: &mut App, command| {
-            app.tabs.list[0].apply(command);
+            app.tabs[0].apply(command);
             app.text_changed(0);
         };
         let place = |line, column| pepe_core::Command::Place {
@@ -542,7 +547,7 @@ mod tests {
     fn line_marks_below_an_inserted_line_follow_their_text() {
         let source = "<?php\ninterface A\n{\n    function a();\n}\n";
         let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
-        let path = app.tabs.list[0].buffer().path().to_owned();
+        let path = app.tabs[0].buffer().path().to_owned();
         let at = |line, column| syntax::Place { line, column };
         let blame = Arc::new(crate::vcs::git::Blame {
             author: "А".into(),
@@ -550,8 +555,8 @@ mod tests {
             summary: String::new(),
             label: "А".into(),
         });
-        let old = app.tabs.list[0].buffer().revision();
-        let known = app.known.entry(path.clone()).or_default();
+        let old = app.tabs[0].buffer().revision();
+        let known = app.lang.known.entry(path.clone()).or_default();
         known.marks_at = Some(old);
         known.foldable = Arc::new(vec![(2, 4)]);
         known.contracts = Arc::new(vec![at(1, 10), at(3, 13)]);
@@ -570,23 +575,23 @@ mod tests {
         known.changes = Arc::new(vec![3]);
         known.blame = Some(Arc::new(vec![None, None, None, Some(blame), None]));
         let noted = || vec![crate::lang::problems::Problem::noted("x", 3, 4, "м")];
-        app.checks.checked.insert(path.clone(), noted());
+        app.lang.checks.checked.insert(path.clone(), noted());
         let served = [(path.clone(), noted())].into_iter().collect();
-        app.problems.served.insert(1, served);
+        app.lang.problems.served.insert(1, served);
         app.remerge(&path);
         app.review.blaming = true;
-        app.tabs.list[0].apply(pepe_core::Command::Place {
+        app.tabs[0].apply(pepe_core::Command::Place {
             cursor: pepe_core::Cursor { line: 0, column: 5 },
             select: false,
         });
-        app.tabs.list[0].apply(pepe_core::Command::NewLine);
+        app.tabs[0].apply(pepe_core::Command::NewLine);
         app.text_changed(0);
 
-        let decor = app.decor(&app.tabs.list[0]);
+        let decor = app.decor(&app.tabs[0]);
         assert_eq!(*decor.foldable, [(3, 5)]);
         assert_eq!(*decor.contracts, [at(2, 10), at(4, 13)]);
         assert_eq!((&*decor.ups, &*decor.changed), (&vec![4], &vec![4]));
-        let known = &app.known[&path];
+        let known = &app.lang.known[&path];
         assert_eq!(
             (known.heirs[0].method, known.heirs[0].interface),
             (at(4, 13), at(2, 10))
@@ -594,7 +599,7 @@ mod tests {
         assert_eq!(known.ups[0].line, 4);
         let authors = app.authors().expect("авторы сдвинуты, а не сняты");
         assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
-        let (underlines, starts) = &app.problems.underlined[&path];
+        let (underlines, starts) = &app.lang.problems.underlined[&path];
         assert!(underlines.iter().all(|line| line.0 == 4) && underlines.len() == 2);
         assert!(starts.iter().all(|start| start.line == 4) && !starts.is_empty());
 
@@ -605,7 +610,7 @@ mod tests {
             heirs: Vec::new(),
         };
         app.colored(path.clone(), old, Ok(parsed));
-        let known = &app.known[&path];
+        let known = &app.lang.known[&path];
         assert_eq!(
             (&*known.foldable, &*known.contracts),
             (&vec![(3, 5)], &vec![at(2, 10)])
@@ -615,20 +620,20 @@ mod tests {
     #[test]
     fn tokens_of_an_older_text_stay_while_the_line_count_holds() {
         let (mut app, _events) = crate::app::tests::with_tab("tokens.php", "<?php\n$a;\n");
-        let path = app.tabs.list[0].buffer().path().to_owned();
-        let known = app.known.entry(path).or_default();
+        let path = app.tabs[0].buffer().path().to_owned();
+        let known = app.lang.known.entry(path).or_default();
         known.plain = Some(Arc::new(vec![Arc::from([]); 3]));
-        let buffer = app.tabs.list[0].buffer();
+        let buffer = app.tabs[0].buffer();
         known.tokens = Some(Tokens {
             revision: buffer.revision(),
             lines: buffer.line_count(),
             tokens: Arc::from([]),
         });
-        let tokens = |app: &App| app.decor(&app.tabs.list[0]).tokens.is_some();
+        let tokens = |app: &App| app.decor(&app.tabs[0]).tokens.is_some();
         assert!(tokens(&app));
-        app.tabs.list[0].apply(pepe_core::Command::Type("b".into()));
+        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
         assert!(tokens(&app));
-        app.tabs.list[0].apply(pepe_core::Command::Insert("\n".into()));
+        app.tabs[0].apply(pepe_core::Command::Insert("\n".into()));
         assert!(!tokens(&app));
     }
 }

@@ -321,7 +321,7 @@ impl App {
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             _ if self.mouse.panning.is_some() => CursorIcon::Grabbing,
             // Над словом-ссылкой указатель - рука.
-            paint::Target::Text if self.defs.link.is_some() => CursorIcon::Pointer,
+            paint::Target::Text if self.lang.link().is_some() => CursorIcon::Pointer,
             _ => self.mouse.aimed,
         };
         if std::mem::replace(&mut self.mouse.icon, icon) != icon

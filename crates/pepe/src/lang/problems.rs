@@ -10,7 +10,7 @@ use std::{
 use pepe_core::Cursor;
 use serde_json::Value;
 
-use crate::{app::App, editor::text_analysis::moved};
+use crate::{app::App, lang::text_analysis::moved};
 use crate::{
     lsp,
     paint::{Start, Target},
@@ -57,7 +57,7 @@ impl App {
             changed |= self.merge(file);
         }
         if changed {
-            self.problems.flagged = Arc::new(flagged(&self.problems.merged));
+            self.lang.problems.flagged = Arc::new(flagged(&self.lang.problems.merged));
         }
         self.redraw();
     }
@@ -66,7 +66,7 @@ impl App {
     /// или сменил худший уровень.
     fn merge(&mut self, file: &Path) -> bool {
         let buffer = self.tab_of(file).map(|index| self.tabs[index].buffer());
-        let served = (self.problems.served.values())
+        let served = (self.lang.problems.served.values())
             .filter_map(|files| files.get(file))
             .flatten()
             .map(|problem| match buffer {
@@ -77,14 +77,21 @@ impl App {
                 },
                 None => problem.clone(),
             });
-        let own = self.checks.checked.get(file).into_iter().flatten().cloned();
+        let own = self
+            .lang
+            .checks
+            .checked
+            .get(file)
+            .into_iter()
+            .flatten()
+            .cloned();
         let all: Vec<Problem> = served.chain(own).collect();
-        let was = self.problems.merged.get(file).map(|list| worst(list));
+        let was = self.lang.problems.merged.get(file).map(|list| worst(list));
         let now = (!all.is_empty()).then(|| worst(&all));
         if all.is_empty() {
-            self.problems.merged.remove(file);
+            self.lang.problems.merged.remove(file);
         } else {
-            self.problems.merged.insert(file.to_owned(), all);
+            self.lang.problems.merged.insert(file.to_owned(), all);
         }
         self.underline(file);
 
@@ -95,14 +102,14 @@ impl App {
     /// вкладки, по её тексту.
     pub(crate) fn underline(&mut self, file: &Path) {
         let index = self.tab_of(file);
-        let lines = (index.zip(self.problems.merged.get(file))).map(|(index, problems)| {
+        let lines = (index.zip(self.lang.problems.merged.get(file))).map(|(index, problems)| {
             let last = self.tabs[index].buffer().line_count().saturating_sub(1);
 
             (underlines(problems, last), starts(problems, last))
         });
         match lines {
-            Some(lines) => self.problems.underlined.insert(file.to_owned(), lines),
-            None => self.problems.underlined.remove(file),
+            Some(lines) => self.lang.problems.underlined.insert(file.to_owned(), lines),
+            None => self.lang.problems.underlined.remove(file),
         };
     }
 
@@ -125,13 +132,13 @@ impl App {
                 kept
             });
         };
-        let served = self.problems.served.values_mut();
+        let served = self.lang.problems.served.values_mut();
         let mut found = false;
         for problems in served.filter_map(|files| files.get_mut(file)) {
             shift(problems, |spot| spot.utf16);
             found = true;
         }
-        if let Some(problems) = self.checks.checked.get_mut(file) {
+        if let Some(problems) = self.lang.checks.checked.get_mut(file) {
             shift(problems, |spot| spot.chars);
             found = true;
         }
@@ -142,9 +149,9 @@ impl App {
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(crate) fn remerge_all(&mut self) {
-        let files: HashSet<PathBuf> = (self.problems.merged.keys())
-            .chain(self.problems.served.values().flat_map(HashMap::keys))
-            .chain(self.checks.checked.keys())
+        let files: HashSet<PathBuf> = (self.lang.problems.merged.keys())
+            .chain(self.lang.problems.served.values().flat_map(HashMap::keys))
+            .chain(self.lang.checks.checked.keys())
             .cloned()
             .collect();
         self.remerge_many(files.iter().map(PathBuf::as_path));
@@ -161,7 +168,7 @@ impl App {
             return;
         };
         let problems = problems(params);
-        let served = self.problems.served.entry(server).or_default();
+        let served = self.lang.problems.served.entry(server).or_default();
         if problems.is_empty() {
             served.remove(&file);
         } else {
@@ -179,7 +186,7 @@ impl App {
         let editor = &self.tabs[self.tabs.active()];
         let last = editor.buffer().line_count().saturating_sub(1);
         let file = editor.buffer().path();
-        let first = (self.problems.merged.get(file).into_iter().flatten())
+        let first = (self.lang.problems.merged.get(file).into_iter().flatten())
             .filter(|problem| problem.start.line.min(last) == line)
             .min_by_key(|problem| (!problem.error, problem.start.column));
         let Some(start) = first.map(|problem| problem.start) else {
@@ -208,7 +215,7 @@ impl App {
                     return None;
                 }
                 let inside = |problem: &&Problem| covers(problem, cursor);
-                let file = self.problems.merged.get(editor.buffer().path())?;
+                let file = self.lang.problems.merged.get(editor.buffer().path())?;
                 let found: Vec<&Problem> = file.iter().filter(inside).collect();
                 let text: Vec<&str> = found
                     .iter()
@@ -221,10 +228,10 @@ impl App {
             })
             .or(marked);
         if tip.as_ref().map(|(text, _)| text.as_str())
-            != self.problems.tip.as_ref().map(|tip| tip.text.as_str())
+            != self.lang.problems.tip.as_ref().map(|tip| tip.text.as_str())
         {
             let at = (self.mouse.at.x, self.mouse.at.y + 4.0);
-            self.problems.tip = tip.map(|(text, error)| Tip { at, text, error });
+            self.lang.problems.tip = tip.map(|(text, error)| Tip { at, text, error });
             self.redraw();
         }
     }
@@ -391,28 +398,37 @@ mod tests {
             message: String::new(),
         };
         let (a, b) = (PathBuf::from("/p/a.php"), PathBuf::from("/p/b.php"));
-        app.checks.checked.insert(b.clone(), vec![error.clone()]);
-        app.checks.checked.insert(a.clone(), vec![error.clone()]);
+        app.lang
+            .checks
+            .checked
+            .insert(b.clone(), vec![error.clone()]);
+        app.lang
+            .checks
+            .checked
+            .insert(a.clone(), vec![error.clone()]);
         app.remerge_many([b.as_path(), a.as_path()]);
         assert_eq!(
-            *app.problems.flagged,
+            *app.lang.problems.flagged,
             vec![(a.clone(), true), (b.clone(), true)]
         );
-        app.checks.checked.remove(&a);
+        app.lang.checks.checked.remove(&a);
         app.remerge(&a);
-        assert_eq!(*app.problems.flagged, vec![(b.clone(), true)]);
+        assert_eq!(*app.lang.problems.flagged, vec![(b.clone(), true)]);
         // Замечание своей проверки - предупреждение: файл с одним им отмечен жёлтым.
         let warning = Problem::noted("phpcs", 0, 0, "длинная строка");
-        app.checks.checked.insert(a.clone(), vec![warning.clone()]);
+        app.lang
+            .checks
+            .checked
+            .insert(a.clone(), vec![warning.clone()]);
         app.remerge(&a);
         assert_eq!(
-            *app.problems.flagged,
+            *app.lang.problems.flagged,
             vec![(a.clone(), false), (b.clone(), true)]
         );
         // Ошибка уходит, предупреждение остаётся: уровень файла падает.
-        app.checks.checked.insert(b.clone(), vec![warning]);
+        app.lang.checks.checked.insert(b.clone(), vec![warning]);
         app.remerge(&b);
-        assert_eq!(*app.problems.flagged, vec![(a, false), (b, false)]);
+        assert_eq!(*app.lang.problems.flagged, vec![(a, false), (b, false)]);
     }
 
     #[test]

@@ -95,7 +95,7 @@ impl App {
         };
         match self.mouse.hot {
             paint::Target::Sign(line) if decor.ups.binary_search(&line).is_ok() => {
-                let parsed = self.known.get(editor.buffer().path());
+                let parsed = self.lang.known(editor.buffer().path());
                 let target =
                     parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.line == line).cloned());
                 if let Some(up) = target {

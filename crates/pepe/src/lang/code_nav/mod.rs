@@ -45,7 +45,7 @@ impl App {
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
     /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
     pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
-        self.defs.told = Some(Told {
+        self.lang.defs.told = Some(Told {
             text: text.into(),
             until: std::time::Instant::now() + TOLD,
             from: self.mouse.window,
@@ -55,7 +55,7 @@ impl App {
 
     /// Подсказка о переходе гаснет.
     pub(crate) fn hush(&mut self) {
-        if self.defs.told.take().is_some() {
+        if self.lang.defs.told.take().is_some() {
             self.redraw();
         }
     }
@@ -64,7 +64,7 @@ impl App {
     /// появилась, дальше дрожания руки.
     pub(crate) fn hush_moved(&mut self) {
         let at = self.mouse.window;
-        let moved = (self.defs.told.as_ref())
+        let moved = (self.lang.defs.told.as_ref())
             .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
         if moved {
             self.hush();
@@ -73,7 +73,7 @@ impl App {
 
     /// Срок подсказки о переходе: вышедший гасит её, иначе - когда проснуться ради неё.
     pub(crate) fn told_due(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        let until = self.defs.told.as_ref()?.until;
+        let until = self.lang.defs.told.as_ref()?.until;
         if until > now {
             return Some(until);
         }
@@ -84,7 +84,7 @@ impl App {
 
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
-        let text = self.defs.told.as_ref()?.text.clone();
+        let text = self.lang.defs.told.as_ref()?.text.clone();
         let cursor = self.shown_tab()?.cursor();
 
         Some((text, self.spot(cursor)?))
@@ -210,8 +210,8 @@ impl App {
         });
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
         let pointed =
-            self.defs.hovering == Some((word.0, word.1)) && self.mouse.modifiers.control_key();
-        self.defs.link = (found && same && pointed).then_some((file, word));
+            self.lang.defs.hovering == Some((word.0, word.1)) && self.mouse.modifiers.control_key();
+        self.lang.defs.link = (found && same && pointed).then_some((file, word));
         self.aim();
         self.redraw();
     }
@@ -549,14 +549,14 @@ mod tests {
         assert!(app.files.tree().nodes().is_empty() && app.files.tree().selected().is_none());
         assert!(app.files.pending().0.is_empty() && app.files.pending().1.is_none());
         assert_eq!(
-            app.defs.told.as_ref().map(|told| told.text.as_ref()),
+            app.lang.defs.told.as_ref().map(|told| told.text.as_ref()),
             Some(NOTHING)
         );
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
-        assert!(app.told_due(now).is_some() && app.defs.told.is_some());
+        assert!(app.told_due(now).is_some() && app.lang.defs.told.is_some());
         assert_eq!(app.told_due(now + TOLD * 2), None);
-        assert!(app.defs.told.is_none());
+        assert!(app.lang.defs.told.is_none());
     }
 
     #[test]
@@ -565,10 +565,10 @@ mod tests {
         app.follow_link();
         app.mouse.window.x += JITTER / 2.0;
         app.hush_moved();
-        assert!(app.defs.told.is_some());
+        assert!(app.lang.defs.told.is_some());
         app.mouse.window.x += JITTER * 2.0;
         app.hush_moved();
-        assert!(app.defs.told.is_none());
+        assert!(app.lang.defs.told.is_none());
     }
 
     #[test]
@@ -579,7 +579,7 @@ mod tests {
         app.split.panel = 0.0;
         app.follow_link();
         let bots = root.join("Crm/Bots");
-        assert!(app.split.panel > 0.0 && app.defs.told.is_none());
+        assert!(app.split.panel > 0.0 && app.lang.defs.told.is_none());
         assert_eq!(app.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
         assert!(!app.files.browsing() && app.files.found() == Some(bots.as_path()));

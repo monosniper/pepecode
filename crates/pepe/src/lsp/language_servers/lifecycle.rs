@@ -192,8 +192,7 @@ impl App {
     /// Забывает ошибки сервера с номером запуска `id` и вопросы об интерфейсах без ответа:
     /// их зададут снова.
     fn unserve(&mut self, id: u64) {
-        self.defs.parents.retain(|_, parent| parent.is_some());
-        let files = self.problems.served.remove(&id).unwrap_or_default();
+        let files = self.lang.unserve(id);
         self.remerge_many(files.keys().map(PathBuf::as_path));
     }
 
@@ -201,9 +200,7 @@ impl App {
     pub(crate) fn stop_servers(&mut self) {
         self.lsp.services.clear();
         self.lsp.held.clear();
-        self.defs.parents.retain(|_, parent| parent.is_some());
-        self.defs.declared.clear();
-        self.problems.served.clear();
+        self.lang.unserve_all();
         self.remerge_all();
         self.rest();
     }
@@ -220,11 +217,9 @@ impl App {
             }
             service.wanted.take_if(|question| question.file == file);
         }
-        for served in self.problems.served.values_mut() {
-            served.remove(file);
-        }
+        self.lang.unserve_file(file);
         self.remerge(file);
-        self.problems.tip = None;
+        self.lang.hide_problem_tip();
         self.rest();
     }
 

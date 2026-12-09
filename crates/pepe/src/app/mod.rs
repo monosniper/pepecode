@@ -92,11 +92,10 @@ impl App {
     /// о слове, подсказка под указателем); возвращает ближайший оставшийся: к нему цикл событий проснётся.
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
-        if self.hint.linger_at.is_some_and(|at| at <= now) {
-            self.hint.linger_at = None;
+        if self.lang.linger_due(now) {
             self.lingered();
         }
-        let (ripe, check) = self.checks.ripe(now);
+        let (ripe, check) = self.lang.ripe_checks(now);
         if !ripe.is_empty() {
             self.check_due(ripe);
         }
@@ -115,7 +114,7 @@ impl App {
         let unfold = self.unfold_due(now);
         let hint = self.told_due(now);
 
-        (self.hint.linger_at.into_iter())
+        (self.lang.linger_at().into_iter())
             .chain(hint)
             .chain(check)
             .chain(told)
@@ -653,13 +652,13 @@ pub(crate) mod tests {
         app.viewers.set_preview(false);
         app.text_changed(0);
         assert!(
-            app.known
-                .get(&path)
+            app.lang
+                .known(&path)
                 .is_none_or(|parsed| parsed.preview_asked.is_none())
         );
         app.viewers.set_preview(true);
         app.ask_preview();
         let revision = app.tabs[0].buffer().revision();
-        assert_eq!(app.known[&path].preview_asked, Some(revision));
+        assert_eq!(app.lang.known(&path).unwrap().preview_asked, Some(revision));
     }
 }

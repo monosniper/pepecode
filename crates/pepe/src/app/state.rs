@@ -1,10 +1,8 @@
 //! Состояние приложения: поля `App`, его создание и общие вопросы к нему.
 
 use std::{
-    collections::HashMap,
     error::Error,
     path::{Path, PathBuf},
-    sync::mpsc::Sender,
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -17,13 +15,10 @@ use crate::app::{Event, Proxy};
 use crate::{
     chat::chats,
     chrome::{busy, settings, status},
-    editor::{jump, layout, pointer, text_analysis},
+    editor::{jump, layout, pointer},
     files::{file_ops, save_and_close},
     infra::clipboard::Clipboard,
-    lang::{
-        checks, code_nav, completion, hover, problems,
-        syntax::{self, Request},
-    },
+    lang::syntax,
     lsp::language_servers,
     paint::{self, Painter, Zone},
     project::session,
@@ -65,8 +60,6 @@ pub(crate) struct App {
     pub(crate) history: jump::History,
     /// Чаты Claude: работающие процессы и запросы разрешений.
     pub(crate) talk: chats::Talk,
-    /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
-    pub(crate) defs: code_nav::Defs,
     /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
     pub(crate) find: prompt::Finder,
     /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
@@ -81,13 +74,6 @@ pub(crate) struct App {
     pub(crate) session: session::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
     pub(crate) review: vcs::Vcs,
-    /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
-    pub(crate) checks: checks::Checks,
-    pub(crate) problems: problems::Problems,
-    /// Кэш фраз дополнения.
-    pub(crate) phrasing: completion::Phrasing,
-    /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
-    pub(crate) hint: hover::Hint,
     /// Когда нужен кадр с подсказкой под указателем, ждущей своей задержки.
     pub(crate) tip_due: Option<Instant>,
     /// Фоновая работа и знак её хода.
@@ -104,12 +90,10 @@ pub(crate) struct App {
     pub(crate) notice: Option<String>,
     /// Вид сообщения `notice`.
     pub(crate) tone: paint::Tone,
-    /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
-    pub(crate) syntax: Option<Sender<Request>>,
-    /// Что известно о тексте открытых файлов из подсветки и сервера.
-    pub(crate) known: HashMap<PathBuf, text_analysis::Known>,
     /// Обвязка окна: настройки и их экран, всплывающий список, модальное окошко.
     pub(crate) chrome: crate::chrome::Chrome,
+    /// Язык текста: известное о тексте файлов, разбор, замечания, проверки, подсказки, переходы.
+    pub(crate) lang: crate::lang::Lang,
     /// Просмотрщики: виды вкладок без текста, кадр анимации, предпросмотр справа.
     pub(crate) viewers: viewers::Viewers,
     pub(crate) surface: Option<Surface<OwnedDisplayHandle, Window>>,
@@ -137,18 +121,13 @@ impl App {
         let mut app = App {
             history: Default::default(),
             talk: Default::default(),
-            defs: Default::default(),
             find: Default::default(),
             mouse: Default::default(),
             lsp: Default::default(),
             file_ops: Default::default(),
             session: Default::default(),
             review: Default::default(),
-            checks: Default::default(),
-            problems: Default::default(),
-            hint: Default::default(),
             tip_due: None,
-            phrasing: Default::default(),
             busy: Default::default(),
             painter: Painter::new(),
             clipboard: None,
@@ -156,12 +135,11 @@ impl App {
             line_copy: None,
             notice: None,
             tone: paint::Tone::Plain,
-            syntax: Some(syntax::start(proxy.map(|(path, revision, colored)| {
-                Event::Colored(path, revision, colored)
-            }))),
+            lang: crate::lang::Lang::new(syntax::start(
+                proxy.map(|(path, revision, colored)| Event::Colored(path, revision, colored)),
+            )),
             chrome: crate::chrome::Chrome::new(settings.clone()),
             viewers: Default::default(),
-            known: HashMap::new(),
             surface: None,
             files: Default::default(),
             tabs: Default::default(),

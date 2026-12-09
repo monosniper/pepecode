@@ -126,7 +126,7 @@ impl App {
             return;
         }
         self.mouse.clicks.reset();
-        self.problems.tip = None;
+        self.lang.hide_problem_tip();
         self.hide_info();
         let (ctrl, shift) = (
             self.mouse.modifiers.control_key(),
