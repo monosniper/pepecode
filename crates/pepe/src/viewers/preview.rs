@@ -1,5 +1,5 @@
 //! Разбор текста для предпросмотра справа в фоновом потоке: Markdown - в блоки документа,
-//! CSV и TSV - в разметку таблицы. Отрисовка берёт готовое.
+//! CSV и TSV - в разметку таблицы, SVG - в растр. Отрисовка берёт готовое.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,6 +13,7 @@ pub use pepe_ui::table::{NARROW, Shape, cells};
 use crate::{
     infra::proxy::Proxy,
     markdown::{self, Block},
+    viewers::picture::Picture,
 };
 
 /// Готовое для предпросмотра.
@@ -20,6 +21,13 @@ use crate::{
 pub enum Preview {
     Markdown(Arc<Vec<Block>>),
     Table(Arc<Shape>),
+    Svg(Arc<Svg>),
+}
+
+/// Растр SVG: последняя удачная картинка и ошибка разбора нынешнего текста.
+pub struct Svg {
+    pub picture: Option<Arc<Picture>>,
+    pub error: Option<String>,
 }
 
 /// Файл крупнее не разбирается для предпросмотра: блоки раскладываются по ширине в потоке
@@ -33,10 +41,52 @@ pub fn too_large() -> Preview {
     Preview::Markdown(Arc::new(markdown::blocks(&note)))
 }
 
-/// Есть ли у файла предпросмотр справа: Markdown или таблица.
+/// Есть ли у файла предпросмотр справа: Markdown, таблица или SVG.
 pub fn has(path: &Path) -> bool {
     crate::lang::syntax::Language::of(path) == Some(crate::lang::syntax::Language::Markdown)
         || is_table(path)
+        || is_svg(path)
+}
+
+/// SVG ли файл: по расширению.
+pub fn is_svg(path: &Path) -> bool {
+    (path.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
+/// Готовое для предпросмотра текста `text` файла `path`. Вызывать не из UI-потока.
+pub fn parse(path: &Path, text: &str) -> Preview {
+    if is_table(path) {
+        return Preview::Table(Arc::new(measure(text)));
+    }
+    if is_svg(path) {
+        let svg = match crate::viewers::picture::svg(text) {
+            Ok(picture) => Svg {
+                picture: Some(Arc::new(picture)),
+                error: None,
+            },
+            Err(error) => Svg {
+                picture: None,
+                error: Some(error),
+            },
+        };
+        return Preview::Svg(Arc::new(svg));
+    }
+
+    Preview::Markdown(Arc::new(markdown::blocks(text)))
+}
+
+/// Новое готовое `ready` на место прежнего `old`: SVG с ошибкой разбора держит последнюю
+/// удачную картинку.
+pub fn keep_last(old: Option<&Preview>, ready: Preview) -> Preview {
+    match (old, ready) {
+        (Some(Preview::Svg(old)), Preview::Svg(new)) if new.picture.is_none() => {
+            Preview::Svg(Arc::new(Svg {
+                picture: old.picture.clone(),
+                error: new.error.clone(),
+            }))
+        }
+        (_, ready) => ready,
+    }
 }
 
 /// Поток разбора: просьба - снимок текста файла, ответ - путь и разобранное. Из
@@ -49,10 +99,7 @@ pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
         move |all| crate::infra::work_queue::newest_first(all, same),
         move |snapshot: Snapshot| {
             let (path, text) = (snapshot.path().to_owned(), snapshot.text());
-            let ready = match is_table(&path) {
-                true => Preview::Table(Arc::new(measure(&text))),
-                false => Preview::Markdown(Arc::new(markdown::blocks(&text))),
-            };
+            let ready = parse(&path, &text);
             proxy.send_event((path, ready))
         },
     )
@@ -129,6 +176,30 @@ mod tests {
         let shape = measure("id;имя;сумма\n1;\"Иванов; И.\";10.5\n2;Петров;7\n\n3\n");
         assert_eq!(shape.separator, ';');
         assert_eq!(shape.widths, [3, 10, 5]);
+    }
+
+    #[test]
+    fn svg_preview_follows_edits_and_keeps_the_last_picture_on_error() {
+        let path = Path::new("a/Logo.SVG");
+        assert!(has(path));
+        let svg = |width| {
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="10"/>"#)
+        };
+        let size = |preview: &Preview| match preview {
+            Preview::Svg(svg) => {
+                (svg.picture.as_ref()).map(|picture| (picture.width, picture.height))
+            }
+            _ => None,
+        };
+        let first = parse(path, &svg(10));
+        assert_eq!(size(&first), Some((1024, 1024)));
+        let edited = keep_last(Some(&first), parse(path, &svg(20)));
+        assert_eq!(size(&edited), Some((1024, 512)));
+        let broken = keep_last(Some(&edited), parse(path, "<svg"));
+        assert_eq!(size(&broken), Some((1024, 512)));
+        assert!(matches!(&broken, Preview::Svg(svg) if svg.error.is_some()));
+        let fixed = keep_last(Some(&broken), parse(path, &svg(10)));
+        assert!(matches!(&fixed, Preview::Svg(svg) if svg.error.is_none()));
     }
 
     #[test]

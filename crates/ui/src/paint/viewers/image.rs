@@ -1,10 +1,10 @@
-//! Картинка во вкладке: масштаб, сдвиг, панель масштаба внизу посередине и кнопка
-//! проигрывания над кадром видео.
+//! Картинка во вкладке и SVG в предпросмотре справа: масштаб, сдвиг, панель масштаба внизу
+//! посередине и кнопка проигрывания над кадром видео.
 
 use std::sync::{Arc, Weak};
 
 use crate::paint::{
-    Face, Painter, Rect,
+    Face, Notice, Painter, Rect,
     kit::{Canvas, Ghost, Icon, Layer, Lift, Role, Size, Target, ZoomButton, blend},
     size,
 };
@@ -29,6 +29,8 @@ const RULE: f32 = 9.0;
 const FIT: &str = "Вписать";
 /// Кнопка проигрывания: диаметр.
 const PLAY: f32 = 64.0;
+/// Непрозрачность приглушения последней удачной картинки SVG под ошибкой разбора.
+const MUTED: u32 = 0xc0;
 
 /// Масштаб картинки и её точка (в пикселях картинки), стоящая в середине области.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -238,6 +240,51 @@ impl Painter {
         height: usize,
         shot: Shot,
     ) {
+        if !self.picture(canvas, scale, height, shot) {
+            return;
+        }
+        let room = (canvas.area.width, height);
+        if shot.video {
+            self.play_button(canvas, scale, room);
+        } else {
+            self.zoom_dock(canvas, scale, room, shot.zoom.scale);
+        }
+    }
+
+    /// SVG в предпросмотре справа: последняя удачная картинка `shot` с панелью масштаба; при
+    /// ошибке разбора `error` картинка приглушена, поверх - надпись с местом ошибки.
+    pub fn svg(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        shot: Option<Shot>,
+        error: Option<&str>,
+    ) {
+        let theme = self.theme;
+        let (width, height) = (canvas.area.width, canvas.area.height);
+        canvas.fill(0.0, width as f32, 0, height, theme.inset);
+        let drawn = shot.filter(|&shot| self.picture(canvas, scale, height, shot));
+        match (error, drawn) {
+            (Some(error), _) => {
+                canvas.scrim((theme.inset, MUTED), None);
+                let notice = Notice {
+                    sign: Icon::Image,
+                    error: true,
+                    title: "SVG не разбирается".into(),
+                    detail: error.into(),
+                };
+                self.notice(canvas, scale, &notice);
+            }
+            (None, Some(shot)) => self.zoom_dock(canvas, scale, (width, height), shot.zoom.scale),
+            (None, None) => {}
+        }
+        // Черта между текстом и предпросмотром.
+        canvas.fill(0.0, scale.max(1.0), 0, height, theme.hair);
+    }
+
+    /// Картинка по `shot` в области высотой `height` с тенью и чертой вокруг; `false` -
+    /// рисовать некуда или нечего.
+    fn picture(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: Shot) -> bool {
         let picture = shot.picture;
         let drawn = Arc::downgrade(picture);
         if !self.scaled.of.ptr_eq(&drawn) {
@@ -248,7 +295,7 @@ impl Painter {
         let room = (canvas.area.width, height);
         let size = (picture.width, picture.height);
         if room.0 == 0 || height == 0 || size.0 == 0 || size.1 == 0 {
-            return;
+            return false;
         }
         let zoom = shot.zoom;
         let frame = shot.frame.min(picture.frames.len().saturating_sub(1));
@@ -334,11 +381,8 @@ impl Painter {
         let tall = (bottom.ceil() - top.floor()).max(0.0) as usize;
         canvas.fill(l, l + 1.0, top as i32, tall, hair);
         canvas.fill(r - 1.0, r, top as i32, tall, hair);
-        if shot.video {
-            self.play_button(canvas, scale, room);
-        } else {
-            self.zoom_dock(canvas, scale, room, zoom.scale);
-        }
+
+        true
     }
 }
 

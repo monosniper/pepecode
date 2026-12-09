@@ -10,6 +10,7 @@ libloading = "0.8"
 pepe-core = { path = "../core" }
 pepe-ui = { path = "../ui" }
 png = { version = "0.18", default-features = false }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 smithay-clipboard = { version = "=0.7.2", default-features = false, features = ["dlopen"] }
 softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }

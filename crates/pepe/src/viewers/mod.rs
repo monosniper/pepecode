@@ -51,12 +51,7 @@ pub(crate) struct PictureView {
 impl PictureView {
     /// Масштаб картинки в области `room`: заданный или вписанный целиком в пределах масштаба.
     pub(crate) fn zoom_in(&self, room: (usize, usize)) -> Zoom {
-        let size = (self.picture.width, self.picture.height);
-
-        self.zoom.unwrap_or(Zoom {
-            scale: crate::paint::fit_zoom(size, room).clamp(Zoom::LEAST, Zoom::MOST),
-            center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
-        })
+        zoom_in(&self.picture, self.zoom, room)
     }
 
     pub(crate) fn new(picture: Picture) -> Self {
@@ -67,6 +62,17 @@ impl PictureView {
             video: None,
         }
     }
+}
+
+/// Масштаб картинки `picture` в области `room`: заданный `zoom` или вписанный целиком в
+/// пределах масштаба.
+pub(crate) fn zoom_in(picture: &Picture, zoom: Option<Zoom>, room: (usize, usize)) -> Zoom {
+    let size = (picture.width, picture.height);
+
+    zoom.unwrap_or(Zoom {
+        scale: crate::paint::fit_zoom(size, room).clamp(Zoom::LEAST, Zoom::MOST),
+        center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
+    })
 }
 
 /// Картинка вкладки `path` среди видов `views`: для мест, где `self` уже занят по частям.

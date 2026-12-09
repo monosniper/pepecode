@@ -36,7 +36,7 @@ impl App {
         self.check_soon(index);
     }
 
-    /// Предпросмотр справа (Markdown, таблица) показанной вкладки разбирается в фоне, если он
+    /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
     /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
     /// Скрытые вкладки ждут показа.
     pub(crate) fn ask_preview(&mut self) {
@@ -69,7 +69,11 @@ impl App {
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
         if self.tab_of(&path).is_some() {
-            self.known.entry(path).or_default().preview = Some(ready);
+            let known = self.known.entry(path).or_default();
+            known.preview = Some(crate::viewers::preview::keep_last(
+                known.preview.as_ref(),
+                ready,
+            ));
         }
         self.redraw();
     }
@@ -192,10 +196,12 @@ pub(crate) struct Known {
     pub(crate) ups: Vec<Up>,
     /// Строки этих знаков для отрисовки: считаются вместе с ними, а не на каждом кадре.
     pub(crate) up_lines: Arc<Vec<usize>>,
-    /// Готовое для предпросмотра справа (Markdown, таблица), разобранное в фоне.
+    /// Готовое для предпросмотра справа (Markdown, таблица, SVG), разобранное в фоне.
     pub(crate) preview: Option<crate::viewers::preview::Preview>,
     /// Номер текста, разбор которого для предпросмотра уже спрошен.
     pub(crate) preview_asked: Option<u64>,
+    /// Масштаб картинки SVG в предпросмотре; `None` - вписана целиком.
+    pub(crate) zoom: Option<crate::paint::Zoom>,
     /// Строки, изменённые от ревизии просмотра, по сведениям git.
     pub(crate) changes: Arc<Vec<usize>>,
     /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
