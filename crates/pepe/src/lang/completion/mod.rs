@@ -96,7 +96,7 @@ impl App {
     /// а языковому серверу уходит вопрос о вариантах. `typed` - набранный текст.
     pub(crate) fn complete(&mut self, typed: Option<&str>) {
         // В предпросмотре поиска по проекту список встал бы у курсора основного редактора.
-        if self.grepping() {
+        if self.find.grepping() {
             return self.close_completion();
         }
         let open = self.chrome.menu().is_some_and(|menu| menu.completing());
@@ -140,7 +140,7 @@ impl App {
 
     /// Ответ языкового сервера о вариантах для файла `file` с номером текста `revision`.
     pub(crate) fn completed(&mut self, file: PathBuf, revision: u64, result: &Value) {
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
@@ -268,7 +268,7 @@ impl App {
         let Some(item) = completing.items.get(row.unwrap_or(menu.picked)) else {
             return;
         };
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return;
         };
         let cursor = editor.cursor();
@@ -525,6 +525,7 @@ fn shifted(at: Cursor, text: &str) -> Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::LspEvent;
 
     /// Открытый список дополнения и ждущий вопрос о вариантах у сервера-заглушки.
     fn completing() -> App {
@@ -532,7 +533,7 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("complete");
         let proxy = app
             .proxy
-            .map(|(id, _): (u64, Option<Value>)| crate::app::Event::Stopped(id));
+            .map(|(id, _): (u64, Option<Value>)| crate::app::Event::Lsp(LspEvent::Stopped(id)));
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
         let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
         let file = app.tabs[0].buffer().path().to_owned();

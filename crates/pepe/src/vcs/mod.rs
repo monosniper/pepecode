@@ -6,6 +6,7 @@ pub(crate) mod branch_review;
 pub(crate) mod connections;
 pub(crate) mod git;
 
+use crate::app::VcsEvent;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -53,7 +54,7 @@ impl App {
         }
         proxy.spawn(move || {
             let blamed = about(&path, &["blame", "--porcelain", "--"], LOCAL).unwrap_or_default();
-            Event::Blamed(path, asked, git::blame(&blamed))
+            Event::Vcs(VcsEvent::Blamed(path, asked, git::blame(&blamed)))
         });
     }
 
@@ -74,7 +75,7 @@ impl App {
     /// Ответ git о строках файла `path` на вопрос номер `asked`; ответ на прежний вопрос
     /// отбрасывается, ответ о тексте до правок сдвигается вслед за ними.
     pub(crate) fn blamed(&mut self, path: PathBuf, asked: u64, lines: git::Blames) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let parsed = self.lang.known_entry(path);
@@ -104,7 +105,7 @@ impl App {
         if !self.review.blaming {
             return None;
         }
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
         let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
@@ -114,7 +115,7 @@ impl App {
 
     /// Подпись строки под курсором: кто и когда менял её последним.
     pub(crate) fn note(&self) -> Option<(usize, String)> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let line = editor.cursor().line;
         let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
         let blame = blames.get(line)?.as_ref()?;
@@ -128,7 +129,7 @@ impl App {
 
     /// Строки показанного файла, изменённые от ревизии просмотра.
     pub(crate) fn changed(&self) -> Arc<Vec<usize>> {
-        let editor = self.shown_tab();
+        let editor = self.tabs.shown();
         let parsed = editor.and_then(|editor| self.lang.known(editor.buffer().path()));
 
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
@@ -157,7 +158,7 @@ impl App {
     /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
     /// событием `Heads`. У каталога без git ветки нет.
     pub(crate) fn heads(&self) {
-        if !self.has_project() || self.review.base.is_some() {
+        if !self.files.has_project() || self.review.base.is_some() {
             return;
         }
         let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
@@ -179,7 +180,7 @@ impl App {
                 .lines()
                 .map(str::to_owned)
                 .collect();
-            Event::Heads(head.trim().to_owned(), locals)
+            Event::Vcs(VcsEvent::Heads(head.trim().to_owned(), locals))
         });
     }
 
@@ -245,7 +246,7 @@ impl App {
         if !git::is_branch(&name) {
             return self.say(Phrase::BadBranchName(&name).to_string());
         }
-        if self.is_dirty() {
+        if self.tabs.any_dirty() {
             return self.say(t(Text::SaveBeforeBranch).into());
         }
         let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
@@ -266,7 +267,7 @@ impl App {
             let switched = switched
                 .map(|_| name)
                 .map_err(|error| Phrase::NotSwitched(&error).to_string());
-            Event::Switched(switched)
+            Event::Vcs(VcsEvent::Switched(switched))
         });
     }
 
@@ -295,7 +296,7 @@ impl App {
                 .map(str::to_owned)
                 .collect();
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Branches(Some(known)));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(Some(known))));
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
             let served = git::run(&root, &["ls-remote", "--heads", "origin"], NETWORK).ok();
             let served = served.map(|served| {
@@ -305,9 +306,9 @@ impl App {
 
                 names.map(|(_, name)| name.to_owned()).collect()
             });
-            let _ = proxy.send_event(Event::Branches(served));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(served)));
             // Пустое событие закрывает работу: подпись в строке статуса гаснет.
-            let _ = proxy.send_event(Event::Branches(None));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(None)));
         });
     }
 
@@ -343,6 +344,7 @@ impl App {
             return self.say(Phrase::BadBranchName(&name).to_string());
         }
         let root = self
+            .files
             .has_project()
             .then(|| self.files.tree().root().to_owned());
         let proxy = self.proxy.clone();
@@ -350,9 +352,9 @@ impl App {
         self.review.viewing = Some(0);
         crate::infra::guard::spawn("просмотр ветки", move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let step = |step| drop(proxy.send_event(Event::Step(step)));
+            let step = |step| drop(proxy.send_event(Event::Vcs(VcsEvent::Step(step))));
             let prepared = prepare(root.as_deref(), &target, &step);
-            let _ = proxy.send_event(Event::Viewed(prepared));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Viewed(prepared)));
         });
     }
 
@@ -377,7 +379,7 @@ impl App {
             let hits = git::statuses(&listed).into_iter().map(|(status, file)| {
                 Hit::file(format!("{status}  {file}"), root.join(file), None)
             });
-            Event::Reviewed(hits.collect())
+            Event::Vcs(VcsEvent::Reviewed(hits.collect()))
         });
     }
 
@@ -411,11 +413,11 @@ impl App {
     /// Изменённые строки файла `path`. В окне просмотра курсор только что открытого файла
     /// встаёт на первую из них.
     pub(crate) fn marked(&mut self, path: PathBuf, lines: Vec<usize>) {
-        if self.tab_of(&path).is_none() {
+        if self.tabs.index_of(&path).is_none() {
             return;
         }
         let first = lines.first().copied();
-        let fresh = self.shown_tab().is_some_and(|editor| {
+        let fresh = self.tabs.shown().is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
         self.lang.known_entry(path.clone()).changes = Arc::new(lines);
@@ -434,7 +436,7 @@ impl App {
     /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
     /// места показанного файла, по кругу.
     pub(crate) fn hop(&mut self, step: isize) {
-        let (Some(editor), changed) = (self.shown_tab(), self.changed()) else {
+        let (Some(editor), changed) = (self.tabs.shown(), self.changed()) else {
             return;
         };
         let next = next_change(&changed, editor.cursor().line, step);
@@ -459,7 +461,7 @@ impl App {
             // сервера.
             let diff = about(&path, &["diff", "-U0", &base, "HEAD", "--"], NETWORK);
             let diff = diff.unwrap_or_default();
-            Event::Changed(path, git::changed(&diff))
+            Event::Vcs(VcsEvent::Changed(path, git::changed(&diff)))
         });
     }
 }

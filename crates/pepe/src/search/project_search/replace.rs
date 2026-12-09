@@ -1,7 +1,7 @@
 //! Замена по проекту: флажки файлов в списке, строка списка с заменой на месте найденного,
 //! замена в фоне по всем файлам проекта с искомым - открытые вкладки правкой с отменой
-//! (вкладка становится несохранённой), остальные файлы записью через `files/save.rs`; итог и
-//! ошибки записи - в строке статуса.
+//! (вкладка становится несохранённой), остальные файлы записью в их кодировке через
+//! `files/save.rs`; итог и ошибки записи - в строке статуса.
 
 use std::{
     borrow::Cow,
@@ -14,7 +14,7 @@ use pepe_core::{Command, Cursor, Query, Snapshot};
 use super::{BIG, Entry, Grep, Line, scan};
 use crate::text::{Phrase, Text, t};
 use crate::{
-    app::{App, Event},
+    app::{App, Event, SearchEvent},
     chrome::status::Work,
     viewers::ViewKind,
 };
@@ -116,7 +116,7 @@ impl App {
             let files = scan::project_files(&root, &|| false);
             let replaced = replace_files(&root, &files, (&query, &with), (&open, &skipped));
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Replaced(replaced));
+            let _ = proxy.send_event(Event::Search(SearchEvent::Replaced(replaced)));
         });
     }
 
@@ -130,7 +130,7 @@ impl App {
         } = replaced;
         let (mut count, mut files) = (written.iter().sum::<usize>(), written.len());
         for (path, revision, swaps) in tabs {
-            let index = (self.tab_of(&path))
+            let index = (self.tabs.index_of(&path))
                 .filter(|&index| self.tabs[index].buffer().revision() == revision);
             let Some(index) = index else {
                 let name = crate::infra::util::relative(&path, self.files.tree().root());
@@ -161,8 +161,9 @@ impl App {
 }
 
 /// Заменяет искомое шаблоном `with` в файлах `files` проекта `root`, кроме `skipped`: правки
-/// открытых (`open` - их тексты) возвращает, остальные файлы пишет. Файл не в UTF-8, большой
-/// или не похожий на текст не трогается.
+/// открытых (`open` - их тексты) возвращает, остальные файлы пишет в их кодировке
+/// (`pepe_core::decode`, как при поиске). Большой или не похожий на текст файл не трогается,
+/// файл, в кодировке которого нет знака замены, - в список ошибок.
 fn replace_files(
     root: &Path,
     files: &[PathBuf],
@@ -183,17 +184,28 @@ fn replace_files(
             continue;
         }
         let bytes = crate::infra::util::read_regular(&path, BIG).unwrap_or_default();
-        let Ok(text) = String::from_utf8(bytes) else {
+        if bytes.contains(&0) {
+            continue;
+        }
+        let Some((text, encoding)) = pepe_core::decode(&bytes, None) else {
             continue;
         };
-        if text.contains('\0') || !query.may_be_in(&text) {
+        if !query.may_be_in(&text) {
             continue;
         }
         let (text, count) = query.replace_text(&text, with);
         if count == 0 {
             continue;
         }
-        let write = |writer: &mut dyn std::io::Write| writer.write_all(text.as_bytes());
+        if let Some(sign) = encoding.unencodable(std::iter::once(text.as_str())) {
+            let name = file.display();
+            replaced
+                .failed
+                .push(Phrase::Unencodable(&name, sign).to_string());
+            continue;
+        }
+        let write =
+            |writer: &mut dyn std::io::Write| encoding.write(std::iter::once(&*text), writer);
         match crate::files::save::replace(&path, write) {
             Ok(()) => replaced.written.push(count),
             Err(error) => (replaced.failed).push(format!("{}: {error}", file.display())),
@@ -244,6 +256,25 @@ mod tests {
         assert_eq!(fs::read_to_string(&open).unwrap(), "id1 id2\n");
         assert!(app.tabs[0].apply(Command::Undo));
         assert_eq!(crate::app::tests::text(&app), "id1 id2\n");
+    }
+
+    #[test]
+    fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
+        let root = crate::infra::util::TempDir::new("replace-cp1251");
+        let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
+        let encoded = |text| crate::files::encodings::tests::encoded(text, cp1251);
+        let sample = crate::files::encodings::tests::SAMPLE;
+        fs::write(root.join("a.txt"), encoded(sample)).unwrap();
+        let query = Query::new("булок", Flags::default()).unwrap();
+        let files = [PathBuf::from("a.txt")];
+        let none = (&HashMap::new(), &HashSet::new());
+        let replaced = replace_files(&root, &files, (&query, "中"), none);
+        assert_eq!((replaced.written.len(), replaced.failed.len()), (0, 1));
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), encoded(sample));
+        let replaced = replace_files(&root, &files, (&query, "пирожков"), none);
+        assert_eq!(replaced.written, [1]);
+        let swapped = sample.replace("булок", "пирожков");
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), encoded(&swapped));
     }
 
     #[test]

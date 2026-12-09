@@ -4,6 +4,7 @@
 //! закрывается вместе с окошком, если в ней ничего не правили, и остаётся обычной вкладкой,
 //! если правили или файл открыт двойным нажатием.
 
+use crate::app::SearchEvent;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -222,11 +223,6 @@ impl Grep {
 }
 
 impl App {
-    /// Открыто окошко поиска по проекту.
-    pub(crate) fn grepping(&self) -> bool {
-        self.find.asking(&[Ask::Grep])
-    }
-
     /// Нажатие мыши при открытом окошке: строка списка выбирается (второе подряд открывает
     /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие
     /// досталось окошку.
@@ -338,7 +334,13 @@ impl App {
 
     /// Набор затих: поиск искомого `pending` уходит в фоновый поток.
     pub(crate) fn grep_due(&mut self) {
-        let Some(query) = self.find.grep.matcher.clone().filter(|_| self.grepping()) else {
+        let Some(query) = self
+            .find
+            .grep
+            .matcher
+            .clone()
+            .filter(|_| self.find.grepping())
+        else {
             return;
         };
         let (text, id) = (
@@ -351,10 +353,15 @@ impl App {
             self.find.grep.latest.clone(),
         );
         let enabled = self.chrome.settings().languages;
+        let encodings: scan::Encodings = (self.tabs.iter())
+            .map(|editor| (editor.buffer().path(), editor.buffer().encoding()))
+            .filter(|(_, encoding)| *encoding != pepe_core::Encoding::UTF8)
+            .map(|(path, encoding)| (path.to_owned(), encoding))
+            .collect();
         crate::infra::guard::spawn("поиск по проекту", move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || !latest.is_current(id);
-            let (mut lines, more) = search(&root, &query, &stale);
+            let (mut lines, more) = search(&root, &query, &encodings, &stale);
             // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
             let guess = (lines.is_empty() && !stale() && !query.flags().regex)
                 .then(|| guess(&root, &text, &stale))
@@ -364,7 +371,7 @@ impl App {
             }
             tint(&mut lines, &enabled);
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Grepped(id, lines, more, guess));
+            let _ = proxy.send_event(Event::Search(SearchEvent::Grepped(id, lines, more, guess)));
         });
     }
 

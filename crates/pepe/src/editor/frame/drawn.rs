@@ -1,6 +1,7 @@
 //! Проверки смысла вида по списку нарисованного (`paint::drawn`): кадр рисуется в память тем же
 //! путём, что в окно, на реальных экранах; без картинок и эталонов.
 
+use crate::app::{SearchEvent, VcsEvent};
 use std::{fs, sync::Arc, sync::mpsc::Receiver, time::Duration};
 
 use pepe_core::{Buffer, Command, Cursor, Editor, Entry};
@@ -341,7 +342,7 @@ fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
     app.toggle_blame();
     let (path, asked) = loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Blamed(path, asked, _) => break (path, asked),
+            Event::Vcs(VcsEvent::Blamed(path, asked, _)) => break (path, asked),
             _ => continue,
         }
     };
@@ -509,7 +510,9 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     app.grep_due();
     let (id, lines, more, guess) = loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Grepped(id, lines, more, guess) => break (id, lines, more, guess),
+            Event::Search(SearchEvent::Grepped(id, lines, more, guess)) => {
+                break (id, lines, more, guess);
+            }
             _ => continue,
         }
     };
@@ -523,4 +526,50 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     app.check_file(0);
     let (_, list) = frame(&mut app);
     assert!(icons_in(&list, &hit(&app, Target::Check(0))).is_empty());
+}
+
+#[test]
+fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
+    let (dir, mut app, _events) = project(1400, &["a.txt"], &[], "x\n");
+    let path = dir.join("a.txt");
+    let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
+    let text = crate::files::encodings::tests::SAMPLE;
+    fs::write(&path, crate::files::encodings::tests::encoded(text, cp1251)).unwrap();
+    app.tabs.push(Editor::new(Buffer::open(&path).unwrap()));
+    let (_, list) = frame(&mut app);
+    let status = Place::from(layout(screen(&app), app.split).status);
+    let label = drawn::text(&list, "windows-1251").expect("кодировка в строке статуса");
+    let button = hit(&app, Target::Encoding);
+    assert!(label.place.within(&button) && button.within(&status));
+    assert!(drawn::text(&list, "LF · 4").is_some_and(|rest| rest.place.left > button.right));
+    assert_eq!(label.color, color(&app, "muted"));
+    let backing = |list: &[Drawn]| {
+        (list.iter())
+            .filter(|drawn| drawn.kind == Kind::Rect && drawn.place.within(&button))
+            .count()
+    };
+    assert_eq!(backing(&list), 0, "без подложки в покое");
+    let middle = (button.left + button.right) / 2.0;
+    let height = (button.top + button.bottom) / 2.0;
+    app.cursor_moved(PhysicalPosition::new(middle as f64, height as f64));
+    let (_, list) = frame(&mut app);
+    assert_eq!(backing(&list), 1, "подложка под указателем");
+    assert_eq!(
+        drawn::text_color(&list, "windows-1251"),
+        Some(color(&app, "text"))
+    );
+    // Щелчок - меню над строкой статуса, его первая строка - список кодировок, нынешняя
+    // отмечена галочкой.
+    app.encoding_menu();
+    let (_, list) = frame(&mut app);
+    let reread = drawn::text(&list, crate::text::t(crate::text::Text::RereadInEncoding));
+    let reread = reread.expect("меню кодировки");
+    assert!(reread.place.bottom <= status.top);
+    app.choose_menu(Some(0), false);
+    let (_, list) = frame(&mut app);
+    let listed = drawn::texts(&list, "windows-1251");
+    let row = listed.iter().find(|drawn| drawn.place.bottom <= status.top);
+    let row = row.expect("кодировка в списке над строкой статуса");
+    assert_eq!(drawn::icon_at(&list, row), Some(Icon::Check));
+    assert!(drawn::text(&list, "KOI8-R").is_some());
 }

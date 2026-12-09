@@ -1,0 +1,211 @@
+//! Отрисовка окна целиком: данные кадра, затем слои по порядку - фон и рамка, редакторы,
+//! вкладки, панель файлов и строка статуса, края и полосы просмотра, подсказки, окошки.
+
+use std::{num::NonZeroU32, ops::Range, sync::Arc};
+
+use super::OtherPane;
+use crate::{
+    app::{App, Outcome},
+    chrome::{modal, status},
+    editor::layout::{layout, scale},
+    paint::{self, Canvas, Painter},
+    viewers::pdf_viewer::Frame,
+};
+
+mod bars;
+mod over;
+mod pane;
+mod scene;
+
+/// Кадр, в который рисуют слои: пиксели, ширина их строки, масштаб и раскладка окна.
+struct Sheet<'f> {
+    pixels: Pixels<'f>,
+    scale: f32,
+    layout: paint::Layout,
+    window: paint::Area,
+    maximized: bool,
+}
+
+/// Пиксели кадра и ширина их строки.
+struct Pixels<'f> {
+    frame: &'f mut [u32],
+    stride: usize,
+}
+
+impl Pixels<'_> {
+    fn canvas(&mut self, area: paint::Area) -> Canvas<'_> {
+        Canvas::new(self.frame, self.stride, area)
+    }
+}
+
+/// Владельцы, которых слои только читают.
+struct Parts<'a> {
+    tabs: &'a crate::editor::Tabs,
+    lang: &'a crate::lang::Lang,
+    file_ops: &'a crate::files::FileOps,
+    session: &'a crate::project::session::Session,
+    find: &'a crate::search::Finder,
+    files: &'a crate::files::Files,
+    review: &'a crate::vcs::Vcs,
+    caret: bool,
+}
+
+/// Собранное до отрисовки: всё, что слои берут не у владельцев, а у `App`.
+struct Scene {
+    gliding: bool,
+    bar: u32,
+    drop_zone: Option<paint::Area>,
+    branch_view: Option<Branches>,
+    drop_row: Option<usize>,
+    tree_ghost: Option<(String, usize)>,
+    other_parts: Option<(paint::Layout, usize)>,
+    other: Option<OtherPane>,
+    own: Range<usize>,
+    other_span: Range<usize>,
+    grip: Option<(bool, paint::Grip)>,
+    grip_tip: Option<GripTip>,
+    status: status::StatusLine,
+    welcome: bool,
+    status_input: bool,
+    setup: Option<Setup>,
+    steps: Option<(usize, Vec<(String, String)>)>,
+    head: status::PanelHead,
+    authors: Option<Arc<crate::vcs::git::Blames>>,
+    pdf_frame: Option<Frame>,
+    animated: Option<(std::path::PathBuf, usize)>,
+    heading: (String, String),
+    info_at: Option<(f64, f64)>,
+    told: Option<(std::borrow::Cow<'static, str>, (f64, f64))>,
+    question: Option<modal::View>,
+    window_modal: Option<modal::View>,
+    grepping: bool,
+    modal: bool,
+    /// Вкладка под окошком поиска по проекту.
+    from: Option<usize>,
+    counter: (Option<usize>, usize),
+    shown_decor: paint::Decor,
+    behind_decor: paint::Decor,
+    notice: Option<paint::Notice>,
+    pill: Option<String>,
+    bar_texts: Option<crate::viewers::BarTexts>,
+    chosen: Option<(paint::MarkdownSpot, paint::MarkdownSpot)>,
+}
+
+/// Окошко веток: левый край кнопки ветки и строки списка.
+type Branches = (f32, Vec<(String, Option<bool>)>);
+/// Подпись у границы: ширина и подсказка.
+type GripTip = (String, String);
+/// Экран настроек: раздел, строка, строки раздела и путь файла настроек.
+type Setup = (
+    usize,
+    usize,
+    Vec<paint::Field<crate::chrome::settings_dialog::Act>>,
+    String,
+);
+
+impl App {
+    /// Рисует кадр в окно, а с `memory` - в память.
+    pub(super) fn compose(&mut self, memory: Option<&mut Vec<u32>>) -> Outcome {
+        let Some(screen) = self.screen() else {
+            return Ok(());
+        };
+        let scene = self.scene(screen);
+        let (maximized, scale, layout) = (
+            screen.maximized,
+            scale(screen, self.split),
+            layout(screen, self.split),
+        );
+        let (Some(width), Some(height)) = (
+            NonZeroU32::new(screen.width),
+            NonZeroU32::new(screen.height),
+        ) else {
+            return Ok(());
+        };
+        let stride = screen.width as usize;
+        let App {
+            painter,
+            surface,
+            tabs,
+            lang,
+            viewers,
+            file_ops,
+            session,
+            chrome,
+            find,
+            files,
+            review,
+            mouse,
+            caret,
+            ..
+        } = self;
+        let mut buffer = None;
+        let frame: &mut [u32] = match (memory, surface) {
+            (Some(memory), _) => {
+                memory.clear();
+                memory.resize(stride * screen.height as usize, 0);
+                memory
+            }
+            (None, Some(surface)) => {
+                surface.resize(width, height)?;
+                // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно
+                // недоступно.
+                surface.window().pre_present_notify();
+                buffer.insert(surface.buffer_mut()?)
+            }
+            (None, None) => return Ok(()),
+        };
+        let window = paint::Area {
+            left: 0,
+            top: 0,
+            width: stride,
+            height: screen.height as usize,
+        };
+        let mut sheet = Sheet {
+            pixels: Pixels { frame, stride },
+            scale,
+            layout,
+            window,
+            maximized,
+        };
+        let parts = Parts {
+            tabs,
+            lang,
+            file_ops,
+            session,
+            find,
+            files,
+            review,
+            caret: *caret,
+        };
+        backdrop(painter, &mut sheet, &parts);
+        pane::editor(painter, &mut sheet, (&scene, &parts), (viewers, chrome));
+        pane::preview(painter, &mut sheet, &scene, &parts);
+        bars::tabs(painter, &mut sheet, (&scene, &parts), (viewers, mouse));
+        bars::panel(painter, &mut sheet, &scene, &parts);
+        bars::edges(painter, &mut sheet, &scene);
+        let due = over::hints(painter, &mut sheet, &scene);
+        mouse.tip_due_by(due);
+        over::modals(painter, &mut sheet, (&scene, &parts), (chrome, mouse));
+        if let Some(buffer) = buffer {
+            buffer.present()?;
+        }
+        // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
+        let moving = self.tabs.scroller.is_gliding() || self.tabs.sideways.is_gliding();
+        if moving || scene.gliding || (1..255).contains(&scene.bar) {
+            self.redraw();
+        }
+
+        Ok(())
+    }
+}
+
+/// Фон и рамка: карта попаданий кадра начинается с частей окна, поверх них - элементы по
+/// ходу отрисовки.
+fn backdrop(painter: &mut Painter, sheet: &mut Sheet, parts: &Parts) {
+    painter.begin();
+    let (scale, maximized, window) = (sheet.scale, sheet.maximized, sheet.window);
+    let layout = &sheet.layout;
+    let mut whole = sheet.pixels.canvas(window);
+    painter.regions(&mut whole, scale, layout, maximized);
+    painter.flagged(parts.lang.flagged());
+}

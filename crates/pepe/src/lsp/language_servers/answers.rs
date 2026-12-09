@@ -87,7 +87,7 @@ impl App {
                 // сразу после запуска.
                 let command = command.clone();
                 self.lsp.services.remove(&command);
-                self.hold(&command);
+                self.lsp.hold(&command);
                 self.rest();
                 self.fail(Phrase::CtrlBRestarts(&failure).to_string());
             }

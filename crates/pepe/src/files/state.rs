@@ -49,11 +49,6 @@ impl FileOps {
         self.stamps.get(path).map(|(_, bytes)| *bytes)
     }
 
-    #[cfg(test)]
-    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: crate::files::save::Stamp) {
-        self.stamps.insert(path, stamp);
-    }
-
     /// Строка ввода сменилась: ошибка под полем имени гаснет.
     pub(crate) fn clear_error(&mut self) {
         self.error = None;
@@ -180,6 +175,17 @@ impl Files {
     pub(crate) fn aim(&mut self, row: usize) {
         if !self.tree.is_marked(row) {
             self.tree.select(row);
+        }
+    }
+
+    pub(crate) fn has_project(&self) -> bool {
+        !self.tree().root().as_os_str().is_empty()
+    }
+    /// Заголовок окна: имя каталога проекта.
+    pub(crate) fn title(&self) -> String {
+        match self.tree().root().file_name() {
+            Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
+            None => "PepeCode".into(),
         }
     }
 }

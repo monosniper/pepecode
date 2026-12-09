@@ -6,6 +6,7 @@ pub(crate) mod rescue_files;
 pub(crate) mod session;
 pub(crate) mod welcome;
 
+use crate::app::{ChromeEvent, ProjectEvent};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -23,10 +24,6 @@ use crate::{
 const RECENT: usize = 20;
 
 impl App {
-    pub(crate) fn has_project(&self) -> bool {
-        !self.files.tree().root().as_os_str().is_empty()
-    }
-
     /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
     pub(crate) fn recall(&self) {
         let proxy = self.proxy.clone();
@@ -38,7 +35,7 @@ impl App {
 
                 (path, label)
             });
-            Event::Recent(recent.collect())
+            Event::Project(ProjectEvent::Recent(recent.collect()))
         });
     }
 
@@ -46,7 +43,7 @@ impl App {
     /// единственная точка. Несохранённые правки сначала сохраняют: вкладки прежнего проекта
     /// закрываются.
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
-        if self.is_dirty() {
+        if self.tabs.any_dirty() {
             return self.say(t(Text::SaveBeforeProject).into());
         }
         self.keep(crate::project::session::Keep::Now);
@@ -82,9 +79,10 @@ impl App {
         // Свои проверки проходят по области из настроек.
         self.check_scope();
         self.survey_project();
-        self.rewrite_recent(move |listed| promote(&root, listed));
+        self.session
+            .rewrite_recent(move |listed| promote(&root, listed));
         if let Some(surface) = &self.surface {
-            surface.window().set_title(&self.title());
+            surface.window().set_title(&self.files.title());
         }
         self.point();
         self.aim();
@@ -111,26 +109,9 @@ impl App {
         *picked = (*picked).min(recent.len());
         self.reload_project_menu();
         let root = root.to_owned();
-        self.rewrite_recent(move |listed| without(&root, listed));
+        self.session
+            .rewrite_recent(move |listed| without(&root, listed));
         self.redraw();
-    }
-
-    /// Переписывает файл недавних: `change` получает прежний список и отдаёт новый. Запись
-    /// встаёт в цепочку записей сеанса: две правки подряд не читают один и тот же прежний
-    /// список. Ошибка записи работе не мешает.
-    fn rewrite_recent(&mut self, change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static) {
-        let previous = self.session.writer.take();
-        self.session.writer = Some(crate::infra::guard::spawn(
-            "недавние проекты",
-            move || {
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-                if let Some(store) = store() {
-                    let _ = rewrite(&store, change);
-                }
-            },
-        ));
     }
 
     /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
@@ -141,7 +122,7 @@ impl App {
             .tree()
             .root()
             .file_name()
-            .filter(|_| self.has_project())
+            .filter(|_| self.files.has_project())
         else {
             return (String::new(), String::new());
         };
@@ -153,14 +134,6 @@ impl App {
         (name.to_string_lossy().into_owned(), branch)
     }
 
-    /// Заголовок окна: имя каталога проекта.
-    pub(crate) fn title(&self) -> String {
-        match self.files.tree().root().file_name() {
-            Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
-            None => "PepeCode".into(),
-        }
-    }
-
     /// Показывает системный диалог выбора папки; ответ приходит событием `Chosen`.
     pub(crate) fn choose(&mut self) {
         if std::mem::replace(&mut self.session.choosing, true) {
@@ -168,7 +141,7 @@ impl App {
         }
         self.begin(Work::Choosing);
         let (chooser, proxy) = (self.session.chooser.clone(), self.proxy.clone());
-        proxy.spawn(move || Event::Chosen(chooser.ask()));
+        proxy.spawn(move || Event::Project(ProjectEvent::Chosen(chooser.ask())));
     }
 
     /// Ответ диалога выбора папки: со стартового экрана проект открывается в этом окне,
@@ -176,7 +149,7 @@ impl App {
     pub(crate) fn chosen(&mut self, chosen: Result<Option<PathBuf>, String>) {
         self.session.choosing = false;
         match chosen {
-            Ok(Some(root)) if !self.has_project() => self.switch_project(root),
+            Ok(Some(root)) if !self.files.has_project() => self.switch_project(root),
             Ok(Some(root)) => self.launch(root, None, None),
             Ok(None) => {}
             Err(error) => self.fail(error),
@@ -205,7 +178,7 @@ impl App {
                 Err(error) => Phrase::WindowNotOpened(&error).to_string(),
             };
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Failed(failure));
+            let _ = proxy.send_event(Event::Chrome(ChromeEvent::Failed(failure)));
         });
     }
 }
@@ -281,6 +254,44 @@ fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
     promoted
 }
 
+impl crate::project::session::Session {
+    /// Переписывает файл недавних: `change` получает прежний список и отдаёт новый. Запись
+    /// встаёт в цепочку записей сеанса: две правки подряд не читают один и тот же прежний
+    /// список. Ошибка записи работе не мешает.
+    pub(crate) fn rewrite_recent(
+        &mut self,
+        change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static,
+    ) {
+        let previous = self.writer.take();
+        self.writer = Some(crate::infra::guard::spawn(
+            "недавние проекты",
+            move || {
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+                if let Some(store) = store() {
+                    let _ = rewrite(&store, change);
+                }
+            },
+        ));
+    }
+}
+
+impl App {
+    /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
+    pub(crate) fn on_project(&mut self, event: ProjectEvent) {
+        match event {
+            ProjectEvent::Recent(recent) => {
+                self.session.recent_read(recent);
+                self.redraw();
+            }
+            ProjectEvent::Chosen(chosen) => self.chosen(chosen),
+            ProjectEvent::Resumed(resume) => self.resume(resume),
+            ProjectEvent::Rescued(root, found) => self.rescued_found(&root, found),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,7 +315,7 @@ mod tests {
         app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
         app.chosen(Ok(Some(PathBuf::from("/pepe-chosen"))));
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
-        assert!(!app.has_project());
+        assert!(!app.files.has_project());
         assert_eq!(app.tabs.len(), 1);
     }
 

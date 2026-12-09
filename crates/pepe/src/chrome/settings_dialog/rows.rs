@@ -11,18 +11,6 @@ use crate::{
 };
 
 impl App {
-    /// Стили подсветки для экрана настроек: карточка - фон темы и образец кода цветами стиля.
-    /// Собираются на смену темы, а не на каждый кадр экрана.
-    pub(super) fn card_styles(&mut self) {
-        let now = &self.chrome.settings;
-        if (self.chrome.setup.style_cards.as_ref())
-            .is_none_or(|(theme, _)| *theme != now.theme_name)
-        {
-            let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-            self.chrome.setup.style_cards = Some((now.theme_name.clone(), cards));
-        }
-    }
-
     /// Строки раздела `section` с нынешними значениями.
     pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<Act>> {
         let now = &self.chrome.settings;
@@ -217,7 +205,7 @@ impl App {
 
                 rows
             }
-            ENVIRONMENT => self.environment_rows(),
+            ENVIRONMENT => self.chrome.environment_rows(),
             _ => Vec::new(),
         }
     }
@@ -288,6 +276,18 @@ fn style_cards(base: Theme) -> Vec<paint::Card> {
     });
 
     cards.collect()
+}
+
+impl crate::chrome::Chrome {
+    /// Стили подсветки для экрана настроек: карточка - фон темы и образец кода цветами стиля.
+    /// Собираются на смену темы, а не на каждый кадр экрана.
+    pub(super) fn card_styles(&mut self) {
+        let now = &self.settings;
+        if (self.setup.style_cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
+            let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
+            self.setup.style_cards = Some((now.theme_name.clone(), cards));
+        }
+    }
 }
 
 #[cfg(test)]

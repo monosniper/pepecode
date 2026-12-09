@@ -5,11 +5,6 @@ use crate::app::App;
 use crate::paint;
 
 impl App {
-    /// Открыт выбор ветки: список - в окошке под кнопкой ветки.
-    pub(crate) fn branch_popup(&self) -> bool {
-        self.find.asking(&[Ask::Checkout, Ask::Branch])
-    }
-
     /// Окошко веток: левый край кнопки ветки и строки списка.
     pub(crate) fn branch_lines(&mut self) -> (f32, Vec<(String, Option<bool>)>) {
         let scale = (self.surface.as_ref()).map_or(1.0, |surface| {
@@ -59,7 +54,7 @@ impl App {
     /// Нажатие при открытом окошке веток: строка переключает ветку, нажатие мимо закрывает
     /// окошко. `true` - нажатие досталось окошку.
     pub(crate) fn branch_click(&mut self) -> bool {
-        if !self.branch_popup() {
+        if !self.find.branch_popup() {
             return false;
         }
         match self.mouse.hot() {

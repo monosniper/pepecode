@@ -294,7 +294,7 @@ impl App {
             return false;
         }
         self.tabs.glide.shifts.fill((0.0, 0.0));
-        self.tabs.glide.ghost = ghost.and_then(|(path, at)| Some((self.tab_of(&path)?, at)));
+        self.tabs.glide.ghost = ghost.and_then(|(path, at)| Some((self.tabs.index_of(&path)?, at)));
         self.focus(false);
         self.settle();
         self.arrange();
@@ -328,7 +328,7 @@ impl App {
             self.carry(index, None);
         }
 
-        self.tab_of(&path).unwrap_or(index)
+        self.tabs.index_of(&path).unwrap_or(index)
     }
 
     /// Раскладка вслед за сменой показанной вкладки или панели: колонки, предпросмотр, ряды
@@ -354,44 +354,6 @@ impl App {
         window.request_redraw();
     }
 
-    /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
-    /// свою панель, показанные остаются показанными.
-    pub(crate) fn regroup(&mut self) {
-        let Some(cut) = self.tabs.order_cut else {
-            return;
-        };
-        let path_of = |index: Option<usize>| {
-            index
-                .and_then(|index| self.tabs.list.get(index))
-                .map(|editor| editor.buffer().path().to_owned())
-        };
-        let shown = path_of(Some(self.tabs.active));
-        let other = self
-            .tabs
-            .order_other
-            .clone()
-            .or_else(|| path_of(self.tabs.panes.shown_other()));
-        let order = &self.tabs.order;
-        let left = |editor: &pepe_core::Editor| {
-            let rank = order.iter().position(|path| path == editor.buffer().path());
-            rank.is_none_or(|rank| rank < cut)
-        };
-        self.tabs.list.sort_by_key(|editor| !left(editor));
-        let (len, count) = (
-            self.tabs.list.len(),
-            self.tabs.list.iter().filter(|editor| left(editor)).count(),
-        );
-        self.tabs.panes.cut = Some(count).filter(|&count| count > 0 && count < len);
-        self.tabs.active = shown.and_then(|path| self.tab_of(&path)).unwrap_or(0);
-        let span = self
-            .tabs
-            .panes
-            .span(!self.tabs.panes.right(self.tabs.active), len);
-        self.tabs.panes.other = (other.and_then(|path| self.tab_of(&path)))
-            .filter(|index| span.contains(index))
-            .unwrap_or(span.start);
-    }
-
     /// Ширина левой панели при масштабе 1 для подписи у границы.
     pub(crate) fn left_pane_width(&self) -> Option<usize> {
         let window = self.screen()?;
@@ -412,6 +374,42 @@ fn after_close(active: usize, closed: usize, left: usize) -> usize {
         active.saturating_sub(1)
     } else {
         active
+    }
+}
+
+impl crate::editor::Tabs {
+    /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
+    /// свою панель, показанные остаются показанными.
+    pub(crate) fn regroup(&mut self) {
+        let Some(cut) = self.order_cut else {
+            return;
+        };
+        let path_of = |index: Option<usize>| {
+            index
+                .and_then(|index| self.list.get(index))
+                .map(|editor| editor.buffer().path().to_owned())
+        };
+        let shown = path_of(Some(self.active));
+        let other = self
+            .order_other
+            .clone()
+            .or_else(|| path_of(self.panes.shown_other()));
+        let order = &self.order;
+        let left = |editor: &pepe_core::Editor| {
+            let rank = order.iter().position(|path| path == editor.buffer().path());
+            rank.is_none_or(|rank| rank < cut)
+        };
+        self.list.sort_by_key(|editor| !left(editor));
+        let (len, count) = (
+            self.list.len(),
+            self.list.iter().filter(|editor| left(editor)).count(),
+        );
+        self.panes.cut = Some(count).filter(|&count| count > 0 && count < len);
+        self.active = shown.and_then(|path| self.index_of(&path)).unwrap_or(0);
+        let span = self.panes.span(!self.panes.right(self.active), len);
+        self.panes.other = (other.and_then(|path| self.index_of(&path)))
+            .filter(|index| span.contains(index))
+            .unwrap_or(span.start);
     }
 }
 
@@ -447,7 +445,7 @@ mod tests {
         // Слева были a и b, справа c; показана a, в правой - c.
         (app.tabs.order_cut, app.tabs.order_other) = (Some(2), Some(path(&app, 0)));
         app.tabs.active = 1;
-        app.regroup();
+        app.tabs.regroup();
         assert_eq!(names(&app), ["a", "b", "c"]);
         assert_eq!(
             (app.tabs.panes.cut, app.tabs.active, app.tabs.panes.other),

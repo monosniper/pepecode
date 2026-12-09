@@ -1,5 +1,6 @@
 //! Чаты с Claude Code: сообщения из строки ввода, стенограмма во вкладке, запросы разрешений.
 
+use crate::app::ClaudeEvent;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
@@ -36,7 +37,7 @@ impl App {
         let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
             return;
         };
-        let shown = self.shown_tab().map(|editor| editor.buffer());
+        let shown = self.tabs.shown().map(|editor| editor.buffer());
         let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(home)) {
             Some(buffer) => {
                 let first = buffer.line(0, 0..buffer.line_len(0));
@@ -85,9 +86,12 @@ impl App {
             .to_string_lossy()
             .into_owned();
         let (command, root) = (self.chrome.settings().claude.clone(), root.to_owned());
-        self.proxy
-            .clone()
-            .spawn(move || Event::Launched(script, chat::prepare(&command, &root, &session)));
+        self.proxy.clone().spawn(move || {
+            Event::Claude(ClaudeEvent::Launched(
+                script,
+                chat::prepare(&command, &root, &session),
+            ))
+        });
     }
 
     /// Запуск чата стенограммы `script` готов: чат запускается, если его вкладка ещё открыта,
@@ -96,11 +100,13 @@ impl App {
         let Some((root, texts)) = self.talk.dialing.remove(&script) else {
             return;
         };
-        if self.tab_of(&script).is_none() {
+        if self.tabs.index_of(&script).is_none() {
             return;
         }
         let session = script.file_stem().unwrap_or_default().to_string_lossy();
-        let proxy = self.proxy.map(|(script, told)| Event::Chat(script, told));
+        let proxy = self
+            .proxy
+            .map(|(script, told)| Event::Claude(ClaudeEvent::Chat(script, told)));
         let started =
             launch.and_then(|launch| Chat::start(launch, &root, script.clone(), &session, proxy));
         match started {
@@ -127,7 +133,7 @@ impl App {
             // Дерево показанных каталогов следит за диском само; вкладка файла сверяется, даже
             // если её каталог не показан.
             Told::Touched(path) => {
-                if let Some(index) = self.tab_of(&path) {
+                if let Some(index) = self.tabs.index_of(&path) {
                     self.recheck(index);
                 }
             }
@@ -162,7 +168,7 @@ impl App {
     /// Дописывает текст во вкладку стенограммы. Вид, в котором был виден её конец, идёт
     /// за текстом; курсор и выделение остаются на местах.
     fn transcribe(&mut self, script: &Path, text: String) {
-        let Some(index) = self.tab_of(script) else {
+        let Some(index) = self.tabs.index_of(script) else {
             return;
         };
         let shown = index == self.tabs.active();
@@ -185,25 +191,10 @@ impl App {
     pub(crate) fn retext(&mut self) {
         self.talk.retext_at = None;
         for script in std::mem::take(&mut self.talk.written) {
-            if let Some(index) = self.tab_of(&script) {
+            if let Some(index) = self.tabs.index_of(&script) {
                 self.text_changed(index);
             }
         }
-    }
-
-    /// Ответ на первый в очереди запрос разрешения.
-    pub(crate) fn permit(&mut self, allowed: bool) {
-        if let Some(permit) = self.talk.permits.pop_front() {
-            log!(
-                "разрешение Claude ({}): {}",
-                permit.about,
-                if allowed { "да" } else { "нет" }
-            );
-            if let Some((chat, _)) = self.talk.chats.get(&permit.script) {
-                chat.answer(&permit.id, allowed.then_some(permit.input));
-            }
-        }
-        self.redraw();
     }
 
     /// Останавливает чат со стенограммой `script`; `false` - такого чата не было.
@@ -243,7 +234,7 @@ impl App {
             chats.sort_by(|one, other| other.cmp(one));
             let hits = (chats.into_iter())
                 .filter_map(|(_, path)| Some(Hit::file(first_line(&path)?, path, None)));
-            Event::Chats(hits.collect())
+            Event::Claude(ClaudeEvent::Chats(hits.collect()))
         });
     }
 
@@ -320,6 +311,30 @@ pub(crate) struct Permit {
     pub(crate) input: serde_json::Value,
 }
 
+impl crate::chat::chats::Talk {
+    /// Ответ на первый в очереди запрос разрешения.
+    pub(crate) fn answer_permit(&mut self, allowed: bool) {
+        if let Some(permit) = self.permits.pop_front() {
+            log!(
+                "разрешение Claude ({}): {}",
+                permit.about,
+                if allowed { "да" } else { "нет" }
+            );
+            if let Some((chat, _)) = self.chats.get(&permit.script) {
+                chat.answer(&permit.id, allowed.then_some(permit.input));
+            }
+        }
+    }
+}
+
+impl Talk {
+    /// Запрос разрешения Claude для строки статуса.
+    pub(crate) fn permit_line(&self) -> Option<String> {
+        self.permit()
+            .map(|permit| crate::text::Phrase::ClaudeAsks(&permit.about).to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pepe_core::Buffer;
@@ -354,7 +369,11 @@ mod tests {
         assert_eq!(app.talk.dialing[&script].1, ["привет", "ещё"]);
         let launch = loop {
             match events.recv_timeout(Duration::from_secs(10)) {
-                Ok(Event::Launched(launched, launch)) if launched == script => break launch,
+                Ok(Event::Claude(ClaudeEvent::Launched(launched, launch)))
+                    if launched == script =>
+                {
+                    break launch;
+                }
                 Ok(_) => {}
                 Err(error) => panic!("{error}"),
             }

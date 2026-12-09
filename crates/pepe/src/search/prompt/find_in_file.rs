@@ -1,6 +1,7 @@
 //! Поиск в файле: искомое с переключателями (ошибка в выражении - вместо поиска), вхождения
 //! набранного, шаг по ним, счётчик и кнопки окошка; нажатия на кнопки поиска - `findbar_click`.
 
+use crate::app::SearchEvent;
 use std::sync::Arc;
 
 use pepe_core::{Cursor, Query};
@@ -29,11 +30,11 @@ impl App {
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
     /// событием `Found`.
     pub(super) fn seek(&mut self) {
-        if self.find.prompt.is_none() || self.shown_tab().is_none() {
+        if self.find.prompt.is_none() || self.tabs.shown().is_none() {
             return;
         }
         let id = self.find.searched.next();
-        let (Some(query), Some(editor)) = (self.query(), self.shown_tab()) else {
+        let (Some(query), Some(editor)) = (self.query(), self.tabs.shown()) else {
             self.find.found = Arc::default();
             return;
         };
@@ -45,7 +46,7 @@ impl App {
         proxy.spawn(move || {
             let wanted = || searched.is_current(id);
             let found = snapshot.find(&query, wanted).unwrap_or_default();
-            Event::Found(id, snapshot.revision(), found)
+            Event::Search(SearchEvent::Found(id, snapshot.revision(), found))
         });
     }
 
@@ -64,7 +65,7 @@ impl App {
     /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
     /// по кругу.
     pub(super) fn jump(&mut self, step: isize) {
-        let (Some(editor), false) = (self.shown_tab(), self.find.found.is_empty()) else {
+        let (Some(editor), false) = (self.tabs.shown(), self.find.found.is_empty()) else {
             return;
         };
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
@@ -96,7 +97,7 @@ impl App {
 
     /// Номер выделенного вхождения (от нуля) и число вхождений, для окошка поиска.
     pub(crate) fn counter(&self) -> (Option<usize>, usize) {
-        let start = self.shown_tab().and_then(|editor| editor.selection());
+        let start = self.tabs.shown().and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
 

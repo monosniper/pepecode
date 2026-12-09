@@ -65,7 +65,10 @@ impl App {
     /// Сводит ошибки файла `file`; `true` - файл вошёл в список файлов с замечаниями, вышел
     /// или сменил худший уровень.
     fn merge(&mut self, file: &Path) -> bool {
-        let buffer = self.tab_of(file).map(|index| self.tabs[index].buffer());
+        let buffer = self
+            .tabs
+            .index_of(file)
+            .map(|index| self.tabs[index].buffer());
         let served = (self.lang.problems.served.values())
             .filter_map(|files| files.get(file))
             .flatten()
@@ -101,7 +104,7 @@ impl App {
     /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
     /// вкладки, по её тексту.
     pub(crate) fn underline(&mut self, file: &Path) {
-        let index = self.tab_of(file);
+        let index = self.tabs.index_of(file);
         let lines = (index.zip(self.lang.problems.merged.get(file))).map(|(index, problems)| {
             let last = self.tabs[index].buffer().line_count().saturating_sub(1);
 
@@ -208,7 +211,7 @@ impl App {
             .pointed(self.mouse.at().y)
             .filter(|_| over && marked.is_none())
             .and_then(|cursor| {
-                let editor = self.shown_tab()?;
+                let editor = self.tabs.shown()?;
                 // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
                 // там рисуется волна замечания к ней.
                 if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {

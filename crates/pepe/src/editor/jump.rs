@@ -124,7 +124,7 @@ impl App {
         });
         self.tabs.panes.aside = how.aside.then(|| path.clone());
         self.focus(false);
-        match self.tab_of(&path) {
+        match self.tabs.index_of(&path) {
             Some(index) => {
                 let index = self.aside_open(index);
                 match how.untraced {
@@ -193,10 +193,10 @@ impl App {
     pub(crate) fn trace(&mut self) {
         // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
         // попадают: поиск в файле записывает место, с которого начался.
-        if self.grepping() || self.find.asking(&[Ask::Find]) {
+        if self.find.grepping() || self.find.asking(&[Ask::Find]) {
             return;
         }
-        if let Some(editor) = self.shown_tab() {
+        if let Some(editor) = self.tabs.shown() {
             let place = (editor.buffer().path().to_owned(), editor.cursor());
             self.history.record(place);
         }
@@ -337,6 +337,7 @@ mod tests {
             other: None,
             share: None,
             hidden: false,
+            encodings: Default::default(),
         });
         app.show(a);
         app.show(b);
@@ -361,6 +362,7 @@ mod tests {
             other: None,
             share: None,
             hidden: false,
+            encodings: Default::default(),
         });
         app.show(c);
         app.show(b);

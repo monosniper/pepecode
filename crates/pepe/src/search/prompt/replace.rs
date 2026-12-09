@@ -48,7 +48,7 @@ impl App {
 
     /// Заменить все: в окне поиска по проекту - в отмеченных файлах, иначе - в показанном файле.
     pub(crate) fn replace_all(&mut self) {
-        match self.grepping() {
+        match self.find.grepping() {
             true => self.replace_project(),
             false => self.replace_in_file(),
         }
@@ -58,7 +58,7 @@ impl App {
     /// а вхождения найдены в нынешнем тексте показанной вкладки.
     fn swap_query(&mut self) -> Option<(pepe_core::Query, String)> {
         let with = self.find.prompt.as_ref()?.with()?.to_owned();
-        let revision = self.shown_tab()?.buffer().revision();
+        let revision = self.tabs.shown()?.buffer().revision();
         if revision != self.find.found_in || !self.editable() {
             return None;
         }
@@ -72,7 +72,7 @@ impl App {
         (query, with): (&pepe_core::Query, &str),
         line: usize,
     ) -> Vec<(Cursor, Cursor, String)> {
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return Vec::new();
         };
         let buffer = editor.buffer();

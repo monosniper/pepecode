@@ -1,6 +1,7 @@
 //! Запуск и остановка языковых серверов: команда языка, прогрев, перезапуск после смены
 //! настроек, закрытие файлов и простаивающих серверов.
 
+use crate::app::LspEvent;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -26,7 +27,7 @@ impl App {
     /// выключенному и уже готовому ничего не нужно.
     pub(crate) fn warm(&mut self, language: Language) {
         let module = language.module();
-        if !self.has_project()
+        if !self.files.has_project()
             || !self.chrome.settings().languages[module]
             || self.lsp.providing.contains(&module)
             || self.lsp.held.contains(&module)
@@ -42,7 +43,7 @@ impl App {
             self.proxy.clone(),
         );
         self.begin(Work::Providing);
-        proxy.spawn(move || Event::Provided(module, lsp::provide(module, &custom)));
+        proxy.spawn(move || Event::Lsp(LspEvent::Provided(module, lsp::provide(module, &custom))));
     }
 
     /// Команда языкового сервера модуля `module` готова либо сервер не удалось поставить.
@@ -104,8 +105,8 @@ impl App {
         };
         log!("запуск языкового сервера: {}", lsp::shown(command));
         let proxy = self.proxy.map(|(id, message)| match message {
-            Some(message) => Event::Served(id, message),
-            None => Event::Stopped(id),
+            Some(message) => Event::Lsp(LspEvent::Served(id, message)),
+            None => Event::Lsp(LspEvent::Stopped(id)),
         });
         match Server::start(command, root, proxy) {
             Ok(mut server) => {
@@ -146,18 +147,10 @@ impl App {
                 self.say(t(Text::ServerRestarted).into());
             }
             false => {
-                self.hold(&command);
+                self.lsp.hold(&command);
                 self.fail(Phrase::CtrlBRestarts(&t(Text::ServerStopped)).to_string());
             }
         }
-    }
-
-    /// Модули языков сервера `command` ждут Ctrl+B: открытие файла его не запускает.
-    pub(super) fn hold(&mut self, command: &lsp::Program) {
-        let modules = (self.lsp.provided.iter())
-            .filter(|(_, provided)| *provided == command)
-            .map(|(&module, _)| module);
-        self.lsp.held.extend(modules.collect::<Vec<_>>());
     }
 
     /// Запускает серверы языков открытых вкладок, которые ещё не запущены.
@@ -247,6 +240,16 @@ impl App {
     }
 }
 
+impl crate::lsp::language_servers::Servers {
+    /// Модули языков сервера `command` ждут Ctrl+B: открытие файла его не запускает.
+    pub(super) fn hold(&mut self, command: &lsp::Program) {
+        let modules = (self.provided.iter())
+            .filter(|(_, provided)| *provided == command)
+            .map(|(&module, _)| module);
+        self.held.extend(modules.collect::<Vec<_>>());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Places;
@@ -262,7 +265,7 @@ mod tests {
         app.lsp.provided.insert(php, command.clone());
         app.warm(Language::Php);
         let id = app.lsp.services[&command].server.id;
-        while !matches!(events.recv_timeout(Duration::from_secs(10)), Ok(Event::Stopped(stopped)) if stopped == id)
+        while !matches!(events.recv_timeout(Duration::from_secs(10)), Ok(Event::Lsp(LspEvent::Stopped(stopped))) if stopped == id)
         {
         }
         app.stopped(id);

@@ -73,7 +73,7 @@ const SPIN: Duration = Duration::from_millis(120);
 impl App {
     /// Высота шапки панели файлов: без проекта шапки нет.
     pub(crate) fn head_height(&self, scale: f32) -> usize {
-        match self.has_project() {
+        match self.files.has_project() {
             true => crate::paint::footer_height(scale),
             false => 0,
         }
@@ -83,7 +83,7 @@ impl App {
     /// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта
     /// шапки нет.
     pub(crate) fn head(&self) -> PanelHead {
-        if !self.has_project() {
+        if !self.files.has_project() {
             return PanelHead::default();
         }
         let files = (t(Text::Files).to_owned(), None);
@@ -107,33 +107,6 @@ impl App {
         }
     }
 
-    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
-    pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
-        let spent = self.busy.spent(Work::Viewing);
-        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        let rows = crate::vcs::branch_review::STEPS
-            .iter()
-            .enumerate()
-            .map(|(index, text)| match index.cmp(&step) {
-                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
-                std::cmp::Ordering::Equal => (
-                    format!("{sign} {text}…"),
-                    Phrase::Seconds(&spent).to_string(),
-                ),
-                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
-            });
-
-        rows.collect()
-    }
-
-    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
-    pub(crate) fn spin(&self) -> Option<(usize, Instant)> {
-        let since = self.busy.since().filter(|_| !self.busy.is_empty())?;
-        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
-
-        Some((frame as usize, since + SPIN * (frame + 1)))
-    }
-
     /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
     /// файлов и символов и поля имени в дереве.
     pub(crate) fn status_prompt(&self) -> Option<&Prompt> {
@@ -154,16 +127,9 @@ impl App {
         let (work, _) = self.busy.shown()?;
         let indexing = matches!(work, Work::Indexing | Work::Referencing);
         let percent = self.lsp.indexed().filter(|_| indexing);
-        let turn = self.spin().map_or(0, |(frame, _)| frame);
+        let turn = self.busy.spin().map_or(0, |(frame, _)| frame);
 
         Some((work.label().to_owned(), percent, turn))
-    }
-
-    /// Запрос разрешения Claude для строки статуса.
-    fn permit_line(&self) -> Option<String> {
-        self.talk
-            .permit()
-            .map(|permit| Phrase::ClaudeAsks(&permit.about).to_string())
     }
 
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
@@ -182,22 +148,22 @@ impl App {
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
             (None, None, None) => None,
         };
-        let link = (notice.as_ref()).is_some_and(|(text, _)| self.notice_links(text));
+        let link = (notice.as_ref()).is_some_and(|(text, _)| self.chrome.notice_links(text));
         let mut line = StatusLine {
-            text: self.permit_line().unwrap_or_default(),
+            text: self.talk.permit_line().unwrap_or_default(),
             notice,
             link,
             job: self.job(),
             ..StatusLine::default()
         };
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return line;
         };
         let path = editor.buffer().path();
         let path = crate::infra::util::relative(path, self.files.tree().root());
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         line.path = parts.join(" / ");
-        if let Some(view) = self.pdf(editor.buffer().path()) {
+        if let Some(view) = self.viewers.pdf(editor.buffer().path()) {
             let pages = view.document.pages.len();
             line.position = Phrase::PageOf {
                 page: view.current + 1,
@@ -207,7 +173,7 @@ impl App {
             return line;
         }
         if !editor.buffer().is_supported() {
-            let view = self.picture_view(editor.buffer().path());
+            let view = self.viewers.picture(editor.buffer().path());
             let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
             line.position = view.map_or(String::new(), |view| {
                 let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
@@ -243,7 +209,9 @@ impl App {
             "\t" => t(Text::Tab).to_owned(),
             spaces => spaces.len().to_string(),
         };
-        line.items.push(format!("UTF-8 · {ending} · {indent}"));
+        line.encoding = Some(line.items.len());
+        line.items.push(editor.buffer().encoding().name());
+        line.items.push(format!("{ending} · {indent}"));
         let cursor = editor.cursor();
         line.position = format!("{}:{}", cursor.line + 1, cursor.column + 1);
 
@@ -281,6 +249,8 @@ pub(crate) struct StatusLine {
     /// Фоновая работа: подпись, проценты, кадр кольца.
     pub(crate) job: Option<(String, Option<u64>, usize)>,
     pub(crate) items: Vec<String>,
+    /// Номер пункта с кодировкой: он нажимается.
+    pub(crate) encoding: Option<usize>,
     pub(crate) served: bool,
     pub(crate) position: String,
 }
@@ -296,19 +266,24 @@ fn server_name(command: &[std::ffi::OsString]) -> Option<String> {
     Some(name.to_string_lossy().into_owned())
 }
 
-/// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
-/// Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло
-/// их молча.
-pub(crate) fn tally(
-    saved: Vec<(PathBuf, Result<u64, Refused>)>,
-) -> (Vec<(PathBuf, u64)>, Vec<PathBuf>, Option<String>) {
-    let (mut written, mut changed, mut failures) = (Vec::new(), Vec::new(), Vec::new());
+/// Записанные файлы, отказы с вопросом и отказ.
+type Tally = (Vec<(PathBuf, u64)>, Vec<(PathBuf, Refused)>, Option<String>);
+
+/// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск), отказы
+/// с вопросом (файл изменён на диске, знака нет в кодировке) и отказ. Отказ назван по первому
+/// файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло их молча.
+pub(crate) fn tally(saved: Vec<(PathBuf, Result<u64, Refused>)>) -> Tally {
+    let (mut written, mut asked, mut failures) = (Vec::new(), Vec::new(), Vec::new());
     for (path, result) in saved {
         match result {
             Ok(state) => written.push((path, state)),
             Err(Refused::Changed) => {
                 failures.push(Phrase::ChangedOutside(&path.display()).to_string());
-                changed.push(path);
+                asked.push((path, Refused::Changed));
+            }
+            Err(Refused::Unencodable(sign)) => {
+                failures.push(Phrase::Unencodable(&path.display(), sign).to_string());
+                asked.push((path, Refused::Unencodable(sign)));
             }
             Err(Refused::Failed(error)) => {
                 log!("{error}");
@@ -328,7 +303,7 @@ pub(crate) fn tally(
         ),
     };
 
-    (written, changed, failure)
+    (written, asked, failure)
 }
 
 impl App {
@@ -348,6 +323,14 @@ impl App {
         self.notify(notice, Tone::Error);
     }
 
+    /// Итог работы владельца: ошибка - в строку статуса, без неё - новый кадр.
+    pub(crate) fn report(&mut self, failure: Option<String>) {
+        match failure {
+            Some(failure) => self.fail(failure),
+            None => self.redraw(),
+        }
+    }
+
     /// Сообщает о сделанном: с галочкой.
     pub(crate) fn done(&mut self, notice: String) {
         self.notify(notice, Tone::Done);
@@ -357,6 +340,34 @@ impl App {
         log!("сообщение: {notice}");
         (self.notice, self.tone) = (Some(notice), tone);
         self.redraw();
+    }
+}
+
+impl crate::chrome::busy::Busy {
+    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
+    pub(crate) fn spin(&self) -> Option<(usize, Instant)> {
+        let since = self.since().filter(|_| !self.is_empty())?;
+        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
+
+        Some((frame as usize, since + SPIN * (frame + 1)))
+    }
+    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
+    pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
+        let spent = self.spent(Work::Viewing);
+        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
+        let rows = crate::vcs::branch_review::STEPS
+            .iter()
+            .enumerate()
+            .map(|(index, text)| match index.cmp(&step) {
+                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
+                std::cmp::Ordering::Equal => (
+                    format!("{sign} {text}…"),
+                    Phrase::Seconds(&spent).to_string(),
+                ),
+                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
+            });
+
+        rows.collect()
     }
 }
 
@@ -424,10 +435,18 @@ mod tests {
         // Изменённый на диске файл - отказ и вопрос о нём.
         let changed = (PathBuf::from("c"), Err(Refused::Changed));
         let (_, asked, failure) = tally(vec![changed]);
-        assert_eq!(asked, vec![PathBuf::from("c")]);
+        assert_eq!(asked, vec![(PathBuf::from("c"), Refused::Changed)]);
         assert_eq!(
             failure.as_deref(),
             Some("c изменён на диске вне редактора: не записан")
+        );
+        // Знака нет в кодировке файла - отказ и вопрос о кодировке.
+        let unencodable = (PathBuf::from("d"), Err(Refused::Unencodable('✓')));
+        let (_, asked, failure) = tally(vec![unencodable]);
+        assert_eq!(asked, vec![(PathBuf::from("d"), Refused::Unencodable('✓'))]);
+        assert_eq!(
+            failure.as_deref(),
+            Some("d: знака \"✓\" нет в кодировке файла: не записан")
         );
     }
 }

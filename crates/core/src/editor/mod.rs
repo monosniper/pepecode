@@ -5,7 +5,10 @@ use std::{cell::Cell, ops::Range, path::PathBuf, sync::atomic::AtomicU64};
 
 use ropey::Rope;
 
-use crate::buffer::{Buffer, Cursor, Snapshot};
+use crate::{
+    buffer::{Buffer, Cursor, Snapshot},
+    encoding::Encoding,
+};
 
 mod folds;
 mod history;
@@ -53,6 +56,8 @@ pub enum Command {
     },
     /// Файл переименован или перенесён: текст и история правок остаются.
     Retarget(PathBuf),
+    /// Текст пишется на диск в другой кодировке: пока она не записана, в файле правки.
+    Encode(Encoding),
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
     Scroll(f64),
     /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо.
@@ -153,8 +158,11 @@ pub struct Editor {
     saved: u64,
     /// Текст на диске; `None` - неизвестен, тогда правки есть при любом другом состоянии.
     written: Option<Rope>,
-    /// Последний снимок для записи и его состояние: им станет `written`, когда запись ответит.
-    taken: Option<(u64, Rope)>,
+    /// Кодировка файла на диске.
+    written_in: Encoding,
+    /// Последний снимок для записи, его состояние и кодировка: ими станут `written` и
+    /// `written_in`, когда запись ответит.
+    taken: Option<(u64, Rope, Encoding)>,
     /// Итог сравнения с `written` для состояния.
     compared: Cell<Option<(u64, bool)>>,
     /// Последней командой был набор текста: следующий набранный символ продолжает ту же правку.
@@ -177,6 +185,7 @@ impl Editor {
             redo: Vec::new(),
             saved: 0,
             written: Some(buffer.text.clone()),
+            written_in: buffer.encoding,
             taken: None,
             compared: Cell::new(None),
             typing: false,
@@ -193,6 +202,7 @@ impl Editor {
         self.buffer = buffer;
         (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
         (self.written, self.taken) = (Some(self.buffer.text.clone()), None);
+        self.written_in = self.buffer.encoding;
         self.compared.set(None);
         let cursor = self.clamp(self.cursor);
         (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
@@ -246,7 +256,8 @@ impl Editor {
     /// правку, и состояние снимка остаётся в стопке отмены, чтобы ответ записи его узнал.
     pub fn snapshot(&mut self) -> Snapshot {
         self.typing = false;
-        self.taken = Some((self.state(), self.buffer.text.clone()));
+        let encoding = self.buffer.encoding;
+        self.taken = Some((self.state(), self.buffer.text.clone(), encoding));
 
         self.buffer.snapshot()
     }
@@ -281,6 +292,10 @@ impl Editor {
                 self.buffer.path = path;
 
                 return true;
+            }
+            Command::Encode(encoding) => {
+                return self.buffer.supported
+                    && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding;
             }
             Command::Append(text) => return self.append(&text),
             Command::Saved(state) if !self.knows(state) => return false,

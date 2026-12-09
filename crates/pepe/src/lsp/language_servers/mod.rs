@@ -2,6 +2,7 @@
 //! разбор того, что сервер присылает, - `answers`. Сами вопросы о местах, словах и интерфейсах
 //! задаёт `code_nav`.
 
+use crate::app::LspEvent;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -207,14 +208,6 @@ impl Kind {
 }
 
 impl App {
-    /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
-    /// не отвечать на них.
-    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
-        for service in self.lsp.services.values_mut() {
-            service.cancel(&stale);
-        }
-    }
-
     /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
     /// сервер присылает ошибки файла. Новый файл уходит сразу, правка открытого - после паузы
     /// набора (`Servers::due`), вместе с вопросом о семантических токенах.
@@ -252,7 +245,7 @@ impl App {
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
     /// и вопрос о семантических токенах.
     fn tell_settled(&mut self, path: &Path) {
-        let Some(index) = self.tab_of(path) else {
+        let Some(index) = self.tabs.index_of(path) else {
             return;
         };
         let Some(language) = self.language(index) else {
@@ -503,6 +496,27 @@ impl Servers {
     #[cfg(test)]
     pub(crate) fn set_indexed(&mut self, indexed: Option<u64>) {
         self.indexed = indexed;
+    }
+}
+
+impl crate::lsp::language_servers::Servers {
+    /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
+    /// не отвечать на них.
+    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+        for service in self.services.values_mut() {
+            service.cancel(&stale);
+        }
+    }
+}
+
+impl App {
+    /// Событие языковых серверов: команда готова, ответ, сервер завершился.
+    pub(crate) fn on_lsp(&mut self, event: LspEvent) {
+        match event {
+            LspEvent::Provided(module, command) => self.provided(module, command),
+            LspEvent::Served(id, message) => self.served(id, message),
+            LspEvent::Stopped(id) => self.stopped(id),
+        }
     }
 }
 

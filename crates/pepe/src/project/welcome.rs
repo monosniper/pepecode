@@ -8,7 +8,7 @@ use crate::paint;
 impl App {
     /// На месте редактора стартовый экран: нет ни проекта, ни открытых файлов.
     pub(crate) fn is_welcome(&self) -> bool {
-        !self.has_project() && self.tabs.is_empty()
+        !self.files.has_project() && self.tabs.is_empty()
     }
 
     /// Клавиша на стартовом экране: стрелки двигают выбор по видимым строкам, Enter открывает

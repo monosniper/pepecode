@@ -1,6 +1,7 @@
 //! Вкладки: открытие файла и чтение его в фоне, переключение и закрытие, раскладка вкладок по
 //! рядам и их прокрутка.
 
+use crate::app::{FileEvent, ViewEvent};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -44,7 +45,7 @@ impl App {
     /// создаётся с текстом `template`.
     pub(crate) fn load(&mut self, path: PathBuf, template: Option<String>) {
         self.find.loaded(&path);
-        if let Some(index) = self.tab_of(&path) {
+        if let Some(index) = self.tabs.index_of(&path) {
             return self.activate(index);
         }
         self.begin(Work::Opening);
@@ -53,15 +54,16 @@ impl App {
             self.begin(Work::Framing);
         }
         let proxy = self.proxy.clone();
+        let encoding = self.tabs.resumed_encoding(&path);
         crate::infra::guard::spawn("открытие файла", move || {
             let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
             let known = stamp(&path);
             let loaded = created
-                .and_then(|()| ViewKind::read(&path))
+                .and_then(|()| ViewKind::read(&path, encoding))
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
-            let _ = proxy.send_event(Event::Stamped(path.clone(), known));
+            let _ = proxy.send_event(Event::File(FileEvent::Stamped(path.clone(), known)));
             let read = loaded.is_ok();
             if read {
                 read_view(&path, &proxy);
@@ -83,7 +85,7 @@ impl App {
         }
         let proxy = self.proxy.clone();
         crate::infra::guard::spawn("чтение вида", move || {
-            let _ = proxy.send_event(Event::Stamped(path.clone(), stamp(&path)));
+            let _ = proxy.send_event(Event::File(FileEvent::Stamped(path.clone(), stamp(&path))));
             read_view(&path, &proxy);
             if video {
                 read_frame(path, true, &proxy);
@@ -115,7 +117,7 @@ impl App {
             .as_ref()
             .and_then(|peek| peek.temporary.as_deref());
         let peeked = peeked == Some(path);
-        if self.find.loaded(path) && !peeked && self.tab_of(path).is_none() {
+        if self.find.loaded(path) && !peeked && self.tabs.index_of(path).is_none() {
             let path = path.to_owned();
             self.forget_path(&path);
             return;
@@ -131,10 +133,10 @@ impl App {
         );
         // Каталог файла отслеживается: изменения файла на диске сразу доходят до вкладки.
         if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
-            self.watch(&dir);
+            self.files.watch(&dir);
         }
         let aside = self.tabs.panes.aside.as_deref() == Some(buffer.path());
-        let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
+        let index = self.tabs.index_of(buffer.path()).unwrap_or_else(|| {
             let len = self.tabs.list.len();
             let (at, right) = match aside {
                 true => self.tabs.panes.aside_slot(self.tabs.active, len),
@@ -190,22 +192,16 @@ impl App {
             .tabs
             .resumed
             .as_ref()
-            .and_then(|shown| self.tab_of(shown))
+            .and_then(|shown| self.tabs.index_of(shown))
         {
             self.show_tab(shown);
         }
-        self.regroup();
-        if !self.opening() {
+        self.tabs.regroup();
+        if !self.busy.opening() {
             self.tabs.resumed = None;
             self.tabs.order.clear();
             (self.tabs.order_cut, self.tabs.order_other) = (None, None);
         }
-    }
-
-    pub(crate) fn tab_of(&self, path: &Path) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|editor| editor.buffer().path() == path)
     }
 
     pub(crate) fn activate(&mut self, index: usize) {
@@ -280,7 +276,7 @@ impl App {
     /// корзину, ответ "Закрыть вкладку", записанные перед закрытием, смена проекта.
     pub(crate) fn drop_tabs(&mut self, paths: &[PathBuf]) {
         for path in paths {
-            if let Some(index) = self.tab_of(path) {
+            if let Some(index) = self.tabs.index_of(path) {
                 self.remove_tab(index);
             }
         }
@@ -295,7 +291,8 @@ impl App {
             return;
         }
         let (clean, dirty): (Vec<PathBuf>, Vec<PathBuf>) = closing.into_iter().partition(|path| {
-            self.tab_of(path)
+            self.tabs
+                .index_of(path)
                 .is_some_and(|index| !self.tabs.list[index].is_dirty())
         });
         self.tabs.closing = dirty;
@@ -338,9 +335,9 @@ impl App {
             self.dismiss();
         }
         self.guard.acted();
-        self.tabs.shown = self.shown_tab().map_or(0.0, Editor::top);
+        self.tabs.shown = self.tabs.shown().map_or(0.0, Editor::top);
         self.tabs.scrolled = None;
-        let over = self.over_bar();
+        let over = self.mouse.over_bar();
         self.mouse.hover_bar(over);
         self.aim();
         self.painter.forget_rows();
@@ -390,23 +387,9 @@ impl App {
         std::mem::replace(&mut self.tabs.top, top) != top
     }
 
-    /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
-    /// стоит ли указатель на её знаке закрытия.
-    pub(crate) fn tab_hit(&self) -> Option<(usize, bool)> {
-        match self.mouse.hot() {
-            paint::Target::Tab(index, close) => Some((index, close)),
-            _ => None,
-        }
-    }
-
-    /// Вкладка под указателем.
-    pub(crate) fn tab_under(&self) -> Option<usize> {
-        self.tab_hit().map(|(index, _)| index)
-    }
-
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
     pub(crate) fn tab(&mut self) {
-        match self.tab_hit() {
+        match self.mouse.tab_hit() {
             Some((index, true)) => {
                 self.focus(false);
                 self.close(index);
@@ -461,21 +444,28 @@ impl App {
 fn read_view(path: &Path, proxy: &crate::app::Proxy) {
     match ViewKind::of(path) {
         ViewKind::Picture => {
-            let _ = proxy.send_event(Event::Pictured(path.to_owned(), picture::open(path)));
+            let _ = proxy.send_event(Event::View(ViewEvent::Pictured(
+                path.to_owned(),
+                picture::open(path),
+            )));
         }
         ViewKind::Archive(format) => {
-            let _ = proxy.send_event(Event::ArchiveOpened(path.to_owned(), format));
+            let _ = proxy.send_event(Event::View(ViewEvent::ArchiveOpened(
+                path.to_owned(),
+                format,
+            )));
             let (path, proxy) = (path.to_owned(), proxy.clone());
             proxy.spawn(move || {
                 let listing = crate::viewers::archive::list(&path, format);
                 let target = crate::viewers::archive::target_name(&path);
-                Event::ArchiveListed(path, listing, target)
+                Event::View(ViewEvent::ArchiveListed(path, listing, target))
             });
         }
         ViewKind::Pdf => {
-            let pages = proxy.map(|(path, job, page)| Event::PdfPage(path, job, page));
+            let pages =
+                proxy.map(|(path, job, page)| Event::View(ViewEvent::PdfPage(path, job, page)));
             let opened = crate::viewers::pdf::open(path, pages);
-            let _ = proxy.send_event(Event::PdfOpened(path.to_owned(), opened));
+            let _ = proxy.send_event(Event::View(ViewEvent::PdfOpened(path.to_owned(), opened)));
         }
         ViewKind::Video | ViewKind::Text => {}
     }
@@ -490,7 +480,7 @@ impl Answer {
     fn send(&mut self, loaded: Result<Buffer, (PathBuf, String)>) {
         if let Some((_, proxy)) = self.0.take() {
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Loaded(loaded));
+            let _ = proxy.send_event(Event::File(FileEvent::Loaded(loaded)));
         }
     }
 }
@@ -512,7 +502,7 @@ fn read_frame(path: PathBuf, read: bool, proxy: &crate::app::Proxy) {
         Some(Err(error)) => (Err(error), String::new()),
         None => (Err(String::new()), String::new()),
     };
-    let _ = proxy.send_event(Event::Video(path, frame, info));
+    let _ = proxy.send_event(Event::View(ViewEvent::Video(path, frame, info)));
 }
 
 /// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
@@ -584,10 +574,12 @@ mod tests {
         });
         assert!(fallen.join().is_err());
         let event = events.recv().unwrap();
-        assert!(matches!(&event, Event::Loaded(Err((path, _))) if path.ends_with("broken.png")));
+        assert!(
+            matches!(&event, Event::File(FileEvent::Loaded(Err((path, _)))) if path.ends_with("broken.png"))
+        );
         assert_eq!(crate::app::finished(&event), Some(Work::Opening));
         assert!(app.busy.finish(Work::Opening));
-        assert!(!app.opening());
+        assert!(!app.busy.opening());
         // Ответ уже ушёл: второго при раскрутке нет.
         let mut answer = Answer(Some((PathBuf::from("/p/a.txt"), app.proxy.clone())));
         answer.send(Err((PathBuf::from("/p/a.txt"), String::new())));

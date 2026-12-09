@@ -1,6 +1,7 @@
 //! Аварийное сохранение в окне: правки вкладок при панике - в каталог восстановления проекта,
 //! при открытии проекта - вопрос о найденном, восстановление вкладками с несохранённым текстом.
 
+use crate::app::ProjectEvent;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor};
@@ -15,7 +16,7 @@ impl App {
             .session
             .rescue_home
             .as_ref()
-            .filter(|_| self.has_project())?;
+            .filter(|_| self.files.has_project())?;
 
         Some(home.join(crate::project::session::session_name(
             self.files.tree().root(),
@@ -50,7 +51,7 @@ impl App {
         let root = self.files.tree().root().to_owned();
         self.proxy
             .clone()
-            .spawn(move || Event::Rescued(root, rescue_files::read(&dir)));
+            .spawn(move || Event::Project(ProjectEvent::Rescued(root, rescue_files::read(&dir))));
     }
 
     /// Найдено сохранённое после сбоя: вопрос, восстановить или отбросить.
@@ -65,7 +66,7 @@ impl App {
     pub(crate) fn restore(&mut self, found: Vec<Rescued>) {
         for Rescued { path, text } in found {
             self.session.rescued.insert(path.clone(), text);
-            match self.tab_of(&path) {
+            match self.tabs.index_of(&path) {
                 Some(index) => self.put_rescued(index),
                 None => self.open_file(path),
             }

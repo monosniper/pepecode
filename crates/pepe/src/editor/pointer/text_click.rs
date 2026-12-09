@@ -13,7 +13,7 @@ impl App {
         let (area, scale) = self.pane_frame()?;
         let at = (self.mouse.at.x, y);
 
-        (self.painter).locate(at.0, at.1, area.height, scale, self.shown_tab()?)
+        (self.painter).locate(at.0, at.1, area.height, scale, self.tabs.shown()?)
     }
 
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
@@ -57,10 +57,10 @@ impl App {
             _ => self.apply_silently(Command::Place { cursor, select }, Follow::Stay),
         }
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
-        if self.mouse.modifiers.control_key() && !double && !self.opening() {
+        if self.mouse.modifiers.control_key() && !double && !self.busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
-            if self.grepping()
-                && let Some(path) = self.shown_path().map(Path::to_owned)
+            if self.find.grepping()
+                && let Some(path) = self.tabs.shown_path().map(Path::to_owned)
             {
                 self.leave_grep(path, cursor, false);
             }
@@ -76,7 +76,7 @@ impl App {
     /// метод интерфейса, ведёт к этому методу; знак у интерфейса или его метода показывает
     /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
     fn sign_click(&mut self) -> bool {
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return false;
         };
         let decor = self.signs(editor);
@@ -144,7 +144,7 @@ impl App {
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
     pub(crate) fn select_line(&mut self, line: usize) {
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return;
         };
         let end = Cursor {
@@ -172,6 +172,6 @@ impl App {
     fn under_pointer(&self) -> Option<Cursor> {
         let ((area, scale), at) = (self.pane_frame()?, self.mouse.at);
 
-        (self.painter).cell(at.x, at.y, area.height, scale, self.shown_tab()?)
+        (self.painter).cell(at.x, at.y, area.height, scale, self.tabs.shown()?)
     }
 }

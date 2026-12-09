@@ -1,13 +1,15 @@
 //! Изменения на диске: дерево и вкладки следуют за ними, а вкладке, файл которой изменили
 //! или удалили при несохранённых правках, редактор задаёт вопрос окошком.
 
+use crate::app::FileEvent;
+use crate::files::Files;
 use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-use pepe_core::Buffer;
+use pepe_core::{Buffer, Encoding};
 use winit::{event_loop::ActiveEventLoop, keyboard::Key};
 
 use crate::text::{Phrase, Text, t};
@@ -47,9 +49,13 @@ pub enum Read {
 }
 
 /// Сверка файла `path` с отметкой `known`: `None` - не изменился или есть, но не читается
-/// (остаётся в редакторе как был). Текст читается, только если во вкладке нет правок; вид
-/// картинки, PDF и архива читает уже окно.
-fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Recheck> {
+/// (остаётся в редакторе как был). Текст читается в кодировке вкладки `encoding`, только если
+/// во вкладке нет правок; вид картинки, PDF и архива читает уже окно.
+fn examine(
+    path: &Path,
+    known: Option<Stamp>,
+    (dirty, encoding): (bool, Encoding),
+) -> Option<Recheck> {
     let now = stamp(path);
 
     Some(match now {
@@ -60,7 +66,7 @@ fn examine(path: &Path, known: Option<Stamp>, dirty: bool) -> Option<Recheck> {
         Some(_) if dirty || !ViewKind::of(path).edits_text() => {
             Recheck::Changed(Read::Skipped, now)
         }
-        Some(_) => match ViewKind::read(path) {
+        Some(_) => match ViewKind::read(path, Some(encoding)) {
             Ok(buffer) => Recheck::Changed(Read::Text(buffer), now),
             Err(error) => Recheck::Changed(Read::Failed(error.to_string()), now),
         },
@@ -175,13 +181,6 @@ fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
 }
 
 impl App {
-    /// Подписывается на изменения каталога `dir`.
-    pub(crate) fn watch(&mut self, dir: &Path) {
-        if let Some(watcher) = &mut self.files.watcher {
-            watcher.watch(dir);
-        }
-    }
-
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
     /// открытых вкладок.
     pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
@@ -215,7 +214,7 @@ impl App {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.
             let tabs: Vec<usize> = (sorted.tabs.iter())
-                .filter_map(|path| self.tab_of(path))
+                .filter_map(|path| self.tabs.index_of(path))
                 .collect();
             self.recheck_all(&tabs);
         }
@@ -232,7 +231,7 @@ impl App {
             } else {
                 // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
                 let targets: Vec<_> = (sorted.foreign.iter())
-                    .filter(|path| self.tab_of(path).is_none())
+                    .filter(|path| self.tabs.index_of(path).is_none())
                     .map(|path| crate::lang::checks::Target {
                         path: path.clone(),
                         text: None,
@@ -271,7 +270,7 @@ impl App {
 
     /// Сверяет файлы вкладок `indexes` с диском одним фоновым потоком.
     pub(crate) fn recheck_all(&self, indexes: &[usize]) {
-        let asked: Vec<(PathBuf, Option<Stamp>, u64, bool)> = (indexes.iter())
+        let asked: Vec<_> = (indexes.iter())
             .map(|&index| &self.tabs[index])
             // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
             // Файл не в UTF-8 не перечитывается; картинка, PDF и архив сверяются.
@@ -284,7 +283,9 @@ impl App {
                 let path = editor.buffer().path().to_owned();
                 let known = self.file_ops.stamps.get(&path).copied();
 
-                (path, known, editor.state(), editor.is_dirty())
+                let tab = (editor.is_dirty(), editor.buffer().encoding());
+
+                (path, known, editor.state(), tab)
             })
             .collect();
         if asked.is_empty() {
@@ -292,13 +293,13 @@ impl App {
         }
         let proxy = self.proxy.clone();
         crate::infra::guard::spawn("сверка с диском", move || {
-            for (path, known, state, dirty) in asked {
-                let Some(outcome) = examine(&path, known, dirty) else {
+            for (path, known, state, tab) in asked {
+                let Some(outcome) = examine(&path, known, tab) else {
                     continue;
                 };
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy
-                    .send_event(Event::Rechecked(path, state, outcome))
+                    .send_event(Event::File(FileEvent::Rechecked(path, state, outcome)))
                     .is_err()
                 {
                     return;
@@ -309,7 +310,7 @@ impl App {
 
     /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
     pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: Recheck) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let dirty = self.tabs[index].is_dirty();
@@ -350,7 +351,7 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(crate) fn question(&self) -> Option<Question> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
         let name = editor
@@ -392,10 +393,11 @@ impl App {
         match reply(disk, dirty, button) {
             Reply::Reload => {
                 let (state, proxy) = (editor.state(), self.proxy.clone());
+                let encoding = editor.buffer().encoding();
                 proxy.spawn(move || {
-                    let read = ViewKind::read(&path)
+                    let read = ViewKind::read(&path, Some(encoding))
                         .map_err(|error| format!("{}: {error}", path.display()));
-                    Event::Restored(read, state, stamp(&path))
+                    Event::File(FileEvent::Restored(read, state, stamp(&path)))
                 });
             }
             Reply::Overwrite => {
@@ -469,11 +471,21 @@ fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
     }
 }
 
+impl Files {
+    /// Подписывается на изменения каталога `dir`.
+    pub(crate) fn watch(&mut self, dir: &Path) {
+        if let Some(watcher) = &mut self.watcher {
+            watcher.watch(dir);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use super::*;
+    use crate::app::ViewEvent;
 
     #[test]
     fn unreadable_file_is_not_gone() {
@@ -484,10 +496,10 @@ mod tests {
         crate::platform::set_mode(&directory, 0o000).unwrap();
         // Суперпользователь читает и закрытый каталог: тогда проверять нечего.
         let locked = fs::metadata(&path).is_err();
-        let unreadable = examine(&path, known, false);
+        let unreadable = examine(&path, known, (false, Encoding::UTF8));
         crate::platform::set_mode(&directory, 0o755).unwrap();
         fs::remove_file(&path).unwrap();
-        let gone = examine(&path, known, false);
+        let gone = examine(&path, known, (false, Encoding::UTF8));
 
         assert!(!locked || unreadable.is_none());
         assert!(matches!(gone, Some(Recheck::Gone)));
@@ -574,18 +586,20 @@ mod tests {
         let path = dir.join("redraw.png");
         std::fs::write(&path, "не картинка").unwrap();
         app.tabs
-            .push(pepe_core::Editor::new(ViewKind::read(&path).unwrap()));
+            .push(pepe_core::Editor::new(ViewKind::read(&path, None).unwrap()));
         app.recheck(0);
         let rechecked = events.recv_timeout(Duration::from_secs(5)).unwrap();
-        let Event::Rechecked(checked, state, outcome) = rechecked else {
+        let Event::File(FileEvent::Rechecked(checked, state, outcome)) = rechecked else {
             panic!("ждали Rechecked");
         };
         app.rechecked(checked, state, outcome);
         let stamped = events.recv_timeout(Duration::from_secs(5)).unwrap();
         let pictured = events.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        assert!(matches!(stamped, Event::Stamped(ref at, Some(_)) if *at == path));
-        assert!(matches!(pictured, Event::Pictured(ref at, Err(_)) if *at == path));
+        assert!(matches!(stamped, Event::File(FileEvent::Stamped(ref at, Some(_))) if *at == path));
+        assert!(
+            matches!(pictured, Event::View(ViewEvent::Pictured(ref at, Err(_))) if *at == path)
+        );
     }
 
     #[test]

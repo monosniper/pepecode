@@ -1,8 +1,9 @@
 //! Поиск строк по проекту в фоне: свой проход по файлам из `git ls-files` (без git - по обходу
-//! каталогов), раскраска найденного, догадка об опечатке.
+//! каталогов), текст файлов не в UTF-8 - в кодировке вкладки или найденной по байтам,
+//! раскраска найденного, догадка об опечатке.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::BufReader,
     path::{Path, PathBuf},
     process::{ChildStdout, Command as Process, Stdio},
@@ -14,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use pepe_core::Query;
+use pepe_core::{Encoding, Query};
 
 use super::{AROUND, BIG, LINES, Line};
 use crate::infra::process::LOCAL;
@@ -27,16 +28,21 @@ pub(super) fn tint(lines: &mut [Line], enabled: &[bool]) {
     }
 }
 
-/// Строки проекта `root`, где есть искомое, и есть ли их больше показанных.
+/// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
+pub(crate) type Encodings = HashMap<PathBuf, Encoding>;
+
+/// Строки проекта `root`, где есть искомое, и есть ли их больше показанных. Текст открытых
+/// файлов не в UTF-8 читается в кодировке вкладки (`encodings`).
 /// `stale` - поиск устарел: работа бросается.
 pub(super) fn search(
     root: &Path,
     query: &Query,
+    encodings: &Encodings,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> (Vec<Line>, bool) {
     let files = project_files(root, stale);
 
-    limit(look_all(root, &files, query, LINES + 1, stale))
+    limit(look_all(root, &files, query, encodings, LINES + 1, stale))
 }
 
 /// Файлы проекта `root` для поиска, пути от корня: в репозитории git - отслеживаемые
@@ -65,6 +71,7 @@ pub(super) fn look_all(
     root: &Path,
     files: &[PathBuf],
     query: &Query,
+    encodings: &Encodings,
     wanted: usize,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> Vec<Line> {
@@ -87,7 +94,8 @@ pub(super) fn look_all(
                     part.iter()
                         .take_while(|_| !stale() && before() < wanted)
                         .flat_map(|file| {
-                            let lines = look(root, file, query);
+                            let encoding = encodings.get(&root.join(file)).copied();
+                            let lines = look(root, file, query, encoding);
                             found[place].fetch_add(lines.len(), Ordering::Relaxed);
 
                             lines
@@ -242,9 +250,15 @@ pub(super) fn found(
     }
 }
 
-/// Строки файла `file` проекта `root`, где есть искомое. Файл, который не читается, велик или
-/// не похож на текст, пропускается.
-pub(super) fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
+/// Строки файла `file` проекта `root`, где есть искомое; текст - в кодировке `encoding`, если
+/// байты в ней читаются (`pepe_core::decode`). Файл, который не читается, велик или не похож
+/// на текст, пропускается.
+pub(super) fn look(
+    root: &Path,
+    file: &Path,
+    query: &Query,
+    encoding: Option<Encoding>,
+) -> Vec<Line> {
     let path = root.join(file);
     let Ok(bytes) = crate::infra::util::read_regular(&path, BIG) else {
         return Vec::new();
@@ -252,7 +266,9 @@ pub(super) fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
     if bytes.contains(&0) {
         return Vec::new();
     }
-    let text = String::from_utf8_lossy(&bytes);
+    let Some((text, _)) = pepe_core::decode(&bytes, encoding) else {
+        return Vec::new();
+    };
     if !query.may_be_in(&text) {
         return Vec::new();
     }
@@ -307,9 +323,10 @@ mod tests {
         std::fs::write(root.join("tracked.txt"), "a needle here\nnoddle\n").unwrap();
         root.git(&["add", "tracked.txt"]);
         std::fs::write(root.join("new.txt"), "another needle\n").unwrap();
-        let (fresh, _) = search(&root, &plain("needle"), &|| false);
+        let none = Encodings::new();
+        let (fresh, _) = search(&root, &plain("needle"), &none, &|| false);
         assert_eq!(fresh.len(), 2);
-        let (stale, _) = search(&root, &plain("needle"), &|| true);
+        let (stale, _) = search(&root, &plain("needle"), &none, &|| true);
         assert!(stale.is_empty());
         assert_eq!(guess(&root, "neddle", &|| false), Some("needle".into()));
     }
@@ -351,7 +368,7 @@ mod tests {
         let query = plain("needle");
         let hits: Vec<_> = listed
             .iter()
-            .flat_map(|file| look(&root, file, &query))
+            .flat_map(|file| look(&root, file, &query, None))
             .collect();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
@@ -383,12 +400,25 @@ mod tests {
         fs::write(root.join("unix.txt"), "a\nb\nneedle\n").unwrap();
         root.git(&["init", "-q"]);
         root.git(&["add", "mac.txt", "unix.txt"]);
-        let (found, _) = search(&root, &plain("needle"), &|| false);
+        let (found, _) = search(&root, &plain("needle"), &Encodings::new(), &|| false);
 
         let places: Vec<_> = (found.iter())
             .map(|line| (line.name.as_str(), line.line))
             .collect();
         assert_eq!(places, [("mac.txt", 1), ("unix.txt", 2)]);
+    }
+
+    #[test]
+    fn file_not_in_utf8_is_searched_in_its_encoding() {
+        let root = crate::infra::util::TempDir::new("cp1251");
+        let cp1251 = Encoding::named("windows-1251").unwrap();
+        let sample = crate::files::encodings::tests::SAMPLE;
+        let bytes = crate::files::encodings::tests::encoded(sample, cp1251);
+        fs::write(root.join("a.txt"), bytes).unwrap();
+        let (found, _) = search(&root, &plain("мягких"), &Encodings::new(), &|| false);
+
+        let texts: Vec<_> = found.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, [sample]);
     }
 
     #[test]
@@ -400,7 +430,8 @@ mod tests {
         for file in &files {
             fs::write(root.join(file), "needle\n").unwrap();
         }
-        let found = look_all(&root, &files, &plain("needle"), 5, &|| false);
+        let none = Encodings::new();
+        let found = look_all(&root, &files, &plain("needle"), &none, 5, &|| false);
         let threads = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
             found.len() >= 5 && found.len() <= 5 * threads,

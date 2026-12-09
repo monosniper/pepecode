@@ -1,6 +1,7 @@
 //! Состояние просмотрщиков: виды вкладок без текста по пути файла, показанный кадр анимации,
 //! предпросмотр справа и очередь его разбора.
 
+use crate::app::LangEvent;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -101,7 +102,8 @@ impl Viewers {
         proxy: &crate::app::Proxy,
         snapshot: pepe_core::Snapshot,
     ) {
-        let proxy = proxy.map(|(path, ready)| crate::app::Event::Preview(path, ready));
+        let proxy =
+            proxy.map(|(path, ready)| crate::app::Event::Lang(LangEvent::Preview(path, ready)));
         let queue = self
             .preview_queue
             .get_or_insert_with(|| super::preview::worker(proxy));
@@ -135,5 +137,17 @@ impl Viewers {
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn pdf_mut(&mut self, path: &Path) -> Option<&mut PdfView> {
+        self.views.get_mut(path)?.as_pdf_mut()
+    }
+    pub(crate) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
+        self.views.get_mut(path)?.as_archive_mut()
+    }
+    /// Файл `path` - видео: его открывает внешний плеер.
+    pub(crate) fn playable(&self, path: &Path) -> bool {
+        (self.picture(path)).is_some_and(|view| view.video.is_some())
+            || ViewKind::of(path) == ViewKind::Video
     }
 }

@@ -1,6 +1,7 @@
 //! Файлы проекта на диске: сверка дерева и открытых файлов с диском, удаление из панели файлов
 //! и последствия переезда пути; создание и переименование полем имени - `naming`.
 
+use crate::app::FileEvent;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Command, Editor};
@@ -47,7 +48,7 @@ impl App {
     /// Окно получило фокус: каталоги дерева и открытые файлы сверяются с диском. Так в редактор
     /// попадает сделанное вне его: в терминале, другой программой, агентом.
     pub(crate) fn sync(&mut self) {
-        if self.has_project() {
+        if self.files.has_project() {
             let open = self.files.tree.nodes().iter().filter(|node| node.open);
             let dirs = std::iter::once(self.files.tree.root().to_owned())
                 .chain(open.map(|node| node.path.clone()))
@@ -69,7 +70,7 @@ impl App {
         stamp: Option<Stamp>,
         force: bool,
     ) {
-        let Some(index) = self.tab_of(buffer.path()) else {
+        let Some(index) = self.tabs.index_of(buffer.path()) else {
             return;
         };
         let editor = &self.tabs[index];
@@ -150,7 +151,7 @@ impl App {
     /// Выполняет работу с диском в фоновом потоке; итог приходит событием `Filed`.
     pub(crate) fn file(&mut self, work: impl FnOnce() -> Result<Filed, String> + Send + 'static) {
         let proxy = self.proxy.clone();
-        proxy.spawn(move || Event::Filed(work()));
+        proxy.spawn(move || Event::File(FileEvent::Filed(work())));
         self.redraw();
     }
 
@@ -290,30 +291,27 @@ impl App {
         }
     }
 
-    /// Отметка диска файла `path` прочитана; `None` - файла нет.
-    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: Option<Stamp>) {
-        match stamp {
-            Some(stamp) => self.file_ops.stamps.insert(path, stamp),
-            None => self.file_ops.stamps.remove(&path),
-        };
-    }
-
     /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
     pub(crate) fn saved(
         &mut self,
         saved: Vec<(PathBuf, Result<u64, crate::files::save::Refused>)>,
     ) -> Option<String> {
-        let (written, changed, failure) = crate::chrome::status::tally(saved);
-        // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх.
-        for path in changed {
-            self.file_ops
-                .disk
-                .insert(path, crate::files::disk_changes::Disk::Changed);
+        let (written, asked, failure) = crate::chrome::status::tally(saved);
+        // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх;
+        // знака нет в кодировке файла: вопрос, сохранить ли в UTF-8.
+        for (path, refused) in asked {
+            match refused {
+                crate::files::save::Refused::Unencodable(sign) => self.unencodable(path, sign),
+                _ => {
+                    let changed = crate::files::disk_changes::Disk::Changed;
+                    self.file_ops.disk.insert(path, changed);
+                }
+            }
         }
         let mut clean = Vec::new();
         for (path, state) in written {
             // Вкладку закрыли, пока файл писался.
-            let Some(index) = self.tab_of(&path) else {
+            let Some(index) = self.tabs.index_of(&path) else {
                 continue;
             };
             self.tabs[index].apply(Command::Saved(state));
@@ -336,6 +334,16 @@ impl App {
         self.redraw();
 
         failure
+    }
+}
+
+impl crate::files::FileOps {
+    /// Отметка диска файла `path` прочитана; `None` - файла нет.
+    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: Option<Stamp>) {
+        match stamp {
+            Some(stamp) => self.stamps.insert(path, stamp),
+            None => self.stamps.remove(&path),
+        };
     }
 }
 

@@ -135,7 +135,7 @@ impl App {
             return;
         }
         let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
-        let Some(editor) = self.shown_tab().filter(text) else {
+        let Some(editor) = self.tabs.shown().filter(text) else {
             return;
         };
         if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at().y)) {
@@ -271,7 +271,7 @@ impl App {
 
     /// Правая кнопка на вкладке: меню закрытия у указателя.
     pub(crate) fn tab_menu(&mut self) {
-        let Some(index) = self.tab_under() else {
+        let Some(index) = self.mouse.tab_under() else {
             return;
         };
         self.focus(false);
@@ -392,6 +392,12 @@ impl App {
                 Some(TreeAction::Paste) => self.paste_files(),
                 Some(TreeAction::Delete) => self.trash(),
                 None => {}
+            },
+            Kind::Encoding(path) => self.encodings_menu(path, item == 0),
+            Kind::Encodings { path, reread, list } => match (list.get(item), reread) {
+                (Some(&encoding), true) => self.reread_in(path, encoding),
+                (Some(&encoding), false) => self.save_in(path, encoding),
+                (None, _) => {}
             },
             Kind::Actions(actions) => match actions.get(item) {
                 Some(Action::Blame) => self.toggle_blame(),
