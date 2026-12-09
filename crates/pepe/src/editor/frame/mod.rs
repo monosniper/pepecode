@@ -63,7 +63,7 @@ impl App {
             .map(|(_, word)| *word);
         let shown = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active)
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = Arc::clone(&self.find.found);
@@ -97,25 +97,25 @@ impl App {
             | self.archive_step(now)
             | self.glide_tabs(now);
         // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
-        if self.rolled.is_some() && self.rolled != self.panes.shown_other() {
+        if self.tabs.rolled.is_some() && self.tabs.rolled != self.tabs.panes.shown_other() {
             self.aim_glides(None);
         }
-        let rolled = self.rolled.unwrap_or(self.active);
+        let rolled = self.tabs.rolled.unwrap_or(self.tabs.active);
         // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
-        let mut sideways = std::mem::replace(&mut self.sideways, Scroller::new(now));
+        let mut sideways = std::mem::replace(&mut self.tabs.sideways, Scroller::new(now));
         sideways.glide(now, |columns| self.slide(rolled, columns));
-        self.sideways = sideways;
-        let mut editor = self.tabs.get_mut(rolled);
-        (self.scroller).glide(now, |lines| {
+        self.tabs.sideways = sideways;
+        let mut editor = self.tabs.list.get_mut(rolled);
+        (self.tabs.scroller).glide(now, |lines| {
             (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
         });
-        if let Some(editor) = self.tabs.get(self.active)
-            && std::mem::replace(&mut self.shown, editor.top()) != editor.top()
+        if let Some(editor) = self.tabs.list.get(self.tabs.active)
+            && std::mem::replace(&mut self.tabs.shown, editor.top()) != editor.top()
         {
-            self.scrolled = Some(now);
+            self.tabs.scrolled = Some(now);
         }
         if self.bar(now) == 0 {
-            self.scrolled = None;
+            self.tabs.scrolled = None;
         }
 
         gliding
@@ -146,7 +146,7 @@ impl App {
         }
         let held = self.mouse.hovered || self.mouse.grabbed.is_some();
 
-        bar_alpha(held, self.scrolled.map(|at| now - at))
+        bar_alpha(held, self.tabs.scrolled.map(|at| now - at))
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.

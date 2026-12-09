@@ -152,7 +152,7 @@ impl App {
         // и некуда вставить: этих строк в меню нет.
         let selected = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .is_some_and(|editor| editor.selection().is_some());
         let editable = self.editable();
         let docs = self.docs_shown_raw();
@@ -275,7 +275,7 @@ impl App {
             return;
         };
         self.focus(false);
-        let right = self.panes.right(index);
+        let right = self.tabs.panes().right(index);
         let rows = (TabAction::ALL.iter())
             .map(|action| {
                 let (label, hint) = action.label(right);
@@ -377,7 +377,7 @@ impl App {
                 Some(TabAction::Carry) => self.carry(index, None),
                 // Вкладки закрываются в панели той, что под меню.
                 Some(&action) => {
-                    let pane = self.panes.own(index, self.tabs.len());
+                    let pane = self.tabs.panes().own(index, self.tabs.len());
                     self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
                 }
                 None => {}

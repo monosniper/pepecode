@@ -380,7 +380,7 @@ impl App {
 
     /// Нажата кнопка `button` вопроса о файле показанной вкладки.
     pub(crate) fn answer(&mut self, button: usize, event_loop: &ActiveEventLoop) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let path = editor.buffer().path().to_owned();

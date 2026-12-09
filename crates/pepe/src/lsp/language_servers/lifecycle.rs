@@ -59,7 +59,7 @@ impl App {
                 self.serve(&command, module);
                 // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан;
                 // после правки - о месте курсора.
-                let shown = (self.tabs.get(self.active))
+                let shown = (self.tabs.get(self.tabs.active()))
                     .map(|editor| (editor.buffer().path(), editor.buffer().revision()));
                 let wish = (self.lsp.wish)
                     .take_if(|(.., (file, _))| shown.is_some_and(|(path, _)| path == file));

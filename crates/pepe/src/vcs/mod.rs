@@ -46,7 +46,7 @@ impl App {
         let parsed = self.known.entry(path.clone()).or_default();
         (parsed.blame_asked, parsed.blame_text) = (asked, buffer.revision());
         // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
-        if index != self.active {
+        if index != self.tabs.active() {
             parsed.blame = None;
             return;
         }
@@ -60,13 +60,13 @@ impl App {
     pub(crate) fn blame_shown(&mut self) {
         let shown = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .map(|editor| editor.buffer().path());
         let known = shown
             .and_then(|path| self.known.get(path))
             .is_some_and(|parsed| parsed.blame.is_some());
         if shown.is_some() && !known {
-            self.blame(self.active);
+            self.blame(self.tabs.active());
         }
     }
 

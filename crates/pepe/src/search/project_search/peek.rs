@@ -142,7 +142,7 @@ impl App {
             Follow::Stay,
         );
         let rows = self.peek_rows() as f64;
-        if let Some(editor) = self.tabs.get_mut(self.active) {
+        if let Some(editor) = self.tabs.shown_mut() {
             let row = editor.row_of(start.line) as f64;
             editor.apply(Command::Scroll(row - (rows / 3.0).floor() - editor.top()));
             editor.apply(Command::Shift(-editor.left()));
@@ -194,7 +194,7 @@ impl App {
         let mut found = || {
             let scale = self.pane_frame()?.1;
             let peek = self.painter.hits().find(Target::Peek)?.rect;
-            let editor = self.tabs.get(self.active)?;
+            let editor = self.tabs.get(self.tabs.active())?;
             let (x, y) = (
                 self.mouse.window.x - f64::from(peek.left),
                 self.mouse.window.y - f64::from(peek.top),
@@ -282,7 +282,7 @@ mod tests {
         app.show(pepe_core::Buffer::open(&b).unwrap());
         app.show(pepe_core::Buffer::open(&a).unwrap());
         assert_eq!(app.tabs.len(), 1);
-        assert_eq!(app.tabs[app.active].buffer().path(), b);
+        assert_eq!(app.tabs[app.tabs.active()].buffer().path(), b);
         app.find.grep.picked = 0;
         app.peek_line();
         assert!(app.tabs.is_empty());

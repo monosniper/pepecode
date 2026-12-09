@@ -72,7 +72,7 @@ impl App {
         let page = self.page_rows_in(view).unwrap_or(1);
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
-        let Some(editor) = self.tabs.get_mut(self.active) else {
+        let Some(editor) = self.tabs.list.get_mut(self.tabs.active) else {
             return false;
         };
         let noticed = self.guard.acted() | self.notice.take().is_some();
@@ -80,9 +80,9 @@ impl App {
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
         self.mouse.dragging = false;
-        self.scroller.stop();
-        self.sideways.stop();
-        self.rolled = None;
+        self.tabs.scroller.stop();
+        self.tabs.sideways.stop();
+        self.tabs.rolled = None;
         self.blinked = Instant::now();
         let before = editor.state();
         let changed = editor.apply(command);
@@ -105,7 +105,7 @@ impl App {
             }
             (Follow::Glide(lines), Some(_)) => {
                 let shift = shift(lines);
-                self.scroller.push(shift, Instant::now());
+                self.tabs.scroller.push(shift, Instant::now());
 
                 shift != 0.0
             }
@@ -129,7 +129,7 @@ impl App {
             window.request_redraw();
         }
         if edited {
-            self.text_changed(self.active);
+            self.text_changed(self.tabs.active);
         }
 
         edited
@@ -141,7 +141,7 @@ impl App {
         let Some((area, scale)) = self.sheet(tab) else {
             return false;
         };
-        let Some(editor) = self.tabs.get_mut(tab) else {
+        let Some(editor) = self.tabs.list.get_mut(tab) else {
             return false;
         };
         let longest = editor.buffer().longest_line();

@@ -105,7 +105,7 @@ impl App {
         if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
             self.configure(index);
         }
-        if index == self.active {
+        if index == self.tabs.active() {
             // Вхождения поиска относились к прежнему тексту.
             if self.find.asking(&[Ask::Find]) {
                 self.dismiss();

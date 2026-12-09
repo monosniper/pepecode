@@ -114,7 +114,7 @@ impl App {
     ) {
         let shown = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .map(|editor| editor.buffer().path());
         if shown != Some(file.as_path()) {
             return;

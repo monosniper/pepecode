@@ -18,7 +18,7 @@ impl App {
     /// к определению.
     /// Часть пространства имён PHP под курсором открывает в дереве свой каталог.
     pub(crate) fn follow_link(&mut self) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let cursor = editor.cursor();
@@ -47,7 +47,7 @@ impl App {
             && !self.grepping();
         let editor = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .filter(|_| held && self.setup.shown.is_none());
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
         let url = editor.and_then(|editor| {
@@ -95,7 +95,7 @@ impl App {
             return;
         };
         let Some(language) = self
-            .language(self.active)
+            .language(self.tabs.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;

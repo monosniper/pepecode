@@ -167,10 +167,11 @@ impl App {
         let Some(index) = self.tab_of(script) else {
             return;
         };
+        let shown = index == self.tabs.active();
         let editor = &mut self.tabs[index];
         let (last, top) = ((editor.rows() - 1) as f64, editor.top());
         editor.apply(Command::Append(text));
-        if let (Some(surface), true) = (&self.surface, index == self.active) {
+        if let (Some(surface), true) = (&self.surface, shown) {
             let page = rows(surface.window(), self.split) as f64;
             if last < top + page {
                 let grown = (editor.rows() - 1) as f64;

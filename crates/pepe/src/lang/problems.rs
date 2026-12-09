@@ -176,7 +176,7 @@ impl App {
         let Target::Mark(line) = self.mouse.hot else {
             return false;
         };
-        let editor = &self.tabs[self.active];
+        let editor = &self.tabs[self.tabs.active()];
         let last = editor.buffer().line_count().saturating_sub(1);
         let file = editor.buffer().path();
         let first = (self.problems.merged.get(file).into_iter().flatten())

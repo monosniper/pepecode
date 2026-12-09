@@ -345,7 +345,7 @@ impl App {
 
     /// Вид показанной вкладки для правки.
     pub(crate) fn shown_view_mut(&mut self) -> Option<&mut View> {
-        self.view_mut(self.active)
+        self.view_mut(self.tabs.active())
     }
 
     /// Вид вкладки `tab` для правки.

@@ -220,7 +220,7 @@ impl App {
             };
             line.items.push(selected.to_string());
         }
-        if let Some(language) = self.language(self.active) {
+        if let Some(language) = self.language(self.tabs.active()) {
             let server = (self.lsp.provided.get(&language.module()))
                 .filter(|command| (self.lsp.services.get(*command)).is_some_and(|it| it.ready))
                 .and_then(|command| server_name(command));

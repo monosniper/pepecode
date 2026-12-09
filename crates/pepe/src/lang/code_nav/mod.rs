@@ -91,7 +91,11 @@ impl App {
     }
 
     pub(crate) fn define(&mut self, method: Places, at: Spot) {
-        if let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) {
+        if let Some(cursor) = self
+            .tabs
+            .get(self.tabs.active())
+            .map(pepe_core::Editor::cursor)
+        {
             self.define_at(method, at, cursor);
         }
     }
@@ -99,11 +103,11 @@ impl App {
     /// Спрашивает у языкового сервера места определения, реализации или использования того,
     /// что стоит в месте `from` показанного файла; курсор остаётся на своём месте.
     pub(crate) fn define_at(&mut self, method: Places, at: Spot, from: Cursor) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let language = self
-            .language(self.active)
+            .language(self.tabs.active())
             .filter(|_| editor.buffer().is_supported());
         let Some(language) = language else {
             let why = t(Text::NoLanguageForFile);
@@ -149,11 +153,11 @@ impl App {
     /// (`textDocument/hover`); ответ приходит событием `Served`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
     pub(crate) fn ask_info(&mut self, word: crate::lang::hover::Word) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let Some(language) = self
-            .language(self.active)
+            .language(self.tabs.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;
@@ -175,10 +179,10 @@ impl App {
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
     /// отвечает и во время полной индексации проекта, а она идёт минутами.
     pub(crate) fn ask_completion(&mut self) -> bool {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return false;
         };
-        let Some(language) = self.language(self.active) else {
+        let Some(language) = self.language(self.tabs.active()) else {
             return false;
         };
         let Some(service) = self.lsp.ready(language, false) else {

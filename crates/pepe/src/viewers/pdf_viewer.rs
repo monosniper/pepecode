@@ -272,7 +272,7 @@ impl App {
 
     /// Расположение страниц в области редактора при нынешнем размере окна.
     pub(crate) fn pdf_frame(&mut self) -> Option<Frame> {
-        self.pdf_frame_at(self.active)
+        self.pdf_frame_at(self.tabs.active())
     }
 
     /// Расположение страниц в области панели, где показана вкладка `tab`.
@@ -318,7 +318,7 @@ impl App {
         let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
             return false;
         };
-        if self.pdf_scroll(self.active, PdfPart::Pages, Wheel::Push(lines)) {
+        if self.pdf_scroll(self.tabs.active(), PdfPart::Pages, Wheel::Push(lines)) {
             self.redraw();
         }
 
@@ -382,10 +382,10 @@ impl App {
     /// Перед кадром у PDF обеих панелей: шаг доезда, просьбы нарисовать видимые страницы,
     /// забывание далёких. `true` - прокрутка ещё едет.
     pub(crate) fn pdf_step(&mut self, now: Instant) -> bool {
-        let other = self.panes.shown_other();
+        let other = self.tabs.panes().shown_other();
         let other = other.is_some_and(|tab| self.pdf_step_at(tab, now));
 
-        self.pdf_step_at(self.active, now) | other
+        self.pdf_step_at(self.tabs.active(), now) | other
     }
 
     fn pdf_step_at(&mut self, tab: usize, now: Instant) -> bool {

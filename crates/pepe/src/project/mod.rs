@@ -52,7 +52,7 @@ impl App {
             .map(|editor| editor.buffer().path().to_owned())
             .collect();
         self.drop_tabs(&all);
-        (self.active, self.panes.cut) = (0, None);
+        self.tabs.reset_panes();
         (self.find.listing, self.setup.shown) = (false, None);
         self.history.clear();
         self.painter.forget_rows();

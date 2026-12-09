@@ -66,18 +66,18 @@ impl App {
     /// клавишами. Колесо листает её, клавиши и курсор остаются в своей панели.
     pub(crate) fn pane_under(&self) -> usize {
         match self.mouse.zone {
-            Zone::Other => self.panes.shown_other().unwrap_or(self.active),
-            _ => self.active,
+            Zone::Other => self.tabs.panes.shown_other().unwrap_or(self.tabs.active),
+            _ => self.tabs.active,
         }
     }
 
     /// Доезды прокрутки листают вкладку другой панели `rolled` (`None` - вкладку с клавишами);
     /// доезд, начатый в другой вкладке, прерывается.
     pub(crate) fn aim_glides(&mut self, rolled: Option<usize>) {
-        if self.rolled != rolled {
-            self.scroller.stop();
-            self.sideways.stop();
-            self.rolled = rolled;
+        if self.tabs.rolled != rolled {
+            self.tabs.scroller.stop();
+            self.tabs.sideways.stop();
+            self.tabs.rolled = rolled;
         }
     }
 
@@ -133,7 +133,7 @@ impl App {
             Zone::Grip => return self.mouse.resizing = true,
             // Двойное нажатие на границе между панелями делит место поровну.
             Zone::PaneGrip if self.mouse.grip_clicks.press(Instant::now(), Zone::PaneGrip) > 1 => {
-                self.panes.share = 0.5;
+                self.tabs.panes.share = 0.5;
                 return self.redraw();
             }
             Zone::PaneGrip => {
@@ -256,7 +256,7 @@ impl App {
         if std::mem::replace(&mut self.mouse.hovered, hovered) != hovered
             && let Some(surface) = &self.surface
         {
-            self.scrolled = Some(Instant::now());
+            self.tabs.scrolled = Some(Instant::now());
             surface.window().request_redraw();
         }
     }
@@ -298,7 +298,7 @@ impl App {
 
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(crate) fn aim(&mut self) {
-        let grabbing = self.mouse.tab_drag.is_some_and(|drag| drag.moving)
+        let grabbing = self.tabs.drag.is_some_and(|drag| drag.moving)
             || self.mouse.moving.is_some()
             || self.tree_dragging();
         if grabbing
@@ -351,12 +351,14 @@ impl App {
 
     /// Ведёт за указателем ползунок, взятый на `grip` пикселей ниже своего верха.
     pub(crate) fn pull(&mut self, grip: f64) {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
+        let (Some(surface), Some(editor)) =
+            (&self.surface, self.tabs.list.get_mut(self.tabs.active))
+        else {
             return;
         };
         let window = surface.window();
         // Доезд увёл бы ползунок из-под указателя.
-        self.scroller.stop();
+        self.tabs.scroller.stop();
         let lines = paint::thumb_scroll(
             self.mouse.at.y - grip,
             pane(window, self.split).height,
@@ -416,8 +418,6 @@ pub(crate) struct Mouse {
     /// выделяет слово.
     pub(crate) input_drag: Option<usize>,
     pub(crate) input_clicks: Clicks<usize>,
-    /// Нажатая вкладка, которую можно протянуть в другое место.
-    pub(crate) tab_drag: Option<crate::editor::panes::TabDrag>,
     /// Модалку тянут за шапку: какую и прошлое место указателя.
     pub(crate) moving: Option<(crate::chrome::modal::Moving, PhysicalPosition<f64>)>,
     /// Нажатия в шапке модалки: двойное возвращает её на место.
@@ -451,7 +451,6 @@ impl Default for Mouse {
             modifiers: ModifiersState::empty(),
             input_drag: None,
             input_clicks: Clicks::default(),
-            tab_drag: None,
             moving: None,
             head_clicks: Clicks::default(),
         }

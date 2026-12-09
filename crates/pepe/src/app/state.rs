@@ -17,7 +17,7 @@ use crate::app::{Event, Proxy};
 use crate::{
     chat::chats,
     chrome::{busy, menu, modal, settings, settings_dialog, status, toggle_buttons},
-    editor::{jump, layout, panes, pointer, scroll::Scroller, text_analysis},
+    editor::{jump, layout, pointer, text_analysis},
     files::{file_ops, save_and_close},
     infra::clipboard::Clipboard,
     lang::{
@@ -119,32 +119,15 @@ pub(crate) struct App {
     /// Просмотрщики: виды вкладок без текста, кадр анимации, предпросмотр справа.
     pub(crate) viewers: viewers::Viewers,
     pub(crate) surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    /// Открытые файлы в порядке вкладок и номер показанного; вкладки левой панели - первыми.
-    pub(crate) tabs: Vec<Editor>,
-    pub(crate) active: usize,
-    /// Две панели редактора: где кончается левая, что показано в другой.
-    pub(crate) panes: panes::Panes,
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
     pub(crate) opener: Option<(toggle_buttons::Source, toggle_buttons::Opened)>,
     /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
     pub(crate) usages_hidden: u8,
     /// Панель файлов: дерево проекта, фокус клавиш, прокрутка, протяжка строк.
     pub(crate) files: crate::files::Files,
+    /// Вкладки: открытые файлы, показанная, панели, ряды полосы и прокрутка текста.
+    pub(crate) tabs: crate::editor::Tabs,
     pub(crate) split: Split,
-    /// Верхний видимый ряд вкладок.
-    pub(crate) tab_top: usize,
-    /// Путь пальцев над вкладками, ещё не набравший на ряд.
-    pub(crate) tabs_drag: f64,
-    pub(crate) scroller: Scroller,
-    /// Доезд горизонтальной прокрутки колесом, в символах.
-    pub(crate) sideways: Scroller,
-    /// Показанная вкладка другой панели, которую листают доезды `scroller` и `sideways`;
-    /// `None` - вкладка с клавишами.
-    pub(crate) rolled: Option<usize>,
-    /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
-    pub(crate) shown: f64,
-    /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
-    pub(crate) scrolled: Option<Instant>,
     pub(crate) focused: bool,
     /// Время последнего действия с курсором: от него отсчитывается мигание.
     pub(crate) blinked: Instant,
@@ -155,8 +138,6 @@ pub(crate) struct App {
     pub(crate) modal: Option<modal::Modal>,
     /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
     pub(crate) dialog_shift: (f32, f32),
-    /// Вкладки во время протяжки: сдвиги соседей и призрак.
-    pub(crate) tab_glide: panes::TabGlide,
     /// Поток, пишущий файл.
     pub(crate) saver: Option<JoinHandle<()>>,
     pub(crate) proxy: Proxy,
@@ -203,12 +184,10 @@ impl App {
             menu: None,
             watcher: None,
             surface: None,
-            tabs: Vec::new(),
-            active: 0,
-            panes: Default::default(),
             opener: None,
             usages_hidden: 0,
             files: Default::default(),
+            tabs: Default::default(),
             split: Split {
                 panel: 0.0,
                 project: false,
@@ -224,20 +203,12 @@ impl App {
                 other_rows: 1,
                 other_viewer: false,
             },
-            tab_top: 0,
-            tabs_drag: 0.0,
-            scroller: Scroller::new(Instant::now()),
-            sideways: Scroller::new(Instant::now()),
-            rolled: None,
-            shown: 0.0,
-            scrolled: None,
             focused: false,
             blinked: Instant::now(),
             caret: true,
             guard: Guard::default(),
             modal: None,
             dialog_shift: (0.0, 0.0),
-            tab_glide: panes::TabGlide::default(),
             saver: None,
             proxy,
             error: None,
@@ -264,7 +235,7 @@ impl App {
 
     /// Показанная вкладка.
     pub(crate) fn shown_tab(&self) -> Option<&Editor> {
-        self.tabs.get(self.active)
+        self.tabs.get(self.tabs.active())
     }
 
     /// Путь файла показанной вкладки.

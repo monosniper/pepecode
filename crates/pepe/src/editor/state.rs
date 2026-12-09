@@ -1,0 +1,149 @@
+//! Состояние вкладок: открытые файлы, показанная, раскладка по панелям, ряды полосы вкладок,
+//! прокрутка текста и раскладка вкладок прошлого сеанса.
+
+use std::{
+    ops::{Deref, DerefMut},
+    path::PathBuf,
+    time::Instant,
+};
+
+use pepe_core::Editor;
+
+use crate::editor::{
+    panes::{Panes, SHARE_MIN, TabDrag, TabGlide},
+    scroll::Scroller,
+};
+
+/// Открытые вкладки. Редакторы вкладок доступны срезом; порядок, число и показанную меняют
+/// только методы владельца.
+pub(crate) struct Tabs {
+    /// Открытые файлы в порядке вкладок; вкладки левой панели - первыми.
+    pub(super) list: Vec<Editor>,
+    /// Номер показанной вкладки, которая принимает клавиши.
+    pub(super) active: usize,
+    /// Две панели редактора: где кончается левая, что показано в другой.
+    pub(super) panes: Panes,
+    /// Верхний видимый ряд вкладок.
+    pub(super) top: usize,
+    /// Путь пальцев над вкладками, ещё не набравший на ряд.
+    pub(super) swipe: f64,
+    /// Вкладки во время протяжки: сдвиги соседей и призрак.
+    pub(super) glide: TabGlide,
+    /// Нажатая мышью вкладка: её можно протянуть.
+    pub(super) drag: Option<TabDrag>,
+    /// Доезд вертикальной прокрутки текста.
+    pub(super) scroller: Scroller,
+    /// Доезд горизонтальной прокрутки колесом, в символах.
+    pub(super) sideways: Scroller,
+    /// Показанная вкладка другой панели, которую листают доезды `scroller` и `sideways`;
+    /// `None` - вкладка с клавишами.
+    pub(super) rolled: Option<usize>,
+    /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
+    pub(super) shown: f64,
+    /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
+    pub(super) scrolled: Option<Instant>,
+    /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
+    pub(super) resumed: Option<PathBuf>,
+    /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
+    pub(super) order: Vec<PathBuf>,
+    /// Сколько первых вкладок `order` - в левой панели; `None` - панель была одна.
+    pub(super) order_cut: Option<usize>,
+    /// Вкладка, показанная в другой панели прошлого сеанса.
+    pub(super) order_other: Option<PathBuf>,
+}
+
+impl Default for Tabs {
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            active: 0,
+            panes: Panes::default(),
+            top: 0,
+            swipe: 0.0,
+            glide: TabGlide::default(),
+            drag: None,
+            scroller: Scroller::new(Instant::now()),
+            sideways: Scroller::new(Instant::now()),
+            rolled: None,
+            shown: 0.0,
+            scrolled: None,
+            resumed: None,
+            order: Vec::new(),
+            order_cut: None,
+            order_other: None,
+        }
+    }
+}
+
+impl Deref for Tabs {
+    type Target = [Editor];
+
+    fn deref(&self) -> &[Editor] {
+        &self.list
+    }
+}
+
+impl DerefMut for Tabs {
+    fn deref_mut(&mut self) -> &mut [Editor] {
+        &mut self.list
+    }
+}
+
+/// Раскладка вкладок прошлого сеанса.
+pub(crate) struct Resumed {
+    /// Вкладка, которая станет показанной, когда вкладки откроются.
+    pub(crate) shown: Option<PathBuf>,
+    /// Сколько первых вкладок - в левой панели; `None` - панель была одна.
+    pub(crate) cut: Option<usize>,
+    /// Вкладка, показанная в другой панели.
+    pub(crate) other: Option<PathBuf>,
+    /// Доля левой панели.
+    pub(crate) share: Option<f32>,
+}
+
+impl Tabs {
+    /// Вкладки `order` прошлого сеанса откроются по порядку и встанут в раскладку `layout`.
+    pub(crate) fn resume(&mut self, order: Vec<PathBuf>, layout: Resumed) {
+        self.resumed = layout.shown;
+        self.order_cut = layout.cut;
+        self.order_other = layout.other;
+        if let Some(share) = layout.share {
+            self.panes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
+        }
+        self.order = order;
+    }
+
+    /// Номер показанной вкладки, которая принимает клавиши.
+    pub(crate) fn active(&self) -> usize {
+        self.active
+    }
+
+    pub(crate) fn panes(&self) -> &Panes {
+        &self.panes
+    }
+
+    /// Показанная вкладка для правки.
+    pub(crate) fn shown_mut(&mut self) -> Option<&mut Editor> {
+        self.list.get_mut(self.active)
+    }
+
+    /// Время последней прокрутки; `None` - полоса прокрутки погасла.
+    pub(crate) fn scrolled(&self) -> Option<Instant> {
+        self.scrolled
+    }
+
+    /// Вкладок нет: панель одна, показанная - первая.
+    pub(crate) fn reset_panes(&mut self) {
+        (self.active, self.panes.cut) = (0, None);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push(&mut self, editor: Editor) {
+        self.list.push(editor);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pop(&mut self) {
+        self.list.pop();
+    }
+}

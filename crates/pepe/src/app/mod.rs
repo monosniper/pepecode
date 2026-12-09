@@ -359,7 +359,7 @@ impl App {
         let text = self
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());
-        let fade = (self.scrolled.filter(|_| text))
+        let fade = (self.tabs.scrolled().filter(|_| text))
             .filter(|_| !self.mouse.hovered && self.mouse.grabbed.is_none())
             .map(|at| at + BAR_HOLD);
         let drawn = self.caret_drawn();
@@ -607,7 +607,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn text(app: &App) -> String {
-        let buffer = app.tabs[app.active].buffer();
+        let buffer = app.tabs[app.tabs.active()].buffer();
         (0..buffer.line_count())
             .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned())
             .collect::<Vec<_>>()

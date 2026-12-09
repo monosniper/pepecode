@@ -102,7 +102,7 @@ impl App {
         let open = self.menu.as_ref().is_some_and(|menu| menu.completing());
         let Some(editor) = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .filter(|editor| editor.selection().is_none() && editor.buffer().is_supported())
         else {
             return self.close_completion();
@@ -110,7 +110,7 @@ impl App {
         let cursor = editor.cursor();
         let typing = Typing::of(editor);
         let (before, prefix) = (&typing.before, &typing.prefix);
-        let dot = self.language(self.active) != Some(crate::lang::syntax::Language::Php);
+        let dot = self.language(self.tabs.active()) != Some(crate::lang::syntax::Language::Php);
         let triggered = typed.is_some_and(|typed| trigger(before, typed, dot));
         // Ввод без слова перед курсором и без знака обращения к члену список закрывает.
         if prefix.is_empty() && !triggered || typed.is_none() && !open {
@@ -128,7 +128,11 @@ impl App {
             _ => Vec::new(),
         };
         if !asked {
-            items = words(&self.tabs[self.active], prefix, &mut self.phrasing.words);
+            items = words(
+                &self.tabs[self.tabs.active()],
+                prefix,
+                &mut self.phrasing.words,
+            );
         }
         self.show_completion(file, items, typing);
     }
@@ -153,7 +157,7 @@ impl App {
     /// Показывает варианты `items`, подходящие к слову перед курсором, а перед ними - фразы
     /// кода, которые сокращает это слово.
     fn show_completion(&mut self, file: PathBuf, mut items: Vec<Item>, typing: Typing) {
-        let editor = &self.tabs[self.active];
+        let editor = &self.tabs[self.tabs.active()];
         let cursor = editor.cursor();
         let Typing {
             before,
@@ -174,7 +178,7 @@ impl App {
             _ => {
                 let found = phrases(
                     &self.tabs,
-                    self.active,
+                    self.tabs.active(),
                     &mut self.phrasing,
                     &before,
                     &prefix,

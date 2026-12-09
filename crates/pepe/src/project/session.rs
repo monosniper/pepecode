@@ -69,13 +69,13 @@ impl App {
         let mut text: Vec<u8> = dirs.flat_map(|dir| line("dir", dir)).collect();
         let len = self.tabs.len();
         for (kind, right) in [("tab", false), ("side", true)] {
-            let span = self.panes.span(right, len);
+            let span = self.tabs.panes().span(right, len);
             let paths = self.tabs[span].iter().map(|editor| editor.buffer().path());
             text.extend(paths.flat_map(|path| line(kind, path)));
         }
         let shown = [
-            ("shown", Some(self.active)),
-            ("other", self.panes.shown_other()),
+            ("shown", Some(self.tabs.active())),
+            ("other", self.tabs.panes().shown_other()),
         ];
         for (kind, index) in shown {
             let editor = index.and_then(|index| self.tabs.get(index));
@@ -85,8 +85,8 @@ impl App {
                     .flat_map(|editor| line(kind, editor.buffer().path())),
             );
         }
-        if self.panes.cut.is_some() {
-            text.extend(format!("share {}\n", self.panes.share).into_bytes());
+        if self.tabs.panes().cut.is_some() {
+            text.extend(format!("share {}\n", self.tabs.panes().share).into_bytes());
         }
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
@@ -207,19 +207,16 @@ impl App {
         self.files.unfold_later(dirs);
         self.unfold();
         let fresh = self.tabs.is_empty() && !self.opening();
-        self.session.resumed = shown.filter(|_| fresh);
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
-        self.session.cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
-        self.session.other = other.filter(|_| fresh);
-        if let Some(share) = share.filter(|_| fresh) {
-            self.panes.share = f32::clamp(
-                share,
-                crate::editor::panes::SHARE_MIN,
-                1.0 - crate::editor::panes::SHARE_MIN,
-            );
-        }
+        let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
         tabs.extend(sides);
-        self.session.order = tabs.clone();
+        let layout = crate::editor::Resumed {
+            shown: shown.filter(|_| fresh),
+            cut,
+            other: other.filter(|_| fresh),
+            share: share.filter(|_| fresh),
+        };
+        self.tabs.resume(tabs.clone(), layout);
         let how = crate::editor::jump::How {
             untraced: true,
             ..Default::default()
@@ -273,14 +270,6 @@ pub(crate) struct Session {
     pub(crate) keep_due: bool,
     /// С прошлой проверки были события, кроме кадра: окно или сеанс могли измениться.
     pub(crate) touched: bool,
-    /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
-    pub(crate) resumed: Option<PathBuf>,
-    /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
-    pub(crate) order: Vec<PathBuf>,
-    /// Сколько первых вкладок `order` - в левой панели; `None` - панель была одна.
-    pub(crate) cut: Option<usize>,
-    /// Вкладка, показанная в другой панели прошлого сеанса.
-    pub(crate) other: Option<PathBuf>,
     /// Недавние проекты на стартовом экране: каталог и его подпись.
     pub(crate) recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
@@ -300,10 +289,6 @@ impl Default for Session {
             kept_at: Instant::now(),
             keep_due: false,
             touched: false,
-            resumed: None,
-            order: Vec::new(),
-            cut: None,
-            other: None,
             recent: Vec::new(),
             picked: 0,
             chooser: Chooser::default(),

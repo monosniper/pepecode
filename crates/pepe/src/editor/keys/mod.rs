@@ -119,7 +119,7 @@ impl App {
 
     pub(crate) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         // Escape отменяет протяжку вкладки.
-        if self.mouse.tab_drag.is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
+        if self.tabs.drag.is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.cancel_tab_drag();
         }
         if event.logical_key == Key::Named(NamedKey::Escape) && self.cancel_tree_drag() {
@@ -178,7 +178,7 @@ impl App {
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             // Удержание клавиши не ставит запись в очередь повторно.
-            if letter == 's' && !event.repeat && !self.tabs.is_empty() {
+            if letter == 's' && !event.repeat && !self.tabs.list.is_empty() {
                 // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
                 // начинается с него заново, а ошибка записи видна в строке статуса.
                 self.notice = None;
@@ -248,7 +248,7 @@ impl App {
             Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
                 if shift && self.mouse.modifiers.alt_key() =>
             {
-                self.carry(self.active, Some(key == NamedKey::ArrowRight));
+                self.carry(self.tabs.active, Some(key == NamedKey::ArrowRight));
             }
             Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers.alt_key() => self.travel(true),
             Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers.alt_key() => {
@@ -354,10 +354,10 @@ impl App {
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.
             'w' if shift && !repeat => {
-                let own = self.panes.own(self.active, self.tabs.len());
+                let own = self.tabs.panes.own(self.tabs.active, self.tabs.list.len());
                 self.close_tabs(|index| own.contains(&index));
             }
-            'w' if !repeat => self.close(self.active),
+            'w' if !repeat => self.close(self.tabs.active),
             _ => {}
         }
     }
@@ -371,7 +371,7 @@ impl App {
             _ if self.setup.shown.is_some() => Some(UNDER_SETUP),
             _ if self.files.browsing() => Some(BROWSING),
             _ if self.opening() => Some(OPENING),
-            _ if self.tabs.is_empty() => None,
+            _ if self.tabs.list.is_empty() => None,
             _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
             _ => None,
         }
@@ -546,9 +546,9 @@ mod tests {
         }
         app.apply_silently(Command::Type("y".into()), Follow::Reveal);
         assert_eq!(text(&app), "xabc");
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs.list.len(), 1);
         app.chord('w', false, false);
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs.list.len(), 1);
         app.setup.shown = None;
         app.chord('z', false, false);
         assert_eq!(text(&app), "abc");
@@ -576,7 +576,7 @@ mod tests {
         app.chord('y', false, false);
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
         app.chord('a', false, false);
-        assert!(app.tabs[0].selection().is_some());
+        assert!(app.tabs.list[0].selection().is_some());
     }
 
     #[test]

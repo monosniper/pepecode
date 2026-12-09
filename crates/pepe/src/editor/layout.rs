@@ -77,16 +77,16 @@ impl App {
 
     /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
     pub(crate) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
-        self.sheet(self.active)
+        self.sheet(self.tabs.active)
     }
 
     /// Область редактора панели, в которой показана вкладка `tab`, и масштаб; `None` - окна
     /// нет или вкладка не показана.
     pub(crate) fn sheet(&self, tab: usize) -> Option<(paint::Area, f32)> {
         let window = self.surface.as_ref()?.window();
-        let area = match tab == self.active {
+        let area = match tab == self.tabs.active {
             true => pane(window, self.split),
-            false if self.panes.shown_other() == Some(tab) => {
+            false if self.tabs.panes.shown_other() == Some(tab) => {
                 other_layout(window, self.split)?.pane
             }
             false => return None,

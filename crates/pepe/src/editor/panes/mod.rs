@@ -247,10 +247,10 @@ impl Panes {
 impl App {
     /// Раскладка окна по двум панелям: доля левой, какая раскладывается, что показано в другой.
     pub(crate) fn halve(&mut self) {
-        let other = (self.panes.shown_other()).and_then(|other| self.tabs.get(other));
+        let other = (self.tabs.panes.shown_other()).and_then(|other| self.tabs.list.get(other));
         self.split.halves = other.map(|_| paint::Halves {
-            share: self.panes.share,
-            right: self.panes.right(self.active),
+            share: self.tabs.panes.share,
+            right: self.tabs.panes.right(self.tabs.active),
         });
         self.split.other_viewer = other.is_some_and(|editor| !editor.buffer().is_supported());
         if let Some(halves) = self.split.halves {
@@ -260,10 +260,10 @@ impl App {
 
     /// Клавиши переходят к другой панели редактора; `right` - только к правой или левой.
     pub(crate) fn focus_pane(&mut self, right: Option<bool>) {
-        let Some(other) = self.panes.shown_other() else {
+        let Some(other) = self.tabs.panes.shown_other() else {
             return;
         };
-        if right.is_some_and(|right| right == self.panes.right(self.active)) {
+        if right.is_some_and(|right| right == self.tabs.panes.right(self.tabs.active)) {
             return;
         }
         self.switch_tab(other);
@@ -283,13 +283,18 @@ impl App {
         &mut self,
         step: impl FnOnce(&mut Panes, &mut Vec<pepe_core::Editor>, &mut usize) -> bool,
     ) -> bool {
-        let ghost = (self.tab_glide.ghost)
-            .and_then(|(index, at)| Some((self.tabs.get(index)?.buffer().path().to_owned(), at)));
-        if !step(&mut self.panes, &mut self.tabs, &mut self.active) {
+        let ghost = (self.tabs.glide.ghost).and_then(|(index, at)| {
+            Some((self.tabs.list.get(index)?.buffer().path().to_owned(), at))
+        });
+        if !step(
+            &mut self.tabs.panes,
+            &mut self.tabs.list,
+            &mut self.tabs.active,
+        ) {
             return false;
         }
-        self.tab_glide.shifts.fill((0.0, 0.0));
-        self.tab_glide.ghost = ghost.and_then(|(path, at)| Some((self.tab_of(&path)?, at)));
+        self.tabs.glide.shifts.fill((0.0, 0.0));
+        self.tabs.glide.ghost = ghost.and_then(|(path, at)| Some((self.tab_of(&path)?, at)));
         self.focus(false);
         self.settle();
         self.arrange();
@@ -312,9 +317,14 @@ impl App {
     /// Файл `path` уже открыт во вкладке `index`: если его просили в соседнюю панель, а он в той
     /// же, где клавиши, - вкладка переезжает. Номер вкладки после этого.
     pub(crate) fn aside_open(&mut self, index: usize) -> usize {
-        let path = self.tabs[index].buffer().path().to_owned();
-        let asked = self.panes.aside.take_if(|aside| *aside == path).is_some();
-        if asked && self.panes.right(index) == self.panes.right(self.active) {
+        let path = self.tabs.list[index].buffer().path().to_owned();
+        let asked = self
+            .tabs
+            .panes
+            .aside
+            .take_if(|aside| *aside == path)
+            .is_some();
+        if asked && self.tabs.panes.right(index) == self.tabs.panes.right(self.tabs.active) {
             self.carry(index, None);
         }
 
@@ -340,41 +350,44 @@ impl App {
         let left = own.left.min(other.left) as f64;
         let room = (own.width + other.width) as f64;
         let share = ((x - left - gap / 2.0) / room.max(1.0)) as f32;
-        self.panes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
+        self.tabs.panes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
         window.request_redraw();
     }
 
     /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
     /// свою панель, показанные остаются показанными.
     pub(crate) fn regroup(&mut self) {
-        let Some(cut) = self.session.cut else {
+        let Some(cut) = self.tabs.order_cut else {
             return;
         };
         let path_of = |index: Option<usize>| {
             index
-                .and_then(|index| self.tabs.get(index))
+                .and_then(|index| self.tabs.list.get(index))
                 .map(|editor| editor.buffer().path().to_owned())
         };
-        let shown = path_of(Some(self.active));
+        let shown = path_of(Some(self.tabs.active));
         let other = self
-            .session
-            .other
+            .tabs
+            .order_other
             .clone()
-            .or_else(|| path_of(self.panes.shown_other()));
-        let order = &self.session.order;
+            .or_else(|| path_of(self.tabs.panes.shown_other()));
+        let order = &self.tabs.order;
         let left = |editor: &pepe_core::Editor| {
             let rank = order.iter().position(|path| path == editor.buffer().path());
             rank.is_none_or(|rank| rank < cut)
         };
-        self.tabs.sort_by_key(|editor| !left(editor));
+        self.tabs.list.sort_by_key(|editor| !left(editor));
         let (len, count) = (
-            self.tabs.len(),
-            self.tabs.iter().filter(|editor| left(editor)).count(),
+            self.tabs.list.len(),
+            self.tabs.list.iter().filter(|editor| left(editor)).count(),
         );
-        self.panes.cut = Some(count).filter(|&count| count > 0 && count < len);
-        self.active = shown.and_then(|path| self.tab_of(&path)).unwrap_or(0);
-        let span = self.panes.span(!self.panes.right(self.active), len);
-        self.panes.other = (other.and_then(|path| self.tab_of(&path)))
+        self.tabs.panes.cut = Some(count).filter(|&count| count > 0 && count < len);
+        self.tabs.active = shown.and_then(|path| self.tab_of(&path)).unwrap_or(0);
+        let span = self
+            .tabs
+            .panes
+            .span(!self.tabs.panes.right(self.tabs.active), len);
+        self.tabs.panes.other = (other.and_then(|path| self.tab_of(&path)))
             .filter(|index| span.contains(index))
             .unwrap_or(span.start);
     }
@@ -414,14 +427,14 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, name).unwrap();
             let buffer = pepe_core::Buffer::open(&path).unwrap();
-            app.tabs.push(pepe_core::Editor::new(buffer));
+            app.tabs.list.push(pepe_core::Editor::new(buffer));
         }
 
         app
     }
 
     fn names(app: &App) -> Vec<String> {
-        (app.tabs.iter())
+        (app.tabs.list.iter())
             .map(|editor| crate::infra::util::name(editor.buffer().path()))
             .collect()
     }
@@ -429,50 +442,51 @@ mod tests {
     #[test]
     fn session_tabs_return_to_their_panes_and_carried_tabs_close_their_pane() {
         let mut app = with_tabs(&["c", "a", "b"]);
-        let path = |app: &App, index: usize| app.tabs[index].buffer().path().to_owned();
-        app.session.order = vec![path(&app, 1), path(&app, 2), path(&app, 0)];
+        let path = |app: &App, index: usize| app.tabs.list[index].buffer().path().to_owned();
+        app.tabs.order = vec![path(&app, 1), path(&app, 2), path(&app, 0)];
         // Слева были a и b, справа c; показана a, в правой - c.
-        (app.session.cut, app.session.other) = (Some(2), Some(path(&app, 0)));
-        app.active = 1;
+        (app.tabs.order_cut, app.tabs.order_other) = (Some(2), Some(path(&app, 0)));
+        app.tabs.active = 1;
         app.regroup();
         assert_eq!(names(&app), ["a", "b", "c"]);
         assert_eq!(
-            (app.panes.cut, app.active, app.panes.other),
+            (app.tabs.panes.cut, app.tabs.active, app.tabs.panes.other),
             (Some(2), 0, 2)
         );
         // Показанная вкладка уходит в правую панель, слева показана соседка.
         app.carry(0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(
-            (app.panes.cut, app.active, app.panes.other),
+            (app.tabs.panes.cut, app.tabs.active, app.tabs.panes.other),
             (Some(1), 2, 0)
         );
         // Ctrl+Tab листает только свою панель.
         app.cycle(1);
-        assert_eq!(app.active, 1);
+        assert_eq!(app.tabs.active, 1);
         // Закрыта последняя вкладка левой панели: панель одна.
         app.remove_tab(0);
         assert_eq!(
-            (app.panes.cut, names(&app)),
+            (app.tabs.panes.cut, names(&app)),
             (None, vec!["c".into(), "a".into()])
         );
-        assert_eq!(app.active, 0);
+        assert_eq!(app.tabs.active, 0);
     }
 
     #[test]
     fn every_tab_move_leaves_the_ghost_with_its_tab_and_the_panes_in_one_state() {
         let state = |app: &App| {
-            let ghost = app.tab_glide.ghost.map(|(index, _)| index);
+            let ghost = app.tabs.glide.ghost.map(|(index, _)| index);
             let shifted = app
-                .tab_glide
+                .tabs
+                .glide
                 .shifts
                 .iter()
                 .any(|&shift| shift != (0.0, 0.0));
             let halves = app.split.halves.map(|halves| halves.right);
             (
                 names(app),
-                app.panes.clone(),
-                app.active,
+                app.tabs.panes.clone(),
+                app.tabs.active,
                 ghost,
                 shifted,
                 halves,
@@ -481,29 +495,29 @@ mod tests {
         // Бросок b на правую половину редактора и перенос b клавишами - одно состояние.
         let mut dropped = with_tabs(&["a", "b", "c"]);
         dropped.activate(1);
-        dropped.mouse.tab_drag = Some(TabDrag {
+        dropped.tabs.drag = Some(TabDrag {
             index: 1,
             from: (0.0, 0.0),
             spot: (0.0, 0.0),
             moving: true,
             target: Some(TabDrop::Split),
         });
-        dropped.tab_glide.ghost = Some((1, (0.0, 0.0)));
+        dropped.tabs.glide.ghost = Some((1, (0.0, 0.0)));
         dropped.drop_dragged_tab();
         let mut carried = with_tabs(&["a", "b", "c"]);
         carried.activate(1);
-        carried.tab_glide.ghost = Some((1, (0.0, 0.0)));
+        carried.tabs.glide.ghost = Some((1, (0.0, 0.0)));
         carried.carry(1, Some(true));
         assert_eq!(state(&dropped), state(&carried));
         assert_eq!(names(&carried), ["a", "c", "b"]);
         assert_eq!(
-            (carried.active, carried.split.halves.map(|h| h.right)),
+            (carried.tabs.active, carried.split.halves.map(|h| h.right)),
             (2, Some(true))
         );
         // Призрак брошенной b ещё едет, а a уходит в правую панель: призрак остаётся у b.
         let mut app = with_tabs(&["a", "b", "c"]);
-        app.tab_glide.ghost = Some((1, (0.0, 0.0)));
-        app.tab_glide.shifts = vec![(4.0, 0.0); 3];
+        app.tabs.glide.ghost = Some((1, (0.0, 0.0)));
+        app.tabs.glide.shifts = vec![(4.0, 0.0); 3];
         app.carry(0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(state(&app).3, Some(0));
@@ -513,16 +527,20 @@ mod tests {
     #[test]
     fn focusing_a_pane_keeps_every_pane_its_tabs_rows_and_shown_tab() {
         let mut app = with_tabs(&["a", "b", "c", "d", "e", "f"]);
-        (app.panes.cut, app.panes.other, app.active) = (Some(3), 5, 1);
+        (app.tabs.panes.cut, app.tabs.panes.other, app.tabs.active) = (Some(3), 5, 1);
         app.halve();
         // Левая панель прокручена на ряд и в ней два ряда, правая - на два ряда и их три.
-        (app.tab_top, app.split.tab_rows) = (1, 2);
-        (app.panes.other_top, app.split.other_rows) = (2, 3);
+        (app.tabs.top, app.split.tab_rows) = (1, 2);
+        (app.tabs.panes.other_top, app.split.other_rows) = (2, 3);
         // Ряды левой и правой панели: верхний ряд, число рядов, показанная вкладка.
         let sides = |app: &App| {
-            let own = (app.tab_top, app.split.tab_rows, app.active);
-            let other = (app.panes.other_top, app.split.other_rows, app.panes.other);
-            match app.panes.right(app.active) {
+            let own = (app.tabs.top, app.split.tab_rows, app.tabs.active);
+            let other = (
+                app.tabs.panes.other_top,
+                app.split.other_rows,
+                app.tabs.panes.other,
+            );
+            match app.tabs.panes.right(app.tabs.active) {
                 false => (own, other),
                 true => (other, own),
             }
@@ -530,7 +548,7 @@ mod tests {
         let before = (names(&app), sides(&app));
         for right in [true, false, false, true, true] {
             app.focus_pane(Some(right));
-            assert_eq!(app.panes.right(app.active), right);
+            assert_eq!(app.tabs.panes.right(app.tabs.active), right);
             assert_eq!(app.split.halves.map(|halves| halves.right), Some(right));
             assert_eq!((names(&app), sides(&app)), before);
         }
@@ -613,13 +631,13 @@ mod tests {
     #[test]
     fn dropped_tabs_go_without_a_question_and_the_rest_stay_shown() {
         let mut app = with_tabs(&["a", "b", "c"]);
-        let edited = app.tabs[1].buffer().path().to_owned();
-        app.tabs[1].apply(pepe_core::Command::Insert("x".into()));
-        app.active = 2;
+        let edited = app.tabs.list[1].buffer().path().to_owned();
+        app.tabs.list[1].apply(pepe_core::Command::Insert("x".into()));
+        app.tabs.active = 2;
         let doomed = [edited.clone(), PathBuf::from("/nowhere")];
         app.drop_tabs(&doomed);
         assert_eq!(names(&app), ["a", "c"]);
-        assert_eq!(app.active, 1);
+        assert_eq!(app.tabs.active, 1);
     }
 
     #[test]
@@ -627,11 +645,11 @@ mod tests {
         let mut app = with_tabs(&["a", "b"]);
         app.focus(true);
         app.cycle(1);
-        assert_eq!((app.active, app.files.browsing()), (1, false));
+        assert_eq!((app.tabs.active, app.files.browsing()), (1, false));
         app.focus(true);
         app.mouse.hot = paint::Target::Tab(0, false);
         app.tab();
-        assert_eq!((app.active, app.files.browsing()), (0, false));
+        assert_eq!((app.tabs.active, app.files.browsing()), (0, false));
     }
 
     #[test]

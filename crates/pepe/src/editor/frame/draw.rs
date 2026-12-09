@@ -33,8 +33,8 @@ impl App {
             let scale = scale(window, self.split);
             let width = layout(window, self.split).pane.width;
             let other = (other_layout(window, self.split).map(|parts| parts.pane.width))
-                .zip(self.panes.shown_other());
-            self.lay_docs(self.active, width, scale);
+                .zip(self.tabs.panes.shown_other());
+            self.lay_docs(self.tabs.active, width, scale);
             if let Some((width, index)) = other {
                 self.lay_docs(index, width, scale);
             }
@@ -42,7 +42,7 @@ impl App {
         let gliding = self.tick(now);
         let bar = self.bar(now);
         // Протягиваемая вкладка над правой половиной редактора: место новой панели.
-        let target = (self.mouse.tab_drag)
+        let target = (self.tabs.drag)
             .filter(|drag| drag.moving)
             .and_then(|drag| drag.target);
         let drop_zone = (self.surface.as_ref())
@@ -59,19 +59,19 @@ impl App {
         let branch_view = self.branch_popup().then(|| self.branch_lines());
         let (drop_row, tree_ghost) = (self.drop_row(), self.tree_ghost());
         // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
-        let len = self.tabs.len();
-        let right = self.panes.right(self.active);
+        let len = self.tabs.list.len();
+        let right = self.tabs.panes.right(self.tabs.active);
         let other_parts = (self.surface.as_ref())
             .and_then(|surface| other_layout(surface.window(), self.split))
-            .zip(self.panes.shown_other())
+            .zip(self.tabs.panes.shown_other())
             .filter(|(_, index)| *index < len);
         let other_scale =
             (self.surface.as_ref()).map_or(1.0, |surface| scale(surface.window(), self.split));
         let other = other_parts.as_ref().map(|(parts, index)| {
-            let path = self.tabs[*index].buffer().path().to_owned();
+            let path = self.tabs.list[*index].buffer().path().to_owned();
             let frame = self.pdf_frame_of(parts.pane, other_scale);
             OtherPane {
-                decor: self.decor(&self.tabs[*index]),
+                decor: self.decor(&self.tabs.list[*index]),
                 notice: self.notice_of(&path),
                 pill: self.pill_of(&path),
                 bar: self.bar_texts(&path),
@@ -79,8 +79,8 @@ impl App {
                 frame,
             }
         });
-        let own = self.panes.span(right, len);
-        let other_span = self.panes.span(!right, len);
+        let own = self.tabs.panes.span(right, len);
+        let other_span = self.tabs.panes.span(!right, len);
         // Граница под указателем или та, что тянут, и подпись ширины рядом с ней.
         let grip = match self.mouse.zone {
             _ if self.mouse.pane_sizing => Some((true, paint::Grip::Drag)),
@@ -151,12 +151,12 @@ impl App {
             .shown_tab()
             .map_or_else(Default::default, |editor| self.decor(editor));
         let behind_decor = match from {
-            Some(index) if index != self.active => self.decor(&self.tabs[index]),
+            Some(index) if index != self.tabs.active => self.decor(&self.tabs.list[index]),
             _ => shown_decor.clone(),
         };
         // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
         let behind_path = match from {
-            Some(index) => self.tabs.get(index),
+            Some(index) => self.tabs.list.get(index),
             None => self.shown_tab().filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
@@ -190,11 +190,11 @@ impl App {
         self.painter.begin();
         let mut whole = Canvas::new(&mut frame, stride, window_area);
         self.painter.regions(&mut whole, scale, &layout, maximized);
-        let editor = self.tabs.get(self.active);
+        let editor = self.tabs.list.get(self.tabs.active);
         // Под окошком поиска по проекту - вкладка, показанная до него: показанная сейчас
         // вкладка - файл предпросмотра в окошке.
         let behind = match from {
-            Some(index) => self.tabs.get(index),
+            Some(index) => self.tabs.list.get(index),
             None => editor.filter(|_| !grepping),
         };
         self.painter.flagged(Arc::clone(&self.problems.flagged));
@@ -244,7 +244,7 @@ impl App {
         if welcome {
             self.painter
                 .welcome(&mut pane, scale, &self.session.recent, self.session.picked);
-        } else if self.tabs.is_empty() {
+        } else if self.tabs.list.is_empty() {
             self.painter.empty_editor(&mut pane, scale);
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
@@ -334,15 +334,15 @@ impl App {
         (self.painter).title(&mut title, scale, heading, maximized);
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
         let places = (
-            self.active.saturating_sub(own.start),
-            self.tab_top,
+            self.tabs.active.saturating_sub(own.start),
+            self.tabs.top,
             own.start,
         );
         let marked = &self.review.reviewed;
-        let shown_tabs = &self.tabs[own.clone()];
-        let ghost = self.tab_glide.ghost.map(|(index, _)| index);
+        let shown_tabs = &self.tabs.list[own.clone()];
+        let ghost = self.tabs.glide.ghost.map(|(index, _)| index);
         let moved = |span: &std::ops::Range<usize>| {
-            let shifts = self.tab_glide.shifts.get(span.clone()).unwrap_or(&[]);
+            let shifts = self.tabs.glide.shifts.get(span.clone()).unwrap_or(&[]);
             let hidden = ghost.filter(|index| span.contains(index));
             (shifts, hidden.map(|index| index - span.start))
         };
@@ -350,9 +350,9 @@ impl App {
         let focused = !self.files.browsing();
         // Подсказка вкладки под указателем - путь файла; на протяжке её нет.
         let tab_tip = match self.mouse.hot {
-            paint::Target::Tab(index, false) if self.mouse.tab_drag.is_none() => {
+            paint::Target::Tab(index, false) if self.tabs.drag.is_none() => {
                 let home = crate::platform::home().unwrap_or_default();
-                (self.tabs.get(index)).map(|tab| {
+                (self.tabs.list.get(index)).map(|tab| {
                     crate::infra::util::located(
                         tab.buffer().path(),
                         self.files.tree().root(),
@@ -367,7 +367,7 @@ impl App {
             &mut tabs, scale, shown_tabs, places, focused, marked, own_moved, tab_tip, root,
         );
         if let (Some((parts, index)), Some(other)) = (&other_parts, &other) {
-            let editor = &self.tabs[*index];
+            let editor = &self.tabs.list[*index];
             let path = editor.buffer().path();
             let mut sheet = Canvas::new(&mut frame, stride, parts.pane);
             let room = (parts.pane.width, parts.pane.height);
@@ -393,10 +393,10 @@ impl App {
             let mut tabs = Canvas::new(&mut frame, stride, parts.tabs);
             let places = (
                 index - other_span.start,
-                self.panes.other_top,
+                self.tabs.panes.other_top,
                 other_span.start,
             );
-            let others = &self.tabs[other_span.clone()];
+            let others = &self.tabs.list[other_span.clone()];
             let others_moved = moved(&other_span);
             (self.painter).tabs(
                 &mut tabs,
@@ -552,8 +552,8 @@ impl App {
         if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
             menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
         }
-        if let Some((index, at)) = self.tab_glide.ghost
-            && let Some(editor) = self.tabs.get(index)
+        if let Some((index, at)) = self.tabs.glide.ghost
+            && let Some(editor) = self.tabs.list.get(index)
         {
             self.painter.tab_ghost(&mut whole, scale, editor, at);
         }
@@ -576,7 +576,7 @@ impl App {
         }
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        let moving = self.scroller.is_gliding() || self.sideways.is_gliding() || gliding;
+        let moving = self.tabs.scroller.is_gliding() || self.tabs.sideways.is_gliding() || gliding;
         if moving || (1..255).contains(&bar) {
             surface.window().request_redraw();
         }

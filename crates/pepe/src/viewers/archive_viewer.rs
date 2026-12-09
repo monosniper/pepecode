@@ -138,10 +138,11 @@ impl App {
             }
             return true;
         }
-        let Some(lines) = scroll_lines(key, 1.0, self.archive_page(self.active) as f64) else {
+        let Some(lines) = scroll_lines(key, 1.0, self.archive_page(self.tabs.active()) as f64)
+        else {
             return false;
         };
-        if self.archive_wheel(self.active, Wheel::Push(lines)) {
+        if self.archive_wheel(self.tabs.active(), Wheel::Push(lines)) {
             self.redraw();
         }
 
@@ -164,10 +165,10 @@ impl App {
 
     /// Шаг доезда списков архивов обеих панелей в кадре; `true` - ещё едет.
     pub(crate) fn archive_step(&mut self, now: Instant) -> bool {
-        let other = self.panes.shown_other();
+        let other = self.tabs.panes().shown_other();
         let other = other.is_some_and(|tab| self.archive_step_at(tab, now));
 
-        self.archive_step_at(self.active, now) | other
+        self.archive_step_at(self.tabs.active(), now) | other
     }
 
     fn archive_step_at(&mut self, tab: usize, now: Instant) -> bool {
@@ -197,7 +198,7 @@ impl App {
     pub(crate) fn unpack(&mut self) {
         let Some(path) = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .map(|editor| editor.buffer().path().to_owned())
         else {
             return;

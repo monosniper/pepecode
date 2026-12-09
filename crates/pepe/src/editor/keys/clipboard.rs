@@ -149,10 +149,10 @@ mod tests {
     #[test]
     fn paste_after_edit_is_dropped() {
         let (mut app, _events) = with_tab("paste.txt", "abc");
-        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("P".into())));
         assert_eq!(text(&app), "Pabc");
-        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
         app.apply_silently(Command::Type("x".into()), Follow::Reveal);
         app.pasted(Ok(Some("Q".into())));
         assert_eq!(text(&app), "Pxabc");
@@ -162,17 +162,17 @@ mod tests {
     #[test]
     fn line_cut_is_pasted_above_only_as_the_same_text() {
         let (mut app, _events) = with_tab("line.txt", "раз\nдва\n");
-        app.copy_line(app.tabs[0].line_text(), true);
+        app.copy_line(app.tabs.list[0].line_text(), true);
         assert_eq!(text(&app), "два\n");
-        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\nдва\n");
         // Другой текст и вставка вместо выделения ложатся на место курсора.
-        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("x".into())));
         assert_eq!(text(&app), "раз\nxдва\n");
         app.apply_silently(Command::SelectAll, Follow::Reveal);
-        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\n");
     }
@@ -187,9 +187,9 @@ mod tests {
             },
             Follow::Reveal,
         );
-        app.copy_line(app.tabs[0].line_text(), false);
+        app.copy_line(app.tabs.list[0].line_text(), false);
         assert_eq!(text(&app), "раз\nдва\n");
-        assert_eq!(app.tabs[0].selected_text().as_deref(), Some("раз"));
+        assert_eq!(app.tabs.list[0].selected_text().as_deref(), Some("раз"));
         app.apply_silently(
             Command::Move {
                 motion: Motion::Lines(1),
@@ -197,7 +197,7 @@ mod tests {
             },
             Follow::Reveal,
         );
-        app.pasting = Some(Pasting::Editor(place(&app.tabs[0])));
+        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\nраз\nдва\n");
     }

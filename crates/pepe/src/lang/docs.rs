@@ -108,7 +108,7 @@ impl App {
     /// Щелчок по докблоку с первой строкой `line` или по его знаку: оформленный блок
     /// показывается исходным текстом, исходный - оформленным.
     pub(crate) fn toggle_doc(&mut self, line: usize) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
@@ -139,12 +139,12 @@ impl App {
         let editor = self.shown_tab()?;
         let docs = &self.known.get(editor.buffer().path())?.docs;
 
-        (self.documented(self.active) && !docs.blocks.is_empty()).then_some(docs.raw)
+        (self.documented(self.tabs.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
     }
 
     /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
     pub(crate) fn show_docs_raw(&mut self, raw: bool) {
-        let Some(editor) = self.tabs.get_mut(self.active) else {
+        let Some(editor) = self.tabs.shown_mut() else {
             return;
         };
         let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
