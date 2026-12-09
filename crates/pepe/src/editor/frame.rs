@@ -129,7 +129,7 @@ impl App {
     pub(crate) fn derive(&mut self) {
         let blamed = self.authors().is_some();
         self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
-        // Предпросмотр стоит справа, пока он включён и показан файл Markdown или таблица.
+        // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
         let previewed = self
             .shown_tab()
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
@@ -520,6 +520,17 @@ impl App {
                 }
                 Some(Preview::Markdown(blocks)) => {
                     self.painter.markdown(&mut aside, scale, editor, &blocks);
+                }
+                Some(Preview::Svg(svg)) => {
+                    let room = (layout.preview.width, layout.preview.height);
+                    let zoom = ready.and_then(|parsed| parsed.zoom);
+                    let shot = svg.picture.as_ref().map(|picture| paint::Shot {
+                        picture,
+                        zoom: viewers::zoom_in(picture, zoom, room),
+                        frame: 0,
+                        video: false,
+                    });
+                    (self.painter).svg(&mut aside, scale, shot, svg.error.as_deref());
                 }
                 // Ещё не разобрано: пусто, без мигания чужим содержимым.
                 None => self

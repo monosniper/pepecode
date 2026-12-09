@@ -142,6 +142,8 @@ impl App {
             Zone::Float if self.branch_popup() => WheelTarget::Hits,
             _ if self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if picture => WheelTarget::Picture,
+            // Над SVG в предпросмотре колесо - его масштаб.
+            Zone::Aside if self.picture_zoom().is_some() => WheelTarget::Picture,
             // Масштаб картинки - у панели с клавишами.
             Zone::Other if picture => WheelTarget::Nothing,
             Zone::Pane | Zone::Other if archive => WheelTarget::Archive,

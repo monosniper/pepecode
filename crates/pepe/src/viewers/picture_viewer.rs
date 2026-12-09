@@ -1,15 +1,25 @@
-//! Масштаб и сдвиг картинки во вкладке: колесо - зум вокруг указателя, перетаскивание -
-//! сдвиг, кнопки и клавиши `+`, `-`, `0`.
+//! Масштаб и сдвиг картинки во вкладке и SVG в предпросмотре справа: колесо - зум вокруг
+//! указателя, перетаскивание - сдвиг, кнопки; у картинки во вкладке - ещё клавиши `+`, `-`,
+//! `0`.
 
 use std::path::Path;
 
 use crate::paint::{Target, Zoom, ZoomButton};
-use crate::{app::App, viewers::PictureView};
+use crate::{app::App, viewers::preview::Preview};
 
 /// Шаг кнопки.
 const STEP: f32 = 1.25;
 /// Во сколько раз меняет масштаб одна строка прокрутки колеса или тачпада.
 const PER_LINE: f32 = 1.08;
+
+/// Масштабируемая картинка показанной вкладки: размер, масштаб, область и её левый верхний
+/// угол от угла редактора.
+struct Spot {
+    size: (usize, usize),
+    zoom: Zoom,
+    room: (usize, usize),
+    origin: (f64, f64),
+}
 
 impl App {
     /// Картинка показанной вкладки и её размер.
@@ -20,72 +30,97 @@ impl App {
         Some((path, (picture.width, picture.height)))
     }
 
-    /// Вид картинки показанной вкладки для правки.
-    fn shown_picture_mut(&mut self) -> Option<&mut PictureView> {
-        self.shown_view_mut()?.as_picture_mut()
+    /// Масштабируемая картинка: во вкладке - на всю область редактора, SVG - в предпросмотре.
+    fn zoom_spot(&self) -> Option<Spot> {
+        let path = self.shown_path()?;
+        let layout = crate::editor::layout::layout(self.surface.as_ref()?.window(), self.split);
+        if let Some(view) = self.picture_view(path) {
+            let room = (layout.pane.width, layout.pane.height);
+            return Some(Spot {
+                size: (view.picture.width, view.picture.height),
+                zoom: view.zoom_in(room),
+                room,
+                origin: (0.0, 0.0),
+            });
+        }
+        let known = self.known.get(path)?;
+        let Some(Preview::Svg(svg)) = &known.preview else {
+            return None;
+        };
+        let (picture, preview) = (svg.picture.as_ref()?, layout.preview);
+        if preview.width == 0 {
+            return None;
+        }
+        let room = (preview.width, preview.height);
+
+        Some(Spot {
+            size: (picture.width, picture.height),
+            zoom: crate::viewers::zoom_in(picture, known.zoom, room),
+            room,
+            origin: (
+                preview.left as f64 - layout.pane.left as f64,
+                preview.top as f64 - layout.pane.top as f64,
+            ),
+        })
     }
 
-    /// Область картинки: ширина и высота области редактора.
-    fn picture_room(&self) -> Option<(usize, usize)> {
-        let (area, _) = self.pane_frame()?;
+    /// Заданный масштаб масштабируемой картинки для правки.
+    fn zoom_slot(&mut self) -> Option<&mut Option<Zoom>> {
+        let path = self.shown_path()?.to_owned();
+        if self.picture_view(&path).is_some() {
+            return (self.shown_view_mut()?.as_picture_mut()).map(|view| &mut view.zoom);
+        }
 
-        Some((area.width, area.height))
+        Some(&mut self.known.get_mut(&path)?.zoom)
     }
 
-    /// Масштаб показанной картинки: заданный или вписанный целиком.
+    /// Масштаб масштабируемой картинки: заданный или вписанный целиком.
     pub(crate) fn picture_zoom(&self) -> Option<Zoom> {
-        let (path, _) = self.shown_picture()?;
-        let room = self.picture_room()?;
-
-        Some(self.picture_view(path)?.zoom_in(room))
+        Some(self.zoom_spot()?.zoom)
     }
 
     /// Меняет масштаб в `factor` раз так, что точка `anchor` области остаётся на месте.
     pub(crate) fn zoom_by(&mut self, factor: f32, anchor: (f64, f64)) {
-        let (Some((_, size)), Some(zoom), Some(room)) = (
-            self.shown_picture(),
-            self.picture_zoom(),
-            self.picture_room(),
-        ) else {
+        let Some(spot) = self.zoom_spot() else {
             return;
         };
-        if let Some(view) = self.shown_picture_mut() {
-            view.zoom = Some(zoomed(zoom, factor, anchor, room, size));
+        if let Some(zoom) = self.zoom_slot() {
+            *zoom = Some(zoomed(spot.zoom, factor, anchor, spot.room, spot.size));
         }
         self.redraw();
     }
 
     /// Середина области: кнопки и клавиши масштабируют вокруг неё.
     fn middle(&self) -> (f64, f64) {
-        self.picture_room().map_or((0.0, 0.0), |room| {
-            (room.0 as f64 / 2.0, room.1 as f64 / 2.0)
+        self.zoom_spot().map_or((0.0, 0.0), |spot| {
+            (spot.room.0 as f64 / 2.0, spot.room.1 as f64 / 2.0)
         })
     }
 
     /// Кнопка процентов и `0`: вписанная картинка - в 100%, иначе - вписать.
     pub(crate) fn zoom_toggle(&mut self) {
-        let Some((_, size)) = self.shown_picture() else {
+        let Some(spot) = self.zoom_spot() else {
             return;
         };
-        if let Some(view) = self.shown_picture_mut()
-            && view.zoom.take().is_none()
+        if let Some(zoom) = self.zoom_slot()
+            && zoom.take().is_none()
         {
-            let center = (size.0 as f64 / 2.0, size.1 as f64 / 2.0);
-            view.zoom = Some(Zoom { scale: 1.0, center });
+            let center = (spot.size.0 as f64 / 2.0, spot.size.1 as f64 / 2.0);
+            *zoom = Some(Zoom { scale: 1.0, center });
         }
         self.redraw();
     }
 
     /// Кнопка "Вписать": картинка вписана целиком.
     fn zoom_fit(&mut self) {
-        if let Some(view) = self.shown_picture_mut() {
-            view.zoom = None;
+        if let Some(zoom) = self.zoom_slot() {
+            *zoom = None;
         }
         self.redraw();
     }
 
-    /// Клавиша над картинкой: `+` и `=` - крупнее, `-` - мельче, `0` - вписать или 100%.
-    /// `true` - клавиша масштаба.
+    /// Клавиша над картинкой во вкладке: `+` и `=` - крупнее, `-` - мельче, `0` - вписать или
+    /// 100%. `true` - клавиша масштаба.
     pub(crate) fn zoom_key(&mut self, text: &str) -> bool {
         if self.shown_picture().is_none() {
             return false;
@@ -103,10 +138,13 @@ impl App {
 
     /// Колесо или тачпад над картинкой: зум вокруг указателя. `false` - картинки нет.
     pub(crate) fn zoom_wheel(&mut self, lines: f64) -> bool {
-        if self.shown_picture().is_none() {
+        let Some(spot) = self.zoom_spot() else {
             return false;
-        }
-        let anchor = (self.mouse.at.x, self.mouse.at.y);
+        };
+        let anchor = (
+            self.mouse.at.x - spot.origin.0,
+            self.mouse.at.y - spot.origin.1,
+        );
         self.zoom_by(PER_LINE.powf(-lines as f32), anchor);
 
         true
@@ -137,7 +175,7 @@ impl App {
         let Some(last) = self.mouse.panning else {
             return;
         };
-        let (Some((_, size)), Some(zoom)) = (self.shown_picture(), self.picture_zoom()) else {
+        let Some(Spot { size, zoom, .. }) = self.zoom_spot() else {
             return;
         };
         let now = (self.mouse.at.x, self.mouse.at.y);
@@ -147,8 +185,8 @@ impl App {
             zoom.center.0 - (now.0 - last.0) / shift,
             zoom.center.1 - (now.1 - last.1) / shift,
         );
-        if let Some(view) = self.shown_picture_mut() {
-            view.zoom = Some(Zoom {
+        if let Some(slot) = self.zoom_slot() {
+            *slot = Some(Zoom {
                 center: clamp(center, size),
                 ..zoom
             });

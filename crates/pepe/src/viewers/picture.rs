@@ -1,7 +1,9 @@
 //! Картинки во вкладке: декодирование PNG, JPEG и GIF с анимацией в фоновом потоке,
-//! вписывание в область.
+//! вписывание в область; растр SVG для предпросмотра.
 
-use std::{io::Cursor, path::Path};
+use std::{io::Cursor, path::Path, sync::LazyLock};
+
+use resvg::{tiny_skia, usvg};
 
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
@@ -38,6 +40,62 @@ fn decode(path: &Path) -> Result<Picture, String> {
     } else {
         Err("не PNG, не JPEG и не GIF".into())
     }
+}
+
+/// Длинная сторона растра SVG не меньше и не больше этого: мелкий значок, вписанный в
+/// предпросмотр, не рассыпается на пиксели.
+const SVG_SIDE: (f32, f32) = (1024.0, 4096.0);
+
+/// Системные шрифты для `<text>`: читаются при первом тексте и живут до выхода.
+static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
+
+/// Рисует SVG `text` в растр: вызывать не из UI-потока. Ошибка разбора - с местом:
+/// "строка:столбец: что не так".
+pub fn svg(text: &str) -> Result<Picture, String> {
+    crate::infra::guard::guarded("отрисовка SVG остановилась с ошибкой", || render_svg(text))
+}
+
+fn render_svg(text: &str) -> Result<Picture, String> {
+    let resolvers = usvg::Resolvers {
+        font: &*FONTS,
+        ..Default::default()
+    };
+    let tree =
+        (usvg::Tree::from_str(text, &usvg::Options::default(), &resolvers)).map_err(|error| {
+            match error {
+                usvg::Error::ParsingFailed(error) => {
+                    let at = error.pos();
+                    let message = error.to_string();
+                    let message = message
+                        .strip_suffix(&format!(" at {at}"))
+                        .unwrap_or(&message);
+                    format!("{at}: {message}")
+                }
+                usvg::Error::InvalidSize => "нет размеров: width и height или viewBox".into(),
+                error => error.to_string(),
+            }
+        })?;
+    let size = tree.size();
+    let long = size.width().max(size.height());
+    let zoom = long.clamp(SVG_SIDE.0, SVG_SIDE.1) / long;
+    let side = |side: f32| ((side * zoom).ceil() as usize).max(1);
+    let (width, height) = (side(size.width()), side(size.height()));
+    check(width, height)?;
+    let mut pixmap = tiny_skia::Pixmap::new(width as u32, height as u32)
+        .ok_or("растр SVG не помещается в память")?;
+    let transform = tiny_skia::Transform::from_scale(zoom, zoom);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let pixels = pixmap.pixels().iter().map(|pixel| {
+        let color = pixel.demultiply();
+        u32::from_be_bytes([color.alpha(), color.red(), color.green(), color.blue()])
+    });
+
+    Ok(Picture {
+        width,
+        height,
+        pixels: pixels.collect(),
+        frames: Vec::new(),
+    })
 }
 
 /// Проверяет размеры из заголовка до выделения памяти под пиксели.
@@ -245,6 +303,26 @@ mod tests {
         assert_eq!(picture.pixels, [0xffff_0000, 0x8000_00ff]);
         assert!(png(&PNG[..40]).is_err());
         assert!(jpeg(&[0xff, 0xd8, 0xff, 0x00]).is_err());
+    }
+
+    #[test]
+    fn svg_is_drawn_into_a_raster_of_its_proportions() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">
+            <rect x="0" y="0" width="10" height="10" fill="#f00"/></svg>"##;
+        let picture = super::svg(svg).unwrap();
+        assert_eq!((picture.width, picture.height), (1024, 512));
+        // Левая половина - красная непрозрачная, правая - пустая.
+        assert_eq!(picture.pixels[256 * 1024 + 100], 0xffff_0000);
+        assert_eq!(picture.pixels[256 * 1024 + 900] >> 24, 0);
+    }
+
+    #[test]
+    fn broken_svg_tells_where() {
+        let error = super::svg("<svg xmlns=\"http://www.w3.org/2000/svg\">\n<rect></svg>").err();
+        let error = error.unwrap_or_default();
+        assert!(error.starts_with("2:"), "{error}");
+        let flat = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"5\"/>";
+        assert!(super::svg(flat).is_err());
     }
 
     #[test]
