@@ -3,7 +3,6 @@
 use std::{
     ffi::c_void,
     sync::mpsc::{self, Receiver, Sender},
-    thread,
     time::Duration,
 };
 
@@ -41,7 +40,7 @@ impl Clipboard {
         let clipboard = unsafe { smithay_clipboard::Clipboard::new(display) };
         let (requests, queue) = mpsc::channel();
         let (stop, stopped) = mpsc::channel();
-        thread::spawn(move || {
+        crate::guard::spawn("буфер обмена", move || {
             for request in queue {
                 match request {
                     Request::Copy(text) => clipboard.store(text),

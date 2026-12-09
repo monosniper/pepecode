@@ -17,6 +17,8 @@ pub struct Status<'a> {
     pub text: &'a str,
     /// Сообщение и его вид.
     pub notice: Option<(&'a str, Tone)>,
+    /// Сообщение нажимается: в карте попаданий - `Target::Notice` (`Button`).
+    pub notice_link: bool,
     /// Фоновая работа: кольцо хода, подпись и проценты.
     pub job: Option<Job<'a>>,
     /// Строка ввода: стоит следом за `text`.
@@ -97,6 +99,7 @@ impl Painter {
             left += gap;
         }
         if let Some((text, tone)) = status.notice {
+            let start = left;
             let (sign, color, ink) = match tone {
                 Tone::Plain => (None, theme.muted, theme.muted),
                 Tone::Error => (Some(Icon::Error), theme.error, theme.error),
@@ -107,7 +110,17 @@ impl Painter {
                     .draw(canvas, scale, sign, Size::S16, (left, icon_top), color);
                 left += Size::S16.width(scale) + 6.0 * scale;
             }
-            left += self.write(canvas, scale, Face::Caption, text, (left, top), ink) + gap;
+            left += self.write(canvas, scale, Face::Caption, text, (left, top), ink);
+            if status.notice_link {
+                let place = Rect {
+                    left: start,
+                    top: 0,
+                    width: left - start,
+                    height,
+                };
+                self.hit(canvas, place, Target::Notice, kit::Role::Button);
+            }
+            left += gap;
         }
         if let Some(job) = status.job {
             // Кольцо хода 12: дорожка `fill-active`, сделанное - `ink-muted`; без процентов
@@ -251,6 +264,7 @@ mod tests {
             problems: (0, 0),
             text: "Имя: ",
             notice: None,
+            notice_link: false,
             job: None,
             input: Some(input),
             items: &items,

@@ -216,6 +216,7 @@ fn coalesce(jobs: impl Iterator<Item = Job>) -> (Option<Job>, Option<Job>) {
 /// Рабочий поток проверок: задания, накопившиеся за прогон прошлого, сливаются (`coalesce`).
 fn worker(proxy: Proxy) -> Sender<Job> {
     crate::work_queue::worker(
+        "проверки",
         |jobs: Vec<Job>| {
             let (scope, files) = coalesce(jobs.into_iter());
             scope.into_iter().chain(files).collect()

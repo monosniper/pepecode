@@ -1,12 +1,7 @@
 //! Настройки модалкой посреди окна: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
-use std::{
-    fs, io,
-    path::Path,
-    thread::{self, JoinHandle},
-    time::Instant,
-};
+use std::{fs, io, path::Path, thread::JoinHandle, time::Instant};
 
 use winit::{
     keyboard::{Key, NamedKey},
@@ -625,11 +620,14 @@ impl App {
         };
         let proxy = self.proxy.clone();
         self.begin(Work::Tuning);
-        self.setup.tuner = Some(thread::spawn(move || {
-            let written = write_settings(&path, &values);
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Tuned(written));
-        }));
+        self.setup.tuner = Some(crate::guard::spawn(
+            "запись настроек",
+            move || {
+                let written = write_settings(&path, &values);
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                let _ = proxy.send_event(Event::Tuned(written));
+            },
+        ));
     }
 
     /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.

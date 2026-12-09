@@ -23,7 +23,7 @@ pub fn is_picture(path: &Path) -> bool {
 /// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
-    crate::util::guarded("декодер картинки остановился с ошибкой", || decode(path))
+    crate::guard::guarded("декодер картинки остановился с ошибкой", || decode(path))
 }
 
 fn decode(path: &Path) -> Result<Picture, String> {

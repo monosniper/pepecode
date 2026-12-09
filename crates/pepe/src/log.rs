@@ -8,7 +8,6 @@ use std::{
         OnceLock,
         mpsc::{self, Sender},
     },
-    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -24,13 +23,12 @@ enum Message {
 static WRITER: OnceLock<Sender<Message>> = OnceLock::new();
 
 /// Запускает поток, пишущий лог в файл `pepe.log` каталога состояния: UI-поток диска не ждёт.
-/// Паника попадает в лог до завершения процесса.
 pub fn start() {
     let (writer, lines) = mpsc::channel();
     if WRITER.set(writer).is_err() {
         return;
     }
-    thread::spawn(move || {
+    crate::guard::spawn(crate::guard::LOG_THREAD, move || {
         let mut file = open();
         for message in lines {
             match (message, &mut file) {
@@ -49,12 +47,6 @@ pub fn start() {
             }
         }
     });
-    let default = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic| {
-        write(format_args!("паника: {panic}"));
-        flush();
-        default(panic);
-    }));
 }
 
 /// Дожидается записи всех строк: перед выходом из процесса.

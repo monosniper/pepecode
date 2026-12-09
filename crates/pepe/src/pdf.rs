@@ -9,7 +9,6 @@ use std::{
         Arc, Mutex,
         mpsc::{self, Sender},
     },
-    thread,
 };
 
 use hayro::{
@@ -74,7 +73,7 @@ pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
     let bytes =
         crate::util::read_regular(path, crate::util::WHOLE).map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
-    let parsed = crate::util::guarded("PDF не разобран", || {
+    let parsed = crate::guard::guarded("PDF не разобран", || {
         let pdf = Pdf::new(bytes).map_err(|error| format!("PDF не разобран: {error:?}"))?;
         let pages = (pdf.pages().iter())
             .map(|page| page.render_dimensions())
@@ -89,7 +88,7 @@ pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
     let (jobs, queue) = mpsc::channel::<Job>();
     let wanted = Arc::new(Mutex::new(HashSet::new()));
     let (path, still) = (path.to_owned(), Arc::clone(&wanted));
-    thread::spawn(move || {
+    crate::guard::spawn_lasting("страницы PDF", move || {
         let cache = RenderCache::new();
         // Свежие просьбы первыми, и только те, что экрану ещё нужны.
         let merge =
@@ -139,11 +138,10 @@ fn draw<'a>(pdf: &'a Pdf, cache: &RenderCache<'a>, page: usize, width: usize) ->
         bg_color: WHITE,
     };
     // Кривой файл не роняет редактор: страница просто не появится.
-    let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let pixmap = crate::guard::catch(|| {
         let render = RenderSettings::default();
         hayro::render(source, cache, &Default::default(), &render, &settings)
-    }));
-    let pixmap = drawn.ok()?;
+    })?;
     let pixels = (pixmap.data_as_u8_slice().as_chunks::<4>().0.iter())
         .map(|&[red, green, blue, _]| u32::from_be_bytes([0, red, green, blue]))
         .collect();

@@ -50,7 +50,7 @@ impl Watcher {
         let mut inotify = Inotify::init()?;
         let watched: Watched = Arc::default();
         let (watches, shared) = (inotify.watches(), watched.clone());
-        thread::spawn(move || {
+        crate::guard::spawn("слежка за диском", move || {
             let mut buffer = [0; 16 * 1024];
             // Прежние пути переименований по cookie и номер пачки: пара `MOVED_FROM` и
             // `MOVED_TO` переносит подписки каталогов внутри переименованного. Пара может

@@ -1,7 +1,7 @@
 //! Отправка итогов фоновых потоков в цикл событий окна. Модуль знает только тип своего итога:
 //! окно переводит его в своё событие через `map`.
 
-use std::{sync::Arc, thread};
+use std::sync::Arc;
 
 /// Отправитель итогов `T` из фоновых потоков.
 pub struct Proxy<T>(Arc<dyn Fn(T) -> Result<(), Closed> + Send + Sync>);
@@ -37,7 +37,7 @@ impl<T: 'static> Proxy<T> {
     where
         T: Send,
     {
-        thread::spawn(move || {
+        crate::guard::spawn("фоновая работа", move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = self.send_event(work());
         });

@@ -14,6 +14,7 @@ mod docblock;
 mod folder_dialog;
 mod fuzzy;
 mod git;
+mod guard;
 mod lsp;
 use pepe_ui::markdown;
 use pepe_ui::paint;
@@ -23,6 +24,7 @@ mod picture;
 mod preview;
 mod process;
 mod proxy;
+mod rescue;
 mod save;
 mod scroll;
 mod semantic_tokens;
@@ -39,6 +41,7 @@ use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
     log::start();
+    guard::install();
     let mut arguments = env::args_os().skip(1);
     let (path, base, label) = (arguments.next(), arguments.next(), arguments.next());
     log!("запуск {}: {path:?} {base:?}", env!("CARGO_PKG_VERSION"));

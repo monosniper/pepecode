@@ -1,5 +1,4 @@
-//! Общие помощники: календарь, защита от паники разборщика чужих данных, путь после переезда,
-//! чтение чужого файла.
+//! Общие помощники: календарь, путь после переезда, чтение чужого файла.
 
 use std::fs;
 use std::io;
@@ -8,13 +7,6 @@ use std::path::{Path, PathBuf};
 /// Предел чтения чужого файла целиком.
 pub const WHOLE: u64 = 256 << 20;
 pub use pepe_ui::util::{date, plural};
-
-/// открывающий файл, доходит до конца.
-pub fn guarded<T>(failure: &str, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-
-    done.unwrap_or_else(|_| Err(failure.to_owned()))
-}
 
 /// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
 pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
@@ -180,12 +172,6 @@ mod tests {
         assert_eq!(size(512), "512 Б");
         assert_eq!(size(1536), "1.5 КБ");
         assert_eq!(size(56 << 20), "56.0 МБ");
-    }
-
-    #[test]
-    fn panic_becomes_failure() {
-        let failed: Result<(), String> = guarded("упал", || panic!("x"));
-        assert_eq!(failed, Err("упал".into()));
     }
 
     #[test]
