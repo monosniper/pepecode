@@ -570,7 +570,7 @@ mod tests {
             legend: Vec::new(),
             started: std::time::Instant::now(),
         };
-        app.lsp.services.insert(command, service);
+        app.lsp.add_service(command, service);
         let completing = Completing {
             file,
             line: 0,
@@ -588,7 +588,7 @@ mod tests {
     }
 
     fn asking(app: &App) -> bool {
-        (app.lsp.services.values()).any(|service| !service.asked.is_empty())
+        app.lsp.asking()
     }
 
     #[test]

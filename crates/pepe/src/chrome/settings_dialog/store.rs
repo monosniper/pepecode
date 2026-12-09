@@ -102,8 +102,7 @@ impl App {
         self.painter.set_code_zoom(self.chrome.settings.code_zoom());
         // Модуль со сменённой командой сервера готовит её заново.
         let forgotten = servers != settings.servers;
-        (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
-        (self.lsp.held).retain(|&module| servers[module] == settings.servers[module]);
+        self.lsp.commands_changed(&servers, &settings.servers);
         let retired = self.retire(&settings.languages);
         if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
@@ -160,13 +159,13 @@ mod tests {
     fn changed_server_command_keeps_other_languages() {
         let (mut app, _events) = crate::app::tests::headless();
         let (php, rust) = (Language::Php.module(), Language::Rust.module());
-        app.lsp.provided.insert(php, vec!["phpantom".into()]);
-        app.lsp.provided.insert(rust, vec!["rust-analyzer".into()]);
+        app.lsp.provide(php, vec!["phpantom".into()]);
+        app.lsp.provide(rust, vec!["rust-analyzer".into()]);
         let mut settings = app.chrome.settings.clone();
         settings.servers[rust] = "ra-custom".into();
         app.adopt(settings, Vec::new());
-        assert!(app.lsp.provided.contains_key(&php));
-        assert!(!app.lsp.provided.contains_key(&rust));
+        assert!(app.lsp.provided(php).is_some());
+        assert!(app.lsp.provided(rust).is_none());
     }
 
     #[test]

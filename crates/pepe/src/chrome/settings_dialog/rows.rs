@@ -118,7 +118,7 @@ impl App {
             LANGUAGES => {
                 let switch = |module: usize| {
                     let on = now.languages[module];
-                    let state = language_state(&self.lsp, module, on);
+                    let state = self.lsp.language_state(module, on);
                     let name = Language::MODULES[module];
 
                     row(name, state, Control::Tile(on), Act::Language(module))
@@ -220,23 +220,6 @@ impl App {
     }
 }
 
-/// Подпись строки языка `module` на экране настроек: включён ли он (`on`) и что с его
-/// сервером.
-pub(super) fn language_state(
-    lsp: &crate::lsp::language_servers::Servers,
-    module: usize,
-    on: bool,
-) -> &'static str {
-    match (on, lsp.provided.get(&module)) {
-        (false, _) => t(Text::LanguageOff),
-        _ if !crate::lsp::has_server(module) => "",
-        _ if lsp.providing.contains(&module) => t(Text::PreparingServer),
-        (_, Some(command)) if command.is_empty() => t(Text::HighlightOnlyState),
-        (_, Some(command)) if lsp.services.contains_key(command) => t(Text::ServerRunning),
-        _ => t(Text::ServerWithFirstFile),
-    }
-}
-
 /// Путь к файлу кода проверки в её команде: первое слово с расширением скрипта.
 pub(super) fn script(command: &str) -> Option<String> {
     let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
@@ -316,20 +299,5 @@ mod tests {
         );
         assert_eq!(script("./lint.sh"), Some("./lint.sh".into()));
         assert_eq!(script("phpcs --standard=x"), None);
-    }
-
-    #[test]
-    fn language_row_tells_what_its_server_is_doing() {
-        let php = Language::Php.module();
-        let mut lsp = crate::lsp::language_servers::Servers::default();
-        assert_eq!(language_state(&lsp, php, false), "выключен");
-        assert_eq!(language_state(&lsp, php, true), "сервер - с первым файлом");
-        lsp.providing.insert(php);
-        assert_eq!(language_state(&lsp, php, true), "готовлю сервер…");
-        lsp.providing.clear();
-        lsp.provided.insert(php, Vec::new());
-        assert_eq!(language_state(&lsp, php, true), "только подсветка");
-        let markdown = Language::Markdown.module();
-        assert_eq!(language_state(&lsp, markdown, true), "");
     }
 }

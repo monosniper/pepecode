@@ -152,7 +152,7 @@ impl App {
     fn job(&self) -> Option<(String, Option<u64>, usize)> {
         let (work, _) = self.busy.shown()?;
         let indexing = matches!(work, Work::Indexing | Work::Referencing);
-        let percent = self.lsp.indexed.filter(|_| indexing);
+        let percent = self.lsp.indexed().filter(|_| indexing);
         let turn = self.spin().map_or(0, |(frame, _)| frame);
 
         Some((work.label().to_owned(), percent, turn))
@@ -221,8 +221,7 @@ impl App {
             line.items.push(selected.to_string());
         }
         if let Some(language) = self.language(self.tabs.active()) {
-            let server = (self.lsp.provided.get(&language.module()))
-                .filter(|command| (self.lsp.services.get(*command)).is_some_and(|it| it.ready))
+            let server = (self.lsp.ready_command(language.module()))
                 .and_then(|command| server_name(command));
             line.served = server.is_some();
             line.items.push(match server {
@@ -380,7 +379,7 @@ mod tests {
             Some(("нет прав".into(), Tone::Error))
         );
         app.busy.start(Work::Indexing);
-        app.lsp.indexed = Some(72);
+        app.lsp.set_indexed(Some(72));
         let (label, percent, _) = app.status_line().job.unwrap();
         assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
         app.busy.start(Work::Saving);

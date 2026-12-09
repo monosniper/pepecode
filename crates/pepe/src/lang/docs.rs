@@ -309,9 +309,9 @@ mod tests {
         assert_eq!(app.link_goal(1), Some(Goal::Code(make)));
         let php = Language::Php.module();
         let command: crate::lsp::Program = vec!["cat".into()];
-        app.lsp.provided.insert(php, command.clone());
+        app.lsp.provide(php, command.clone());
         app.open_link(1);
-        let asked = app.lsp.services[&command].wanted.as_ref().unwrap();
+        let asked = app.lsp.service(&command).unwrap().wanted.as_ref().unwrap();
         assert_eq!(asked.position, (6, 21));
         assert_eq!(app.tabs[0].cursor(), Cursor { line: 0, column: 0 });
         assert!(rendered(&app));

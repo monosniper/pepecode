@@ -14,7 +14,7 @@ use pepe_core::Cursor;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
-    lsp::language_servers::{Asked, Kind, Places, Question, Spot, ask, send},
+    lsp::language_servers::{Asked, Kind, Places, Question, Spot, send},
 };
 
 mod interfaces;
@@ -114,8 +114,8 @@ impl App {
 
             return self.say(Phrase::ServerNotAsked(&why).to_string());
         };
-        self.lsp.held.remove(&language.module());
-        let command = match self.lsp.provided.get(&language.module()) {
+        self.lsp.unhold(language.module());
+        let command = match self.lsp.provided(language.module()) {
             Some(command) if command.is_empty() => {
                 return self.say(Phrase::NoServerFor(&language.id()).to_string());
             }
@@ -125,7 +125,7 @@ impl App {
                 // сервер будет готов. Подпись о подготовке уже в строке статуса.
                 let buffer = editor.buffer();
                 let file = (buffer.path().to_owned(), buffer.revision());
-                self.lsp.wish = Some((method, at, from, file));
+                self.lsp.wish((method, at, from, file));
 
                 return self.warm(language);
             }
@@ -136,16 +136,7 @@ impl App {
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
         self.cancel(|asked| matches!(asked, Asked::Places(..)));
-        for service in self.lsp.services.values_mut() {
-            service.wanted = None;
-        }
-        let Some(service) = self.lsp.services.get_mut(&command) else {
-            return;
-        };
-        service.wanted = Some(question);
-        if service.ready {
-            ask(service);
-        }
+        self.lsp.want(&command, question);
         self.rest();
     }
 
