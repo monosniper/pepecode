@@ -11,6 +11,7 @@ use std::{
 use serde_json::Value;
 
 use crate::app::{App, Event};
+use crate::text::Phrase;
 use crate::{
     lang::syntax::{Language, Span, snippet_colors},
     paint,
@@ -211,7 +212,7 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
         // Эмодзи (PHPantom ставит 📦 перед пакетом) в шрифте редактора нет.
         let plain: String = plain.chars().filter(|sign| !is_emoji(*sign)).collect();
         let plain = match raw.contains('\u{1F4E6}') {
-            true => format!("пакет: {}", plain.trim()),
+            true => Phrase::Package(&plain.trim()).to_string(),
             false => plain,
         };
         let plain = plain.trim_end();

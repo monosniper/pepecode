@@ -12,6 +12,7 @@ use pepe_core::Snapshot;
 use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree, TreeCursor};
 
 use crate::infra::proxy::Proxy;
+use crate::text::{Phrase, Text, t};
 
 pub use pepe_ui::syntax::{Class, Colors, Contracts, Place, Span};
 
@@ -261,7 +262,7 @@ impl Language {
     /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
     /// самой грамматики.
     fn grammar(self) -> Result<(tree_sitter::Language, [String; 2]), String> {
-        let (name, helix) = self.grammar_name().ok_or("у языка нет грамматики")?;
+        let (name, helix) = self.grammar_name().ok_or(t(Text::NoGrammar))?;
         let (grammar, own) = crate::lang::grammars::load(name)?;
         // Запросы PHP не красят обращение через `::` к константе класса
         // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
@@ -385,7 +386,11 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
             .or_insert_with(|| Grammar::new(language));
         match grammar {
             Ok(grammar) => Ok(grammar.mark(text, ranges, classes)),
-            Err(error) if first => Err(format!("подсветка {}: {error}", language.title())),
+            Err(error) if first => Err(Phrase::HighlightFailed {
+                language: &language.title(),
+                error: &error,
+            }
+            .to_string()),
             Err(_) => Ok(None),
         }
     };

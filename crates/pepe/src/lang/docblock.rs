@@ -1,6 +1,8 @@
 //! Докблоки `/** ... */` PHP и JSDoc: где они в тексте и их разметка Markdown для показа
 //! оформленными: описание, затем теги списками с типами и описаниями.
 
+use crate::text::{Phrase, Text, t};
+
 /// Многострочные докблоки строк текста `lines`: первая и последняя строка. Перед `/**` в
 /// строке только отступ.
 pub fn find<S: AsRef<str>>(lines: impl Iterator<Item = S>) -> Vec<(usize, usize)> {
@@ -364,7 +366,8 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
     let mut parts: Vec<String> = Vec::new();
     for tag in tags.iter().filter(|tag| tag.name == "deprecated") {
         parts.push(
-            format!("**Устарело.** {}", flat(&tag.text))
+            Phrase::Deprecated(&flat(&tag.text))
+                .to_string()
                 .trim_end()
                 .to_owned(),
         );
@@ -394,7 +397,7 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
         described(signature.trim(), about)
     }))
     .collect();
-    section("Параметры:", params);
+    section(t(Text::DocParams), params);
     let typed = |names: &'static [&'static str]| {
         of(names)
             .map(|tag| {
@@ -403,9 +406,9 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
             })
             .collect::<Vec<_>>()
     };
-    section("Возвращает:", typed(&["return", "returns"]));
-    section("Тип:", typed(&["var"]));
-    section("Исключения:", typed(&["throws", "throw"]));
+    section(t(Text::DocReturns), typed(&["return", "returns"]));
+    section(t(Text::DocType), typed(&["var"]));
+    section(t(Text::DocThrows), typed(&["throws", "throw"]));
     let seen = (of(&["see", "link"]).map(|tag| {
         let (target, about) = split_word(&tag.text);
 
@@ -414,7 +417,7 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
             .to_owned()
     }))
     .collect();
-    section("См. также:", seen);
+    section(t(Text::DocSee), seen);
     let known = [
         "deprecated",
         "param",
