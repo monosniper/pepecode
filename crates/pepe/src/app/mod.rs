@@ -36,7 +36,7 @@ use status::Work;
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
         let attributes = Window::default_attributes()
-            .with_title(self.title())
+            .with_title(self.files.title())
             // Идентификатор окна совпадает с именем ярлыка `pepe.desktop`.
             .with_name("pepe", "pepe")
             // Рамку и заголовок окна рисует редактор сам.

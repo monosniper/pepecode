@@ -70,7 +70,7 @@ impl App {
         let Some(needs) = &self.chrome.setup.needs else {
             return;
         };
-        if self.chrome.setup.told.is_some() || !self.has_project() {
+        if self.chrome.setup.told.is_some() || !self.files.has_project() {
             return;
         }
         let count = environment::missing(needs, &self.project_modules());

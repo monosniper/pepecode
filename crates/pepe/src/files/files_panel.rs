@@ -215,7 +215,7 @@ impl App {
     /// клавиши, а уже принимающая их - прячется.
     pub(crate) fn toggle_panel(&mut self) {
         // Без проекта панели нет: показывать в ней нечего.
-        if !self.has_project() {
+        if !self.files.has_project() {
             return;
         }
         match self.split.panel == 0.0 || self.files.browsing {
@@ -229,7 +229,7 @@ impl App {
     /// дерево прокручивается к ней, как только она появится.
     pub(crate) fn show_in_tree(&mut self, path: PathBuf) {
         let root = self.files.tree.root().to_owned();
-        if !self.has_project() || path == root || !path.starts_with(&root) {
+        if !self.files.has_project() || path == root || !path.starts_with(&root) {
             return;
         }
         if self.find.listing() {
@@ -280,7 +280,7 @@ impl App {
             self.list(dir, true);
         }
         // Показанный каталог отслеживается: его изменения сразу попадают в дерево.
-        self.watch(&dir);
+        self.files.watch(&dir);
         self.unfold();
         // Строк могло стать меньше, чем над областью просмотра дерева.
         self.files.glide.stop();

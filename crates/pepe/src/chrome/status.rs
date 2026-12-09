@@ -71,7 +71,7 @@ const SPIN: Duration = Duration::from_millis(120);
 impl App {
     /// Высота шапки панели файлов: без проекта шапки нет.
     pub(crate) fn head_height(&self, scale: f32) -> usize {
-        match self.has_project() {
+        match self.files.has_project() {
             true => crate::paint::footer_height(scale),
             false => 0,
         }
@@ -81,7 +81,7 @@ impl App {
     /// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта
     /// шапки нет.
     pub(crate) fn head(&self) -> PanelHead {
-        if !self.has_project() {
+        if !self.files.has_project() {
             return PanelHead::default();
         }
         let files = (t(Text::Files).to_owned(), None);

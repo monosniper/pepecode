@@ -341,7 +341,7 @@ impl App {
     pub(crate) fn aim(&mut self) {
         let grabbing = self.tabs.drag.is_some_and(|drag| drag.moving)
             || self.chrome.moving()
-            || self.tree_dragging();
+            || self.files.tree_dragging();
         if grabbing
             && std::mem::replace(&mut self.mouse.icon, CursorIcon::Grabbing) != CursorIcon::Grabbing
             && let Some(surface) = &self.surface

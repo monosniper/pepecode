@@ -1,6 +1,7 @@
 //! Изменения на диске: дерево и вкладки следуют за ними, а вкладке, файл которой изменили
 //! или удалили при несохранённых правках, редактор задаёт вопрос окошком.
 
+use crate::files::Files;
 use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
@@ -175,13 +176,6 @@ fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
 }
 
 impl App {
-    /// Подписывается на изменения каталога `dir`.
-    pub(crate) fn watch(&mut self, dir: &Path) {
-        if let Some(watcher) = &mut self.files.watcher {
-            watcher.watch(dir);
-        }
-    }
-
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
     /// открытых вкладок.
     pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
@@ -466,6 +460,15 @@ fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
         (Disk::Changed, _, 0) | (Disk::Deleted, true, 0) => Reply::Overwrite,
         (Disk::Changed, ..) => Reply::Reload,
         (Disk::Deleted, ..) => Reply::Close,
+    }
+}
+
+impl Files {
+    /// Подписывается на изменения каталога `dir`.
+    pub(crate) fn watch(&mut self, dir: &Path) {
+        if let Some(watcher) = &mut self.watcher {
+            watcher.watch(dir);
+        }
     }
 }
 

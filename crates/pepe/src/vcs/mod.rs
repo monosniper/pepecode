@@ -157,7 +157,7 @@ impl App {
     /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
     /// событием `Heads`. У каталога без git ветки нет.
     pub(crate) fn heads(&self) {
-        if !self.has_project() || self.review.base.is_some() {
+        if !self.files.has_project() || self.review.base.is_some() {
             return;
         }
         let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
@@ -343,6 +343,7 @@ impl App {
             return self.say(Phrase::BadBranchName(&name).to_string());
         }
         let root = self
+            .files
             .has_project()
             .then(|| self.files.tree().root().to_owned());
         let proxy = self.proxy.clone();

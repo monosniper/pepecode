@@ -47,7 +47,7 @@ impl App {
     /// Окно получило фокус: каталоги дерева и открытые файлы сверяются с диском. Так в редактор
     /// попадает сделанное вне его: в терминале, другой программой, агентом.
     pub(crate) fn sync(&mut self) {
-        if self.has_project() {
+        if self.files.has_project() {
             let open = self.files.tree.nodes().iter().filter(|node| node.open);
             let dirs = std::iter::once(self.files.tree.root().to_owned())
                 .chain(open.map(|node| node.path.clone()))

@@ -22,10 +22,6 @@ use crate::{
 const RECENT: usize = 20;
 
 impl App {
-    pub(crate) fn has_project(&self) -> bool {
-        !self.files.tree().root().as_os_str().is_empty()
-    }
-
     /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
     pub(crate) fn recall(&self) {
         let proxy = self.proxy.clone();
@@ -83,7 +79,7 @@ impl App {
         self.survey_project();
         self.rewrite_recent(move |listed| promote(&root, listed));
         if let Some(surface) = &self.surface {
-            surface.window().set_title(&self.title());
+            surface.window().set_title(&self.files.title());
         }
         self.point();
         self.aim();
@@ -140,7 +136,7 @@ impl App {
             .tree()
             .root()
             .file_name()
-            .filter(|_| self.has_project())
+            .filter(|_| self.files.has_project())
         else {
             return (String::new(), String::new());
         };
@@ -150,14 +146,6 @@ impl App {
         };
 
         (name.to_string_lossy().into_owned(), branch)
-    }
-
-    /// Заголовок окна: имя каталога проекта.
-    pub(crate) fn title(&self) -> String {
-        match self.files.tree().root().file_name() {
-            Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
-            None => "PepeCode".into(),
-        }
     }
 
     /// Показывает системный диалог выбора папки; ответ приходит событием `Chosen`.
@@ -175,7 +163,7 @@ impl App {
     pub(crate) fn chosen(&mut self, chosen: Result<Option<PathBuf>, String>) {
         self.session.choosing = false;
         match chosen {
-            Ok(Some(root)) if !self.has_project() => self.switch_project(root),
+            Ok(Some(root)) if !self.files.has_project() => self.switch_project(root),
             Ok(Some(root)) => self.launch(root, None, None),
             Ok(None) => {}
             Err(error) => self.fail(error),
@@ -303,7 +291,7 @@ mod tests {
         app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
         app.chosen(Ok(Some(PathBuf::from("/pepe-chosen"))));
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
-        assert!(!app.has_project());
+        assert!(!app.files.has_project());
         assert_eq!(app.tabs.len(), 1);
     }
 

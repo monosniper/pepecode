@@ -153,7 +153,7 @@ impl App {
         let text = self
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());
-        if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.has_project()) {
+        if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.files.has_project()) {
             return;
         }
         // Поиск начинается с выделенного текста, если он в одну строку.

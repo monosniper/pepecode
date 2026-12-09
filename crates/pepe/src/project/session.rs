@@ -44,7 +44,8 @@ impl App {
     /// панель файлов (`hidden`). Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     pub(crate) fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
-        let ready = self.has_project() && self.review.base().is_none() && self.session.session_read;
+        let ready =
+            self.files.has_project() && self.review.base().is_none() && self.session.session_read;
         let session = self.session().filter(|_| ready)?;
         // Путь пишется байтами; путь с переводом строки разбил бы файл и не пишется.
         let line = |kind: &str, path: &Path| {

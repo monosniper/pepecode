@@ -131,7 +131,7 @@ impl App {
         );
         // Каталог файла отслеживается: изменения файла на диске сразу доходят до вкладки.
         if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
-            self.watch(&dir);
+            self.files.watch(&dir);
         }
         let aside = self.tabs.panes.aside.as_deref() == Some(buffer.path());
         let index = self.tab_of(buffer.path()).unwrap_or_else(|| {

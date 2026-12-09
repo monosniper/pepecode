@@ -341,7 +341,7 @@ impl App {
             // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
             'p' => self.ask(Ask::File),
             'l' if CHATS && shift => {
-                if self.has_project() {
+                if self.files.has_project() {
                     self.list_chats();
                 }
             }

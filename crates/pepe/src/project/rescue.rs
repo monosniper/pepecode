@@ -15,7 +15,7 @@ impl App {
             .session
             .rescue_home
             .as_ref()
-            .filter(|_| self.has_project())?;
+            .filter(|_| self.files.has_project())?;
 
         Some(home.join(crate::project::session::session_name(
             self.files.tree().root(),

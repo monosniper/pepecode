@@ -26,7 +26,7 @@ impl App {
     /// выключенному и уже готовому ничего не нужно.
     pub(crate) fn warm(&mut self, language: Language) {
         let module = language.module();
-        if !self.has_project()
+        if !self.files.has_project()
             || !self.chrome.settings().languages[module]
             || self.lsp.providing.contains(&module)
             || self.lsp.held.contains(&module)

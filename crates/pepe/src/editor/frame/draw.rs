@@ -58,7 +58,7 @@ impl App {
             }
         });
         let branch_view = self.branch_popup().then(|| self.branch_lines());
-        let (drop_row, tree_ghost) = (self.drop_row(), self.tree_ghost());
+        let (drop_row, tree_ghost) = (self.files.drop_row(), self.files.tree_ghost());
         // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
         let len = self.tabs.list.len();
         let right = self.tabs.panes.right(self.tabs.active);

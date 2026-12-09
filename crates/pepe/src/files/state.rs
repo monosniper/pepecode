@@ -182,4 +182,15 @@ impl Files {
             self.tree.select(row);
         }
     }
+
+    pub(crate) fn has_project(&self) -> bool {
+        !self.tree().root().as_os_str().is_empty()
+    }
+    /// Заголовок окна: имя каталога проекта.
+    pub(crate) fn title(&self) -> String {
+        match self.tree().root().file_name() {
+            Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
+            None => "PepeCode".into(),
+        }
+    }
 }

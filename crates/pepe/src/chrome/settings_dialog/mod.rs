@@ -435,6 +435,7 @@ impl App {
             return;
         }
         let root = self
+            .files
             .has_project()
             .then(|| self.files.tree().root().to_owned());
         let (gitlab, proxy) = (self.chrome.settings.gitlab.clone(), self.proxy.clone());

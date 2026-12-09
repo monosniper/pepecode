@@ -92,7 +92,7 @@ impl App {
     /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
     /// области, теряют замечания.
     pub(crate) fn check_scope(&mut self) {
-        if self.chrome.settings().checks.is_empty() || !self.has_project() {
+        if self.chrome.settings().checks.is_empty() || !self.files.has_project() {
             return;
         }
         let dirty: Vec<Target> = (self.tabs.iter())

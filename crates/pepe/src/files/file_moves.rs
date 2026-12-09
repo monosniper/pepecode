@@ -2,6 +2,7 @@
 //! вставить, пунктов меню и переименования. Занятые имена проверяются и разрешаются окошком,
 //! работа с диском - в фоне.
 
+use crate::files::Files;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -358,31 +359,6 @@ impl App {
         moving
     }
 
-    /// Идёт протяжка строк дерева.
-    pub(crate) fn tree_dragging(&self) -> bool {
-        self.files.drag.as_ref().is_some_and(|drag| drag.moving)
-    }
-
-    /// Строка папки броска для отрисовки.
-    pub(crate) fn drop_row(&self) -> Option<usize> {
-        let drag = self.files.drag.as_ref().filter(|drag| drag.moving)?;
-        let target = drag.target.as_ref()?;
-
-        self.files
-            .tree
-            .nodes()
-            .iter()
-            .position(|node| node.path == *target)
-    }
-
-    /// Призрак протяжки: имя первой строки и число строк.
-    pub(crate) fn tree_ghost(&self) -> Option<(String, usize)> {
-        let drag = self.files.drag.as_ref().filter(|drag| drag.moving)?;
-        let first = drag.paths.first()?;
-
-        Some((crate::infra::util::name(first), drag.paths.len()))
-    }
-
     /// Свёрнутая папка, над которой указатель простоял `UNFOLD`, раскрывается; возвращает,
     /// когда проснуться ради неё.
     pub(crate) fn unfold_due(&mut self, now: Instant) -> Option<Instant> {
@@ -414,7 +390,7 @@ impl App {
     /// Шаг прокрутки дерева, пока при протяжке строк указатель у верхнего или нижнего края
     /// дерева. Возвращает, нужен ли следующий кадр.
     pub(crate) fn tree_drag_scroll(&mut self, now: Instant) -> bool {
-        let Some(surface) = self.surface.as_ref().filter(|_| self.tree_dragging()) else {
+        let Some(surface) = self.surface.as_ref().filter(|_| self.files.tree_dragging()) else {
             return false;
         };
         let window = surface.window();
@@ -468,7 +444,7 @@ impl App {
         if cut {
             self.file_ops.clip = None;
         }
-        let dir = self.base();
+        let dir = self.files.base();
         self.transfer(paths, dir, !cut);
     }
 
@@ -522,6 +498,30 @@ impl App {
                 undo,
             })
         });
+    }
+}
+
+impl Files {
+    /// Идёт протяжка строк дерева.
+    pub(crate) fn tree_dragging(&self) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.moving)
+    }
+    /// Строка папки броска для отрисовки.
+    pub(crate) fn drop_row(&self) -> Option<usize> {
+        let drag = self.drag.as_ref().filter(|drag| drag.moving)?;
+        let target = drag.target.as_ref()?;
+
+        self.tree
+            .nodes()
+            .iter()
+            .position(|node| node.path == *target)
+    }
+    /// Призрак протяжки: имя первой строки и число строк.
+    pub(crate) fn tree_ghost(&self) -> Option<(String, usize)> {
+        let drag = self.drag.as_ref().filter(|drag| drag.moving)?;
+        let first = drag.paths.first()?;
+
+        Some((crate::infra::util::name(first), drag.paths.len()))
     }
 }
 
@@ -675,12 +675,12 @@ mod tests {
         // Над своей же строкой бросать некуда: файл уже лежит в этой папке.
         app.mouse.set_hot(Target::Row(1));
         app.pull_tree();
-        assert!(app.tree_dragging());
-        assert_eq!(app.drop_row(), None);
-        assert_eq!(app.tree_ghost(), Some(("a.rs".into(), 1)));
+        assert!(app.files.tree_dragging());
+        assert_eq!(app.files.drop_row(), None);
+        assert_eq!(app.files.tree_ghost(), Some(("a.rs".into(), 1)));
         app.mouse.set_hot(Target::Row(0));
         app.pull_tree();
-        assert_eq!(app.drop_row(), Some(0));
+        assert_eq!(app.files.drop_row(), Some(0));
         app.drop_tree();
         settle(&mut app, &events);
         let moved = dir.join("box/a.rs");
@@ -698,9 +698,9 @@ mod tests {
             .moved_to(winit::dpi::PhysicalPosition::new(40.0, 40.0));
         app.mouse.set_hot(Target::Row(0));
         app.pull_tree();
-        assert_eq!(app.drop_row(), None);
+        assert_eq!(app.files.drop_row(), None);
         assert!(app.cancel_tree_drag());
-        assert!(!app.tree_dragging());
+        assert!(!app.files.tree_dragging());
         app.drop_tree();
         assert!(dir.join("box").is_dir());
     }
