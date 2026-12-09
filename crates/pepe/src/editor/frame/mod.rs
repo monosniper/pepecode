@@ -22,12 +22,24 @@ use crate::{
 };
 
 mod draw;
+#[cfg(test)]
+mod drawn;
 
 /// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
 pub(crate) const BAR_HOLD: Duration = Duration::from_secs(1);
 const BAR_FADE: Duration = Duration::from_millis(200);
 
 impl App {
+    pub(crate) fn draw(&mut self) -> crate::app::Outcome {
+        self.compose(None)
+    }
+
+    /// Кадр в память `frame` под окно теста (`Split::screen`) тем же путём, что в окно.
+    #[cfg(test)]
+    pub(crate) fn draw_to(&mut self, frame: &mut Vec<u32>) -> crate::app::Outcome {
+        self.compose(Some(frame))
+    }
+
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
     /// интерфейсу. Их хватает проверке попадания указателя.
     pub(crate) fn signs(&self, editor: &Editor) -> paint::Decor {

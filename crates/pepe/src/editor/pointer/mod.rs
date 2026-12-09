@@ -262,13 +262,47 @@ impl App {
         }
     }
 
+    /// Указатель сдвинулся в точку `position` окна: тянутое идёт за ним, место под ним
+    /// ищется заново.
+    pub(crate) fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
+        if self.mouse.pane_sizing() {
+            self.pull_panes(position.x);
+        }
+        if self.screen().is_none() {
+            return;
+        }
+        self.pull_borders(position);
+        self.head_pull(position);
+        self.mouse.moved_to(position);
+        self.hush_moved();
+        self.point();
+        self.pull_tab();
+        self.pull_tree();
+        if let Some(grip) = self.mouse.grabbed() {
+            self.pull(grip);
+        } else if !self.mouse.dragging() {
+            self.hover(self.over_bar());
+            self.aim();
+            self.point_link();
+            self.point_problem();
+            self.linger();
+        }
+        self.peek_drag();
+        self.input_pull();
+        self.picture_pull();
+        self.drag();
+        // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
+        if self.drag_speed() != (0.0, 0.0) {
+            self.redraw();
+        }
+    }
+
     /// Часть окна, элемент под указателем, его вид, подсказка и место указателя относительно
     /// редактора: по карте прошлого кадра, заново после движения мыши и после кадра.
     pub(crate) fn point(&mut self) {
-        let Some(surface) = &self.surface else {
+        let Some(window) = self.screen() else {
             return;
         };
-        let window = surface.window();
         let layout = layout(window, self.split);
         let at = (self.mouse.window.x, self.mouse.window.y);
         let hits = self.painter.hits();
@@ -283,7 +317,7 @@ impl App {
         let grip = |zone| matches!(zone, Zone::Grip | Zone::PaneGrip);
         let old = std::mem::replace(&mut self.mouse.zone, zone);
         if old != zone && (grip(old) || grip(zone)) {
-            window.request_redraw();
+            self.redraw();
         }
         self.mouse.at = PhysicalPosition::new(
             at.0 - layout.pane.left as f64,

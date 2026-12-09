@@ -394,7 +394,7 @@ impl App {
 
     /// Ширина левой панели при масштабе 1 для подписи у границы.
     pub(crate) fn left_pane_width(&self) -> Option<usize> {
-        let window = self.surface.as_ref()?.window();
+        let window = self.screen()?;
         let layout = layout(window, self.split);
         let left = match layout.own.left < layout.other.left {
             true => layout.own,

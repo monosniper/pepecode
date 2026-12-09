@@ -39,6 +39,30 @@ pub(crate) struct Split {
     /// Число рядов вкладок другой панели на экране и показан ли в ней файл не с текстом.
     pub(crate) other_rows: usize,
     pub(crate) other_viewer: bool,
+    /// Окно теста без дисплея: кадр рисуется в память (`App::draw_to`).
+    #[cfg(test)]
+    pub(crate) screen: Option<Screen>,
+}
+
+/// Окно, под которое раскладывается кадр: размер в пикселях, масштаб и развёрнуто ли оно.
+#[derive(Clone, Copy)]
+pub(crate) struct Screen {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) factor: f64,
+    pub(crate) maximized: bool,
+}
+
+impl From<&Window> for Screen {
+    fn from(window: &Window) -> Self {
+        let size = window.inner_size();
+        Screen {
+            width: size.width,
+            height: size.height,
+            factor: window.scale_factor(),
+            maximized: window.is_maximized(),
+        }
+    }
 }
 
 impl App {
@@ -83,7 +107,7 @@ impl App {
     /// Область редактора панели, в которой показана вкладка `tab`, и масштаб; `None` - окна
     /// нет или вкладка не показана.
     pub(crate) fn sheet(&self, tab: usize) -> Option<(paint::Area, f32)> {
-        let window = self.surface.as_ref()?.window();
+        let window = self.screen()?;
         let area = match tab == self.tabs.active {
             true => pane(window, self.split),
             false if self.tabs.panes.shown_other() == Some(tab) => {
@@ -96,23 +120,35 @@ impl App {
     }
 }
 
+impl App {
+    /// Окно кадра; `None` - окна ещё нет.
+    pub(crate) fn screen(&self) -> Option<Screen> {
+        let screen = self.surface.as_ref().map(|surface| surface.window().into());
+        #[cfg(test)]
+        let screen = screen.or(self.split.screen);
+
+        screen
+    }
+}
+
 /// Высота области текста в окне, в пикселях, включая неполную нижнюю строку: по ней можно
 /// кликнуть, и автопрокрутка с неё не начинается.
-pub(crate) fn text_height(window: &Window, split: Split) -> f64 {
+pub(crate) fn text_height(window: impl Into<Screen>, split: Split) -> f64 {
     pane(window, split).height as f64
 }
 
 /// Масштаб интерфейса: масштаб окна, умноженный на размер шрифта из настроек.
-pub(crate) fn scale(window: &Window, split: Split) -> f32 {
-    window.scale_factor() as f32 * split.zoom
+pub(crate) fn scale(window: impl Into<Screen>, split: Split) -> f32 {
+    window.into().factor as f32 * split.zoom
 }
 
-pub(crate) fn layout(window: &Window, split: Split) -> paint::Layout {
-    let size = window.inner_size();
+pub(crate) fn layout(window: impl Into<Screen>, split: Split) -> paint::Layout {
+    let window = window.into();
+    let size = (window.width, window.height);
 
     let layout = paint::layout(
-        size.width as usize,
-        size.height as usize,
+        size.0 as usize,
+        size.1 as usize,
         scale(window, split),
         split.panel,
         split.project,
@@ -133,13 +169,14 @@ pub(crate) fn layout(window: &Window, split: Split) -> paint::Layout {
 }
 
 /// Раскладка другой панели редактора: её вкладки, лист и текст; без неё - `None`.
-pub(crate) fn other_layout(window: &Window, split: Split) -> Option<paint::Layout> {
+pub(crate) fn other_layout(window: impl Into<Screen>, split: Split) -> Option<paint::Layout> {
     let halves = split.halves?;
-    let size = window.inner_size();
+    let window = window.into();
+    let size = (window.width, window.height);
     let scale = scale(window, split);
     let layout = paint::layout(
-        size.width as usize,
-        size.height as usize,
+        size.0 as usize,
+        size.1 as usize,
         scale,
         split.panel,
         split.project,
@@ -159,11 +196,12 @@ pub(crate) fn other_layout(window: &Window, split: Split) -> Option<paint::Layou
 }
 
 /// Редактор в окне: всё правее панели файлов и ниже вкладок.
-pub(crate) fn pane(window: &Window, split: Split) -> Area {
+pub(crate) fn pane(window: impl Into<Screen>, split: Split) -> Area {
     layout(window, split).pane
 }
 
 /// Число строк текста, целиком помещающихся в окно.
-pub(crate) fn rows(window: &Window, split: Split) -> usize {
+pub(crate) fn rows(window: impl Into<Screen>, split: Split) -> usize {
+    let window = window.into();
     paint::page(pane(window, split).height, scale(window, split))
 }

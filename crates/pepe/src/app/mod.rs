@@ -414,40 +414,7 @@ impl App {
                     self.sync();
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                if self.mouse.pane_sizing() {
-                    self.pull_panes(position.x);
-                }
-                if self.surface.is_none() {
-                    return;
-                }
-                self.pull_borders(position);
-                self.head_pull(position);
-                self.mouse.moved_to(position);
-                self.hush_moved();
-                self.point();
-                self.pull_tab();
-                self.pull_tree();
-                if let Some(grip) = self.mouse.grabbed() {
-                    self.pull(grip);
-                } else if !self.mouse.dragging() {
-                    self.hover(self.over_bar());
-                    self.aim();
-                    self.point_link();
-                    self.point_problem();
-                    self.linger();
-                }
-                self.peek_drag();
-                self.input_pull();
-                self.picture_pull();
-                self.drag();
-                // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
-                if self.drag_speed() != (0.0, 0.0)
-                    && let Some(surface) = &self.surface
-                {
-                    surface.window().request_redraw();
-                }
-            }
+            WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position),
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
                 // Указатель вне окна: после кадра под ним ничего нет.

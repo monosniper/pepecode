@@ -62,6 +62,16 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Запись в список нарисованного; в обычной сборке её нет.
+    #[cfg_attr(not(any(test, feature = "drawn")), allow(unused_variables))]
+    fn note(&self, (left, right): (f32, f32), top: i32, height: usize, color: u32) {
+        #[cfg(any(test, feature = "drawn"))]
+        {
+            let place = (left, top as f32, right, top as f32 + height as f32);
+            crate::paint::drawn::note(crate::paint::drawn::Kind::Rect, self.area, place, color);
+        }
+    }
+
     /// Пиксели строки `y` области; ниже её края - пустой срез.
     pub(in crate::paint) fn row(&mut self, y: usize) -> &mut [u32] {
         if y >= self.area.height {
@@ -141,6 +151,7 @@ impl<'a> Canvas<'a> {
         height: usize,
         color: u32,
     ) {
+        self.note((left.round(), right.round()), top, height, color);
         let column = |x: f32| (x.round().max(0.0) as usize).min(self.area.width);
         let columns = column(left)..column(right);
         for y in top.max(0)..top + height as i32 {
@@ -160,6 +171,7 @@ impl<'a> Canvas<'a> {
         radius: f32,
         color: u32,
     ) {
+        self.note((left, right), top, height, color);
         let radius = radius.min((right - left) / 2.0).min(height as f32 / 2.0);
         let (first, last) = (
             left.floor().max(0.0) as usize,
