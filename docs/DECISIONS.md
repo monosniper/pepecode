@@ -552,7 +552,22 @@ GPUI, iced, egui, floem, xilem: по отчёту критика стека - п
 
 ## Подсветка и сворачивание
 
-- **tree-sitter 0.27** с грамматиками PHP, JavaScript, TypeScript (и TSX), Rust, HTML, JSON, CSS, SQL (`tree-sitter-sequel`). `tree-sitter-highlight`, syntect и свои лексеры отвергнуты (замеры критика: syntect 5-18 с на 300 000 строк, нет TypeScript).
+- **tree-sitter 0.27** с грамматиками PHP, JavaScript, TypeScript (и TSX), Rust, HTML, JSON, CSS, SQL (`zippa-db-tree-sitter`, диалект MySQL). `tree-sitter-highlight`, syntect и свои лексеры отвергнуты (замеры критика: syntect 5-18 с на 300 000 строк, нет TypeScript).
+- **SQL - грамматика MySQL из `zippa-db-tree-sitter`** (фича `mysql`; базовая ANSI-грамматика крейта собирается, но в программу не попадает: на неё никто не ссылается). Замер: каждая грамматика собрана в отдельную программу (`cc`, как в сборке крейтов), разобраны 948 кусков SQL из `core_backend` (файлы `.sql`, nowdoc и строки PHP, начинающиеся со слова SQL; подстановки заменены на `x` и `1`). 202 куска - обрывки строк, их не разбирает никто.
+
+  | грамматика | `.a` | файлов с ERROR | байт в ERROR |
+  |---|---|---|---|
+  | `tree-sitter-sequel` 0.3.13 | 13.45 МБ | 27.1% | 7.3% |
+  | `tree-sitter-sequel` 0.3.11 | 2.51 МБ | 28.6% | 8.9% |
+  | `tree-sitter-sequel` 0.3.2 | 2.06 МБ | 28.6% | 12.1% |
+  | **`zippa-db-tree-sitter` 0.1.2, MySQL** | **2.62 МБ** | **25.3%** | **7.3%** |
+  | `zippa-db-tree-sitter` 0.1.2, ANSI | 3.13 МБ | 45.4% | 25.8% |
+  | `tree-sitter-sql-polyglot` 0.1.1, MySQL | 2.34 МБ | 26.9% | 16.4% |
+  | `tree-sitter-sqlite3` 0.1.0 | 0.88 МБ | 28.8% | 11.5% |
+  | `devgen-tree-sitter-sql` 0.21 | 7.17 МБ | 57.1% | 31.0% |
+  | `tree-sitter-sql` 0.0.2 | 0.08 МБ | 90.5% | 62.0% |
+
+  MySQL-грамматика zippa разбирает `ALTER TABLE ... LOCK=NONE`, `ALGORITHM=INSTANT`, `ALTER DATABASE` (26 кусков, которые sequel 0.3.13 не разбирал) и не разбирает `DELETE ... LIMIT`, `@@session.*`, `ORDER BY date` (9 кусков). sequel 0.3.11 только теряет (14 кусков, ни одного нового), sqlite3 не знает `ON DUPLICATE KEY UPDATE` и `TRUNCATE`. `willbooster-tree-sitter-sql` (MySQL 0.29 МБ) собран под свой ABI, рантайм tree-sitter его не загружает; `tree-sitter-postgres` - только PostgreSQL, `parser.c` 98 МБ. Узлы zippa - те же имена, что у sequel: правила Helix подходят после удаления узлов чужих диалектов (`queries/README.md`). Release-бинарник без символов (`strip`) с zippa - 35.84 МБ; с sequel 0.3.13 - 46.67 МБ: разница вкладов двух грамматик в отдельных программах (13.58 и 2.74 МБ без символов) прибавлена к измеренному.
 - **Разбор целиком в фоновом потоке** после каждой правки; UI-поток получает готовые цвета по строкам. Файл больше 1 МБ не подсвечивается. Условие пересмотра: нужны файлы крупнее - инкрементальный разбор.
 - **Вложенные языки:** HTML вне `<?php ?>`, JavaScript в `<script>`, CSS в `<style>`. Не разбираются JS и CSS в атрибутах и SQL в строках.
 - **Модули языков** - `language.<имя> = on|off`; язык - это подсветка и языковой сервер вместе.
