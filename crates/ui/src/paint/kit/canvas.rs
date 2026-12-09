@@ -177,6 +177,8 @@ impl<'a> Canvas<'a> {
             let solid = (full >= 0.0).then(|| {
                 let reach = full.sqrt();
                 let from = (left + radius - reach - 0.5).ceil().max(first as f32) as usize;
+                // Фигура у правого края холста: сплошная часть начинается не дальше края.
+                let from = from.min(last);
                 let to = (right - radius + reach + 0.5).floor().max(0.0) as usize;
                 (from, to.min(last).max(from))
             });
@@ -499,6 +501,24 @@ mod tests {
         assert_eq!((at(4, 2), at(35, 17), at(3, 10), at(20, 1)), (0, 0, 0, 0));
         // Край сглажен: на дуге есть полутон.
         assert!((0..40).any(|x| !matches!(at(x, 3), 0 | 0xffffff)));
+    }
+
+    #[test]
+    fn rounded_shape_past_the_right_edge_is_clipped() {
+        let mut pixels = vec![0u32; 40 * 20];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 40,
+            height: 20,
+        };
+        let mut canvas = Canvas::new(&mut pixels, 40, area);
+        // Левый край у правого края холста, ровно на нём и за ним.
+        for left in [37.3, 39.5, 40.0, 40.7] {
+            canvas.round((left, left + 30.0), 2, 16, 4.0, 0xffffff);
+        }
+
+        assert_eq!(pixels[10 * 40 + 38], 0xffffff);
     }
 
     #[test]
