@@ -225,156 +225,55 @@ impl Language {
         found.expect("каждый язык, кроме TSX, есть в таблице модулей")
     }
 
-    /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
-    /// самой грамматики. У Markdown и переводов gettext свой разбор, грамматики нет.
-    fn grammar(self) -> Option<(tree_sitter::Language, [String; 2])> {
-        fn pair(
-            grammar: impl Into<tree_sitter::Language>,
-            helix: &str,
-            own: &str,
-        ) -> (tree_sitter::Language, [String; 2]) {
-            (grammar.into(), [helix.to_owned(), own.to_owned()])
-        }
-        let typescript = || {
-            format!(
-                "{}\n{}",
-                tree_sitter_typescript::HIGHLIGHTS_QUERY,
-                tree_sitter_javascript::HIGHLIGHT_QUERY
-            )
-        };
+    /// Имя грамматики (`grammars::load`) и правила Helix языка. У Markdown и переводов gettext
+    /// свой разбор, грамматики нет.
+    fn grammar_name(self) -> Option<(&'static str, &'static str)> {
         Some(match self {
-            // Запросы PHP не красят обращение через `::` к константе класса
-            // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
-            Self::Php => (
-                tree_sitter_php::LANGUAGE_PHP.into(),
-                [
-                    format!("{}\n{PHP_SCOPES}", helix!("php")),
-                    format!("{}\n{PHP_SCOPES}", tree_sitter_php::HIGHLIGHTS_QUERY),
-                ],
-            ),
-            Self::JavaScript => pair(
-                tree_sitter_javascript::LANGUAGE,
-                helix!("javascript"),
-                tree_sitter_javascript::HIGHLIGHT_QUERY,
-            ),
-            Self::TypeScript => (
-                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                [helix!("typescript").to_owned(), typescript()],
-            ),
-            Self::Tsx => (
-                tree_sitter_typescript::LANGUAGE_TSX.into(),
-                [helix!("tsx").to_owned(), typescript()],
-            ),
-            Self::Rust => pair(
-                tree_sitter_rust::LANGUAGE,
-                helix!("rust"),
-                tree_sitter_rust::HIGHLIGHTS_QUERY,
-            ),
-            Self::Html => pair(
-                tree_sitter_html::LANGUAGE,
-                helix!("html"),
-                tree_sitter_html::HIGHLIGHTS_QUERY,
-            ),
-            Self::Json => pair(
-                tree_sitter_json::LANGUAGE,
-                helix!("json"),
-                tree_sitter_json::HIGHLIGHTS_QUERY,
-            ),
-            Self::Css => pair(
-                tree_sitter_css::LANGUAGE,
-                helix!("css"),
-                tree_sitter_css::HIGHLIGHTS_QUERY,
-            ),
-            Self::Sql => pair(
-                zippa_db_tree_sitter::LANGUAGE_MYSQL,
-                helix!("sql"),
-                zippa_db_tree_sitter::HIGHLIGHTS_QUERY_MYSQL,
-            ),
-            Self::Yaml => pair(
-                tree_sitter_yaml::LANGUAGE,
-                helix!("yaml"),
-                tree_sitter_yaml::HIGHLIGHTS_QUERY,
-            ),
-            Self::Shell => pair(
-                tree_sitter_bash::LANGUAGE,
-                helix!("bash"),
-                tree_sitter_bash::HIGHLIGHT_QUERY,
-            ),
-            Self::Make => pair(
-                tree_sitter_make::LANGUAGE,
-                helix!("make"),
-                tree_sitter_make::HIGHLIGHTS_QUERY,
-            ),
-            Self::Toml => pair(
-                tree_sitter_toml_ng::LANGUAGE,
-                helix!("toml"),
-                tree_sitter_toml_ng::HIGHLIGHTS_QUERY,
-            ),
-            Self::Xml => pair(
-                tree_sitter_xml::LANGUAGE_XML,
-                helix!("xml"),
-                tree_sitter_xml::XML_HIGHLIGHT_QUERY,
-            ),
-            Self::Python => pair(
-                tree_sitter_python::LANGUAGE,
-                helix!("python"),
-                tree_sitter_python::HIGHLIGHTS_QUERY,
-            ),
-            Self::Go => pair(
-                tree_sitter_go::LANGUAGE,
-                helix!("go"),
-                tree_sitter_go::HIGHLIGHTS_QUERY,
-            ),
-            Self::Ini => pair(
-                tree_sitter_ini::LANGUAGE,
-                helix!("ini"),
-                tree_sitter_ini::HIGHLIGHTS_QUERY,
-            ),
-            Self::Java => pair(
-                tree_sitter_java::LANGUAGE,
-                helix!("java"),
-                tree_sitter_java::HIGHLIGHTS_QUERY,
-            ),
-            Self::C => pair(
-                tree_sitter_c::LANGUAGE,
-                helix!("c"),
-                tree_sitter_c::HIGHLIGHT_QUERY,
-            ),
-            Self::Cpp => (
-                tree_sitter_cpp::LANGUAGE.into(),
-                [
-                    helix!("cpp").to_owned(),
-                    format!(
-                        "{}\n{}",
-                        tree_sitter_c::HIGHLIGHT_QUERY,
-                        tree_sitter_cpp::HIGHLIGHT_QUERY
-                    ),
-                ],
-            ),
-            Self::Lua => pair(
-                tree_sitter_lua::LANGUAGE,
-                helix!("lua"),
-                tree_sitter_lua::HIGHLIGHTS_QUERY,
-            ),
-            Self::Diff => pair(
-                tree_sitter_diff::LANGUAGE,
-                helix!("diff"),
-                tree_sitter_diff::HIGHLIGHTS_QUERY,
-            ),
-            Self::Graphql => pair(tree_sitter_graphql::LANGUAGE, helix!("graphql"), ""),
-            Self::Ruby => pair(
-                tree_sitter_ruby::LANGUAGE,
-                helix!("ruby"),
-                tree_sitter_ruby::HIGHLIGHTS_QUERY,
-            ),
-            Self::Markdown | Self::Po => return None,
+            Self::Php => ("php", helix!("php")),
+            Self::JavaScript => ("javascript", helix!("javascript")),
+            Self::TypeScript => ("typescript", helix!("typescript")),
+            Self::Tsx => ("tsx", helix!("tsx")),
+            Self::Rust => ("rust", helix!("rust")),
             // Twig - разметка HTML со вставками шаблона: вставки красит `twig`.
-            Self::Twig => pair(
-                tree_sitter_html::LANGUAGE,
-                helix!("html"),
-                tree_sitter_html::HIGHLIGHTS_QUERY,
-            ),
+            Self::Html | Self::Twig => ("html", helix!("html")),
+            Self::Json => ("json", helix!("json")),
+            Self::Css => ("css", helix!("css")),
+            Self::Sql => ("mysql_sql", helix!("sql")),
+            Self::Yaml => ("yaml", helix!("yaml")),
+            Self::Shell => ("bash", helix!("bash")),
+            Self::Make => ("make", helix!("make")),
+            Self::Toml => ("toml", helix!("toml")),
+            Self::Xml => ("xml", helix!("xml")),
+            Self::Python => ("python", helix!("python")),
+            Self::Go => ("go", helix!("go")),
+            Self::Ini => ("ini", helix!("ini")),
+            Self::Java => ("java", helix!("java")),
+            Self::C => ("c", helix!("c")),
+            Self::Cpp => ("cpp", helix!("cpp")),
+            Self::Lua => ("lua", helix!("lua")),
+            Self::Diff => ("diff", helix!("diff")),
+            Self::Graphql => ("graphql", helix!("graphql")),
+            Self::Ruby => ("ruby", helix!("ruby")),
+            Self::Markdown | Self::Po => return None,
         })
+    }
+
+    /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
+    /// самой грамматики.
+    fn grammar(self) -> Result<(tree_sitter::Language, [String; 2]), String> {
+        let (name, helix) = self.grammar_name().ok_or("у языка нет грамматики")?;
+        let (grammar, own) = crate::grammars::load(name)?;
+        // Запросы PHP не красят обращение через `::` к константе класса
+        // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
+        let scopes = match self {
+            Self::Php => PHP_SCOPES,
+            _ => "",
+        };
+
+        Ok((
+            grammar,
+            [format!("{helix}\n{scopes}"), format!("{own}\n{scopes}")],
+        ))
     }
 }
 
@@ -393,7 +292,7 @@ struct Grammar {
 
 impl Grammar {
     fn new(language: Language) -> Result<Self, String> {
-        let (grammar, sources) = language.grammar().ok_or("у языка нет грамматики")?;
+        let (grammar, sources) = language.grammar()?;
         let mut parser = Parser::new();
         parser
             .set_language(&grammar)
@@ -478,15 +377,17 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
     }
     let starts = Starts::new(text);
     let mut classes = vec![None; text.len()];
+    // Грамматика, которая не готовится, - ошибка только в первый раз: дальше текст без цветов.
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
+        let first = !grammars.contains_key(&language);
         let grammar = grammars
             .entry(language)
             .or_insert_with(|| Grammar::new(language));
-        let grammar = grammar
-            .as_mut()
-            .map_err(|error| format!("подсветка {language:?}: {error}"))?;
-
-        Ok::<_, String>(grammar.mark(text, ranges, classes))
+        match grammar {
+            Ok(grammar) => Ok(grammar.mark(text, ranges, classes)),
+            Err(error) if first => Err(format!("подсветка {}: {error}", language.title())),
+            Err(_) => Ok(None),
+        }
     };
     let tree = mark(language, &[], &mut classes)?;
     let mut found = Vec::new();
@@ -913,6 +814,7 @@ pub fn declared(language: Language, text: &[u8]) -> Vec<(String, usize, usize)> 
     let mut parser = Parser::new();
     let tree = language
         .grammar()
+        .ok()
         .filter(|(grammar, _)| parser.set_language(grammar).is_ok())
         .and_then(|_| parser.parse(text, None));
     let Some(tree) = tree else {
@@ -1114,6 +1016,49 @@ mod tests {
     /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
     const HELIX_UNFIT: [Language; 2] = [Language::Xml, Language::Cpp];
 
+    /// Установленные грамматики (`tools/grammars.py`) грузятся с настоящего пути, и первая
+    /// подсветка после загрузки не дольше, чем у вкомпилированной. Нужна установка, поэтому
+    /// запускается руками: `cargo test -p pepe installed_grammars -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn installed_grammars_load_and_color_as_fast_as_bundled() {
+        let dir = crate::dirs::data().unwrap().join("grammars");
+        let rust = include_str!("syntax.rs");
+        let all = Language::TABLE.iter().map(|&(language, _)| language);
+        for language in all.chain([Language::Tsx]) {
+            let Some((name, helix)) = language.grammar_name() else {
+                continue;
+            };
+            let text = if language == Language::Rust {
+                rust
+            } else {
+                "x"
+            };
+            let first = |(grammar, own): (tree_sitter::Language, String)| {
+                let start = std::time::Instant::now();
+                let query = Query::new(&grammar, helix).or_else(|_| Query::new(&grammar, &own));
+                let mut parser = Parser::new();
+                parser.set_language(&grammar).unwrap();
+                let tree = parser.parse(text, None).unwrap();
+                let mut cursor = QueryCursor::new();
+                let query = query.unwrap();
+                let mut captures = cursor.captures(&query, tree.root_node(), text.as_bytes());
+                while captures.next().is_some() {}
+
+                start.elapsed()
+            };
+            let start = std::time::Instant::now();
+            let installed = crate::grammars::installed(&dir, name).unwrap();
+            let loaded = start.elapsed();
+            let installed = first(installed);
+            let bundled = first(crate::grammars::bundled(name));
+            eprintln!(
+                "{name}: загрузка {loaded:?}, подсветка {installed:?}, вкомпилированная {bundled:?}"
+            );
+            assert!(loaded + installed < bundled * 2 + std::time::Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn php_snippet_is_colored_without_its_opening_tag() {
         let enabled = [true; Language::MODULES.len()];
@@ -1132,7 +1077,7 @@ mod tests {
         let all = Language::TABLE.iter().map(|&(language, _)| language);
         let mut unfit = Vec::new();
         for language in all.chain([Language::Tsx]) {
-            let Some((grammar, [helix, _])) = language.grammar() else {
+            let Ok((grammar, [helix, _])) = language.grammar() else {
                 assert!(matches!(language, Language::Markdown | Language::Po));
                 continue;
             };

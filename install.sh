@@ -1,8 +1,10 @@
 #!/bin/sh
-# Собирает редактор, ставит команду `pepe` и ярлык в меню приложений текущего пользователя.
+# Собирает редактор и грамматики подсветки, ставит команду `pepe`, грамматики
+# (~/.local/share/pepe/grammars) и ярлык в меню приложений текущего пользователя.
 set -e
 cd "$(dirname "$0")"
 nice -n 15 cargo build --release -j 3
+tools/grammars.py
 mkdir -p ~/.local/bin ~/.local/share/applications
 ln -sf "$PWD/target/release/pepe" ~/.local/bin/pepe
 # Меню приложений запускает ярлык без пользовательского PATH: путь к команде полный.
