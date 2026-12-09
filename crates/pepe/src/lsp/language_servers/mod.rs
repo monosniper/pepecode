@@ -1,0 +1,439 @@
+//! Языковые серверы: вопросы и синхронизация текста файлов; запуск и остановка - `lifecycle`,
+//! разбор того, что сервер присылает, - `answers`. Сами вопросы о местах, словах и интерфейсах
+//! задаёт `code_nav`.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use pepe_core::{Cursor, Snapshot};
+use serde_json::json;
+
+use crate::app::App;
+use crate::{
+    lang::syntax::Language,
+    lsp::{self, Server},
+};
+
+mod answers;
+mod lifecycle;
+
+/// Чего редактор ждёт в ответ на запрос.
+pub(crate) enum Asked {
+    /// Ответа на `initialize`: после него сервер готов к вопросам.
+    Start,
+    /// Мест определения, реализации или использования для файла с этим номером текста,
+    /// точка, у которой встанет список мест, и место, о котором спросили.
+    Places(PathBuf, u64, Places, Spot, Cursor),
+    /// Определения интерфейса, названного в файле: файл и имя интерфейса.
+    Parent(PathBuf, String),
+    /// Есть ли определение у слова под указателем: файл, номер текста, строка и границы
+    /// слова в символах.
+    Target(PathBuf, u64, (usize, usize, usize)),
+    /// Вариантов дополнения для файла с этим номером текста.
+    Complete(PathBuf, u64),
+    /// Подсказки о слове под указателем: файл, номер его текста и слово.
+    Info(PathBuf, u64, crate::lang::hover::Word),
+    /// Семантических токенов файла с этим номером текста.
+    Tokens(PathBuf, u64),
+}
+
+/// Вопрос серверу: всё о файле и месте на момент вопроса.
+pub(crate) struct Question {
+    pub(crate) kind: Kind,
+    pub(crate) language: Language,
+    pub(crate) file: PathBuf,
+    pub(crate) revision: u64,
+    pub(crate) text: Snapshot,
+    /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
+    pub(crate) position: (usize, usize),
+}
+
+impl Question {
+    /// Вопрос вида `kind` о месте `at` текста редактора `editor`.
+    pub(crate) fn at(
+        editor: &pepe_core::Editor,
+        language: Language,
+        kind: Kind,
+        at: Cursor,
+    ) -> Self {
+        let buffer = editor.buffer();
+        let before = buffer.line(at.line, 0..at.column);
+
+        Self {
+            kind,
+            language,
+            file: buffer.path().to_owned(),
+            revision: buffer.revision(),
+            text: buffer.snapshot(),
+            position: (at.line, before.encode_utf16().count()),
+        }
+    }
+}
+
+/// Запущенный языковой сервер и то, что редактор ему уже сообщил.
+pub(crate) struct Service {
+    pub(crate) server: Server,
+    /// Сервер ответил на `initialize`.
+    pub(crate) ready: bool,
+    pub(crate) asked: HashMap<u64, Asked>,
+    /// Файлы, открытые у сервера: номер текста, который он знает, и номер версии.
+    pub(crate) opened: HashMap<PathBuf, (u64, i64)>,
+    /// Вопрос, заданный до готовности сервера.
+    pub(crate) wanted: Option<Question>,
+    pub(crate) indexing: Indexing,
+    /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
+    pub(crate) legend: Vec<Option<crate::lang::syntax::Class>>,
+    pub(crate) started: Instant,
+}
+
+/// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
+const SHORT_LIFE: Duration = Duration::from_secs(60);
+/// Пауза набора, после которой правка уходит языковому серверу.
+const TYPING: Duration = Duration::from_millis(300);
+
+/// Работы сервера (индексация проекта) по его уведомлениям `$/progress` и
+/// `indexingStarted`/`indexingEnded`.
+#[derive(Default)]
+pub(crate) struct Indexing {
+    /// Сколько работ сервер начал и не закончил.
+    working: usize,
+    /// Первая работа сервера закончена. Вопросы ждут только её: это быстрый скан классов,
+    /// без которого ответ был бы по неполному индексу. Следующая работа PHPantom - полная
+    /// индексация ради поиска использований - идёт минутами, и вопросы её не ждут.
+    scanned: bool,
+}
+
+/// Что уведомление сделало с работами сервера.
+#[derive(Debug, PartialEq)]
+enum Note {
+    /// Работа началась или закончилась.
+    Changed,
+    /// Ход работы: меняется только доля сделанного.
+    Report,
+    /// Уведомление не о работе.
+    Other,
+}
+
+impl Indexing {
+    /// Сервер занят работой.
+    pub(crate) fn busy(&self) -> bool {
+        self.working > 0
+    }
+
+    /// Уведомление о ходе работы `progress`; `None` - уведомление не о работе.
+    fn note(&mut self, progress: Option<lsp::Progress>) -> Note {
+        match progress {
+            Some(lsp::Progress::Begin) => self.working += 1,
+            Some(lsp::Progress::End) => {
+                self.working = self.working.saturating_sub(1);
+                self.scanned = true;
+            }
+            Some(lsp::Progress::Report) => return Note::Report,
+            None => return Note::Other,
+        }
+
+        Note::Changed
+    }
+}
+
+impl Service {
+    /// Вопросы к серверу пока придержаны: он ещё не закончил первый скан проекта.
+    pub(crate) fn scanning(&self) -> bool {
+        self.indexing.busy() && !self.indexing.scanned
+    }
+
+    /// Забывает ожидаемые ответы, для которых `stale` верно, и просит сервер не отвечать на них.
+    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+        let ids: Vec<u64> = (self.asked.iter())
+            .filter(|(_, asked)| stale(asked))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.asked.remove(&id);
+            self.server
+                .notify("$/cancelRequest", json!({"id": id}), None);
+        }
+    }
+}
+
+/// Точка редактора, у которой встанет список мест; `None` - у курсора.
+pub(crate) type Spot = Option<(f64, f64)>;
+
+/// Какие места кода спрашиваются у сервера.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Places {
+    Definition,
+    Implementation,
+    References,
+}
+
+impl Places {
+    fn method(self) -> &'static str {
+        match self {
+            Places::Definition => "textDocument/definition",
+            Places::Implementation => "textDocument/implementation",
+            Places::References => "textDocument/references",
+        }
+    }
+}
+
+/// Что спрашивают о месте в тексте.
+pub(crate) enum Kind {
+    /// Мест определения, реализации или использования, точка их списка и место вопроса.
+    Places(Places, Spot, Cursor),
+    /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
+    Target((usize, usize, usize)),
+    /// Определения интерфейса, названного в файле: ради знаков у методов класса.
+    Parent(String),
+    /// Вариантов дополнения.
+    Complete,
+    /// Подсказки о слове под указателем.
+    Info(crate::lang::hover::Word),
+}
+
+impl Kind {
+    pub(crate) fn method(&self) -> &'static str {
+        match self {
+            Kind::Places(places, ..) => places.method(),
+            Kind::Target(_) | Kind::Parent(_) => "textDocument/definition",
+            Kind::Complete => "textDocument/completion",
+            Kind::Info(_) => "textDocument/hover",
+        }
+    }
+}
+
+impl App {
+    /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
+    /// не отвечать на них.
+    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+        for service in self.lsp.services.values_mut() {
+            service.cancel(&stale);
+        }
+    }
+
+    /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
+    /// сервер присылает ошибки файла. Новый файл уходит сразу, правка открытого - после паузы
+    /// набора (`Servers::due`), вместе с вопросом о семантических токенах.
+    pub(crate) fn tell_server(&mut self, index: usize) {
+        let Some(language) = self.language(index) else {
+            return;
+        };
+        let editor = &self.tabs[index];
+        let Some(service) = self.lsp.ready(language, false) else {
+            return;
+        };
+        if !editor.buffer().is_supported() {
+            return;
+        }
+        let (file, revision) = (editor.buffer().path(), editor.buffer().revision());
+        match service.opened.get(file) {
+            Some(&(known, _)) if known == revision => {}
+            Some(_) => {
+                let file = file.to_owned();
+                self.lsp.due.insert(file, Instant::now() + TYPING);
+            }
+            None => {
+                tell(
+                    service,
+                    file.to_owned(),
+                    language,
+                    revision,
+                    editor.buffer().snapshot(),
+                );
+                ask_tokens(service, file, revision);
+            }
+        }
+    }
+
+    /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
+    /// и вопрос о семантических токенах.
+    fn tell_settled(&mut self, path: &Path) {
+        let Some(index) = self.tab_of(path) else {
+            return;
+        };
+        let Some(language) = self.language(index) else {
+            return;
+        };
+        let editor = &self.tabs[index];
+        let Some(service) = self.lsp.ready(language, false) else {
+            return;
+        };
+        let revision = editor.buffer().revision();
+        if service.opened.get(path).map(|&(known, _)| known) != Some(revision) {
+            tell(
+                service,
+                path.to_owned(),
+                language,
+                revision,
+                editor.buffer().snapshot(),
+            );
+        }
+        ask_tokens(service, path, revision);
+    }
+
+    /// Срабатывают наступившие паузы набора; возвращает ближайший оставшийся срок.
+    pub(crate) fn settle_servers(&mut self, now: Instant) -> Option<Instant> {
+        let ripe: Vec<PathBuf> = (self.lsp.due.iter())
+            .filter(|&(_, &at)| at <= now)
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in ripe {
+            self.lsp.due.remove(&path);
+            self.tell_settled(&path);
+        }
+
+        self.lsp.due.values().min().copied()
+    }
+}
+
+/// Отправляет готовому серверу отложенный вопрос, когда он закончил первый скан проекта.
+pub(crate) fn ask(service: &mut Service) {
+    if service.scanning() {
+        return;
+    }
+    if let Some(question) = service.wanted.take() {
+        send(service, question);
+    }
+}
+
+/// Отправляет серверу текст файла `file` с номером текста `revision`: открывает файл у сервера или
+/// заменяет его текст.
+pub(crate) fn tell(
+    service: &mut Service,
+    file: PathBuf,
+    language: Language,
+    revision: u64,
+    text: Snapshot,
+) {
+    let address = lsp::uri(&file);
+    match service.opened.get(&file).copied() {
+        Some((_, version)) => {
+            service.opened.insert(file, (revision, version + 1));
+            let document = json!({"uri": address, "version": version + 1});
+            let params = json!({"textDocument": document, "contentChanges": [{"text": ""}]});
+            let text = Some((text, "/params/contentChanges/0/text"));
+            service
+                .server
+                .notify("textDocument/didChange", params, text);
+        }
+        None => {
+            service.opened.insert(file, (revision, 1));
+            let document =
+                json!({"uri": address, "languageId": language.id(), "version": 1, "text": ""});
+            let text = Some((text, "/params/textDocument/text"));
+            service.server.notify(
+                "textDocument/didOpen",
+                json!({"textDocument": document}),
+                text,
+            );
+        }
+    }
+}
+
+/// Спрашивает семантические токены текста `revision` файла `file`; прежний вопрос о них
+/// отменяется и у сервера: ответ устарел бы.
+fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
+    if service.legend.is_empty() {
+        return;
+    }
+    service.cancel(|asked| matches!(asked, Asked::Tokens(known, _) if known == file));
+    let document = json!({"textDocument": {"uri": lsp::uri(file)}});
+    let id = (service.server).request("textDocument/semanticTokens/full", document);
+    service
+        .asked
+        .insert(id, Asked::Tokens(file.to_owned(), revision));
+}
+
+/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
+pub(crate) fn send(service: &mut Service, question: Question) {
+    let (address, revision) = (lsp::uri(&question.file), question.revision);
+    let known = service.opened.get(&question.file).map(|(known, _)| *known);
+    if known != Some(revision) {
+        tell(
+            service,
+            question.file.clone(),
+            question.language,
+            revision,
+            question.text,
+        );
+    }
+    let (line, character) = question.position;
+    let position = json!({"line": line, "character": character});
+    let mut params = json!({"textDocument": {"uri": address}, "position": position});
+    // `context` - только у использований (само определение в их список не входит) и у
+    // дополнения (вид вызова: 1 - набор).
+    match question.kind {
+        Kind::Places(Places::References, ..) => {
+            params["context"] = json!({"includeDeclaration": false});
+        }
+        Kind::Complete => params["context"] = json!({"triggerKind": 1}),
+        _ => {}
+    }
+    let id = service.server.request(question.kind.method(), params);
+    let file = question.file;
+    let asked = match question.kind {
+        Kind::Places(method, at, from) => Asked::Places(file, revision, method, at, from),
+        Kind::Target(word) => Asked::Target(file, revision, word),
+        Kind::Parent(interface) => Asked::Parent(file, interface),
+        Kind::Complete => Asked::Complete(file, revision),
+        Kind::Info(word) => Asked::Info(file, revision, word),
+    };
+    service.asked.insert(id, asked);
+}
+
+/// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
+#[derive(Default)]
+pub(crate) struct Servers {
+    /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
+    pub(crate) services: HashMap<lsp::Program, Service>,
+    /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
+    /// нет) и модули, серверы которых сейчас готовятся.
+    pub(crate) provided: HashMap<usize, lsp::Program>,
+    pub(crate) providing: HashSet<usize>,
+    /// Модули, сервер которых упал сразу после запуска или не подготовился: открытие файла
+    /// его не запускает, запускают Ctrl+B, смена команды в настройках и смена проекта.
+    pub(crate) held: HashSet<usize>,
+    /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
+    pub(crate) indexed: Option<u64>,
+    /// Вопрос о местах, заданный, пока сервер языка готовился: точка списка, место вопроса,
+    /// файл и номер его текста.
+    pub(crate) wish: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
+    /// Файлы с правкой, которая уйдёт серверу после паузы набора, и срок паузы.
+    pub(crate) due: HashMap<PathBuf, Instant>,
+}
+
+impl Servers {
+    /// Запущенный сервер языка `language`.
+    pub(crate) fn of(&mut self, language: Language) -> Option<&mut Service> {
+        let command = self.provided.get(&language.module())?;
+
+        self.services.get_mut(command)
+    }
+
+    /// Запущенный сервер языка `language`, готовый к вопросам; `scan` - и закончивший первый
+    /// скан проекта.
+    pub(crate) fn ready(&mut self, language: Language, scan: bool) -> Option<&mut Service> {
+        (self.of(language)).filter(|service| service.ready && !(scan && service.scanning()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_reaches_the_server_after_the_typing_pause() {
+        let (mut app, _events) = crate::app::tests::with_tab("typed.php", "<?php\n");
+        let (typed, other) = (PathBuf::from("/p/typed.php"), PathBuf::from("/p/other.php"));
+        let now = Instant::now();
+        app.lsp.due.insert(typed.clone(), now);
+        app.lsp.due.insert(other.clone(), now + TYPING);
+        assert_eq!(app.settle_servers(now), Some(now + TYPING));
+        assert!(!app.lsp.due.contains_key(&typed) && app.lsp.due.contains_key(&other));
+        assert_eq!(app.settle_servers(now + TYPING), None);
+        assert!(app.lsp.due.is_empty());
+    }
+}

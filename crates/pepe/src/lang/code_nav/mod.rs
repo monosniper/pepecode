@@ -4,19 +4,21 @@
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use pepe_core::Cursor;
 
-use crate::lang::syntax::Language;
 use crate::text::{Phrase, Text, t};
 use crate::{
-    app::{App, Event},
+    app::App,
     lsp::language_servers::{Asked, Kind, Places, Question, Spot, ask, send},
 };
+
+mod interfaces;
+mod links;
 
 /// Ответ перехода, которому некуда вести.
 const NOTHING: &str = t(Text::NothingFound);
@@ -40,33 +42,6 @@ pub type Parent = (PathBuf, Methods);
 pub type Methods = Arc<Vec<(String, usize, usize)>>;
 
 impl App {
-    /// Спрашивает у языкового сервера место определения, реализации или использования того,
-    /// что стоит под курсором; ответ приходит событием `Served`. Новый вопрос отменяет прежний,
-    /// на который ответа ещё нет. Список нескольких мест встаёт у точки `at`, без неё - у курсора.
-    /// Ctrl+B и Ctrl+щелчок: ссылка под курсором открывается браузером, иначе - переход
-    /// к определению.
-    /// Часть пространства имён PHP под курсором открывает в дереве свой каталог.
-    pub(crate) fn follow_link(&mut self) {
-        let Some(editor) = self.tabs.get(self.active) else {
-            return;
-        };
-        let cursor = editor.cursor();
-        if let Some((_, address)) = link_at(editor, cursor) {
-            return self.open_url(&address);
-        }
-        let (buffer, file) = (editor.buffer(), editor.buffer().path());
-        let namespace = (Language::of(file) == Some(Language::Php))
-            .then(|| buffer.line(cursor.line, 0..buffer.line_len(cursor.line)))
-            .and_then(|line| namespace_at(&line, cursor.column));
-        let Some(namespace) = namespace else {
-            return self.define(Places::Definition, None);
-        };
-        match namespace_dir(self.tree.root(), file, &namespace) {
-            Some(dir) => self.show_in_tree(dir),
-            None => self.nav_tip(NOTHING),
-        }
-    }
-
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
     /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
     pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
@@ -216,209 +191,6 @@ impl App {
         true
     }
 
-    /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
-    /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
-    pub(crate) fn point_link(&mut self) {
-        let held = self.mouse.modifiers.control_key()
-            && self.mouse.hot == crate::paint::Target::Text
-            && !self.mouse.dragging
-            && !self.grepping();
-        let editor = self
-            .tabs
-            .get(self.active)
-            .filter(|_| held && self.setup.shown.is_none());
-        // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
-        let url = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at.y)?;
-            let ((start, end), address) = link_at(editor, cursor)?;
-
-            Some((
-                (editor.buffer().path().to_owned(), (cursor.line, start, end)),
-                address,
-            ))
-        });
-        if let Some((place, address)) = url {
-            self.defs.hovering = None;
-            self.cancel(|asked| matches!(asked, Asked::Target(..)));
-            if self.defs.link.as_ref() != Some(&place) {
-                (self.defs.link, self.defs.url) = (Some(place), Some(address));
-                self.aim();
-                self.redraw();
-            }
-            return;
-        }
-        if self.defs.url.take().is_some() {
-            self.defs.link = None;
-            self.aim();
-            self.redraw();
-        }
-        let editor = self
-            .shown_tab()
-            .filter(|_| held && self.setup.shown.is_none());
-        let word = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at.y)?;
-            let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
-
-            Some((cursor.line, start, end))
-        });
-        if word.map(|word| (word.0, word.1)) == self.defs.hovering {
-            return;
-        }
-        self.defs.hovering = word.map(|word| (word.0, word.1));
-        if self.defs.link.take().is_some() {
-            self.aim();
-            self.redraw();
-        }
-        let (Some(word), Some(editor)) = (word, self.shown_tab()) else {
-            return;
-        };
-        let Some(language) = self
-            .language(self.active)
-            .filter(|_| editor.buffer().is_supported())
-        else {
-            return;
-        };
-        let at = Cursor {
-            line: word.0,
-            column: word.1,
-        };
-        let question = Question::at(editor, language, Kind::Target(word), at);
-        self.cancel(|asked| matches!(asked, Asked::Target(..)));
-        // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
-        if let Some(service) = self.lsp.ready(language, true) {
-            send(service, question);
-        }
-    }
-
-    /// Щелчок по ссылке кадра с номером `index` (описания подсказки о слове или оформленного
-    /// докблока): адрес открывается браузером, имя кода из докблока ведёт к определению общим
-    /// переходом; блок остаётся оформленным.
-    pub(crate) fn open_link(&mut self, index: usize) {
-        match self.link_goal(index) {
-            Some(Goal::Page(url)) => self.open_url(&url),
-            Some(Goal::Code(from)) => {
-                let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
-                let spot = (
-                    self.mouse.at.x,
-                    self.mouse.at.y + crate::paint::line_height(scale) as f64 / 2.0,
-                );
-                self.define_at(Places::Definition, Some(spot), from);
-            }
-            Some(Goal::Lost) => self.nav_tip(NOTHING),
-            None => {}
-        }
-    }
-
-    /// Куда ведёт ссылка кадра с номером `index`: у имени кода из докблока - место имени в
-    /// тексте блока показанной вкладки.
-    pub(crate) fn link_goal(&self, index: usize) -> Option<Goal> {
-        let link = self.painter.link(index)?;
-        let web = ["http://", "https://", "file://"];
-        let Some(head) = (link.doc).filter(|_| !web.iter().any(|web| link.url.starts_with(web)))
-        else {
-            return Some(Goal::Page(link.url.clone()));
-        };
-        let from = self.shown_tab().and_then(|editor| {
-            let buffer = editor.buffer();
-            let docs = &self.known.get(buffer.path())?.docs;
-            let block = docs.blocks.iter().find(|block| block.head == head)?;
-            let lines = (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
-            let (line, column) = crate::lang::docblock::reference_at(lines, &link.url)?;
-
-            Some(Cursor {
-                line: head + line,
-                column,
-            })
-        });
-
-        Some(from.map_or(Goal::Lost, Goal::Code))
-    }
-
-    /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
-    pub(crate) fn open_url(&mut self, url: &str) {
-        match crate::platform::open(std::ffi::OsStr::new(url)) {
-            Ok(()) => self.say(Phrase::Opening(&url).to_string()),
-            Err(error) => self.fail(error),
-        }
-    }
-
-    /// Узнаёт у языкового сервера, где объявлены интерфейсы, названные классами файла `path`:
-    /// по ним у методов, реализующих метод интерфейса, встаёт знак перехода к нему. Об
-    /// интерфейсе спрашивается один раз; сервер, который не готов, спросят позже.
-    pub(crate) fn resolve(&mut self, path: &Path) {
-        self.raise(path);
-        let heirs = self.known.get(path).map(|parsed| &parsed.heirs);
-        let (Some(index), Some(heirs)) = (self.tab_of(path), heirs) else {
-            return;
-        };
-        let Some(language) = self.language(index) else {
-            return;
-        };
-        let editor = &self.tabs[index];
-        let Some(service) = self.lsp.ready(language, true) else {
-            return;
-        };
-        if !editor.buffer().is_supported() {
-            return;
-        }
-        let mut asked = Vec::new();
-        for heir in heirs {
-            let (line, column, interface) = (
-                &heir.interface.line,
-                &heir.interface.column,
-                &heir.interface_name,
-            );
-            let key = (path.to_owned(), interface.clone());
-            if self.defs.parents.contains_key(&key) || asked.contains(interface) {
-                continue;
-            }
-            asked.push(interface.clone());
-            let at = Cursor {
-                line: *line,
-                column: *column,
-            };
-            let question = Question::at(editor, language, Kind::Parent(interface.clone()), at);
-            send(service, question);
-        }
-        for interface in asked {
-            self.defs.parents.insert((path.to_owned(), interface), None);
-        }
-    }
-
-    /// Пересчитывает знаки перехода к методу интерфейса у методов файла `path` по тому, что
-    /// известно об интерфейсах его классов.
-    pub(crate) fn raise(&mut self, path: &Path) {
-        let heirs = (self.known.get(path))
-            .map(|parsed| parsed.heirs.as_slice())
-            .unwrap_or_default();
-        let ups = heirs.iter().filter_map(|heir| {
-            let (line, method, interface) =
-                (&heir.method.line, &heir.method_name, &heir.interface_name);
-            let (target, methods) = self
-                .defs
-                .parents
-                .get(&(path.to_owned(), interface.clone()))?
-                .as_ref()?;
-            let (_, row, column) = methods.iter().find(|(name, ..)| name == method)?;
-
-            Some(crate::editor::text_analysis::Up {
-                line: *line,
-                file: target.clone(),
-                at: Cursor {
-                    line: *row,
-                    column: *column,
-                },
-            })
-        });
-        let ups: Vec<_> = ups.collect();
-        let parsed = self.known.entry(path.to_owned()).or_default();
-        let mut lines: Vec<usize> = ups.iter().map(|up| up.line).collect();
-        lines.sort_unstable();
-        parsed.up_lines = std::sync::Arc::new(lines);
-        parsed.ups = ups;
-        self.redraw();
-    }
-
     /// Ответ о слове под указателем при зажатом Ctrl: `found` - определение есть. Слово
     /// становится ссылкой, если указатель с него не ушёл, а текст с тех пор не правили.
     pub(crate) fn answered_hover(
@@ -438,73 +210,6 @@ impl App {
         self.defs.link = (found && same && pointed).then_some((file, word));
         self.aim();
         self.redraw();
-    }
-
-    /// Место интерфейса `interface`, названного в файле `file`: его методы читаются в фоне,
-    /// итог приходит событием `Parented`.
-    pub(crate) fn answered_parent(
-        &mut self,
-        file: PathBuf,
-        interface: String,
-        places: Vec<(PathBuf, usize, usize)>,
-    ) {
-        let Some((target, ..)) = places.into_iter().next() else {
-            return;
-        };
-        if self.tab_of(&file).is_none() {
-            return;
-        }
-        // Файл интерфейса, уже разобранный для другого класса, с диска не читается.
-        if let Some(methods) = self.defs.declared.get(&target) {
-            let parent = (target, Arc::clone(methods));
-
-            return self.parented(file, interface, parent);
-        }
-        let proxy = self.proxy.clone();
-        proxy.spawn(move || {
-            let methods = Language::of(&target)
-                .zip(crate::infra::util::read_regular(&target, crate::infra::util::WHOLE).ok())
-                .map(|(language, text)| crate::lang::syntax::declared(language, &text));
-            let parent = (target, Arc::new(methods.unwrap_or_default()));
-            Event::Parented(file, interface, parent)
-        });
-    }
-
-    /// Файлы `paths` изменились: методы, прочитанные из них как из файлов интерфейсов,
-    /// забываются, а классы, ссылавшиеся на них, спрашивают о своих интерфейсах заново.
-    pub(crate) fn forget_declared<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
-        let stale: HashSet<&Path> = (paths.into_iter())
-            .filter(|path| self.defs.declared.remove(*path).is_some())
-            .collect();
-        if stale.is_empty() {
-            return;
-        }
-        let mut files = HashSet::new();
-        self.defs.parents.retain(|(file, _), parent| {
-            let gone =
-                (parent.as_ref()).is_some_and(|(target, _)| stale.contains(target.as_path()));
-            if gone {
-                files.insert(file.clone());
-            }
-
-            !gone
-        });
-        for file in files {
-            self.resolve(&file);
-        }
-    }
-
-    /// Методы интерфейса `interface`, названного в файле `file`, прочитаны.
-    pub(crate) fn parented(&mut self, file: PathBuf, interface: String, parent: Parent) {
-        (self.defs.declared).insert(parent.0.clone(), Arc::clone(&parent.1));
-        // Вкладку закрыли, пока файл интерфейса читался.
-        if self.tab_of(&file).is_none() {
-            return;
-        }
-        self.defs
-            .parents
-            .insert((file.clone(), interface), Some(parent));
-        self.raise(&file);
     }
 
     /// Ответ о местах определения, реализации или использования места `from` файла `file`
@@ -743,62 +448,9 @@ pub(crate) struct Defs {
     pub(crate) told: Option<Told>,
 }
 
-/// Ссылка в тексте `editor` на месте `cursor`: границы в символах строки и адрес.
-fn link_at(editor: &pepe_core::Editor, cursor: Cursor) -> Option<((usize, usize), String)> {
-    let buffer = editor.buffer();
-    let text = buffer.line(cursor.line, 0..buffer.line_len(cursor.line));
-    let (start, end) = crate::infra::url::url_at(&text, cursor.column)?;
-    let address = text.chars().skip(start).take(end - start).collect();
-
-    Some(((start, end), address))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn link_under_cursor_is_found_for_ctrl_b_and_ctrl_click() {
-        let (app, _events) = crate::app::tests::with_tab("a.md", "see https://example.com/x now");
-        let at = |column| link_at(&app.tabs[0], Cursor { line: 0, column });
-        assert_eq!(
-            at(8).map(|(_, address)| address).as_deref(),
-            Some("https://example.com/x")
-        );
-        assert!(at(1).is_none());
-    }
-
-    #[test]
-    fn interface_of_a_closed_tab_is_only_cached() {
-        let (mut app, _events) = crate::app::tests::with_tab("open.php", "<?php\n");
-        let closed = PathBuf::from("/p/closed.php");
-        let parent = (PathBuf::from("/p/Contract.php"), Arc::new(Vec::new()));
-        app.parented(closed.clone(), "Contract".into(), parent);
-        assert!(app.defs.declared.contains_key(Path::new("/p/Contract.php")));
-        assert!(app.defs.parents.is_empty() && !app.known.contains_key(&closed));
-    }
-
-    #[test]
-    fn changed_interface_file_takes_its_methods_away() {
-        let (mut app, _events) = crate::app::tests::with_tab("class.php", "<?php\n");
-        let file = app.tabs[0].buffer().path().to_owned();
-        let place = |line| crate::lang::syntax::Place { line, column: 0 };
-        app.known.entry(file.clone()).or_default().heirs = vec![crate::lang::syntax::Heir {
-            method: place(3),
-            method_name: "run".into(),
-            interface: place(1),
-            interface_name: "Contract".into(),
-        }];
-        let contract = PathBuf::from("/p/Contract.php");
-        let methods = Arc::new(vec![("run".to_owned(), 7, 4)]);
-        app.parented(file.clone(), "Contract".into(), (contract.clone(), methods));
-        assert_eq!(app.known[&file].ups.len(), 1);
-        app.forget_declared([Path::new("/p/Other.php")]);
-        assert_eq!(app.known[&file].ups.len(), 1);
-        app.forget_declared([contract.as_path()]);
-        assert!(app.known[&file].ups.is_empty() && app.defs.declared.is_empty());
-        assert!(app.defs.parents.is_empty());
-    }
 
     #[test]
     fn only_a_definition_naming_its_own_line_turns_to_references() {
