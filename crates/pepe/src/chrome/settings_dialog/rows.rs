@@ -1,7 +1,7 @@
 //! Строки разделов настроек с нынешними значениями: темы и стили карточками, языки и их
 //! серверы, подключения.
 
-use super::{Act, CHECKS, CONNECTIONS, LANGUAGES, THEMES, VIEW, at_ends};
+use super::{Act, CHECKS, CONNECTIONS, ENVIRONMENT, LANGUAGES, THEMES, VIEW, at_ends};
 use crate::text::{Phrase, Text, t};
 use crate::{app::App, search::prompt::Ask};
 use crate::{
@@ -217,6 +217,7 @@ impl App {
 
                 rows
             }
+            ENVIRONMENT => self.environment_rows(),
             _ => Vec::new(),
         }
     }

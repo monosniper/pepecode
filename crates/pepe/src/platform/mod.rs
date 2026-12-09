@@ -18,11 +18,14 @@
 //! - готовая сборка языкового сервера PHP под x86_64-linux и сверка архива `sha256sum`
 //!   (`PHPANTOM`, `sha256`).
 //!
+//! Что из этого есть на машине и как поставить недостающее - `environment::survey`.
+//!
 //! Вне модуля, но тоже только Linux: окно и буфер обмена - Wayland (`winit` с
 //! `WindowAttributesExtWayland` в `app.rs`, `smithay-clipboard`, `softbuffer` с фичей
 //! `wayland`). Программы `git`, `sh`, `env`, `curl`, `tar`, `ffmpeg` зовутся по имени из
 //! `PATH`.
 
+pub mod environment;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

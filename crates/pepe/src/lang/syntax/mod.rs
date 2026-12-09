@@ -265,6 +265,23 @@ impl Language {
         })
     }
 
+    /// Грамматики подсветки и языки, которые их берут.
+    pub fn grammars() -> Vec<(&'static str, Vec<Self>)> {
+        let mut found: Vec<(&str, Vec<Self>)> = Vec::new();
+        let languages = Self::TABLE.iter().map(|(language, _)| *language);
+        for language in languages.chain([Self::Tsx]) {
+            let Some((name, _)) = language.grammar_name() else {
+                continue;
+            };
+            match found.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, languages)) => languages.push(language),
+                None => found.push((name, vec![language])),
+            }
+        }
+
+        found
+    }
+
     /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
     /// самой грамматики.
     fn grammar(self) -> Result<(tree_sitter::Language, [String; 2]), String> {

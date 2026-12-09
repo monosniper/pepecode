@@ -67,6 +67,8 @@ pub enum Event {
     Step(usize),
     /// Текст отчёта о подключениях.
     Connected(String),
+    /// Итог проверки окружения.
+    Surveyed(Vec<crate::platform::environment::Need>),
     /// Файлы, изменённые от ревизии просмотра.
     Reviewed(Vec<Hit>),
     /// Строки файла, изменённые от ревизии просмотра.
@@ -148,6 +150,7 @@ pub(crate) fn finished(event: &Event) -> Option<Work> {
         Event::Viewed(_) => Some(Work::Viewing),
         Event::Switched(_) => Some(Work::Switching),
         Event::Connected(_) => Some(Work::Connecting),
+        Event::Surveyed(_) => Some(Work::Surveying),
         Event::Video(..) => Some(Work::Framing),
         Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
         Event::Filed(Ok(file_ops::Filed::Carried { copy: true, .. })) => Some(Work::Copying),

@@ -110,7 +110,7 @@ impl App {
         match self.mouse.hot {
             paint::Target::Link(index) => return self.open_link(index),
             paint::Target::Modal(spot) => return self.modal_click(spot, event_loop),
-            paint::Target::Notice => return self.open_log(),
+            paint::Target::Notice => return self.notice_click(),
             _ => {}
         }
         match self.mouse.zone {

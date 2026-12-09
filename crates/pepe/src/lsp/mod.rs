@@ -31,6 +31,10 @@ use crate::{
     lang::syntax::Language,
 };
 
+/// PHPantom и сценарий typescript-language-server в каталоге серверов редактора.
+pub const PHPANTOM_BIN: &str = "phpantom/phpantom_lsp";
+pub const TYPESCRIPT_SCRIPT: &str =
+    "typescript/node_modules/typescript-language-server/lib/cli.mjs";
 /// Сколько ждать скачивания и установки языкового сервера.
 const INSTALL: Duration = Duration::from_secs(600);
 /// Уведомление сервера об ошибках в файле.
@@ -235,7 +239,7 @@ fn phpantom(home: &Path, servers: &Path) -> Result<Program, String> {
         return Ok(vec![found.into()]);
     }
     let place = servers.join("phpantom");
-    let binary = place.join("phpantom_lsp");
+    let binary = servers.join(PHPANTOM_BIN);
     if !binary.is_file() {
         let failed = |why: String| Phrase::PhpServerNotInstalled(&why).to_string();
         fs::create_dir_all(&place).map_err(|error| failed(error.to_string()))?;
@@ -280,7 +284,7 @@ fn fetch(archive: &Path) -> Result<(), String> {
 /// typescript-language-server: ставится через npm в каталог серверов, запускается node.
 fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
     let prefix = servers.join("typescript");
-    let script = prefix.join("node_modules/typescript-language-server/lib/cli.mjs");
+    let script = servers.join(TYPESCRIPT_SCRIPT);
     let node = tool("node", home).ok_or(t(text::Text::NeedNode))?;
     // Модули javascript и typescript ставят один сервер в один каталог: установки идут по
     // одной, вторая находит готовый. Подготовку серверов других языков замок не держит.
