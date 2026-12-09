@@ -38,7 +38,7 @@ impl App {
         };
         let path = editor.buffer().path();
 
-        self.setup.shown.is_none()
+        !self.chrome.setup_shown()
             && self.question().is_none()
             && !Self::is_script(path)
             && viewers::ViewKind::of(path).edits_text()
@@ -64,7 +64,7 @@ impl App {
     #[must_use]
     pub(crate) fn apply(&mut self, command: Command, follow: Follow) -> bool {
         // Под модалкой настроек текст не правится и не движется.
-        if self.setup.shown.is_some() || (command.changes_text() && !self.editable()) {
+        if self.chrome.setup_shown() || (command.changes_text() && !self.editable()) {
             return false;
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.

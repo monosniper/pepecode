@@ -353,7 +353,7 @@ impl App {
             self.proxy.clone(),
             self.find.grep.latest.clone(),
         );
-        let enabled = self.settings.languages;
+        let enabled = self.chrome.settings().languages;
         crate::infra::guard::spawn("поиск по проекту", move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || !latest.is_current(id);

@@ -99,7 +99,7 @@ impl App {
         if self.grepping() {
             return self.close_completion();
         }
-        let open = self.menu.as_ref().is_some_and(|menu| menu.completing());
+        let open = self.chrome.menu().is_some_and(|menu| menu.completing());
         let Some(editor) = self
             .tabs
             .get(self.tabs.active())
@@ -120,7 +120,7 @@ impl App {
         let asked = self.ask_completion();
         // Пока ответа нет, открытый список сужается по набранному; без сервера варианты -
         // слова файла.
-        let mut items = match self.menu.take() {
+        let mut items = match self.chrome.take_menu() {
             Some(Menu {
                 kind: Kind::Completion(completing),
                 ..
@@ -147,7 +147,7 @@ impl App {
             return;
         }
         // Открытое за это время меню другого вида ответ не затирает.
-        if self.menu.as_ref().is_some_and(|menu| !menu.completing()) {
+        if self.chrome.menu().is_some_and(|menu| !menu.completing()) {
             return;
         }
         let typing = Typing::of(editor);
@@ -191,7 +191,8 @@ impl App {
         let line = cursor.line;
         // Ждущий ответ сервера ещё может открыть список: вопрос не отменяется.
         if items.is_empty() {
-            if self.menu.take_if(|menu| menu.completing()).is_some() {
+            if self.chrome.menu().is_some_and(Menu::completing) {
+                self.chrome.take_menu();
                 self.redraw();
             }
             return;
@@ -209,12 +210,16 @@ impl App {
             items,
             typed: prefix,
         };
-        self.menu = Some(Menu::completion(at, completing, &self.settings.theme));
+        self.chrome.put_menu(Menu::completion(
+            at,
+            completing,
+            &self.chrome.settings().theme,
+        ));
         self.redraw();
     }
 
     pub(crate) fn close_completion(&mut self) {
-        if self.menu.as_ref().is_some_and(Menu::completing) {
+        if self.chrome.menu().is_some_and(Menu::completing) {
             self.close_menu();
         }
     }
@@ -223,11 +228,11 @@ impl App {
     /// клавиша идёт в текст как обычно: буква слова и Backspace оставляют список открытым,
     /// и он сужается по набранному, остальные его закрывают.
     pub(crate) fn completion_key(&mut self, key: &Key, plain: bool) -> bool {
-        let Some(mut menu) = self.menu.take() else {
+        let Some(mut menu) = self.chrome.take_menu() else {
             return false;
         };
         let Kind::Completion(completing) = &mut menu.kind else {
-            self.menu = Some(menu);
+            self.chrome.put_menu(menu);
 
             return false;
         };
@@ -247,30 +252,30 @@ impl App {
                 return true;
             }
             Pick::Keep => {
-                self.menu = Some(menu);
+                self.chrome.put_menu(menu);
 
                 return true;
             }
             Pick::Narrow => {
-                self.menu = Some(menu);
+                self.chrome.put_menu(menu);
 
                 return false;
             }
             Pick::Drop => {
-                self.menu = Some(menu);
+                self.chrome.put_menu(menu);
                 self.close_menu();
 
                 return true;
             }
             Pick::Close => {
-                self.menu = Some(menu);
+                self.chrome.put_menu(menu);
                 self.close_menu();
 
                 return false;
             }
         };
         menu.scroll.show(menu.picked, crate::chrome::menu::FEW);
-        self.menu = Some(menu);
+        self.chrome.put_menu(menu);
         self.redraw();
 
         true
@@ -573,10 +578,10 @@ mod tests {
             items: Vec::new(),
             typed: "fo".into(),
         };
-        app.menu = Some(Menu::completion(
+        app.chrome.put_menu(Menu::completion(
             (0.0, 0.0),
             completing,
-            &app.settings.theme,
+            &app.chrome.settings().theme,
         ));
 
         app
@@ -590,20 +595,20 @@ mod tests {
     fn every_way_of_closing_completion_cancels_the_question() {
         let mut app = completing();
         app.close_menu();
-        assert!(app.menu.is_none() && !asking(&app));
+        assert!(app.chrome.menu().is_none() && !asking(&app));
         // Повторное нажатие на место, открывшее список.
         let mut app = completing();
         app.mouse.hot = crate::paint::Target::Footer;
-        app.opener = Some((
+        app.chrome.set_opener(
             crate::chrome::toggle_buttons::Source::Footer,
             crate::chrome::toggle_buttons::Opened::Menu,
-        ));
+        );
         app.toggling(|_| panic!("нажатие не должно сработать"));
-        assert!(app.menu.is_none() && !asking(&app));
+        assert!(app.chrome.menu().is_none() && !asking(&app));
         // Окошко поверх списка.
         let mut app = completing();
         app.ask_trash(PathBuf::from("/x"), false);
-        assert!(app.menu.is_none() && !asking(&app));
+        assert!(app.chrome.menu().is_none() && !asking(&app));
         // Другое меню вместо списка.
         let mut app = completing();
         app.open_menu();

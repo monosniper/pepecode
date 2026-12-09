@@ -156,7 +156,7 @@ impl App {
             id,
         };
         let mut menu = Menu::new((x.max(0.0), y.max(0.0)), rows, kind);
-        menu.hidden = self.usages_hidden;
+        menu.hidden = self.chrome.usages_hidden;
         self.show_menu(menu);
     }
 
@@ -175,7 +175,7 @@ impl App {
             })
             .collect();
         let (places, name) = (places.to_vec(), name.chars().count());
-        let enabled = self.settings.languages;
+        let enabled = self.chrome.settings.languages;
         self.proxy.clone().spawn(move || {
             let mut files: std::collections::HashMap<PathBuf, Option<String>> = Default::default();
             let lines = (places.iter().zip(known).enumerate())
@@ -200,7 +200,7 @@ impl App {
 
     /// Строки кода мест списка `id` прочитаны: встают в список, если он ещё открыт.
     pub(crate) fn place_lines(&mut self, id: u64, lines: Vec<PlaceLine>) {
-        if let Some(menu) = &mut self.menu
+        if let Some(menu) = &mut self.chrome.menu
             && matches!(menu.kind, Kind::Places { id: open, .. } if open == id)
         {
             menu.place_lines(lines);
@@ -224,9 +224,9 @@ impl App {
     /// Скрывает или возвращает в списке использований места вида `bit` (`USAGES`); выбор
     /// помнится до закрытия редактора.
     pub(super) fn toggle_usage(&mut self, bit: usize) {
-        if let Some(menu) = &mut self.menu {
+        if let Some(menu) = &mut self.chrome.menu {
             menu.hidden ^= 1 << bit;
-            self.usages_hidden = menu.hidden;
+            self.chrome.usages_hidden = menu.hidden;
             menu.refilter();
             self.redraw();
         }

@@ -14,16 +14,18 @@ impl App {
     /// Стили подсветки для экрана настроек: карточка - фон темы и образец кода цветами стиля.
     /// Собираются на смену темы, а не на каждый кадр экрана.
     pub(super) fn card_styles(&mut self) {
-        let now = &self.settings;
-        if (self.setup.style_cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
+        let now = &self.chrome.settings;
+        if (self.chrome.setup.style_cards.as_ref())
+            .is_none_or(|(theme, _)| *theme != now.theme_name)
+        {
             let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-            self.setup.style_cards = Some((now.theme_name.clone(), cards));
+            self.chrome.setup.style_cards = Some((now.theme_name.clone(), cards));
         }
     }
 
     /// Строки раздела `section` с нынешними значениями.
     pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<Act>> {
-        let now = &self.settings;
+        let now = &self.chrome.settings;
         let row = |label: &str, caption: &str, control, act| Field {
             label: label.to_owned(),
             caption: caption.to_owned(),
@@ -73,7 +75,7 @@ impl App {
                     });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
-                let palettes = (self.setup.style_cards.as_ref())
+                let palettes = (self.chrome.setup.style_cards.as_ref())
                     .filter(|(theme, _)| *theme == now.theme_name)
                     .map_or_else(Vec::new, |(_, cards)| cards.clone());
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
@@ -156,9 +158,9 @@ impl App {
                         Act::Connectors,
                     ),
                 ];
-                if !self.setup.report.is_empty() {
+                if !self.chrome.setup.report.is_empty() {
                     rows.push(group(t(Text::Report), ""));
-                    rows.extend(self.setup.report.iter().map(|line| note(line)));
+                    rows.extend(self.chrome.setup.report.iter().map(|line| note(line)));
                 }
 
                 rows

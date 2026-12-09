@@ -1,0 +1,156 @@
+//! Состояние обвязки окна: действующие настройки и их экран, всплывающий список, модальное
+//! окошко и его сдвиг, место, открывшее открытое, скрытые виды мест.
+
+use winit::dpi::PhysicalPosition;
+
+use crate::chrome::{
+    menu::Menu,
+    modal::{Modal, Moving},
+    settings::Settings,
+    settings_dialog::Setup,
+    toggle_buttons::{Opened, Source},
+};
+use crate::editor::pointer::Clicks;
+
+pub(crate) struct Chrome {
+    /// Настройки, которые сейчас действуют.
+    pub(super) settings: Settings,
+    /// Экран настроек и запись файла настроек.
+    pub(super) setup: Setup,
+    /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
+    pub(super) menu: Option<Menu>,
+    /// Модальное окошко окна: несохранённые правки, удаление в корзину.
+    pub(super) modal: Option<Modal>,
+    /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
+    pub(super) dialog_shift: (f32, f32),
+    /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
+    pub(super) opener: Option<(Source, Opened)>,
+    /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
+    pub(super) usages_hidden: u8,
+    /// Окошко, которое тянут за шапку, и прошлая точка указателя.
+    pub(super) moving: Option<(Moving, PhysicalPosition<f64>)>,
+    /// Нажатия по шапке окошка: двойное возвращает его на место.
+    pub(super) head_clicks: Clicks<Moving>,
+}
+
+impl Chrome {
+    pub(crate) fn new(settings: Settings) -> Self {
+        Self {
+            settings,
+            setup: Setup::default(),
+            menu: None,
+            modal: None,
+            dialog_shift: (0.0, 0.0),
+            opener: None,
+            usages_hidden: 0,
+            moving: None,
+            head_clicks: Clicks::default(),
+        }
+    }
+
+    pub(crate) fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_mut(&mut self) -> &mut Settings {
+        &mut self.settings
+    }
+
+    /// Открыт экран настроек.
+    pub(crate) fn setup_shown(&self) -> bool {
+        self.setup.shown.is_some()
+    }
+
+    /// Раздел и строка открытого экрана настроек.
+    pub(crate) fn setup_place(&self) -> Option<(usize, usize)> {
+        self.setup.shown
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_setup(&mut self, shown: Option<(usize, usize)>) {
+        self.setup.shown = shown;
+    }
+
+    /// Экран настроек закрывается.
+    pub(crate) fn hide_setup(&mut self) {
+        self.setup.shown = None;
+    }
+
+    /// Верхняя строка прокрутки экрана настроек.
+    pub(crate) fn setup_top(&self) -> f64 {
+        self.setup.scroll.top()
+    }
+
+    /// Сдвиг окна настроек от места посреди.
+    pub(crate) fn setup_shift(&self) -> (f32, f32) {
+        self.setup.shift
+    }
+
+    /// Окно настроек нарисовано со сдвигом `shift`, подправленным под окно.
+    pub(crate) fn setup_drawn(&mut self, shift: (f32, f32)) {
+        self.setup.shift = shift;
+    }
+
+    /// Запись вкладок ждёт конца записи настроек: обе пишут файл настроек.
+    pub(crate) fn save_after_tuning(&mut self, only: crate::files::save_and_close::Scope) {
+        self.setup.save_after = Some(only);
+    }
+
+    /// Запись вкладок, ждавшая конца записи настроек.
+    pub(crate) fn take_save_after(&mut self) -> Option<crate::files::save_and_close::Scope> {
+        self.setup.save_after.take()
+    }
+
+    /// Пришёл отчёт о подключениях для экрана настроек.
+    pub(crate) fn connections_reported(&mut self, report: &str) {
+        self.setup.report = report.lines().map(str::to_owned).collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_opener(&mut self, source: Source, opened: Opened) {
+        self.opener = Some((source, opened));
+    }
+
+    pub(crate) fn menu(&self) -> Option<&Menu> {
+        self.menu.as_ref()
+    }
+
+    pub(crate) fn menu_mut(&mut self) -> Option<&mut Menu> {
+        self.menu.as_mut()
+    }
+
+    /// Забирает открытый список на правку; вернуть - `put_menu`.
+    pub(crate) fn take_menu(&mut self) -> Option<Menu> {
+        self.menu.take()
+    }
+
+    /// Ставит список, не закрывая прежний: его забрали `take_menu` или его нет.
+    pub(crate) fn put_menu(&mut self, menu: Menu) {
+        self.menu = Some(menu);
+    }
+
+    pub(crate) fn modal_shown(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    /// Окошко тянут за шапку.
+    pub(crate) fn moving(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    /// Кнопку мыши отпустили: окошко больше не тянут. `true` - тянули.
+    pub(crate) fn stop_moving(&mut self) -> bool {
+        self.moving.take().is_some()
+    }
+
+    /// Сдвиг окошка от места посреди.
+    pub(crate) fn dialog_shift(&self) -> (f32, f32) {
+        self.dialog_shift
+    }
+
+    /// Окошко нарисовано со сдвигом `shift`, подправленным под окно; окошка нет - сдвиг пропадает.
+    pub(crate) fn dialog_drawn(&mut self, shift: (f32, f32)) {
+        self.dialog_shift = shift;
+    }
+}

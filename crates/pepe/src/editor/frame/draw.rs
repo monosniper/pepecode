@@ -101,7 +101,7 @@ impl App {
         };
         let (status, welcome) = (self.status_line(), self.is_welcome());
         let status_input = self.status_prompt().is_some();
-        let setup = (self.setup.shown).map(|(section, row)| {
+        let setup = self.chrome.setup_place().map(|(section, row)| {
             (
                 section,
                 row,
@@ -129,7 +129,7 @@ impl App {
         let window_modal = self.modal_view();
         // Закрытое окошко забывает, куда его сдвигали.
         if window_modal.is_none() && question.is_none() {
-            self.dialog_shift = (0.0, 0.0);
+            self.chrome.dialog_drawn((0.0, 0.0));
         }
         let grepping = self.grepping();
         let modal = self.listing_modal();
@@ -255,13 +255,14 @@ impl App {
         if let Some((input, counter)) = finding {
             self.painter.findbar(&mut pane, scale, input, counter);
         }
-        if let Some(menu) = self.menu.as_ref().filter(|menu| !menu.window) {
+        if let Some(menu) = self.chrome.menu().filter(|menu| !menu.window) {
             menu::paint_menu(&mut self.painter, &mut pane, scale, menu);
         }
         let shown = editor.map(|editor| editor.buffer().path());
         let info = (self.hint.info.as_ref())
-            .filter(|info| Some(info.file.as_path()) == shown && self.menu.is_none());
-        let tip = (self.problems.tip.as_ref()).filter(|_| self.menu.is_none() && editor.is_some());
+            .filter(|info| Some(info.file.as_path()) == shown && self.chrome.menu().is_none());
+        let tip = (self.problems.tip.as_ref())
+            .filter(|_| self.chrome.menu().is_none() && editor.is_some());
         hover::paint_info(&mut self.painter, &mut pane, scale, (info, tip), info_at);
         if let Some((text, at)) = told {
             self.painter.point_tip(&mut pane, scale, at, &text);
@@ -517,14 +518,15 @@ impl App {
                 section: *section,
                 rows,
                 picked: *row,
-                scroll: self.setup.scroll.top() as f32,
+                scroll: self.chrome.setup_top() as f32,
                 file,
                 editing: (self.find.prompt.as_ref())
                     .filter(|prompt| prompt.ask == Ask::Gitlab)
                     .map(|prompt| prompt.field.input()),
-                shift: self.setup.shift,
+                shift: self.chrome.setup_shift(),
             };
-            self.setup.shift = self.painter.form_modal(&mut whole, scale, &form);
+            let shift = self.painter.form_modal(&mut whole, scale, &form);
+            self.chrome.setup_drawn(shift);
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
@@ -553,7 +555,7 @@ impl App {
             self.painter.branches(&mut below, scale, view);
         }
         // Меню над панелью и вкладками - поверх всего окна.
-        if let Some(menu) = self.menu.as_ref().filter(|menu| menu.window) {
+        if let Some(menu) = self.chrome.menu().filter(|menu| menu.window) {
             menu::paint_menu(&mut self.painter, &mut whole, scale, menu);
         }
         if let Some((index, at)) = self.tabs.glide.ghost
@@ -571,12 +573,14 @@ impl App {
         }
         // Вопрос о файле - поверх всего окна, и над настройками.
         if let Some(question) = &question {
-            self.dialog_shift =
-                question.paint(&mut self.painter, &mut whole, scale, self.dialog_shift);
+            let shift = self.chrome.dialog_shift();
+            let shift = question.paint(&mut self.painter, &mut whole, scale, shift);
+            self.chrome.dialog_drawn(shift);
         }
         if let Some(modal) = &window_modal {
-            self.dialog_shift =
-                modal.paint(&mut self.painter, &mut whole, scale, self.dialog_shift);
+            let shift = self.chrome.dialog_shift();
+            let shift = modal.paint(&mut self.painter, &mut whole, scale, shift);
+            self.chrome.dialog_drawn(shift);
         }
         frame.present()?;
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.

@@ -138,7 +138,7 @@ impl App {
         match next {
             // Идущая запись настроек и запись вкладок затёрли бы одна другую в файле настроек:
             // вкладки ждут события `Tuned`.
-            Next::Save(only) if self.busy.has(Work::Tuning) => self.setup.save_after = Some(only),
+            Next::Save(only) if self.busy.has(Work::Tuning) => self.chrome.save_after_tuning(only),
             Next::Save(only) => {
                 self.begin(Work::Saving);
                 let chosen = |editor: &Editor| {

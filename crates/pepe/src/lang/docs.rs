@@ -78,7 +78,7 @@ impl App {
         if index >= self.tabs.len() || !self.documented(index) {
             return;
         }
-        let zoom = self.settings.code_zoom().to_bits();
+        let zoom = self.chrome.settings().code_zoom().to_bits();
         let editor = &mut self.tabs[index];
         let revision = editor.buffer().revision();
         let known = self.known.entry(editor.buffer().path().to_owned());

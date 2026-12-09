@@ -69,7 +69,7 @@ impl App {
         };
         let path = editor.buffer().path();
         self.checks
-            .soon(&self.settings.checks, path, Instant::now());
+            .soon(&self.chrome.settings().checks, path, Instant::now());
     }
 
     /// Набор в файлах `paths` затих: они проверяются одним заданием, правленые - по копии
@@ -91,7 +91,7 @@ impl App {
     /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
     /// области, теряют замечания.
     pub(crate) fn check_scope(&mut self) {
-        if self.settings.checks.is_empty() || !self.has_project() {
+        if self.chrome.settings().checks.is_empty() || !self.has_project() {
             return;
         }
         let dirty: Vec<Target> = (self.tabs.iter())
@@ -110,10 +110,10 @@ impl App {
         self.checks.generation += 1;
         let job = Job {
             root: self.files.tree().root().to_owned(),
-            checks: self.settings.checks.clone(),
+            checks: self.chrome.settings().checks.clone(),
             targets,
             whole,
-            lines_only: !self.settings.whole_project,
+            lines_only: !self.chrome.settings().whole_project,
             generation: self.checks.generation,
         };
         let proxy = self.proxy.clone();

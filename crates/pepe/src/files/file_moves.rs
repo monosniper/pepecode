@@ -779,7 +779,7 @@ mod tests {
         app.files.tree.select(0);
         app.files.tree.flip(1);
         app.mouse.hot = Target::Row(1);
-        let actions = |app: &App| match app.menu.as_ref().map(|menu| &menu.kind) {
+        let actions = |app: &App| match app.chrome.menu().map(|menu| &menu.kind) {
             Some(Kind::Tree(actions)) => actions.clone(),
             _ => Vec::new(),
         };

@@ -273,7 +273,7 @@ impl App {
     /// Место открытого списка под указателем.
     pub(crate) fn menu_spot(&self) -> Option<paint::PopupSpot> {
         match self.mouse.hot {
-            paint::Target::Popup(spot) if self.menu.is_some() => Some(spot),
+            paint::Target::Popup(spot) if self.chrome.menu.is_some() => Some(spot),
             _ => None,
         }
     }
@@ -288,7 +288,8 @@ impl App {
 
     /// Указатель над открытым списком.
     pub(crate) fn over_menu(&self) -> bool {
-        self.menu.is_some() && (self.menu_spot().is_some() || self.mouse.zone == paint::Zone::Float)
+        self.chrome.menu.is_some()
+            && (self.menu_spot().is_some() || self.mouse.zone == paint::Zone::Float)
     }
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
@@ -299,7 +300,7 @@ impl App {
         (physical, repeat): (winit::keyboard::PhysicalKey, bool),
     ) {
         let held = self.mouse.modifiers.control_key() || self.mouse.modifiers.alt_key();
-        let Some(menu) = &mut self.menu else {
+        let Some(menu) = &mut self.chrome.menu else {
             return;
         };
         // Цифра в списке использований переключает вид мест, а не набирается.
@@ -324,7 +325,7 @@ impl App {
                 _ if repeat => {}
                 Kind::Projects(_) => self.forget_menu_row(picked),
                 _ => {
-                    if let Some(menu) = self.menu.take() {
+                    if let Some(menu) = self.chrome.menu.take() {
                         self.choose_item(menu, None, false);
                     }
                 }
@@ -355,7 +356,7 @@ impl App {
             _ if let Some(picked) = moved => menu.picked = picked,
             _ if enter => {
                 let aside = self.mouse.modifiers.shift_key();
-                if let Some(menu) = self.menu.take() {
+                if let Some(menu) = self.chrome.menu.take() {
                     self.choose_item(menu, None, aside);
                 }
                 return;
@@ -393,7 +394,7 @@ impl App {
 
             return false;
         }
-        if let Some(menu) = self.menu.take() {
+        if let Some(menu) = self.chrome.menu.take() {
             self.choose_item(menu, row, self.mouse.modifiers.shift_key());
         }
 
@@ -403,14 +404,15 @@ impl App {
     /// Открывает список `menu` вместо открытого.
     fn show_menu(&mut self, menu: Menu) {
         self.drop_menu();
-        self.menu = Some(menu);
+        self.chrome.menu = Some(menu);
         self.redraw();
     }
 
     /// Закрывает открытый список любым путём; место, открывшее его, забывается.
     pub(crate) fn close_menu(&mut self) {
         if self.drop_menu() {
-            self.opener
+            self.chrome
+                .opener
                 .take_if(|(_, opened)| *opened == crate::chrome::toggle_buttons::Opened::Menu);
             self.redraw();
         }
@@ -419,7 +421,7 @@ impl App {
     /// Убирает открытый список; у списка дополнения ответ сервера на прежний вопрос его уже
     /// не откроет. `true` - список был.
     fn drop_menu(&mut self) -> bool {
-        let Some(menu) = self.menu.take() else {
+        let Some(menu) = self.chrome.menu.take() else {
             return false;
         };
         if menu.completing() {

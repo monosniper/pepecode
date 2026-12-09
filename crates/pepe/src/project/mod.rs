@@ -54,7 +54,8 @@ impl App {
             .collect();
         self.drop_tabs(&all);
         self.tabs.reset_panes();
-        (self.find.listing, self.setup.shown) = (false, None);
+        self.find.listing = false;
+        self.chrome.hide_setup();
         self.history.clear();
         self.painter.forget_rows();
         self.open_project(root);
@@ -354,7 +355,7 @@ mod tests {
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
             // Выбор - на соседней строке.
             assert_eq!(app.session.picked, 2);
-            assert!(app.menu.is_none());
+            assert!(app.chrome.menu().is_none());
         }
         // Меню проекта: Delete и крестик строки, меню остаётся открытым со своими строками.
         for delete in [true, false] {
@@ -367,16 +368,16 @@ mod tests {
                 crate::chrome::menu::Kind::Projects(projects),
             );
             menu.picked = 1;
-            app.menu = Some(menu);
+            app.chrome.put_menu(menu);
             match delete {
                 true => key(&mut app, NamedKey::Delete),
                 false => app.forget_menu_row(1),
             }
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
-            let menu = app.menu.as_ref().unwrap();
+            let menu = app.chrome.menu().unwrap();
             assert_eq!((menu.count(), menu.picked), (3, 1));
             // Delete на строке "Открыть папку…" ничего не убирает.
-            app.menu.as_mut().unwrap().picked = 2;
+            app.chrome.menu_mut().unwrap().picked = 2;
             key(&mut app, NamedKey::Delete);
             assert_eq!(listed(&app).len(), 2);
         }

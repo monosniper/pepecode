@@ -226,8 +226,8 @@ impl App {
         self.find.grep.mark_stale();
         // Свои проверки: изменившиеся файлы, а при появлении, пропаже файла или смене индекса
         // git в области изменённых файлов - вся область.
-        if !self.settings.checks.is_empty() {
-            if sorted.scope && !self.settings.whole_project {
+        if !self.chrome.settings().checks.is_empty() {
+            if sorted.scope && !self.chrome.settings().whole_project {
                 self.check_scope();
             } else {
                 // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.

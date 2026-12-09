@@ -27,7 +27,7 @@ impl App {
     pub(crate) fn warm(&mut self, language: Language) {
         let module = language.module();
         if !self.has_project()
-            || !self.settings.languages[module]
+            || !self.chrome.settings().languages[module]
             || self.lsp.providing.contains(&module)
             || self.lsp.held.contains(&module)
         {
@@ -37,7 +37,10 @@ impl App {
             return self.serve(&command, module);
         }
         self.lsp.providing.insert(module);
-        let (custom, proxy) = (self.settings.servers[module].clone(), self.proxy.clone());
+        let (custom, proxy) = (
+            self.chrome.settings().servers[module].clone(),
+            self.proxy.clone(),
+        );
         self.begin(Work::Providing);
         proxy.spawn(move || Event::Provided(module, lsp::provide(module, &custom)));
     }
@@ -84,7 +87,7 @@ impl App {
     pub(crate) fn serve(&mut self, command: &[std::ffi::OsString], module: usize) {
         if command.is_empty()
             || self.lsp.services.contains_key(command)
-            || !self.settings.languages[module]
+            || !self.chrome.settings().languages[module]
         {
             return;
         }
@@ -298,7 +301,7 @@ mod tests {
         app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         // Своя команда: подготовка ничего не ставит.
-        app.settings.servers[php] = "true".into();
+        app.chrome.settings_mut().servers[php] = "true".into();
         app.provided(php, Err("нет сети".into()));
         app.warm(Language::Php);
         assert!(app.lsp.providing.is_empty());

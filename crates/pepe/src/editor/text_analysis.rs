@@ -16,7 +16,7 @@ impl App {
     pub(crate) fn language(&self, index: usize) -> Option<Language> {
         let buffer = self.tabs.list[index].buffer();
         let language = Language::of(buffer.path())
-            .filter(|language| self.settings.languages[language.module()]);
+            .filter(|language| self.chrome.settings().languages[language.module()]);
 
         language.filter(|language| buffer.len_bytes() <= language.limit())
     }

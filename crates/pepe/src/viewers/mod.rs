@@ -314,7 +314,7 @@ impl App {
     /// Открывает видео показанной вкладки внешним плеером: кнопка на кадре и кнопка полосы.
     /// Под меню и вопросом о файле не срабатывает. `true` - плеер запускается.
     pub(crate) fn play_shown(&mut self) -> bool {
-        if self.menu.is_some() || self.question().is_some() {
+        if self.chrome.menu().is_some() || self.question().is_some() {
             return false;
         }
         let Some(path) = self.shown_path().filter(|path| self.playable(path)) else {
@@ -376,7 +376,8 @@ mod tests {
         assert!(!app.play_shown());
         let (mut app, _events) = crate::app::tests::with_tab("a.mp4", "a");
         // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.
-        app.menu = Some(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
+        app.chrome
+            .put_menu(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
         app.mouse.hot = paint::Target::Play;
         assert!(!app.picture_press());
         app.mouse.hot = paint::Target::Bar(BarButton::Player);

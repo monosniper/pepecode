@@ -202,9 +202,8 @@ impl App {
         if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
         }
-        if done == Some(Work::Saving) && !self.setup.pending.is_empty() {
-            let pending = std::mem::take(&mut self.setup.pending);
-            self.store_all(pending);
+        if done == Some(Work::Saving) {
+            self.store_pending();
         }
         match event {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
@@ -227,7 +226,7 @@ impl App {
             Event::Resumed(resume) => return self.resume(resume),
             Event::Tuned(written) => {
                 self.tuned(written);
-                if let Some(only) = self.setup.save_after.take() {
+                if let Some(only) = self.chrome.take_save_after() {
                     self.follow(Next::Save(only), event_loop);
                 }
                 return;
@@ -254,9 +253,7 @@ impl App {
                 self.review.viewing = None;
                 return self.fail(error);
             }
-            Event::Connected(report) => {
-                self.setup.report = report.lines().map(str::to_owned).collect()
-            }
+            Event::Connected(report) => self.chrome.connections_reported(&report),
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => return self.stamped(path, stamp),

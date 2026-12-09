@@ -86,7 +86,7 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let (command, root) = (self.settings.claude.clone(), root.to_owned());
+        let (command, root) = (self.chrome.settings().claude.clone(), root.to_owned());
         self.proxy
             .clone()
             .spawn(move || Event::Launched(script, chat::prepare(&command, &root, &session)));
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn new_chat_starts_only_after_its_script_is_shown() {
         let (mut app, events) = headless();
-        app.settings.claude = "/nonexistent/claude".into();
+        app.chrome.settings_mut().claude = "/nonexistent/claude".into();
         let dir = crate::infra::util::TempDir::new("talk");
         let script = dir.join("chat.md");
         fs::write(&script, "# чат\n").unwrap();

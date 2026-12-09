@@ -47,7 +47,7 @@ impl App {
         // Окошки посреди редактора листаются и над своей поверхностью, и над редактором вокруг.
         let pane = matches!(self.mouse.zone, Zone::Pane | Zone::Float);
         let long_menu =
-            (self.menu.as_ref()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
+            (self.chrome.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
         let zone = self.mouse.zone;
         let view = (self.tabs.list.get(self.pane_under()))
             .and_then(|editor| self.viewers.view(editor.buffer().path()));
@@ -58,7 +58,7 @@ impl App {
         let other_tabs = zone == Zone::Other && self.over_other_tabs();
         match zone {
             // Модалка настроек листается и над затемнением.
-            _ if self.setup.shown.is_some() => WheelTarget::Setup,
+            _ if self.chrome.setup_shown() => WheelTarget::Setup,
             _ if self.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu && self.over_menu() => WheelTarget::Menu,
             _ if self.listing_modal() && pane => WheelTarget::Hits,
@@ -130,7 +130,7 @@ impl App {
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);
-                if let Some(menu) = &mut self.menu
+                if let Some(menu) = self.chrome.menu_mut()
                     && menu.scroll.wheel(
                         wheel,
                         Instant::now(),

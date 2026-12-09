@@ -16,7 +16,7 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 use crate::app::{Event, Proxy};
 use crate::{
     chat::chats,
-    chrome::{busy, menu, modal, settings, settings_dialog, status, toggle_buttons},
+    chrome::{busy, settings, status},
     editor::{jump, layout, pointer, text_analysis},
     files::{file_ops, save_and_close},
     infra::clipboard::Clipboard,
@@ -108,19 +108,11 @@ pub(crate) struct App {
     pub(crate) syntax: Option<Sender<Request>>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     pub(crate) known: HashMap<PathBuf, text_analysis::Known>,
-    /// Настройки, которые сейчас действуют.
-    pub(crate) settings: settings::Settings,
-    /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
-    pub(crate) menu: Option<menu::Menu>,
-    /// Экран настроек и запись файла настроек.
-    pub(crate) setup: settings_dialog::Setup,
+    /// Обвязка окна: настройки и их экран, всплывающий список, модальное окошко.
+    pub(crate) chrome: crate::chrome::Chrome,
     /// Просмотрщики: виды вкладок без текста, кадр анимации, предпросмотр справа.
     pub(crate) viewers: viewers::Viewers,
     pub(crate) surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
-    pub(crate) opener: Option<(toggle_buttons::Source, toggle_buttons::Opened)>,
-    /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
-    pub(crate) usages_hidden: u8,
     /// Панель файлов: дерево проекта, фокус клавиш, прокрутка, протяжка строк.
     pub(crate) files: crate::files::Files,
     /// Вкладки: открытые файлы, показанная, панели, ряды полосы и прокрутка текста.
@@ -132,10 +124,6 @@ pub(crate) struct App {
     /// Виден ли курсор по расчёту последнего кадра.
     pub(crate) caret: bool,
     pub(crate) guard: Guard,
-    /// Модальное окошко окна: несохранённые правки, удаление в корзину.
-    pub(crate) modal: Option<modal::Modal>,
-    /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
-    pub(crate) dialog_shift: (f32, f32),
     /// Поток, пишущий файл.
     pub(crate) saver: Option<JoinHandle<()>>,
     pub(crate) proxy: Proxy,
@@ -171,14 +159,10 @@ impl App {
             syntax: Some(syntax::start(proxy.map(|(path, revision, colored)| {
                 Event::Colored(path, revision, colored)
             }))),
+            chrome: crate::chrome::Chrome::new(settings.clone()),
             viewers: Default::default(),
             known: HashMap::new(),
-            settings: settings.clone(),
-            setup: settings_dialog::Setup::default(),
-            menu: None,
             surface: None,
-            opener: None,
-            usages_hidden: 0,
             files: Default::default(),
             tabs: Default::default(),
             split: Split {
@@ -200,15 +184,13 @@ impl App {
             blinked: Instant::now(),
             caret: true,
             guard: Guard::default(),
-            modal: None,
-            dialog_shift: (0.0, 0.0),
             saver: None,
             proxy,
             error: None,
             fuse: Default::default(),
         };
-        app.painter.set_theme(app.settings.theme);
-        app.painter.set_code_zoom(app.settings.code_zoom());
+        app.painter.set_theme(app.chrome.settings().theme);
+        app.painter.set_code_zoom(app.chrome.settings().code_zoom());
 
         app
     }
@@ -219,9 +201,9 @@ impl App {
         self.mouse.zone == Zone::Pane
             && !self.grepping()
             && !self.listing_modal()
-            && self.menu.is_none()
+            && self.chrome.menu().is_none()
             && self.question().is_none()
-            && self.setup.shown.is_none()
+            && !self.chrome.setup_shown()
     }
 
     /// Показанная вкладка.

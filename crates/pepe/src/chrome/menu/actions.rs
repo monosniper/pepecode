@@ -226,11 +226,11 @@ impl App {
 
     /// Открытое меню проекта вслед за списком недавних.
     pub(crate) fn reload_project_menu(&mut self) {
-        if !(self.menu.as_ref()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
+        if !(self.chrome.menu.as_ref()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
             return;
         }
         let (rows, projects) = self.project_rows();
-        if let Some(menu) = &mut self.menu {
+        if let Some(menu) = &mut self.chrome.menu {
             menu.reload(rows, Kind::Projects(projects));
         }
     }
@@ -257,7 +257,7 @@ impl App {
     /// Убирает из недавних проект строки `row` видимого меню проекта; у других строк и
     /// других списков ничего не делает.
     pub(crate) fn forget_menu_row(&mut self, row: usize) {
-        let Some(menu) = &self.menu else {
+        let Some(menu) = &self.chrome.menu else {
             return;
         };
         let root = match &menu.kind {

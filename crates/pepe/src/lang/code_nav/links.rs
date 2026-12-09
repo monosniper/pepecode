@@ -48,7 +48,7 @@ impl App {
         let editor = self
             .tabs
             .get(self.tabs.active())
-            .filter(|_| held && self.setup.shown.is_none());
+            .filter(|_| held && !self.chrome.setup_shown());
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
         let url = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at.y)?;
@@ -76,7 +76,7 @@ impl App {
         }
         let editor = self
             .shown_tab()
-            .filter(|_| held && self.setup.shown.is_none());
+            .filter(|_| held && !self.chrome.setup_shown());
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at.y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;

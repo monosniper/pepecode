@@ -82,7 +82,7 @@ impl App {
             .is_some_and(|editor| editor.buffer().is_supported());
 
         text && !self.files.browsing()
-            && self.setup.shown.is_none()
+            && !self.chrome.setup_shown()
             && (!self.grepping() || self.peeking())
     }
 
@@ -170,7 +170,7 @@ impl App {
             .grep
             .scroll
             .step(self.find.grep.entries().len(), page, now);
-        if let Some(menu) = &mut self.menu {
+        if let Some(menu) = self.chrome.menu_mut() {
             gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
         gliding |= self.glide_setup(now);
@@ -270,9 +270,9 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(app.caret_drawn());
-        app.setup.shown = Some((0, 0));
+        app.chrome.set_setup(Some((0, 0)));
         assert!(!app.caret_drawn());
-        app.setup.shown = None;
+        app.chrome.set_setup(None);
         app.find.prompt = Some(Prompt::new(Ask::Grep, String::new()));
         assert!(app.grepping() && !app.caret_drawn());
         let now = Instant::now();

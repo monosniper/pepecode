@@ -135,13 +135,13 @@ impl App {
         let plain = !ctrl && !self.mouse.modifiers.alt_key() && !self.mouse.modifiers.super_key();
         // Список дополнения забирает только свои клавиши; правка слова его сужает, остальные
         // клавиши его закрывают.
-        let completing = self.menu.as_ref().is_some_and(|menu| menu.completing());
+        let completing = self.chrome.menu().is_some_and(|menu| menu.completing());
         if completing && self.completion_key(&event.logical_key, plain) {
             return;
         }
         let route = route(Keys {
-            modal: self.modal.is_some(),
-            menu: self.menu.as_ref().is_some_and(|menu| !menu.completing()),
+            modal: self.chrome.modal_shown(),
+            menu: self.chrome.menu().is_some_and(|menu| !menu.completing()),
             asking: self.question().is_some(),
             ctrl,
             // Место клавиши, а не её символ: сочетание не зависит от раскладки.
@@ -208,7 +208,7 @@ impl App {
         if ctrl && event.logical_key == Key::Named(NamedKey::Tab) {
             return self.cycle(if shift { -1 } else { 1 });
         }
-        if self.setup.shown.is_some() {
+        if self.chrome.setup_shown() {
             return self.setup_key(&event.logical_key);
         }
         if self.is_welcome() {
@@ -324,7 +324,7 @@ impl App {
             }
             // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
             // настроек.
-            'w' | 'b' | 'f' | 'c' if !shift && self.setup.shown.is_some() => {}
+            'w' | 'b' | 'f' | 'c' if !shift && self.chrome.setup_shown() => {}
             'd' => self.apply_silently(Command::Duplicate, Follow::Reveal),
             'z' if shift => self.apply_silently(Command::Redo, Follow::Reveal),
             'z' => self.apply_silently(Command::Undo, Follow::Reveal),
@@ -368,7 +368,7 @@ impl App {
     /// и вырезании говорит `exchange`).
     fn refusal(&self, letter: char) -> Option<&'static str> {
         match () {
-            _ if self.setup.shown.is_some() => Some(UNDER_SETUP),
+            _ if self.chrome.setup_shown() => Some(UNDER_SETUP),
             _ if self.files.browsing() => Some(BROWSING),
             _ if self.opening() => Some(OPENING),
             _ if self.tabs.list.is_empty() => None,
@@ -538,7 +538,7 @@ mod tests {
         ));
         assert_eq!(text(&app), "xabc");
         assert!(app.editable());
-        app.setup.shown = Some((0, 0));
+        app.chrome.set_setup(Some((0, 0)));
         assert!(!app.editable());
         assert!(!app.apply(Command::Type("y".into()), Follow::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
@@ -549,7 +549,7 @@ mod tests {
         assert_eq!(app.tabs.list.len(), 1);
         app.chord('w', false, false);
         assert_eq!(app.tabs.list.len(), 1);
-        app.setup.shown = None;
+        app.chrome.set_setup(None);
         app.chord('z', false, false);
         assert_eq!(text(&app), "abc");
     }

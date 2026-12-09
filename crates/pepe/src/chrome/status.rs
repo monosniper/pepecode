@@ -140,7 +140,7 @@ impl App {
         let tree = self.find.asking(&[Ask::Create, Ask::Rename]);
 
         // Значение настройки правится в поле на экране настроек.
-        let inline = self.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
+        let inline = self.chrome.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
 
         self.find
             .prompt

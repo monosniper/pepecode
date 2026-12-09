@@ -102,7 +102,7 @@ impl App {
             || self.archive_click()
             || self.thumb_click()
             || self.picture_press()
-            || (self.menu.is_some() && self.menu_click())
+            || (self.chrome.menu().is_some() && self.menu_click())
         {
             return;
         }
@@ -150,7 +150,7 @@ impl App {
             }
             Zone::Panel | Zone::Rail => return self.pick(),
             Zone::Tabs => return self.tab(),
-            Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
+            Zone::Pane if self.chrome.setup_shown() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
             Zone::Pane if let paint::Target::Empty(item) = self.mouse.hot => {
                 return self.empty_click(item);
@@ -181,7 +181,7 @@ impl App {
     /// Отпускание левой кнопки: кончаются все жесты. Отпускание над предпросмотром тоже
     /// заканчивает протяжку выделения и ползунка.
     pub(crate) fn left_release(&mut self) {
-        if self.mouse.panning.take().is_some() | self.mouse.moving.take().is_some() {
+        if self.mouse.panning.take().is_some() | self.chrome.stop_moving() {
             self.aim();
         }
         self.mouse.input_drag = None;
@@ -299,7 +299,7 @@ impl App {
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(crate) fn aim(&mut self) {
         let grabbing = self.tabs.drag.is_some_and(|drag| drag.moving)
-            || self.mouse.moving.is_some()
+            || self.chrome.moving()
             || self.tree_dragging();
         if grabbing
             && std::mem::replace(&mut self.mouse.icon, CursorIcon::Grabbing) != CursorIcon::Grabbing
@@ -418,10 +418,6 @@ pub(crate) struct Mouse {
     /// выделяет слово.
     pub(crate) input_drag: Option<usize>,
     pub(crate) input_clicks: Clicks<usize>,
-    /// Модалку тянут за шапку: какую и прошлое место указателя.
-    pub(crate) moving: Option<(crate::chrome::modal::Moving, PhysicalPosition<f64>)>,
-    /// Нажатия в шапке модалки: двойное возвращает её на место.
-    pub(crate) head_clicks: Clicks<crate::chrome::modal::Moving>,
 }
 
 impl Default for Mouse {
@@ -451,8 +447,6 @@ impl Default for Mouse {
             modifiers: ModifiersState::empty(),
             input_drag: None,
             input_clicks: Clicks::default(),
-            moving: None,
-            head_clicks: Clicks::default(),
         }
     }
 }
