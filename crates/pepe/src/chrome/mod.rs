@@ -1,0 +1,10 @@
+//! Обвязка окна: меню, модальные окошки, кнопки-переключатели, строка статуса, настройки, стартовый экран, фоновая работа.
+
+pub(crate) mod busy;
+pub(crate) mod menu;
+pub(crate) mod modal;
+pub(crate) mod settings;
+pub(crate) mod settings_dialog;
+pub(crate) mod status;
+pub(crate) mod toggle_buttons;
+pub(crate) mod welcome;

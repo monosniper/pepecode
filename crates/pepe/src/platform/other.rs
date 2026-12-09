@@ -11,7 +11,7 @@ use std::{
 };
 
 use super::Change;
-use crate::proxy::Proxy;
+use crate::infra::proxy::Proxy;
 
 const UNSUPPORTED: &str = "не поддерживается на этой системе: pepe работает только под Linux";
 

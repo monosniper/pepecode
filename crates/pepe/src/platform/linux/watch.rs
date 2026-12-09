@@ -11,7 +11,7 @@ use std::{
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
-use crate::{platform::Change, proxy::Proxy};
+use crate::{infra::proxy::Proxy, platform::Change};
 
 /// Сколько поток ждёт продолжения пачки событий: `git checkout` и запись через временный
 /// файл дают их очередью, и редактор получает её одним событием.
@@ -22,7 +22,7 @@ type Watched = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
 /// Переносит пути подписок внутри `old` в `new`.
 fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &Path) {
     for dir in watched.values_mut() {
-        if let Some(moved) = crate::util::moved(dir, old, new) {
+        if let Some(moved) = crate::infra::util::moved(dir, old, new) {
             *dir = moved;
         }
     }
@@ -42,7 +42,7 @@ impl Watcher {
         let mut inotify = Inotify::init()?;
         let watched: Watched = Arc::default();
         let (watches, shared) = (inotify.watches(), watched.clone());
-        crate::guard::spawn("слежка за диском", move || {
+        crate::infra::guard::spawn("слежка за диском", move || {
             let mut buffer = [0; 16 * 1024];
             // Прежние пути переименований по cookie и номер пачки: пара `MOVED_FROM` и
             // `MOVED_TO` переносит подписки каталогов внутри переименованного. Пара может
@@ -155,11 +155,12 @@ mod tests {
 
     #[test]
     fn moved_folder_reports_paths_under_its_new_name() {
-        let root = crate::util::TempDir::new("watch");
+        let root = crate::infra::util::TempDir::new("watch");
         let (old, new) = (root.join("a"), root.join("b"));
         std::fs::create_dir_all(&old).unwrap();
         let (sender, events) = std::sync::mpsc::channel();
-        let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| crate::proxy::Closed));
+        let proxy =
+            Proxy::new(move |event| sender.send(event).map_err(|_| crate::infra::proxy::Closed));
         let mut watcher = Watcher::start(proxy).unwrap();
         watcher.watch(&old);
         std::fs::rename(&old, &new).unwrap();

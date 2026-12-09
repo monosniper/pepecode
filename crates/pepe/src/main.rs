@@ -2,46 +2,28 @@
 
 // Макрос `log!` виден модулям, объявленным ниже.
 #[macro_use]
-mod log;
+mod infra;
 
 mod app;
-mod archive;
 mod chat;
-mod clipboard;
-mod connections;
-mod dirs;
-mod docblock;
-mod fuzzy;
-mod git;
-mod grammars;
-mod guard;
+mod chrome;
+mod editor;
+mod files;
+mod lang;
 mod lsp;
-use pepe_ui::markdown;
-use pepe_ui::paint;
-mod branch_review;
-mod pdf;
-mod picture;
 mod platform;
-mod preview;
-mod process;
-mod proxy;
-mod rescue;
-mod save;
-mod scroll;
-mod semantic_tokens;
-mod settings;
-mod syntax;
-mod work_queue;
-use pepe_ui::theme;
-mod url;
-mod util;
-mod video;
+mod project;
+mod search;
+mod vcs;
+mod viewers;
+
+use pepe_ui::{markdown, paint, theme};
 
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
-    log::start();
-    guard::install();
+    infra::log::start();
+    infra::guard::install();
     let mut arguments = env::args_os().skip(1);
     let (path, base, label) = (arguments.next(), arguments.next(), arguments.next());
     log!("запуск {}: {path:?} {base:?}", env!("CARGO_PKG_VERSION"));
@@ -59,7 +41,7 @@ fn main() -> ExitCode {
         eprintln!("pepe: {error}");
         log!("завершение с ошибкой: {error}");
     }
-    log::flush();
+    infra::log::flush();
 
     if run.is_ok() {
         ExitCode::SUCCESS

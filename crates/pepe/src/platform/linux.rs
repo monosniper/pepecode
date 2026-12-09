@@ -21,7 +21,7 @@ use std::{
 pub use folder_dialog::Chooser;
 pub use watch::Watcher;
 
-use crate::process::{self, LOCAL};
+use crate::infra::process::{self, LOCAL};
 
 /// Готовая сборка языкового сервера PHP (PHPantom) и SHA-256 её архива: версия закреплена,
 /// чтобы установка давала один и тот же сервер.
@@ -75,7 +75,7 @@ pub fn open(target: &OsStr) -> Result<(), String> {
         .spawn()
         .map_err(|error| format!("xdg-open: {error}"))?;
     // Завершившийся xdg-open не остаётся висеть процессом-зомби.
-    crate::guard::spawn("xdg-open", move || child.wait());
+    crate::infra::guard::spawn("xdg-open", move || child.wait());
 
     Ok(())
 }
