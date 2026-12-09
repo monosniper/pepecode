@@ -12,7 +12,7 @@ use std::{
 use pepe_core::Cursor;
 use winit::{
     event::KeyEvent,
-    keyboard::{Key, NamedKey},
+    keyboard::{Key, NamedKey, PhysicalKey},
 };
 
 use crate::text::{Text, t};
@@ -190,39 +190,43 @@ impl App {
     /// Клавиша, нажатая при открытой строке ввода. Мимо строки проходит только Alt+1:
     /// остальные сочетания ждут её закрытия.
     pub(crate) fn typed(&mut self, event: &KeyEvent) {
+        let text = event.text.as_deref();
+        self.prompt_key(&event.logical_key, event.physical_key, text, event.repeat);
+    }
+
+    /// Клавиша `key` на месте `place` с набранным `text`; `repeat` - автоповтор.
+    fn prompt_key(&mut self, key: &Key, place: PhysicalKey, text: Option<&str>, repeat: bool) {
         if self.grepping() {
             let page = self.finder_page();
-            if self.grep_key(&event.logical_key, page) {
+            if self.grep_key(key, page) {
                 return;
             }
         }
         let modifiers = self.mouse.modifiers();
-        let letter = shortcut(&event.logical_key, event.physical_key);
+        let letter = shortcut(key, place);
         // Список под строкой ввода есть у быстрого открытия и выбора ветки.
         let listed = self.find.asking(&[Ask::File, Ask::Branch, Ask::Checkout]);
-        if listed && self.hit_key(&event.logical_key, false) {
+        if listed && self.hit_key(key, false) {
             return;
         }
         let Some(prompt) = &mut self.find.prompt else {
             return;
         };
-        match (&event.logical_key, &event.text) {
+        match key {
             // Набранное в поле настройки не теряется ни одним путём закрытия.
-            (Key::Named(NamedKey::Escape), _) if prompt.ask == Ask::Gitlab => {
+            Key::Named(NamedKey::Escape) if prompt.ask == Ask::Gitlab => {
                 return self.typed_setting();
             }
-            (Key::Named(NamedKey::Escape), _) => return self.dismiss(),
+            Key::Named(NamedKey::Escape) => return self.dismiss(),
             // Удержание Enter не запускает поиск по проекту раз за разом.
-            (Key::Named(NamedKey::Enter), _)
-                if listed || !event.repeat || prompt.ask == Ask::Find =>
-            {
+            Key::Named(NamedKey::Enter) if listed || !repeat || prompt.ask == Ask::Find => {
                 return self.submit(modifiers.shift_key());
             }
-            (Key::Named(NamedKey::Enter), _) => return,
+            Key::Named(NamedKey::Enter) => return,
             // По вхождениям поиска в файле ходят и стрелки, и F3.
-            (Key::Named(NamedKey::ArrowDown), _) if prompt.ask == Ask::Find => return self.jump(1),
-            (Key::Named(NamedKey::ArrowUp), _) if prompt.ask == Ask::Find => return self.jump(-1),
-            (Key::Named(NamedKey::F3), _) if prompt.ask == Ask::Find => {
+            Key::Named(NamedKey::ArrowDown) if prompt.ask == Ask::Find => return self.jump(1),
+            Key::Named(NamedKey::ArrowUp) if prompt.ask == Ask::Find => return self.jump(-1),
+            Key::Named(NamedKey::F3) if prompt.ask == Ask::Find => {
                 return self.jump(if modifiers.shift_key() { -1 } else { 1 });
             }
             // Сочетание, открывшее эту строку ввода, закрывает её.
@@ -236,11 +240,7 @@ impl App {
             }
             _ => {}
         }
-        let text = event.text.as_deref();
-        match prompt
-            .field
-            .key(&event.logical_key, text, letter, modifiers)
-        {
+        match prompt.field.key(key, text, letter, modifiers) {
             Keyed::Passed => return,
             Keyed::Moved => return self.redraw(),
             Keyed::Edited => {}
@@ -399,5 +399,34 @@ fn asked(letter: char, shift: bool) -> Option<Ask> {
         ('g', true) => Some(Ask::Checkout),
         ('m', true) => Some(Ask::Review),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    #[test]
+    fn undo_in_the_prompt_leaves_the_tab_alone() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
+        app.ask(Ask::Find);
+        let letter = |text: &str| Key::Character(text.into());
+        app.prompt_key(
+            &letter("x"),
+            PhysicalKey::Code(KeyCode::KeyX),
+            Some("x"),
+            false,
+        );
+        app.mouse.modifiers_changed(ModifiersState::CONTROL);
+        // Ctrl+Z в русской раскладке: Я на месте Z.
+        app.prompt_key(&letter("я"), PhysicalKey::Code(KeyCode::KeyZ), None, false);
+        assert_eq!(app.find.prompt().unwrap().field.text, "");
+        app.prompt_key(&letter("z"), PhysicalKey::Code(KeyCode::KeyZ), None, false);
+        assert_eq!(crate::app::tests::text(&app), "ba");
+        app.prompt_key(&letter("y"), PhysicalKey::Code(KeyCode::KeyY), None, false);
+        assert_eq!(app.find.prompt().unwrap().field.text, "x");
+        assert_eq!(crate::app::tests::text(&app), "ba");
     }
 }
