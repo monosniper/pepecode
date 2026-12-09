@@ -133,6 +133,11 @@ impl App {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.resolved(file, revision, result);
             }
+            (Asked::Inlays(file, revision, lines), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.inlays_arrived((file, revision, lines), result);
+            }
+            (Asked::Inlays(..), Some(failure)) => log!("подсказки в коде: {failure}"),
             (Asked::Imports(..) | Asked::Resolved(..), Some(failure)) => {
                 log!("действия импорта: {failure}");
             }

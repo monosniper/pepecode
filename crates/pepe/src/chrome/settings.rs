@@ -36,6 +36,8 @@ pub struct Settings {
     pub whole_project: bool,
     /// Строки вкладок переносятся по ширине панели, пока у вкладки перенос не переключили.
     pub wrap: bool,
+    /// Подсказки в коде от языкового сервера: имена параметров у аргументов.
+    pub inlays: bool,
 }
 
 /// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
@@ -77,6 +79,7 @@ impl Default for Settings {
             checks: Vec::new(),
             whole_project: false,
             wrap: false,
+            inlays: true,
         }
     }
 }
@@ -201,6 +204,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
         },
         "claude" => settings.claude = value.to_owned(),
         "wrap" => settings.wrap = switch(t(Text::WrapLines), value)?,
+        "inlay_hints" => settings.inlays = switch(t(Text::InlayHints), value)?,
         "gitlab" => {
             let named = value
                 .chars()

@@ -1,12 +1,15 @@
 //! Текст редактора: видимые строки и геометрия попадания указателя в текст и в знаки;
-//! раскладка строки с фоном и подчёркиваниями - `row`, колонка номеров с её знаками - `gutter`.
+//! раскладка строки с фоном и подчёркиваниями - `row`, колонка номеров с её знаками - `gutter`,
+//! подсказки в коде - `inlay`.
 
 use crate::paint::{kit, *};
 
 mod gutter;
+mod inlay;
 mod row;
 
 pub(in crate::paint) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
+use inlay::draw_inlays;
 pub(in crate::paint) use row::{
     backgrounds, folded_more, lay_piece, lay_row, plate_span, underlines,
 };
@@ -26,6 +29,8 @@ pub(in crate::paint) struct Row {
     pub(in crate::paint) revision: u64,
     /// Участки цветов окна с токенами сервера поверх.
     pub(in crate::paint) painted: Option<Painted>,
+    /// Подсказки перед символами окна: под них оно раздвинуто.
+    pub(in crate::paint) inlays: Vec<pepe_core::Inlay>,
 }
 
 /// Участки цветов окна строки с токенами сервера поверх и то, из чего они сложены: номер текста,
@@ -54,9 +59,12 @@ impl Row {
         // первого символа, и его ячейка. Такое окно годится только для того же текста.
         let anchored = self.from == 0 || self.revision == buffer.revision();
 
+        let inlays = inlay::within(editor, index, window.start, window.end);
+
         self.from_cell <= start
             && reaches
             && anchored
+            && self.inlays == inlays
             && buffer.line_is(index, window, &self.source)
     }
 
@@ -77,7 +85,7 @@ pub fn cursor_column(editor: &Editor) -> f64 {
     let before = editor.buffer().line(cursor.line, 0..cursor.column);
     let (_, cell) = seek([&*before].into_iter(), usize::MAX);
 
-    cell as f64
+    (cell + inlay::cells_before(editor, cursor)) as f64
 }
 
 /// Номер первого символа текста из кусков `chunks`, который начинается в ячейке не левее
@@ -251,9 +259,9 @@ impl Painter {
             match wrap {
                 true => {
                     let end = breaks.get(piece).copied().unwrap_or(buffer.line_len(index));
-                    lay_piece(rows, fonts, editor, (index, key.1, end), scale);
+                    lay_piece(rows, fonts, editor, (index, key.1, end), (scale, cell));
                 }
-                false => lay_row(rows, fonts, editor, index, cells, scale),
+                false => lay_row(rows, fonts, editor, index, cells, (scale, cell)),
             }
             let tinted = (decor.tints.as_ref()).and_then(|tints| tints.get(index));
             if let (Some(tints), Some(tokens)) = (tinted, &decor.tokens) {
@@ -339,6 +347,7 @@ impl Painter {
             let text_at = (origin, at.top);
             draw_tinted(canvas, fonts, glyphs, &row.text, text_at, theme.text, tint);
             underlines(canvas, &at, &decor.problems, &theme, scale);
+            draw_inlays(canvas, (fonts, glyphs, labels), &at, &theme, scale);
             let ends = buffer.line_len(index) <= row.from + row.limit && at.last;
             if let Some(more) = folded_more(editor, index).filter(|_| ends) {
                 let left = at.stop(usize::MAX) + cell;
@@ -385,6 +394,10 @@ impl Painter {
         editor: &Editor,
     ) -> Option<Cursor> {
         let (line, x, row, last) = self.row(x, y, height, scale, editor)?;
+        // Щелчок по подсказке - к символу после неё.
+        if let Some(column) = inlay::under(row, x, self.rows_for.3) {
+            return Some(Cursor { line, column });
+        }
         let stops = &row.text.stops;
         let right = stops.partition_point(|&stop| stop < x);
         let column = match (right.checked_sub(1), stops.get(right)) {

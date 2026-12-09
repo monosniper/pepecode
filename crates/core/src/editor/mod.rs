@@ -13,12 +13,14 @@ use crate::{
 mod carets;
 mod folds;
 mod history;
+mod inlays;
 mod motion;
 mod typing;
 mod wrap;
 
 use carets::Caret;
 use history::Edit;
+pub use inlays::Inlay;
 pub use wrap::TAB_WIDTH;
 
 /// Число правок во всех редакторах: номер состояния текста не повторяется у файла, закрытого
@@ -71,6 +73,8 @@ pub enum Command {
     /// Строки переносятся по ширине области в ячейках; ноль - не переносятся. Верх области
     /// просмотра остаётся на том же месте текста.
     Wrap(usize),
+    /// Подсказки в тексте заменяются новыми.
+    Inlays(Vec<Inlay>),
     /// Движение каждого курсора; при `select` выделение тянется за ним, иначе снимается.
     Move {
         motion: Motion,
@@ -202,6 +206,8 @@ pub struct Editor {
     /// Свёрнутое по порядку, без пересечений.
     folds: Vec<Fold>,
     wraps: wrap::Wraps,
+    /// Подсказки в тексте по порядку мест.
+    inlays: Vec<Inlay>,
 }
 
 impl Editor {
@@ -225,6 +231,7 @@ impl Editor {
             typing: false,
             folds: Vec::new(),
             wraps: wrap::Wraps::default(),
+            inlays: Vec::new(),
             buffer,
         }
     }
@@ -367,6 +374,7 @@ impl Editor {
 
                 return true;
             }
+            Command::Inlays(inlays) => return self.set_inlays(inlays),
             Command::Retarget(path) => {
                 self.buffer.path = path;
 

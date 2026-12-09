@@ -168,6 +168,8 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::CodeSizeNote => "Только текст в редакторе · Ctrl+колесо, Ctrl+0 - как у интерфейса",
         Text::EditorGroup => "Редактор",
         Text::WrapNote => "Длинные строки - по ширине панели во вкладках по умолчанию · у вкладки Alt+Z",
+        Text::InlayHints => "Подсказки в коде",
+        Text::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
         Text::OwnColors => "Свои цвета поверх темы",
         Text::OwnColorsNote => "Ключи color.* в файле настроек",
         Text::OpenFile => "Открыть файл",

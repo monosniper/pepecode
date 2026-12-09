@@ -51,6 +51,8 @@ pub(crate) enum Asked {
     Imports(PathBuf, u64, Cursor),
     /// Правки действия импорта для файла с этим номером текста.
     Resolved(PathBuf, u64),
+    /// Подсказок в коде строк файла с этим номером текста.
+    Inlays(PathBuf, u64, std::ops::Range<usize>),
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
@@ -117,6 +119,8 @@ pub(crate) struct Abilities {
     pub(crate) symbols: bool,
     /// Сервер отдаёт действия у места (`codeAction`).
     pub(crate) actions: bool,
+    /// Сервер отдаёт подсказки в коде (`inlayHint`).
+    pub(crate) inlays: bool,
 }
 
 impl Abilities {
@@ -144,6 +148,7 @@ impl Abilities {
             signature,
             symbols: offered("documentSymbolProvider"),
             actions: offered("codeActionProvider"),
+            inlays: offered("inlayHintProvider"),
         }
     }
 }
@@ -304,10 +309,11 @@ impl App {
                 ask_symbols(service, file, revision);
             }
         }
+        self.ask_inlays(index);
     }
 
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
-    /// и вопрос о семантических токенах.
+    /// и вопросы о семантических токенах и подсказках в коде.
     fn tell_settled(&mut self, path: &Path) {
         let Some(index) = self.tabs.index_of(path) else {
             return;
@@ -331,6 +337,7 @@ impl App {
         }
         ask_tokens(service, path, revision);
         ask_symbols(service, path, revision);
+        self.ask_inlays(index);
     }
 
     /// Срабатывают наступившие паузы набора; возвращает ближайший оставшийся срок.

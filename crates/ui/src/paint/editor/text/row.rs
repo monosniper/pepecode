@@ -1,6 +1,6 @@
 //! Раскладка строки текста: токены, фон выделения и найденного, подчёркивания, плашка свёрнутого.
 
-use super::{OnScreen, Painted, seek};
+use super::{OnScreen, Painted, inlay};
 use crate::paint::*;
 use crate::text::Phrase;
 
@@ -14,7 +14,7 @@ pub(in crate::paint) fn lay_row(
     editor: &Editor,
     index: usize,
     (start, end): (usize, usize),
-    scale: f32,
+    (scale, cell): (f32, f32),
 ) {
     if rows
         .get(&(index, 0))
@@ -25,11 +25,13 @@ pub(in crate::paint) fn lay_row(
     let buffer = editor.buffer();
     let margin = if start == 0 { 0 } else { (end - start) / 4 };
     let aligned = start.saturating_sub(margin) / TAB_WIDTH as usize * TAB_WIDTH as usize;
-    let (from, from_cell) = seek(buffer.line_chunks(index), aligned);
+    let (from, from_cell) = inlay::seek_line(editor, index, aligned);
     let limit = end + margin - from_cell.min(end);
     let source = buffer.line(index, from..from + limit).into_owned();
     let number = shape(fonts, &(index + 1).to_string(), scale);
-    let text = shape(fonts, &source, scale);
+    let mut text = shape(fonts, &source, scale);
+    let inlays = inlay::within(editor, index, from, from + limit).to_vec();
+    inlay::place(&mut text, &source, from, &inlays, cell);
     let row = Row {
         number,
         text,
@@ -39,6 +41,7 @@ pub(in crate::paint) fn lay_row(
         from,
         limit,
         from_cell,
+        inlays,
     };
     rows.insert((index, 0), row);
 }
@@ -50,11 +53,13 @@ pub(in crate::paint) fn lay_piece(
     fonts: &mut FontSystem,
     editor: &Editor,
     (index, from, to): (usize, usize, usize),
-    scale: f32,
+    (scale, cell): (f32, f32),
 ) {
     let buffer = editor.buffer();
+    let inlays = inlay::within(editor, index, from, to);
     let fresh = |row: &Row| {
         (row.from, row.limit, row.from_cell) == (from, to - from, 0)
+            && row.inlays == inlays
             && buffer.line_is(index, from..to, &row.source)
     };
     if rows.get(&(index, from)).is_some_and(fresh) {
@@ -65,15 +70,18 @@ pub(in crate::paint) fn lay_piece(
         0 => shape(fonts, &(index + 1).to_string(), scale),
         _ => shape(fonts, "", scale),
     };
+    let mut text = shape(fonts, &source, scale);
+    inlay::place(&mut text, &source, from, inlays, cell);
     let row = Row {
         number,
-        text: shape(fonts, &source, scale),
+        text,
         revision: buffer.revision(),
         painted: None,
         source,
         from,
         limit: to - from,
         from_cell: 0,
+        inlays: inlays.to_vec(),
     };
     rows.insert((index, from), row);
 }

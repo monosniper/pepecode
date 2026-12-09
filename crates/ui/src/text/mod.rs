@@ -170,6 +170,8 @@ pub enum Text {
     CodeSizeNote,
     EditorGroup,
     WrapNote,
+    InlayHints,
+    InlayHintsNote,
     OwnColors,
     OwnColorsNote,
     OpenFile,

@@ -505,6 +505,7 @@ pub fn initialize(root: &Path, options: Value) -> Value {
                 },
                 "definition": {"linkSupport": true},
                 "implementation": {"linkSupport": true},
+                "inlayHint": {"dynamicRegistration": false},
             },
         },
     })

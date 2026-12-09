@@ -151,10 +151,12 @@ pub(crate) enum Face {
     DocStrong,
     /// Код оформленного докблока: 96% кегля кода, строка 120%.
     DocCode,
+    /// Подсказка в коде на плашке: 85% кегля кода; следует за размером кода.
+    Inlay,
 }
 
 impl Face {
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Code,
         Self::Plain,
         Self::Body,
@@ -170,6 +172,7 @@ impl Face {
         Self::Doc,
         Self::DocStrong,
         Self::DocCode,
+        Self::Inlay,
     ];
 
     /// Семейство, кегль и высота строки при масштабе 1, вес.
@@ -194,6 +197,7 @@ impl Face {
                 FONT_SIZE * 0.96 * 1.2,
                 400,
             ),
+            Self::Inlay => ("JetBrains Mono", FONT_SIZE * 0.85, FONT_SIZE, 400),
         }
     }
 
@@ -206,7 +210,7 @@ impl Face {
     /// кода к размеру шрифта интерфейса.
     fn zoom(self) -> f32 {
         match self {
-            Self::Code | Self::Doc | Self::DocStrong | Self::DocCode => {
+            Self::Code | Self::Doc | Self::DocStrong | Self::DocCode | Self::Inlay => {
                 f32::from_bits(CODE_ZOOM.load(Ordering::Relaxed))
             }
             _ => 1.0,
@@ -495,7 +499,13 @@ impl Painter {
         }
         self.rows.clear();
         self.cell = (f32::NAN, 0.0);
-        for face in [Face::Code, Face::Doc, Face::DocStrong, Face::DocCode] {
+        for face in [
+            Face::Code,
+            Face::Doc,
+            Face::DocStrong,
+            Face::DocCode,
+            Face::Inlay,
+        ] {
             self.labels.forget(face);
         }
     }
