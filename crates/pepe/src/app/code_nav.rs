@@ -335,7 +335,7 @@ impl App {
 
     /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
     pub(super) fn open_url(&mut self, url: &str) {
-        match crate::process::open(std::ffi::OsStr::new(url)) {
+        match crate::platform::open(std::ffi::OsStr::new(url)) {
             Ok(()) => self.say(format!("открываю {url}")),
             Err(error) => self.fail(error),
         }

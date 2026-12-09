@@ -254,9 +254,7 @@ mod tests {
         let hook = root.join(".git/hooks/post-checkout");
         let marker = root.join("hooked");
         std::fs::write(&hook, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
-        let mut permissions = std::fs::metadata(&hook).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&hook, permissions).unwrap();
+        crate::platform::set_mode(&hook, 0o755).unwrap();
         run(&["checkout", "-q", "--detach", "HEAD"]);
         assert!(!marker.exists());
     }

@@ -45,7 +45,7 @@ pub fn prepare(
     target: &Target,
     step: &dyn Fn(usize),
 ) -> Result<(PathBuf, Option<String>, String), String> {
-    let cache = crate::dirs::cache().ok_or("не найден каталог кэша: не задан HOME")?;
+    let cache = crate::platform::cache().ok_or("не найден каталог кэша: не задан HOME")?;
     step(0);
     let (repository, reference, name) = match target {
         Target::Branch(branch) => {
@@ -156,7 +156,7 @@ fn link_dependencies(repository: &Path, place: &Path) {
         let relative = relative.to_string_lossy();
         let ignored = git::run(repository, &["check-ignore", "-q", &relative], LOCAL).is_ok();
         if ignored && !target.exists() && target.parent().is_some_and(Path::is_dir) {
-            let _ = std::os::unix::fs::symlink(&source, &target);
+            let _ = crate::platform::symlink(&source, &target);
         }
     }
 }

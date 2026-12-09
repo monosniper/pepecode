@@ -11,7 +11,7 @@ use std::{
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
-use crate::proxy::Proxy;
+use crate::{platform::Change, proxy::Proxy};
 
 /// Сколько поток ждёт продолжения пачки событий: `git checkout` и запись через временный
 /// файл дают их очередью, и редактор получает её одним событием.
@@ -26,14 +26,6 @@ fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &P
             *dir = moved;
         }
     }
-}
-
-/// Путь, которого коснулось изменение.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Change {
-    pub path: PathBuf,
-    /// Путь появился, пропал или переименован, а не только переписан.
-    pub presence: bool,
 }
 
 /// Подписки на каталоги.

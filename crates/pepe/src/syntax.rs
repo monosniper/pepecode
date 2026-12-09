@@ -1023,7 +1023,7 @@ mod tests {
     #[test]
     #[ignore]
     fn installed_grammars_load_and_color_as_fast_as_bundled() {
-        let dir = crate::dirs::data().unwrap().join("grammars");
+        let dir = crate::platform::data().unwrap().join("grammars");
         let rust = include_str!("syntax.rs");
         let all = Language::TABLE.iter().map(|&(language, _)| language);
         for language in all.chain([Language::Tsx]) {

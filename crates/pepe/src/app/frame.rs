@@ -543,7 +543,7 @@ impl App {
         // Подсказка вкладки под указателем - путь файла; на протяжке её нет.
         let tab_tip = match self.mouse.hot {
             paint::Target::Tab(index, false) if self.mouse.tab_drag.is_none() => {
-                let home = crate::dirs::home().unwrap_or_default();
+                let home = crate::platform::home().unwrap_or_default();
                 (self.tabs.get(index))
                     .map(|tab| crate::util::located(tab.buffer().path(), self.tree.root(), &home))
             }

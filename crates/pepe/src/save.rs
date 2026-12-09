@@ -5,7 +5,6 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, BufWriter, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     thread::JoinHandle,
@@ -124,10 +123,7 @@ fn replace_numbered(
     let temporary = path.with_file_name(name);
     // Чужой файл с таким именем не затирается; до установки прав исходного текст доступен
     // только владельцу.
-    let file = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+    let file = crate::platform::owner_only(File::options().write(true).create_new(true))
         .open(&temporary)
         .map_err(|error| {
             io::Error::new(error.kind(), format!("{}: {error}", temporary.display()))
@@ -152,7 +148,7 @@ fn replace_numbered(
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::fs::PermissionsExt, path::Path};
+    use std::path::Path;
 
     use pepe_core::{Buffer, Command, Editor};
 
@@ -202,10 +198,10 @@ mod tests {
         let directory = crate::util::TempDir::new("save-replace");
         let path = directory.join("файл.txt");
         fs::write(&path, "раз\r\nдва").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        crate::platform::set_mode(&path, 0o640).unwrap();
         write(&edited(&path)).unwrap();
         let written = fs::read_to_string(&path).unwrap();
-        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let mode = crate::platform::mode(&path).unwrap() & 0o777;
         let names = names(&directory);
 
         assert_eq!(written, "!раз\r\nдва");
@@ -218,7 +214,7 @@ mod tests {
         let directory = crate::util::TempDir::new("save-link");
         let (target, link) = (directory.join("цель.txt"), directory.join("ссылка.txt"));
         fs::write(&target, "текст").unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        crate::platform::symlink(&target, &link).unwrap();
         write(&edited(&link)).unwrap();
         let through = fs::read_to_string(&target).unwrap();
         let linked = fs::symlink_metadata(&link).unwrap().is_symlink();
@@ -236,7 +232,7 @@ mod tests {
     fn dangling_symlink_gets_its_target_written() {
         let directory = crate::util::TempDir::new("save-dangling");
         let link = directory.join("ссылка.txt");
-        std::os::unix::fs::symlink("цель.txt", &link).unwrap();
+        crate::platform::symlink("цель.txt", &link).unwrap();
         replace(&link, |output| output.write_all("текст".as_bytes())).unwrap();
         let target = fs::read_to_string(directory.join("цель.txt")).unwrap();
         let linked = fs::symlink_metadata(&link).unwrap().is_symlink();
@@ -294,13 +290,13 @@ mod tests {
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
         let snapshot = edited(&path);
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o555)).unwrap();
+        crate::platform::set_mode(&directory, 0o555).unwrap();
         // Суперпользователь пишет и в закрытый каталог: тогда проверять нечего.
         if File::create(directory.join("проба")).is_ok() {
             return;
         }
         let failed = write(&snapshot).is_err();
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&directory, 0o755).unwrap();
         let kept = (fs::read_to_string(&path).unwrap(), names(&directory));
 
         assert!(failed);

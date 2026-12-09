@@ -14,7 +14,7 @@ pub fn load(name: &str) -> Loaded {
     let found = loaded.entry(name.to_owned()).or_insert_with(|| {
         #[cfg(not(test))]
         {
-            let dir = crate::dirs::data().ok_or("нет домашнего каталога")?;
+            let dir = crate::platform::data().ok_or("нет домашнего каталога")?;
             installed(&dir.join("grammars"), name)
         }
         #[cfg(test)]
@@ -27,7 +27,7 @@ pub fn load(name: &str) -> Loaded {
 /// Грамматика `name` из каталога `dir`. Библиотека не выгружается: язык ссылается на её данные.
 pub fn installed(dir: &Path, name: &str) -> Loaded {
     let path = dir.join(format!("{name}.so"));
-    let shown = crate::dirs::home().map_or_else(
+    let shown = crate::platform::home().map_or_else(
         || path.display().to_string(),
         |home| crate::dirs::shorten_home(&path, &home),
     );

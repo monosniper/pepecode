@@ -6,9 +6,7 @@
 
 use std::{
     collections::HashSet,
-    ffi::OsStr,
     io::{BufRead, BufReader},
-    os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{ChildStdout, Command as Process, Stdio},
     sync::{
@@ -755,7 +753,7 @@ fn search(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> (Vec<Li
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty());
     let files: Vec<PathBuf> = files
-        .map(|file| PathBuf::from(OsStr::from_bytes(file)))
+        .map(|file| PathBuf::from(crate::platform::os_str(file)))
         .collect();
     let wanted = LINES + 1 - lines.len();
     lines.extend(look_all(root, &files, &query, wanted, stale));
@@ -937,7 +935,7 @@ fn read_while_fresh(
     stale: &(dyn Fn() -> bool + Sync),
     read: impl FnOnce(ChildStdout),
 ) -> Option<()> {
-    let mut child = (command.process_group(0))
+    let mut child = (crate::platform::own_group(command))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -949,7 +947,7 @@ fn read_while_fresh(
             scope.spawn(move || {
                 while over.recv_timeout(WATCH) == Err(RecvTimeoutError::Timeout) {
                     if stale() {
-                        let _ = crate::process::kill_group(group).map(|mut killer| killer.wait());
+                        let _ = crate::platform::kill_group(group).map(|mut killer| killer.wait());
                         break;
                     }
                 }
@@ -979,7 +977,7 @@ fn parse(root: &Path, row: &[u8], length: usize) -> Option<Line> {
     let column = source.get(..byte).map_or(0, |head| head.chars().count());
 
     Some(found(
-        root.join(OsStr::from_bytes(path)),
+        root.join(crate::platform::os_str(path)),
         name,
         line,
         &source,

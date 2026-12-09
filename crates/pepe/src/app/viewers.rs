@@ -337,7 +337,7 @@ impl App {
         let Some(path) = self.shown_path().filter(|path| self.playable(path)) else {
             return false;
         };
-        if let Err(error) = crate::process::open(path.as_os_str()) {
+        if let Err(error) = crate::platform::open(path.as_os_str()) {
             self.fail(error);
         }
 

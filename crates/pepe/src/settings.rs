@@ -138,7 +138,7 @@ impl Default for Settings {
 }
 
 pub fn path() -> Option<PathBuf> {
-    Some(crate::dirs::config()?.join("settings.conf"))
+    Some(crate::platform::config()?.join("settings.conf"))
 }
 
 /// Читает файл настроек. Файла нет - настройки исходные; файл не читается или он не в UTF-8 -

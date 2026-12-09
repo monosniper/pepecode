@@ -11,7 +11,6 @@ mod clipboard;
 mod connections;
 mod dirs;
 mod docblock;
-mod folder_dialog;
 mod fuzzy;
 mod git;
 mod grammars;
@@ -22,6 +21,7 @@ use pepe_ui::paint;
 mod branch_review;
 mod pdf;
 mod picture;
+mod platform;
 mod preview;
 mod process;
 mod proxy;
@@ -36,7 +36,6 @@ use pepe_ui::theme;
 mod url;
 mod util;
 mod video;
-mod watch;
 
 use std::{env, process::ExitCode};
 

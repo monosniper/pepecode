@@ -4,7 +4,6 @@
 
 use std::{
     fs, io,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -20,7 +19,7 @@ pub struct Rescued {
 fn file_of(dir: &Path, path: &Path) -> PathBuf {
     dir.join(format!(
         "{:016x}",
-        crate::dirs::stable_hash(path.as_os_str().as_bytes())
+        crate::dirs::stable_hash(crate::platform::bytes(path.as_os_str()))
     ))
 }
 

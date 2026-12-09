@@ -190,7 +190,7 @@ pub enum Event {
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
-    Disk(Vec<crate::watch::Change>, bool),
+    Disk(Vec<crate::platform::Change>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk_changes::Recheck),
     /// Текст файла прочитан с диска по выбору стереть правки вкладки.
@@ -284,7 +284,7 @@ struct App {
     /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
     preview_shown: bool,
     /// Слежка за каталогами проекта и вкладок.
-    watcher: Option<crate::watch::Watcher>,
+    watcher: Option<crate::platform::Watcher>,
     /// Экран настроек и запись файла настроек.
     setup: settings_dialog::Setup,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
@@ -427,7 +427,7 @@ impl App {
             proxy,
             error: None,
             fuse: Default::default(),
-            rescue_home: crate::dirs::state().map(|state| state.join("recovery")),
+            rescue_home: crate::platform::state().map(|state| state.join("recovery")),
             rescued: HashMap::new(),
         };
         app.painter.set_theme(app.settings.theme);
@@ -444,8 +444,8 @@ impl App {
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
         // Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
-        let kept =
-            crate::dirs::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
+        let kept = crate::platform::state()
+            .and_then(|state| fs::read_to_string(state.join("window")).ok());
         let size = kept.as_deref().and_then(|kept| {
             let (width, height) = kept.trim().split_once(' ')?;
 
@@ -466,7 +466,7 @@ impl App {
             Ok((paths, lost)) => Event::Disk(paths, lost),
             Err(failed) => Event::Failed(failed),
         });
-        match crate::watch::Watcher::start(proxy) {
+        match crate::platform::Watcher::start(proxy) {
             Ok(mut watcher) => {
                 watcher.watch(self.tree.root());
                 self.watcher = Some(watcher);
@@ -486,7 +486,7 @@ impl App {
         );
         crate::guard::spawn("значок окна", move || {
             let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
-            let path = crate::dirs::data_home().map(|data| data.join(path));
+            let path = crate::platform::data_home().map(|data| data.join(path));
             // Без установленного значка заголовок остаётся без него.
             if let Some(Ok(picture)) = path.map(|path| crate::picture::open(&path)) {
                 // Ошибка отправки означает, что цикл событий уже завершён.

@@ -21,16 +21,7 @@ pub fn is_video(path: &Path) -> bool {
 /// Кадр-превью и строка сведений ("2:35 · h264"): вызывать не из UI-потока.
 pub fn open(path: &Path) -> Result<(Picture, String), String> {
     let video = path.as_os_str();
-    let probe = [
-        "-n",
-        "10",
-        "ffprobe",
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-    ]
-    .map(OsStr::new);
+    let probe = ["ffprobe", "-v", "error", "-select_streams", "v:0"].map(OsStr::new);
     let entries = [
         "-show_entries",
         "stream=codec_name:format=duration",
@@ -41,8 +32,9 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         .chain(entries.map(OsStr::new))
         .chain([video])
         .collect();
-    let probed =
-        output("nice", &probe, None, LIMIT).map_err(|error| format!("{error} (пакет ffmpeg)"))?;
+    let probe = crate::platform::low_priority(&probe);
+    let probed = output(&probe[0], &probe[1..], None, LIMIT)
+        .map_err(|error| format!("{error} (пакет ffmpeg)"))?;
     let text = String::from_utf8_lossy(&probed);
     let value = |key: &str| {
         text.lines()
@@ -56,11 +48,12 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
     // Кадр недалеко от начала: первый кадр часто чёрный.
     let at = (duration * 0.1).min(1.0);
     let at = format!("{at:.2}");
-    let grab = ["-n", "10", "ffmpeg", "-v", "error", "-ss", &at, "-i"].map(OsStr::new);
+    let grab = ["ffmpeg", "-v", "error", "-ss", &at, "-i"].map(OsStr::new);
     let tail = ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"].map(OsStr::new);
     let grab: Vec<&OsStr> = grab.into_iter().chain([video]).chain(tail).collect();
-    let frame =
-        output("nice", &grab, None, LIMIT).map_err(|error| format!("{error} (пакет ffmpeg)"))?;
+    let grab = crate::platform::low_priority(&grab);
+    let frame = output(&grab[0], &grab[1..], None, LIMIT)
+        .map_err(|error| format!("{error} (пакет ffmpeg)"))?;
     if frame.is_empty() {
         return Err("ffmpeg не достал кадр".into());
     }

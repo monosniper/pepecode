@@ -525,7 +525,7 @@ impl App {
                 )
             }
             Act::CheckCode(number) => {
-                let home = crate::dirs::home().unwrap_or_default();
+                let home = crate::platform::home().unwrap_or_default();
                 return match script(&now.checks[number].command) {
                     Some(path) => {
                         // Проверка запускается в каталоге проекта: относительный путь - от него.
@@ -558,7 +558,7 @@ impl App {
             return;
         };
         let script = folder.join(format!("{name}.sh"));
-        let home = crate::dirs::home().unwrap_or_default();
+        let home = crate::platform::home().unwrap_or_default();
         let shown = crate::dirs::shorten_home(&script, &home);
         self.store_all(vec![
             (format!("check.{name}"), format!("sh {shown} {{files}}")),
@@ -731,7 +731,7 @@ impl App {
 
 /// Путь файла настроек для подвала разделов: дом - `~`.
 pub(super) fn settings_file() -> String {
-    let home = crate::dirs::home().unwrap_or_default();
+    let home = crate::platform::home().unwrap_or_default();
     settings::path().map_or_else(String::new, |path| crate::dirs::shorten_home(&path, &home))
 }
 

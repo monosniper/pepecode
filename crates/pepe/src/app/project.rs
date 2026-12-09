@@ -2,10 +2,7 @@
 //! второго окна.
 
 use std::{
-    env,
-    ffi::OsStr,
-    fs, io,
-    os::unix::ffi::OsStrExt,
+    env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -26,7 +23,7 @@ impl App {
     pub(super) fn recall(&self) {
         let proxy = self.proxy.clone();
         proxy.spawn(move || {
-            let home = crate::dirs::home().unwrap_or_default();
+            let home = crate::platform::home().unwrap_or_default();
             let recent = recent().into_iter().filter(|path| path.is_dir());
             let recent = recent.map(|path| {
                 let label = crate::dirs::shorten_home(&path, &home);
@@ -210,7 +207,7 @@ fn store() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::dirs::state()?.join("recent"))
+    Some(crate::platform::state()?.join("recent"))
 }
 
 /// Проект, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
@@ -230,7 +227,7 @@ fn parse(listed: &[u8]) -> Vec<PathBuf> {
 
     lines
         .filter(|line| !line.is_empty())
-        .map(|line| OsStr::from_bytes(line).into())
+        .map(|line| crate::platform::os_str(line).into())
         .collect()
 }
 
@@ -248,7 +245,7 @@ fn rewrite(store: &Path, change: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()
 fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
     let mut kept = Vec::new();
     for path in parse(listed).into_iter().filter(|path| path != root) {
-        kept.extend(path.as_os_str().as_bytes());
+        kept.extend(crate::platform::bytes(path.as_os_str()));
         kept.push(b'\n');
     }
 
@@ -258,17 +255,17 @@ fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
 /// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
 /// строки в список не попадает: он разбил бы его.
 fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
-    let root = root.as_os_str().as_bytes();
+    let root = crate::platform::bytes(root.as_os_str());
     if root.contains(&b'\n') {
         return listed.to_vec();
     }
     let rest = parse(listed)
         .into_iter()
-        .filter(|path| path.as_os_str().as_bytes() != root);
+        .filter(|path| crate::platform::bytes(path.as_os_str()) != root);
     let mut promoted = root.to_vec();
     for path in rest.take(RECENT - 1) {
         promoted.push(b'\n');
-        promoted.extend(path.as_os_str().as_bytes());
+        promoted.extend(crate::platform::bytes(path.as_os_str()));
     }
     promoted.push(b'\n');
 

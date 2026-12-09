@@ -2,9 +2,7 @@
 //! быстрое открытие файла, символы, ветки; список найденного в панели.
 
 use std::{
-    ffi::OsStr,
     fs,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -797,7 +795,7 @@ fn files(root: &Path) -> (Vec<PathBuf>, bool) {
             let paths = listed.split(|&byte| byte == 0);
             let paths = paths.filter(|path| !path.is_empty());
 
-            let paths = paths.map(|path| PathBuf::from(OsStr::from_bytes(path)));
+            let paths = paths.map(|path| PathBuf::from(crate::platform::os_str(path)));
 
             (paths.collect(), false)
         }

@@ -7,7 +7,6 @@ use std::{
     fmt::Write as _,
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -27,10 +26,6 @@ use crate::{
     syntax::Language,
 };
 
-/// Готовая сборка языкового сервера PHP (PHPantom): версия закреплена, чтобы установка
-/// давала один и тот же сервер, а архив сверяется с его SHA-256.
-const PHPANTOM: &str = "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz";
-const PHPANTOM_SHA256: &str = "f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7";
 /// Сколько ждать скачивания и установки языкового сервера.
 const INSTALL: Duration = Duration::from_secs(600);
 /// Уведомление сервера об ошибках в файле.
@@ -73,16 +68,16 @@ impl Server {
         }
         // Пониженный приоритет: полная индексация большого проекта идёт минутами на нескольких
         // ядрах и не должна отнимать процессор у окна и остальной системы.
-        let mut process = Command::new("nice")
-            .args(["-n", "10"])
-            .args(command)
+        let niced = crate::platform::low_priority(command);
+        let mut process = Command::new(&niced[0]);
+        // Своя группа процессов: с сервером завершается и то, что он запустил.
+        let mut process = crate::platform::own_group(&mut process)
+            .args(&niced[1..])
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // Журнал сервера не нужен ни терминалу редактора, ни его каналам.
             .stderr(Stdio::null())
-            // Своя группа процессов: с сервером завершается и то, что он запустил.
-            .process_group(0)
             .spawn()
             .map_err(|error| format!("не удалось запустить \"{}\": {error}", shown(command)))?;
         let (pipe, output) = (process.stdin.take(), process.stdout.take());
@@ -209,7 +204,7 @@ pub fn has_server(module: usize) -> bool {
 /// Сервер, которого на машине нет, ставится в каталог данных редактора: вызывать из фонового
 /// потока. `custom` - команда из настроек (`process::command`).
 pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
-    let home = crate::dirs::home().ok_or("не задан HOME")?;
+    let home = crate::platform::home().ok_or("не задан HOME")?;
     if !custom.is_empty() {
         return crate::process::command(custom, &home).map(Some);
     }
@@ -218,7 +213,7 @@ pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
     else {
         return Ok(None);
     };
-    let data = crate::dirs::data().ok_or("не задан HOME")?;
+    let data = crate::platform::data().ok_or("не задан HOME")?;
 
     provider(&home, &data.join("servers")).map(Some)
 }
@@ -253,8 +248,9 @@ fn phpantom(home: &Path, servers: &Path) -> Result<Program, String> {
     Ok(vec![binary.into()])
 }
 
-/// Скачивает архив PHPantom в `archive` и сверяет его SHA-256.
+/// Скачивает готовую сборку PHPantom под эту систему в `archive` и сверяет её SHA-256.
 fn fetch(archive: &Path) -> Result<(), String> {
+    let (url, sum) = crate::platform::PHPANTOM.ok_or("готовой сборки под эту систему нет")?;
     let download: [&OsStr; 5] = [
         "-sfL".as_ref(),
         "-m".as_ref(),
@@ -262,12 +258,11 @@ fn fetch(archive: &Path) -> Result<(), String> {
         "-o".as_ref(),
         archive.as_ref(),
     ];
-    let download = download.into_iter().chain([PHPANTOM.as_ref()]);
+    let download = download.into_iter().chain([url.as_ref()]);
     call("curl", &download.collect::<Vec<_>>(), None, None, INSTALL)?;
-    let sum = call("sha256sum", &[archive], None, None, INSTALL)?;
-    match sum.split_whitespace().next() {
-        Some(PHPANTOM_SHA256) => Ok(()),
-        _ => Err("контрольная сумма архива не сошлась".into()),
+    match crate::platform::sha256(archive, INSTALL)? == sum {
+        true => Ok(()),
+        false => Err("контрольная сумма архива не сошлась".into()),
     }
 }
 
@@ -400,7 +395,7 @@ pub fn path(uri: &str) -> Option<PathBuf> {
         }
     }
 
-    Some(OsString::from_vec(bytes).into())
+    Some(crate::platform::os_string(bytes).into())
 }
 
 /// Пустой ответ на запрос сервера `method`: на `workspace/configuration` - по `null` на каждый

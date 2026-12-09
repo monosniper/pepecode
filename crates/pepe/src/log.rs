@@ -80,7 +80,7 @@ macro_rules! log {
 
 /// Открывает лог на дописывание, отложив переполненный; второе - размер файла.
 fn open() -> Option<(File, u64)> {
-    let path = crate::dirs::state()?.join("pepe.log");
+    let path = crate::platform::state()?.join("pepe.log");
     fs::create_dir_all(path.parent()?).ok()?;
     if fs::metadata(&path).is_ok_and(|file| file.len() > LIMIT) {
         // Не удалось отложить старый лог - новый допишется в его конец.

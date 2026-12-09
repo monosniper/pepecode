@@ -3,17 +3,13 @@
 //! за ними тем же путём, что и за самим действием (`App::filed`).
 
 use std::{
-    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
 use super::{App, file_ops::Filed};
-use crate::{
-    process::{self, LOCAL},
-    util::name,
-};
+use crate::util::name;
 
 /// Отпечаток файла или папки со всем содержимым: последняя правка, число путей, байты.
 pub type Mark = (SystemTime, u64, u64);
@@ -207,7 +203,7 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
             if mark(path) != *was {
                 return Err(format!("{} изменён с тех пор", name(path)));
             }
-            let uri = to_trash(path)?;
+            let uri = crate::platform::trash(path)?;
             let inverse = uri.map(|uri| Step::Restore {
                 path: path.clone(),
                 uri,
@@ -219,12 +215,7 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
             if exists(path) {
                 return Err(format!("место {} уже занято", name(path)));
             }
-            let restore = [
-                OsStr::new("trash"),
-                OsStr::new("--restore"),
-                OsStr::new(uri),
-            ];
-            process::call("gio", &restore, None, None, LOCAL)
+            crate::platform::restore(uri)
                 .map_err(|_| format!("{} в корзине уже нет", name(path)))?;
             let inverse = Step::Trash {
                 path: path.clone(),
@@ -251,31 +242,6 @@ pub(super) fn mark(path: &Path) -> Option<Mark> {
     }
 
     Some(sum)
-}
-
-/// Убирает `path` в корзину через `gio trash`; возвращает адрес в корзине, если он нашёлся.
-pub(super) fn to_trash(path: &Path) -> Result<Option<String>, String> {
-    let before = trashed(path);
-    let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
-    process::call("gio", &trash, None, None, LOCAL)
-        .map_err(|reason| format!("корзина: {}: {reason}", path.display()))?;
-
-    Ok(trashed(path).into_iter().find(|uri| !before.contains(uri)))
-}
-
-/// Адреса в корзине того, что лежало в `path`.
-fn trashed(path: &Path) -> Vec<String> {
-    let real = (path.parent().and_then(|dir| fs::canonicalize(dir).ok()))
-        .zip(path.file_name())
-        .map(|(dir, name)| dir.join(name));
-    let list = [OsStr::new("trash"), OsStr::new("--list")];
-    let listed = process::call("gio", &list, None, None, LOCAL).unwrap_or_default();
-
-    (listed.lines())
-        .filter_map(|line| line.split_once('\t'))
-        .filter(|(_, from)| Path::new(from) == path || Some(Path::new(from)) == real.as_deref())
-        .map(|(uri, _)| uri.to_owned())
-        .collect()
 }
 
 /// Название действия над парами путей для строки статуса.

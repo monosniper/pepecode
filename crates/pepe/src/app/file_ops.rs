@@ -13,7 +13,7 @@ use pepe_core::{Buffer, Command, Editor};
 use super::{
     App, Ask, Event, Prompt, Stamp,
     file_moves::{Job, Take, Transfer},
-    file_undo::{Ran, Step, about, mark, to_trash},
+    file_undo::{Ran, Step, about, mark},
 };
 use crate::{
     settings,
@@ -305,7 +305,7 @@ impl App {
     /// Убирает `path` в корзину в фоновом потоке.
     pub(super) fn trash_now(&mut self, path: PathBuf) {
         self.file(move || {
-            let uri = to_trash(&path)?;
+            let uri = crate::platform::trash(&path)?;
             let undo = uri.map(|uri| Step::Restore {
                 path: path.clone(),
                 uri,

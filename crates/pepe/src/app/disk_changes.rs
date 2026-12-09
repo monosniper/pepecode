@@ -13,8 +13,8 @@ use winit::{event_loop::ActiveEventLoop, keyboard::Key};
 use super::{App, Event, modal::Act, viewers::ViewKind};
 use crate::{
     paint::{Focus, Role},
+    platform::Change,
     save::{self, Stamp, stamp},
-    watch::Change,
 };
 
 /// Что случилось на диске с файлом вкладки, пока редактор о нём не спросил.
@@ -456,7 +456,7 @@ fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
 
     use super::*;
 
@@ -466,11 +466,11 @@ mod tests {
         let path = directory.join("файл.txt");
         fs::write(&path, "текст").unwrap();
         let known = stamp(&path);
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o000)).unwrap();
+        crate::platform::set_mode(&directory, 0o000).unwrap();
         // Суперпользователь читает и закрытый каталог: тогда проверять нечего.
         let locked = fs::metadata(&path).is_err();
         let unreadable = examine(&path, known, false);
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&directory, 0o755).unwrap();
         fs::remove_file(&path).unwrap();
         let gone = examine(&path, known, false);
 

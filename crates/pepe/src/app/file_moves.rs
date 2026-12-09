@@ -11,7 +11,7 @@ use std::{
 use super::{
     App, Work,
     file_ops::Filed,
-    file_undo::{Step, mark, to_trash},
+    file_undo::{Step, mark},
     layout, scale,
 };
 use crate::paint::{self, Target, Zone};
@@ -168,7 +168,7 @@ fn check(mut jobs: Vec<Job>) -> Vec<Job> {
 fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
     let kind = from.symlink_metadata()?.file_type();
     if kind.is_symlink() {
-        return std::os::unix::fs::symlink(fs::read_link(from)?, to);
+        return crate::platform::symlink(fs::read_link(from)?, to);
     }
     if !kind.is_dir() {
         return fs::copy(from, to).map(|_| ());
@@ -204,7 +204,7 @@ fn carry_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathB
         Take::Skip | Take::Taken => return Ok(None),
         Take::Copy => free_copy(&job.to, dir),
         Take::Replace => {
-            if let Some(uri) = to_trash(&job.to)? {
+            if let Some(uri) = crate::platform::trash(&job.to)? {
                 undo.push(Step::Restore {
                     path: job.to.clone(),
                     uri,

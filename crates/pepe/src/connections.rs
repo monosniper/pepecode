@@ -110,7 +110,7 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             format!("  SSH: {ssh}"),
         ]),
     }
-    let keys = crate::dirs::home().and_then(|home| fs::read_dir(home.join(".ssh")).ok());
+    let keys = crate::platform::home().and_then(|home| fs::read_dir(home.join(".ssh")).ok());
     let keys = keys.into_iter().flatten().flatten();
     let keys = keys.map(|entry| entry.file_name().to_string_lossy().into_owned());
     let mut keys: Vec<_> = keys.filter(|name| name.ends_with(".pub")).collect();

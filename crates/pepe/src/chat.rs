@@ -6,7 +6,6 @@ use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -59,7 +58,7 @@ pub struct Launch {
 /// для сессии `session`: ищет программу и запись сессии на диске, поэтому вызывается из фонового
 /// потока.
 pub fn prepare(command: &str, root: &Path, session: &str) -> Result<Launch, String> {
-    let home = crate::dirs::home().ok_or("не задан HOME")?;
+    let home = crate::platform::home().ok_or("не задан HOME")?;
     let words = crate::process::command(command, &home)?;
     let resume = recorded(root, session).is_some_and(|file| file.exists());
 
@@ -99,7 +98,9 @@ impl Chat {
             "--include-hook-events",
             "--replay-user-messages",
         ];
-        let mut process = Command::new(program)
+        let mut process = Command::new(program);
+        // Своя группа процессов: с чатом завершаются и программы, запущенные им.
+        let mut process = crate::platform::own_group(&mut process)
             .args(words)
             .args(["-p", "--verbose", "--permission-prompt-tool", "stdio"])
             .args(stream)
@@ -111,8 +112,6 @@ impl Chat {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            // Своя группа процессов: с чатом завершаются и программы, запущенные им.
-            .process_group(0)
             .spawn()
             .map_err(|error| format!("не удалось запустить \"{command}\": {error}"))?;
         let pipes = (
@@ -226,24 +225,23 @@ fn recorded(root: &Path, session: &str) -> Option<PathBuf> {
     let project = root
         .to_string_lossy()
         .replace(|sign: char| !sign.is_ascii_alphanumeric(), "-");
-    let sessions = crate::dirs::home()?.join(".claude/projects").join(project);
+    let sessions = crate::platform::home()?
+        .join(".claude/projects")
+        .join(project);
 
     Some(sessions.join(format!("{session}.jsonl")))
 }
 
-/// Номер новой сессии: случайный UUID от ядра.
+/// Номер новой сессии: случайный UUID.
 pub fn session() -> Result<String, String> {
-    let id =
-        fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|error| error.to_string())?;
-
-    Ok(id.trim().to_owned())
+    crate::platform::uuid()
 }
 
 /// Каталог стенограмм: `$XDG_STATE_HOME/pepe/chats`; считается один раз.
 pub fn home() -> Option<&'static Path> {
     static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
 
-    HOME.get_or_init(|| Some(crate::dirs::state()?.join("chats")))
+    HOME.get_or_init(|| Some(crate::platform::state()?.join("chats")))
         .as_deref()
 }
 

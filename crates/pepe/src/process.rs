@@ -5,7 +5,6 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{ErrorKind, Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
@@ -18,22 +17,13 @@ pub const LOCAL: Duration = Duration::from_secs(20);
 /// Убивает процесс вместе с его группой: с обёрткой запуска и потомками. Сигналы уходят сразу,
 /// а конца процессов ждёт фоновый поток.
 pub fn end(mut process: Child) {
-    let killer = kill_group(process.id());
+    let killer = crate::platform::kill_group(process.id());
     // Ошибка означает, что процесс уже завершился сам.
     let _ = process.kill();
     crate::guard::spawn("завершение процесса", move || {
         let _ = killer.map(|mut killer| killer.wait());
         let _ = process.wait();
     });
-}
-
-/// Шлёт KILL группе процессов `group`; группа жива, пока в ней есть хоть один процесс.
-pub fn kill_group(group: u32) -> std::io::Result<Child> {
-    // Группа, которая уже завершилась сама, - не повод писать в терминал редактора.
-    Command::new("kill")
-        .args(["-KILL", "--", &format!("-{group}")])
-        .stderr(Stdio::null())
-        .spawn()
 }
 
 /// Что сказала завершившаяся программа: успешно ли, её stdout и stderr.
@@ -95,8 +85,7 @@ fn launch(
     limit: Duration,
 ) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
     let mut command = Command::new(program);
-    command
-        .process_group(0)
+    crate::platform::own_group(&mut command)
         .args(arguments)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -163,7 +152,7 @@ fn launch(
     }
     // Не уложилась в срок или вышла, а канал вывода держит её потомок.
     if status.is_none() || reading > 0 {
-        let _ = kill_group(group).map(|mut killer| killer.wait());
+        let _ = crate::platform::kill_group(group).map(|mut killer| killer.wait());
     }
     let take = |got: Option<Arc<Mutex<Vec<u8>>>>| {
         got.map_or_else(Vec::new, |got| std::mem::take(&mut *lock(&got)))
@@ -250,20 +239,6 @@ pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
         .into_iter()
         .chain(words.map(OsString::from))
         .collect())
-}
-
-/// Открывает `target` (файл или ссылку) программой по умолчанию через `xdg-open`, не ожидая её.
-pub fn open(target: &OsStr) -> Result<(), String> {
-    let mut child = Command::new("xdg-open")
-        .arg(target)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("xdg-open: {error}"))?;
-    // Завершившийся xdg-open не остаётся висеть процессом-зомби.
-    crate::guard::spawn("xdg-open", move || child.wait());
-
-    Ok(())
 }
 
 #[cfg(test)]

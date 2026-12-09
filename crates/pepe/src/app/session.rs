@@ -3,16 +3,15 @@
 
 use std::{
     collections::HashSet,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs,
-    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
 
 use super::{App, Event};
-use crate::folder_dialog::Chooser;
+use crate::platform::Chooser;
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
 pub(super) const KEEP: Duration = Duration::from_secs(2);
@@ -32,7 +31,7 @@ impl App {
     /// Файл прошлого сеанса проекта в каталоге состояния: по файлу на корень проекта.
     pub(super) fn session(&self) -> Option<PathBuf> {
         Some(
-            crate::dirs::state()?
+            crate::platform::state()?
                 .join("sessions")
                 .join(session_name(self.tree.root())),
         )
@@ -47,7 +46,7 @@ impl App {
         let session = self.session().filter(|_| ready)?;
         // Путь пишется байтами; путь с переводом строки разбил бы файл и не пишется.
         let line = |kind: &str, path: &Path| {
-            let bytes = path.as_os_str().as_bytes();
+            let bytes = crate::platform::bytes(path.as_os_str());
             let mut line = Vec::new();
             if !bytes.contains(&b'\n') {
                 line.extend(kind.as_bytes());
@@ -108,7 +107,7 @@ impl App {
         let window = self
             .surface
             .as_ref()
-            .zip(crate::dirs::state())
+            .zip(crate::platform::state())
             .map(|(surface, state)| {
                 let (window, size) = (surface.window(), surface.window().inner_size());
                 let kept = match window.is_maximized() {
@@ -162,7 +161,7 @@ impl App {
                     .filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
 
                 paths
-                    .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+                    .map(|path| PathBuf::from(crate::platform::os_str(path)))
                     .collect::<Vec<_>>()
             };
             // Файл, которого с прошлого сеанса не стало, не открывается.
@@ -246,17 +245,17 @@ impl App {
 /// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Длинное имя укорачивается и
 /// дополняется хешем пути: имя файла не длиннее 255 байт.
 pub(super) fn session_name(root: &Path) -> OsString {
-    let bytes: Vec<u8> = (root.as_os_str().as_bytes().iter())
+    let bytes: Vec<u8> = (crate::platform::bytes(root.as_os_str()).iter())
         .map(|&byte| if byte == b'/' { b'%' } else { byte })
         .collect();
     if bytes.len() <= 200 {
-        return OsString::from_vec(bytes);
+        return crate::platform::os_string(bytes);
     }
-    let hash = crate::dirs::stable_hash(root.as_os_str().as_bytes());
+    let hash = crate::dirs::stable_hash(crate::platform::bytes(root.as_os_str()));
     let mut name = bytes[bytes.len() - 180..].to_vec();
     name.extend(format!("-{hash:016x}").into_bytes());
 
-    OsString::from_vec(name)
+    crate::platform::os_string(name)
 }
 
 /// Прочитанный сеанс проекта.

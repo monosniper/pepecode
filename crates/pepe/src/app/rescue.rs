@@ -88,7 +88,7 @@ impl App {
 
     /// Щелчок по сообщению о внутренней ошибке: журнал открывается вкладкой.
     pub(super) fn open_log(&mut self) {
-        if let Some(state) = crate::dirs::state() {
+        if let Some(state) = crate::platform::state() {
             self.open_file(state.join("pepe.log"));
         }
     }

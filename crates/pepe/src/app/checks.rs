@@ -6,7 +6,6 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
     fs,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -279,7 +278,7 @@ fn scope(root: &Path, whole: bool) -> Vec<PathBuf> {
     listed
         .split(|&byte| byte == 0)
         .filter(|path| !path.is_empty())
-        .map(|path| root.join(OsStr::from_bytes(path)))
+        .map(|path| root.join(crate::platform::os_str(path)))
         .filter(|path| path.is_file())
         // Копия правленого текста, попавшая в список во время проверки, - не файл проекта.
         .filter(|path| {
@@ -430,15 +429,15 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
         .map(|path| format!("'{}'", path.display().to_string().replace('\'', "'\\''")))
         .collect();
     let files = quoted.join(" ");
-    let home = crate::dirs::home().unwrap_or_default();
+    let home = crate::platform::home().unwrap_or_default();
     let command = crate::dirs::expand_home(&check.command, &home);
     let command = match command.contains("{files}") {
         true => command.replace("{files}", &files),
         false => format!("{command} {files}"),
     };
     // Зависшая проверка убивается по сроку вместе с тем, что запустила.
-    let arguments = ["-n", "10", "sh", "-c", &command];
-    let Ok(ran) = process::run("nice", &arguments, Some(root), None, LIMIT) else {
+    let command = crate::platform::low_priority(&["sh", "-c", &command]);
+    let Ok(ran) = process::run(&command[0], &command[1..], Some(root), None, LIMIT) else {
         return Vec::new();
     };
 
