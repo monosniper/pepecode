@@ -155,7 +155,7 @@ pub(super) fn panel(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene, par
     painter.status(&mut sheet.pixels.canvas(area), scale, &status);
 }
 
-/// Края частей окна, полоска у края и полосы просмотра над редакторами.
+/// Края частей окна, полоска у края, полосы просмотра и хлебные крошки над редакторами.
 pub(super) fn edges(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene) {
     let (scale, window) = (sheet.scale, sheet.window);
     let layout = &sheet.layout;
@@ -168,18 +168,20 @@ pub(super) fn edges(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene) {
         &scene.other,
     ) {
         painter.mute(true);
-        view_bar(
-            painter,
-            &mut sheet.pixels.canvas(parts.bar),
-            scale,
-            &other.bar,
-        );
+        let strip = &mut sheet.pixels.canvas(parts.bar);
+        match &other.crumbs {
+            Some(crumbs) => painter.crumbs(strip, scale, crumbs),
+            None => view_bar(painter, strip, scale, &other.bar),
+        }
         painter.mute(false);
     }
-    if layout.bar.height > 0
-        && let Some(texts) = &scene.bar_texts
-    {
-        view_bar(painter, &mut sheet.pixels.canvas(layout.bar), scale, texts);
+    if layout.bar.height > 0 {
+        let strip = &mut sheet.pixels.canvas(layout.bar);
+        match (&scene.crumbs, &scene.bar_texts) {
+            (Some(crumbs), _) => painter.crumbs(strip, scale, crumbs),
+            (None, Some(texts)) => view_bar(painter, strip, scale, texts),
+            (None, None) => {}
+        }
     }
 }
 

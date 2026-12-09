@@ -21,6 +21,9 @@ use crate::{
 
 mod answers;
 mod lifecycle;
+mod sync;
+
+use sync::tell;
 
 /// Чего редактор ждёт в ответ на запрос.
 pub(crate) enum Asked {
@@ -40,6 +43,14 @@ pub(crate) enum Asked {
     Info(PathBuf, u64, crate::lang::hover::Word),
     /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
+    /// Параметров вызова у места курсора файла с этим номером текста.
+    Signature(PathBuf, u64, Cursor),
+    /// Структуры файла с этим номером текста.
+    Symbols(PathBuf, u64),
+    /// Действий импорта у места файла с этим номером текста.
+    Imports(PathBuf, u64, Cursor),
+    /// Правки действия импорта для файла с этим номером текста.
+    Resolved(PathBuf, u64),
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
@@ -51,6 +62,8 @@ pub(crate) struct Question {
     pub(crate) text: Snapshot,
     /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
     pub(crate) position: (usize, usize),
+    /// Место вопроса в символах.
+    pub(crate) at: Cursor,
 }
 
 impl Question {
@@ -71,6 +84,7 @@ impl Question {
             revision: buffer.revision(),
             text: buffer.snapshot(),
             position: (at.line, before.encode_utf16().count()),
+            at,
         }
     }
 }
@@ -88,7 +102,50 @@ pub(crate) struct Service {
     pub(crate) indexing: Indexing,
     /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
     pub(crate) legend: Vec<Option<crate::lang::syntax::Class>>,
+    pub(crate) abilities: Abilities,
     pub(crate) started: Instant,
+}
+
+/// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
+#[derive(Default)]
+pub(crate) struct Abilities {
+    /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
+    pub(crate) sync: Option<sync::Units>,
+    /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
+    pub(crate) signature: Option<Vec<char>>,
+    /// Сервер отдаёт структуру файла (`documentSymbol`).
+    pub(crate) symbols: bool,
+    /// Сервер отдаёт действия у места (`codeAction`).
+    pub(crate) actions: bool,
+}
+
+impl Abilities {
+    /// Возможности сервера из ответа `message` на `initialize`.
+    pub(crate) fn of(message: &serde_json::Value) -> Self {
+        let capabilities = message.pointer("/result/capabilities");
+        let capabilities = capabilities.unwrap_or(&serde_json::Value::Null);
+
+        let signature = capabilities.get("signatureHelpProvider").map(|provider| {
+            let triggers = provider
+                .get("triggerCharacters")
+                .and_then(|it| it.as_array());
+            (triggers.into_iter().flatten())
+                .filter_map(|it| it.as_str()?.chars().next())
+                .collect()
+        });
+
+        let offered = |name: &str| {
+            (capabilities.get(name))
+                .is_some_and(|provider| provider.as_bool() == Some(true) || provider.is_object())
+        };
+
+        Self {
+            sync: sync::incremental(capabilities),
+            signature,
+            symbols: offered("documentSymbolProvider"),
+            actions: offered("codeActionProvider"),
+        }
+    }
 }
 
 /// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
@@ -194,6 +251,10 @@ pub(crate) enum Kind {
     Complete,
     /// Подсказки о слове под указателем.
     Info(crate::lang::hover::Word),
+    /// Параметров вызова у курсора.
+    Signature(crate::lang::signature::Call),
+    /// Действий импорта у курсора.
+    Imports,
 }
 
 impl Kind {
@@ -203,6 +264,8 @@ impl Kind {
             Kind::Target(_) | Kind::Parent(_) => "textDocument/definition",
             Kind::Complete => "textDocument/completion",
             Kind::Info(_) => "textDocument/hover",
+            Kind::Signature(_) => "textDocument/signatureHelp",
+            Kind::Imports => "textDocument/codeAction",
         }
     }
 }
@@ -234,10 +297,11 @@ impl App {
                     service,
                     file.to_owned(),
                     language,
-                    revision,
                     editor.buffer().snapshot(),
+                    None,
                 );
                 ask_tokens(service, file, revision);
+                ask_symbols(service, file, revision);
             }
         }
     }
@@ -261,11 +325,12 @@ impl App {
                 service,
                 path.to_owned(),
                 language,
-                revision,
                 editor.buffer().snapshot(),
+                Some(editor.buffer()),
             );
         }
         ask_tokens(service, path, revision);
+        ask_symbols(service, path, revision);
     }
 
     /// Срабатывают наступившие паузы набора; возвращает ближайший оставшийся срок.
@@ -289,41 +354,7 @@ pub(crate) fn ask(service: &mut Service) {
         return;
     }
     if let Some(question) = service.wanted.take() {
-        send(service, question);
-    }
-}
-
-/// Отправляет серверу текст файла `file` с номером текста `revision`: открывает файл у сервера или
-/// заменяет его текст.
-pub(crate) fn tell(
-    service: &mut Service,
-    file: PathBuf,
-    language: Language,
-    revision: u64,
-    text: Snapshot,
-) {
-    let address = lsp::uri(&file);
-    match service.opened.get(&file).copied() {
-        Some((_, version)) => {
-            service.opened.insert(file, (revision, version + 1));
-            let document = json!({"uri": address, "version": version + 1});
-            let params = json!({"textDocument": document, "contentChanges": [{"text": ""}]});
-            let text = Some((text, "/params/contentChanges/0/text"));
-            service
-                .server
-                .notify("textDocument/didChange", params, text);
-        }
-        None => {
-            service.opened.insert(file, (revision, 1));
-            let document =
-                json!({"uri": address, "languageId": language.id(), "version": 1, "text": ""});
-            let text = Some((text, "/params/textDocument/text"));
-            service.server.notify(
-                "textDocument/didOpen",
-                json!({"textDocument": document}),
-                text,
-            );
-        }
+        send(service, question, None);
     }
 }
 
@@ -341,8 +372,23 @@ fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
         .insert(id, Asked::Tokens(file.to_owned(), revision));
 }
 
-/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
-pub(crate) fn send(service: &mut Service, question: Question) {
+/// Спрашивает структуру текста `revision` файла `file` (хлебные крошки); прежний вопрос о ней
+/// отменяется и у сервера.
+fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
+    if !service.abilities.symbols {
+        return;
+    }
+    service.cancel(|asked| matches!(asked, Asked::Symbols(known, _) if known == file));
+    let document = json!({"textDocument": {"uri": lsp::uri(file)}});
+    let id = (service.server).request("textDocument/documentSymbol", document);
+    service
+        .asked
+        .insert(id, Asked::Symbols(file.to_owned(), revision));
+}
+
+/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой;
+/// `buffer` - буфер файла, правки которого уходят диапазоном.
+pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pepe_core::Buffer>) {
     let (address, revision) = (lsp::uri(&question.file), question.revision);
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
     if known != Some(revision) {
@@ -350,8 +396,8 @@ pub(crate) fn send(service: &mut Service, question: Question) {
             service,
             question.file.clone(),
             question.language,
-            revision,
             question.text,
+            buffer,
         );
     }
     let (line, character) = question.position;
@@ -364,6 +410,8 @@ pub(crate) fn send(service: &mut Service, question: Question) {
             params["context"] = json!({"includeDeclaration": false});
         }
         Kind::Complete => params["context"] = json!({"triggerKind": 1}),
+        Kind::Signature(ref call) => params["context"] = call.context(),
+        Kind::Imports => params = crate::lang::imports::params(&address, question.position),
         _ => {}
     }
     let id = service.server.request(question.kind.method(), params);
@@ -374,6 +422,8 @@ pub(crate) fn send(service: &mut Service, question: Question) {
         Kind::Parent(interface) => Asked::Parent(file, interface),
         Kind::Complete => Asked::Complete(file, revision),
         Kind::Info(word) => Asked::Info(file, revision, word),
+        Kind::Signature(_) => Asked::Signature(file, revision, question.at),
+        Kind::Imports => Asked::Imports(file, revision, question.at),
     };
     service.asked.insert(id, asked);
 }
@@ -416,6 +466,14 @@ impl Servers {
     /// Команда сервера модуля `module`, найденная или поставленная; пустая - сервера нет.
     pub(crate) fn provided(&self, module: usize) -> Option<&lsp::Program> {
         self.provided.get(&module)
+    }
+
+    /// Готовый сервер языка `language` отдаёт структуру файла: у его вкладок хлебные крошки.
+    pub(crate) fn gives_symbols(&self, language: Language) -> bool {
+        let command = self.provided.get(&language.module());
+        let service = command.and_then(|command| self.services.get(command));
+
+        service.is_some_and(|service| service.ready && service.abilities.symbols)
     }
 
     /// Команда готового сервера модуля `module`.
@@ -521,8 +579,34 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Готовый сервер PHP-заглушка (`sleep`) с возможностями `abilities`: вопросы к нему
+    /// остаются ждущими. Возвращает его команду.
+    pub(crate) fn serving(app: &mut App, abilities: Abilities) -> lsp::Program {
+        let dir = crate::infra::util::TempDir::new("serving");
+        let proxy = (app.proxy).map(|(id, _): (u64, Option<serde_json::Value>)| {
+            crate::app::Event::Lsp(LspEvent::Stopped(id))
+        });
+        let command: lsp::Program = vec!["sleep".into(), "30".into()];
+        let server = Server::start(&command, &dir, proxy).unwrap();
+        let service = Service {
+            server,
+            ready: true,
+            asked: HashMap::new(),
+            opened: HashMap::new(),
+            wanted: None,
+            indexing: Indexing::default(),
+            legend: Vec::new(),
+            abilities,
+            started: Instant::now(),
+        };
+        app.lsp.provide(Language::Php.module(), command.clone());
+        app.lsp.add_service(command.clone(), service);
+
+        command
+    }
 
     #[test]
     fn language_row_tells_what_its_server_is_doing() {
@@ -537,6 +621,21 @@ mod tests {
         assert_eq!(lsp.language_state(php, true), "только подсветка");
         let markdown = Language::Markdown.module();
         assert_eq!(lsp.language_state(markdown, true), "");
+    }
+
+    #[test]
+    fn abilities_are_read_from_the_initialize_answer() {
+        let answer = json!({"result": {"capabilities": {
+            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+            "documentSymbolProvider": {"label": "x"},
+        }}});
+        let abilities = Abilities::of(&answer);
+        assert_eq!(abilities.signature, Some(vec!['(', ',']));
+        assert!(abilities.symbols && abilities.sync.is_none());
+        let bare = Abilities::of(&json!({"result": {"capabilities": {
+            "documentSymbolProvider": false,
+        }}}));
+        assert!(bare.signature.is_none() && !bare.symbols);
     }
 
     #[test]

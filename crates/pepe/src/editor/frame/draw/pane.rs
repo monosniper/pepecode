@@ -89,6 +89,9 @@ pub(super) fn editor(
         .filter(|info| Some(info.file.as_path()) == shown && chrome.menu().is_none());
     let tip = (parts.lang.problem_tip()).filter(|_| chrome.menu().is_none() && editor.is_some());
     hover::paint_info(painter, &mut pane, scale, (info, tip), scene.info_at);
+    if let Some((label, active, hint, at)) = &scene.signature {
+        painter.signature_tip(&mut pane, scale, *at, (label, active.clone()), hint);
+    }
     if let Some((text, at)) = &scene.told {
         painter.point_tip(&mut pane, scale, *at, text);
     }

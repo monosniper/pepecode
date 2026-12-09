@@ -33,6 +33,7 @@ pub use chrome::status::{Job, Status, Tone};
 pub(crate) use chrome::title::title_height;
 pub use chrome::title::{Button, Heading};
 pub use chrome::welcome::welcome_fit;
+pub(crate) use editor::crumbs::CRUMBS;
 pub use editor::layout::{Grip, Halves, Layout, layout, pane_gap, panel_gap, panel_width};
 pub use editor::popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};

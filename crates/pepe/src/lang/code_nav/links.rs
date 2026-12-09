@@ -109,7 +109,7 @@ impl App {
         self.lsp.cancel(|asked| matches!(asked, Asked::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         if let Some(service) = self.lsp.ready(language, true) {
-            send(service, question);
+            send(service, question, Some(editor.buffer()));
         }
     }
 

@@ -1,13 +1,13 @@
 //! Плашка-подсказка (`Lift::Chip`) и подсказка кнопки под указателем из карты кадра.
 
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
 use super::{
-    Canvas, Layer,
+    Canvas, Layer, Role,
     float::{Lift, anchor},
     hits::Tip,
 };
-use crate::paint::{Face, Painter, Rect, size};
+use crate::paint::{Face, Painter, Rect, Target, size};
 
 /// Плашка-подсказка: высота, поля, промежуток между текстом и подписью.
 pub(crate) const CHIP: f32 = 24.0;
@@ -71,6 +71,71 @@ impl Painter {
             (Face::Caption, text),
             "",
         );
+    }
+
+    /// Подсказка параметров у курсора поверх всего: над строкой, низ которой - точка `at`,
+    /// а не влезает - под ней (строку набора не закрывает). Подпись `label` кодом: текущий
+    /// параметр (`active`, символы подписи) - цветом текста, остальное приглушённо; справа -
+    /// приглушённая подпись `hint` (номер перегрузки). Закрывает свою площадь в карте кадра.
+    pub fn signature_tip(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        at: (f64, f64),
+        (label, active): (&str, Option<Range<usize>>),
+        hint: &str,
+    ) {
+        let (pad, gap) = (CHIP_PAD * scale, CHIP_GAP * scale);
+        let space = if hint.is_empty() { 0.0 } else { gap };
+        let wide = self.measure(Face::Mono, label, scale)
+            + space
+            + self.measure(Face::Caption, hint, scale);
+        let (width, height) = ((wide + 2.0 * pad).round(), size(CHIP, scale));
+        let line = crate::paint::line_height(scale) as i32;
+        let above = at.1 as i32 - line - gap as i32 - height as i32;
+        let top = match above >= 0 {
+            true => above,
+            false => at.1 as i32 + gap as i32,
+        };
+        let room = canvas.area.width as f32 - width;
+        let rect = Rect {
+            left: (at.0 as f32)
+                .min(room - pad)
+                .max(pad.min(room).max(0.0))
+                .round(),
+            top,
+            width,
+            height,
+        };
+        let canvas = &mut canvas.above(Layer::Over);
+        self.float(canvas, scale, rect, Lift::Chip);
+        let byte = |at: usize| {
+            label
+                .char_indices()
+                .nth(at)
+                .map_or(label.len(), |(at, _)| at)
+        };
+        let (start, end) = active.map_or((0, 0), |range| (byte(range.start), byte(range.end)));
+        let parts = [
+            (&label[..start], self.theme.dim),
+            (&label[start..end], self.theme.text),
+            (&label[end..], self.theme.dim),
+        ];
+        let mut x = rect.left + pad;
+        let y = Face::Mono.centered(rect.top, height, scale);
+        for (part, color) in parts.into_iter().filter(|(part, _)| !part.is_empty()) {
+            x += self.write(canvas, scale, Face::Mono, part, (x, y), color);
+        }
+        let y = Face::Caption.centered(rect.top, height, scale);
+        self.write(
+            canvas,
+            scale,
+            Face::Caption,
+            hint,
+            (x + space, y),
+            self.theme.dim,
+        );
+        self.hit(canvas, rect, Target::Signature, Role::Area);
     }
 
     /// Подсказка элемента под указателем из карты кадра поверх всего на холсте окна `canvas`:

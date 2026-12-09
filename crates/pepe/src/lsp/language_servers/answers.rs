@@ -77,6 +77,7 @@ impl App {
             (Asked::Start, None) => {
                 service.ready = true;
                 service.legend = legend(&message);
+                service.abilities = super::Abilities::of(&message);
                 service.server.notify("initialized", json!({}), None);
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.
@@ -119,6 +120,26 @@ impl App {
                 self.tokens_arrived(file, revision, tokens);
             }
             (Asked::Tokens(..), Some(failure)) => log!("семантическая подсветка: {failure}"),
+            (Asked::Symbols(file, revision), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.answered_symbols(file, revision, result);
+            }
+            (Asked::Symbols(..), Some(failure)) => log!("структура файла: {failure}"),
+            (Asked::Imports(file, revision, at), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.answered_imports((file, revision, at), result);
+            }
+            (Asked::Resolved(file, revision), None) => {
+                let result = message.get("result").unwrap_or(&Value::Null);
+                self.resolved(file, revision, result);
+            }
+            (Asked::Imports(..) | Asked::Resolved(..), Some(failure)) => {
+                log!("действия импорта: {failure}");
+            }
+            (Asked::Signature(file, revision, at), failure) => {
+                let result = message.get("result").filter(|_| failure.is_none());
+                self.answered_signature((file, revision, at), result.unwrap_or(&Value::Null));
+            }
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_parent(file, interface, places);

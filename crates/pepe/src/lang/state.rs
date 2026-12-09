@@ -33,6 +33,10 @@ pub(crate) struct Lang {
     pub(super) defs: Defs,
     /// Кэш фраз дополнения.
     pub(super) phrasing: Phrasing,
+    /// Подсказка параметров у курсора.
+    pub(super) signature: Option<crate::lang::signature::Shown>,
+    /// Структура открытых файлов от серверов: хлебные крошки.
+    pub(super) symbols: HashMap<PathBuf, crate::lang::crumbs::Known>,
 }
 
 impl Lang {
@@ -45,6 +49,8 @@ impl Lang {
             hint: Hint::default(),
             defs: Defs::default(),
             phrasing: Phrasing::default(),
+            signature: None,
+            symbols: HashMap::new(),
         }
     }
 
@@ -164,5 +170,7 @@ impl Lang {
         self.defs.parents.retain(|(file, _), _| file != path);
         self.hint.infos.retain(|(file, ..), _| file != path);
         self.problems.underlined.remove(path);
+        self.signature.take_if(|shown| shown.file == path);
+        self.symbols.remove(path);
     }
 }

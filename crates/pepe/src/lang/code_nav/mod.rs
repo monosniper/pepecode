@@ -162,7 +162,7 @@ impl App {
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Info(word), cursor);
-        send(service, question);
+        send(service, question, Some(editor.buffer()));
     }
 
     /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
@@ -181,7 +181,7 @@ impl App {
         };
         service.cancel(|asked| matches!(asked, Asked::Complete(..)));
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
-        send(service, question);
+        send(service, question, Some(editor.buffer()));
 
         true
     }

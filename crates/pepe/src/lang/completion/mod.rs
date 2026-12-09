@@ -548,6 +548,7 @@ mod tests {
             wanted: None,
             indexing: Default::default(),
             legend: Vec::new(),
+            abilities: Default::default(),
             started: std::time::Instant::now(),
         };
         app.lsp.add_service(command, service);

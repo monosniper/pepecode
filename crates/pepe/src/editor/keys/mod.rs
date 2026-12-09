@@ -266,6 +266,10 @@ impl App {
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
             Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),
             Key::Named(NamedKey::End) if ctrl => self.press(Motion::FileEnd),
+            Key::Named(NamedKey::Escape) => self.hide_signature(),
+            // Пока видна подсказка с перегрузками, стрелки вверх и вниз выбирают перегрузку.
+            Key::Named(NamedKey::ArrowUp) if self.overloads_shown() => self.turn_signature(-1),
+            Key::Named(NamedKey::ArrowDown) if self.overloads_shown() => self.turn_signature(1),
             Key::Named(NamedKey::ArrowLeft) => self.press(Motion::Left),
             Key::Named(NamedKey::ArrowRight) => self.press(Motion::Right),
             Key::Named(NamedKey::ArrowUp) => self.press(Motion::Lines(-1)),
@@ -274,6 +278,8 @@ impl App {
             Key::Named(NamedKey::End) => self.press(Motion::LineEnd),
             Key::Named(NamedKey::PageUp) => self.turn_page(-1),
             Key::Named(NamedKey::PageDown) => self.turn_page(1),
+            // Alt+Enter - недостающий `use`, как в IDEA.
+            Key::Named(NamedKey::Enter) if self.mouse.modifiers().alt_key() => self.offer_imports(),
             Key::Named(NamedKey::Enter) => self.apply_silently(Command::NewLine, Follow::Reveal),
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}
@@ -300,6 +306,7 @@ impl App {
                     && self.apply(Command::Type(text.as_str().into()), Follow::Reveal)
                 {
                     self.complete(Some(&text));
+                    self.signature_typed(&text);
                 }
             }
         }
@@ -345,8 +352,8 @@ impl App {
             'f' => self.ask(Ask::Find),
             'r' if shift => self.ask_replace(Ask::Grep),
             'r' => self.ask_replace(Ask::Find),
-            // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
-            'p' => self.ask(Ask::File),
+            // Ctrl+P - подсказка параметров, как в IDEA.
+            'p' => self.ask_signature(crate::lang::signature::Call::Invoked),
             'l' if CHATS && shift => {
                 if self.files.has_project() {
                     self.list_chats();

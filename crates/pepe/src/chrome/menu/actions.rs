@@ -30,10 +30,13 @@ pub(crate) enum Action {
     SelectEvery,
     /// Оставить один курсор.
     SingleCaret,
+    /// Недостающий `use` класса у курсора.
+    Import,
 }
 
 impl Action {
-    const ALL: [Action; 9] = [
+    const ALL: [Action; 10] = [
+        Action::Import,
         Action::Blame,
         Action::Cut,
         Action::Copy,
@@ -57,6 +60,7 @@ impl Action {
             Action::SelectNext => (t(Text::SelectNextOccurrence), "Alt+J"),
             Action::SelectEvery => (t(Text::SelectEveryOccurrence), "Ctrl+Alt+Shift+J"),
             Action::SingleCaret => (t(Text::SingleCaret), "Esc"),
+            Action::Import => (t(Text::ImportClass), "Alt+Enter"),
         }
     }
 }
@@ -168,11 +172,13 @@ impl App {
         let many = shown.is_some_and(|editor| editor.caret_count() > 1);
         let editable = self.editable();
         let docs = self.docs_shown_raw();
+        let imports = self.offers_imports();
         let actions: Vec<Action> = (Action::ALL.into_iter())
             .filter(|action| match action {
                 Action::DocsRaw => docs == Some(false),
                 Action::DocsRendered => docs == Some(true),
                 Action::SingleCaret => many,
+                Action::Import => editable && imports,
                 _ => true,
             })
             .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
@@ -412,6 +418,10 @@ impl App {
                 (Some(&encoding), false) => self.save_in(path, encoding),
                 (None, _) => {}
             },
+            Kind::Imports(asking, mut list) if item < list.len() => {
+                self.import(asking, list.swap_remove(item));
+            }
+            Kind::Imports(..) => {}
             Kind::Actions(actions) => match actions.get(item) {
                 Some(Action::Blame) => self.toggle_blame(),
                 Some(Action::Cut) => self.exchange('x'),
@@ -428,6 +438,7 @@ impl App {
                 Some(Action::SingleCaret) => {
                     self.apply_silently(Command::SingleCaret, Follow::Reveal);
                 }
+                Some(Action::Import) => self.offer_imports(),
                 None => {}
             },
         }

@@ -235,6 +235,8 @@ pub enum Phrase<'a> {
         path: &'a dyn Display,
         encoding: &'a dyn Display,
     },
+    /// Номер перегрузки в подсказке параметров и их число.
+    Overload(usize, usize),
 }
 
 /// Что считает `Phrase::Count`: число и слово в форме для него.

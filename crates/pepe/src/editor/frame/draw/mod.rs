@@ -76,6 +76,7 @@ struct Scene {
     heading: (String, String),
     info_at: Option<(f64, f64)>,
     told: Option<(std::borrow::Cow<'static, str>, (f64, f64))>,
+    signature: Option<crate::lang::signature::Tip>,
     question: Option<modal::View>,
     window_modal: Option<modal::View>,
     grepping: bool,
@@ -89,6 +90,8 @@ struct Scene {
     pill: Option<String>,
     bar_texts: Option<crate::viewers::BarTexts>,
     chosen: Option<(paint::MarkdownSpot, paint::MarkdownSpot)>,
+    /// Хлебные крошки показанной вкладки.
+    crumbs: Option<Vec<String>>,
 }
 
 /// Окошко веток: левый край кнопки ветки и строки списка.

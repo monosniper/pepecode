@@ -84,8 +84,9 @@ impl App {
         self.tabs.sideways.stop();
         self.tabs.rolled = None;
         self.blinked = Instant::now();
-        let before = editor.state();
+        let (before, caret) = (editor.state(), editor.cursor());
         let changed = editor.apply(command);
+        let moved = editor.cursor() != caret;
         let edited = editor.state() != before;
         let shift = |glide| {
             follow_cursor(
@@ -130,6 +131,9 @@ impl App {
         }
         if edited {
             self.text_changed(self.tabs.active);
+        }
+        if edited || moved {
+            self.signature_moved();
         }
 
         edited
