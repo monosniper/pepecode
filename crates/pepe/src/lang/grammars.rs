@@ -67,7 +67,8 @@ pub fn installed(dir: &Path, name: &str) -> Loaded {
         }
         .to_string());
     }
-    let rules = std::fs::read_to_string(dir.join(format!("{name}.scm"))).unwrap_or_default();
+    let rules = crate::infra::util::read_text(&dir.join(format!("{name}.scm")));
+    let rules = rules.unwrap_or_default();
 
     Ok((language, rules))
 }

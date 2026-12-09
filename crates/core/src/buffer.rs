@@ -4,7 +4,7 @@ use std::{
     borrow::Cow,
     collections::VecDeque,
     fs::File,
-    io::{self, BufReader},
+    io::{self, BufReader, Read},
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -18,6 +18,9 @@ static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
 /// Сколько последних правок помнит буфер для `changes_since`.
 const CHANGES: usize = 4096;
+
+/// Наибольший файл, читаемый в буфер, в байтах.
+pub const LARGEST: u64 = 256 << 20;
 
 /// Место в тексте для сдвига разобранного: строка и столбец в ней в байтах, в единицах UTF-16
 /// и в символах.
@@ -57,7 +60,17 @@ pub struct Buffer {
 impl Buffer {
     /// Читает файл. Файл не в UTF-8 открывается без текста: см. `is_supported`.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let read = Rope::from_reader(BufReader::new(File::open(path)?));
+        Self::read(path, LARGEST)
+    }
+
+    /// Читает файл не больше `limit` байт: больше - `FileTooLarge`.
+    fn read(path: &Path, limit: u64) -> io::Result<Self> {
+        let mut file = File::open(path)?.take(limit.saturating_add(1));
+        let read = Rope::from_reader(BufReader::new(&mut file));
+        // Прочитан байт сверх предела.
+        if file.limit() == 0 {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
         let supported = !matches!(&read, Err(error) if error.kind() == io::ErrorKind::InvalidData);
         let text = if supported { read? } else { Rope::new() };
         let first = text.line(0);
@@ -421,6 +434,20 @@ pub(crate) mod tests {
     #[test]
     fn trailing_line_break_adds_an_empty_line() {
         assert_eq!(lines("trailing", "a\n"), ["a", ""]);
+    }
+
+    #[test]
+    fn file_over_the_limit_is_an_error() {
+        let path = std::env::temp_dir().join(format!("pepe-core-{}-large", std::process::id()));
+        std::fs::write(&path, "0123456789").unwrap();
+        let (over, fits) = (Buffer::read(&path, 9), Buffer::read(&path, 10));
+        std::fs::remove_file(&path).unwrap();
+
+        assert_eq!(
+            over.err().map(|error| error.kind()),
+            Some(io::ErrorKind::FileTooLarge)
+        );
+        assert!(fits.is_ok());
     }
 
     #[test]

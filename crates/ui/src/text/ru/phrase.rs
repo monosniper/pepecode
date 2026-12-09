@@ -196,6 +196,16 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::AfterUnpack(size) => write!(f, "{size} после распаковки"),
         Phrase::Unpacked(target) => write!(f, "распаковано: {target}"),
         Phrase::NotUnpacked(error) => write!(f, "не распаковано: {error}"),
+        Phrase::ArchiveOver(limit) => {
+            write!(f, "после распаковки больше {limit}: похоже на архив-бомбу")
+        }
+        Phrase::ArchiveFiles(count) => write!(f, "в архиве больше {count} файлов"),
+        Phrase::OutputOverMb { program, megabytes } => {
+            write!(f, "{program}: вывод больше {megabytes} МБ")
+        }
+        Phrase::LineSkipped(megabytes) => {
+            write!(f, "строка вывода больше {megabytes} МБ пропущена")
+        }
         Phrase::PdfNotParsedBecause(error) => write!(f, "{}: {error:?}", text(Text::PdfNotParsed)),
         Phrase::PictureTooBig { width, height } => {
             write!(f, "картинка {width}x{height} слишком большая")

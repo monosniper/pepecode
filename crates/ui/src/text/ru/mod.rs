@@ -358,6 +358,7 @@ done
         Text::SevenZOnlyUnpack => "архивы 7z читаются только распаковкой",
         Text::RarOnlyUnpack => "архивы RAR читаются только распаковкой",
         Text::ArchiveStem => "архив",
+        Text::ArchiveHugeHeader => "в архиве заголовок файла длиннее 1 МБ",
         Text::Unpacking => "Распаковка…",
         Text::Unpack => "Распаковать",
         Text::ReadingContents => "читаю содержимое…",

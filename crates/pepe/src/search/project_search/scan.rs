@@ -3,7 +3,7 @@
 
 use std::{
     collections::HashSet,
-    io::{BufRead, BufReader},
+    io::BufReader,
     path::{Path, PathBuf},
     process::{ChildStdout, Command as Process, Stdio},
     sync::{
@@ -133,7 +133,7 @@ pub(super) fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
     let limit = (length / 4).max(1);
     let mut words = HashSet::new();
     read_while_fresh(&mut command, stale, |output| {
-        for word in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+        for (word, _) in crate::infra::util::lines(BufReader::new(output), ROW) {
             if stale() || words.len() >= WORDS {
                 break;
             }
@@ -165,6 +165,10 @@ pub(super) fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
 /// Сколько разных слов читается для подсказки об опечатке.
 const WORDS: usize = 100_000;
 
+/// Предел строки вывода `git grep`, байт: от длинной строки остаётся начало, найденное за ним
+/// показывается с начала строки.
+const ROW: u64 = 1 << 20;
+
 fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
     let more = lines.len() > LINES;
     lines.truncate(LINES);
@@ -191,7 +195,7 @@ pub(super) fn tracked(
     command.arg("-e").arg(text);
     let mut lines = Vec::new();
     read_while_fresh(&mut command, stale, |output| {
-        for row in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+        for (row, _) in crate::infra::util::lines(BufReader::new(output), ROW) {
             if stale() {
                 break;
             }
@@ -383,6 +387,20 @@ mod tests {
         assert_eq!((shown[0], shown[shown.len() - 1]), ('…', '…'));
         let short = found(PathBuf::from("a"), "a".into(), 0, "  x needle", 4, 6);
         assert_eq!((short.text.as_str(), short.found), ("x needle", (2, 8)));
+    }
+
+    #[test]
+    fn line_longer_than_a_row_is_found_by_its_start() {
+        let root = crate::infra::util::TempDir::new("grep-row");
+        root.git(&["init", "-q"]);
+        let long = format!("needle {}\nneedle\n", "x".repeat(ROW as usize * 2));
+        std::fs::write(root.join("long.txt"), long).unwrap();
+        root.git(&["add", "long.txt"]);
+        let found = tracked(&root, "needle", &Query::new("needle"), &|| false);
+
+        assert_eq!(found.len(), 2);
+        assert!(found[0].text.chars().count() < ROW as usize / 1000);
+        assert_eq!(found[1].line, 1);
     }
 
     #[test]
