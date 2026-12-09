@@ -638,4 +638,20 @@ mod tests {
         let broad = document.width(fonts, Type::Prose, "ШШШ", 1.0);
         assert!(narrow * 2.0 < broad);
     }
+
+    #[test]
+    fn table_wider_than_the_preview_is_cut_at_its_edge() {
+        // Строка таблицы из ARCHITECTURE.md: код в строке ложится и у правого края
+        // предпросмотра, и за ним.
+        let text = "| Компонент | Роль |\n|---|---|\n| `softbuffer` | вывод кадра, отрисовка \
+                    на процессоре; фичи `wayland`, `wayland-dlopen` |\n";
+        let editor = crate::paint::tests::editor("table.md", text);
+        let found = Arc::new(crate::markdown::blocks(text));
+        let mut painter = Painter::new();
+        for width in 100..500 {
+            let mut pixels = vec![0; width * 80];
+            let mut canvas = crate::paint::tests::whole(&mut pixels, width);
+            painter.markdown(&mut canvas, 1.0, &editor, &found);
+        }
+    }
 }
