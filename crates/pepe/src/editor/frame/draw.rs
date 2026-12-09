@@ -4,7 +4,8 @@ use std::{num::NonZeroU32, sync::Arc, time::Instant};
 
 use pepe_core::Cursor;
 
-use super::{OtherPane, paint_views, panel::paint_panel};
+use super::{OtherPane, paint_views};
+use crate::files::panel_view::paint_panel;
 use crate::search::finders::{paint_branches, paint_finders};
 use crate::text::{Phrase, Text, t};
 use crate::{
@@ -76,7 +77,7 @@ impl App {
                 notice: self.notice_of(&path),
                 pill: self.pill_of(&path),
                 bar: self.bar_texts(&path),
-                bytes: self.file_ops.stamps.get(&path).map(|(_, bytes)| *bytes),
+                bytes: self.file_ops.bytes(&path),
                 frame,
             }
         });
@@ -124,7 +125,7 @@ impl App {
         let word = self.lang.hint_word();
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let told = self.told_at();
-        let question = (self.question()).map(|question| question.view(self.file_ops.answer_at));
+        let question = (self.question()).map(|question| question.view(self.file_ops.answer_at()));
         let window_modal = self.modal_view();
         // Закрытое окошко забывает, куда его сдвигали.
         if window_modal.is_none() && question.is_none() {
@@ -224,7 +225,7 @@ impl App {
         );
         if let Some(editor) = behind {
             let path = editor.buffer().path();
-            let bytes = self.file_ops.stamps.get(path).map(|(_, bytes)| *bytes);
+            let bytes = self.file_ops.bytes(path);
             paint_views(
                 &mut self.painter,
                 &mut pane,

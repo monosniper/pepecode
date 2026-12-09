@@ -288,7 +288,7 @@ impl App {
             Some(Ask::Find) => self.seek(),
             Some(Ask::File | Ask::Branch | Ask::Checkout) => self.filter(),
             Some(Ask::Grep) => self.grep(),
-            Some(Ask::Create | Ask::Rename) => self.file_ops.error = None,
+            Some(Ask::Create | Ask::Rename) => self.file_ops.clear_error(),
             _ => {}
         }
         self.redraw();

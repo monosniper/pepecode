@@ -304,7 +304,7 @@ impl App {
         // Строка среди выделенных оставляет выделение: пункты - о нём.
         self.files.aim(row);
         self.focus(true);
-        let clip = self.file_ops.clip.is_some();
+        let clip = self.file_ops.clipped();
         let actions: Vec<TreeAction> = [
             TreeAction::Aside,
             TreeAction::Create,

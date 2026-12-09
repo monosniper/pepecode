@@ -6,7 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{FileOps, Filed};
+use super::Filed;
+use crate::files::FileOps;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,

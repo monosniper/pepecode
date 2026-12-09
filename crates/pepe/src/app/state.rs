@@ -16,7 +16,7 @@ use crate::{
     chat::chats,
     chrome::{busy, settings, status},
     editor::{jump, layout, pointer},
-    files::{file_ops, save_and_close},
+    files::save_and_close,
     infra::clipboard::Clipboard,
     lang::syntax,
     lsp::language_servers,
@@ -68,7 +68,7 @@ pub(crate) struct App {
     pub(crate) lsp: language_servers::Servers,
     /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на
     /// диске.
-    pub(crate) file_ops: file_ops::FileOps,
+    pub(crate) file_ops: crate::files::FileOps,
     /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
     pub(crate) session: session::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.

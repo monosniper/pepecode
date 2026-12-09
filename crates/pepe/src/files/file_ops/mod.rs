@@ -1,10 +1,7 @@
 //! Файлы проекта на диске: сверка дерева и открытых файлов с диском, удаление из панели файлов
 //! и последствия переезда пути; создание и переименование полем имени - `naming`.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Command, Editor};
 
@@ -339,41 +336,6 @@ impl App {
         self.redraw();
 
         failure
-    }
-}
-
-/// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
-#[derive(Default)]
-pub(crate) struct FileOps {
-    /// Каталог, в котором поле имени создаёт новое, либо путь, который оно переименовывает.
-    pub(crate) target: PathBuf,
-    /// Поле имени создаёт папку.
-    pub(crate) folder: bool,
-    /// Ошибка под полем имени.
-    pub(crate) error: Option<String>,
-    /// Вкладки, которые закроются после записи их файлов.
-    pub(crate) closing: Vec<PathBuf>,
-    /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
-    pub(crate) stamps: HashMap<PathBuf, Stamp>,
-    /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
-    pub(crate) writing: HashMap<PathBuf, std::time::Instant>,
-    /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
-    pub(crate) disk: HashMap<PathBuf, crate::files::disk_changes::Disk>,
-    /// Выбранная кнопка вопроса о файле; `None` - основная.
-    pub(crate) answer_at: Option<usize>,
-    /// Скопированное или вырезанное (`true`) в дереве до вставки.
-    pub(crate) clip: Option<(Vec<PathBuf>, bool)>,
-    /// Отмена и повтор действий с файлами.
-    pub(crate) history: crate::files::file_undo::History,
-}
-
-impl FileOps {
-    /// Вырезанное до вставки.
-    pub(crate) fn cut(&self) -> &[PathBuf] {
-        match &self.clip {
-            Some((paths, true)) => paths,
-            _ => &[],
-        }
     }
 }
 

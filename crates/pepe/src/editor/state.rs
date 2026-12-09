@@ -50,6 +50,8 @@ pub(crate) struct Tabs {
     pub(super) order_cut: Option<usize>,
     /// Вкладка, показанная в другой панели прошлого сеанса.
     pub(super) order_other: Option<PathBuf>,
+    /// Вкладки, которые закроются после записи их файлов.
+    pub(super) closing: Vec<PathBuf>,
 }
 
 impl Default for Tabs {
@@ -71,6 +73,7 @@ impl Default for Tabs {
             order: Vec::new(),
             order_cut: None,
             order_other: None,
+            closing: Vec::new(),
         }
     }
 }
@@ -130,6 +133,11 @@ impl Tabs {
     /// Время последней прокрутки; `None` - полоса прокрутки погасла.
     pub(crate) fn scrolled(&self) -> Option<Instant> {
         self.scrolled
+    }
+
+    /// Вкладки файлов `paths` закроются, когда их файлы запишутся.
+    pub(crate) fn close_after_save(&mut self, paths: &[PathBuf]) {
+        self.closing.extend(paths.iter().cloned());
     }
 
     /// Вкладок нет: панель одна, показанная - первая.

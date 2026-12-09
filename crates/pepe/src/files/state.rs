@@ -2,7 +2,7 @@
 //! протяжка строк и каталоги, ждущие раскрытия.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -12,7 +12,72 @@ use pepe_core::Tree;
 use crate::app::PANEL_WIDTH;
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
+use crate::files::save::Stamp;
 use crate::platform::Watcher;
+
+/// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
+#[derive(Default)]
+pub(crate) struct FileOps {
+    /// Каталог, в котором поле имени создаёт новое, либо путь, который оно переименовывает.
+    pub(super) target: PathBuf,
+    /// Поле имени создаёт папку.
+    pub(super) folder: bool,
+    /// Ошибка под полем имени.
+    pub(super) error: Option<String>,
+    /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
+    pub(super) stamps: HashMap<PathBuf, Stamp>,
+    /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
+    pub(super) writing: HashMap<PathBuf, std::time::Instant>,
+    /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
+    pub(super) disk: HashMap<PathBuf, crate::files::disk_changes::Disk>,
+    /// Выбранная кнопка вопроса о файле; `None` - основная.
+    pub(super) answer_at: Option<usize>,
+    /// Скопированное или вырезанное (`true`) в дереве до вставки.
+    pub(super) clip: Option<(Vec<PathBuf>, bool)>,
+    /// Отмена и повтор действий с файлами.
+    pub(super) history: crate::files::file_undo::History,
+}
+
+impl FileOps {
+    /// В дереве есть скопированное или вырезанное до вставки.
+    pub(crate) fn clipped(&self) -> bool {
+        self.clip.is_some()
+    }
+
+    /// Размер файла `path` по отметке диска.
+    pub(crate) fn bytes(&self, path: &Path) -> Option<u64> {
+        self.stamps.get(path).map(|(_, bytes)| *bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: crate::files::save::Stamp) {
+        self.stamps.insert(path, stamp);
+    }
+
+    /// Строка ввода сменилась: ошибка под полем имени гаснет.
+    pub(crate) fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    /// Вкладки файла `path` больше нет: отметка диска и неспрошенное о нём забываются.
+    pub(crate) fn forget(&mut self, path: &Path) {
+        self.disk.remove(path);
+        self.stamps.remove(path);
+    }
+
+    /// Выбранная кнопка вопроса о файле; `None` - основная.
+    pub(crate) fn answer_at(&self) -> Option<usize> {
+        self.answer_at
+    }
+
+    /// Вырезанное до вставки.
+    pub(crate) fn cut(&self) -> &[PathBuf] {
+        match &self.clip {
+            Some((paths, true)) => paths,
+            _ => &[],
+        }
+    }
+}
 
 pub(crate) struct Files {
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.

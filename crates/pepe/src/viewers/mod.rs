@@ -224,9 +224,9 @@ impl App {
 
     /// Размер файла `path` на диске по отметке, прочитанной при открытии.
     fn bytes_of(&self, path: &Path) -> Option<String> {
-        let (_, bytes) = self.file_ops.stamps.get(path)?;
+        let bytes = self.file_ops.bytes(path)?;
 
-        Some(crate::infra::util::size(*bytes))
+        Some(crate::infra::util::size(bytes))
     }
 
     /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла -
@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
         // Нетекстовый файл без вида - формат и размер по отметке диска.
         let font = PathBuf::from("/fonts/a.woff2");
-        app.file_ops.stamps.insert(font.clone(), (None, 15_872));
+        app.file_ops.stamped(font.clone(), (None, 15_872));
         let binary = app.notice_of(&font).unwrap();
         assert_eq!(
             (binary.title.as_str(), binary.detail.as_str()),

@@ -8,13 +8,13 @@ use std::{
 use pepe_core::{Editor, Tree};
 
 use crate::{
-    files::file_ops::{self, FileOps},
+    files::{FileOps, file_ops},
     paint::{self, Canvas, Painter},
     search::Finder,
 };
 
 /// Рисует панель файлов в части окна `layout.panel` кадра `pixels` шириной `stride`.
-pub(super) fn paint_panel(
+pub(crate) fn paint_panel(
     painter: &mut Painter,
     (pixels, stride, layout): (&mut [u32], usize, &paint::Layout),
     scale: f32,

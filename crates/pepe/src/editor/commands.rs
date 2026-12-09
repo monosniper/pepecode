@@ -76,7 +76,7 @@ impl App {
             return false;
         };
         let noticed = self.guard.acted() | self.notice.take().is_some();
-        self.file_ops.closing.clear();
+        self.tabs.closing.clear();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
         self.mouse.stop_dragging();

@@ -290,7 +290,7 @@ impl App {
     /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа
     /// записи вкладки остаются.
     pub(crate) fn close_saved(&mut self, failed: bool) {
-        let closing = std::mem::take(&mut self.file_ops.closing);
+        let closing = std::mem::take(&mut self.tabs.closing);
         if failed {
             return;
         }
@@ -298,7 +298,7 @@ impl App {
             self.tab_of(path)
                 .is_some_and(|index| !self.tabs.list[index].is_dirty())
         });
-        self.file_ops.closing = dirty;
+        self.tabs.closing = dirty;
         if !clean.is_empty() {
             self.drop_tabs(&clean);
         }
@@ -321,11 +321,10 @@ impl App {
     /// этим путём (закрыта или переехала). Замечания своих проверок остаются: они о файле на
     /// диске и показываются в дереве.
     pub(crate) fn forget_path(&mut self, path: &Path) {
-        self.file_ops.disk.remove(path);
         self.shut(path);
         self.lang.forget_file(path);
         self.viewers.forget(path);
-        self.file_ops.stamps.remove(path);
+        self.file_ops.forget(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.

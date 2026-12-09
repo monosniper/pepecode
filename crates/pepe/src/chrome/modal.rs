@@ -508,7 +508,7 @@ impl App {
                 }
                 (Decision::Save(on, off), false) => {
                     self.drop_tabs(&off);
-                    self.file_ops.closing.extend(on.iter().cloned());
+                    self.tabs.close_after_save(&on);
                     let next = self.guard.save(Some(on));
                     self.follow(next, event_loop);
                 }

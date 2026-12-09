@@ -22,7 +22,6 @@ use crate::{
 };
 
 mod draw;
-mod panel;
 
 /// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
 pub(crate) const BAR_HOLD: Duration = Duration::from_secs(1);
