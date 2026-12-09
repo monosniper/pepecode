@@ -252,7 +252,7 @@ impl App {
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
     /// и вопрос о семантических токенах.
     fn tell_settled(&mut self, path: &Path) {
-        let Some(index) = self.tab_of(path) else {
+        let Some(index) = self.tabs.index_of(path) else {
             return;
         };
         let Some(language) = self.language(index) else {

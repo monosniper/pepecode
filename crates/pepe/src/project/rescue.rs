@@ -65,7 +65,7 @@ impl App {
     pub(crate) fn restore(&mut self, found: Vec<Rescued>) {
         for Rescued { path, text } in found {
             self.session.rescued.insert(path.clone(), text);
-            match self.tab_of(&path) {
+            match self.tabs.index_of(&path) {
                 Some(index) => self.put_rescued(index),
                 None => self.open_file(path),
             }

@@ -209,7 +209,7 @@ impl App {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.
             let tabs: Vec<usize> = (sorted.tabs.iter())
-                .filter_map(|path| self.tab_of(path))
+                .filter_map(|path| self.tabs.index_of(path))
                 .collect();
             self.recheck_all(&tabs);
         }
@@ -226,7 +226,7 @@ impl App {
             } else {
                 // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
                 let targets: Vec<_> = (sorted.foreign.iter())
-                    .filter(|path| self.tab_of(path).is_none())
+                    .filter(|path| self.tabs.index_of(path).is_none())
                     .map(|path| crate::lang::checks::Target {
                         path: path.clone(),
                         text: None,
@@ -303,7 +303,7 @@ impl App {
 
     /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
     pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: Recheck) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let dirty = self.tabs[index].is_dirty();
@@ -344,7 +344,7 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(crate) fn question(&self) -> Option<Question> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
         let name = editor

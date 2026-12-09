@@ -15,7 +15,7 @@ impl App {
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
     /// событием `Found`. Пустую строку искать незачем.
     pub(super) fn seek(&mut self) {
-        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.shown_tab()) else {
+        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.tabs.shown()) else {
             return;
         };
         let id = self.find.searched.next();
@@ -50,7 +50,7 @@ impl App {
     /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
     /// по кругу.
     pub(super) fn jump(&mut self, step: isize) {
-        let (Some(editor), false) = (self.shown_tab(), self.find.found.is_empty()) else {
+        let (Some(editor), false) = (self.tabs.shown(), self.find.found.is_empty()) else {
             return;
         };
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
@@ -75,7 +75,7 @@ impl App {
 
     /// Номер выделенного вхождения (от нуля) и число вхождений, для окошка поиска.
     pub(crate) fn counter(&self) -> (Option<usize>, usize) {
-        let start = self.shown_tab().and_then(|editor| editor.selection());
+        let start = self.tabs.shown().and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
 

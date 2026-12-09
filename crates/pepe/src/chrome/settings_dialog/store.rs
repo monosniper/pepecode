@@ -70,7 +70,7 @@ impl App {
                 let (settings, problems) = settings::parse(&text);
                 self.adopt(settings, problems);
                 self.chrome.setup.applied = text;
-                let tab = settings::path().and_then(|path| self.tab_of(&path));
+                let tab = settings::path().and_then(|path| self.tabs.index_of(&path));
                 if let Some(index) = tab {
                     self.recheck(index);
                 }

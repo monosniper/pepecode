@@ -23,7 +23,7 @@ impl App {
     pub(crate) fn resolve(&mut self, path: &Path) {
         self.raise(path);
         let heirs = self.lang.known.get(path).map(|parsed| &parsed.heirs);
-        let (Some(index), Some(heirs)) = (self.tab_of(path), heirs) else {
+        let (Some(index), Some(heirs)) = (self.tabs.index_of(path), heirs) else {
             return;
         };
         let Some(language) = self.language(index) else {
@@ -109,7 +109,7 @@ impl App {
         let Some((target, ..)) = places.into_iter().next() else {
             return;
         };
-        if self.tab_of(&file).is_none() {
+        if self.tabs.index_of(&file).is_none() {
             return;
         }
         // Файл интерфейса, уже разобранный для другого класса, с диска не читается.
@@ -156,7 +156,7 @@ impl App {
     pub(crate) fn parented(&mut self, file: PathBuf, interface: String, parent: Parent) {
         (self.lang.defs.declared).insert(parent.0.clone(), Arc::clone(&parent.1));
         // Вкладку закрыли, пока файл интерфейса читался.
-        if self.tab_of(&file).is_none() {
+        if self.tabs.index_of(&file).is_none() {
             return;
         }
         self.lang

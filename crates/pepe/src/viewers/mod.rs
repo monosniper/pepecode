@@ -226,7 +226,7 @@ impl App {
     /// Кадр-превью и строка сведений о видео `path`. Приходит после вкладки: у закрытой
     /// за это время вкладки кадр отбрасывается.
     pub(crate) fn video(&mut self, path: PathBuf, frame: Result<Picture, String>, info: String) {
-        if self.tab_of(&path).is_none() {
+        if self.tabs.index_of(&path).is_none() {
             return;
         }
         let failure = self.viewers.video(path, frame, info);
@@ -236,7 +236,8 @@ impl App {
     /// Показан файл не с текстом: над ним полоса просмотра.
     pub(crate) fn viewing(&self) -> bool {
         let opaque = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| !editor.buffer().is_supported());
 
         opaque && !self.grepping()
@@ -331,7 +332,11 @@ impl App {
         if self.chrome.menu().is_some() || self.question().is_some() {
             return false;
         }
-        let Some(path) = self.shown_path().filter(|path| self.viewers.playable(path)) else {
+        let Some(path) = self
+            .tabs
+            .shown_path()
+            .filter(|path| self.viewers.playable(path))
+        else {
             return false;
         };
         if let Err(error) = crate::platform::open(path.as_os_str()) {

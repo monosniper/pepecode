@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Cursor, Editor};
+use pepe_core::Cursor;
 use softbuffer::Surface;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
@@ -182,20 +182,11 @@ impl App {
             && !self.chrome.setup_shown()
     }
 
-    /// Показанная вкладка.
-    pub(crate) fn shown_tab(&self) -> Option<&Editor> {
-        self.tabs.get(self.tabs.active())
-    }
-
-    /// Путь файла показанной вкладки.
-    pub(crate) fn shown_path(&self) -> Option<&Path> {
-        Some(self.shown_tab()?.buffer().path())
-    }
-
     /// Закрывает вкладку файла `path`, если она без правок.
     pub(crate) fn drop_if_clean(&mut self, path: &Path) {
         if let Some(index) = self
-            .tab_of(path)
+            .tabs
+            .index_of(path)
             .filter(|&index| !self.tabs[index].is_dirty())
         {
             self.remove_tab(index);
@@ -217,9 +208,5 @@ impl App {
         if let Some(surface) = &self.surface {
             surface.window().request_redraw();
         }
-    }
-
-    pub(crate) fn is_dirty(&self) -> bool {
-        self.tabs.iter().any(Editor::is_dirty)
     }
 }

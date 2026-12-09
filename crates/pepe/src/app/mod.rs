@@ -173,7 +173,8 @@ impl App {
             return true;
         }
         let file = self
-            .shown_tab()
+            .tabs
+            .shown()
             .map(|editor| editor.buffer().path().to_owned());
         log!(
             "событие пропущено: проект {}, файл {}",
@@ -298,7 +299,7 @@ impl App {
             Event::Saved(saved) => {
                 let failure = self.saved(saved);
                 let failed = failure.is_some();
-                let next = self.guard.saved(failure, self.is_dirty());
+                let next = self.guard.saved(failure, self.tabs.any_dirty());
                 self.follow(next, event_loop);
                 self.close_saved(failed);
             }
@@ -341,7 +342,7 @@ impl App {
         }
         let spin = spin.map(|(_, next)| next);
         // Анимация картинки: кадр сменился - нужен кадр окна; проснуться к следующей смене.
-        let shown = self.shown_tab();
+        let shown = self.tabs.shown();
         let frame = shown.and_then(|editor| self.frame_now(editor.buffer().path()));
         if let (Some((frame, _)), Some(surface)) = (frame, &self.surface)
             && self.viewers.frame_due(frame)
@@ -353,7 +354,8 @@ impl App {
         let now = Instant::now();
         // Время, с которого полоса прокрутки текста гаснет, если её не держит указатель.
         let text = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         let fade = (self.tabs.scrolled().filter(|_| text))
             .filter(|_| !self.mouse.hovered() && self.mouse.grabbed().is_none())
@@ -386,7 +388,7 @@ impl App {
         }
         match event {
             WindowEvent::CloseRequested => {
-                let next = self.guard.close(self.is_dirty());
+                let next = self.guard.close(self.tabs.any_dirty());
                 self.follow(next, event_loop);
                 self.redraw();
             }

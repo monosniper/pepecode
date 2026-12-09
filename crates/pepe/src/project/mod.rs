@@ -41,7 +41,7 @@ impl App {
     /// единственная точка. Несохранённые правки сначала сохраняют: вкладки прежнего проекта
     /// закрываются.
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
-        if self.is_dirty() {
+        if self.tabs.any_dirty() {
             return self.say(t(Text::SaveBeforeProject).into());
         }
         self.keep(crate::project::session::Keep::Now);

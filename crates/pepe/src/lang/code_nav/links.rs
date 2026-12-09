@@ -75,7 +75,8 @@ impl App {
             self.redraw();
         }
         let editor = self
-            .shown_tab()
+            .tabs
+            .shown()
             .filter(|_| held && !self.chrome.setup_shown());
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at().y)?;
@@ -91,7 +92,7 @@ impl App {
             self.aim();
             self.redraw();
         }
-        let (Some(word), Some(editor)) = (word, self.shown_tab()) else {
+        let (Some(word), Some(editor)) = (word, self.tabs.shown()) else {
             return;
         };
         let Some(language) = self
@@ -140,7 +141,7 @@ impl App {
         else {
             return Some(Goal::Page(link.url.clone()));
         };
-        let from = self.shown_tab().and_then(|editor| {
+        let from = self.tabs.shown().and_then(|editor| {
             let buffer = editor.buffer();
             let docs = &self.lang.known.get(buffer.path())?.docs;
             let block = docs.blocks.iter().find(|block| block.head == head)?;

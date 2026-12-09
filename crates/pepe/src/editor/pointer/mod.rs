@@ -72,16 +72,6 @@ impl App {
         }
     }
 
-    /// Доезды прокрутки листают вкладку другой панели `rolled` (`None` - вкладку с клавишами);
-    /// доезд, начатый в другой вкладке, прерывается.
-    pub(crate) fn aim_glides(&mut self, rolled: Option<usize>) {
-        if self.tabs.rolled != rolled {
-            self.tabs.scroller.stop();
-            self.tabs.sideways.stop();
-            self.tabs.rolled = rolled;
-        }
-    }
-
     /// Нажатие левой кнопки: срабатывает элемент под указателем по карте кадра.
     pub(crate) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
         // Поле имени в дереве закрывается нажатием мимо, и оно срабатывает как обычное.
@@ -165,7 +155,7 @@ impl App {
         if self.mark_click() {
             return;
         }
-        if self.over_bar() {
+        if self.mouse.over_bar() {
             self.hover(true);
             self.mouse.clicks.reset();
             self.grab();
@@ -200,7 +190,7 @@ impl App {
             self.redraw();
         }
         if self.mouse.grabbed.take().is_some() {
-            self.hover(self.over_bar());
+            self.hover(self.mouse.over_bar());
             self.aim();
         }
     }
@@ -233,7 +223,7 @@ impl App {
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
             Some(paint::Button::Close) => {
-                let next = self.guard.close(self.is_dirty());
+                let next = self.guard.close(self.tabs.any_dirty());
                 self.follow(next, event_loop);
             }
             None if double => {
@@ -247,14 +237,6 @@ impl App {
             }
         }
         self.redraw();
-    }
-
-    /// Стоит ли указатель на полосе прокрутки или отметке на ней.
-    pub(crate) fn over_bar(&self) -> bool {
-        matches!(
-            self.mouse.hot,
-            paint::Target::Scrollbar | paint::Target::Mark(_)
-        )
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё: она видна, пока он на ней.
@@ -286,7 +268,7 @@ impl App {
         if let Some(grip) = self.mouse.grabbed() {
             self.pull(grip);
         } else if !self.mouse.dragging() {
-            self.hover(self.over_bar());
+            self.hover(self.mouse.over_bar());
             self.aim();
             self.point_link();
             self.point_problem();
@@ -375,7 +357,7 @@ impl App {
     /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
     /// ставит ползунок серединой под указатель.
     pub(crate) fn grab(&mut self) {
-        let (Some((area, scale)), Some(editor)) = (self.pane_frame(), self.shown_tab()) else {
+        let (Some((area, scale)), Some(editor)) = (self.pane_frame(), self.tabs.shown()) else {
             return;
         };
         if let Some((top, length)) = paint::thumb(area.height, scale, editor) {
@@ -408,6 +390,18 @@ impl App {
         );
         if editor.apply(Command::Scroll(lines)) {
             window.request_redraw();
+        }
+    }
+}
+
+impl crate::editor::Tabs {
+    /// Доезды прокрутки листают вкладку другой панели `rolled` (`None` - вкладку с клавишами);
+    /// доезд, начатый в другой вкладке, прерывается.
+    pub(crate) fn aim_glides(&mut self, rolled: Option<usize>) {
+        if self.rolled != rolled {
+            self.scroller.stop();
+            self.sideways.stop();
+            self.rolled = rolled;
         }
     }
 }

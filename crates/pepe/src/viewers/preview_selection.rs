@@ -25,12 +25,15 @@ impl App {
     pub(crate) fn preview_chosen(&self) -> Option<(MarkdownSpot, MarkdownSpot)> {
         let (path, from, to) = self.viewers.selection.range.as_ref()?;
 
-        (Some(path.as_path()) == self.shown_path()).then_some((*from, *to))
+        (Some(path.as_path()) == self.tabs.shown_path()).then_some((*from, *to))
     }
 
     /// Показан ли справа предпросмотр Markdown.
     fn markdown_shown(&self) -> bool {
-        let known = self.shown_path().and_then(|path| self.lang.known(path));
+        let known = self
+            .tabs
+            .shown_path()
+            .and_then(|path| self.lang.known(path));
 
         matches!(
             known.and_then(|known| known.preview.as_ref()),
@@ -43,8 +46,10 @@ impl App {
     /// справа не Markdown.
     pub(crate) fn preview_press(&mut self) -> bool {
         let window = (self.mouse.window().x, self.mouse.window().y);
-        let (true, Some(path)) = (self.markdown_shown(), self.shown_path().map(PathBuf::from))
-        else {
+        let (true, Some(path)) = (
+            self.markdown_shown(),
+            self.tabs.shown_path().map(PathBuf::from),
+        ) else {
             return false;
         };
         let Some(spot) = self.painter.markdown_spot(window) else {

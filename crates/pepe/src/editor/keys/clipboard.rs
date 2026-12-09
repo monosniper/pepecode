@@ -15,7 +15,7 @@ pub(super) const PASTE_DROPPED: &str = t(Text::PasteDropped);
 impl App {
     /// Ctrl+C, Ctrl+X и Ctrl+V.
     pub(crate) fn exchange(&mut self, letter: char) {
-        let (Some(clipboard), Some(editor)) = (&self.clipboard, self.shown_tab()) else {
+        let (Some(clipboard), Some(editor)) = (&self.clipboard, self.tabs.shown()) else {
             return;
         };
         match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
@@ -54,7 +54,7 @@ impl App {
     /// удаляется, иначе выделяется.
     pub(super) fn copy_line(&mut self, text: String, cut: bool) {
         self.line_copy = Some(text);
-        match (cut, self.shown_tab()) {
+        match (cut, self.tabs.shown()) {
             (true, _) => self.apply_silently(Command::CutLine, Follow::Reveal),
             (false, Some(editor)) => self.select_line(editor.cursor().line),
             (false, None) => {}
@@ -82,7 +82,7 @@ impl App {
             // Ответ, которого никто не ждёт.
             None => return,
         };
-        let now = self.shown_tab().map(place);
+        let now = self.tabs.shown().map(place);
         match pasted {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.

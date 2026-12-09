@@ -180,7 +180,8 @@ impl App {
         if tab >= self.tabs.list.len() {
             return;
         }
-        self.aim_glides(Some(tab).filter(|&tab| tab != self.tabs.active));
+        self.tabs
+            .aim_glides(Some(tab).filter(|&tab| tab != self.tabs.active));
         let now = Instant::now();
         let sideways = self.mouse.modifiers.shift_key();
         match delta {

@@ -188,7 +188,7 @@ impl App {
             job: self.job(),
             ..StatusLine::default()
         };
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return line;
         };
         let path = editor.buffer().path();

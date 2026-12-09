@@ -36,7 +36,7 @@ impl App {
         let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
             return;
         };
-        let shown = self.shown_tab().map(|editor| editor.buffer());
+        let shown = self.tabs.shown().map(|editor| editor.buffer());
         let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(home)) {
             Some(buffer) => {
                 let first = buffer.line(0, 0..buffer.line_len(0));
@@ -96,7 +96,7 @@ impl App {
         let Some((root, texts)) = self.talk.dialing.remove(&script) else {
             return;
         };
-        if self.tab_of(&script).is_none() {
+        if self.tabs.index_of(&script).is_none() {
             return;
         }
         let session = script.file_stem().unwrap_or_default().to_string_lossy();
@@ -127,7 +127,7 @@ impl App {
             // Дерево показанных каталогов следит за диском само; вкладка файла сверяется, даже
             // если её каталог не показан.
             Told::Touched(path) => {
-                if let Some(index) = self.tab_of(&path) {
+                if let Some(index) = self.tabs.index_of(&path) {
                     self.recheck(index);
                 }
             }
@@ -162,7 +162,7 @@ impl App {
     /// Дописывает текст во вкладку стенограммы. Вид, в котором был виден её конец, идёт
     /// за текстом; курсор и выделение остаются на местах.
     fn transcribe(&mut self, script: &Path, text: String) {
-        let Some(index) = self.tab_of(script) else {
+        let Some(index) = self.tabs.index_of(script) else {
             return;
         };
         let shown = index == self.tabs.active();
@@ -185,7 +185,7 @@ impl App {
     pub(crate) fn retext(&mut self) {
         self.talk.retext_at = None;
         for script in std::mem::take(&mut self.talk.written) {
-            if let Some(index) = self.tab_of(&script) {
+            if let Some(index) = self.tabs.index_of(&script) {
                 self.text_changed(index);
             }
         }

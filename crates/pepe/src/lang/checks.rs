@@ -78,7 +78,7 @@ impl App {
     pub(crate) fn check_due(&mut self, paths: Vec<PathBuf>) {
         let targets: Vec<Target> = (paths.into_iter())
             .filter_map(|path| {
-                let editor = &self.tabs[self.tab_of(&path)?];
+                let editor = &self.tabs[self.tabs.index_of(&path)?];
                 let text = editor.is_dirty().then(|| editor.buffer().snapshot());
                 Some(Target { path, text })
             })
@@ -139,7 +139,7 @@ impl App {
         let mut touched = Vec::new();
         if whole {
             let gone: Vec<PathBuf> = (self.lang.checks.checked.keys())
-                .filter(|path| !checked.contains(*path) && self.tab_of(path).is_none())
+                .filter(|path| !checked.contains(*path) && self.tabs.index_of(path).is_none())
                 .filter(|path| fresh(&self.lang.checks.seen, path))
                 .cloned()
                 .collect();

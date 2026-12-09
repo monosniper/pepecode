@@ -44,7 +44,7 @@ impl App {
     /// создаётся с текстом `template`.
     pub(crate) fn load(&mut self, path: PathBuf, template: Option<String>) {
         self.find.loaded(&path);
-        if let Some(index) = self.tab_of(&path) {
+        if let Some(index) = self.tabs.index_of(&path) {
             return self.activate(index);
         }
         self.begin(Work::Opening);
@@ -115,7 +115,7 @@ impl App {
             .as_ref()
             .and_then(|peek| peek.temporary.as_deref());
         let peeked = peeked == Some(path);
-        if self.find.loaded(path) && !peeked && self.tab_of(path).is_none() {
+        if self.find.loaded(path) && !peeked && self.tabs.index_of(path).is_none() {
             let path = path.to_owned();
             self.forget_path(&path);
             return;
@@ -134,7 +134,7 @@ impl App {
             self.files.watch(&dir);
         }
         let aside = self.tabs.panes.aside.as_deref() == Some(buffer.path());
-        let index = self.tab_of(buffer.path()).unwrap_or_else(|| {
+        let index = self.tabs.index_of(buffer.path()).unwrap_or_else(|| {
             let len = self.tabs.list.len();
             let (at, right) = match aside {
                 true => self.tabs.panes.aside_slot(self.tabs.active, len),
@@ -190,22 +190,16 @@ impl App {
             .tabs
             .resumed
             .as_ref()
-            .and_then(|shown| self.tab_of(shown))
+            .and_then(|shown| self.tabs.index_of(shown))
         {
             self.show_tab(shown);
         }
-        self.regroup();
+        self.tabs.regroup();
         if !self.opening() {
             self.tabs.resumed = None;
             self.tabs.order.clear();
             (self.tabs.order_cut, self.tabs.order_other) = (None, None);
         }
-    }
-
-    pub(crate) fn tab_of(&self, path: &Path) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|editor| editor.buffer().path() == path)
     }
 
     pub(crate) fn activate(&mut self, index: usize) {
@@ -280,7 +274,7 @@ impl App {
     /// корзину, ответ "Закрыть вкладку", записанные перед закрытием, смена проекта.
     pub(crate) fn drop_tabs(&mut self, paths: &[PathBuf]) {
         for path in paths {
-            if let Some(index) = self.tab_of(path) {
+            if let Some(index) = self.tabs.index_of(path) {
                 self.remove_tab(index);
             }
         }
@@ -295,7 +289,8 @@ impl App {
             return;
         }
         let (clean, dirty): (Vec<PathBuf>, Vec<PathBuf>) = closing.into_iter().partition(|path| {
-            self.tab_of(path)
+            self.tabs
+                .index_of(path)
                 .is_some_and(|index| !self.tabs.list[index].is_dirty())
         });
         self.tabs.closing = dirty;
@@ -338,9 +333,9 @@ impl App {
             self.dismiss();
         }
         self.guard.acted();
-        self.tabs.shown = self.shown_tab().map_or(0.0, Editor::top);
+        self.tabs.shown = self.tabs.shown().map_or(0.0, Editor::top);
         self.tabs.scrolled = None;
-        let over = self.over_bar();
+        let over = self.mouse.over_bar();
         self.mouse.hover_bar(over);
         self.aim();
         self.painter.forget_rows();
@@ -390,23 +385,9 @@ impl App {
         std::mem::replace(&mut self.tabs.top, top) != top
     }
 
-    /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
-    /// стоит ли указатель на её знаке закрытия.
-    pub(crate) fn tab_hit(&self) -> Option<(usize, bool)> {
-        match self.mouse.hot() {
-            paint::Target::Tab(index, close) => Some((index, close)),
-            _ => None,
-        }
-    }
-
-    /// Вкладка под указателем.
-    pub(crate) fn tab_under(&self) -> Option<usize> {
-        self.tab_hit().map(|(index, _)| index)
-    }
-
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
     pub(crate) fn tab(&mut self) {
-        match self.tab_hit() {
+        match self.mouse.tab_hit() {
             Some((index, true)) => {
                 self.focus(false);
                 self.close(index);

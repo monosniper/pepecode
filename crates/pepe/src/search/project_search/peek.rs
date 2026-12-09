@@ -43,7 +43,7 @@ impl App {
     /// Окошко открылось: запоминается показанная вкладка.
     pub(crate) fn start_peek(&mut self) {
         if self.find.grep.peek.is_none() {
-            let from = self.shown_path().map(Path::to_owned);
+            let from = self.tabs.shown_path().map(Path::to_owned);
             self.find.grep.peek = Some(Peek {
                 from,
                 temporary: None,
@@ -68,7 +68,7 @@ impl App {
         if let Some(path) = peek.temporary.as_ref().filter(|_| !keep) {
             self.drop_if_clean(path);
         }
-        match peek.from.as_ref().and_then(|path| self.tab_of(path)) {
+        match peek.from.as_ref().and_then(|path| self.tabs.index_of(path)) {
             Some(index) => self.show_tab(index),
             None => self.settle(),
         }
@@ -100,7 +100,7 @@ impl App {
             self.drop_if_clean(&stale);
         }
         self.find.peek_at = Some((path.clone(), start, end));
-        match self.tab_of(&path) {
+        match self.tabs.index_of(&path) {
             Some(index) => {
                 self.show_tab(index);
                 self.place_peek();
@@ -119,7 +119,7 @@ impl App {
 
     /// Ставит предпросмотр на найденное: оно выделено, строка - в трети области сверху.
     pub(crate) fn place_peek(&mut self) {
-        let shown = self.shown_path().map(Path::to_owned);
+        let shown = self.tabs.shown_path().map(Path::to_owned);
         let Some((_, start, end)) = self
             .find
             .peek_at

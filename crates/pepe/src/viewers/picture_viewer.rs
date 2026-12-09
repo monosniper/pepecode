@@ -24,7 +24,7 @@ struct Spot {
 impl App {
     /// Картинка показанной вкладки и её размер.
     pub(crate) fn shown_picture(&self) -> Option<(&Path, (usize, usize))> {
-        let path = self.shown_path()?;
+        let path = self.tabs.shown_path()?;
         let picture = &self.viewers.picture(path)?.picture;
 
         Some((path, (picture.width, picture.height)))
@@ -32,7 +32,7 @@ impl App {
 
     /// Масштабируемая картинка: во вкладке - на всю область редактора, SVG - в предпросмотре.
     fn zoom_spot(&self) -> Option<Spot> {
-        let path = self.shown_path()?;
+        let path = self.tabs.shown_path()?;
         let layout = crate::editor::layout::layout(self.surface.as_ref()?.window(), self.split);
         if let Some(view) = self.viewers.picture(path) {
             let room = (layout.pane.width, layout.pane.height);
@@ -66,7 +66,7 @@ impl App {
 
     /// Заданный масштаб масштабируемой картинки для правки.
     fn zoom_slot(&mut self) -> Option<&mut Option<Zoom>> {
-        let path = self.shown_path()?.to_owned();
+        let path = self.tabs.shown_path()?.to_owned();
         if self.viewers.picture(&path).is_some() {
             return (self.shown_view_mut()?.as_picture_mut()).map(|view| &mut view.zoom);
         }

@@ -69,7 +69,7 @@ impl App {
         stamp: Option<Stamp>,
         force: bool,
     ) {
-        let Some(index) = self.tab_of(buffer.path()) else {
+        let Some(index) = self.tabs.index_of(buffer.path()) else {
             return;
         };
         let editor = &self.tabs[index];
@@ -313,7 +313,7 @@ impl App {
         let mut clean = Vec::new();
         for (path, state) in written {
             // Вкладку закрыли, пока файл писался.
-            let Some(index) = self.tab_of(&path) else {
+            let Some(index) = self.tabs.index_of(&path) else {
                 continue;
             };
             self.tabs[index].apply(Command::Saved(state));

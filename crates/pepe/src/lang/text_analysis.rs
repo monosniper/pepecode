@@ -81,7 +81,7 @@ impl App {
 
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
-        if self.tab_of(&path).is_some() {
+        if self.tabs.index_of(&path).is_some() {
             let known = self.lang.known.entry(path).or_default();
             known.preview = Some(crate::viewers::preview::keep_last(
                 known.preview.as_ref(),
@@ -127,7 +127,8 @@ impl App {
     ) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
-            .tab_of(&path)
+            .tabs
+            .index_of(&path)
             .filter(|&index| self.language(index).is_some())
         else {
             return;
@@ -168,7 +169,8 @@ impl App {
         revision: u64,
         tokens: Vec<crate::lang::semantic_tokens::Token>,
     ) {
-        let Some(index) = (self.tab_of(&file)).filter(|&index| self.language(index).is_some())
+        let Some(index) =
+            (self.tabs.index_of(&file)).filter(|&index| self.language(index).is_some())
         else {
             return;
         };

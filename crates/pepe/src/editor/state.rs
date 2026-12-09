@@ -159,4 +159,20 @@ impl Tabs {
     pub(crate) fn pop(&mut self) {
         self.list.pop();
     }
+
+    /// Показанная вкладка.
+    pub(crate) fn shown(&self) -> Option<&Editor> {
+        self.get(self.active())
+    }
+    /// Путь файла показанной вкладки.
+    pub(crate) fn shown_path(&self) -> Option<&std::path::Path> {
+        Some(self.shown()?.buffer().path())
+    }
+    pub(crate) fn any_dirty(&self) -> bool {
+        self.iter().any(Editor::is_dirty)
+    }
+    pub(crate) fn index_of(&self, path: &std::path::Path) -> Option<usize> {
+        self.iter()
+            .position(|editor| editor.buffer().path() == path)
+    }
 }

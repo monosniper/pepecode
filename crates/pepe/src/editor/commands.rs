@@ -33,7 +33,7 @@ impl App {
     /// Правится ли текст показанной вкладки: есть вкладка текста (не стенограмма чата), нет
     /// экрана настроек и вопроса о файле - ответ на него о нынешнем тексте.
     pub(crate) fn editable(&self) -> bool {
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return false;
         };
         let path = editor.buffer().path();

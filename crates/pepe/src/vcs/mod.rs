@@ -74,7 +74,7 @@ impl App {
     /// Ответ git о строках файла `path` на вопрос номер `asked`; ответ на прежний вопрос
     /// отбрасывается, ответ о тексте до правок сдвигается вслед за ними.
     pub(crate) fn blamed(&mut self, path: PathBuf, asked: u64, lines: git::Blames) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let parsed = self.lang.known_entry(path);
@@ -104,7 +104,7 @@ impl App {
         if !self.review.blaming {
             return None;
         }
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
         let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
@@ -114,7 +114,7 @@ impl App {
 
     /// Подпись строки под курсором: кто и когда менял её последним.
     pub(crate) fn note(&self) -> Option<(usize, String)> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let line = editor.cursor().line;
         let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
         let blame = blames.get(line)?.as_ref()?;
@@ -128,7 +128,7 @@ impl App {
 
     /// Строки показанного файла, изменённые от ревизии просмотра.
     pub(crate) fn changed(&self) -> Arc<Vec<usize>> {
-        let editor = self.shown_tab();
+        let editor = self.tabs.shown();
         let parsed = editor.and_then(|editor| self.lang.known(editor.buffer().path()));
 
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
@@ -245,7 +245,7 @@ impl App {
         if !git::is_branch(&name) {
             return self.say(Phrase::BadBranchName(&name).to_string());
         }
-        if self.is_dirty() {
+        if self.tabs.any_dirty() {
             return self.say(t(Text::SaveBeforeBranch).into());
         }
         let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
@@ -412,11 +412,11 @@ impl App {
     /// Изменённые строки файла `path`. В окне просмотра курсор только что открытого файла
     /// встаёт на первую из них.
     pub(crate) fn marked(&mut self, path: PathBuf, lines: Vec<usize>) {
-        if self.tab_of(&path).is_none() {
+        if self.tabs.index_of(&path).is_none() {
             return;
         }
         let first = lines.first().copied();
-        let fresh = self.shown_tab().is_some_and(|editor| {
+        let fresh = self.tabs.shown().is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
         self.lang.known_entry(path.clone()).changes = Arc::new(lines);
@@ -435,7 +435,7 @@ impl App {
     /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
     /// места показанного файла, по кругу.
     pub(crate) fn hop(&mut self, step: isize) {
-        let (Some(editor), changed) = (self.shown_tab(), self.changed()) else {
+        let (Some(editor), changed) = (self.tabs.shown(), self.changed()) else {
             return;
         };
         let next = next_change(&changed, editor.cursor().line, step);

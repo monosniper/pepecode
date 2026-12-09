@@ -121,7 +121,7 @@ impl App {
         (method, name): (Places, String),
         at: Spot,
     ) {
-        let Some(cursor) = self.shown_tab().map(pepe_core::Editor::cursor) else {
+        let Some(cursor) = self.tabs.shown().map(pepe_core::Editor::cursor) else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {
@@ -165,7 +165,7 @@ impl App {
     fn read_places(&mut self, id: u64, places: &[(PathBuf, Cursor)], name: &str) {
         let known: Vec<Option<String>> = (places.iter())
             .map(|(file, place)| {
-                let editor = &self.tabs[self.tab_of(file)?];
+                let editor = &self.tabs[self.tabs.index_of(file)?];
                 let buffer = editor.buffer();
                 (place.line < buffer.line_count()).then(|| {
                     buffer

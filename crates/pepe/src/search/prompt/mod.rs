@@ -151,7 +151,8 @@ impl App {
             self.dismiss();
         }
         let text = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.files.has_project()) {
             return;
@@ -161,7 +162,8 @@ impl App {
             (editor.selection()).is_some_and(|(start, end)| start.line == end.line)
         };
         let selected = self
-            .shown_tab()
+            .tabs
+            .shown()
             .filter(|_| matches!(ask, Ask::Find | Ask::Grep))
             .filter(one_line)
             .and_then(|editor| editor.selected_text());

@@ -42,7 +42,7 @@ pub struct Info {
 impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
     pub(crate) fn word_under(&self) -> Option<Word> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let cursor = self.pointed(self.mouse.at().y)?;
         let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
@@ -68,7 +68,8 @@ impl App {
             && !self.mouse.modifiers().control_key()
             && !self.mouse.hovered();
         let text = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
         if word == self.lang.hint.lingering {
@@ -153,7 +154,7 @@ impl App {
 
     /// Ключ кэша подсказок: файл показанной вкладки, номер его текста и слово.
     fn info_key(&self, word: Word) -> Option<(PathBuf, u64, Word)> {
-        let buffer = self.shown_tab()?.buffer();
+        let buffer = self.tabs.shown()?.buffer();
 
         Some((buffer.path().to_owned(), buffer.revision(), word))
     }

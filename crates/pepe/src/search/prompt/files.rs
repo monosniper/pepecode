@@ -349,7 +349,7 @@ mod tests {
         assert!(app.list_click());
         assert!(app.find.prompt.is_none());
         // Файл уехал в соседнюю панель, как по Shift+Enter.
-        let index = app.tab_of(&path).unwrap();
+        let index = app.tabs.index_of(&path).unwrap();
         assert!(app.tabs.panes().right(index) != app.tabs.panes().right(1 - index));
     }
 

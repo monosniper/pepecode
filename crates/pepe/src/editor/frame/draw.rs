@@ -113,7 +113,7 @@ impl App {
         let authors = self.authors();
         let pdf_frame = self.pdf_frame();
         // Кадр анимации картинки показанной вкладки.
-        let animated = self.shown_tab().and_then(|editor| {
+        let animated = self.tabs.shown().and_then(|editor| {
             let path = editor.buffer().path();
             Some((path.to_owned(), self.frame_now(path)?.0))
         });
@@ -137,7 +137,7 @@ impl App {
             .as_ref()
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
-            .and_then(|path| self.tab_of(path));
+            .and_then(|path| self.tabs.index_of(path));
         // Окошко поиска по файлу: набранное и счётчик найденного, без счётчика - пока пусто.
         let finding = self
             .find
@@ -151,7 +151,8 @@ impl App {
             });
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
         let shown_decor = self
-            .shown_tab()
+            .tabs
+            .shown()
             .map_or_else(Default::default, |editor| self.decor(editor));
         let behind_decor = match from {
             Some(index) if index != self.tabs.active => self.decor(&self.tabs.list[index]),
@@ -160,7 +161,7 @@ impl App {
         // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
         let behind_path = match from {
             Some(index) => self.tabs.list.get(index),
-            None => self.shown_tab().filter(|_| !grepping),
+            None => self.tabs.shown().filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
         let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));

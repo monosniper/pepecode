@@ -284,7 +284,7 @@ impl super::Viewers {
 impl App {
     /// PDF показанной вкладки.
     pub(crate) fn shown_pdf(&self) -> Option<&PdfView> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
 
         self.viewers.pdf(editor.buffer().path())
     }

@@ -112,7 +112,7 @@ impl super::Viewers {
 impl App {
     /// Архив показанной вкладки и путь к нему.
     pub(crate) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
-        let path = self.shown_path()?;
+        let path = self.tabs.shown_path()?;
 
         Some((path, self.viewers.archive(path)?))
     }

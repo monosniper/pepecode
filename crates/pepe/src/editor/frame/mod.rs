@@ -88,7 +88,8 @@ impl App {
     /// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
     pub(crate) fn caret_drawn(&self) -> bool {
         let text = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
 
         text && !self.files.browsing()
@@ -109,7 +110,7 @@ impl App {
             | self.glide_tabs(now);
         // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
         if self.tabs.rolled.is_some() && self.tabs.rolled != self.tabs.panes.shown_other() {
-            self.aim_glides(None);
+            self.tabs.aim_glides(None);
         }
         let rolled = self.tabs.rolled.unwrap_or(self.tabs.active);
         // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
@@ -139,12 +140,14 @@ impl App {
         self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
         let previewed = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
         self.split.preview = self.viewers.preview_shown() && previewed && !self.grepping();
         self.split.viewer = self.viewing();
         self.split.island = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| crate::viewers::preview::is_table(editor.buffer().path()));
         self.halve();
         self.slide_tabs(0, false);
@@ -152,7 +155,7 @@ impl App {
 
     /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
     pub(crate) fn bar(&self, now: Instant) -> u32 {
-        if self.shown_tab().is_none() {
+        if self.tabs.shown().is_none() {
             return 0;
         }
         let held = self.mouse.hovered() || self.mouse.grabbed().is_some();
