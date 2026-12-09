@@ -13,7 +13,8 @@
 | `ropey` | 1.6 | буфер текста: `default-features = false`, фичи `cr_lines` и `simd` |
 | `smithay-clipboard` | =0.7.2 | буфер обмена Wayland в отдельном потоке; фича `dlopen` |
 | `tree-sitter` | 0.27 | разбор текста для подсветки синтаксиса; `default-features = false`, фича `std`; первый код на C в сборке |
-| `tree-sitter-*` | версии в `crates/pepe/Cargo.toml` | грамматики 23 языков (bash, c, cpp, css, diff, go, graphql, html, ini, java, javascript, json, lua, make, php, python, ruby, rust, toml-ng, typescript, xml, yaml) и их запросы подсветки; фич у крейтов нет; SQL - `zippa-db-tree-sitter`, только диалект MySQL (фича `mysql`) |
+| `tree-sitter-*` | версии в dev-зависимостях `crates/pepe/Cargo.toml` | грамматики 23 языков (bash, c, cpp, css, diff, go, graphql, html, ini, java, javascript, json, lua, make, php, python, ruby, rust, toml-ng, typescript, xml, yaml) и их запросы подсветки; фич у крейтов нет; SQL - `zippa-db-tree-sitter`, только диалект MySQL (фича `mysql`). В бинарник не входят: вкомпилированы только в тесты, редактор грузит `.so`, собранные `tools/grammars.py` из исходников этих крейтов |
+| `libloading` | 0.8 | загрузка грамматик tree-sitter из `.so` |
 | `serde_json` | 1 | JSON для обмена с языковым сервером и Claude Code; `default-features = false`, фича `std`; без derive |
 | `png` | 0.18 | декодирование PNG для показа картинки во вкладке; без unsafe; `default-features = false` |
 | `zune-jpeg`, `zune-core` | 0.5 | декодирование JPEG; `default-features = false`, фича `std` (без SIMD-фичи `x86`: в пути декодирования нет unsafe) |
@@ -36,7 +37,7 @@ X11 не поддерживается: в сессии без Wayland `pepe` з�
 |---|---|---|---|
 | `pepe-core` | `crates/core` | состояние редактора (буфер, курсор, undo), тип команды и её применение к состоянию | `ropey` |
 | `pepe-ui` | `crates/ui` | интерфейс: отрисовка окна (`paint`: холст, тема, шрифты, значки, карта попаданий, элементы), данные, которые она получает от приложения, разбор Markdown для показа; шрифты и стили подсветки (`assets/`, `styles/`) | `cosmic-text`, `zeno`, `pulldown-cmark`, `winit` (только типы вида указателя и края окна для карты попаданий) |
-| `pepe` | `crates/pepe` | программа: разбор аргументов, окно, цикл событий, перевод ввода в команды, запись файла, буфер обмена, фоновые потоки (разбор, git, языковые серверы, диск) | `winit`, `softbuffer`, `smithay-clipboard`, `tree-sitter` и 23 грамматики, `serde_json`, `png`, `zune-jpeg`, `zune-core`, `gif`, `hayro`, `pulldown-cmark`, `inotify`, `zip`, `tar`, `flate2` |
+| `pepe` | `crates/pepe` | программа: разбор аргументов, окно, цикл событий, перевод ввода в команды, запись файла, буфер обмена, фоновые потоки (разбор, git, языковые серверы, диск) | `winit`, `softbuffer`, `smithay-clipboard`, `tree-sitter`, `libloading`, `serde_json`, `png`, `zune-jpeg`, `zune-core`, `gif`, `hayro`, `pulldown-cmark`, `inotify`, `zip`, `tar`, `flate2` |
 
 `pepe-core` не зависит от оконных и графических крейтов. Крейт создаётся этапом, который приносит его первый код.
 
@@ -128,6 +129,7 @@ X11 не поддерживается: в сессии без Wayland `pepe` з�
 | `guard` | граница паник: обработчик паники (сообщение, место, полный стек, версия, поток - в журнал), перехват паники (`catch`, разборщик чужих данных - `guarded`), запуск потоков приложения (`spawn`, рабочий поток, начинающий заново после паники, - `spawn_lasting`), предохранитель череды паник (`Fuse`) |
 | `rescue` | файлы аварийного сохранения: несохранённый текст вкладки с исходным путём и временем сбоя в `recovery/<проект>/` каталога состояния; запись, чтение, удаление |
 | `settings` | файл настроек и его разбор |
+| `grammars` | загрузка грамматик tree-sitter из `~/.local/share/pepe/grammars` (`<имя>.so`, проверка версии ABI, собственные правила подсветки `<имя>.scm`), один раз за запуск; в тестах - вкомпилированные грамматики |
 | `syntax` | разбор текста в фоновом потоке: tree-sitter, свой разбор Markdown, gettext и вставок Twig; цвета, вложенные языки, свёртки, интерфейсы и их реализации |
 
 Модули `pepe-ui` (`paint` в приложении - `pepe_ui::paint`; в таблице модулей `pepe` и в инвариантах пути `paint::*` - тоже этот крейт):

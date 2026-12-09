@@ -14,6 +14,7 @@
 ## Как работать
 
 - **Собирать самому после каждой правки:** `nice -n 15 cargo build --release -j 3`. `~/.local/bin/pepe` - ссылка на `target/release/pepe`: пользователю достаточно перезапустить редактор. `install.sh` нужен, только если менялся ярлык.
+- **Грамматики подсветки** - `.so` в `~/.local/share/pepe/grammars`, ставит `tools/grammars.py`; запускать после смены версий грамматик (dev-зависимости `crates/pepe/Cargo.toml`).
 - **Интерфейс сначала рисуется макетом** на холсте (`~/claude-work/ide/design-canvas`, https://claude.ai/artifact/TrYGGW1WzVDahQgq6bhTBv), потом пишется код.
 - **Проверка перед коммитом:** `cargo fmt --all`, `nice -n 15 cargo clippy --release -j 3 --all-targets` без предупреждений, `nice -n 15 cargo test --release -j 3`.
 - **Сборка и тесты только с `nice -n 15 ... -j 3`:** на всех ядрах машина подвисает. Тяжёлые команды по одной.

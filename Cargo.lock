@@ -1387,6 +1387,7 @@ dependencies = [
  "gif",
  "hayro",
  "inotify",
+ "libloading",
  "pepe-core",
  "pepe-ui",
  "png",

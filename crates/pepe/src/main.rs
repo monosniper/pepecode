@@ -14,6 +14,7 @@ mod docblock;
 mod folder_dialog;
 mod fuzzy;
 mod git;
+mod grammars;
 mod guard;
 mod lsp;
 use pepe_ui::markdown;
