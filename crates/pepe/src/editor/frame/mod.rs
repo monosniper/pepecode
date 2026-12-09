@@ -22,7 +22,6 @@ use crate::{
 };
 
 mod draw;
-mod finders;
 mod panel;
 
 /// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
@@ -66,7 +65,7 @@ impl App {
             .get(self.tabs.active)
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
-            decor.marks = Arc::clone(&self.find.found);
+            decor.marks = self.find.found();
             decor.note = self.note();
             decor.changed = self.changed();
         }
@@ -161,15 +160,7 @@ impl App {
         let page = self.finder_page();
         let tree_page = self.tree_page();
         let hits_page = self.hits_page();
-        let mut gliding = self
-            .find
-            .hits_scroll
-            .step(self.find.hits.len(), hits_page, now);
-        gliding |= self
-            .find
-            .grep
-            .scroll
-            .step(self.find.grep.entries().len(), page, now);
+        let mut gliding = self.find.glide_lists(now, hits_page, page);
         if let Some(menu) = self.chrome.menu_mut() {
             gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
@@ -273,7 +264,7 @@ mod tests {
         app.chrome.set_setup(Some((0, 0)));
         assert!(!app.caret_drawn());
         app.chrome.set_setup(None);
-        app.find.prompt = Some(Prompt::new(Ask::Grep, String::new()));
+        app.find.open_prompt(Prompt::new(Ask::Grep, String::new()));
         assert!(app.grepping() && !app.caret_drawn());
         let now = Instant::now();
         let later = now + Duration::from_secs(5);

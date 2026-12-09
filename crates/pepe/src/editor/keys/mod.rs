@@ -150,7 +150,7 @@ impl App {
             key: &event.logical_key,
             permits: !self.talk.permits.is_empty(),
             peeking: self.peeking(),
-            prompt: self.find.prompt.is_some(),
+            prompt: self.find.prompt().is_some(),
         });
         match route {
             Route::Menu => {
@@ -222,7 +222,7 @@ impl App {
             return self.browse(&event.logical_key, event.repeat);
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
-        if self.find.listing && event.logical_key == Key::Named(NamedKey::Escape) {
+        if self.find.listing() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.close_listing();
         }
         // Картинка: `+`, `-`, `0` - масштаб.
@@ -308,15 +308,15 @@ impl App {
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
-            'a' if self.files.browsing() && !self.find.listing => {
+            'a' if self.files.browsing() && !self.find.listing() => {
                 self.files.mark_all();
                 self.redraw();
             }
-            'c' | 'x' if self.files.browsing() && !shift && !self.find.listing => {
+            'c' | 'x' if self.files.browsing() && !shift && !self.find.listing() => {
                 self.clip_files(letter == 'x');
             }
-            'v' if self.files.browsing() && !shift && !self.find.listing => self.paste_files(),
-            'z' | 'y' if self.files.browsing() && !self.find.listing => {
+            'v' if self.files.browsing() && !shift && !self.find.listing() => self.paste_files(),
+            'z' | 'y' if self.files.browsing() && !self.find.listing() => {
                 self.undo_files(letter == 'z' && !shift);
             }
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {

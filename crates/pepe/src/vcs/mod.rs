@@ -189,8 +189,7 @@ impl App {
     pub(crate) fn offer_branches(&mut self) {
         let typed = self
             .find
-            .prompt
-            .as_ref()
+            .prompt()
             .map(|prompt| prompt.field.text.clone())
             .unwrap_or_default();
         let fits = |name: &&String| crate::search::fuzzy::find(&typed, name).is_some();
@@ -237,7 +236,7 @@ impl App {
         let first =
             (hits.iter()).position(|hit| !matches!(hit.aim, crate::search::prompt::Aim::Title));
         self.offer(hits);
-        self.find.hit = first.unwrap_or(0);
+        self.find.pick_hit(first.unwrap_or(0));
     }
 
     /// Переключает проект на ветку `name`; ветка из origin (`remote`) сначала забирается
@@ -323,13 +322,13 @@ impl App {
         if std::mem::replace(&mut self.review.branch_names, names.clone()) != names && asking {
             let picked = self
                 .find
-                .hits
-                .get(self.find.hit)
+                .hits()
+                .get(self.find.hit())
                 .map(|hit| hit.label.clone());
             self.refresh();
-            let kept =
-                picked.and_then(|picked| self.find.hits.iter().position(|hit| hit.label == picked));
-            self.find.hit = kept.unwrap_or(0);
+            let kept = picked
+                .and_then(|picked| self.find.hits().iter().position(|hit| hit.label == picked));
+            self.find.pick_hit(kept.unwrap_or(0));
             self.settle_hit();
         }
         self.redraw();
@@ -534,29 +533,29 @@ mod tests {
     #[test]
     fn branches_arriving_later_select_the_first_branch_not_the_title() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.find.prompt = Some(crate::search::prompt::Prompt::new(
+        app.find.open_prompt(crate::search::prompt::Prompt::new(
             Ask::Checkout,
             String::new(),
         ));
         app.refresh();
-        assert!(app.find.hits.is_empty());
+        assert!(app.find.hits().is_empty());
         app.branched(Some(vec!["main".into(), "dev".into()]));
         assert!(matches!(
-            app.find.hits[0].aim,
+            app.find.hits()[0].aim,
             crate::search::prompt::Aim::Title
         ));
-        assert_eq!(app.find.hit, 1);
+        assert_eq!(app.find.hit(), 1);
     }
 
     #[test]
     fn typed_letters_are_marked_in_branch_names() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.find.prompt = Some(crate::search::prompt::Prompt::new(
+        app.find.open_prompt(crate::search::prompt::Prompt::new(
             Ask::Checkout,
             "8".into(),
         ));
         app.branched(Some(vec!["feature/DP-5820".into(), "main".into()]));
-        let names: Vec<_> = (app.find.hits.iter())
+        let names: Vec<_> = (app.find.hits().iter())
             .filter(|hit| !matches!(hit.aim, crate::search::prompt::Aim::Title))
             .map(|hit| (hit.label.as_str(), hit.letters.clone()))
             .collect();

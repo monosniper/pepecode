@@ -269,13 +269,7 @@ impl App {
         self.files.unfold.extend(opened);
         self.files.tree.moved(old, new);
         // Найденное в панели ведёт к новому пути.
-        for hit in &mut self.find.hits {
-            if let crate::search::prompt::Aim::File { path, .. } = &mut hit.aim
-                && let Some(moved) = moved(path, old, new)
-            {
-                *path = moved;
-            }
-        }
+        self.find.hits_moved(|path| moved(path, old, new));
         for index in 0..self.tabs.len() {
             let path = self.tabs[index].buffer().path().to_owned();
             let Some(moved) = moved(&path, old, new) else {

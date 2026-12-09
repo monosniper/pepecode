@@ -136,8 +136,10 @@ impl App {
             }
             CONNECTIONS => {
                 // Пока значение правится, в поле - набранное.
-                let editing =
-                    (self.find.prompt.as_ref()).filter(|prompt| prompt.ask == Ask::Gitlab);
+                let editing = self
+                    .find
+                    .prompt()
+                    .filter(|prompt| prompt.ask == Ask::Gitlab);
                 let host = match editing {
                     Some(prompt) => prompt.field.text.clone(),
                     None if now.gitlab.is_empty() => t(Text::NotSet).to_owned(),

@@ -15,18 +15,14 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Text, t};
+use crate::vcs::{branch_review::Target, git};
 use crate::{
     app::App,
     editor::{
         input_field::{Field, Keyed},
         keys::shortcut,
     },
-};
-use crate::{
-    editor::scroll::List,
-    paint,
-    vcs::{branch_review::Target, git},
 };
 
 mod branches;
@@ -382,82 +378,5 @@ fn asked(letter: char, shift: bool) -> Option<Ask> {
         ('g', true) => Some(Ask::Checkout),
         ('m', true) => Some(Ask::Review),
         _ => None,
-    }
-}
-
-/// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
-#[derive(Default)]
-pub(crate) struct Finder {
-    /// Строка ввода, открытая на месте строки статуса.
-    pub(crate) prompt: Option<Prompt>,
-    /// Список в панели файлов: найденное в проекте или файлы для быстрого открытия.
-    pub(crate) hits: Vec<Hit>,
-    /// Выбранная строка списка и позиция его области просмотра в строках.
-    pub(crate) hit: usize,
-    pub(crate) hits_scroll: List,
-    /// Панель файлов показывает список, а не дерево.
-    pub(crate) listing: bool,
-    /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
-    pub(crate) found: Arc<Vec<(usize, usize, usize)>>,
-    /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
-    pub(crate) searched: crate::infra::work_queue::Latest,
-    /// Окошко поиска по проекту: найденное и выбранное.
-    pub(crate) grep: crate::search::project_search::Grep,
-    /// Файлы проекта для быстрого открытия, пути от его корня.
-    pub(crate) files: Arc<Vec<String>>,
-    /// Номер последнего запроса быстрого открытия файла: ответы на прежние отбрасываются.
-    pub(crate) ranked: u64,
-    /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
-    /// и конец найденного.
-    pub(crate) peek_at: Option<(PathBuf, Cursor, Cursor)>,
-}
-
-impl Finder {
-    /// Открыта строка ввода одного из видов `asks`.
-    pub(crate) fn asking(&self, asks: &[Ask]) -> bool {
-        (self.prompt.as_ref()).is_some_and(|prompt| asks.contains(&prompt.ask))
-    }
-
-    /// Проект сменился: найденное и файлы прежнего проекта забываются, ответы на запросы
-    /// о нём отбрасываются.
-    pub(crate) fn forget_project(&mut self) {
-        self.grep.clear();
-        self.files = Arc::default();
-        self.hits.clear();
-        self.hit = 0;
-        self.hits_scroll.reset();
-        self.listing = false;
-        self.peek_at = None;
-        self.ranked += 1;
-    }
-
-    /// Строка `index` окна поиска файла: имя, каталог, куски набранного в имени.
-    pub(crate) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FileRow<'a> {
-        let hit = &self.hits[index];
-        let (name, dir) = hit.parts(root_name);
-
-        paint::FileRow {
-            name,
-            dir,
-            letters: &hit.letters,
-        }
-    }
-
-    /// Надпись на месте пустого списка окна поиска файла и сводка в его подвале.
-    pub(crate) fn hit_heading(&self) -> (&'static str, String) {
-        let typed = (self.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
-        let empty = match (self.files.is_empty(), typed) {
-            (true, _) => t(Text::ReadingFileList),
-            (false, false) => t(Text::FileNameHint),
-            (false, true) => t(Text::NothingFound),
-        };
-        let files = self.files.len();
-        let total = Phrase::OfFiles {
-            found: self.hits.len(),
-            files,
-        }
-        .to_string();
-
-        (empty, total)
     }
 }

@@ -54,7 +54,7 @@ impl App {
             .collect();
         self.drop_tabs(&all);
         self.tabs.reset_panes();
-        self.find.listing = false;
+        self.find.hide_listing();
         self.chrome.hide_setup();
         self.history.clear();
         self.painter.forget_rows();

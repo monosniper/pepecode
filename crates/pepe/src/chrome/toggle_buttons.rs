@@ -62,9 +62,9 @@ impl App {
     pub(crate) fn opened_now(&self) -> Option<Opened> {
         match () {
             _ if self.chrome.menu.is_some() => Some(Opened::Menu),
-            _ if let Some(prompt) = &self.find.prompt => Some(Opened::Prompt(prompt.ask)),
+            _ if let Some(prompt) = self.find.prompt() => Some(Opened::Prompt(prompt.ask)),
             _ if self.chrome.setup.shown.is_some() => Some(Opened::Setup),
-            _ if self.find.listing => Some(Opened::Listing),
+            _ if self.find.listing() => Some(Opened::Listing),
             _ => None,
         }
     }

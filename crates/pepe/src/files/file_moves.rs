@@ -303,7 +303,7 @@ impl App {
         if drag.moving {
             let copy = self.mouse.modifiers.control_key();
             let dir = drop_dir(&self.files.tree, self.mouse.hot, self.mouse.zone)
-                .filter(|_| !self.find.listing)
+                .filter(|_| !self.find.listing())
                 .filter(|dir| droppable(&drag.paths, dir, copy));
             let folded = match self.mouse.hot {
                 Target::Row(row) => (self.files.tree.nodes().get(row))
@@ -753,7 +753,7 @@ mod tests {
         app.files.tree.list(&dir.join("box"), vec![folder("inner")]);
         app.files.tree.toggle(1);
         let found = crate::search::prompt::Hit::file("b.rs".into(), inner.join("b.rs"), None);
-        app.find.hits.push(found);
+        app.find.push_hit(found);
         app.transfer(vec![dir.join("box")], dir.join("dest"), false);
         settle(&mut app, &events);
         let moved = dir.join("dest/box/inner/b.rs");
@@ -766,7 +766,7 @@ mod tests {
         app.files.tree.toggle(0);
         app.files.tree.list(&dir.join("dest"), vec![folder("box")]);
         assert_eq!(app.files.tree.marked()[0].path, dir.join("dest/box"));
-        let crate::search::prompt::Aim::File { path, .. } = &app.find.hits[0].aim else {
+        let crate::search::prompt::Aim::File { path, .. } = &app.find.hits()[0].aim else {
             panic!("строка не о файле");
         };
         assert_eq!(*path, moved);

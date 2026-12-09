@@ -118,13 +118,8 @@ impl App {
         match target {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.grep.entries().len(), self.finder_page());
-                if self
-                    .find
-                    .grep
-                    .scroll
-                    .wheel(wheel, Instant::now(), count, page)
-                {
+                let page = self.finder_page();
+                if self.find.wheel_grep(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }
@@ -143,12 +138,8 @@ impl App {
             }
             WheelTarget::Hits => {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.hits.len(), self.hits_page());
-                if self
-                    .find
-                    .hits_scroll
-                    .wheel(wheel, Instant::now(), count, page)
-                {
+                let page = self.hits_page();
+                if self.find.wheel_hits(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }

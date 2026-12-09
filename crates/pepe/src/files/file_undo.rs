@@ -387,12 +387,7 @@ mod tests {
     fn undone_creation_removes_the_new_folders_too() {
         let (dir, mut app, events) = project();
         app.ask_create(false);
-        app.find
-            .prompt
-            .as_mut()
-            .unwrap()
-            .field
-            .set("new/b.rs".into());
+        app.find.prompt_mut().unwrap().field.set("new/b.rs".into());
         app.create();
         settle(&mut app, &events);
         assert!(dir.join("new/b.rs").exists());

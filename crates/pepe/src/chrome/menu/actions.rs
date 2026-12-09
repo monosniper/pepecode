@@ -296,7 +296,7 @@ impl App {
             .tree()
             .nodes()
             .get(row)
-            .filter(|_| !self.find.listing)
+            .filter(|_| !self.find.listing())
         else {
             return;
         };

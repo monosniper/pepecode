@@ -43,7 +43,7 @@ impl App {
     /// Показывает файл во вкладке, читая его в фоновом потоке; несуществующий файл сначала
     /// создаётся с текстом `template`.
     pub(crate) fn load(&mut self, path: PathBuf, template: Option<String>) {
-        self.find.grep.loading.remove(&path);
+        self.find.loaded(&path);
         if let Some(index) = self.tab_of(&path) {
             return self.activate(index);
         }
@@ -108,11 +108,14 @@ impl App {
     /// Файл, с которого предпросмотр поиска ушёл за время чтения, отбрасывается.
     pub(crate) fn show(&mut self, buffer: Buffer) {
         let path = buffer.path();
-        let peeked = (self.find.grep.peek.as_ref()).and_then(|peek| peek.temporary.as_deref());
-        if self.find.grep.loading.remove(path)
-            && peeked != Some(path)
-            && self.tab_of(path).is_none()
-        {
+        let peeked = self
+            .find
+            .grep()
+            .peek
+            .as_ref()
+            .and_then(|peek| peek.temporary.as_deref());
+        let peeked = peeked == Some(path);
+        if self.find.loaded(path) && !peeked && self.tab_of(path).is_none() {
             let path = path.to_owned();
             self.forget_path(&path);
             return;

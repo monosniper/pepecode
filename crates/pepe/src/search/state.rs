@@ -1,0 +1,240 @@
+//! Состояние поиска: строка ввода, списки найденного (файлы проекта, найденное в файле и по
+//! проекту, ветки), предпросмотр найденного.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
+
+use pepe_core::Cursor;
+
+use crate::editor::scroll::{List, Wheel};
+use crate::paint;
+use crate::search::prompt::{Aim, Ask, Hit, Prompt};
+use crate::text::{Phrase, Text, t};
+
+/// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
+#[derive(Default)]
+pub(crate) struct Finder {
+    /// Строка ввода, открытая на месте строки статуса.
+    pub(super) prompt: Option<Prompt>,
+    /// Список в панели файлов: найденное в проекте или файлы для быстрого открытия.
+    pub(super) hits: Vec<Hit>,
+    /// Выбранная строка списка и позиция его области просмотра в строках.
+    pub(super) hit: usize,
+    pub(super) hits_scroll: List,
+    /// Панель файлов показывает список, а не дерево.
+    pub(super) listing: bool,
+    /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
+    pub(super) found: Arc<Vec<(usize, usize, usize)>>,
+    /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
+    pub(super) searched: crate::infra::work_queue::Latest,
+    /// Окошко поиска по проекту: найденное и выбранное.
+    pub(super) grep: crate::search::project_search::Grep,
+    /// Файлы проекта для быстрого открытия, пути от его корня.
+    pub(super) files: Arc<Vec<String>>,
+    /// Номер последнего запроса быстрого открытия файла: ответы на прежние отбрасываются.
+    pub(super) ranked: u64,
+    /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
+    /// и конец найденного.
+    pub(super) peek_at: Option<(PathBuf, Cursor, Cursor)>,
+}
+
+impl Finder {
+    /// Открыта строка ввода одного из видов `asks`.
+    pub(crate) fn asking(&self, asks: &[Ask]) -> bool {
+        (self.prompt.as_ref()).is_some_and(|prompt| asks.contains(&prompt.ask))
+    }
+
+    /// Проект сменился: найденное и файлы прежнего проекта забываются, ответы на запросы
+    /// о нём отбрасываются.
+    pub(crate) fn forget_project(&mut self) {
+        self.grep.clear();
+        self.files = Arc::default();
+        self.hits.clear();
+        self.hit = 0;
+        self.hits_scroll.reset();
+        self.listing = false;
+        self.peek_at = None;
+        self.ranked += 1;
+    }
+
+    /// Строка `index` окна поиска файла: имя, каталог, куски набранного в имени.
+    pub(crate) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FileRow<'a> {
+        let hit = &self.hits[index];
+        let (name, dir) = hit.parts(root_name);
+
+        paint::FileRow {
+            name,
+            dir,
+            letters: &hit.letters,
+        }
+    }
+
+    /// Надпись на месте пустого списка окна поиска файла и сводка в его подвале.
+    pub(crate) fn hit_heading(&self) -> (&'static str, String) {
+        let typed = (self.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
+        let empty = match (self.files.is_empty(), typed) {
+            (true, _) => t(Text::ReadingFileList),
+            (false, false) => t(Text::FileNameHint),
+            (false, true) => t(Text::NothingFound),
+        };
+        let files = self.files.len();
+        let total = Phrase::OfFiles {
+            found: self.hits.len(),
+            files,
+        }
+        .to_string();
+
+        (empty, total)
+    }
+}
+
+impl Finder {
+    /// Открытая строка ввода.
+    pub(crate) fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
+    }
+
+    /// Открытая строка ввода для правки её поля.
+    pub(crate) fn prompt_mut(&mut self) -> Option<&mut Prompt> {
+        self.prompt.as_mut()
+    }
+
+    /// Открывает строку ввода `prompt` на месте прежней.
+    pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
+        self.prompt = Some(prompt);
+    }
+
+    /// Закрывает строку ввода и отдаёт её.
+    pub(crate) fn take_prompt(&mut self) -> Option<Prompt> {
+        self.prompt.take()
+    }
+
+    /// Список найденного показан в панели файлов.
+    pub(crate) fn listing(&self) -> bool {
+        self.listing
+    }
+
+    pub(crate) fn hits(&self) -> &[Hit] {
+        &self.hits
+    }
+
+    /// Выбранная строка списка найденного.
+    pub(crate) fn hit(&self) -> usize {
+        self.hit
+    }
+
+    /// Выбрана строка `hit` списка найденного.
+    pub(crate) fn pick_hit(&mut self, hit: usize) {
+        self.hit = hit;
+    }
+
+    /// Верхняя строка прокрутки списка найденного.
+    pub(crate) fn hits_top(&self) -> f64 {
+        self.hits_scroll.top()
+    }
+
+    /// Найденное в показанном файле: строка, начало и конец.
+    pub(crate) fn found(&self) -> Arc<Vec<(usize, usize, usize)>> {
+        Arc::clone(&self.found)
+    }
+
+    /// Поиск по проекту для чтения: найденное, предпросмотр, сроки.
+    pub(crate) fn grep(&self) -> &crate::search::project_search::Grep {
+        &self.grep
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_hit(&mut self, hit: Hit) {
+        self.hits.push(hit);
+    }
+
+    /// Срок поиска по мере набора наступил к `now`: он снимается.
+    pub(crate) fn grep_due(&mut self, now: Instant) -> bool {
+        self.grep.due.take_if(|at| *at <= now).is_some()
+    }
+
+    /// Шаг доезда прокрутки списков найденного и поиска по проекту; `true` - доезд идёт.
+    pub(crate) fn glide_lists(&mut self, now: Instant, hits_page: usize, grep_page: usize) -> bool {
+        let hits = self.hits_scroll.step(self.hits.len(), hits_page, now);
+        let entries = self.grep.entries().len();
+
+        hits | self.grep.scroll.step(entries, grep_page, now)
+    }
+
+    /// Колесо над списком найденного; `true` - список сдвинулся.
+    pub(crate) fn wheel_hits(&mut self, wheel: Wheel, now: Instant, page: usize) -> bool {
+        self.hits_scroll.wheel(wheel, now, self.hits.len(), page)
+    }
+
+    /// Колесо над окошком поиска по проекту; `true` - список сдвинулся.
+    pub(crate) fn wheel_grep(&mut self, wheel: Wheel, now: Instant, page: usize) -> bool {
+        let count = self.grep.entries().len();
+        self.grep.scroll.wheel(wheel, now, count, page)
+    }
+
+    /// Клавиши - у строки ввода, а не у редактора предпросмотра.
+    pub(crate) fn unfocus_peek(&mut self) {
+        if let Some(peek) = &mut self.grep.peek {
+            peek.focused = false;
+        }
+    }
+
+    /// Файл `path` прочитан; `true` - его открывал поиск по проекту.
+    pub(crate) fn loaded(&mut self, path: &Path) -> bool {
+        self.grep.loading.remove(path)
+    }
+
+    /// Файлы проекта изменились: найденное по проекту устарело.
+    pub(crate) fn mark_stale(&mut self) {
+        self.grep.mark_stale();
+    }
+
+    /// Список найденного в панели прячется, клавиши остаются, где были.
+    pub(crate) fn hide_listing(&mut self) {
+        self.listing = false;
+    }
+
+    /// Файлы переехали: строки найденного ведут к новым путям; `moved` - новый путь старого.
+    pub(crate) fn hits_moved(&mut self, moved: impl Fn(&Path) -> Option<PathBuf>) {
+        for hit in &mut self.hits {
+            if let Aim::File { path, .. } = &mut hit.aim
+                && let Some(new) = moved(path)
+            {
+                *path = new;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use pepe_core::Cursor;
+
+    #[test]
+    fn project_switch_forgets_search_and_files() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
+        app.files.open_project(old.clone());
+        app.files(&old, vec!["a.php".into()], false);
+        assert_eq!(app.find.files.len(), 1);
+        app.find.listing = true;
+        let start = Cursor { line: 0, column: 0 };
+        app.find.peek_at = Some((old.join("a.php"), start, start));
+        let ranked = app.find.ranked;
+        app.find.forget_project();
+        app.files.open_project(new.clone());
+        assert!(app.find.files.is_empty() && app.find.hits.is_empty());
+        assert!(!app.find.listing && app.find.peek_at.is_none());
+        assert!(app.find.ranked > ranked);
+        // Список прежнего проекта, дочитанный после смены, отбрасывается.
+        app.files(&old, vec!["a.php".into()], false);
+        assert!(app.find.files.is_empty());
+        app.files(&new, vec!["b.php".into()], false);
+        assert_eq!(*app.find.files, ["b.php"]);
+    }
+}

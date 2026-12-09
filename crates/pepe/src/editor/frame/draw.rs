@@ -4,10 +4,11 @@ use std::{num::NonZeroU32, sync::Arc, time::Instant};
 
 use pepe_core::Cursor;
 
-use super::{OtherPane, finders::paint_finders, paint_views, panel::paint_panel};
+use super::{OtherPane, paint_views, panel::paint_panel};
+use crate::search::finders::{paint_branches, paint_finders};
 use crate::text::{Phrase, Text, t};
 use crate::{
-    app::{App, EMPTY, Outcome, PANEL_WIDTH},
+    app::{App, Outcome, PANEL_WIDTH},
     chrome::{menu, settings_dialog},
     editor::{
         layout::layout,
@@ -131,12 +132,18 @@ impl App {
         }
         let grepping = self.grepping();
         let modal = self.listing_modal();
-        let from = (self.find.grep.peek.as_ref())
+        let from = self
+            .find
+            .grep()
+            .peek
+            .as_ref()
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
             .and_then(|path| self.tab_of(path));
         // Окошко поиска по файлу: набранное и счётчик найденного, без счётчика - пока пусто.
-        let finding = (self.find.prompt.as_ref())
+        let finding = self
+            .find
+            .prompt()
             .filter(|prompt| prompt.ask == Ask::Find)
             .map(|prompt| {
                 let counter = Some(self.counter())
@@ -456,7 +463,9 @@ impl App {
                 percent: *percent,
                 turn: *turn,
             }),
-            input: (self.find.prompt.as_ref())
+            input: self
+                .find
+                .prompt()
                 .filter(|_| status_input)
                 .map(|prompt| prompt.field.input()),
             items: &status.items,
@@ -522,7 +531,9 @@ impl App {
                 picked: *row,
                 scroll: self.chrome.setup_top() as f32,
                 file,
-                editing: (self.find.prompt.as_ref())
+                editing: self
+                    .find
+                    .prompt()
                     .filter(|prompt| prompt.ask == Ask::Gitlab)
                     .map(|prompt| prompt.field.input()),
                 shift: self.chrome.setup_shift(),
@@ -532,29 +543,10 @@ impl App {
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
-            let lines: Vec<paint::BranchLine> = (lines.iter().zip(&self.find.hits))
-                .map(|((label, branch), hit)| match branch {
-                    Some(current) => paint::BranchLine::Branch(label, *current, &hit.letters),
-                    None => paint::BranchLine::Group(label),
-                })
-                .collect();
-            let count = lines
-                .iter()
-                .filter(|line| matches!(line, paint::BranchLine::Branch(..)))
-                .count();
-            let counter = Phrase::Branches(count).to_string();
-            let input = (self.find.prompt.as_ref()).map_or(EMPTY, |prompt| prompt.field.input());
-            let view = paint::BranchesView {
-                left: *left,
-                input,
-                lines: &lines,
-                top: self.find.hits_scroll.top(),
-                picked: self.find.hit,
-                counter: &counter,
-            };
             let height = (size.height as usize).saturating_sub(layout.title.height);
             let mut below = whole.part(0, layout.title.height, stride, height);
-            self.painter.branches(&mut below, scale, view);
+            let branches = (*left, lines.as_slice());
+            paint_branches(&mut self.painter, &mut below, scale, &self.find, branches);
         }
         // Меню над панелью и вкладками - поверх всего окна.
         if let Some(menu) = self.chrome.menu().filter(|menu| menu.window) {

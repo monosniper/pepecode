@@ -99,8 +99,7 @@ impl App {
         if !ripe.is_empty() {
             self.check_due(ripe);
         }
-        if self.find.grep.due.is_some_and(|at| at <= now) {
-            self.find.grep.due = None;
+        if self.find.grep_due(now) {
             self.grep_due();
         }
         if self.talk.retext_at.is_some_and(|at| at <= now) {
@@ -118,7 +117,7 @@ impl App {
             .chain(hint)
             .chain(check)
             .chain(told)
-            .chain(self.find.grep.due)
+            .chain(self.find.grep().due)
             .chain(self.talk.retext_at)
             .chain(unfold)
             .chain(self.tip_due)
@@ -575,7 +574,6 @@ pub(crate) mod tests {
     use super::*;
 
     use pepe_core::Buffer;
-    use pepe_core::Cursor;
     use pepe_core::Editor;
 
     /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
@@ -620,29 +618,6 @@ pub(crate) mod tests {
         assert!(app.error.is_none());
         assert!(!app.boundary(|_| panic!("третья")));
         assert!(app.error.is_some());
-    }
-
-    #[test]
-    fn project_switch_forgets_search_and_files() {
-        let (mut app, _events) = headless();
-        let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
-        app.files.open_project(old.clone());
-        app.files(&old, vec!["a.php".into()], false);
-        assert_eq!(app.find.files.len(), 1);
-        app.find.listing = true;
-        let start = Cursor { line: 0, column: 0 };
-        app.find.peek_at = Some((old.join("a.php"), start, start));
-        let ranked = app.find.ranked;
-        app.find.forget_project();
-        app.files.open_project(new.clone());
-        assert!(app.find.files.is_empty() && app.find.hits.is_empty());
-        assert!(!app.find.listing && app.find.peek_at.is_none());
-        assert!(app.find.ranked > ranked);
-        // Список прежнего проекта, дочитанный после смены, отбрасывается.
-        app.files(&old, vec!["a.php".into()], false);
-        assert!(app.find.files.is_empty());
-        app.files(&new, vec!["b.php".into()], false);
-        assert_eq!(*app.find.files, ["b.php"]);
     }
 
     #[test]

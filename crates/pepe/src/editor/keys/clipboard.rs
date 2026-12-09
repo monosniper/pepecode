@@ -68,7 +68,7 @@ impl App {
             // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
             // открыта.
             Some(Pasting::Prompt(id)) => {
-                if let (Some(prompt), Ok(Some(text))) = (&mut self.find.prompt, &pasted)
+                if let (Some(prompt), Ok(Some(text))) = (self.find.prompt_mut(), &pasted)
                     && prompt.id == id
                 {
                     prompt
@@ -89,7 +89,7 @@ impl App {
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
                     && !self.files.browsing()
-                    && (self.find.prompt.is_none() || self.peeking()) =>
+                    && (self.find.prompt().is_none() || self.peeking()) =>
             {
                 let command = match asked.3 {
                     None if self.line_copy.as_ref() == Some(&text) => Command::InsertLine(text),

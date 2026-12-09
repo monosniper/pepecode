@@ -30,8 +30,7 @@ impl App {
     pub(crate) fn tell(&mut self) {
         let text = self
             .find
-            .prompt
-            .take()
+            .take_prompt()
             .map(|prompt| prompt.field.text)
             .unwrap_or_default();
         self.redraw();
@@ -257,7 +256,7 @@ impl App {
 
     /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
     pub(crate) fn listed(&mut self, chats: Vec<Hit>) {
-        if self.find.prompt.is_some() {
+        if self.find.prompt().is_some() {
             return;
         }
         if chats.is_empty() {

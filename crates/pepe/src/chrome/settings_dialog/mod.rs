@@ -379,13 +379,13 @@ impl App {
 
     /// Открывает строку ввода значения настройки с нынешним значением.
     fn edit(&mut self, ask: Ask, text: String) {
-        self.find.prompt = Some(Prompt::new(ask, text));
+        self.find.open_prompt(Prompt::new(ask, text));
         self.redraw();
     }
 
     /// Enter в строке ввода значения настройки.
     pub(crate) fn typed_setting(&mut self) {
-        let Some(prompt) = self.find.prompt.take() else {
+        let Some(prompt) = self.find.take_prompt() else {
             return;
         };
         self.store("gitlab".into(), prompt.field.text.trim().to_owned());
@@ -518,7 +518,7 @@ mod tests {
             app.edit(Ask::Gitlab, format!("git{number}.example"));
             close(&mut app);
             assert!(
-                app.chrome.setup.shown.is_none() && app.find.prompt.is_none(),
+                app.chrome.setup.shown.is_none() && app.find.prompt().is_none(),
                 "путь {number}"
             );
             assert_eq!(

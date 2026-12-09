@@ -22,7 +22,6 @@ use crate::{
     lsp::language_servers,
     paint::{self, Painter, Zone},
     project::session,
-    search::prompt,
     vcs, viewers,
 };
 use layout::Split;
@@ -61,7 +60,7 @@ pub(crate) struct App {
     /// Чаты Claude: работающие процессы и запросы разрешений.
     pub(crate) talk: chats::Talk,
     /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
-    pub(crate) find: prompt::Finder,
+    pub(crate) find: crate::search::Finder,
     /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
     pub(crate) mouse: pointer::Mouse,
     /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный

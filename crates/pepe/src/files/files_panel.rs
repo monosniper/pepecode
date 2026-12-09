@@ -75,7 +75,7 @@ impl App {
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
             paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
-            paint::Target::Row(row) if self.find.listing => {
+            paint::Target::Row(row) if self.find.listing() => {
                 self.open_hit(row, self.mouse.modifiers.shift_key());
             }
             paint::Target::Row(row) => {
@@ -134,12 +134,12 @@ impl App {
         let Key::Named(key) = key else {
             return;
         };
-        if self.find.listing {
+        if self.find.listing() {
             if self.hit_key(&Key::Named(*key), true) {
                 return;
             }
             return match key {
-                NamedKey::Enter => self.open_hit(self.find.hit, self.mouse.modifiers.shift_key()),
+                NamedKey::Enter => self.open_hit(self.find.hit(), self.mouse.modifiers.shift_key()),
                 NamedKey::Escape => self.close_listing(),
                 _ => {}
             };
@@ -230,7 +230,7 @@ impl App {
         if !self.has_project() || path == root || !path.starts_with(&root) {
             return;
         }
-        if self.find.listing {
+        if self.find.listing() {
             self.close_listing();
         }
         self.show_panel();
@@ -336,13 +336,8 @@ impl App {
         // Путь пальцев переводится в строки дерева, а не кода.
         let wheel = wheel_of(delta, phase, paint::row_height(scale) as f64);
         let page = self.tree_page();
-        let moved = match self.find.listing {
-            true => (self.find.hits_scroll).wheel(
-                wheel,
-                Instant::now(),
-                self.find.hits.len(),
-                page.floor().max(1.0) as usize,
-            ),
+        let moved = match self.find.listing() {
+            true => (self.find).wheel_hits(wheel, Instant::now(), page.floor().max(1.0) as usize),
             false => {
                 let tree = &mut self.files.tree;
                 (self.files.glide).feed(wheel, Instant::now(), |lines| tree.scroll(lines, page))

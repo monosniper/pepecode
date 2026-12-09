@@ -89,17 +89,17 @@ impl App {
                 t(Text::Changes).to_owned(),
                 Some(self.review.reviewed_files),
             ),
-            false => (t(Text::List).to_owned(), Some(self.find.hits.len())),
+            false => (t(Text::List).to_owned(), Some(self.find.hits().len())),
         };
-        let segments = match reviewed || self.find.listing {
+        let segments = match reviewed || self.find.listing() {
             true => vec![files, second],
             false => vec![files],
         };
 
         PanelHead {
             segments,
-            on: usize::from(self.find.listing),
-            add: !reviewed && !self.find.listing,
+            on: usize::from(self.find.listing()),
+            add: !reviewed && !self.find.listing(),
         }
     }
 
@@ -142,10 +142,7 @@ impl App {
         // Значение настройки правится в поле на экране настроек.
         let inline = self.chrome.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
 
-        self.find
-            .prompt
-            .as_ref()
-            .filter(|_| !modal && !inline && !tree)
+        self.find.prompt().filter(|_| !modal && !inline && !tree)
     }
 
     /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.
@@ -213,7 +210,7 @@ impl App {
             });
             return line;
         }
-        if let Some((start, end)) = editor.selection().filter(|_| self.find.prompt.is_none()) {
+        if let Some((start, end)) = editor.selection().filter(|_| self.find.prompt().is_none()) {
             let selected = Phrase::Selected {
                 chars: editor.selected_len(),
                 lines: end.line - start.line + 1,
