@@ -85,6 +85,25 @@ pub(crate) struct Field {
     pub(crate) text: String,
     pub(crate) caret: usize,
     pub(crate) anchor: Option<usize>,
+    undo: Vec<Shot>,
+    redo: Vec<Shot>,
+    /// Серия правок, к которой присоединяется следующая такая же: её вид и курсор после неё.
+    run: Option<(Run, usize)>,
+}
+
+/// Состояние поля до правки или после неё: для отмены и возврата.
+struct Shot {
+    text: String,
+    caret: usize,
+    anchor: Option<usize>,
+}
+
+/// Правка, идущие подряд правки которой - одна запись отмены.
+#[derive(Clone, Copy, PartialEq)]
+enum Run {
+    Type,
+    /// Стирание без выделения: влево (`true`) или вправо.
+    Erase(bool),
 }
 
 impl Field {
@@ -96,6 +115,9 @@ impl Field {
             text,
             caret,
             anchor: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            run: None,
         }
     }
 
@@ -110,8 +132,10 @@ impl Field {
 
     /// Заменяет текст целиком; курсор - в конце.
     pub(crate) fn set(&mut self, text: String) {
-        self.caret = text.chars().count();
-        (self.text, self.anchor) = (text, None);
+        self.edit(None, |field| {
+            field.caret = text.chars().count();
+            (field.text, field.anchor) = (text, None);
+        });
     }
 
     /// Выделение: начало и конец по порядку; `None` - ничего не выделено.
@@ -129,14 +153,61 @@ impl Field {
 
     /// Вставляет текст вместо выделения; курсор - после вставленного.
     pub(crate) fn insert(&mut self, text: &str) {
+        self.edit(None, |field| field.put(text));
+    }
+
+    /// Стирает выделение, а без него - символ (или слово, `word`) слева (`back`) или справа.
+    pub(crate) fn erase(&mut self, back: bool, word: bool) {
+        self.edit(None, |field| field.rub(back, word));
+    }
+
+    /// Ctrl+Z (`back`), Ctrl+Shift+Z и Ctrl+Y: текст, курсор и выделение - как до отменённой
+    /// правки или после возвращённой. `false` - отменять или возвращать нечего.
+    pub(crate) fn travel(&mut self, back: bool) -> bool {
+        let Some(shot) = (if back { &mut self.undo } else { &mut self.redo }).pop() else {
+            return false;
+        };
+        let now = self.shot();
+        (if back { &mut self.redo } else { &mut self.undo }).push(now);
+        (self.text, self.caret, self.anchor) = (shot.text, shot.caret, shot.anchor);
+        self.run = None;
+
+        true
+    }
+
+    /// Правка `change` с записью для отмены; правка вида `run` без выделения, начатая там, где
+    /// кончилась прошлая такая же, дописывается в её запись.
+    fn edit(&mut self, run: Option<Run>, change: impl FnOnce(&mut Self)) {
+        let run = run.filter(|_| self.selection().is_none());
+        let joins = run.is_some() && self.run == run.map(|run| (run, self.caret));
+        let before = self.shot();
+        change(self);
+        if self.text == before.text {
+            return;
+        }
+        if !joins {
+            self.undo.push(before);
+        }
+        self.redo.clear();
+        self.run = run.map(|run| (run, self.caret));
+    }
+
+    fn shot(&self) -> Shot {
+        Shot {
+            text: self.text.clone(),
+            caret: self.caret,
+            anchor: self.anchor,
+        }
+    }
+
+    fn put(&mut self, text: &str) {
         self.erase_selection();
         let at = byte(&self.text, self.caret);
         self.text.insert_str(at, text);
         self.caret += text.chars().count();
     }
 
-    /// Стирает выделение, а без него - символ (или слово, `word`) слева (`back`) или справа.
-    pub(crate) fn erase(&mut self, back: bool, word: bool) {
+    fn rub(&mut self, back: bool, word: bool) {
         if self.erase_selection() {
             return;
         }
@@ -199,8 +270,9 @@ impl Field {
     }
 
     /// Клавиша `key` с набранным `text`, буквой сочетания `letter` и зажатыми `modifiers`:
-    /// стрелки, Home и End (с Ctrl - по словам, с Shift - выделяя), Backspace и Delete (с Ctrl
-    /// - слово), Ctrl+A, ввод текста; Ctrl+C, Ctrl+X, Ctrl+V - решает владелец буфера обмена.
+    /// стрелки, Home и End (с Ctrl - по словам, с Shift - выделяя), Backspace и Delete (с
+    /// Ctrl - слово), Ctrl+A, Ctrl+Z, Ctrl+Shift+Z и Ctrl+Y, ввод текста; Ctrl+C, Ctrl+X,
+    /// Ctrl+V - решает владелец буфера обмена.
     pub(crate) fn key(
         &mut self,
         key: &Key,
@@ -223,13 +295,23 @@ impl Field {
             return Keyed::Moved;
         }
         match (key, text) {
-            (Key::Named(NamedKey::Backspace), _) => self.erase(true, ctrl),
-            (Key::Named(NamedKey::Delete), _) => self.erase(false, ctrl),
+            (Key::Named(NamedKey::Backspace), _) => {
+                self.edit(Some(Run::Erase(true)), |field| field.rub(true, ctrl))
+            }
+            (Key::Named(NamedKey::Delete), _) => {
+                self.edit(Some(Run::Erase(false)), |field| field.rub(false, ctrl))
+            }
             _ if ctrl => {
                 return match letter {
                     Some('a') => {
                         self.select_all();
                         Keyed::Moved
+                    }
+                    Some(letter @ ('z' | 'y')) => {
+                        match self.travel(letter == 'z' && !modifiers.shift_key()) {
+                            true => Keyed::Edited,
+                            false => Keyed::Moved,
+                        }
                     }
                     Some(letter @ ('c' | 'x')) => Keyed::Copy(letter == 'x'),
                     Some('v') => Keyed::Paste,
@@ -241,7 +323,7 @@ impl Field {
                     && !modifiers.super_key()
                     && !text.chars().any(char::is_control) =>
             {
-                self.insert(text)
+                self.edit(Some(Run::Type), |field| field.put(text))
             }
             _ => return Keyed::Passed,
         }
@@ -442,5 +524,101 @@ mod tests {
         field.place(2, true);
         field.insert("ü");
         assert_eq!((field.text.as_str(), field.caret), ("üж", 1));
+    }
+
+    fn typed(field: &mut Field, text: &str) {
+        for sign in text.chars() {
+            let sign = sign.to_string();
+            let key = Key::Character(sign.as_str().into());
+            field.key(&key, Some(&sign), None, ModifiersState::empty());
+        }
+    }
+
+    #[test]
+    fn typing_in_a_row_is_undone_at_once_and_a_step_aside_breaks_the_run() {
+        let mut field = Field::new("раз".into());
+        typed(&mut field, " два");
+        field.go(Step::Left, false);
+        typed(&mut field, "!");
+        assert_eq!(field.text, "раз дв!а");
+        assert!(field.travel(true));
+        assert_eq!((field.text.as_str(), field.caret), ("раз два", 6));
+        assert!(field.travel(true));
+        assert_eq!((field.text.as_str(), field.caret), ("раз", 3));
+        assert!(!field.travel(true));
+        assert!(field.travel(false));
+        assert_eq!(field.text, "раз два");
+    }
+
+    #[test]
+    fn erasing_in_a_row_is_one_record_and_the_selection_is_another() {
+        let backspace = Key::Named(NamedKey::Backspace);
+        let mut field = Field::new("раз два".into());
+        for _ in 0..2 {
+            field.key(&backspace, None, None, ModifiersState::empty());
+        }
+        field.place(0, false);
+        field.place(2, true);
+        field.key(&backspace, None, None, ModifiersState::empty());
+        assert_eq!(field.text, "з д");
+        field.travel(true);
+        assert_eq!(
+            (field.text.as_str(), field.selection()),
+            ("раз д", Some((0, 2)))
+        );
+        field.travel(true);
+        assert_eq!((field.text.as_str(), field.caret), ("раз два", 7));
+    }
+
+    #[test]
+    fn undone_cut_brings_back_the_text_and_the_selection() {
+        let mut field = Field::new("раз два".into());
+        field.place(4, false);
+        field.place(1, true);
+        field.erase(true, false);
+        assert_eq!(field.text, "рдва");
+        field.travel(true);
+        assert_eq!(field.text, "раз два");
+        assert_eq!((field.caret, field.anchor), (1, Some(4)));
+    }
+
+    #[test]
+    fn paste_is_undone_and_redone_by_keys() {
+        let ctrl = ModifiersState::CONTROL;
+        let letter = |field: &mut Field, letter: char, modifiers| {
+            let key = Key::Character(letter.to_string().into());
+            field.key(&key, None, Some(letter), modifiers)
+        };
+        let mut field = Field::new("ab".into());
+        typed(&mut field, "c");
+        field.insert("де");
+        assert_eq!(letter(&mut field, 'z', ctrl), Keyed::Edited);
+        assert_eq!((field.text.as_str(), field.caret), ("abc", 3));
+        assert_eq!(
+            letter(&mut field, 'z', ctrl | ModifiersState::SHIFT),
+            Keyed::Edited
+        );
+        assert_eq!((field.text.as_str(), field.caret), ("abcде", 5));
+        field.travel(true);
+        assert_eq!(letter(&mut field, 'y', ctrl), Keyed::Edited);
+        assert_eq!(letter(&mut field, 'y', ctrl), Keyed::Moved);
+        // Набор после вставки - своя запись; новая правка стирает возвраты.
+        typed(&mut field, "ж");
+        field.travel(true);
+        assert_eq!(field.text, "abcде");
+        typed(&mut field, "ё");
+        assert!(!field.travel(false));
+    }
+
+    #[test]
+    fn replaced_text_does_not_join_the_typing() {
+        let mut field = Field::new(String::new());
+        typed(&mut field, "fo");
+        field.set("foo".into());
+        typed(&mut field, "d");
+        field.travel(true);
+        assert_eq!(field.text, "foo");
+        field.travel(true);
+        assert_eq!(field.text, "fo");
     }
 }
