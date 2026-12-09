@@ -174,7 +174,7 @@ impl App {
         if ask == Ask::Find {
             self.trace();
         }
-        self.find.prompt = Some(Prompt::new(ask, selected));
+        self.open_prompt(Prompt::new(ask, selected));
         match ask {
             Ask::File => self.index(),
             Ask::Branch => self.branches(),
@@ -356,15 +356,36 @@ impl App {
     /// Закрывает строку ввода: подсветка найденного гаснет, список файлов уступает дереву,
     /// идущий поиск по проекту остаётся без получателя.
     pub(crate) fn dismiss(&mut self) {
-        if let Some(prompt) = self.find.prompt.take() {
+        if let Some(prompt) = self.take_prompt() {
             self.find.grep.reset();
             if prompt.ask == Ask::Grep {
                 self.end_peek(false);
             }
             self.find.found = Arc::default();
-            self.find.listing &= !matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout);
+            if matches!(prompt.ask, Ask::File | Ask::Branch | Ask::Checkout) {
+                self.hide_listing();
+            }
             self.redraw();
         }
+    }
+
+    /// Открывает строку ввода `prompt` вместо открытой; место, открывшее прежнюю другого вида,
+    /// забывается.
+    pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
+        let ask = prompt.ask;
+        if let Some(old) = self.find.prompt.replace(prompt)
+            && old.ask != ask
+        {
+            (self.chrome).forget_opener(crate::chrome::toggle_buttons::Opened::Prompt(old.ask));
+        }
+    }
+
+    /// Закрывает строку ввода и отдаёт её; место, открывшее её, забывается.
+    pub(crate) fn take_prompt(&mut self) -> Option<Prompt> {
+        let prompt = self.find.prompt.take()?;
+        (self.chrome).forget_opener(crate::chrome::toggle_buttons::Opened::Prompt(prompt.ask));
+
+        Some(prompt)
     }
 }
 

@@ -376,8 +376,7 @@ mod tests {
         assert!(!app.play_shown());
         let (mut app, _events) = crate::app::tests::with_tab("a.mp4", "a");
         // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.
-        app.chrome
-            .put_menu(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
+        app.show_menu(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
         app.mouse.set_hot(paint::Target::Play);
         assert!(!app.picture_press());
         app.mouse.set_hot(paint::Target::Bar(BarButton::Player));

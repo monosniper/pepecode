@@ -203,10 +203,17 @@ impl App {
         self.find.hits_scroll.show(self.find.hit, page);
     }
 
+    /// Список найденного прячется из панели, клавиши остаются, где были; место, открывшее
+    /// его, забывается.
+    pub(crate) fn hide_listing(&mut self) {
+        self.find.hide_listing();
+        (self.chrome).forget_opener(crate::chrome::toggle_buttons::Opened::Listing);
+    }
+
     /// Убрать список найденного из панели (Esc в панели и в редакторе, сегмент шапки, повторное
     /// нажатие открывшего) - единственная точка: на месте списка - дерево, клавиши - редактору.
     pub(crate) fn close_listing(&mut self) {
-        self.find.listing = false;
+        self.hide_listing();
         self.focus(false);
         self.redraw();
     }

@@ -54,8 +54,8 @@ impl App {
             .collect();
         self.drop_tabs(&all);
         self.tabs.reset_panes();
-        self.find.hide_listing();
-        self.chrome.hide_setup();
+        self.hide_listing();
+        self.close_setup();
         self.history.clear();
         self.painter.forget_rows();
         self.open_project(root);
@@ -367,7 +367,7 @@ mod tests {
                 crate::chrome::menu::Kind::Projects(projects),
             );
             menu.picked = 1;
-            app.chrome.put_menu(menu);
+            app.show_menu(menu);
             match delete {
                 true => key(&mut app, NamedKey::Delete),
                 false => app.forget_menu_row(1),

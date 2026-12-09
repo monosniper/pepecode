@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn branches_arriving_later_select_the_first_branch_not_the_title() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.find.open_prompt(crate::search::prompt::Prompt::new(
+        app.open_prompt(crate::search::prompt::Prompt::new(
             Ask::Checkout,
             String::new(),
         ));
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn typed_letters_are_marked_in_branch_names() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.find.open_prompt(crate::search::prompt::Prompt::new(
+        app.open_prompt(crate::search::prompt::Prompt::new(
             Ask::Checkout,
             "8".into(),
         ));

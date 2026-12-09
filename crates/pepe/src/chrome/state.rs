@@ -72,11 +72,6 @@ impl Chrome {
         self.setup.shown = shown;
     }
 
-    /// Экран настроек закрывается.
-    pub(crate) fn hide_setup(&mut self) {
-        self.setup.shown = None;
-    }
-
     /// Верхняя строка прокрутки экрана настроек.
     pub(crate) fn setup_top(&self) -> f64 {
         self.setup.scroll.top()
@@ -107,6 +102,16 @@ impl Chrome {
         self.setup.report = report.lines().map(str::to_owned).collect();
     }
 
+    /// Закрылось открытое `closed`: открывшее его место забывается.
+    pub(crate) fn forget_opener(&mut self, closed: Opened) {
+        self.opener.take_if(|(_, opened)| *opened == closed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opener(&self) -> Option<(Source, Opened)> {
+        self.opener
+    }
+
     #[cfg(test)]
     pub(crate) fn set_opener(&mut self, source: Source, opened: Opened) {
         self.opener = Some((source, opened));
@@ -118,16 +123,6 @@ impl Chrome {
 
     pub(crate) fn menu_mut(&mut self) -> Option<&mut Menu> {
         self.menu.as_mut()
-    }
-
-    /// Забирает открытый список на правку; вернуть - `put_menu`.
-    pub(crate) fn take_menu(&mut self) -> Option<Menu> {
-        self.menu.take()
-    }
-
-    /// Ставит список, не закрывая прежний: его забрали `take_menu` или его нет.
-    pub(crate) fn put_menu(&mut self, menu: Menu) {
-        self.menu = Some(menu);
     }
 
     pub(crate) fn modal_shown(&self) -> bool {

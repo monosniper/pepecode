@@ -324,11 +324,7 @@ impl App {
             match &menu.kind {
                 _ if repeat => {}
                 Kind::Projects(_) => self.forget_menu_row(picked),
-                _ => {
-                    if let Some(menu) = self.chrome.menu.take() {
-                        self.choose_item(menu, None, false);
-                    }
-                }
+                _ => self.choose_menu(None, false),
             }
             return;
         }
@@ -356,9 +352,7 @@ impl App {
             _ if let Some(picked) = moved => menu.picked = picked,
             _ if enter => {
                 let aside = self.mouse.modifiers().shift_key();
-                if let Some(menu) = self.chrome.menu.take() {
-                    self.choose_item(menu, None, aside);
-                }
+                self.choose_menu(None, aside);
                 return;
             }
             _ => return self.close_menu(),
@@ -394,41 +388,56 @@ impl App {
 
             return false;
         }
-        if let Some(menu) = self.chrome.menu.take() {
-            self.choose_item(menu, row, self.mouse.modifiers().shift_key());
-        }
+        self.choose_menu(row, self.mouse.modifiers().shift_key());
 
         true
     }
 
-    /// Открывает список `menu` вместо открытого.
-    fn show_menu(&mut self, menu: Menu) {
-        self.drop_menu();
+    /// Открывает список `menu` вместо открытого; место, открывшее прежний, забывается. Ответ
+    /// сервера на прежний вопрос о вариантах ещё нужен, только если новый список - тоже они.
+    pub(crate) fn show_menu(&mut self, menu: Menu) {
+        self.drop_menu(!menu.completing());
         self.chrome.menu = Some(menu);
         self.redraw();
     }
 
     /// Закрывает открытый список любым путём; место, открывшее его, забывается.
     pub(crate) fn close_menu(&mut self) {
-        if self.drop_menu() {
-            self.chrome
-                .opener
-                .take_if(|(_, opened)| *opened == crate::chrome::toggle_buttons::Opened::Menu);
+        if self.drop_menu(true).is_some() {
             self.redraw();
         }
     }
 
-    /// Убирает открытый список; у списка дополнения ответ сервера на прежний вопрос его уже
-    /// не откроет. `true` - список был.
-    fn drop_menu(&mut self) -> bool {
-        let Some(menu) = self.chrome.menu.take() else {
-            return false;
+    /// Список дополнения без вариантов закрывается; ждущий ответ сервера ещё может его открыть.
+    pub(crate) fn fold_completion(&mut self) {
+        if self.chrome.menu.as_ref().is_some_and(Menu::completing) {
+            self.drop_menu(false);
+            self.redraw();
+        }
+    }
+
+    /// Выполняет строку `row` открытого списка (без неё - выбранную): клавиша, щелчок, Enter
+    /// в списке дополнения. Список закрывается.
+    pub(crate) fn choose_menu(&mut self, row: Option<usize>, aside: bool) {
+        if let Some(menu) = self.drop_menu(true) {
+            self.choose_item(menu, row, aside);
+        }
+    }
+
+    /// Убирает открытый список и отдаёт его; место, открывшее его, забывается. `cancel` - ответ
+    /// сервера на прежний вопрос о вариантах список уже не откроет.
+    fn drop_menu(&mut self, cancel: bool) -> Option<Menu> {
+        let menu = self.chrome.menu.take()?;
+        let opened = match menu.completing() {
+            true => crate::chrome::toggle_buttons::Opened::Completion,
+            false => crate::chrome::toggle_buttons::Opened::Menu,
         };
-        if menu.completing() {
+        self.chrome.forget_opener(opened);
+        if cancel && menu.completing() {
             self.cancel(|asked| matches!(asked, crate::lsp::language_servers::Asked::Complete(..)));
         }
 
-        true
+        Some(menu)
     }
 }
 

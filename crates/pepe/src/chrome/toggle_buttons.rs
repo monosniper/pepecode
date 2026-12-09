@@ -25,6 +25,8 @@ pub(crate) enum Source {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Opened {
     Menu,
+    /// Список дополнения: его открывает набор, а не нажатие.
+    Completion,
     Prompt(Ask),
     Setup,
     Listing,
@@ -61,7 +63,10 @@ impl App {
     /// Что открыто сейчас: меню, строка ввода или окошко, экран настроек, список в панели.
     pub(crate) fn opened_now(&self) -> Option<Opened> {
         match () {
-            _ if self.chrome.menu.is_some() => Some(Opened::Menu),
+            _ if let Some(menu) = &self.chrome.menu => match menu.completing() {
+                true => Some(Opened::Completion),
+                false => Some(Opened::Menu),
+            },
             _ if let Some(prompt) = self.find.prompt() => Some(Opened::Prompt(prompt.ask)),
             _ if self.chrome.setup.shown.is_some() => Some(Opened::Setup),
             _ if self.find.listing() => Some(Opened::Listing),
@@ -101,10 +106,15 @@ impl App {
             }
             return;
         }
+        let opener = self.chrome.opener;
         act(self);
         let after = self.opened_now();
+        // Открытое заменили тем же видом (другое меню): прежнее место забыто при замене.
+        let replaced = self.chrome.opener != opener;
         self.chrome.opener = match (source, after) {
-            (Some(source), Some(after)) if Some(after) != before => Some((source, after)),
+            (Some(source), Some(after)) if Some(after) != before || replaced => {
+                Some((source, after))
+            }
             (_, after) if after == before => self.chrome.opener,
             _ => None,
         };
@@ -113,7 +123,7 @@ impl App {
     /// Закрывает открытое `opened`.
     fn close_opened(&mut self, opened: Opened) {
         match opened {
-            Opened::Menu => self.close_menu(),
+            Opened::Menu | Opened::Completion => self.close_menu(),
             Opened::Prompt(_) => self.dismiss(),
             Opened::Setup => self.close_setup(),
             Opened::Listing => self.close_listing(),
