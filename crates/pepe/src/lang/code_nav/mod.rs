@@ -135,7 +135,7 @@ impl App {
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
-        self.cancel(|asked| matches!(asked, Asked::Places(..)));
+        self.lsp.cancel(|asked| matches!(asked, Asked::Places(..)));
         self.lsp.want(&command, question);
         self.rest();
     }

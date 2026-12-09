@@ -61,7 +61,7 @@ impl App {
         });
         if let Some((place, address)) = url {
             self.lang.defs.hovering = None;
-            self.cancel(|asked| matches!(asked, Asked::Target(..)));
+            self.lsp.cancel(|asked| matches!(asked, Asked::Target(..)));
             if self.lang.defs.link.as_ref() != Some(&place) {
                 (self.lang.defs.link, self.lang.defs.url) = (Some(place), Some(address));
                 self.aim();
@@ -106,7 +106,7 @@ impl App {
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Target(word), at);
-        self.cancel(|asked| matches!(asked, Asked::Target(..)));
+        self.lsp.cancel(|asked| matches!(asked, Asked::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         if let Some(service) = self.lsp.ready(language, true) {
             send(service, question);

@@ -207,14 +207,6 @@ impl Kind {
 }
 
 impl App {
-    /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
-    /// не отвечать на них.
-    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
-        for service in self.lsp.services.values_mut() {
-            service.cancel(&stale);
-        }
-    }
-
     /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
     /// сервер присылает ошибки файла. Новый файл уходит сразу, правка открытого - после паузы
     /// набора (`Servers::due`), вместе с вопросом о семантических токенах.
@@ -503,6 +495,16 @@ impl Servers {
     #[cfg(test)]
     pub(crate) fn set_indexed(&mut self, indexed: Option<u64>) {
         self.indexed = indexed;
+    }
+}
+
+impl crate::lsp::language_servers::Servers {
+    /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
+    /// не отвечать на них.
+    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+        for service in self.services.values_mut() {
+            service.cancel(&stale);
+        }
     }
 }
 

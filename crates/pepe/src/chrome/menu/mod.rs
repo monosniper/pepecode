@@ -434,7 +434,8 @@ impl App {
         };
         self.chrome.forget_opener(opened);
         if cancel && menu.completing() {
-            self.cancel(|asked| matches!(asked, crate::lsp::language_servers::Asked::Complete(..)));
+            self.lsp
+                .cancel(|asked| matches!(asked, crate::lsp::language_servers::Asked::Complete(..)));
         }
 
         Some(menu)

@@ -146,18 +146,10 @@ impl App {
                 self.say(t(Text::ServerRestarted).into());
             }
             false => {
-                self.hold(&command);
+                self.lsp.hold(&command);
                 self.fail(Phrase::CtrlBRestarts(&t(Text::ServerStopped)).to_string());
             }
         }
-    }
-
-    /// Модули языков сервера `command` ждут Ctrl+B: открытие файла его не запускает.
-    pub(super) fn hold(&mut self, command: &lsp::Program) {
-        let modules = (self.lsp.provided.iter())
-            .filter(|(_, provided)| *provided == command)
-            .map(|(&module, _)| module);
-        self.lsp.held.extend(modules.collect::<Vec<_>>());
     }
 
     /// Запускает серверы языков открытых вкладок, которые ещё не запущены.
@@ -244,6 +236,16 @@ impl App {
             self.busy.set(work, now == Some(work));
         }
         self.redraw();
+    }
+}
+
+impl crate::lsp::language_servers::Servers {
+    /// Модули языков сервера `command` ждут Ctrl+B: открытие файла его не запускает.
+    pub(super) fn hold(&mut self, command: &lsp::Program) {
+        let modules = (self.provided.iter())
+            .filter(|(_, provided)| *provided == command)
+            .map(|(&module, _)| module);
+        self.held.extend(modules.collect::<Vec<_>>());
     }
 }
 
