@@ -89,11 +89,16 @@ impl App {
             | self.pdf_step(now)
             | self.archive_step(now)
             | self.glide_tabs(now);
+        // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
+        if self.rolled.is_some() && self.rolled != self.panes.shown_other() {
+            self.aim_glides(None);
+        }
+        let rolled = self.rolled.unwrap_or(self.active);
         // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
         let mut sideways = std::mem::replace(&mut self.sideways, Scroller::new(now));
-        sideways.glide(now, |columns| self.slide(columns));
+        sideways.glide(now, |columns| self.slide(rolled, columns));
         self.sideways = sideways;
-        let mut editor = self.tabs.get_mut(self.active);
+        let mut editor = self.tabs.get_mut(rolled);
         (self.scroller).glide(now, |lines| {
             (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
         });

@@ -310,6 +310,9 @@ struct App {
     scroller: Scroller,
     /// Доезд горизонтальной прокрутки колесом, в символах.
     sideways: Scroller,
+    /// Показанная вкладка другой панели, которую листают доезды `scroller` и `sideways`;
+    /// `None` - вкладка с клавишами.
+    rolled: Option<usize>,
     /// Доезд и инерция прокрутки дерева файлов.
     tree_glide: Scroller,
     /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
@@ -398,6 +401,7 @@ impl App {
             tabs_drag: 0.0,
             scroller: Scroller::new(Instant::now()),
             sideways: Scroller::new(Instant::now()),
+            rolled: None,
             tree_glide: Scroller::new(Instant::now()),
             shown: 0.0,
             scrolled: None,

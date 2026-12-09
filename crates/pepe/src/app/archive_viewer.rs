@@ -116,9 +116,9 @@ impl App {
         Some((path, self.archive(path)?))
     }
 
-    /// Строк списка архива на экране.
-    fn archive_page(&self) -> usize {
-        let Some((area, scale)) = self.pane_frame() else {
+    /// Строк списка архива вкладки `tab` на экране.
+    fn archive_page(&self, tab: usize) -> usize {
+        let Some((area, scale)) = self.sheet(tab) else {
             return 1;
         };
 
@@ -137,20 +137,23 @@ impl App {
             }
             return true;
         }
-        let Some(lines) = scroll_lines(key, 1.0, self.archive_page() as f64) else {
+        let Some(lines) = scroll_lines(key, 1.0, self.archive_page(self.active) as f64) else {
             return false;
         };
-        if self.archive_wheel(Wheel::Push(lines)) {
+        if self.archive_wheel(self.active, Wheel::Push(lines)) {
             self.redraw();
         }
 
         true
     }
 
-    /// Колесо или тачпад над архивом; `true` - нужен кадр.
-    pub(super) fn archive_wheel(&mut self, wheel: Wheel) -> bool {
-        let page = self.archive_page();
-        let Some(view) = self.shown_archive_mut() else {
+    /// Колесо или тачпад над архивом показанной вкладки `tab`; `true` - нужен кадр.
+    pub(super) fn archive_wheel(&mut self, tab: usize, wheel: Wheel) -> bool {
+        let page = self.archive_page(tab);
+        let Some(view) = self
+            .view_mut(tab)
+            .and_then(super::viewers::View::as_archive_mut)
+        else {
             return false;
         };
         let count = view.entries().len();
@@ -158,10 +161,20 @@ impl App {
         view.scroll.wheel(wheel, Instant::now(), count, page)
     }
 
-    /// Шаг доезда списка архива в кадре; `true` - ещё едет.
+    /// Шаг доезда списков архивов обеих панелей в кадре; `true` - ещё едет.
     pub(super) fn archive_step(&mut self, now: Instant) -> bool {
-        let page = self.archive_page();
-        let Some(view) = self.shown_archive_mut() else {
+        let other = self.panes.shown_other();
+        let other = other.is_some_and(|tab| self.archive_step_at(tab, now));
+
+        self.archive_step_at(self.active, now) | other
+    }
+
+    fn archive_step_at(&mut self, tab: usize, now: Instant) -> bool {
+        let page = self.archive_page(tab);
+        let Some(view) = self
+            .view_mut(tab)
+            .and_then(super::viewers::View::as_archive_mut)
+        else {
             return false;
         };
         let count = view.entries().len();
