@@ -1,5 +1,5 @@
 //! Запись файлов на диск: фоновый поток, временный файл рядом с исходным, отметка файла на
-//! диске и отказ затереть чужую правку.
+//! диске, отказ затереть чужую правку и записать знак, которого нет в кодировке файла.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -46,6 +46,8 @@ pub enum Written {
 pub enum Refused {
     /// Файл на диске изменён вне редактора: запись затёрла бы чужое.
     Changed,
+    /// Знака нет в кодировке файла: запись потеряла бы его.
+    Unencodable(char),
     Failed(String),
 }
 
@@ -68,13 +70,16 @@ pub fn spawn(jobs: Vec<Job>, proxy: Proxy<Written>) -> JoinHandle<()> {
 }
 
 /// Пишет файл задания и возвращает записанное состояние текста. Файл на диске не тот, что
-/// редактор читал или писал, - отказ: запись затёрла бы чужие изменения; писать ли поверх,
-/// спрашивает вызывающий.
+/// редактор читал или писал, или в кодировке файла нет знака текста - отказ: запись затёрла
+/// бы чужие изменения или потеряла бы знак; что делать, спрашивает вызывающий.
 fn save(job: &Job) -> Result<u64, Refused> {
     let path = job.snapshot.path();
     let now = stamp(path);
     if now.is_some() && job.known.is_some() && now != job.known {
         return Err(Refused::Changed);
+    }
+    if let Some(sign) = job.snapshot.unencodable() {
+        return Err(Refused::Unencodable(sign));
     }
 
     write(&job.snapshot).map(|()| job.state).map_err(|error| {

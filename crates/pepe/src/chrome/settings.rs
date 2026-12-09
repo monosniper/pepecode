@@ -1,6 +1,6 @@
 //! Файл настроек `~/.config/pepe/settings.conf`: путь, значения по умолчанию и разбор.
 
-use std::{fs, io, path::PathBuf};
+use std::{io, path::PathBuf};
 
 use crate::text::{Phrase, Text, t};
 use crate::{lang::syntax::Language, paint::FONT_SIZE, theme::Theme};
@@ -85,7 +85,9 @@ pub fn path() -> Option<PathBuf> {
 /// Читает файл настроек. Файла нет - настройки исходные; файл не читается или он не в UTF-8 -
 /// исходные и строка о причине во втором элементе ответа.
 pub fn load() -> (Settings, Vec<String>) {
-    let read = match path().map(fs::read).unwrap_or(Ok(Vec::new())) {
+    let read =
+        path().map(|path| crate::infra::util::read_regular(&path, crate::infra::util::STATE));
+    let read = match read.unwrap_or(Ok(Vec::new())) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         read => (read.map_err(|error| error.to_string()))
             .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),

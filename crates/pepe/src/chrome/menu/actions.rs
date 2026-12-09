@@ -393,6 +393,12 @@ impl App {
                 Some(TreeAction::Delete) => self.trash(),
                 None => {}
             },
+            Kind::Encoding(path) => self.encodings_menu(path, item == 0),
+            Kind::Encodings { path, reread, list } => match (list.get(item), reread) {
+                (Some(&encoding), true) => self.reread_in(path, encoding),
+                (Some(&encoding), false) => self.save_in(path, encoding),
+                (None, _) => {}
+            },
             Kind::Actions(actions) => match actions.get(item) {
                 Some(Action::Blame) => self.toggle_blame(),
                 Some(Action::Cut) => self.exchange('x'),

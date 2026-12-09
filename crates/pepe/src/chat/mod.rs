@@ -8,7 +8,7 @@ pub(crate) mod chats;
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -26,6 +26,10 @@ use crate::text::{Phrase, Text, t};
 pub const TITLE: &str = "# Claude: ";
 /// Наибольшая длина пояснения к вызову инструмента, в символах.
 const BRIEF: usize = 160;
+
+/// Предел строки вывода claude (одного события JSON), байт: длиннее - пропускается с пометкой
+/// в стенограмме.
+const LINE: u64 = 64 << 20;
 
 /// Что произошло в чате.
 pub enum Told {
@@ -177,8 +181,17 @@ impl Chat {
         let mut tell = scribe();
         crate::infra::guard::spawn("вывод чата", move || {
             let mut open = false;
-            let events = BufReader::new(output).split(b'\n').map_while(Result::ok);
-            for event in events.filter_map(|line| serde_json::from_slice::<Value>(&line).ok()) {
+            for (line, cut) in crate::infra::util::lines(BufReader::new(output), LINE) {
+                if cut {
+                    let skipped = Phrase::LineSkipped(LINE >> 20);
+                    if !tell(Told::Wrote(format!("[pepe] {skipped}\n"))) {
+                        return;
+                    }
+                    continue;
+                }
+                let Ok(event) = serde_json::from_slice::<Value>(&line) else {
+                    continue;
+                };
                 let (text, told) = read(&mut open, &event);
                 if (!text.is_empty() && !tell(Told::Wrote(text)))
                     || told.is_some_and(|told| !tell(told))

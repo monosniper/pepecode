@@ -13,6 +13,7 @@ use std::{
     process::Command,
 };
 
+use crate::infra::util::{STATE, read_regular};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
@@ -198,7 +199,7 @@ pub(crate) fn last() -> Option<PathBuf> {
 }
 
 fn recent() -> Vec<PathBuf> {
-    let listed = store().and_then(|store| fs::read(store).ok());
+    let listed = store().and_then(|store| read_regular(&store, STATE).ok());
 
     parse(&listed.unwrap_or_default())
 }
@@ -214,7 +215,7 @@ fn parse(listed: &[u8]) -> Vec<PathBuf> {
 
 /// Переписывает файл недавних `store`: `change` получает прежний список и отдаёт новый.
 fn rewrite(store: &Path, change: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
-    let listed = fs::read(store).unwrap_or_default();
+    let listed = read_regular(store, STATE).unwrap_or_default();
     if let Some(directory) = store.parent() {
         fs::create_dir_all(directory)?;
     }

@@ -2,11 +2,14 @@
 
 use crate::text::{Phrase, Text, t};
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
-/// Предел чтения чужого файла целиком.
-pub const WHOLE: u64 = 256 << 20;
+/// Предел чтения чужого файла целиком, байт: как у текста во вкладке.
+pub const WHOLE: u64 = pepe_core::LARGEST;
+
+/// Предел своего файла состояния (настройки, сеанс, недавние проекты, окно), байт.
+pub const STATE: u64 = 16 << 20;
 pub use pepe_ui::util::date;
 
 /// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
@@ -87,18 +90,55 @@ pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Читает обычный файл `path` не больше `limit` байт целиком, см. `regular`.
+/// Читает обычный файл `path` не больше `limit` байт целиком, см. `regular`. Файл, выросший
+/// после проверки размера, читается не дальше `limit` и даёт ту же ошибку.
 pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     regular(path, limit)?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::other(
+            Phrase::FileOverMb(limit >> 20).to_string(),
+        ));
+    }
 
-    fs::read(path)
+    Ok(bytes)
 }
 
-/// Текст обычного файла `path` не больше `WHOLE`; не UTF-8 - с заменой битых знаков.
+/// Строки `input` без перевода строки, каждая не длиннее `limit` байт: остаток длинной строки
+/// пропускается, а сама она приходит с `true`. Ошибка чтения - конец строк.
+pub fn lines(mut input: impl BufRead, limit: u64) -> impl Iterator<Item = (Vec<u8>, bool)> {
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        let read = (&mut input).take(limit + 1).read_until(b'\n', &mut line);
+        if read.ok()? == 0 {
+            return None;
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+            return Some((line, false));
+        }
+        let cut = line.len() as u64 > limit;
+        if cut {
+            line.truncate(limit as usize);
+            input.skip_until(b'\n').ok()?;
+        }
+
+        Some((line, cut))
+    })
+}
+
+/// Текст обычного файла `path` не больше `WHOLE` в кодировке, найденной по его байтам; не
+/// похожий на текст - с заменой битых знаков.
 pub fn read_text(path: &Path) -> io::Result<String> {
     let bytes = read_regular(path, WHOLE)?;
 
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(match pepe_core::decode(&bytes, None) {
+        Some((text, _)) => text,
+        None => String::from_utf8_lossy(&bytes).into_owned(),
+    })
 }
 
 /// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.
@@ -196,5 +236,22 @@ mod tests {
         let error = read_regular(&dir, WHOLE).unwrap_err().to_string();
         assert_eq!(error, "не обычный файл");
         assert!(read_regular(Path::new("/dev/zero"), WHOLE).is_err());
+        // Размер 0 в сведениях о файле, а текст есть: читается не дальше предела.
+        assert!(read_regular(Path::new("/proc/self/status"), 10).is_err());
+    }
+
+    #[test]
+    fn long_lines_are_cut_and_the_rest_skipped() {
+        let input = b"short\n0123456789abc\n01234567\nlast";
+        let read: Vec<_> = lines(&input[..], 8).collect();
+        assert_eq!(
+            read,
+            [
+                (b"short".to_vec(), false),
+                (b"01234567".to_vec(), true),
+                (b"01234567".to_vec(), false),
+                (b"last".to_vec(), false),
+            ]
+        );
     }
 }

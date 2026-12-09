@@ -48,7 +48,7 @@ pub fn read(dir: &Path) -> Vec<Rescued> {
     let mut found: Vec<Rescued> = entries
         .flatten()
         .filter_map(|entry| {
-            let saved = fs::read_to_string(entry.path()).ok()?;
+            let saved = crate::infra::util::read_text(&entry.path()).ok()?;
             let (path, rest) = saved.split_once('\n')?;
             let (_, text) = rest.split_once('\n')?;
 

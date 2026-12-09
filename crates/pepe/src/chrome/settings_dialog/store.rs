@@ -111,7 +111,8 @@ impl App {
 
 /// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
 pub(super) fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, String> {
-    let text = match fs::read_to_string(path) {
+    let read = crate::infra::util::read_regular(path, crate::infra::util::STATE);
+    let text = match read.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
         read => read,
     };

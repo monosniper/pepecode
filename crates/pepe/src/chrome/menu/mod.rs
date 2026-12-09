@@ -38,6 +38,15 @@ pub(crate) enum Kind {
     Tree(Vec<TreeAction>),
     /// Варианты дополнения.
     Completion(Completing),
+    /// Меню кодировки файла: перечитать в другой или сохранить в другой.
+    Encoding(PathBuf),
+    /// Кодировки `list` на выбор: файл перечитывается в выбранной (`reread`) или сохраняется
+    /// в ней.
+    Encodings {
+        path: PathBuf,
+        reread: bool,
+        list: Vec<pepe_core::Encoding>,
+    },
 }
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.

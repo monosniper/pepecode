@@ -147,37 +147,7 @@ impl App {
     /// или закрывает окно.
     pub(crate) fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
         match next {
-            // Идущая запись настроек и запись вкладок затёрли бы одна другую в файле настроек:
-            // вкладки ждут события `Tuned`.
-            Next::Save(only) if self.busy.has(Work::Tuning) => self.chrome.save_after_tuning(only),
-            Next::Save(only) => {
-                self.begin(Work::Saving);
-                let chosen = |editor: &Editor| {
-                    only.as_ref()
-                        .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
-                };
-                let dirty =
-                    (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
-                let jobs: Vec<save::Job> = dirty
-                    .map(|editor| save::Job {
-                        known: self.file_ops.stamps.get(editor.buffer().path()).copied(),
-                        snapshot: editor.snapshot(),
-                        state: editor.state(),
-                    })
-                    .collect();
-                let now = Instant::now();
-                for job in &jobs {
-                    let path = job.snapshot.path().to_owned();
-                    self.file_ops.writing.insert(path, now);
-                }
-                let proxy = self.proxy.map(|written| match written {
-                    save::Written::Stamped(path, stamp) => {
-                        Event::File(FileEvent::Stamped(path, stamp))
-                    }
-                    save::Written::Saved(saved) => Event::File(FileEvent::Saved(saved)),
-                });
-                self.saver = Some(save::spawn(jobs, proxy));
-            }
+            Next::Save(only) => self.write_files(only),
             Next::Ask => {
                 let dirty = (self.tabs.iter())
                     .filter(|editor| editor.is_dirty())
@@ -191,6 +161,44 @@ impl App {
             }
             Next::Stay => {}
         }
+    }
+
+    /// Пишет файлы `paths` с несохранёнными правками, как Ctrl+S: идущая запись дожидается.
+    pub(crate) fn save_files(&mut self, paths: Vec<PathBuf>) {
+        if let Next::Save(only) = self.guard.save(Some(paths)) {
+            self.write_files(only);
+        }
+    }
+
+    /// Пишет файлы `only` с несохранёнными правками в фоновом потоке. Идущая запись настроек и
+    /// запись вкладок затёрли бы одна другую в файле настроек: вкладки ждут события `Tuned`.
+    fn write_files(&mut self, only: Scope) {
+        if self.busy.has(Work::Tuning) {
+            return self.chrome.save_after_tuning(only);
+        }
+        self.begin(Work::Saving);
+        let chosen = |editor: &Editor| {
+            only.as_ref()
+                .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
+        };
+        let dirty = (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
+        let jobs: Vec<save::Job> = dirty
+            .map(|editor| save::Job {
+                known: self.file_ops.stamps.get(editor.buffer().path()).copied(),
+                snapshot: editor.snapshot(),
+                state: editor.state(),
+            })
+            .collect();
+        let now = Instant::now();
+        for job in &jobs {
+            let path = job.snapshot.path().to_owned();
+            self.file_ops.writing.insert(path, now);
+        }
+        let proxy = self.proxy.map(|written| match written {
+            save::Written::Stamped(path, stamp) => Event::File(FileEvent::Stamped(path, stamp)),
+            save::Written::Saved(saved) => Event::File(FileEvent::Saved(saved)),
+        });
+        self.saver = Some(save::spawn(jobs, proxy));
     }
 }
 

@@ -449,6 +449,7 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
 
     (ran.said.lines().chain(ran.failed.lines()))
         .filter_map(|line| parse(root, line))
+        .take(crate::lang::problems::PROBLEMS)
         .collect()
 }
 

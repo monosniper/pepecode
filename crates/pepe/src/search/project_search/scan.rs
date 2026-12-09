@@ -1,9 +1,10 @@
-//! Поиск строк по проекту в фоне: `git grep` по отслеживаемым файлам, свой обход остальных,
-//! раскраска найденного, догадка о регистре и опечатке.
+//! Поиск строк по проекту в фоне: `git grep` по отслеживаемым файлам, свой обход остальных
+//! и файлов не в UTF-8 (в кодировке вкладки или найденной по байтам), раскраска найденного,
+//! догадка о регистре и опечатке.
 
 use std::{
-    collections::HashSet,
-    io::{BufRead, BufReader},
+    collections::{HashMap, HashSet},
+    io::BufReader,
     path::{Path, PathBuf},
     process::{ChildStdout, Command as Process, Stdio},
     sync::{
@@ -14,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use pepe_core::Query;
+use pepe_core::{Encoding, Query};
 
 use super::{AROUND, BIG, LINES, Line};
 use crate::infra::process::LOCAL;
@@ -27,19 +28,24 @@ pub(super) fn tint(lines: &mut [Line], enabled: &[bool]) {
     }
 }
 
+/// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
+pub(crate) type Encodings = HashMap<PathBuf, Encoding>;
+
 /// Строки проекта `root`, где есть `text`, и есть ли их больше показанных. В репозитории git
 /// отслеживаемые файлы просматривает `git grep` (параллельно и с учётом `.gitignore`),
-/// неотслеживаемые - сам редактор; без git - обход каталогов.
+/// неотслеживаемые - сам редактор; без git - обход каталогов. Открытые файлы не в UTF-8
+/// (`encodings`) редактор просматривает сам: `git grep` ищет байты UTF-8.
 /// `stale` - поиск устарел: работа бросается.
 pub(super) fn search(
     root: &Path,
     text: &str,
+    encodings: &Encodings,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> (Vec<Line>, bool) {
     let query = Query::new(text);
     // `git grep` идёт, пока перечисляются неотслеживаемые файлы.
     let (lines, untracked) = thread::scope(|scope| {
-        let grepping = scope.spawn(|| tracked(root, text, &query, stale));
+        let grepping = scope.spawn(|| tracked(root, text, &query, encodings, stale));
         let listed = ["ls-files", "-o", "--exclude-standard", "-z"];
         let untracked = crate::vcs::git::output(root, &listed, LOCAL).ok();
 
@@ -49,9 +55,16 @@ pub(super) fn search(
         let mut files = Vec::new();
         crate::search::prompt::walk(root, Path::new(""), &mut files, stale);
 
-        return limit(look_all(root, &files, &query, LINES + 1, stale));
+        return limit(look_all(root, &files, &query, encodings, LINES + 1, stale));
     };
     let mut lines = lines;
+    let seen: HashSet<PathBuf> = lines.iter().map(|line| line.path.clone()).collect();
+    let open = (encodings.iter())
+        .filter(|(path, _)| !seen.contains(*path))
+        .filter_map(|(path, &encoding)| Some((path.strip_prefix(root).ok()?, encoding)));
+    for (file, encoding) in open {
+        lines.extend(look(root, file, &query, Some(encoding)));
+    }
     if lines.len() > LINES {
         return limit(lines);
     }
@@ -62,7 +75,10 @@ pub(super) fn search(
         .map(|file| PathBuf::from(crate::platform::os_str(file)))
         .collect();
     let wanted = LINES + 1 - lines.len();
-    lines.extend(look_all(root, &files, &query, wanted, stale));
+    let files: Vec<PathBuf> = (files.into_iter())
+        .filter(|file| !encodings.contains_key(&root.join(file)))
+        .collect();
+    lines.extend(look_all(root, &files, &query, encodings, wanted, stale));
 
     limit(lines)
 }
@@ -74,6 +90,7 @@ pub(super) fn look_all(
     root: &Path,
     files: &[PathBuf],
     query: &Query,
+    encodings: &Encodings,
     wanted: usize,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> Vec<Line> {
@@ -96,7 +113,8 @@ pub(super) fn look_all(
                     part.iter()
                         .take_while(|_| !stale() && before() < wanted)
                         .flat_map(|file| {
-                            let lines = look(root, file, query);
+                            let encoding = encodings.get(&root.join(file)).copied();
+                            let lines = look(root, file, query, encoding);
                             found[place].fetch_add(lines.len(), Ordering::Relaxed);
 
                             lines
@@ -133,7 +151,7 @@ pub(super) fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
     let limit = (length / 4).max(1);
     let mut words = HashSet::new();
     read_while_fresh(&mut command, stale, |output| {
-        for word in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+        for (word, _) in crate::infra::util::lines(BufReader::new(output), ROW) {
             if stale() || words.len() >= WORDS {
                 break;
             }
@@ -165,6 +183,10 @@ pub(super) fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
 /// Сколько разных слов читается для подсказки об опечатке.
 const WORDS: usize = 100_000;
 
+/// Предел строки вывода `git grep`, байт: от длинной строки остаётся начало, найденное за ним
+/// показывается с начала строки.
+const ROW: u64 = 1 << 20;
+
 fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
     let more = lines.len() > LINES;
     lines.truncate(LINES);
@@ -178,6 +200,7 @@ pub(super) fn tracked(
     root: &Path,
     text: &str,
     query: &Query,
+    encodings: &Encodings,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> Vec<Line> {
     let mut command = Process::new("git");
@@ -191,7 +214,7 @@ pub(super) fn tracked(
     command.arg("-e").arg(text);
     let mut lines = Vec::new();
     read_while_fresh(&mut command, stale, |output| {
-        for row in BufReader::new(output).split(b'\n').map_while(Result::ok) {
+        for (row, _) in crate::infra::util::lines(BufReader::new(output), ROW) {
             if stale() {
                 break;
             }
@@ -202,15 +225,17 @@ pub(super) fn tracked(
         }
     });
 
-    renumber(root, lines, query, stale)
+    renumber(root, lines, query, encodings, stale)
 }
 
-/// Одиночный `\r` git переводом строки не считает, а редактор считает: строки файлов с ним
-/// ищутся заново по тексту файла, на месте строк git.
+/// Одиночный `\r` git переводом строки не считает, а редактор считает, а строки файла не
+/// в UTF-8 git отдаёт байтами: строки таких файлов ищутся заново по тексту файла в его
+/// кодировке, на месте строк git. Открытые файлы не в UTF-8 (`encodings`) ищет `search`.
 fn renumber(
     root: &Path,
     lines: Vec<Line>,
     query: &Query,
+    encodings: &Encodings,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> Vec<Line> {
     let mut checked: Vec<(PathBuf, bool)> = Vec::new();
@@ -219,18 +244,23 @@ fn renumber(
         if stale() {
             break;
         }
+        if encodings.contains_key(&line.path) {
+            continue;
+        }
         let known = checked.iter().find(|(path, _)| *path == line.path);
-        if let Some((_, lone)) = known {
-            if !lone {
+        if let Some((_, again)) = known {
+            if !again {
                 renumbered.push(line);
             }
             continue;
         }
-        let lone = crate::infra::util::read_regular(&line.path, BIG)
-            .is_ok_and(|bytes| (bytes.windows(2)).any(|pair| pair[0] == b'\r' && pair[1] != b'\n'));
-        checked.push((line.path.clone(), lone));
-        match lone {
-            true => renumbered.extend(look(root, Path::new(&line.name), query)),
+        let again = crate::infra::util::read_regular(&line.path, BIG).is_ok_and(|bytes| {
+            (bytes.windows(2)).any(|pair| pair[0] == b'\r' && pair[1] != b'\n')
+                || std::str::from_utf8(&bytes).is_err()
+        });
+        checked.push((line.path.clone(), again));
+        match again {
+            true => renumbered.extend(look(root, Path::new(&line.name), query, None)),
             false => renumbered.push(line),
         }
     }
@@ -335,17 +365,24 @@ pub(super) fn found(
     }
 }
 
-/// Строки файла `file` проекта `root`, где есть искомое. Файл, который не читается, велик или
-/// не похож на текст, пропускается.
-pub(super) fn look(root: &Path, file: &Path, query: &Query) -> Vec<Line> {
+/// Строки файла `file` проекта `root`, где есть искомое; текст - в кодировке `encoding`, если
+/// байты в ней читаются (`pepe_core::decode`). Файл, который не читается, велик или не похож
+/// на текст, пропускается.
+pub(super) fn look(
+    root: &Path,
+    file: &Path,
+    query: &Query,
+    encoding: Option<Encoding>,
+) -> Vec<Line> {
     let path = root.join(file);
     let Ok(bytes) = crate::infra::util::read_regular(&path, BIG) else {
         return Vec::new();
     };
-    if bytes.contains(&0) {
+    let decoded = pepe_core::decode(&bytes, encoding).filter(|_| !bytes.contains(&0));
+    let Some((text, _)) = decoded else {
         return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+    };
+    let text = text.replace("\r\n", "\n");
     let name = file.to_string_lossy().into_owned();
     let lines = text.split(['\n', '\r']).enumerate();
     let mut signs = Vec::new();
@@ -386,6 +423,26 @@ mod tests {
     }
 
     #[test]
+    fn line_longer_than_a_row_is_found_by_its_start() {
+        let root = crate::infra::util::TempDir::new("grep-row");
+        root.git(&["init", "-q"]);
+        let long = format!("needle {}\nneedle\n", "x".repeat(ROW as usize * 2));
+        std::fs::write(root.join("long.txt"), long).unwrap();
+        root.git(&["add", "long.txt"]);
+        let found = tracked(
+            &root,
+            "needle",
+            &Query::new("needle"),
+            &Encodings::default(),
+            &|| false,
+        );
+
+        assert_eq!(found.len(), 2);
+        assert!(found[0].text.chars().count() < ROW as usize / 1000);
+        assert_eq!(found[1].line, 1);
+    }
+
+    #[test]
     fn stale_search_drops_its_work() {
         let root = crate::infra::util::TempDir::new("grep-stale");
         root.git(&["init", "-q"]);
@@ -393,9 +450,10 @@ mod tests {
         std::fs::write(root.join("tracked.txt"), "a needle here\nnoddle\n").unwrap();
         root.git(&["add", "tracked.txt"]);
         std::fs::write(root.join("new.txt"), "another needle\n").unwrap();
-        let (fresh, _) = search(&root, "needle", &|| false);
+        let none = Encodings::new();
+        let (fresh, _) = search(&root, "needle", &none, &|| false);
         assert_eq!(fresh.len(), 2);
-        let (stale, _) = search(&root, "needle", &|| true);
+        let (stale, _) = search(&root, "needle", &none, &|| true);
         assert!(stale.is_empty());
         assert_eq!(guess(&root, "neddle", &|| false), Some("needle".into()));
     }
@@ -447,7 +505,7 @@ mod tests {
         let query = Query::new("needle");
         let hits: Vec<_> = listed
             .iter()
-            .flat_map(|file| look(&root, file, &query))
+            .flat_map(|file| look(&root, file, &query, None))
             .collect();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
@@ -479,7 +537,8 @@ mod tests {
         fs::write(root.join("unix.txt"), "a\nb\nneedle\n").unwrap();
         root.git(&["init", "-q"]);
         root.git(&["add", "mac.txt", "unix.txt"]);
-        let found = tracked(&root, "needle", &Query::new("needle"), &|| false);
+        let query = Query::new("needle");
+        let found = tracked(&root, "needle", &query, &Encodings::new(), &|| false);
 
         let places: Vec<_> = (found.iter())
             .map(|line| (line.name.as_str(), line.line))
@@ -496,7 +555,8 @@ mod tests {
         for file in &files {
             fs::write(root.join(file), "needle\n").unwrap();
         }
-        let found = look_all(&root, &files, &Query::new("needle"), 5, &|| false);
+        let query = Query::new("needle");
+        let found = look_all(&root, &files, &query, &Encodings::new(), 5, &|| false);
         let threads = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
             found.len() >= 5 && found.len() <= 5 * threads,

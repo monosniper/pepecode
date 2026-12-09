@@ -617,7 +617,7 @@ pub(super) mod tests {
     fn unsupported_file_shows_its_notice_instead_of_text() {
         let dir = crate::util::TempDir::new("paint-binary");
         let path = dir.join("binary");
-        std::fs::write(&path, [0xff]).unwrap();
+        std::fs::write(&path, [0x00, 0xff]).unwrap();
         let editor = Editor::new(Buffer::open(&path).unwrap());
         let height = 200;
         let mut pixels = vec![0; WIDTH * height];

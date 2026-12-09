@@ -147,6 +147,7 @@ pub(super) fn panel(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene, par
             .filter(|_| scene.status_input)
             .map(|prompt| prompt.field.input()),
         items: &line.items,
+        encoding: line.encoding,
         served: line.served,
         position: &line.position,
     };

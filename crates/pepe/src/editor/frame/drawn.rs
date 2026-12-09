@@ -460,3 +460,49 @@ fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
         }
     }
 }
+
+#[test]
+fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
+    let (dir, mut app, _events) = project(1400, &["a.txt"], &[], "x\n");
+    let path = dir.join("a.txt");
+    let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
+    let text = crate::files::encodings::tests::SAMPLE;
+    fs::write(&path, crate::files::encodings::tests::encoded(text, cp1251)).unwrap();
+    app.tabs.push(Editor::new(Buffer::open(&path).unwrap()));
+    let (_, list) = frame(&mut app);
+    let status = Place::from(layout(screen(&app), app.split).status);
+    let label = drawn::text(&list, "windows-1251").expect("кодировка в строке статуса");
+    let button = hit(&app, Target::Encoding);
+    assert!(label.place.within(&button) && button.within(&status));
+    assert!(drawn::text(&list, "LF · 4").is_some_and(|rest| rest.place.left > button.right));
+    assert_eq!(label.color, color(&app, "muted"));
+    let backing = |list: &[Drawn]| {
+        (list.iter())
+            .filter(|drawn| drawn.kind == Kind::Rect && drawn.place.within(&button))
+            .count()
+    };
+    assert_eq!(backing(&list), 0, "без подложки в покое");
+    let middle = (button.left + button.right) / 2.0;
+    let height = (button.top + button.bottom) / 2.0;
+    app.cursor_moved(PhysicalPosition::new(middle as f64, height as f64));
+    let (_, list) = frame(&mut app);
+    assert_eq!(backing(&list), 1, "подложка под указателем");
+    assert_eq!(
+        drawn::text_color(&list, "windows-1251"),
+        Some(color(&app, "text"))
+    );
+    // Щелчок - меню над строкой статуса, его первая строка - список кодировок, нынешняя
+    // отмечена галочкой.
+    app.encoding_menu();
+    let (_, list) = frame(&mut app);
+    let reread = drawn::text(&list, crate::text::t(crate::text::Text::RereadInEncoding));
+    let reread = reread.expect("меню кодировки");
+    assert!(reread.place.bottom <= status.top);
+    app.choose_menu(Some(0), false);
+    let (_, list) = frame(&mut app);
+    let listed = drawn::texts(&list, "windows-1251");
+    let row = listed.iter().find(|drawn| drawn.place.bottom <= status.top);
+    let row = row.expect("кодировка в списке над строкой статуса");
+    assert_eq!(drawn::icon_at(&list, row), Some(Icon::Check));
+    assert!(drawn::text(&list, "KOI8-R").is_some());
+}

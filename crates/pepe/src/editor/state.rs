@@ -2,12 +2,13 @@
 //! прокрутка текста и раскладка вкладок прошлого сеанса.
 
 use std::{
+    collections::HashMap,
     ops::{Deref, DerefMut},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Instant,
 };
 
-use pepe_core::Editor;
+use pepe_core::{Editor, Encoding};
 
 use crate::editor::{
     panes::{Panes, SHARE_MIN, TabDrag, TabGlide},
@@ -50,6 +51,8 @@ pub(crate) struct Tabs {
     pub(super) order_cut: Option<usize>,
     /// Вкладка, показанная в другой панели прошлого сеанса.
     pub(super) order_other: Option<PathBuf>,
+    /// Кодировки вкладок прошлого сеанса: файл читается в ней.
+    pub(super) encodings: HashMap<PathBuf, Encoding>,
     /// Вкладки, которые закроются после записи их файлов.
     pub(super) closing: Vec<PathBuf>,
 }
@@ -73,6 +76,7 @@ impl Default for Tabs {
             order: Vec::new(),
             order_cut: None,
             order_other: None,
+            encodings: HashMap::new(),
             closing: Vec::new(),
         }
     }
@@ -102,6 +106,8 @@ pub(crate) struct Resumed {
     pub(crate) other: Option<PathBuf>,
     /// Доля левой панели.
     pub(crate) share: Option<f32>,
+    /// Кодировки вкладок.
+    pub(crate) encodings: HashMap<PathBuf, Encoding>,
 }
 
 impl Tabs {
@@ -114,6 +120,12 @@ impl Tabs {
             self.panes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
         }
         self.order = order;
+        self.encodings = layout.encodings;
+    }
+
+    /// Кодировка, в которой открывается файл `path` вкладки прошлого сеанса; забывается.
+    pub(crate) fn resumed_encoding(&mut self, path: &Path) -> Option<Encoding> {
+        self.encodings.remove(path)
     }
 
     /// Вкладки прошлого сеанса, которые ещё открываются или открылись.

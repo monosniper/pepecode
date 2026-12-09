@@ -162,11 +162,15 @@ impl ViewKind {
         }
     }
 
-    /// Читает файл `path` для вкладки: текст - только у текстового вида.
-    pub(crate) fn read(path: &Path) -> std::io::Result<pepe_core::Buffer> {
+    /// Читает файл `path` для вкладки: текст - только у текстового вида, в кодировке `wanted`,
+    /// если байты в ней читаются (`Buffer::open_in`).
+    pub(crate) fn read(
+        path: &Path,
+        wanted: Option<pepe_core::Encoding>,
+    ) -> std::io::Result<pepe_core::Buffer> {
         crate::infra::util::regular(path, crate::infra::util::WHOLE)?;
         match Self::of(path) {
-            Self::Text => pepe_core::Buffer::open(path),
+            Self::Text => pepe_core::Buffer::open_in(path, wanted),
             _ => Ok(pepe_core::Buffer::opaque(path)),
         }
     }
@@ -442,7 +446,7 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("frame");
         let path = dir.join("frame.mp4");
         std::fs::write(&path, "").unwrap();
-        let buffer = ViewKind::read(&path).unwrap();
+        let buffer = ViewKind::read(&path, None).unwrap();
         app.show(buffer);
         let title = |app: &App| app.viewers.note(&path).map(|notice| notice.title);
         assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));

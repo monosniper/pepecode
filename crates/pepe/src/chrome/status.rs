@@ -207,7 +207,9 @@ impl App {
             "\t" => t(Text::Tab).to_owned(),
             spaces => spaces.len().to_string(),
         };
-        line.items.push(format!("UTF-8 · {ending} · {indent}"));
+        line.encoding = Some(line.items.len());
+        line.items.push(editor.buffer().encoding().name());
+        line.items.push(format!("{ending} · {indent}"));
         let cursor = editor.cursor();
         line.position = format!("{}:{}", cursor.line + 1, cursor.column + 1);
 
@@ -245,6 +247,8 @@ pub(crate) struct StatusLine {
     /// Фоновая работа: подпись, проценты, кадр кольца.
     pub(crate) job: Option<(String, Option<u64>, usize)>,
     pub(crate) items: Vec<String>,
+    /// Номер пункта с кодировкой: он нажимается.
+    pub(crate) encoding: Option<usize>,
     pub(crate) served: bool,
     pub(crate) position: String,
 }
@@ -260,19 +264,24 @@ fn server_name(command: &[std::ffi::OsString]) -> Option<String> {
     Some(name.to_string_lossy().into_owned())
 }
 
-/// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск) и отказ.
-/// Отказ назван по первому файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло
-/// их молча.
-pub(crate) fn tally(
-    saved: Vec<(PathBuf, Result<u64, Refused>)>,
-) -> (Vec<(PathBuf, u64)>, Vec<PathBuf>, Option<String>) {
-    let (mut written, mut changed, mut failures) = (Vec::new(), Vec::new(), Vec::new());
+/// Записанные файлы, отказы с вопросом и отказ.
+type Tally = (Vec<(PathBuf, u64)>, Vec<(PathBuf, Refused)>, Option<String>);
+
+/// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск), отказы
+/// с вопросом (файл изменён на диске, знака нет в кодировке) и отказ. Отказ назван по первому
+/// файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло их молча.
+pub(crate) fn tally(saved: Vec<(PathBuf, Result<u64, Refused>)>) -> Tally {
+    let (mut written, mut asked, mut failures) = (Vec::new(), Vec::new(), Vec::new());
     for (path, result) in saved {
         match result {
             Ok(state) => written.push((path, state)),
             Err(Refused::Changed) => {
                 failures.push(Phrase::ChangedOutside(&path.display()).to_string());
-                changed.push(path);
+                asked.push((path, Refused::Changed));
+            }
+            Err(Refused::Unencodable(sign)) => {
+                failures.push(Phrase::Unencodable(&path.display(), sign).to_string());
+                asked.push((path, Refused::Unencodable(sign)));
             }
             Err(Refused::Failed(error)) => {
                 log!("{error}");
@@ -292,7 +301,7 @@ pub(crate) fn tally(
         ),
     };
 
-    (written, changed, failure)
+    (written, asked, failure)
 }
 
 impl App {
@@ -424,10 +433,18 @@ mod tests {
         // Изменённый на диске файл - отказ и вопрос о нём.
         let changed = (PathBuf::from("c"), Err(Refused::Changed));
         let (_, asked, failure) = tally(vec![changed]);
-        assert_eq!(asked, vec![PathBuf::from("c")]);
+        assert_eq!(asked, vec![(PathBuf::from("c"), Refused::Changed)]);
         assert_eq!(
             failure.as_deref(),
             Some("c изменён на диске вне редактора: не записан")
+        );
+        // Знака нет в кодировке файла - отказ и вопрос о кодировке.
+        let unencodable = (PathBuf::from("d"), Err(Refused::Unencodable('✓')));
+        let (_, asked, failure) = tally(vec![unencodable]);
+        assert_eq!(asked, vec![(PathBuf::from("d"), Refused::Unencodable('✓'))]);
+        assert_eq!(
+            failure.as_deref(),
+            Some("d: знака \"✓\" нет в кодировке файла: не записан")
         );
     }
 }

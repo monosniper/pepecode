@@ -1,9 +1,10 @@
-//! Файлы: запись на диск, панель файлов, создание, перенос, удаление, отмена действий с файлами, изменения на диске.
+//! Файлы: запись на диск, кодировка, панель файлов, создание, перенос, удаление, отмена действий с файлами, изменения на диске.
 
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::{App, FileEvent};
 pub(crate) mod disk_changes;
+pub(crate) mod encodings;
 pub(crate) mod file_moves;
 pub(crate) mod file_ops;
 pub(crate) mod file_undo;

@@ -4,3 +4,5 @@ edition.workspace = true
 
 [dependencies]
 ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }
+encoding_rs = { version = "0.8", default-features = false, features = ["alloc"] }
+chardetng = { version = "1", default-features = false }

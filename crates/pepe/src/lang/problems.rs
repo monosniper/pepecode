@@ -349,6 +349,12 @@ pub(crate) fn flagged(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<(PathBuf
 /// Предел строки и столбца из уведомления сервера: дальше - "до конца".
 const FAR: usize = 1 << 24;
 
+/// Сколько замечаний берётся из одного уведомления сервера или одного прогона проверки.
+pub(crate) const PROBLEMS: usize = 10_000;
+
+/// Предел сообщения замечания в знаках: длиннее - обрезается многоточием.
+const MESSAGE: usize = 1000;
+
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
 fn problems(params: &Value) -> Vec<Problem> {
     let list = params
@@ -378,11 +384,19 @@ fn problems(params: &Value) -> Vec<Problem> {
             start: point(range, "start")?,
             end: point(range, "end")?,
             error: severity == 1,
-            message: message.lines().next().unwrap_or_default().to_owned(),
+            message: brief(message.lines().next().unwrap_or_default()),
         })
     };
 
-    list.iter().filter_map(problem).collect()
+    list.iter().filter_map(problem).take(PROBLEMS).collect()
+}
+
+/// Сообщение не длиннее `MESSAGE` знаков.
+fn brief(message: &str) -> String {
+    match message.char_indices().nth(MESSAGE) {
+        Some((at, _)) => format!("{}…", &message[..at]),
+        None => message.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -533,5 +547,16 @@ mod tests {
             "end": {"line": u32::MAX, "character": 0}}}]});
         let found = problems(&endless);
         assert_eq!((found[0].start.column, found[0].end.line), (FAR, FAR));
+    }
+
+    #[test]
+    fn flood_of_problems_is_cut() {
+        let one = json!({"severity": 1, "message": "я".repeat(MESSAGE + 5), "range": {
+            "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}});
+        let found = problems(&json!({"diagnostics": vec![one; PROBLEMS + 1]}));
+
+        assert_eq!(found.len(), PROBLEMS);
+        assert_eq!(found[0].message.chars().count(), MESSAGE + 1);
+        assert!(found[0].message.ends_with('…'));
     }
 }

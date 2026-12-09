@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn unsupported_file_is_never_edited() {
         let path = std::env::temp_dir().join(format!("pepe-core-{}-opaque", std::process::id()));
-        std::fs::write(&path, [0xff]).unwrap();
+        std::fs::write(&path, [0x00, 0xff]).unwrap();
         let mut editor = Editor::new(Buffer::open(&path).unwrap());
         std::fs::remove_file(&path).unwrap();
 

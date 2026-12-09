@@ -4,7 +4,7 @@ use crate::app::ClaudeEvent;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -232,14 +232,8 @@ impl App {
                 .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
                 .collect();
             chats.sort_by(|one, other| other.cmp(one));
-            let hits = chats.into_iter().filter_map(|(_, path)| {
-                // Стенограмма читается только до первой реплики.
-                let lines = BufReader::new(fs::File::open(&path).ok()?).lines();
-                let label = (lines.map_while(Result::ok))
-                    .find_map(|line| line.strip_prefix("> ").map(str::to_owned))?;
-
-                Some(Hit::file(label, path, None))
-            });
+            let hits = (chats.into_iter())
+                .filter_map(|(_, path)| Some(Hit::file(first_line(&path)?, path, None)));
             Event::Claude(ClaudeEvent::Chats(hits.collect()))
         });
     }
@@ -256,6 +250,16 @@ impl App {
         self.focus(true);
         self.redraw();
     }
+}
+
+/// Предел начала стенограммы, где ищется первая реплика, байт.
+const HEAD: u64 = 64 << 10;
+
+/// Первая реплика стенограммы `path`: строка `> ` в первых `HEAD` байтах.
+fn first_line(path: &Path) -> Option<String> {
+    let head = BufReader::new(fs::File::open(path).ok()?.take(HEAD));
+
+    (head.lines().map_while(Result::ok)).find_map(|line| line.strip_prefix("> ").map(str::to_owned))
 }
 
 /// Чаты Claude: работающие процессы и запросы разрешений.
@@ -337,6 +341,17 @@ mod tests {
 
     use super::*;
     use crate::app::tests::headless;
+
+    #[test]
+    fn first_line_is_looked_for_only_near_the_start() {
+        let place = crate::infra::util::TempDir::new("chathead");
+        let script = place.join("a.md");
+        fs::write(&script, "# Claude: a\n\n> привет\n").unwrap();
+        assert_eq!(first_line(&script).as_deref(), Some("привет"));
+        let far = format!("{}\n> поздно\n", "x".repeat(HEAD as usize));
+        fs::write(&script, far).unwrap();
+        assert_eq!(first_line(&script), None);
+    }
 
     #[test]
     fn new_chat_starts_only_after_its_script_is_shown() {

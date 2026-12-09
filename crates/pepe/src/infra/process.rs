@@ -15,6 +15,9 @@ use std::{
 /// Срок для git и других локальных программ.
 pub const LOCAL: Duration = Duration::from_secs(20);
 
+/// Предел каждого канала вывода программы в байтах: больше - программа убивается, вызов - отказ.
+const OUTPUT: usize = 256 << 20;
+
 /// Убивает процесс вместе с его группой: с обёрткой запуска и потомками. Сигналы уходят сразу,
 /// а конца процессов ждёт фоновый поток.
 pub fn end(mut process: Child) {
@@ -47,7 +50,8 @@ pub fn run(
     input: Option<&str>,
     limit: Duration,
 ) -> Result<Ran, String> {
-    let (success, said, failed) = launch(program.as_ref(), arguments, directory, input, limit)?;
+    let launched = launch(program.as_ref(), arguments, directory, input, limit, OUTPUT);
+    let (success, said, failed) = launched?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
 
     Ok(Ran {
@@ -66,7 +70,7 @@ pub fn output(
     limit: Duration,
 ) -> Result<Vec<u8>, String> {
     let program = program.as_ref();
-    let (success, said, failed) = launch(program, arguments, directory, None, limit)?;
+    let (success, said, failed) = launch(program, arguments, directory, None, limit, OUTPUT)?;
     match success {
         true => Ok(said),
         false => Err(format!(
@@ -77,13 +81,22 @@ pub fn output(
     }
 }
 
-/// Запуск для `run` и `output`: успех, stdout и stderr байтами.
+/// Конец программы или одного её канала вывода.
+enum End {
+    Exited(std::io::Result<std::process::ExitStatus>),
+    Closed,
+    /// Канал дал больше предела: читать его дальше незачем.
+    Overflow,
+}
+
+/// Запуск для `run` и `output`: успех, stdout и stderr байтами; канал больше `cap` байт - отказ.
 fn launch(
     program: &OsStr,
     arguments: &[impl AsRef<OsStr>],
     directory: Option<&Path>,
     input: Option<&str>,
     limit: Duration,
+    cap: usize,
 ) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
     let mut command = Command::new(program);
     crate::platform::own_group(&mut command)
@@ -119,15 +132,21 @@ fn launch(
         let done = done.clone();
         crate::infra::guard::spawn("вывод процесса", move || {
             let mut chunk = [0; 8192];
-            loop {
+            let end = loop {
                 match pipe.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(size) => lock(&sink).extend_from_slice(&chunk[..size]),
+                    Ok(0) => break End::Closed,
+                    Ok(size) => {
+                        let mut got = lock(&sink);
+                        if got.len() + size > cap {
+                            break End::Overflow;
+                        }
+                        got.extend_from_slice(&chunk[..size]);
+                    }
                     Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                    Err(_) => break,
+                    Err(_) => break End::Closed,
                 }
-            }
-            let _ = done.send(None);
+            };
+            let _ = done.send(end);
         });
 
         got
@@ -143,19 +162,23 @@ fn launch(
     }
     let group = child.id();
     crate::infra::guard::spawn("ожидание процесса", move || {
-        let _ = done.send(Some(child.wait()));
+        let _ = done.send(End::Exited(child.wait()));
     });
     let started = Instant::now();
     let mut reading = usize::from(said.is_some()) + usize::from(failed.is_some());
-    let mut status = None;
+    let (mut status, mut overflow) = (None, false);
     while status.is_none() || reading > 0 {
         match ends.recv_timeout(limit.saturating_sub(started.elapsed())) {
-            Ok(Some(Ok(exited))) => status = Some(exited),
-            Ok(None) => reading -= 1,
-            Ok(Some(Err(_))) | Err(_) => break,
+            Ok(End::Exited(Ok(exited))) => status = Some(exited),
+            Ok(End::Closed) => reading -= 1,
+            Ok(End::Overflow) => {
+                overflow = true;
+                break;
+            }
+            Ok(End::Exited(Err(_))) | Err(_) => break,
         }
     }
-    // Не уложилась в срок или вышла, а канал вывода держит её потомок.
+    // Не уложилась в срок, вывела слишком много или вышла, а канал вывода держит её потомок.
     if status.is_none() || reading > 0 {
         let _ = crate::platform::kill_group(group).map(|mut killer| killer.wait());
     }
@@ -163,6 +186,13 @@ fn launch(
         got.map_or_else(Vec::new, |got| std::mem::take(&mut *lock(&got)))
     };
     let (said, failed) = (take(said), take(failed));
+    if overflow {
+        return Err(Phrase::OutputOverMb {
+            program: &program.display(),
+            megabytes: cap >> 20,
+        }
+        .to_string());
+    }
     let status = status.ok_or_else(|| Phrase::NoAnswerIn(&limit.as_secs_f64()).to_string())?;
 
     Ok((status.success(), said, failed))
@@ -322,5 +352,13 @@ mod tests {
         );
         assert_eq!(left, Ok("готово\n".into()));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn endless_output_is_cut_at_the_cap_and_the_program_killed() {
+        let started = Instant::now();
+        let flood = launch("yes".as_ref(), &[] as &[&str], None, None, PROBE, 1 << 20);
+        assert_eq!(flood.err(), Some("yes: вывод больше 1 МБ".into()));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

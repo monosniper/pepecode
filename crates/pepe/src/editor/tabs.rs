@@ -54,12 +54,13 @@ impl App {
             self.begin(Work::Framing);
         }
         let proxy = self.proxy.clone();
+        let encoding = self.tabs.resumed_encoding(&path);
         crate::infra::guard::spawn("открытие файла", move || {
             let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
             let known = stamp(&path);
             let loaded = created
-                .and_then(|()| ViewKind::read(&path))
+                .and_then(|()| ViewKind::read(&path, encoding))
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
             let _ = proxy.send_event(Event::File(FileEvent::Stamped(path.clone(), known)));
