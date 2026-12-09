@@ -102,16 +102,6 @@ impl Finder {
         self.prompt.as_mut()
     }
 
-    /// Открывает строку ввода `prompt` на месте прежней.
-    pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
-        self.prompt = Some(prompt);
-    }
-
-    /// Закрывает строку ввода и отдаёт её.
-    pub(crate) fn take_prompt(&mut self) -> Option<Prompt> {
-        self.prompt.take()
-    }
-
     /// Список найденного показан в панели файлов.
     pub(crate) fn listing(&self) -> bool {
         self.listing

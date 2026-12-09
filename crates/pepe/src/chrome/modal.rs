@@ -377,6 +377,14 @@ impl App {
         self.redraw();
     }
 
+    /// Закрывает окошко окна любым путём и отдаёт его.
+    fn close_modal(&mut self) -> Option<Modal> {
+        let modal = self.chrome.modal.take()?;
+        self.redraw();
+
+        Some(modal)
+    }
+
     /// Окошко для отрисовки: окна либо вопрос о файле показанной вкладки.
     pub(crate) fn modal_view(&self) -> Option<View> {
         self.chrome
@@ -448,8 +456,7 @@ impl App {
             ModalSpot::Button(button) => self.modal_press(button, event_loop),
             ModalSpot::Check(row) => self.modal_toggle(row),
             ModalSpot::Close => {
-                self.chrome.modal = None;
-                self.redraw();
+                self.close_modal();
             }
             ModalSpot::Head => {}
         }
@@ -475,10 +482,9 @@ impl App {
     }
 
     fn modal_press(&mut self, button: usize, event_loop: &ActiveEventLoop) {
-        let Some(modal) = self.chrome.modal.take() else {
+        let Some(modal) = self.close_modal() else {
             return;
         };
-        self.redraw();
         match modal.kind {
             Kind::Trash(path, _) if button == 1 => self.trash_now(path),
             Kind::Trash(..) => {}

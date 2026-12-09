@@ -264,7 +264,7 @@ mod tests {
         app.chrome.set_setup(Some((0, 0)));
         assert!(!app.caret_drawn());
         app.chrome.set_setup(None);
-        app.find.open_prompt(Prompt::new(Ask::Grep, String::new()));
+        app.open_prompt(Prompt::new(Ask::Grep, String::new()));
         assert!(app.grepping() && !app.caret_drawn());
         let now = Instant::now();
         let later = now + Duration::from_secs(5);

@@ -119,6 +119,8 @@ impl App {
             self.typed_setting();
         }
         if self.chrome.setup.shown.take().is_some() {
+            self.chrome
+                .forget_opener(crate::chrome::toggle_buttons::Opened::Setup);
             self.redraw();
         }
     }
@@ -379,13 +381,13 @@ impl App {
 
     /// Открывает строку ввода значения настройки с нынешним значением.
     fn edit(&mut self, ask: Ask, text: String) {
-        self.find.open_prompt(Prompt::new(ask, text));
+        self.open_prompt(Prompt::new(ask, text));
         self.redraw();
     }
 
     /// Enter в строке ввода значения настройки.
     pub(crate) fn typed_setting(&mut self) {
-        let Some(prompt) = self.find.take_prompt() else {
+        let Some(prompt) = self.take_prompt() else {
             return;
         };
         self.store("gitlab".into(), prompt.field.text.trim().to_owned());

@@ -29,7 +29,6 @@ impl App {
     /// чат запускается - всё, что он напишет, дописывается к уже прочитанному тексту.
     pub(crate) fn tell(&mut self) {
         let text = self
-            .find
             .take_prompt()
             .map(|prompt| prompt.field.text)
             .unwrap_or_default();

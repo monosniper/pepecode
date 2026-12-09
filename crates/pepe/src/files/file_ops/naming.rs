@@ -71,9 +71,8 @@ impl App {
         }
         (self.file_ops.target, self.file_ops.folder) = (base, folder);
         self.file_ops.error = None;
-        self.find.hide_listing();
-        self.find
-            .open_prompt(Prompt::new(Ask::Create, String::new()));
+        self.hide_listing();
+        self.open_prompt(Prompt::new(Ask::Create, String::new()));
         self.redraw();
     }
 
@@ -96,7 +95,7 @@ impl App {
         let mut prompt = Prompt::new(Ask::Rename, name);
         prompt.field.anchor = Some(0);
         prompt.field.caret = stem(&prompt.field.text, dir);
-        self.find.open_prompt(prompt);
+        self.open_prompt(prompt);
         self.redraw();
     }
 
