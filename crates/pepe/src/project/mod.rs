@@ -80,6 +80,7 @@ impl App {
         self.heads();
         // Свои проверки проходят по области из настроек.
         self.check_scope();
+        self.survey_project();
         self.rewrite_recent(move |listed| promote(&root, listed));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.title());

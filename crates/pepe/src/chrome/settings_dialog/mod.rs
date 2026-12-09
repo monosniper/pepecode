@@ -24,11 +24,12 @@ use crate::{
 };
 use rows::script;
 
-pub(crate) const SECTIONS: [&str; 4] = [
+pub(crate) const SECTIONS: [&str; 5] = [
     t(Text::SectionView),
     t(Text::SectionLanguages),
     t(Text::SectionConnections),
     t(Text::SectionChecks),
+    t(Text::SectionEnvironment),
 ];
 /// Номер раздела своих проверок.
 const CHECKS: usize = 3;
@@ -38,6 +39,7 @@ const CHECK_TEMPLATE: &str = t(Text::CheckTemplate);
 const VIEW: usize = 0;
 const LANGUAGES: usize = 1;
 pub(crate) const CONNECTIONS: usize = 2;
+const ENVIRONMENT: usize = 4;
 /// Подписи тем на карточках: имя и пояснение, по порядку `theme::NAMES`.
 const THEMES: [(&str, &str); 5] = [
     (t(Text::ThemeGraphite), t(Text::ThemeDark)),
@@ -47,6 +49,7 @@ const THEMES: [(&str, &str); 5] = [
     (t(Text::ThemeForest), t(Text::ThemeDarkGreen)),
 ];
 
+mod environment;
 mod rows;
 mod store;
 
@@ -67,6 +70,10 @@ pub(crate) enum Act {
     /// Открыть код проверки с этим номером.
     CheckCode(usize),
     AddCheck,
+    /// Проверить окружение заново.
+    Survey,
+    /// Скопировать путь или команду установки нужного с этим номером.
+    Copy(usize),
     /// Строка только сообщает.
     Nothing,
 }
@@ -86,6 +93,10 @@ pub(crate) struct Setup {
     pub(crate) pending: Vec<(String, String)>,
     /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
     pub(crate) save_after: Option<crate::files::save_and_close::Scope>,
+    /// Итог проверки окружения: помнится до конца работы редактора.
+    pub(crate) needs: Option<Vec<crate::platform::environment::Need>>,
+    /// Уведомление о нехватке окружения, сказанное для открытого проекта.
+    pub(crate) told: Option<String>,
     /// Строки последнего отчёта о подключениях.
     pub(crate) report: Vec<String>,
     /// Поток, пишущий файл настроек.
@@ -138,6 +149,9 @@ impl App {
         self.focus(false);
         if section == CONNECTIONS && self.chrome.setup.report.is_empty() {
             self.connectors();
+        }
+        if section == ENVIRONMENT && self.chrome.setup.needs.is_none() {
+            self.survey();
         }
         self.redraw();
     }
@@ -346,6 +360,8 @@ impl App {
                 };
             }
             Act::AddCheck => return self.add_check(),
+            Act::Survey => return self.survey(),
+            Act::Copy(index) => return self.copy_need(index),
             Act::Nothing => return,
         };
         self.store(key, value);

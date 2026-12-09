@@ -69,6 +69,10 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "{what} включается словом on или off, а не \"{value}\"")
         }
         Phrase::CheckCode(name) => write!(f, "Код проверки {name}"),
+        Phrase::Missing(count) => write!(f, "Не хватает для работы: {count}"),
+        Phrase::ServerFor(language) => write!(f, "языковой сервер {language}"),
+        Phrase::HighlightFor(language) => write!(f, "подсветка {language}"),
+        Phrase::CopiedText(text) => write!(f, "скопировано: {text}"),
         Phrase::CodeSizeIs(size) => write!(f, "размер шрифта кода: {size}"),
         Phrase::SettingsNotWritten(error) => write!(f, "настройки не записаны: {error}"),
         Phrase::Seconds(spent) => write!(f, "{spent} с"),

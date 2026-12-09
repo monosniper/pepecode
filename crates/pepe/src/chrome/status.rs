@@ -34,6 +34,7 @@ pub(crate) enum Work {
     Framing,
     Moving,
     Copying,
+    Surveying,
 }
 
 impl Work {
@@ -58,6 +59,7 @@ impl Work {
             Work::Framing => t(Text::WorkFraming),
             Work::Moving => t(Text::WorkMoving),
             Work::Copying => t(Text::WorkCopying),
+            Work::Surveying => t(Text::WorkSurveying),
         }
     }
 }
@@ -178,9 +180,11 @@ impl App {
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
             (None, None, None) => None,
         };
+        let link = (notice.as_ref()).is_some_and(|(text, _)| self.notice_links(text));
         let mut line = StatusLine {
             text: self.permit_line().unwrap_or_default(),
             notice,
+            link,
             job: self.job(),
             ..StatusLine::default()
         };
@@ -270,6 +274,8 @@ pub(crate) struct StatusLine {
     pub(crate) path: String,
     pub(crate) text: String,
     pub(crate) notice: Option<(String, Tone)>,
+    /// Сообщение нажимается: открывает журнал или раздел окружения.
+    pub(crate) link: bool,
     /// Фоновая работа: подпись, проценты, кадр кольца.
     pub(crate) job: Option<(String, Option<u64>, usize)>,
     pub(crate) items: Vec<String>,

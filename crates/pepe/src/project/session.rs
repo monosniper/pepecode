@@ -225,6 +225,7 @@ impl App {
         for path in tabs {
             self.go_to(path, None, how);
         }
+        self.warn_environment();
     }
 }
 

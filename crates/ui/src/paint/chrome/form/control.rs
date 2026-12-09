@@ -22,6 +22,7 @@ pub(super) fn control_edges(
         }
         Control::Button(label) => painter.measure(Face::Strong, label, scale) + 2.0 * pad,
         Control::Stepper(..) => STEPPER * scale,
+        Control::Mark(_) => Size::S16.width(scale),
         Control::Segments(items, _) => {
             let items: f32 = (items.iter())
                 .map(|item| painter.measure(Face::Body, item, scale) + 2.0 * pad)
@@ -85,7 +86,12 @@ impl Painter {
         let pad = CONTROL_PAD * scale;
         let radius = 6.0 * scale;
         // Выбранный клавишами контрол - в кольце фокуса.
-        if picked && !matches!(control, Control::Toggle(_) | Control::Tile(_)) {
+        if picked
+            && !matches!(
+                control,
+                Control::Toggle(_) | Control::Tile(_) | Control::Mark(_)
+            )
+        {
             let rect = Rect {
                 left: from,
                 top,
@@ -239,6 +245,14 @@ impl Painter {
                         color,
                     );
                 }
+            }
+            Control::Mark(on) => {
+                let (sign, color) = match on {
+                    true => (Icon::Check, theme.success),
+                    false => (Icon::Warning, theme.warning),
+                };
+                let at = (from, Size::S16.top(top, tall, scale));
+                self.icons.draw(canvas, scale, sign, Size::S16, at, color);
             }
             _ => {}
         }

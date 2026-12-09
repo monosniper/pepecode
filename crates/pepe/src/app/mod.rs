@@ -251,6 +251,7 @@ impl App {
                 return self.fail(error);
             }
             Event::Connected(report) => self.chrome.connections_reported(&report),
+            Event::Surveyed(needs) => return self.surveyed(needs),
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => return self.stamped(path, stamp),
