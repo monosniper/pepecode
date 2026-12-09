@@ -19,12 +19,14 @@ static REVISIONS: AtomicU64 = AtomicU64::new(1);
 /// Сколько последних правок помнит буфер для `changes_since`.
 const CHANGES: usize = 4096;
 
-/// Место в тексте для сдвига разобранного: строка и столбец в ней в байтах и в единицах UTF-16.
+/// Место в тексте для сдвига разобранного: строка и столбец в ней в байтах, в единицах UTF-16
+/// и в символах.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
     pub line: usize,
     pub byte: usize,
     pub utf16: usize,
+    pub chars: usize,
 }
 
 /// Правка текста с номером `from`: заменённое от `start` до `old_end` (места в тексте до
@@ -263,6 +265,7 @@ impl Buffer {
             line,
             byte: self.text.char_to_byte(index) - self.text.line_to_byte(line),
             utf16: self.text.char_to_utf16_cu(index) - self.text.char_to_utf16_cu(first),
+            chars: index - first,
         }
     }
 

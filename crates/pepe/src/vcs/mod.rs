@@ -19,7 +19,7 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
-    editor::commands::Follow,
+    editor::{commands::Follow, text_analysis::Known},
     search::prompt::{Ask, Hit},
 };
 use crate::{
@@ -33,17 +33,18 @@ const RECENT: usize = 3;
 impl App {
     /// Спрашивает у git в фоновом потоке, кто менял строки файла вкладки `index`; ответ приходит
     /// событием `Blamed`. Подпись строки под курсором видна всегда, колонка авторов - когда
-    /// включена. Файл вне репозитория остаётся без подписей.
+    /// включена. Файл вне репозитория остаётся без подписей. О тексте с несохранёнными правками
+    /// git не спрашивают: он знает только записанный.
     pub(crate) fn blame(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
-        if !buffer.is_supported() {
+        if !buffer.is_supported() || self.tabs[index].is_dirty() {
             return;
         }
         let path = buffer.path().to_owned();
         self.review.blame_question += 1;
         let (asked, proxy) = (self.review.blame_question, self.proxy.clone());
         let parsed = self.known.entry(path.clone()).or_default();
-        parsed.blame_asked = asked;
+        (parsed.blame_asked, parsed.blame_text) = (asked, buffer.revision());
         // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
         if index != self.active {
             parsed.blame = None;
@@ -70,17 +71,21 @@ impl App {
     }
 
     /// Ответ git о строках файла `path` на вопрос номер `asked`; ответ на прежний вопрос
-    /// отбрасывается.
+    /// отбрасывается, ответ о тексте до правок сдвигается вслед за ними.
     pub(crate) fn blamed(&mut self, path: PathBuf, asked: u64, lines: git::Blames) {
-        if self.tab_of(&path).is_none() {
+        let Some(index) = self.tab_of(&path) else {
             return;
-        }
+        };
         let parsed = self.known.entry(path).or_default();
         if parsed.blame_asked == asked {
             // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
             // в каждом кадре без прохода по строкам.
             let recorded = lines.iter().any(Option::is_some);
-            parsed.blame = Some(Arc::new(if recorded { lines } else { Vec::new() }));
+            let fresh = Known {
+                blame: Some(Arc::new(if recorded { lines } else { Vec::new() })),
+                ..Known::default()
+            };
+            parsed.blame = (fresh.caught_up(parsed.blame_text, self.tabs[index].buffer())).blame;
             self.redraw();
         }
     }
@@ -93,13 +98,12 @@ impl App {
     }
 
     /// Авторы строк показанного файла для колонки авторов: она включена и показан текст файла
-    /// из репозитория. Их нет у файла с несохранёнными правками: номера строк в нём уже не те,
-    /// что знает git.
+    /// из репозитория. Строки, вставленные после записи, без автора.
     pub(crate) fn authors(&self) -> Option<Arc<git::Blames>> {
         if !self.review.blaming {
             return None;
         }
-        let editor = self.shown_clean()?;
+        let editor = self.shown_tab()?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
         let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
@@ -107,10 +111,9 @@ impl App {
         (!blames.is_empty()).then(|| blames.clone())
     }
 
-    /// Подпись строки под курсором: кто и когда менял её последним. Её нет у файла
-    /// с несохранёнными правками: номера строк в нём уже не те, что знает git.
+    /// Подпись строки под курсором: кто и когда менял её последним.
     pub(crate) fn note(&self) -> Option<(usize, String)> {
-        let editor = self.shown_clean()?;
+        let editor = self.shown_tab()?;
         let line = editor.cursor().line;
         let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
         let blame = blames.get(line)?.as_ref()?;
@@ -122,10 +125,9 @@ impl App {
         ))
     }
 
-    /// Строки показанного файла, изменённые от ревизии просмотра. У файла с несохранёнными
-    /// правками их нет: номера строк уже не те.
+    /// Строки показанного файла, изменённые от ревизии просмотра.
     pub(crate) fn changed(&self) -> Arc<Vec<usize>> {
-        let editor = self.shown_clean();
+        let editor = self.shown_tab();
         let parsed = editor.and_then(|editor| self.known.get(editor.buffer().path()));
 
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))

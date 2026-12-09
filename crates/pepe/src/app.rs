@@ -542,11 +542,6 @@ impl App {
         Some(self.shown_tab()?.buffer().path())
     }
 
-    /// Показанная вкладка без несохранённых правок: номера её строк те же, что в файле на диске.
-    pub(super) fn shown_clean(&self) -> Option<&Editor> {
-        self.shown_tab().filter(|editor| !editor.is_dirty())
-    }
-
     /// Закрывает вкладку файла `path`, если она без правок.
     pub(super) fn drop_if_clean(&mut self, path: &Path) {
         if let Some(index) = self
