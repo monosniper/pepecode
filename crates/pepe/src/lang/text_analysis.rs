@@ -36,8 +36,9 @@ impl App {
     }
 
     /// Всё известное о тексте вкладки `index` по номерам строк (цвета, токены, знаки у номеров,
-    /// замечания, авторы и изменённые строки) едет вслед за правками до ответов о нём.
-    fn follow_text(&mut self, index: usize) {
+    /// замечания, авторы, изменённые строки, подсказки в коде) едет вслед за правками до ответов
+    /// о нём.
+    pub(super) fn follow_text(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         let path = buffer.path().to_owned();
         let moves = self
@@ -47,6 +48,7 @@ impl App {
             .or_default()
             .follow(buffer);
         self.follow_problems(&path, &moves);
+        self.show_inlays(index);
     }
 
     /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
@@ -248,6 +250,8 @@ pub(crate) struct Known {
     pub(crate) marks_at: Option<u64>,
     /// Докблоки файла чужой библиотеки и их вид.
     pub(crate) docs: crate::lang::docs::Docs,
+    /// Подсказки в коде от сервера.
+    pub(crate) inlays: crate::lang::inlays::Inlays,
 }
 
 impl Known {
@@ -339,6 +343,13 @@ impl Known {
             });
         self.ups
             .retain_mut(|up| line(up.line).map(|at| up.line = at).is_some());
+        self.inlays.list.retain_mut(|inlay| {
+            let ((line, column), kept) =
+                moved((inlay.at.line, inlay.at.column), moves, |at| at.chars);
+            inlay.at = pepe_core::Cursor { line, column };
+
+            kept
+        });
         let lines_of = |found: &[usize]| {
             let mut found: Vec<usize> = found.iter().filter_map(|&at| line(at)).collect();
             found.dedup();

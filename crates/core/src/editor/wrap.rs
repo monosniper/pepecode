@@ -3,7 +3,7 @@
 
 use ropey::RopeSlice;
 
-use super::Editor;
+use super::{Editor, Inlay, inlays::on_line};
 use crate::buffer::Cursor;
 
 /// Ширина таба в ячейках: таб тянется до ячейки, кратной ей.
@@ -80,10 +80,13 @@ fn lead(line: RopeSlice, width: usize) -> usize {
     (own + EXTRA).min(width / 2)
 }
 
-/// Дописывает в `out` начала рядов продолжения строки `line` при ширине `width` ячеек: ряд
-/// рвётся после последнего пробела, который в него поместился, а без пробела - на символе,
-/// который не поместился. Пробел, не поместившийся в ряд, остаётся в его конце.
-fn breaks(line: RopeSlice, width: usize, out: &mut Vec<usize>) {
+/// Дописывает в `out` начала рядов продолжения строки `line` с подсказками `inlays` при ширине
+/// `width` ячеек: ряд рвётся после последнего пробела, который в него поместился, а без пробела -
+/// на символе, который не поместился. Пробел, не поместившийся в ряд, остаётся в его конце.
+fn breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<usize>) {
+    if !inlays.is_empty() {
+        return cell_breaks(line, (width, lead(line, width)), inlays, out);
+    }
     let len = line.len_chars();
     // Короткая строка без табов не переносится: её не нужно проходить по символам.
     if len <= width && (len * TAB_WIDTH <= width || !line.chunks().any(|it| it.contains('\t'))) {
@@ -101,11 +104,35 @@ fn breaks(line: RopeSlice, width: usize, out: &mut Vec<usize>) {
             }
         };
     }
-    cell_breaks(line, (width, lead(line, width)), out);
+    cell_breaks(line, (width, lead(line, width)), &[], out);
 }
 
-/// `breaks` проходом по символам строки `line` с табами: ряд меряется в ячейках.
-fn cell_breaks(line: RopeSlice, (width, lead): (usize, usize), out: &mut Vec<usize>) {
+/// Ячеек от символа `range.start` строки `line` до символа `range.end` с подсказками `inlays`.
+fn measure(line: RopeSlice, range: std::ops::Range<usize>, inlays: &[Inlay]) -> usize {
+    let signs = range.clone().zip(line.slice(range).chars());
+
+    signs.fold(0, |cell, (column, sign)| {
+        step(sign, cell + inlay_cells(inlays, column))
+    })
+}
+
+/// Ячеек под подсказками `inlays` перед символом `column`.
+fn inlay_cells(inlays: &[Inlay], column: usize) -> usize {
+    let at = (inlays.iter()).filter(|inlay| inlay.at.column == column);
+
+    at.map(Inlay::cells).sum()
+}
+
+/// `breaks` проходом по символам строки `line` с табами или подсказками `inlays`: ряд меряется
+/// в ячейках, подсказка идёт в ряд вместе с символом после неё.
+// ponytail: таб после подсказки встаёт по ячейке с её шириной, а отрисовка - без неё; ряд с
+// табом после подсказки может разойтись на ячейку-другую.
+fn cell_breaks(
+    line: RopeSlice,
+    (width, lead): (usize, usize),
+    inlays: &[Inlay],
+    out: &mut Vec<usize>,
+) {
     let (mut start, mut cell, mut room) = (0, 0, width.max(1));
     // Место после последнего пробела ряда за текстом строки и ячейка после него, был ли после
     // него таб, не поместившийся пробел.
@@ -116,6 +143,8 @@ fn cell_breaks(line: RopeSlice, (width, lead): (usize, usize), out: &mut Vec<usi
             out.push(column);
             (start, cell, room, space, hang) = (column, 0, (width - lead).max(1), None, false);
         }
+        let own = inlay_cells(inlays, column);
+        cell += own;
         loop {
             let next = step(sign, cell);
             if next <= room || column == start {
@@ -126,12 +155,12 @@ fn cell_breaks(line: RopeSlice, (width, lead): (usize, usize), out: &mut Vec<usi
                 (cell, hang) = (next, true);
                 break;
             }
-            let (at, from) = space.take().unwrap_or((column, cell));
+            let (at, from) = space.take().unwrap_or((column, cell - own));
             out.push(at);
             (start, room) = (at, (width - lead).max(1));
             // Табы после разрыва встают по ячейкам нового ряда: ряд меряется заново.
             cell = match tabbed {
-                true => (line.slice(at..column).chars()).fold(0, |cell, sign| step(sign, cell)),
+                true => measure(line, at..column, inlays) + own,
                 false => cell - from,
             };
         }
@@ -291,10 +320,11 @@ impl Editor {
             // Строка: номер, первый символ, число символов, есть ли таб.
             let (mut line, mut begin, mut len, mut tab) = (0, 0, 0, false);
             let mut found = Vec::new();
-            let text = &self.buffer.text;
+            let (text, inlays) = (&self.buffer.text, &self.inlays);
             let mut finish = |line: usize, begin: usize, len: usize, tab: bool| {
-                if len > width || (tab && len * TAB_WIDTH > width) {
-                    breaks(bare(text.slice(begin..begin + len)), width, &mut found);
+                let own = on_line(inlays, line);
+                if len > width || (tab && len * TAB_WIDTH > width) || !own.is_empty() {
+                    breaks(bare(text.slice(begin..begin + len)), width, own, &mut found);
                 }
                 if !found.is_empty() {
                     let breaks = std::mem::take(&mut found).into_boxed_slice();
@@ -360,12 +390,42 @@ impl Editor {
         let mut fresh = Vec::new();
         let mut found = Vec::new();
         for index in low..=high {
-            breaks(self.buffer.content(index), self.wraps.width, &mut found);
+            let own = on_line(&self.inlays, index);
+            breaks(
+                self.buffer.content(index),
+                self.wraps.width,
+                own,
+                &mut found,
+            );
             if !found.is_empty() {
                 fresh.push((index, std::mem::take(&mut found).into_boxed_slice()));
             }
         }
         lines.splice(from..to, fresh);
+        self.wraps.count();
+    }
+
+    /// Разрывы строк `lines` заново.
+    pub(super) fn rewrap_lines(&mut self, lines: &[usize]) {
+        if self.wraps.width == 0 || lines.is_empty() {
+            return;
+        }
+        let mut found = Vec::new();
+        for &line in lines
+            .iter()
+            .filter(|&&line| line < self.buffer.line_count())
+        {
+            let own = on_line(&self.inlays, line);
+            breaks(self.buffer.content(line), self.wraps.width, own, &mut found);
+            let entries = &mut self.wraps.lines;
+            let at = entries.binary_search_by_key(&line, |entry| entry.0);
+            match (at, found.is_empty()) {
+                (Ok(at), true) => drop(entries.remove(at)),
+                (Ok(at), false) => entries[at].1 = std::mem::take(&mut found).into_boxed_slice(),
+                (Err(at), false) => entries.insert(at, (line, std::mem::take(&mut found).into())),
+                (Err(_), true) => {}
+            }
+        }
         self.wraps.count();
     }
 }
@@ -379,7 +439,7 @@ mod tests {
     fn split(text: &str, width: usize) -> Vec<usize> {
         let rope = ropey::Rope::from_str(text);
         let mut out = Vec::new();
-        breaks(rope.slice(..), width, &mut out);
+        breaks(rope.slice(..), width, &[], &mut out);
 
         out
     }
@@ -417,7 +477,7 @@ mod tests {
             let lead = (width, lead(rope.slice(..), width));
             let (mut plain, mut cells) = (Vec::new(), Vec::new());
             plain_breaks(text.as_bytes(), |&byte| byte == b' ', lead, &mut plain);
-            cell_breaks(rope.slice(..), lead, &mut cells);
+            cell_breaks(rope.slice(..), lead, &[], &mut cells);
             assert_eq!(plain, cells, "{text:?} {width}");
         }
     }

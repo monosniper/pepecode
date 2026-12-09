@@ -63,6 +63,7 @@ pub(crate) enum Act {
     CodeSize,
     OpenSettings,
     Wrap,
+    Inlays,
     Language(usize),
     Gitlab,
     Connectors,
@@ -326,6 +327,7 @@ impl App {
             }
             Act::OpenSettings => return self.open_settings(),
             Act::Wrap => ("wrap".into(), switch(now.wrap)),
+            Act::Inlays => ("inlay_hints".into(), switch(now.inlays)),
             Act::Language(module) => (
                 format!("language.{}", Language::MODULES[module]),
                 switch(now.languages[module]),

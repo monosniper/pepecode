@@ -74,6 +74,7 @@ impl App {
             self.chrome.settings.checks.clone(),
             self.chrome.settings.whole_project,
         );
+        let inlays = self.chrome.settings.inlays;
         let servers = std::mem::replace(&mut self.chrome.settings, settings.clone()).servers;
         let languages = self.chrome.settings.languages;
         // Проверки или их область сменились: замечания собираются заново.
@@ -95,6 +96,9 @@ impl App {
         if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
             (0..self.tabs.len()).for_each(|index| self.text_changed(index));
+        }
+        if inlays != settings.inlays {
+            self.inlays_switched();
         }
         if forgotten || retired || languages != settings.languages {
             self.warm_open();

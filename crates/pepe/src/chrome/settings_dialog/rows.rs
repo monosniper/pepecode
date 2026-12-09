@@ -108,6 +108,12 @@ impl App {
                         Control::Toggle(now.wrap),
                         Act::Wrap,
                     ),
+                    row(
+                        t(Text::InlayHints),
+                        t(Text::InlayHintsNote),
+                        Control::Toggle(now.inlays),
+                        Act::Inlays,
+                    ),
                 ]
             }
             LANGUAGES => {

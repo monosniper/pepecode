@@ -1,4 +1,5 @@
-//! Язык текста: подсветка и грамматики, семантические токены, докблоки, дополнение, подсказки, переходы по коду, замечания и свои проверки.
+//! Язык текста: подсветка и грамматики, семантические токены, докблоки, дополнение, подсказки
+//! (у слова, параметров, в коде), переходы по коду, замечания и свои проверки.
 
 use crate::app::{App, LangEvent};
 pub(crate) mod checks;
@@ -10,6 +11,7 @@ pub(crate) mod docs;
 pub(crate) mod grammars;
 pub(crate) mod hover;
 pub(crate) mod imports;
+pub(crate) mod inlays;
 pub(crate) mod problems;
 pub(crate) mod semantic_tokens;
 pub(crate) mod signature;

@@ -31,11 +31,13 @@ impl App {
         if let Some((width, index)) = other {
             self.lay_docs(index, width, scale_now);
             self.lay_wrap(index, width, scale_now);
+            self.ask_inlays(index);
         }
         // Строки переносятся по ширине области, в которой вкладка показана: под окошком поиска
         // по проекту показанная вкладка - в его предпросмотре.
         let peek = self.peek_view().map(|view| view.1);
         self.lay_wrap(self.tabs.active, peek.unwrap_or(width), scale_now);
+        self.ask_inlays(self.tabs.active);
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
