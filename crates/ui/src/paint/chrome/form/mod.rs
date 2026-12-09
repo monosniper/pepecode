@@ -12,8 +12,7 @@ use crate::paint::{
 use crate::text::{Text, t};
 
 pub use layout::form_area;
-use layout::frame;
-use layout::plan;
+use layout::{frame, plan};
 
 mod card;
 mod control;
