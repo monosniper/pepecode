@@ -42,6 +42,9 @@ pub enum Text {
     Paste,
     DocsAsText,
     DocsRendered,
+    SelectNextOccurrence,
+    SelectEveryOccurrence,
+    SingleCaret,
     CloseItem,
     CloseOthers,
     CloseRight,
@@ -578,6 +581,7 @@ pub enum Counted {
     Keywords,
     Variables,
     Words,
+    Carets,
 }
 
 /// Текст `key` на языке интерфейса.

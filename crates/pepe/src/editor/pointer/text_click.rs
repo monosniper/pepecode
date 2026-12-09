@@ -37,8 +37,8 @@ impl App {
 
     /// Нажатие `clicks`-е подряд в текст показанной вкладки - в редакторе и в предпросмотре
     /// поиска: в место `cursor` над буквой `letter`, с Shift - с выделением, второе выделяет
-    /// слово, третье - строку; Ctrl+щелчок ведёт по ссылке или к определению. Возвращает,
-    /// начинается ли протяжка.
+    /// слово, третье - строку; Ctrl+щелчок ведёт по ссылке или к определению, Alt+щелчок
+    /// добавляет или убирает курсор. Возвращает, начинается ли протяжка.
     pub(crate) fn click_text(
         &mut self,
         cursor: Cursor,
@@ -46,6 +46,12 @@ impl App {
         clicks: usize,
     ) -> bool {
         let double = clicks > 1;
+        // Alt+щелчок добавляет курсор или убирает его; протяжки он не начинает.
+        if self.mouse.modifiers.alt_key() && !double {
+            self.apply_silently(Command::ToggleCaret(cursor), Follow::Stay);
+
+            return false;
+        }
         let select = self.mouse.modifiers.shift_key();
         match (double, letter) {
             (true, _) if clicks >= 3 => self.select_line(cursor.line),

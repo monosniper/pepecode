@@ -24,14 +24,23 @@ pub(crate) enum Action {
     DocsRaw,
     /// Докблоки файла оформленными.
     DocsRendered,
+    /// Слово под курсором или курсор на следующее вхождение выделенного.
+    SelectNext,
+    /// Курсоры на все вхождения выделенного.
+    SelectEvery,
+    /// Оставить один курсор.
+    SingleCaret,
 }
 
 impl Action {
-    const ALL: [Action; 6] = [
+    const ALL: [Action; 9] = [
         Action::Blame,
         Action::Cut,
         Action::Copy,
         Action::Paste,
+        Action::SelectNext,
+        Action::SelectEvery,
+        Action::SingleCaret,
         Action::DocsRaw,
         Action::DocsRendered,
     ];
@@ -45,6 +54,9 @@ impl Action {
             Action::Paste => (t(Text::Paste), "Ctrl+V"),
             Action::DocsRaw => (t(Text::DocsAsText), ""),
             Action::DocsRendered => (t(Text::DocsRendered), ""),
+            Action::SelectNext => (t(Text::SelectNextOccurrence), "Alt+J"),
+            Action::SelectEvery => (t(Text::SelectEveryOccurrence), "Ctrl+Alt+Shift+J"),
+            Action::SingleCaret => (t(Text::SingleCaret), "Esc"),
         }
     }
 }
@@ -127,8 +139,8 @@ impl TreeAction {
 const FORGET: &str = t(Text::ForgetRecent);
 
 impl App {
-    /// Правая кнопка в редакторе: меню у указателя. Без выделения курсор встаёт под указатель,
-    /// чтобы действия меню относились к этому месту.
+    /// Правая кнопка в редакторе: меню у указателя. Без выделения у единственного курсора он
+    /// встаёт под указатель, чтобы действия меню относились к этому месту.
     pub(crate) fn open_menu(&mut self) {
         // Под вопросом о файле меню с правкой текста не открывается.
         if self.question().is_some() {
@@ -138,7 +150,8 @@ impl App {
         let Some(editor) = self.tabs.shown().filter(text) else {
             return;
         };
-        if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at().y)) {
+        let lone = !editor.has_selection() && editor.caret_count() == 1;
+        if let (true, Some(cursor)) = (lone, self.pointed(self.mouse.at().y)) {
             self.apply_silently(
                 Command::Place {
                     cursor,
@@ -150,16 +163,16 @@ impl App {
         self.focus(false);
         // Без выделения вырезать и копировать нечего, в неправимой вкладке нечего вырезать
         // и некуда вставить: этих строк в меню нет.
-        let selected = self
-            .tabs
-            .get(self.tabs.active())
-            .is_some_and(|editor| editor.selection().is_some());
+        let shown = self.tabs.get(self.tabs.active());
+        let selected = shown.is_some_and(|editor| editor.has_selection());
+        let many = shown.is_some_and(|editor| editor.caret_count() > 1);
         let editable = self.editable();
         let docs = self.docs_shown_raw();
         let actions: Vec<Action> = (Action::ALL.into_iter())
             .filter(|action| match action {
                 Action::DocsRaw => docs == Some(false),
                 Action::DocsRendered => docs == Some(true),
+                Action::SingleCaret => many,
                 _ => true,
             })
             .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
@@ -406,6 +419,15 @@ impl App {
                 Some(Action::Paste) => self.exchange('v'),
                 Some(Action::DocsRaw) => self.show_docs_raw(true),
                 Some(Action::DocsRendered) => self.show_docs_raw(false),
+                Some(Action::SelectNext) => {
+                    self.apply_silently(Command::SelectNext, Follow::Reveal);
+                }
+                Some(Action::SelectEvery) => {
+                    self.apply_silently(Command::SelectEvery, Follow::Reveal);
+                }
+                Some(Action::SingleCaret) => {
+                    self.apply_silently(Command::SingleCaret, Follow::Reveal);
+                }
                 None => {}
             },
         }

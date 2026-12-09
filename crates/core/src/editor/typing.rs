@@ -223,6 +223,7 @@ impl Editor {
                 inserted: text.to_owned(),
                 cursor: self.cursor,
                 anchor: self.anchor,
+                others: Vec::new(),
                 joined: false,
             }),
         }
