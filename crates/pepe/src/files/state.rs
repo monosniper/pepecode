@@ -12,6 +12,7 @@ use pepe_core::Tree;
 use crate::app::PANEL_WIDTH;
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
+use crate::platform::Watcher;
 
 pub(crate) struct Files {
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
@@ -30,6 +31,8 @@ pub(crate) struct Files {
     pub(super) seek: Option<PathBuf>,
     /// Путь, показанный в дереве: его строка видна выбранной и без фокуса панели.
     pub(super) found: Option<PathBuf>,
+    /// Слежка за каталогами дерева и вкладок.
+    pub(super) watcher: Option<Watcher>,
 }
 
 impl Default for Files {
@@ -43,6 +46,7 @@ impl Default for Files {
             unfold: HashSet::new(),
             seek: None,
             found: None,
+            watcher: None,
         }
     }
 }
@@ -62,10 +66,21 @@ impl Files {
         self.found.as_deref()
     }
 
-    /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит.
+    /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит, слежка - только за
+    /// корнем.
     pub(crate) fn open_project(&mut self, root: PathBuf) {
+        if let Some(watcher) = &mut self.watcher {
+            watcher.clear();
+            watcher.watch(&root);
+        }
         self.tree = Tree::new(root);
         self.glide.stop();
+    }
+
+    /// Слежка за диском запущена: первым она следит за корнем проекта.
+    pub(crate) fn start_watching(&mut self, mut watcher: Watcher) {
+        watcher.watch(self.tree.root());
+        self.watcher = Some(watcher);
     }
 
     /// Каталоги прошлого сеанса раскроются, как только появятся в дереве.

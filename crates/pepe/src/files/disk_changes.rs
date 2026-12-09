@@ -177,7 +177,7 @@ fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
 impl App {
     /// Подписывается на изменения каталога `dir`.
     pub(crate) fn watch(&mut self, dir: &Path) {
-        if let Some(watcher) = &mut self.watcher {
+        if let Some(watcher) = &mut self.files.watcher {
             watcher.watch(dir);
         }
     }
@@ -185,7 +185,7 @@ impl App {
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
     /// открытых вкладок.
     pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
-        let Some(watcher) = &mut self.watcher else {
+        let Some(watcher) = &mut self.files.watcher else {
             return;
         };
         let shown = |dir: &Path| {

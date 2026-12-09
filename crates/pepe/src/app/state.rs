@@ -112,8 +112,6 @@ pub(crate) struct App {
     pub(crate) settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     pub(crate) menu: Option<menu::Menu>,
-    /// Слежка за каталогами проекта и вкладок.
-    pub(crate) watcher: Option<crate::platform::Watcher>,
     /// Экран настроек и запись файла настроек.
     pub(crate) setup: settings_dialog::Setup,
     /// Просмотрщики: виды вкладок без текста, кадр анимации, предпросмотр справа.
@@ -182,7 +180,6 @@ impl App {
             settings: settings.clone(),
             setup: settings_dialog::Setup::default(),
             menu: None,
-            watcher: None,
             surface: None,
             opener: None,
             usages_hidden: 0,

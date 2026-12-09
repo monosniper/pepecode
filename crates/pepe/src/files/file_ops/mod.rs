@@ -260,7 +260,7 @@ impl App {
     /// путём с правками, история переходов, слежка и раскрытые папки - тоже.
     fn follow_move(&mut self, old: &Path, new: &Path) {
         self.history.moved(old, new);
-        if let Some(watcher) = &mut self.watcher {
+        if let Some(watcher) = &mut self.files.watcher {
             watcher.moved(old, new);
         }
         let opened = (self.files.tree.nodes().iter())

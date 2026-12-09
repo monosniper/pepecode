@@ -68,10 +68,6 @@ impl App {
         self.checks.checked.clear();
         self.checks.seen.clear();
         self.stop_servers();
-        if let Some(watcher) = &mut self.watcher {
-            watcher.clear();
-            watcher.watch(&root);
-        }
         self.find.forget_project();
         self.files.open_project(root.clone());
         self.show_panel();

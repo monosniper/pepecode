@@ -50,10 +50,7 @@ impl App {
             Err(failed) => Event::Failed(failed),
         });
         match crate::platform::Watcher::start(proxy) {
-            Ok(mut watcher) => {
-                watcher.watch(self.files.tree().root());
-                self.watcher = Some(watcher);
-            }
+            Ok(watcher) => self.files.start_watching(watcher),
             Err(error) => log!("слежка за диском не запущена: {error}"),
         }
         // Значок заголовка - установленный значок приложения из темы значков пользователя.
