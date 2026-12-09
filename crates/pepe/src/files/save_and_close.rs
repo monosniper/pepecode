@@ -1,5 +1,6 @@
 //! Порядок записи файлов и закрытия окна: правки не теряются молча.
 
+use crate::app::FileEvent;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -170,8 +171,10 @@ impl App {
                     self.file_ops.writing.insert(path, now);
                 }
                 let proxy = self.proxy.map(|written| match written {
-                    save::Written::Stamped(path, stamp) => Event::Stamped(path, stamp),
-                    save::Written::Saved(saved) => Event::Saved(saved),
+                    save::Written::Stamped(path, stamp) => {
+                        Event::File(FileEvent::Stamped(path, stamp))
+                    }
+                    save::Written::Saved(saved) => Event::File(FileEvent::Saved(saved)),
                 });
                 self.saver = Some(save::spawn(jobs, proxy));
             }

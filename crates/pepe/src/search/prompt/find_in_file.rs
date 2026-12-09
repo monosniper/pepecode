@@ -1,5 +1,6 @@
 //! Поиск в файле: вхождения набранного, шаг по ним, счётчик и кнопки окошка.
 
+use crate::app::SearchEvent;
 use std::sync::Arc;
 
 use pepe_core::{Cursor, Query};
@@ -32,7 +33,7 @@ impl App {
         proxy.spawn(move || {
             let wanted = || searched.is_current(id);
             let found = snapshot.find(&query, wanted).unwrap_or_default();
-            Event::Found(id, found)
+            Event::Search(SearchEvent::Found(id, found))
         });
     }
 

@@ -1,5 +1,6 @@
 //! Список мест с их строками кода: чтение строк в фоне, виды мест использования и их скрытие.
 
+use crate::app::ChromeEvent;
 use std::path::PathBuf;
 
 use pepe_core::Cursor;
@@ -194,7 +195,7 @@ impl App {
                 })
                 .collect();
 
-            crate::app::Event::PlaceLines(id, lines)
+            crate::app::Event::Chrome(ChromeEvent::PlaceLines(id, lines))
         });
     }
 

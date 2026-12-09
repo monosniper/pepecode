@@ -1,5 +1,6 @@
 //! Вкладка архива: список содержимого и кнопка распаковки.
 
+use crate::app::ViewEvent;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -216,7 +217,7 @@ impl App {
             let target = archive::target(&path);
             let done = archive::extract(&path, format, &target).map(|()| target);
             let next = archive::target_name(&path);
-            Event::Unpacked(path, done, next)
+            Event::View(ViewEvent::Unpacked(path, done, next))
         });
         self.redraw();
     }

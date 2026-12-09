@@ -1,6 +1,7 @@
 //! Изменения на диске: дерево и вкладки следуют за ними, а вкладке, файл которой изменили
 //! или удалили при несохранённых правках, редактор задаёт вопрос окошком.
 
+use crate::app::FileEvent;
 use crate::files::Files;
 use std::{
     collections::{BTreeSet, HashSet},
@@ -292,7 +293,7 @@ impl App {
                 };
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy
-                    .send_event(Event::Rechecked(path, state, outcome))
+                    .send_event(Event::File(FileEvent::Rechecked(path, state, outcome)))
                     .is_err()
                 {
                     return;
@@ -389,7 +390,7 @@ impl App {
                 proxy.spawn(move || {
                     let read = ViewKind::read(&path)
                         .map_err(|error| format!("{}: {error}", path.display()));
-                    Event::Restored(read, state, stamp(&path))
+                    Event::File(FileEvent::Restored(read, state, stamp(&path)))
                 });
             }
             Reply::Overwrite => {
@@ -477,6 +478,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::app::ViewEvent;
 
     #[test]
     fn unreadable_file_is_not_gone() {
@@ -580,15 +582,17 @@ mod tests {
             .push(pepe_core::Editor::new(ViewKind::read(&path).unwrap()));
         app.recheck(0);
         let rechecked = events.recv_timeout(Duration::from_secs(5)).unwrap();
-        let Event::Rechecked(checked, state, outcome) = rechecked else {
+        let Event::File(FileEvent::Rechecked(checked, state, outcome)) = rechecked else {
             panic!("ждали Rechecked");
         };
         app.rechecked(checked, state, outcome);
         let stamped = events.recv_timeout(Duration::from_secs(5)).unwrap();
         let pictured = events.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        assert!(matches!(stamped, Event::Stamped(ref at, Some(_)) if *at == path));
-        assert!(matches!(pictured, Event::Pictured(ref at, Err(_)) if *at == path));
+        assert!(matches!(stamped, Event::File(FileEvent::Stamped(ref at, Some(_))) if *at == path));
+        assert!(
+            matches!(pictured, Event::View(ViewEvent::Pictured(ref at, Err(_))) if *at == path)
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Файлы проекта на диске: сверка дерева и открытых файлов с диском, удаление из панели файлов
 //! и последствия переезда пути; создание и переименование полем имени - `naming`.
 
+use crate::app::FileEvent;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Command, Editor};
@@ -150,7 +151,7 @@ impl App {
     /// Выполняет работу с диском в фоновом потоке; итог приходит событием `Filed`.
     pub(crate) fn file(&mut self, work: impl FnOnce() -> Result<Filed, String> + Send + 'static) {
         let proxy = self.proxy.clone();
-        proxy.spawn(move || Event::Filed(work()));
+        proxy.spawn(move || Event::File(FileEvent::Filed(work())));
         self.redraw();
     }
 

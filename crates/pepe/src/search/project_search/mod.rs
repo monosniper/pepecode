@@ -4,6 +4,7 @@
 //! закрывается вместе с окошком, если в ней ничего не правили, и остаётся обычной вкладкой,
 //! если правили или файл открыт двойным нажатием.
 
+use crate::app::SearchEvent;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -362,7 +363,7 @@ impl App {
             }
             tint(&mut lines, &enabled);
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Grepped(id, lines, more, guess));
+            let _ = proxy.send_event(Event::Search(SearchEvent::Grepped(id, lines, more, guess)));
         });
     }
 

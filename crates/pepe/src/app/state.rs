@@ -1,5 +1,6 @@
 //! Состояние приложения: поля `App`, его создание и общие вопросы к нему.
 
+use crate::app::LangEvent;
 use std::{
     error::Error,
     path::{Path, PathBuf},
@@ -130,9 +131,9 @@ impl App {
             line_copy: None,
             notice: None,
             tone: paint::Tone::Plain,
-            lang: crate::lang::Lang::new(syntax::start(
-                proxy.map(|(path, revision, colored)| Event::Colored(path, revision, colored)),
-            )),
+            lang: crate::lang::Lang::new(syntax::start(proxy.map(|(path, revision, colored)| {
+                Event::Lang(LangEvent::Colored(path, revision, colored))
+            }))),
             chrome: crate::chrome::Chrome::new(settings.clone()),
             viewers: Default::default(),
             surface: None,

@@ -2,6 +2,7 @@
 //! разбор того, что сервер присылает, - `answers`. Сами вопросы о местах, словах и интерфейсах
 //! задаёт `code_nav`.
 
+use crate::app::LspEvent;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -504,6 +505,17 @@ impl crate::lsp::language_servers::Servers {
     pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
         for service in self.services.values_mut() {
             service.cancel(&stale);
+        }
+    }
+}
+
+impl App {
+    /// Событие языковых серверов: команда готова, ответ, сервер завершился.
+    pub(crate) fn on_lsp(&mut self, event: LspEvent) {
+        match event {
+            LspEvent::Provided(module, command) => self.provided(module, command),
+            LspEvent::Served(id, message) => self.served(id, message),
+            LspEvent::Stopped(id) => self.stopped(id),
         }
     }
 }

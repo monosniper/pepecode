@@ -6,6 +6,7 @@ pub(crate) mod branch_review;
 pub(crate) mod connections;
 pub(crate) mod git;
 
+use crate::app::VcsEvent;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -53,7 +54,7 @@ impl App {
         }
         proxy.spawn(move || {
             let blamed = about(&path, &["blame", "--porcelain", "--"], LOCAL).unwrap_or_default();
-            Event::Blamed(path, asked, git::blame(&blamed))
+            Event::Vcs(VcsEvent::Blamed(path, asked, git::blame(&blamed)))
         });
     }
 
@@ -179,7 +180,7 @@ impl App {
                 .lines()
                 .map(str::to_owned)
                 .collect();
-            Event::Heads(head.trim().to_owned(), locals)
+            Event::Vcs(VcsEvent::Heads(head.trim().to_owned(), locals))
         });
     }
 
@@ -266,7 +267,7 @@ impl App {
             let switched = switched
                 .map(|_| name)
                 .map_err(|error| Phrase::NotSwitched(&error).to_string());
-            Event::Switched(switched)
+            Event::Vcs(VcsEvent::Switched(switched))
         });
     }
 
@@ -295,7 +296,7 @@ impl App {
                 .map(str::to_owned)
                 .collect();
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Branches(Some(known)));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(Some(known))));
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
             let served = git::run(&root, &["ls-remote", "--heads", "origin"], NETWORK).ok();
             let served = served.map(|served| {
@@ -305,9 +306,9 @@ impl App {
 
                 names.map(|(_, name)| name.to_owned()).collect()
             });
-            let _ = proxy.send_event(Event::Branches(served));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(served)));
             // Пустое событие закрывает работу: подпись в строке статуса гаснет.
-            let _ = proxy.send_event(Event::Branches(None));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(None)));
         });
     }
 
@@ -351,9 +352,9 @@ impl App {
         self.review.viewing = Some(0);
         crate::infra::guard::spawn("просмотр ветки", move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let step = |step| drop(proxy.send_event(Event::Step(step)));
+            let step = |step| drop(proxy.send_event(Event::Vcs(VcsEvent::Step(step))));
             let prepared = prepare(root.as_deref(), &target, &step);
-            let _ = proxy.send_event(Event::Viewed(prepared));
+            let _ = proxy.send_event(Event::Vcs(VcsEvent::Viewed(prepared)));
         });
     }
 
@@ -378,7 +379,7 @@ impl App {
             let hits = git::statuses(&listed).into_iter().map(|(status, file)| {
                 Hit::file(format!("{status}  {file}"), root.join(file), None)
             });
-            Event::Reviewed(hits.collect())
+            Event::Vcs(VcsEvent::Reviewed(hits.collect()))
         });
     }
 
@@ -460,7 +461,7 @@ impl App {
             // сервера.
             let diff = about(&path, &["diff", "-U0", &base, "HEAD", "--"], NETWORK);
             let diff = diff.unwrap_or_default();
-            Event::Changed(path, git::changed(&diff))
+            Event::Vcs(VcsEvent::Changed(path, git::changed(&diff)))
         });
     }
 }

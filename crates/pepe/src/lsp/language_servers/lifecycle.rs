@@ -1,6 +1,7 @@
 //! Запуск и остановка языковых серверов: команда языка, прогрев, перезапуск после смены
 //! настроек, закрытие файлов и простаивающих серверов.
 
+use crate::app::LspEvent;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -42,7 +43,7 @@ impl App {
             self.proxy.clone(),
         );
         self.begin(Work::Providing);
-        proxy.spawn(move || Event::Provided(module, lsp::provide(module, &custom)));
+        proxy.spawn(move || Event::Lsp(LspEvent::Provided(module, lsp::provide(module, &custom))));
     }
 
     /// Команда языкового сервера модуля `module` готова либо сервер не удалось поставить.
@@ -104,8 +105,8 @@ impl App {
         };
         log!("запуск языкового сервера: {}", lsp::shown(command));
         let proxy = self.proxy.map(|(id, message)| match message {
-            Some(message) => Event::Served(id, message),
-            None => Event::Stopped(id),
+            Some(message) => Event::Lsp(LspEvent::Served(id, message)),
+            None => Event::Lsp(LspEvent::Stopped(id)),
         });
         match Server::start(command, root, proxy) {
             Ok(mut server) => {
@@ -264,7 +265,7 @@ mod tests {
         app.lsp.provided.insert(php, command.clone());
         app.warm(Language::Php);
         let id = app.lsp.services[&command].server.id;
-        while !matches!(events.recv_timeout(Duration::from_secs(10)), Ok(Event::Stopped(stopped)) if stopped == id)
+        while !matches!(events.recv_timeout(Duration::from_secs(10)), Ok(Event::Lsp(LspEvent::Stopped(stopped))) if stopped == id)
         {
         }
         app.stopped(id);

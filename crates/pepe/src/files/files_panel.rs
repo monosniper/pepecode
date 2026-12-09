@@ -1,6 +1,7 @@
 //! Панель файлов: чтение каталогов в фоне, нажатия и клавиши в дереве и списке найденного,
 //! показ и скрытие панели, прокрутка дерева.
 
+use crate::app::FileEvent;
 use std::{
     collections::HashSet,
     fs, io,
@@ -39,7 +40,7 @@ impl App {
                 Err(_) if quiet => Ok(Vec::new()),
                 listed => listed.map_err(|error| format!("{}: {error}", dir.display())),
             };
-            Event::Listed(dir, listed, !quiet)
+            Event::File(FileEvent::Listed(dir, listed, !quiet))
         });
     }
 
@@ -55,7 +56,7 @@ impl App {
                 let listed = read(&dir).unwrap_or_default();
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy
-                    .send_event(Event::Listed(dir, Ok(listed), false))
+                    .send_event(Event::File(FileEvent::Listed(dir, Ok(listed), false)))
                     .is_err()
                 {
                     return;

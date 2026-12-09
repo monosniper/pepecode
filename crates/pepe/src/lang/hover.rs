@@ -1,6 +1,7 @@
 //! Подсказка о том, что под указателем: докблок, сигнатура и выведенный тип от языкового
 //! сервера (`textDocument/hover`). Всплывает, когда указатель полсекунды стоит на имени.
 
+use crate::app::LangEvent;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -134,7 +135,7 @@ impl App {
                 word,
                 lines,
             };
-            Event::Informed(id, info)
+            Event::Lang(LangEvent::Informed(id, info))
         });
     }
 

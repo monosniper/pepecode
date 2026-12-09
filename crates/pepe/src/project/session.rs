@@ -1,6 +1,7 @@
 //! Сеанс: запись размера окна и сеанса проекта, чтение прошлого сеанса и раскрытие его каталогов
 //! и вкладок.
 
+use crate::app::ProjectEvent;
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -178,7 +179,7 @@ impl App {
             let hidden = text
                 .split(|&byte| byte == b'\n')
                 .any(|line| line == b"hidden");
-            Event::Resumed(Resume {
+            Event::Project(ProjectEvent::Resumed(Resume {
                 dirs: of("dir"),
                 tabs: exist("tab"),
                 sides: exist("side"),
@@ -186,7 +187,7 @@ impl App {
                 other: of("other").pop(),
                 share,
                 hidden,
-            })
+            }))
         });
     }
 

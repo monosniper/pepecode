@@ -2,6 +2,7 @@
 //! `файл:строка: сообщение`. Показанный файл проверяется по ходу набора (копия несохранённого
 //! текста), остальные - изменённые в git или весь проект - в фоне.
 
+use crate::app::LangEvent;
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
@@ -225,7 +226,7 @@ fn worker(proxy: Proxy) -> Sender<Job> {
             let (scope, files) = coalesce(jobs.into_iter());
             scope.into_iter().chain(files).collect()
         },
-        move |job| proxy.send_event(Event::Checked(inspect_job(job))),
+        move |job| proxy.send_event(Event::Lang(LangEvent::Checked(inspect_job(job)))),
     )
 }
 

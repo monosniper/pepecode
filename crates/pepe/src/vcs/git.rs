@@ -2,6 +2,7 @@
 //! (blame), ссылки на merge request и pull request, изменённые строки. Команды запускают
 //! фоновые потоки окна.
 
+use crate::app::VcsEvent;
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use crate::infra::process;
@@ -229,6 +230,34 @@ fn hunks(diff: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 
         Some((start.parse::<usize>().ok()?, count.parse::<usize>().ok()?))
     })
+}
+
+impl crate::app::App {
+    /// Событие git: ветки, просмотр ветки, авторы строк, изменённые строки и файлы.
+    pub(crate) fn on_vcs(&mut self, event: VcsEvent) {
+        match event {
+            VcsEvent::Branches(names) => self.branched(names),
+            VcsEvent::Heads(head, locals) => self.headed(head, locals),
+            VcsEvent::Switched(switched) => self.switched(switched),
+            VcsEvent::Viewed(viewed) => {
+                self.review.viewed();
+                match viewed {
+                    Ok((root, base, label)) => {
+                        self.redraw();
+                        self.launch(root, base, Some(label));
+                    }
+                    Err(error) => self.fail(error),
+                }
+            }
+            VcsEvent::Step(step) => {
+                self.review.step(step);
+                self.redraw();
+            }
+            VcsEvent::Blamed(path, asked, lines) => self.blamed(path, asked, lines),
+            VcsEvent::Changed(path, lines) => self.marked(path, lines),
+            VcsEvent::Reviewed(hits) => self.reviewed(hits),
+        }
+    }
 }
 
 #[cfg(test)]

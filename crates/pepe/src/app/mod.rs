@@ -5,7 +5,10 @@ mod event;
 mod state;
 
 pub(crate) use event::finished;
-pub use event::{Event, Proxy};
+pub use event::{
+    ChromeEvent, ClaudeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy,
+    SearchEvent, VcsEvent, ViewEvent,
+};
 pub(crate) use state::{App, BLINK, EMPTY, Outcome, PANEL_WIDTH, Pasting, Place};
 
 use std::{fs, path::PathBuf, time::Instant};
@@ -24,13 +27,11 @@ use crate::text::{Text, t};
 use crate::{
     chrome::{settings, status},
     editor::frame,
-    files::save_and_close,
     infra::{clipboard::Clipboard, proxy::Closed},
     paint::Zone,
     project::{self, session},
 };
 use frame::{BAR_HOLD, caret};
-use save_and_close::Next;
 use status::Work;
 
 impl App {
@@ -46,8 +47,8 @@ impl App {
         window.set_cursor(CursorIcon::Text);
         // Файлы меняют и другие программы: ядро сообщает об изменениях каталогов проекта.
         let proxy = self.proxy.map(|changed| match changed {
-            Ok((paths, lost)) => Event::Disk(paths, lost),
-            Err(failed) => Event::Failed(failed),
+            Ok((paths, lost)) => Event::File(FileEvent::Disk(paths, lost)),
+            Err(failed) => Event::Chrome(ChromeEvent::Failed(failed)),
         });
         match crate::platform::Watcher::start(proxy) {
             Ok(watcher) => self.files.start_watching(watcher),
@@ -70,7 +71,7 @@ impl App {
             // Без установленного значка заголовок остаётся без него.
             if let Some(Ok(picture)) = path.map(|path| crate::viewers::picture::open(&path)) {
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Favicon(picture));
+                let _ = proxy.send_event(Event::Chrome(ChromeEvent::Favicon(picture)));
             }
         });
         let context = Context::new(event_loop.owned_display_handle())?;
@@ -82,7 +83,11 @@ impl App {
         // останавливается раньше, в `exiting`; если он не остановился, процесс завершается там же,
         // не закрывая дисплей. При панике то же делает `drop` поля `clipboard`, стоящего до окна.
         self.clipboard = Some(unsafe {
-            Clipboard::new(display.display.as_ptr(), self.proxy.map(Event::Pasted))
+            Clipboard::new(
+                display.display.as_ptr(),
+                self.proxy
+                    .map(|value| Event::Chrome(ChromeEvent::Pasted(value))),
+            )
         });
 
         Ok(())
@@ -204,115 +209,16 @@ impl App {
             self.store_pending();
         }
         match event {
-            Event::Loaded(Ok(buffer)) => self.show(buffer),
-            Event::Listed(dir, Ok(entries), _) => self.dir_listed(dir, entries),
-            Event::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
-            Event::Listed(_, Err(message), _) | Event::Failed(message) => {
-                return self.fail(message);
-            }
-            Event::Pasted(pasted) => return self.pasted(pasted),
-            Event::Recent(recent) => self.session.recent_read(recent),
-            Event::Chosen(chosen) => return self.chosen(chosen),
-            Event::Found(id, found) => return self.found(id, found),
-            Event::Ranked(id, files) => return self.ranked(id, files),
-            Event::PlaceLines(id, lines) => {
-                if !self.chrome.place_lines(id, lines) {
-                    return;
-                }
-            }
-            Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
-            Event::Checked(checked) => return self.checked(checked),
-            Event::Informed(id, info) => {
-                if !self.lang.informed(id, info) {
-                    return;
-                }
-            }
-            Event::Files(root, files, cut) => return self.files(&root, files, cut),
-            Event::Blamed(path, asked, lines) => return self.blamed(path, asked, lines),
-            Event::Resumed(resume) => return self.resume(resume),
-            Event::Tuned(written) => {
-                self.tuned(written);
-                if let Some(only) = self.chrome.take_save_after() {
-                    self.follow(Next::Save(only), event_loop);
-                }
-                return;
-            }
-            Event::Parented(file, interface, parent) => {
-                return self.parented(file, interface, parent);
-            }
-            Event::Chats(chats) => return self.listed(chats),
-            Event::Chat(script, told) => return self.chatted(&script, told),
-            Event::Launched(script, launch) => return self.launched(script, launch),
-            Event::Provided(module, command) => return self.provided(module, command),
-            Event::Served(id, message) => return self.served(id, message),
-            Event::Stopped(id) => return self.stopped(id),
-            Event::Branches(names) => return self.branched(names),
-            Event::Heads(head, locals) => return self.headed(head, locals),
-            Event::Switched(switched) => return self.switched(switched),
-            Event::Step(step) => self.review.step(step),
-            Event::Viewed(Ok((root, base, label))) => {
-                self.review.viewed();
-                self.redraw();
-                return self.launch(root, base, Some(label));
-            }
-            Event::Viewed(Err(error)) => {
-                self.review.viewed();
-                return self.fail(error);
-            }
-            Event::Connected(report) => self.chrome.connections_reported(&report),
-            Event::Surveyed(needs) => return self.surveyed(needs),
-            Event::Reviewed(hits) => return self.reviewed(hits),
-            Event::Changed(path, lines) => return self.marked(path, lines),
-            Event::Stamped(path, stamp) => return self.file_ops.stamped(path, stamp),
-            Event::Pictured(path, pictured) => {
-                let failure = self.viewers.pictured(path, pictured);
-                return self.report(failure);
-            }
-            Event::PdfOpened(path, opened) => {
-                let failure = self.viewers.pdf_opened(path, opened);
-                return self.report(failure);
-            }
-            Event::PdfPage(path, job, picture) => {
-                if !self.viewers.pdf_page(&path, job, picture) {
-                    return;
-                }
-            }
-            Event::ArchiveOpened(path, format) => self.viewers.archive_opened(path, format),
-            Event::ArchiveListed(path, listing, target) => {
-                self.viewers.archive_listed(&path, listing, target);
-            }
-            Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
-            Event::Preview(path, ready) => return self.previewed(path, ready),
-            Event::Video(path, frame, info) => return self.video(path, frame, info),
-            Event::Disk(paths, lost) => return self.disk_changed(paths, lost),
-            Event::Rechecked(path, state, outcome) => return self.rechecked(path, state, outcome),
-            Event::Restored(Ok(buffer), state, stamp) => {
-                return self.reloaded(buffer, state, stamp, true);
-            }
-            Event::Restored(Err(error), ..) => return self.fail(error),
-            Event::Favicon(picture) => {
-                self.painter.favicon(picture);
-                return self.redraw();
-            }
-            Event::Filed(Ok(filed)) => return self.filed(filed),
-            Event::Filed(Err(error)) => return self.refused(error),
-            Event::Colored(path, revision, colored) => {
-                return self.colored(path, revision, colored);
-            }
-            Event::Rescued(root, found) => return self.rescued_found(&root, found),
-            Event::Fallen(thread) => {
-                log!("паника фонового потока {thread}");
-                return self.fail(crate::infra::guard::NOTICE.into());
-            }
-            Event::Saved(saved) => {
-                let failure = self.saved(saved);
-                let failed = failure.is_some();
-                let next = self.guard.saved(failure, self.tabs.any_dirty());
-                self.follow(next, event_loop);
-                self.close_saved(failed);
-            }
+            Event::File(event) => self.on_file(event, event_loop),
+            Event::Project(event) => self.on_project(event),
+            Event::Search(event) => self.on_search(event),
+            Event::Lang(event) => self.on_lang(event),
+            Event::Vcs(event) => self.on_vcs(event),
+            Event::View(event) => self.on_view(event),
+            Event::Lsp(event) => self.on_lsp(event),
+            Event::Claude(event) => self.on_claude(event),
+            Event::Chrome(event) => self.on_chrome(event, event_loop),
         }
-        self.redraw();
     }
 
     fn on_exiting(&mut self) {
@@ -542,7 +448,10 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.switch_project(root);
         app.review(false);
     }
-    crate::infra::guard::report_to(app.proxy.map(Event::Fallen));
+    crate::infra::guard::report_to(
+        app.proxy
+            .map(|value| Event::Chrome(ChromeEvent::Fallen(value))),
+    );
     app.recall();
     if let Some(file) = file {
         app.open_file(file);

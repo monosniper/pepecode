@@ -1,6 +1,7 @@
 //! Аварийное сохранение в окне: правки вкладок при панике - в каталог восстановления проекта,
 //! при открытии проекта - вопрос о найденном, восстановление вкладками с несохранённым текстом.
 
+use crate::app::ProjectEvent;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor};
@@ -50,7 +51,7 @@ impl App {
         let root = self.files.tree().root().to_owned();
         self.proxy
             .clone()
-            .spawn(move || Event::Rescued(root, rescue_files::read(&dir)));
+            .spawn(move || Event::Project(ProjectEvent::Rescued(root, rescue_files::read(&dir))));
     }
 
     /// Найдено сохранённое после сбоя: вопрос, восстановить или отбросить.

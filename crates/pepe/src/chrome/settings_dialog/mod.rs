@@ -1,6 +1,7 @@
 //! Настройки модалкой посреди окна: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
+use crate::app::ChromeEvent;
 use std::{thread::JoinHandle, time::Instant};
 
 use winit::{
@@ -442,7 +443,7 @@ impl App {
         self.begin(Work::Connecting);
         proxy.spawn(move || {
             let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
-            Event::Connected(report)
+            Event::Chrome(ChromeEvent::Connected(report))
         });
     }
 

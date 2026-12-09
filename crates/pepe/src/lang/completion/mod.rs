@@ -525,6 +525,7 @@ fn shifted(at: Cursor, text: &str) -> Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::LspEvent;
 
     /// Открытый список дополнения и ждущий вопрос о вариантах у сервера-заглушки.
     fn completing() -> App {
@@ -532,7 +533,7 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("complete");
         let proxy = app
             .proxy
-            .map(|(id, _): (u64, Option<Value>)| crate::app::Event::Stopped(id));
+            .map(|(id, _): (u64, Option<Value>)| crate::app::Event::Lsp(LspEvent::Stopped(id)));
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
         let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
         let file = app.tabs[0].buffer().path().to_owned();

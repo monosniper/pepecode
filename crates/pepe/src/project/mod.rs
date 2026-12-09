@@ -6,6 +6,7 @@ pub(crate) mod rescue_files;
 pub(crate) mod session;
 pub(crate) mod welcome;
 
+use crate::app::{ChromeEvent, ProjectEvent};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -33,7 +34,7 @@ impl App {
 
                 (path, label)
             });
-            Event::Recent(recent.collect())
+            Event::Project(ProjectEvent::Recent(recent.collect()))
         });
     }
 
@@ -139,7 +140,7 @@ impl App {
         }
         self.begin(Work::Choosing);
         let (chooser, proxy) = (self.session.chooser.clone(), self.proxy.clone());
-        proxy.spawn(move || Event::Chosen(chooser.ask()));
+        proxy.spawn(move || Event::Project(ProjectEvent::Chosen(chooser.ask())));
     }
 
     /// Ответ диалога выбора папки: со стартового экрана проект открывается в этом окне,
@@ -176,7 +177,7 @@ impl App {
                 Err(error) => Phrase::WindowNotOpened(&error).to_string(),
             };
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Failed(failure));
+            let _ = proxy.send_event(Event::Chrome(ChromeEvent::Failed(failure)));
         });
     }
 }
@@ -272,6 +273,21 @@ impl crate::project::session::Session {
                 }
             },
         ));
+    }
+}
+
+impl App {
+    /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
+    pub(crate) fn on_project(&mut self, event: ProjectEvent) {
+        match event {
+            ProjectEvent::Recent(recent) => {
+                self.session.recent_read(recent);
+                self.redraw();
+            }
+            ProjectEvent::Chosen(chosen) => self.chosen(chosen),
+            ProjectEvent::Resumed(resume) => self.resume(resume),
+            ProjectEvent::Rescued(root, found) => self.rescued_found(&root, found),
+        }
     }
 }
 

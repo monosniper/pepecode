@@ -1,6 +1,7 @@
 //! Быстрое открытие файла и список найденного в панели: обход проекта, ранжирование имён,
 //! выбор строки клавишами и нажатием.
 
+use crate::app::SearchEvent;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -73,7 +74,7 @@ impl App {
             let files = (files.into_iter())
                 .map(|file| file.to_string_lossy().into_owned())
                 .collect();
-            Event::Files(root, files, cut)
+            Event::Search(SearchEvent::Files(root, files, cut))
         });
     }
 
@@ -124,7 +125,7 @@ impl App {
                 let (typed, proxy) = (prompt.field.text.clone(), self.proxy.clone());
                 proxy.spawn(move || {
                     let found = rank(&files, &typed, true, FILES).into_iter().cloned();
-                    Event::Ranked(id, found.collect())
+                    Event::Search(SearchEvent::Ranked(id, found.collect()))
                 });
             }
         }

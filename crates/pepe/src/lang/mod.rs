@@ -1,5 +1,6 @@
 //! Язык текста: подсветка и грамматики, семантические токены, докблоки, дополнение, подсказки, переходы по коду, замечания и свои проверки.
 
+use crate::app::{App, LangEvent};
 pub(crate) mod checks;
 pub(crate) mod code_nav;
 pub(crate) mod completion;
@@ -14,3 +15,20 @@ pub(crate) mod syntax;
 pub(crate) mod text_analysis;
 
 pub(crate) use state::Lang;
+
+impl App {
+    /// Событие языка текста: проверки, подсказка, подсветка, интерфейсы, предпросмотр.
+    pub(crate) fn on_lang(&mut self, event: LangEvent) {
+        match event {
+            LangEvent::Checked(checked) => self.checked(checked),
+            LangEvent::Informed(id, info) => {
+                if self.lang.informed(id, info) {
+                    self.redraw();
+                }
+            }
+            LangEvent::Colored(path, revision, colored) => self.colored(path, revision, colored),
+            LangEvent::Parented(file, interface, parent) => self.parented(file, interface, parent),
+            LangEvent::Preview(path, ready) => self.previewed(path, ready),
+        }
+    }
+}

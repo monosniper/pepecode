@@ -1,6 +1,7 @@
 //! Раздел настроек "Окружение": что нужно редактору из системы, найдено ли и как поставить;
 //! уведомление о нехватке нужного открытому проекту.
 
+use crate::app::ChromeEvent;
 use std::path::Path;
 
 use super::{Act, ENVIRONMENT};
@@ -24,7 +25,12 @@ impl App {
         self.begin(Work::Surveying);
         self.proxy.clone().spawn(move || {
             let look = |name: &str| crate::infra::process::tool(name, &home);
-            Event::Surveyed(environment::survey(&claude, look, Path::is_file, &data))
+            Event::Chrome(ChromeEvent::Surveyed(environment::survey(
+                &claude,
+                look,
+                Path::is_file,
+                &data,
+            )))
         });
     }
 

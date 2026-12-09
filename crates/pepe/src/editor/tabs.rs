@@ -1,6 +1,7 @@
 //! Вкладки: открытие файла и чтение его в фоне, переключение и закрытие, раскладка вкладок по
 //! рядам и их прокрутка.
 
+use crate::app::{FileEvent, ViewEvent};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -61,7 +62,7 @@ impl App {
                 .and_then(|()| ViewKind::read(&path))
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
-            let _ = proxy.send_event(Event::Stamped(path.clone(), known));
+            let _ = proxy.send_event(Event::File(FileEvent::Stamped(path.clone(), known)));
             let read = loaded.is_ok();
             if read {
                 read_view(&path, &proxy);
@@ -83,7 +84,7 @@ impl App {
         }
         let proxy = self.proxy.clone();
         crate::infra::guard::spawn("чтение вида", move || {
-            let _ = proxy.send_event(Event::Stamped(path.clone(), stamp(&path)));
+            let _ = proxy.send_event(Event::File(FileEvent::Stamped(path.clone(), stamp(&path))));
             read_view(&path, &proxy);
             if video {
                 read_frame(path, true, &proxy);
@@ -442,21 +443,28 @@ impl App {
 fn read_view(path: &Path, proxy: &crate::app::Proxy) {
     match ViewKind::of(path) {
         ViewKind::Picture => {
-            let _ = proxy.send_event(Event::Pictured(path.to_owned(), picture::open(path)));
+            let _ = proxy.send_event(Event::View(ViewEvent::Pictured(
+                path.to_owned(),
+                picture::open(path),
+            )));
         }
         ViewKind::Archive(format) => {
-            let _ = proxy.send_event(Event::ArchiveOpened(path.to_owned(), format));
+            let _ = proxy.send_event(Event::View(ViewEvent::ArchiveOpened(
+                path.to_owned(),
+                format,
+            )));
             let (path, proxy) = (path.to_owned(), proxy.clone());
             proxy.spawn(move || {
                 let listing = crate::viewers::archive::list(&path, format);
                 let target = crate::viewers::archive::target_name(&path);
-                Event::ArchiveListed(path, listing, target)
+                Event::View(ViewEvent::ArchiveListed(path, listing, target))
             });
         }
         ViewKind::Pdf => {
-            let pages = proxy.map(|(path, job, page)| Event::PdfPage(path, job, page));
+            let pages =
+                proxy.map(|(path, job, page)| Event::View(ViewEvent::PdfPage(path, job, page)));
             let opened = crate::viewers::pdf::open(path, pages);
-            let _ = proxy.send_event(Event::PdfOpened(path.to_owned(), opened));
+            let _ = proxy.send_event(Event::View(ViewEvent::PdfOpened(path.to_owned(), opened)));
         }
         ViewKind::Video | ViewKind::Text => {}
     }
@@ -471,7 +479,7 @@ impl Answer {
     fn send(&mut self, loaded: Result<Buffer, (PathBuf, String)>) {
         if let Some((_, proxy)) = self.0.take() {
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Loaded(loaded));
+            let _ = proxy.send_event(Event::File(FileEvent::Loaded(loaded)));
         }
     }
 }
@@ -493,7 +501,7 @@ fn read_frame(path: PathBuf, read: bool, proxy: &crate::app::Proxy) {
         Some(Err(error)) => (Err(error), String::new()),
         None => (Err(String::new()), String::new()),
     };
-    let _ = proxy.send_event(Event::Video(path, frame, info));
+    let _ = proxy.send_event(Event::View(ViewEvent::Video(path, frame, info)));
 }
 
 /// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
@@ -565,7 +573,9 @@ mod tests {
         });
         assert!(fallen.join().is_err());
         let event = events.recv().unwrap();
-        assert!(matches!(&event, Event::Loaded(Err((path, _))) if path.ends_with("broken.png")));
+        assert!(
+            matches!(&event, Event::File(FileEvent::Loaded(Err((path, _)))) if path.ends_with("broken.png"))
+        );
         assert_eq!(crate::app::finished(&event), Some(Work::Opening));
         assert!(app.busy.finish(Work::Opening));
         assert!(!app.busy.opening());

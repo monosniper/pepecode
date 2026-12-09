@@ -1,6 +1,7 @@
 //! Знаки реализаций интерфейсов: вопросы серверу об интерфейсах классов файла, их методы и
 //! знаки перехода у методов, которые их реализуют.
 
+use crate::app::LangEvent;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -90,7 +91,7 @@ impl App {
                 .zip(crate::infra::util::read_regular(&target, crate::infra::util::WHOLE).ok())
                 .map(|(language, text)| crate::lang::syntax::declared(language, &text));
             let parent = (target, Arc::new(methods.unwrap_or_default()));
-            Event::Parented(file, interface, parent)
+            Event::Lang(LangEvent::Parented(file, interface, parent))
         });
     }
 

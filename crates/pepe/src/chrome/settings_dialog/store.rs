@@ -1,5 +1,6 @@
 //! Запись выбора в файл настроек в фоне и применение прочитанных настроек.
 
+use crate::app::ChromeEvent;
 use std::{fs, io, path::Path};
 
 use crate::chrome::settings;
@@ -41,7 +42,7 @@ impl App {
             move || {
                 let written = write_settings(&path, &values);
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Tuned(written));
+                let _ = proxy.send_event(Event::Chrome(ChromeEvent::Tuned(written)));
             },
         ));
     }

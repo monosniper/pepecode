@@ -528,6 +528,7 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::FileEvent;
     use crate::infra::util::TempDir;
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -655,7 +656,7 @@ mod tests {
     fn settle(app: &mut App, events: &std::sync::mpsc::Receiver<crate::app::Event>) {
         let wait = std::time::Duration::from_secs(5);
         while let Ok(event) = events.recv_timeout(wait) {
-            if let crate::app::Event::Filed(Ok(filed)) = event {
+            if let crate::app::Event::File(FileEvent::Filed(Ok(filed))) = event {
                 let last = matches!(filed, Filed::Carried { .. });
                 app.filed(filed);
                 if last {

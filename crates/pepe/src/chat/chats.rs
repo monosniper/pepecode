@@ -1,5 +1,6 @@
 //! Чаты с Claude Code: сообщения из строки ввода, стенограмма во вкладке, запросы разрешений.
 
+use crate::app::ClaudeEvent;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
@@ -85,9 +86,12 @@ impl App {
             .to_string_lossy()
             .into_owned();
         let (command, root) = (self.chrome.settings().claude.clone(), root.to_owned());
-        self.proxy
-            .clone()
-            .spawn(move || Event::Launched(script, chat::prepare(&command, &root, &session)));
+        self.proxy.clone().spawn(move || {
+            Event::Claude(ClaudeEvent::Launched(
+                script,
+                chat::prepare(&command, &root, &session),
+            ))
+        });
     }
 
     /// Запуск чата стенограммы `script` готов: чат запускается, если его вкладка ещё открыта,
@@ -100,7 +104,9 @@ impl App {
             return;
         }
         let session = script.file_stem().unwrap_or_default().to_string_lossy();
-        let proxy = self.proxy.map(|(script, told)| Event::Chat(script, told));
+        let proxy = self
+            .proxy
+            .map(|(script, told)| Event::Claude(ClaudeEvent::Chat(script, told)));
         let started =
             launch.and_then(|launch| Chat::start(launch, &root, script.clone(), &session, proxy));
         match started {
@@ -234,7 +240,7 @@ impl App {
 
                 Some(Hit::file(label, path, None))
             });
-            Event::Chats(hits.collect())
+            Event::Claude(ClaudeEvent::Chats(hits.collect()))
         });
     }
 
@@ -348,7 +354,11 @@ mod tests {
         assert_eq!(app.talk.dialing[&script].1, ["привет", "ещё"]);
         let launch = loop {
             match events.recv_timeout(Duration::from_secs(10)) {
-                Ok(Event::Launched(launched, launch)) if launched == script => break launch,
+                Ok(Event::Claude(ClaudeEvent::Launched(launched, launch)))
+                    if launched == script =>
+                {
+                    break launch;
+                }
                 Ok(_) => {}
                 Err(error) => panic!("{error}"),
             }
