@@ -1,10 +1,10 @@
-//! Текст файла: чтение, строки, позиция в тексте (`Cursor`), замена, снимок для записи.
+//! Текст файла: чтение в его кодировке, строки, позиция в тексте (`Cursor`), замена, снимок
+//! для записи.
 
 use std::{
     borrow::Cow,
     collections::VecDeque,
-    fs::File,
-    io::{self, BufReader},
+    io,
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -12,7 +12,7 @@ use std::{
 
 use ropey::{Rope, RopeSlice};
 
-use crate::word::is_word;
+use crate::{encoding::Encoding, word::is_word};
 
 static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
@@ -46,6 +46,8 @@ pub struct Buffer {
     pub(crate) line_break: &'static str,
     /// Файл прочитан как текст; иначе текст пуст и не правится.
     pub(crate) supported: bool,
+    /// Кодировка, в которой текст пишется на диск.
+    pub(crate) encoding: Encoding,
     /// Оценка сверху длины самой длинной строки, см. `longest_line`.
     longest: usize,
     /// Номер текста: свой у каждого прочитанного текста и у каждой его правки.
@@ -55,11 +57,18 @@ pub struct Buffer {
 }
 
 impl Buffer {
-    /// Читает файл. Файл не в UTF-8 открывается без текста: см. `is_supported`.
+    /// Читает файл в кодировке, найденной по его байтам (`encoding::decode`).
     pub fn open(path: &Path) -> io::Result<Self> {
-        let read = Rope::from_reader(BufReader::new(File::open(path)?));
-        let supported = !matches!(&read, Err(error) if error.kind() == io::ErrorKind::InvalidData);
-        let text = if supported { read? } else { Rope::new() };
+        Self::open_in(path, None)
+    }
+
+    /// Читает файл в кодировке `wanted`, если байты в ней читаются, иначе - как `open`. Файл,
+    /// не похожий на текст, открывается без текста: см. `is_supported`.
+    pub fn open_in(path: &Path, wanted: Option<Encoding>) -> io::Result<Self> {
+        let decoded = crate::encoding::decode(&std::fs::read(path)?, wanted);
+        let supported = decoded.is_some();
+        let (text, encoding) = decoded.unwrap_or((String::new(), Encoding::UTF8));
+        let text = Rope::from_str(&text);
         let first = text.line(0);
         let end = |back: usize| first.len_chars().checked_sub(back).map(|at| first.char(at));
         let line_break = match (end(2), end(1)) {
@@ -75,6 +84,7 @@ impl Buffer {
             text,
             line_break,
             supported,
+            encoding,
             changes: VecDeque::new(),
         })
     }
@@ -86,16 +96,22 @@ impl Buffer {
             text: Rope::new(),
             line_break: "\n",
             supported: false,
+            encoding: Encoding::UTF8,
             longest: 0,
             revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
             changes: VecDeque::new(),
         }
     }
 
-    /// Тот же ли текст у `other`: знаки и перевод строки.
+    /// Тот же ли текст у `other`: знаки, перевод строки и кодировка.
     pub fn same_text(&self, other: &Buffer) -> bool {
-        (self.supported, self.line_break) == (other.supported, other.line_break)
+        (self.supported, self.line_break, self.encoding)
+            == (other.supported, other.line_break, other.encoding)
             && self.text == other.text
+    }
+
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
     }
 
     /// Прочитан ли файл как текст. Текст неподдерживаемого файла пуст и не правится,
@@ -152,6 +168,7 @@ impl Buffer {
         Snapshot {
             path: self.path.clone(),
             text: self.text.clone(),
+            encoding: self.encoding,
             revision: self.revision,
         }
     }
@@ -298,6 +315,7 @@ fn longest<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
 pub struct Snapshot {
     pub(crate) path: PathBuf,
     pub(crate) text: Rope,
+    pub(crate) encoding: Encoding,
     revision: u64,
 }
 
@@ -311,8 +329,19 @@ impl Snapshot {
         &self.path
     }
 
-    pub fn write_to(&self, writer: impl io::Write) -> io::Result<()> {
-        self.text.write_to(writer)
+    /// Пишет текст в кодировке файла; знак, которого в ней нет, - ошибка, см.
+    /// `unencodable`.
+    pub fn write_to(&self, mut writer: impl io::Write) -> io::Result<()> {
+        self.encoding.write(self.text.chunks(), &mut writer)
+    }
+
+    /// Первый знак текста, которого нет в кодировке файла: такой текст в ней не записать.
+    pub fn unencodable(&self) -> Option<char> {
+        self.encoding.unencodable(self.text.chunks())
+    }
+
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
     }
 
     pub fn text(&self) -> String {
@@ -426,6 +455,61 @@ pub(crate) mod tests {
     #[test]
     fn missing_file_is_an_error() {
         assert!(Buffer::open(Path::new("/nonexistent/pepe")).is_err());
+    }
+
+    /// Буфер файла с байтами `bytes`.
+    fn of_bytes(name: &str, bytes: &[u8]) -> Buffer {
+        let path = std::env::temp_dir().join(format!("pepe-core-{}-{name}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let buffer = Buffer::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        buffer
+    }
+
+    fn written(snapshot: &Snapshot) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        snapshot.write_to(&mut bytes).unwrap();
+
+        bytes
+    }
+
+    #[test]
+    fn cp1251_and_utf16_with_a_mark_are_written_back_byte_for_byte() {
+        // "Привет, мир\r\nвторая" в windows-1251.
+        let mut cp1251 = b"\xcf\xf0\xe8\xe2\xe5\xf2, \xec\xe8\xf0\r\n".to_vec();
+        cp1251.extend(b"\xe2\xf2\xee\xf0\xe0\xff");
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend("Привет\nмир".encode_utf16().flat_map(u16::to_le_bytes));
+        for (name, bytes, encoding) in [
+            ("cp1251", cp1251, "windows-1251"),
+            ("utf16", utf16, "UTF-16LE BOM"),
+        ] {
+            let buffer = of_bytes(name, &bytes);
+            assert!(buffer.is_supported());
+            assert_eq!(buffer.encoding().name(), encoding);
+            assert_eq!(buffer.line(0, 0..6), "Привет");
+            assert_eq!(written(&buffer.snapshot()), bytes, "{name}");
+        }
+    }
+
+    #[test]
+    fn edit_in_cp1251_is_written_in_cp1251_and_a_sign_outside_it_is_found() {
+        let cp1251 = Encoding::named("windows-1251").unwrap();
+        let text = "Съешь же ещё этих мягких французских булок";
+        let mut bytes = Vec::new();
+        cp1251.write([text].into_iter(), &mut bytes).unwrap();
+        let mut buffer = of_bytes("cp1251-edit", &bytes);
+        assert_eq!(buffer.encoding(), cp1251);
+        buffer.replace(0..0, "я");
+        assert_eq!(
+            written(&buffer.snapshot()),
+            [&[0xff], bytes.as_slice()].concat()
+        );
+        assert_eq!(buffer.snapshot().unencodable(), None);
+        buffer.replace(0..0, "✓");
+        assert_eq!(buffer.snapshot().unencodable(), Some('✓'));
+        assert!(buffer.snapshot().write_to(Vec::new()).is_err());
     }
 
     #[test]

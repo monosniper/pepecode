@@ -1,5 +1,6 @@
-//! Модальные окошки: несохранённые правки при закрытии вкладок и окна, удаление в корзину;
-//! клавиши и нажатия всех окошек, включая вопрос о файле на диске.
+//! Модальные окошки: несохранённые правки при закрытии вкладок и окна, удаление в корзину,
+//! перечитать файл с правками в другой кодировке, знак вне кодировки файла при записи; клавиши
+//! и нажатия всех окошек, включая вопрос о файле на диске.
 
 use std::{
     path::{Path, PathBuf},
@@ -60,7 +61,22 @@ pub(crate) enum Kind {
     Taken(Transfer, bool),
     /// Несохранённые правки, найденные после сбоя: восстановить или отбросить.
     Rescued(Vec<crate::project::rescue_files::Rescued>),
+    /// Перечитать файл с несохранёнными правками в кодировке.
+    Reread(PathBuf, pepe_core::Encoding),
+    /// Знака нет в кодировке файла: сохранить в UTF-8 или вернуться к правке.
+    Unencodable(Unencodable),
 }
+
+/// Файл, который не записан: знака `sign` нет в его кодировке `encoding`.
+pub(crate) struct Unencodable {
+    pub(crate) path: PathBuf,
+    pub(crate) sign: char,
+    pub(crate) encoding: pepe_core::Encoding,
+}
+
+/// Кнопки окошек с отменой слева: отмена и действие.
+const BACK: usize = 0;
+const GO: usize = 1;
 
 /// Кнопки окошка правок после сбоя.
 const DROP_RESCUED: usize = 0;
@@ -239,6 +255,7 @@ impl Modal {
             Kind::Trash(..) => (0, 2, Some(0)),
             Kind::Taken(transfer, _) => (usize::from(transfer.left() > 1), 3, Some(ABORT)),
             Kind::Rescued(_) => (0, 2, None),
+            Kind::Reread(..) | Kind::Unencodable(_) => (0, 2, Some(BACK)),
         }
     }
 
@@ -313,6 +330,38 @@ impl Modal {
                     focus: self.focus,
                 }
             }
+            Kind::Reread(path, encoding) => View {
+                width: 480.0,
+                warning: true,
+                title: Phrase::RereadIn(&encoding.name()).to_string(),
+                close: true,
+                name: crate::infra::util::name(path),
+                text: t(Text::RereadLosesEdits),
+                checks: Vec::new(),
+                buttons: vec![
+                    (t(Text::Cancel).into(), Role::Secondary),
+                    (t(Text::Reread).into(), Role::Primary),
+                ],
+                focus: self.focus,
+            },
+            Kind::Unencodable(asked) => View {
+                width: 520.0,
+                warning: true,
+                title: Phrase::NotInEncoding {
+                    sign: asked.sign,
+                    encoding: &asked.encoding.name(),
+                }
+                .to_string(),
+                close: true,
+                name: crate::infra::util::name(&asked.path),
+                text: t(Text::UnencodableHint),
+                checks: Vec::new(),
+                buttons: vec![
+                    (t(Text::Cancel).into(), Role::Secondary),
+                    (t(Text::SaveInUtf8).into(), Role::Primary),
+                ],
+                focus: self.focus,
+            },
             Kind::Rescued(found) => {
                 let count = found.len();
                 let names: Vec<String> = (found.iter())
@@ -364,6 +413,16 @@ impl App {
     /// Окошко о первом занятом месте переноса или копирования `transfer`.
     pub(crate) fn ask_taken(&mut self, transfer: Transfer) {
         self.open_modal(Kind::Taken(transfer, false), Focus::Button(BOTH));
+    }
+
+    /// Окошко: перечитать файл `path` с правками в кодировке `encoding`.
+    pub(crate) fn ask_reread(&mut self, path: PathBuf, encoding: pepe_core::Encoding) {
+        self.open_modal(Kind::Reread(path, encoding), Focus::Button(GO));
+    }
+
+    /// Окошко о знаке, которого нет в кодировке файла.
+    pub(crate) fn ask_unencodable(&mut self, asked: Unencodable) {
+        self.open_modal(Kind::Unencodable(asked), Focus::Button(GO));
     }
 
     /// Окошко правок, найденных после сбоя.
@@ -491,6 +550,11 @@ impl App {
             Kind::Rescued(found) if button == RESTORE => self.restore(found),
             Kind::Rescued(_) if button == DROP_RESCUED => self.discard_rescued(),
             Kind::Rescued(_) => {}
+            Kind::Reread(path, encoding) if button == GO => self.reread(path, encoding),
+            Kind::Unencodable(asked) if button == GO => {
+                self.save_in(asked.path, pepe_core::Encoding::UTF8);
+            }
+            Kind::Reread(..) | Kind::Unencodable(_) => {}
             Kind::Taken(mut transfer, all) => {
                 let take = match button {
                     REPLACE => Take::Replace,

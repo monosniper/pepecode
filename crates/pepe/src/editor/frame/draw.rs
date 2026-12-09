@@ -476,6 +476,7 @@ impl App {
                 .filter(|_| status_input)
                 .map(|prompt| prompt.field.input()),
             items: &status.items,
+            encoding: status.encoding,
             served: status.served,
             position: &status.position,
         };

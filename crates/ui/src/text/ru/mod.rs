@@ -402,5 +402,11 @@ done
         Text::SvgNoSize => "нет размеров: width и height или viewBox",
         Text::SvgTooLarge => "растр SVG не помещается в память",
         Text::SvgNotParsed => "SVG не разбирается",
+        Text::RereadInEncoding => "Перечитать в кодировке…",
+        Text::SaveInEncoding => "Сохранить в кодировке…",
+        Text::Reread => "Перечитать",
+        Text::RereadLosesEdits => "перечитается с диска: несохранённые правки пропадут",
+        Text::SaveInUtf8 => "Сохранить в UTF-8",
+        Text::UnencodableHint => "не записан: сохранить его в UTF-8 или вернуться к правке",
     }
 }

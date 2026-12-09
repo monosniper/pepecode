@@ -337,6 +337,7 @@ mod tests {
             other: None,
             share: None,
             hidden: false,
+            encodings: Default::default(),
         });
         app.show(a);
         app.show(b);
@@ -361,6 +362,7 @@ mod tests {
             other: None,
             share: None,
             hidden: false,
+            encodings: Default::default(),
         });
         app.show(c);
         app.show(b);

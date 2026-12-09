@@ -115,6 +115,7 @@ impl App {
             paint::Target::Link(index) => return self.open_link(index),
             paint::Target::Modal(spot) => return self.modal_click(spot, event_loop),
             paint::Target::Notice => return self.notice_click(),
+            paint::Target::Encoding => return self.encoding_menu(),
             _ => {}
         }
         match self.mouse.zone {

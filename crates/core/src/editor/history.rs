@@ -18,8 +18,11 @@ pub(super) struct Edit {
 }
 
 impl Editor {
-    /// Отличается ли текст от записанного на диск.
+    /// Отличается ли текст или его кодировка от записанного на диск.
     pub fn is_dirty(&self) -> bool {
+        if self.buffer.encoding != self.written_in {
+            return true;
+        }
         let state = self.state();
         if state == self.saved {
             return false;
@@ -72,14 +75,17 @@ impl Editor {
 
     /// Записано состояние `state`; возвращает, сменилось ли записанное.
     pub(super) fn saved(&mut self, state: u64) -> bool {
-        self.written = match self.taken.take() {
-            Some((taken, text)) if taken == state => Some(text),
-            _ if state == self.state() => Some(self.buffer.text.clone()),
-            _ => None,
+        let encoding = self.buffer.encoding;
+        let (written, written_in) = match self.taken.take() {
+            Some((taken, text, encoding)) if taken == state => (Some(text), encoding),
+            _ if state == self.state() => (Some(self.buffer.text.clone()), encoding),
+            _ => (None, encoding),
         };
+        self.written = written;
         self.compared.set(None);
+        let recoded = std::mem::replace(&mut self.written_in, written_in) != written_in;
 
-        std::mem::replace(&mut self.saved, state) != state
+        (std::mem::replace(&mut self.saved, state) != state) | recoded
     }
 
     /// Было ли у этого текста состояние `state`: исходное или после одной из правок в стопках.
@@ -291,5 +297,20 @@ mod tests {
         editor.apply(Command::Undo);
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "fn a() {\n    x\n}\n");
+    }
+
+    #[test]
+    fn other_encoding_is_an_edit_until_written() {
+        let mut editor = Editor::new(buffer("encode", "а"));
+        let cp1251 = crate::encoding::Encoding::named("windows-1251").unwrap();
+        assert!(editor.apply(Command::Encode(cp1251)));
+        assert!(editor.is_dirty());
+        let state = editor.state();
+        editor.snapshot();
+        assert!(editor.apply(Command::Saved(state)));
+        assert!(!editor.is_dirty());
+        assert!(!editor.apply(Command::Encode(cp1251)));
+        editor.apply(Command::Encode(crate::encoding::Encoding::UTF8));
+        assert!(editor.is_dirty());
     }
 }
