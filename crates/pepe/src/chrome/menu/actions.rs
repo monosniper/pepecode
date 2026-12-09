@@ -192,7 +192,7 @@ impl App {
 
     /// Строки меню проекта: недавние проекты, кроме текущего, и выбор папки.
     pub(crate) fn project_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
-        let root = self.tree.root();
+        let root = self.files.tree().root();
         let recent = self
             .session
             .recent
@@ -291,14 +291,18 @@ impl App {
         let paint::Target::Row(row) = self.mouse.hot else {
             return;
         };
-        let Some(node) = self.tree.nodes().get(row).filter(|_| !self.find.listing) else {
+        let Some(node) = self
+            .files
+            .tree()
+            .nodes()
+            .get(row)
+            .filter(|_| !self.find.listing)
+        else {
             return;
         };
         let file = !node.dir;
         // Строка среди выделенных оставляет выделение: пункты - о нём.
-        if !self.tree.is_marked(row) {
-            self.tree.select(row);
-        }
+        self.files.aim(row);
         self.focus(true);
         let clip = self.file_ops.clip.is_some();
         let actions: Vec<TreeAction> = [

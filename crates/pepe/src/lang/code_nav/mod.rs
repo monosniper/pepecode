@@ -233,7 +233,7 @@ impl App {
             Err(failure) => return self.fail(failure),
         };
         let (places, hidden) = match method {
-            Places::Implementation => own_places(places, &file, self.tree.root()),
+            Places::Implementation => own_places(places, &file, self.files.tree().root()),
             _ => (places, 0),
         };
         if places.is_empty() && hidden > 0 {
@@ -528,7 +528,7 @@ mod tests {
     fn php_tab(text: &str, column: usize) -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
         let root = app.tabs[0].buffer().path().parent().unwrap().to_owned();
-        app.tree = pepe_core::Tree::new(root);
+        app.files.open_project(root);
         let cursor = Cursor { line: 1, column };
         app.tabs[0].apply(pepe_core::Command::Place {
             cursor,
@@ -542,8 +542,8 @@ mod tests {
     fn missing_namespace_dir_leaves_tree_and_tells_at_cursor() {
         let mut app = php_tab("<?php\nnamespace Nope\\Here;\n", 11);
         app.follow_link();
-        assert!(app.tree.nodes().is_empty() && app.tree.selected().is_none());
-        assert!(app.session.unfold.is_empty() && app.session.seek.is_none());
+        assert!(app.files.tree().nodes().is_empty() && app.files.tree().selected().is_none());
+        assert!(app.files.pending().0.is_empty() && app.files.pending().1.is_none());
         assert_eq!(
             app.defs.told.as_ref().map(|told| told.text.as_ref()),
             Some(NOTHING)
@@ -570,21 +570,22 @@ mod tests {
     #[test]
     fn found_namespace_dir_is_shown_in_tree() {
         let mut app = php_tab("<?php\nnamespace Crm\\Bots\\Model;\n", 15);
-        let root = app.tree.root().to_owned();
+        let root = app.files.tree().root().to_owned();
         std::fs::create_dir_all(root.join("Crm/Bots/Model")).unwrap();
         app.split.panel = 0.0;
         app.follow_link();
         let bots = root.join("Crm/Bots");
         assert!(app.split.panel > 0.0 && app.defs.told.is_none());
-        assert_eq!(app.session.seek.as_ref(), Some(&bots));
+        assert_eq!(app.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
-        assert!(!app.browsing && app.session.found.as_ref() == Some(&bots));
+        assert!(!app.files.browsing() && app.files.found() == Some(bots.as_path()));
         app.focus(true);
-        assert!(app.session.found.is_none());
+        assert!(app.files.found().is_none());
         assert!(
-            app.session.unfold.contains(&bots) && app.session.unfold.contains(&root.join("Crm"))
+            app.files.pending().0.contains(&bots)
+                && app.files.pending().0.contains(&root.join("Crm"))
         );
-        assert!(!app.session.unfold.contains(&root.join("Crm/Bots/Model")));
+        assert!(!app.files.pending().0.contains(&root.join("Crm/Bots/Model")));
     }
 
     #[test]

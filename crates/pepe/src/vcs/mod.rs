@@ -159,7 +159,7 @@ impl App {
         if !self.has_project() || self.review.base.is_some() {
             return;
         }
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         proxy.spawn(move || {
             let head = git::run(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL)
                 .unwrap_or_default();
@@ -248,7 +248,7 @@ impl App {
         if self.is_dirty() {
             return self.say(t(Text::SaveBeforeBranch).into());
         }
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         self.begin(Work::Switching);
         proxy.spawn(move || {
             // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
@@ -278,7 +278,7 @@ impl App {
         if self.busy.has(Work::Branching) {
             return;
         }
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         self.begin(Work::Branching);
         crate::infra::guard::spawn("ветки", move || {
             let known = [
@@ -342,7 +342,9 @@ impl App {
         {
             return self.say(Phrase::BadBranchName(&name).to_string());
         }
-        let root = self.has_project().then(|| self.tree.root().to_owned());
+        let root = self
+            .has_project()
+            .then(|| self.files.tree().root().to_owned());
         let proxy = self.proxy.clone();
         self.begin(Work::Viewing);
         self.review.viewing = Some(0);
@@ -360,7 +362,7 @@ impl App {
             return;
         };
         self.review.listing_review = list;
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         proxy.spawn(move || {
             let range = [
                 "diff",
@@ -382,7 +384,7 @@ impl App {
     /// Файлы, изменённые от ревизии просмотра: в дереве они и их каталоги помечаются цветом,
     /// а список встаёт в панель, если его просили.
     pub(crate) fn reviewed(&mut self, hits: Vec<Hit>) {
-        let root = self.tree.root();
+        let root = self.files.tree().root();
         let inside = |hit: &Hit| {
             let above = (hit.path().into_iter())
                 .flat_map(Path::ancestors)

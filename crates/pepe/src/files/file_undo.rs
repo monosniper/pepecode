@@ -267,7 +267,7 @@ mod tests {
     use super::*;
     use crate::app::Event;
     use crate::infra::util::TempDir;
-    use pepe_core::{Buffer, Command, Editor, Entry, Tree};
+    use pepe_core::{Buffer, Command, Editor, Entry};
     use std::sync::mpsc::Receiver;
 
     /// Проект во временной папке: папка `box/` и файл `a.rs`, открытый во вкладке.
@@ -276,12 +276,13 @@ mod tests {
         fs::create_dir(dir.join("box")).unwrap();
         fs::write(dir.join("a.rs"), "a").unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.tree = Tree::new(dir.to_path_buf());
+        app.files.open_project(dir.to_path_buf());
         let entry = |name: &str, dir| Entry {
             name: name.into(),
             dir,
         };
-        app.tree
+        app.files
+            .tree
             .list(&dir, vec![entry("box", true), entry("a.rs", false)]);
         app.tabs
             .push(Editor::new(Buffer::open(&dir.join("a.rs")).unwrap()));

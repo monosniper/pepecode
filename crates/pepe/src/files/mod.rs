@@ -7,3 +7,6 @@ pub(crate) mod file_undo;
 pub(crate) mod files_panel;
 pub(crate) mod save;
 pub(crate) mod save_and_close;
+mod state;
+
+pub(crate) use state::Files;

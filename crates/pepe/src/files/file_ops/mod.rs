@@ -51,8 +51,8 @@ impl App {
     /// попадает сделанное вне его: в терминале, другой программой, агентом.
     pub(crate) fn sync(&mut self) {
         if self.has_project() {
-            let open = self.tree.nodes().iter().filter(|node| node.open);
-            let dirs = std::iter::once(self.tree.root().to_owned())
+            let open = self.files.tree.nodes().iter().filter(|node| node.open);
+            let dirs = std::iter::once(self.files.tree.root().to_owned())
                 .chain(open.map(|node| node.path.clone()))
                 .collect();
             self.list_all(dirs);
@@ -119,9 +119,10 @@ impl App {
     /// несохранёнными правками не удаляется.
     pub(crate) fn trash(&mut self) {
         let node = self
+            .files
             .tree
             .selected()
-            .and_then(|row| self.tree.nodes().get(row));
+            .and_then(|row| self.files.tree.nodes().get(row));
         let Some((path, name, dir)) =
             node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
         else {
@@ -159,9 +160,10 @@ impl App {
     /// Читает заново ближайший показанный в дереве каталог над `path`: после создания,
     /// переименования или удаления. Новые промежуточные каталоги лежат под ним.
     fn relist(&mut self, path: &Path) {
-        let root = self.tree.root();
+        let root = self.files.tree.root();
         let shown = |dir: &Path| {
-            dir == root || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
+            dir == root
+                || (self.files.tree.nodes().iter()).any(|node| node.open && node.path == dir)
         };
         let nearest = (path.ancestors().skip(1))
             .take_while(|dir| dir.starts_with(root))
@@ -184,7 +186,7 @@ impl App {
                 self.file_ops.history.record(what, undo);
                 self.close_name();
                 self.relist(&path);
-                self.tree.choose(path.clone());
+                self.files.tree.choose(path.clone());
                 if !dir {
                     self.go(path, None);
                 }
@@ -219,7 +221,8 @@ impl App {
                 if !pairs.is_empty() && self.find.asking(&[Ask::File]) {
                     self.index();
                 }
-                self.tree
+                self.files
+                    .tree
                     .choose_all(pairs.into_iter().map(|(_, new)| new).collect());
                 match failed.is_empty() {
                     true => self.close_name(),
@@ -260,11 +263,11 @@ impl App {
         if let Some(watcher) = &mut self.watcher {
             watcher.moved(old, new);
         }
-        let opened = (self.tree.nodes().iter())
+        let opened = (self.files.tree.nodes().iter())
             .filter(|node| node.open)
             .filter_map(|node| moved(&node.path, old, new));
-        self.session.unfold.extend(opened);
-        self.tree.moved(old, new);
+        self.files.unfold.extend(opened);
+        self.files.tree.moved(old, new);
         // Найденное в панели ведёт к новому пути.
         for hit in &mut self.find.hits {
             if let crate::search::prompt::Aim::File { path, .. } = &mut hit.aim
@@ -388,12 +391,12 @@ mod tests {
     /// Окно с проектом `/p`: каталог `src/` и файл `a.rs`.
     pub(super) fn project() -> App {
         let (mut app, _events) = crate::app::tests::headless();
-        app.tree = pepe_core::Tree::new(PathBuf::from("/p"));
+        app.files.open_project(PathBuf::from("/p"));
         let entries = ["src/", "a.rs"].map(|name| pepe_core::Entry {
             name: name.trim_end_matches('/').into(),
             dir: name.ends_with('/'),
         });
-        app.tree.list(Path::new("/p"), entries.into());
+        app.files.tree.list(Path::new("/p"), entries.into());
 
         app
     }
@@ -401,9 +404,9 @@ mod tests {
     #[test]
     fn made_file_opens_and_takes_the_keys_from_the_tree() {
         let mut app = project();
-        app.browsing = true;
+        app.files.browsing = true;
         app.filed(Filed::Made(PathBuf::from("/p/new.rs"), false, Vec::new()));
-        assert!(!app.browsing);
+        assert!(!app.files.browsing);
     }
 
     #[test]

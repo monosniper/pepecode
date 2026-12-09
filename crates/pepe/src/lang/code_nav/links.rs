@@ -32,7 +32,7 @@ impl App {
         let Some(namespace) = namespace else {
             return self.define(Places::Definition, None);
         };
-        match namespace_dir(self.tree.root(), file, &namespace) {
+        match namespace_dir(self.files.tree().root(), file, &namespace) {
             Some(dir) => self.show_in_tree(dir),
             None => self.nav_tip(NOTHING),
         }

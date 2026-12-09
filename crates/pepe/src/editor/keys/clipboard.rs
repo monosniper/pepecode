@@ -88,7 +88,7 @@ impl App {
             // вслепую, а найденные вхождения устарели бы.
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
-                    && !self.browsing
+                    && !self.files.browsing()
                     && (self.find.prompt.is_none() || self.peeking()) =>
             {
                 let command = match asked.3 {

@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Cursor, Editor, Tree};
+use pepe_core::{Cursor, Editor};
 use softbuffer::Surface;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
@@ -128,13 +128,9 @@ pub(crate) struct App {
     pub(crate) opener: Option<(toggle_buttons::Source, toggle_buttons::Opened)>,
     /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
     pub(crate) usages_hidden: u8,
-    /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
-    pub(crate) tree: Tree,
+    /// Панель файлов: дерево проекта, фокус клавиш, прокрутка, протяжка строк.
+    pub(crate) files: crate::files::Files,
     pub(crate) split: Split,
-    /// Ширина, с которой спрятанная панель покажется снова.
-    pub(crate) kept: f32,
-    /// Клавиши принимает панель файлов, а не редактор.
-    pub(crate) browsing: bool,
     /// Верхний видимый ряд вкладок.
     pub(crate) tab_top: usize,
     /// Путь пальцев над вкладками, ещё не набравший на ряд.
@@ -145,8 +141,6 @@ pub(crate) struct App {
     /// Показанная вкладка другой панели, которую листают доезды `scroller` и `sideways`;
     /// `None` - вкладка с клавишами.
     pub(crate) rolled: Option<usize>,
-    /// Доезд и инерция прокрутки дерева файлов.
-    pub(crate) tree_glide: Scroller,
     /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
     pub(crate) shown: f64,
     /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
@@ -214,7 +208,7 @@ impl App {
             panes: Default::default(),
             opener: None,
             usages_hidden: 0,
-            tree: Tree::new(PathBuf::new()),
+            files: Default::default(),
             split: Split {
                 panel: 0.0,
                 project: false,
@@ -230,14 +224,11 @@ impl App {
                 other_rows: 1,
                 other_viewer: false,
             },
-            kept: PANEL_WIDTH,
-            browsing: false,
             tab_top: 0,
             tabs_drag: 0.0,
             scroller: Scroller::new(Instant::now()),
             sideways: Scroller::new(Instant::now()),
             rolled: None,
-            tree_glide: Scroller::new(Instant::now()),
             shown: 0.0,
             scrolled: None,
             focused: false,

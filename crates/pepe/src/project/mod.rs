@@ -11,8 +11,6 @@ use std::{
     process::Command,
 };
 
-use pepe_core::Tree;
-
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
@@ -24,7 +22,7 @@ const RECENT: usize = 20;
 
 impl App {
     pub(crate) fn has_project(&self) -> bool {
-        !self.tree.root().as_os_str().is_empty()
+        !self.files.tree().root().as_os_str().is_empty()
     }
 
     /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
@@ -75,9 +73,8 @@ impl App {
             watcher.watch(&root);
         }
         self.find.forget_project();
-        self.tree = Tree::new(root.clone());
-        self.tree_glide.stop();
-        (self.split.panel, self.split.project) = (self.kept, true);
+        self.files.open_project(root.clone());
+        (self.split.panel, self.split.project) = (self.files.hidden_width(), true);
         self.list(root.clone(), false);
         self.session.session_read = false;
         self.recall_session();
@@ -102,7 +99,7 @@ impl App {
         let Some(index) = recent.iter().position(|(path, _)| path == root) else {
             return;
         };
-        if root == self.tree.root() {
+        if root == self.files.tree().root() {
             return;
         }
         recent.remove(index);
@@ -139,7 +136,13 @@ impl App {
     /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
     /// просматривается. Без проекта кнопок нет.
     pub(crate) fn heading(&self) -> (String, String) {
-        let Some(name) = self.tree.root().file_name().filter(|_| self.has_project()) else {
+        let Some(name) = self
+            .files
+            .tree()
+            .root()
+            .file_name()
+            .filter(|_| self.has_project())
+        else {
             return (String::new(), String::new());
         };
         let branch = match (&self.review.label, self.review.base.is_some()) {
@@ -152,7 +155,7 @@ impl App {
 
     /// Заголовок окна: имя каталога проекта.
     pub(crate) fn title(&self) -> String {
-        match self.tree.root().file_name() {
+        match self.files.tree().root().file_name() {
             Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
             None => "PepeCode".into(),
         }
@@ -345,7 +348,7 @@ mod tests {
         // Меню проекта: Delete и крестик строки, меню остаётся открытым со своими строками.
         for delete in [true, false] {
             let mut app = welcome();
-            app.tree = Tree::new(PathBuf::from("/x"));
+            app.files.open_project(PathBuf::from("/x"));
             let (rows, projects) = app.project_rows();
             let mut menu = crate::chrome::menu::Menu::new(
                 (0.0, 0.0),
@@ -371,10 +374,10 @@ mod tests {
     #[test]
     fn current_project_stays_and_last_row_passes_the_pick_up() {
         let mut app = welcome();
-        app.tree = Tree::new(PathBuf::from("/b"));
+        app.files.open_project(PathBuf::from("/b"));
         app.forget_recent(Path::new("/b"));
         assert_eq!(listed(&app).len(), 3);
-        app.tree = Tree::new(PathBuf::new());
+        app.files.open_project(PathBuf::new());
         app.session.picked = 3;
         app.forget_recent(Path::new("/c"));
         assert_eq!(app.session.picked, 2);

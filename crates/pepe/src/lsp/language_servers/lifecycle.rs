@@ -88,7 +88,7 @@ impl App {
         {
             return;
         }
-        let root = self.tree.root();
+        let root = self.files.tree().root();
         // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
         // сборки и процедурные макросы.
         let options = match (module == Language::Rust.module(), &self.review.base) {
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn server_that_stops_at_once_waits_for_ctrl_b() {
         let (mut app, events) = crate::app::tests::with_tab("stops.php", "<?php\n");
-        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         let command: lsp::Program = vec!["true".into()];
         app.lsp.provided.insert(php, command.clone());
@@ -277,7 +277,7 @@ mod tests {
     #[test]
     fn server_refusing_to_start_waits_for_ctrl_b() {
         let (mut app, _events) = crate::app::tests::with_tab("refuses.php", "<?php\n");
-        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         let command: lsp::Program = vec!["cat".into()];
         app.lsp.provided.insert(php, command.clone());
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn failed_preparation_waits_for_ctrl_b() {
         let (mut app, _events) = crate::app::tests::with_tab("failed.php", "<?php\n");
-        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         // Своя команда: подготовка ничего не ставит.
         app.settings.servers[php] = "true".into();

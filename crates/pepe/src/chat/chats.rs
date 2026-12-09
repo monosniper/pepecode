@@ -46,12 +46,15 @@ impl App {
 
                 (
                     buffer.path().to_owned(),
-                    root.unwrap_or_else(|| self.tree.root().to_owned()),
+                    root.unwrap_or_else(|| self.files.tree().root().to_owned()),
                 )
             }
             None => {
                 let (script, root) = match chat::session() {
-                    Ok(id) => (home.join(format!("{id}.md")), self.tree.root().to_owned()),
+                    Ok(id) => (
+                        home.join(format!("{id}.md")),
+                        self.files.tree().root().to_owned(),
+                    ),
                     Err(error) => return self.fail(error),
                 };
                 let title = format!("{}{}\n", chat::TITLE, root.display());

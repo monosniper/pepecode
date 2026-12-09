@@ -51,7 +51,7 @@ impl App {
         });
         match crate::platform::Watcher::start(proxy) {
             Ok(mut watcher) => {
-                watcher.watch(self.tree.root());
+                watcher.watch(self.files.tree().root());
                 self.watcher = Some(watcher);
             }
             Err(error) => log!("слежка за диском не запущена: {error}"),
@@ -183,7 +183,7 @@ impl App {
             .map(|editor| editor.buffer().path().to_owned());
         log!(
             "событие пропущено: проект {}, файл {}",
-            self.tree.root().display(),
+            self.files.tree().root().display(),
             file.map_or("нет".into(), |file| file.display().to_string())
         );
         // Паника внутри спасения не мешает остальному.
@@ -211,22 +211,7 @@ impl App {
         }
         match event {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
-            Event::Listed(dir, Ok(entries), _) => {
-                // Каталог свернули, пока он читался: дерево не изменилось.
-                let Some(unread) = self.tree.list(&dir, entries) else {
-                    return;
-                };
-                for dir in unread {
-                    self.list(dir, true);
-                }
-                // Показанный каталог отслеживается: его изменения сразу попадают в дерево.
-                self.watch(&dir);
-                self.unfold();
-                // Строк могло стать меньше, чем над областью просмотра дерева.
-                self.tree_glide.stop();
-                self.tree.scroll(0.0, self.tree_page());
-                self.seek_in_tree();
-            }
+            Event::Listed(dir, Ok(entries), _) => self.dir_listed(dir, entries),
             Event::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
             Event::Listed(_, Err(message), _) | Event::Failed(message) => {
                 return self.fail(message);
@@ -600,7 +585,6 @@ pub(crate) mod tests {
     use pepe_core::Buffer;
     use pepe_core::Cursor;
     use pepe_core::Editor;
-    use pepe_core::Tree;
 
     /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
     pub(crate) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
@@ -650,7 +634,7 @@ pub(crate) mod tests {
     fn project_switch_forgets_search_and_files() {
         let (mut app, _events) = headless();
         let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
-        app.tree = Tree::new(old.clone());
+        app.files.open_project(old.clone());
         app.files(&old, vec!["a.php".into()], false);
         assert_eq!(app.find.files.len(), 1);
         app.find.listing = true;
@@ -658,7 +642,7 @@ pub(crate) mod tests {
         app.find.peek_at = Some((old.join("a.php"), start, start));
         let ranked = app.find.ranked;
         app.find.forget_project();
-        app.tree = Tree::new(new.clone());
+        app.files.open_project(new.clone());
         assert!(app.find.files.is_empty() && app.find.hits.is_empty());
         assert!(!app.find.listing && app.find.peek_at.is_none());
         assert!(app.find.ranked > ranked);

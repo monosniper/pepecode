@@ -81,7 +81,9 @@ impl App {
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());
 
-        text && !self.browsing && self.setup.shown.is_none() && (!self.grepping() || self.peeking())
+        text && !self.files.browsing()
+            && self.setup.shown.is_none()
+            && (!self.grepping() || self.peeking())
     }
 
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
@@ -172,12 +174,7 @@ impl App {
             gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
         gliding |= self.glide_setup(now);
-        let tree = &mut self.tree;
-
-        gliding
-            | self
-                .tree_glide
-                .glide(now, |lines| tree.scroll(lines, tree_page))
+        gliding | self.files.glide(now, tree_page)
     }
 }
 

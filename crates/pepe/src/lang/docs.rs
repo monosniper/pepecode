@@ -65,7 +65,8 @@ impl App {
             Language::TypeScript,
             Language::Tsx,
         ];
-        let library = pepe_core::foreign(self.tabs[index].buffer().path(), self.tree.root());
+        let library =
+            pepe_core::foreign(self.tabs[index].buffer().path(), self.files.tree().root());
 
         library && (self.language(index)).is_some_and(|language| languages.contains(&language))
     }
@@ -166,7 +167,7 @@ impl App {
 mod tests {
     use std::path::PathBuf;
 
-    use pepe_core::{Cursor, Motion, Tree};
+    use pepe_core::{Cursor, Motion};
 
     use super::*;
     use crate::{
@@ -179,7 +180,7 @@ mod tests {
     /// Вкладка библиотечного файла (вне проекта) с оформленным докблоком строк 3-7.
     fn library() -> App {
         let (mut app, _events) = with_tab("lib.php", SOURCE);
-        app.tree = Tree::new(PathBuf::from("/project"));
+        app.files.open_project(PathBuf::from("/project"));
         app.lay_docs(0, 600, 1.0);
 
         app
@@ -277,7 +278,8 @@ mod tests {
         let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
         let (mut app, _events) = with_tab("links.php", source);
         // Корень проекта - существующий каталог: в нём запускается языковой сервер.
-        app.tree = Tree::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        app.files
+            .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         app.lay_docs(0, 600, 1.0);
         let block = app.known[app.tabs[0].buffer().path()].docs.blocks[0].clone();
         let editor = &app.tabs[0];
@@ -317,7 +319,7 @@ mod tests {
     fn project_files_keep_their_docblocks_as_text() {
         let (mut app, _events) = with_tab("own.php", SOURCE);
         let path = app.tabs[0].buffer().path().to_owned();
-        app.tree = Tree::new(path.parent().unwrap().to_owned());
+        app.files.open_project(path.parent().unwrap().to_owned());
         app.lay_docs(0, 600, 1.0);
         assert!(app.tabs[0].folds().is_empty());
         assert_eq!(app.docs_shown_raw(), None);

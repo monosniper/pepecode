@@ -349,7 +349,7 @@ impl App {
             self.find.grep.latest.current(),
         );
         let (root, proxy, latest) = (
-            self.tree.root().to_owned(),
+            self.files.tree().root().to_owned(),
             self.proxy.clone(),
             self.find.grep.latest.clone(),
         );

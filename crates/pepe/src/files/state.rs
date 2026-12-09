@@ -1,0 +1,104 @@
+//! Состояние панели файлов: дерево проекта, фокус клавиш, прокрутка, ширина спрятанной панели,
+//! протяжка строк и каталоги, ждущие раскрытия.
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_core::Tree;
+
+use crate::app::PANEL_WIDTH;
+use crate::editor::scroll::Scroller;
+use crate::files::file_moves::TreeDrag;
+
+pub(crate) struct Files {
+    /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
+    pub(super) tree: Tree,
+    /// Клавиши принимает панель файлов, а не редактор.
+    pub(super) browsing: bool,
+    /// Доезд и инерция прокрутки дерева.
+    pub(super) glide: Scroller,
+    /// Ширина, с которой спрятанная панель покажется снова.
+    pub(super) kept: f32,
+    /// Строки дерева, нажатые мышью.
+    pub(super) drag: Option<TreeDrag>,
+    /// Каталоги, которые раскроются, как только появятся в дереве.
+    pub(super) unfold: HashSet<PathBuf>,
+    /// Путь, к строке которого дерево прокрутится, как только она появится.
+    pub(super) seek: Option<PathBuf>,
+    /// Путь, показанный в дереве: его строка видна выбранной и без фокуса панели.
+    pub(super) found: Option<PathBuf>,
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            tree: Tree::new(PathBuf::new()),
+            browsing: false,
+            glide: Scroller::new(Instant::now()),
+            kept: PANEL_WIDTH,
+            drag: None,
+            unfold: HashSet::new(),
+            seek: None,
+            found: None,
+        }
+    }
+}
+
+impl Files {
+    pub(crate) fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    /// Клавиши принимает панель файлов.
+    pub(crate) fn browsing(&self) -> bool {
+        self.browsing
+    }
+
+    /// Путь, показанный в дереве по просьбе: его строка видна выбранной без фокуса панели.
+    pub(crate) fn found(&self) -> Option<&Path> {
+        self.found.as_deref()
+    }
+
+    /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит.
+    pub(crate) fn open_project(&mut self, root: PathBuf) {
+        self.tree = Tree::new(root);
+        self.glide.stop();
+    }
+
+    /// Каталоги прошлого сеанса раскроются, как только появятся в дереве.
+    pub(crate) fn unfold_later(&mut self, dirs: impl IntoIterator<Item = PathBuf>) {
+        self.unfold = dirs.into_iter().collect();
+    }
+
+    /// Ширина, с которой спрятанная панель покажется снова.
+    pub(crate) fn hidden_width(&self) -> f32 {
+        self.kept
+    }
+
+    /// Шаг доезда прокрутки дерева в момент `now`; `true` - доезд ещё идёт.
+    pub(crate) fn glide(&mut self, now: Instant, page: f64) -> bool {
+        let tree = &mut self.tree;
+        self.glide.glide(now, |lines| tree.scroll(lines, page))
+    }
+
+    /// Ждущие раскрытия каталоги и путь, к которому прокрутится дерево.
+    #[cfg(test)]
+    pub(crate) fn pending(&self) -> (&HashSet<PathBuf>, Option<&Path>) {
+        (&self.unfold, self.seek.as_deref())
+    }
+
+    /// Ctrl+A в панели: выделены все строки.
+    pub(crate) fn mark_all(&mut self) {
+        self.tree.mark_all();
+    }
+
+    /// Строка `row` выбирается одна, если она не среди выделенных.
+    pub(crate) fn aim(&mut self, row: usize) {
+        if !self.tree.is_marked(row) {
+            self.tree.select(row);
+        }
+    }
+}

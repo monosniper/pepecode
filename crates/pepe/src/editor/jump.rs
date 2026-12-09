@@ -303,7 +303,7 @@ mod tests {
         assert!(app.panes.aside.is_none() && app.history.landing.is_none());
         app.show(far);
         assert_eq!(app.tabs[app.active].cursor().line, 0);
-        assert!(!app.browsing);
+        assert!(!app.files.browsing());
     }
 
     #[test]

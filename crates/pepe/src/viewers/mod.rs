@@ -273,7 +273,7 @@ impl App {
     /// объём и текущая страница, у видео - кнопка внешнего плеера.
     pub(crate) fn bar_texts(&self, path: &Path) -> BarTexts {
         let name = crate::infra::util::name(path);
-        let folder = crate::infra::util::folder(path, self.tree.root());
+        let folder = crate::infra::util::folder(path, self.files.tree().root());
         let mut facts = vec![folder];
         let mut aside = String::new();
         if let Some(view) = self.pdf(path) {

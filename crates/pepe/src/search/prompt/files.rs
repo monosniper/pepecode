@@ -40,8 +40,8 @@ impl App {
         }
         (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal && !popup);
         self.find.hits_scroll.reset();
-        if self.split.panel == 0.0 && !modal && !popup {
-            self.split.panel = self.kept;
+        if !modal && !popup {
+            self.show_panel();
         }
     }
 
@@ -71,7 +71,7 @@ impl App {
 
     /// Читает список файлов проекта в фоновом потоке; он приходит событием `Files`.
     pub(crate) fn index(&mut self) {
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         self.begin(Work::Searching);
         proxy.spawn(move || {
             let (files, cut) = files(&root);
@@ -85,7 +85,7 @@ impl App {
     /// Список файлов проекта `root` прочитан; список проекта, сменённого за время чтения,
     /// отбрасывается.
     pub(crate) fn files(&mut self, root: &Path, files: Vec<String>, cut: bool) {
-        if root != self.tree.root() {
+        if root != self.files.tree().root() {
             return;
         }
         if cut {
@@ -142,7 +142,7 @@ impl App {
         if id != self.find.ranked || !asking {
             return;
         }
-        let root = self.tree.root();
+        let root = self.files.tree().root();
         let hits = (files.into_iter())
             .map(|file| {
                 let path = root.join(&file);
@@ -348,10 +348,11 @@ mod tests {
     #[test]
     fn any_listing_close_gives_the_keys_to_the_editor() {
         let (mut app, _events) = crate::app::tests::headless();
-        (app.find.listing, app.browsing) = (true, true);
+        app.find.listing = true;
+        app.focus(true);
         app.mouse.hot = paint::Target::Head(paint::HeadSpot::Segment(0));
         app.pick();
-        assert!(!app.find.listing && !app.browsing);
+        assert!(!app.find.listing && !app.files.browsing());
     }
 
     #[test]

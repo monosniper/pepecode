@@ -2,7 +2,6 @@
 //! и вкладок.
 
 use std::{
-    collections::HashSet,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -35,7 +34,7 @@ impl App {
         Some(
             crate::platform::state()?
                 .join("sessions")
-                .join(session_name(self.tree.root())),
+                .join(session_name(self.files.tree().root())),
         )
     }
 
@@ -59,11 +58,14 @@ impl App {
             line
         };
         let dirs = self
-            .tree
+            .files
+            .tree()
             .nodes()
             .iter()
             .filter(|node| node.dir && node.open);
-        let dirs = dirs.map(|node| node.path.as_path()).chain(self.tree.kept());
+        let dirs = dirs
+            .map(|node| node.path.as_path())
+            .chain(self.files.tree().kept());
         let mut text: Vec<u8> = dirs.flat_map(|dir| line("dir", dir)).collect();
         let len = self.tabs.len();
         for (kind, right) in [("tab", false), ("side", true)] {
@@ -202,7 +204,7 @@ impl App {
         if hidden && self.split.panel != 0.0 {
             self.flip_panel();
         }
-        self.session.unfold = dirs.into_iter().collect();
+        self.files.unfold_later(dirs);
         self.unfold();
         let fresh = self.tabs.is_empty() && !self.opening();
         self.session.resumed = shown.filter(|_| fresh);
@@ -224,22 +226,6 @@ impl App {
         };
         for path in tabs {
             self.go_to(path, None, how);
-        }
-    }
-
-    /// Раскрывает каталоги прошлого сеанса, которые уже есть в дереве.
-    pub(crate) fn unfold(&mut self) {
-        let closed = |node: &pepe_core::Node| node.dir && !node.open;
-        let rows: Vec<usize> = (0..self.tree.nodes().len())
-            .filter(|&row| {
-                closed(&self.tree.nodes()[row])
-                    && self.session.unfold.remove(&self.tree.nodes()[row].path)
-            })
-            .collect();
-        for row in rows {
-            if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
-                self.list(dir, true);
-            }
         }
     }
 }
@@ -287,13 +273,6 @@ pub(crate) struct Session {
     pub(crate) keep_due: bool,
     /// С прошлой проверки были события, кроме кадра: окно или сеанс могли измениться.
     pub(crate) touched: bool,
-    /// Каталоги, которые дерево раскроет, как только они появятся в нём: из прошлого сеанса
-    /// и над тем, что показывают в дереве.
-    pub(crate) unfold: HashSet<PathBuf>,
-    /// Показываемое в дереве: к его строке дерево прокрутится, как только она появится.
-    pub(crate) seek: Option<PathBuf>,
-    /// Показанное в дереве: строка с подложкой выбранной и без фокуса панели, пока выбрана.
-    pub(crate) found: Option<PathBuf>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
     pub(crate) resumed: Option<PathBuf>,
     /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
@@ -321,9 +300,6 @@ impl Default for Session {
             kept_at: Instant::now(),
             keep_due: false,
             touched: false,
-            unfold: HashSet::new(),
-            seek: None,
-            found: None,
             resumed: None,
             order: Vec::new(),
             cut: None,
@@ -358,7 +334,6 @@ pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
 
 #[cfg(test)]
 mod tests {
-    use pepe_core::Tree;
 
     use super::*;
     use crate::paint;
@@ -380,7 +355,7 @@ mod tests {
     #[test]
     fn hidden_panel_comes_back_from_the_rail_and_the_session_keeps_it_hidden() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.tree = Tree::new(PathBuf::from("/p"));
+        app.files.open_project(PathBuf::from("/p"));
         (app.split.panel, app.split.project) = (200.0, true);
         app.session.session_read = true;
         let hidden = |app: &App| {
@@ -392,12 +367,12 @@ mod tests {
         // "−" в шапке прячет панель, кнопка на полоске возвращает её прежней ширины.
         app.mouse.hot = paint::Target::Head(paint::HeadSpot::Hide);
         app.toggling(App::pick);
-        assert_eq!((app.split.panel, app.kept), (0.0, 200.0));
-        assert!(hidden(&app) && !app.browsing);
+        assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
+        assert!(hidden(&app) && !app.files.browsing());
         app.mouse.hot = paint::Target::Rail;
         app.toggling(App::pick);
         assert_eq!(app.split.panel, 200.0);
-        assert!(!hidden(&app) && app.browsing);
+        assert!(!hidden(&app) && app.files.browsing());
         // Сеанс, где панель была спрятана, прячет её снова.
         app.resume(Resume {
             dirs: Vec::new(),
@@ -408,7 +383,7 @@ mod tests {
             share: None,
             hidden: true,
         });
-        assert_eq!((app.split.panel, app.kept), (0.0, 200.0));
+        assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
     }
 
     #[test]

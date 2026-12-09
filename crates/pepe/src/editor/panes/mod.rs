@@ -625,13 +625,13 @@ mod tests {
     #[test]
     fn any_tab_switch_gives_the_keys_to_the_editor() {
         let mut app = with_tabs(&["a", "b"]);
-        app.browsing = true;
+        app.focus(true);
         app.cycle(1);
-        assert_eq!((app.active, app.browsing), (1, false));
-        app.browsing = true;
+        assert_eq!((app.active, app.files.browsing()), (1, false));
+        app.focus(true);
         app.mouse.hot = paint::Target::Tab(0, false);
         app.tab();
-        assert_eq!((app.active, app.browsing), (0, false));
+        assert_eq!((app.active, app.files.browsing()), (0, false));
     }
 
     #[test]

@@ -325,7 +325,8 @@ impl App {
                     Some(path) => {
                         // Проверка запускается в каталоге проекта: относительный путь - от него.
                         let path = self
-                            .tree
+                            .files
+                            .tree()
                             .root()
                             .join(crate::infra::dirs::expand_home(&path, &home));
                         self.close_setup();
@@ -403,7 +404,9 @@ impl App {
         if self.busy.has(Work::Connecting) {
             return;
         }
-        let root = self.has_project().then(|| self.tree.root().to_owned());
+        let root = self
+            .has_project()
+            .then(|| self.files.tree().root().to_owned());
         let (gitlab, proxy) = (self.settings.gitlab.clone(), self.proxy.clone());
         self.begin(Work::Connecting);
         proxy.spawn(move || {

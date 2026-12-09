@@ -189,8 +189,8 @@ impl App {
             return;
         };
         let shown = |dir: &Path| {
-            dir == self.tree.root()
-                || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
+            dir == self.files.tree.root()
+                || (self.files.tree.nodes().iter()).any(|node| node.open && node.path == dir)
                 || (self.tabs.iter()).any(|editor| editor.buffer().path().parent() == Some(dir))
         };
         for dir in dirs.iter().filter(|dir| !shown(dir)) {
@@ -248,9 +248,9 @@ impl App {
         }
         // Показанные каталоги дерева: корень и раскрытые. Перечитывается показанный каталог,
         // в котором путь появился или пропал.
-        let shown: HashSet<&Path> = std::iter::once(self.tree.root())
+        let shown: HashSet<&Path> = std::iter::once(self.files.tree.root())
             .chain(
-                (self.tree.nodes().iter())
+                (self.files.tree.nodes().iter())
                     .filter(|node| node.open)
                     .map(|node| node.path.as_path()),
             )

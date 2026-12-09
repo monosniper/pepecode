@@ -269,14 +269,14 @@ impl App {
     /// Нажатие строки `row` без Ctrl и Shift: строка выбирается (среди нескольких выделенных -
     /// при отпускании), выделенное можно протянуть; каталог и файл открываются при отпускании.
     pub(crate) fn press_row(&mut self, row: usize) {
-        let keep = self.tree.is_marked(row) && self.tree.marked().len() > 1;
+        let keep = self.files.tree.is_marked(row) && self.files.tree.marked().len() > 1;
         if !keep {
-            self.tree.select(row);
+            self.files.tree.select(row);
         }
-        let paths = (self.tree.marked().iter())
+        let paths = (self.files.tree.marked().iter())
             .map(|node| node.path.clone())
             .collect();
-        self.mouse.tree_drag = Some(TreeDrag {
+        self.files.drag = Some(TreeDrag {
             row,
             from: (self.mouse.window.x, self.mouse.window.y),
             keep,
@@ -291,7 +291,7 @@ impl App {
     /// Нажатые строки идут за указателем: дальше порога начинается протяжка, папка броска
     /// следует за указателем.
     pub(crate) fn pull_tree(&mut self) {
-        let Some(mut drag) = self.mouse.tree_drag.take() else {
+        let Some(mut drag) = self.files.drag.take() else {
             return;
         };
         let at = self.mouse.window;
@@ -302,11 +302,11 @@ impl App {
         drag.moving |= (at.x - drag.from.0).hypot(at.y - drag.from.1) > far;
         if drag.moving {
             let copy = self.mouse.modifiers.control_key();
-            let dir = drop_dir(&self.tree, self.mouse.hot, self.mouse.zone)
+            let dir = drop_dir(&self.files.tree, self.mouse.hot, self.mouse.zone)
                 .filter(|_| !self.find.listing)
                 .filter(|dir| droppable(&drag.paths, dir, copy));
             let folded = match self.mouse.hot {
-                Target::Row(row) => (self.tree.nodes().get(row))
+                Target::Row(row) => (self.files.tree.nodes().get(row))
                     .filter(|node| node.dir && !node.open && Some(&node.path) == dir.as_ref()),
                 _ => None,
             };
@@ -319,7 +319,7 @@ impl App {
             self.redraw();
         }
         let begun = still && drag.moving;
-        self.mouse.tree_drag = Some(drag);
+        self.files.drag = Some(drag);
         if begun {
             self.aim();
         }
@@ -328,13 +328,13 @@ impl App {
     /// Отпускание кнопки: без протяжки нажатая строка раскрывается или открывается, после
     /// протяжки выделенное ложится в папку под указателем; с Ctrl - копией.
     pub(crate) fn drop_tree(&mut self) {
-        let Some(drag) = self.mouse.tree_drag.take() else {
+        let Some(drag) = self.files.drag.take() else {
             return;
         };
         if !drag.moving {
-            if drag.row < self.tree.nodes().len() {
+            if drag.row < self.files.tree.nodes().len() {
                 if drag.keep {
-                    self.tree.select(drag.row);
+                    self.files.tree.select(drag.row);
                 }
                 self.enter(drag.row);
             }
@@ -349,7 +349,7 @@ impl App {
 
     /// Esc или уход указателя из окна: протяжка строк отменяется, ничего не переносится.
     pub(crate) fn cancel_tree_drag(&mut self) -> bool {
-        let moving = self.mouse.tree_drag.take().is_some_and(|drag| drag.moving);
+        let moving = self.files.drag.take().is_some_and(|drag| drag.moving);
         if moving {
             self.aim();
             self.redraw();
@@ -360,18 +360,16 @@ impl App {
 
     /// Идёт протяжка строк дерева.
     pub(crate) fn tree_dragging(&self) -> bool {
-        self.mouse
-            .tree_drag
-            .as_ref()
-            .is_some_and(|drag| drag.moving)
+        self.files.drag.as_ref().is_some_and(|drag| drag.moving)
     }
 
     /// Строка папки броска для отрисовки.
     pub(crate) fn drop_row(&self) -> Option<usize> {
-        let drag = self.mouse.tree_drag.as_ref().filter(|drag| drag.moving)?;
+        let drag = self.files.drag.as_ref().filter(|drag| drag.moving)?;
         let target = drag.target.as_ref()?;
 
-        self.tree
+        self.files
+            .tree
             .nodes()
             .iter()
             .position(|node| node.path == *target)
@@ -379,7 +377,7 @@ impl App {
 
     /// Призрак протяжки: имя первой строки и число строк.
     pub(crate) fn tree_ghost(&self) -> Option<(String, usize)> {
-        let drag = self.mouse.tree_drag.as_ref().filter(|drag| drag.moving)?;
+        let drag = self.files.drag.as_ref().filter(|drag| drag.moving)?;
         let first = drag.paths.first()?;
 
         Some((crate::infra::util::name(first), drag.paths.len()))
@@ -388,7 +386,7 @@ impl App {
     /// Свёрнутая папка, над которой указатель простоял `UNFOLD`, раскрывается; возвращает,
     /// когда проснуться ради неё.
     pub(crate) fn unfold_due(&mut self, now: Instant) -> Option<Instant> {
-        let drag = self.mouse.tree_drag.as_mut().filter(|drag| drag.moving)?;
+        let drag = self.files.drag.as_mut().filter(|drag| drag.moving)?;
         let (path, since) = drag.over.as_ref()?;
         let due = *since + UNFOLD;
         if due > now {
@@ -396,9 +394,14 @@ impl App {
         }
         let path = path.clone();
         drag.over = None;
-        let row = self.tree.nodes().iter().position(|node| node.path == path);
+        let row = self
+            .files
+            .tree
+            .nodes()
+            .iter()
+            .position(|node| node.path == path);
         if let Some(dir) = row
-            .and_then(|row| self.tree.toggle(row))
+            .and_then(|row| self.files.tree.toggle(row))
             .map(Path::to_owned)
         {
             self.list(dir, false);
@@ -426,7 +429,7 @@ impl App {
             true => crate::editor::pointer::drag_speed(y, row, page * row - row, row),
             false => 0.0,
         };
-        let Some(drag) = self.mouse.tree_drag.as_mut() else {
+        let Some(drag) = self.files.drag.as_mut() else {
             return false;
         };
         if speed == 0.0 {
@@ -437,15 +440,15 @@ impl App {
             return true;
         };
         let lines = speed * (now - before).as_secs_f64().min(SCROLL_STEP);
-        self.tree_glide.stop();
-        self.tree.scroll(lines, page);
+        self.files.glide.stop();
+        self.files.tree.scroll(lines, page);
 
         true
     }
 
     /// Ctrl+C и Ctrl+X (`cut`) в дереве: выделенное запоминается до вставки.
     pub(crate) fn clip_files(&mut self, cut: bool) {
-        let paths: Vec<PathBuf> = (self.tree.marked().iter())
+        let paths: Vec<PathBuf> = (self.files.tree.marked().iter())
             .map(|node| node.path.clone())
             .collect();
         if paths.is_empty() {
@@ -624,12 +627,12 @@ mod tests {
 
     /// Проект во временной папке: папка `box/` и файл `a.rs`, открытый во вкладке с правкой.
     fn project() -> (TempDir, App, std::sync::mpsc::Receiver<crate::app::Event>) {
-        use pepe_core::{Buffer, Command, Editor, Entry, Tree};
+        use pepe_core::{Buffer, Command, Editor, Entry};
         let dir = TempDir::new("drag");
         fs::create_dir(dir.join("box")).unwrap();
         fs::write(dir.join("a.rs"), "a").unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.tree = Tree::new(dir.to_path_buf());
+        app.files.open_project(dir.to_path_buf());
         let entries = vec![
             Entry {
                 name: "box".into(),
@@ -640,7 +643,7 @@ mod tests {
                 dir: false,
             },
         ];
-        app.tree.list(&dir, entries);
+        app.files.tree.list(&dir, entries);
         let mut editor = Editor::new(Buffer::open(&dir.join("a.rs")).unwrap());
         editor.apply(Command::Insert("x".into()));
         app.tabs.push(editor);
@@ -703,17 +706,17 @@ mod tests {
     #[test]
     fn cut_and_copied_rows_paste_into_the_chosen_folder() {
         let (dir, mut app, events) = project();
-        app.tree.select(1);
+        app.files.tree.select(1);
         app.clip_files(true);
         assert_eq!(app.file_ops.cut(), [dir.join("a.rs")]);
-        app.tree.select(0);
+        app.files.tree.select(0);
         app.paste_files();
         assert!(app.file_ops.clip.is_none());
         settle(&mut app, &events);
         assert!(dir.join("box/a.rs").exists());
         assert_eq!(app.tabs[0].buffer().path(), dir.join("box/a.rs"));
         // Выбранная папка - место вставки: в неё саму папку не вставить.
-        app.tree.choose(dir.join("box"));
+        app.files.tree.choose(dir.join("box"));
         app.clip_files(false);
         assert!(app.file_ops.cut().is_empty());
         app.paste_files();
@@ -722,7 +725,7 @@ mod tests {
             Some("папку нельзя скопировать в неё саму")
         );
         // Без выбранной строки - в корень, где папка уже лежит: под именем копии.
-        app.tree.choose(dir.join("нет"));
+        app.files.tree.choose(dir.join("нет"));
         app.paste_files();
         settle(&mut app, &events);
         assert!(dir.join("box копия/a.rs").exists());
@@ -746,9 +749,9 @@ mod tests {
             name: name.into(),
             dir: true,
         };
-        app.tree.toggle(0);
-        app.tree.list(&dir.join("box"), vec![folder("inner")]);
-        app.tree.toggle(1);
+        app.files.tree.toggle(0);
+        app.files.tree.list(&dir.join("box"), vec![folder("inner")]);
+        app.files.tree.toggle(1);
         let found = crate::search::prompt::Hit::file("b.rs".into(), inner.join("b.rs"), None);
         app.find.hits.push(found);
         app.transfer(vec![dir.join("box")], dir.join("dest"), false);
@@ -757,12 +760,12 @@ mod tests {
         assert!(moved.exists());
         assert_eq!(app.tabs[1].buffer().path(), moved);
         // Раскрытые папки раскроются по новому пути, выбор - на перенесённой папке.
-        assert!(app.session.unfold.contains(&dir.join("dest/box")));
-        assert!(app.session.unfold.contains(&dir.join("dest/box/inner")));
-        app.tree.list(&dir, vec![folder("dest")]);
-        app.tree.toggle(0);
-        app.tree.list(&dir.join("dest"), vec![folder("box")]);
-        assert_eq!(app.tree.marked()[0].path, dir.join("dest/box"));
+        assert!(app.files.unfold.contains(&dir.join("dest/box")));
+        assert!(app.files.unfold.contains(&dir.join("dest/box/inner")));
+        app.files.tree.list(&dir, vec![folder("dest")]);
+        app.files.tree.toggle(0);
+        app.files.tree.list(&dir.join("dest"), vec![folder("box")]);
+        assert_eq!(app.files.tree.marked()[0].path, dir.join("dest/box"));
         let crate::search::prompt::Aim::File { path, .. } = &app.find.hits[0].aim else {
             panic!("строка не о файле");
         };
@@ -773,15 +776,15 @@ mod tests {
     fn row_menu_keeps_the_marked_rows_and_offers_paste_after_a_copy() {
         use crate::chrome::menu::{Kind, TreeAction};
         let (_dir, mut app, _events) = project();
-        app.tree.select(0);
-        app.tree.flip(1);
+        app.files.tree.select(0);
+        app.files.tree.flip(1);
         app.mouse.hot = Target::Row(1);
         let actions = |app: &App| match app.menu.as_ref().map(|menu| &menu.kind) {
             Some(Kind::Tree(actions)) => actions.clone(),
             _ => Vec::new(),
         };
         app.tree_menu();
-        assert_eq!(app.tree.marked().len(), 2);
+        assert_eq!(app.files.tree.marked().len(), 2);
         let offered = actions(&app);
         assert!(offered.contains(&TreeAction::Cut) && offered.contains(&TreeAction::Copy));
         assert!(!offered.contains(&TreeAction::Paste));

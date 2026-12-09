@@ -127,7 +127,7 @@ impl App {
         let Some((x, y)) = self.spot(cursor) else {
             return;
         };
-        let root = self.tree.root().to_owned();
+        let root = self.files.tree().root().to_owned();
         let rows = (places.iter())
             .map(|(file, place)| {
                 let (name, dir) = (

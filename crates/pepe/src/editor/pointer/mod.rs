@@ -418,8 +418,6 @@ pub(crate) struct Mouse {
     pub(crate) input_clicks: Clicks<usize>,
     /// Нажатая вкладка, которую можно протянуть в другое место.
     pub(crate) tab_drag: Option<crate::editor::panes::TabDrag>,
-    /// Нажатые строки дерева, которые можно протянуть в папку.
-    pub(crate) tree_drag: Option<crate::files::file_moves::TreeDrag>,
     /// Модалку тянут за шапку: какую и прошлое место указателя.
     pub(crate) moving: Option<(crate::chrome::modal::Moving, PhysicalPosition<f64>)>,
     /// Нажатия в шапке модалки: двойное возвращает её на место.
@@ -454,7 +452,6 @@ impl Default for Mouse {
             input_drag: None,
             input_clicks: Clicks::default(),
             tab_drag: None,
-            tree_drag: None,
             moving: None,
             head_clicks: Clicks::default(),
         }

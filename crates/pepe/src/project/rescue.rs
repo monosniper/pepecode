@@ -13,7 +13,9 @@ impl App {
     fn rescue_dir(&self) -> Option<PathBuf> {
         let home = self.rescue_home.as_ref().filter(|_| self.has_project())?;
 
-        Some(home.join(crate::project::session::session_name(self.tree.root())))
+        Some(home.join(crate::project::session::session_name(
+            self.files.tree().root(),
+        )))
     }
 
     /// Текст вкладок с несохранёнными правками - в каталог восстановления: в UI-потоке, сразу
@@ -41,7 +43,7 @@ impl App {
         let Some(dir) = self.rescue_dir() else {
             return;
         };
-        let root = self.tree.root().to_owned();
+        let root = self.files.tree().root().to_owned();
         self.proxy
             .clone()
             .spawn(move || Event::Rescued(root, rescue_files::read(&dir)));
@@ -49,7 +51,7 @@ impl App {
 
     /// Найдено сохранённое после сбоя: вопрос, восстановить или отбросить.
     pub(crate) fn rescued_found(&mut self, root: &Path, found: Vec<Rescued>) {
-        if root == self.tree.root() && !found.is_empty() {
+        if root == self.files.tree().root() && !found.is_empty() {
             self.ask_rescued(found);
         }
     }
@@ -126,7 +128,7 @@ mod tests {
             pepe_core::Buffer::open(&path).unwrap(),
         ));
         app.rescue_home = Some(home.join("recovery"));
-        app.tree = pepe_core::Tree::new(home.to_path_buf());
+        app.files.open_project(home.to_path_buf());
         app.tabs[0].apply(Command::Insert("правка ".into()));
         assert!(app.boundary(|_| panic!("обработчик упал")));
         assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));

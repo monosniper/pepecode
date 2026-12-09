@@ -218,7 +218,7 @@ impl App {
         if self.opening() {
             return self.say(OPENING.into());
         }
-        if self.browsing {
+        if self.files.browsing() {
             return self.browse(&event.logical_key, event.repeat);
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
@@ -308,15 +308,15 @@ impl App {
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
-            'a' if self.browsing && !self.find.listing => {
-                self.tree.mark_all();
+            'a' if self.files.browsing() && !self.find.listing => {
+                self.files.mark_all();
                 self.redraw();
             }
-            'c' | 'x' if self.browsing && !shift && !self.find.listing => {
+            'c' | 'x' if self.files.browsing() && !shift && !self.find.listing => {
                 self.clip_files(letter == 'x');
             }
-            'v' if self.browsing && !shift && !self.find.listing => self.paste_files(),
-            'z' | 'y' if self.browsing && !self.find.listing => {
+            'v' if self.files.browsing() && !shift && !self.find.listing => self.paste_files(),
+            'z' | 'y' if self.files.browsing() && !self.find.listing => {
                 self.undo_files(letter == 'z' && !shift);
             }
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
@@ -369,7 +369,7 @@ impl App {
     fn refusal(&self, letter: char) -> Option<&'static str> {
         match () {
             _ if self.setup.shown.is_some() => Some(UNDER_SETUP),
-            _ if self.browsing => Some(BROWSING),
+            _ if self.files.browsing() => Some(BROWSING),
             _ if self.opening() => Some(OPENING),
             _ if self.tabs.is_empty() => None,
             _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
@@ -582,11 +582,11 @@ mod tests {
     #[test]
     fn refused_ctrl_edit_says_why() {
         let (mut app, _events) = with_tab("refused.php", "<?php\n");
-        app.browsing = true;
+        app.focus(true);
         app.chord('d', false, false);
         assert_eq!(text(&app), "<?php\n");
         assert_eq!(app.notice.as_deref(), Some(BROWSING));
-        app.browsing = false;
+        app.focus(false);
         app.begin(crate::chrome::status::Work::Opening);
         app.chord('d', true, false);
         assert_eq!(app.notice.as_deref(), Some(OPENING));

@@ -22,13 +22,18 @@ impl App {
     /// либо корень проекта.
     pub(crate) fn base(&self) -> PathBuf {
         let node = self
+            .files
             .tree
             .selected()
-            .and_then(|row| self.tree.nodes().get(row));
+            .and_then(|row| self.files.tree.nodes().get(row));
         match node {
             Some(node) if node.dir => node.path.clone(),
-            Some(node) => node.path.parent().unwrap_or(self.tree.root()).to_owned(),
-            None => self.tree.root().to_owned(),
+            Some(node) => node
+                .path
+                .parent()
+                .unwrap_or(self.files.tree.root())
+                .to_owned(),
+            None => self.files.tree.root().to_owned(),
         }
     }
 
@@ -40,20 +45,27 @@ impl App {
         }
         self.dismiss();
         let base = self.base();
-        let row = self.tree.nodes().iter().position(|node| node.path == base);
+        let row = self
+            .files
+            .tree
+            .nodes()
+            .iter()
+            .position(|node| node.path == base);
         match row {
             Some(row) => {
-                if !self.tree.nodes()[row].open
-                    && let Some(dir) = self.tree.toggle(row).map(Path::to_owned)
+                if !self.files.tree.nodes()[row].open
+                    && let Some(dir) = self.files.tree.toggle(row).map(Path::to_owned)
                 {
                     self.list(dir, false);
                 }
-                self.tree.select(row);
+                self.files.tree.select(row);
                 // Под каталогом - строки поля и ошибки.
-                self.tree.reveal(self.tree_page() - 2.0, 0.0);
+                self.files.tree.reveal(self.tree_page() - 2.0, 0.0);
             }
             None => {
-                self.tree.scroll(-self.tree.top(), self.tree_page());
+                self.files
+                    .tree
+                    .scroll(-self.files.tree.top(), self.tree_page());
             }
         }
         (self.file_ops.target, self.file_ops.folder) = (base, folder);
@@ -67,9 +79,10 @@ impl App {
     /// выделено.
     pub(crate) fn ask_rename(&mut self) {
         let node = self
+            .files
             .tree
             .selected()
-            .and_then(|row| self.tree.nodes().get(row));
+            .and_then(|row| self.files.tree.nodes().get(row));
         let Some((path, name, dir)) =
             node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
         else {
@@ -158,7 +171,7 @@ impl App {
 
     /// Путь уже есть в дереве.
     fn in_tree(&self, path: &Path) -> bool {
-        self.tree.nodes().iter().any(|node| node.path == path)
+        self.files.tree.nodes().iter().any(|node| node.path == path)
     }
 
     /// Негодное имя `typed`: ошибка под полем.
@@ -266,9 +279,9 @@ mod tests {
     #[test]
     fn new_name_field_stands_in_the_tree_and_shows_refusals_under_itself() {
         let mut app = project();
-        app.tree.select(1);
+        app.files.tree.select(1);
         app.ask_create(true);
-        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.tree).unwrap();
+        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.files.tree).unwrap();
         // Каталог выбранного файла - корень: поле в первой строке, папка.
         assert_eq!((edit.at, edit.new, edit.depth), (0, Some(true), 0));
         assert!(app.status_prompt().is_none());
@@ -279,7 +292,7 @@ mod tests {
             Some("a.rs уже есть в этой папке")
         );
         assert!(app.find.asking(&[Ask::Create]));
-        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.tree).unwrap();
+        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.files.tree).unwrap();
         assert_eq!(edit.error, Some("a.rs уже есть в этой папке"));
         // Правка имени снимает ошибку.
         app.refresh();
@@ -304,9 +317,9 @@ mod tests {
     #[test]
     fn rename_field_takes_the_row_with_the_name_stem_selected() {
         let mut app = project();
-        app.tree.select(1);
+        app.files.tree.select(1);
         app.ask_rename();
-        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.tree).unwrap();
+        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.files.tree).unwrap();
         assert_eq!((edit.at, edit.new), (1, None));
         assert_eq!(edit.input.selection, Some((0, 1)));
         // Тот же путь - поле просто закрывается; занятое имя - ошибка под полем.

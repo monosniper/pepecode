@@ -221,7 +221,7 @@ impl App {
         if let Some(view) = self.archive_mut(&path) {
             (view.unpacking, view.target) = (false, Some(next));
         }
-        let root = self.tree.root().to_owned();
+        let root = self.files.tree().root().to_owned();
         let shown = |target: &Path| {
             crate::infra::util::relative(target, &root)
                 .display()

@@ -381,7 +381,7 @@ impl App {
     pub(crate) fn modal_view(&self) -> Option<View> {
         self.modal
             .as_ref()
-            .map(|modal| modal.view(self.tree.root()))
+            .map(|modal| modal.view(self.files.tree().root()))
     }
 
     /// Клавиша при открытом окошке окна.

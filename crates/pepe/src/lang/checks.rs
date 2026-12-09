@@ -109,7 +109,7 @@ impl App {
     pub(crate) fn run_checks(&mut self, targets: Vec<Target>, whole: bool) {
         self.checks.generation += 1;
         let job = Job {
-            root: self.tree.root().to_owned(),
+            root: self.files.tree().root().to_owned(),
             checks: self.settings.checks.clone(),
             targets,
             whole,

@@ -266,7 +266,7 @@ impl App {
             &mut self.painter,
             &mut pane,
             scale,
-            (&self.find, &self.tree),
+            (&self.find, self.files.tree()),
             (modal, grepping),
             (editor, &shown_decor, self.caret),
         );
@@ -347,18 +347,22 @@ impl App {
             (shifts, hidden.map(|index| index - span.start))
         };
         let own_moved = moved(&own);
-        let focused = !self.browsing;
+        let focused = !self.files.browsing();
         // Подсказка вкладки под указателем - путь файла; на протяжке её нет.
         let tab_tip = match self.mouse.hot {
             paint::Target::Tab(index, false) if self.mouse.tab_drag.is_none() => {
                 let home = crate::platform::home().unwrap_or_default();
                 (self.tabs.get(index)).map(|tab| {
-                    crate::infra::util::located(tab.buffer().path(), self.tree.root(), &home)
+                    crate::infra::util::located(
+                        tab.buffer().path(),
+                        self.files.tree().root(),
+                        &home,
+                    )
                 })
             }
             _ => None,
         };
-        let (tab_tip, root) = (tab_tip.as_deref(), self.tree.root());
+        let (tab_tip, root) = (tab_tip.as_deref(), self.files.tree().root());
         (self.painter).tabs(
             &mut tabs, scale, shown_tabs, places, focused, marked, own_moved, tab_tip, root,
         );
@@ -418,12 +422,12 @@ impl App {
             &mut self.painter,
             (&mut frame, stride, &layout),
             scale,
-            (&self.find, &self.tree, &self.file_ops),
+            (&self.find, self.files.tree(), &self.file_ops),
             head.view(),
             (
                 editor,
-                self.session.found.as_deref(),
-                self.browsing,
+                self.files.found(),
+                self.files.browsing(),
                 &self.review.reviewed,
                 drop_row,
             ),
