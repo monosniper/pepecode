@@ -11,138 +11,14 @@ use std::{
 use winit::window::{CursorIcon, ResizeDirection};
 
 use super::{Area, Canvas};
-use crate::paint::{
-    Button, HeadSpot, Layout, ModalSpot, Painter, PopupSpot, Rect, chrome::form,
-    editor::layout::SPACE,
-};
+use crate::paint::{Layout, Painter, Rect, editor::layout::SPACE};
+
+mod target;
+
+pub use target::{BarButton, EmptyItem, FindButton, Target, WelcomeSpot, ZoomButton};
 
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
-
-/// Элемент карты попаданий кадра: что под указателем подсвечено и что сработает при нажатии.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Target {
-    #[default]
-    Nothing,
-    /// Часть окна целиком.
-    Zone(Zone),
-    /// Сегмент или кнопка шапки панели файлов.
-    Head(HeadSpot),
-    /// Строка дерева или списка панели, номер в дереве или списке.
-    Row(usize),
-    /// Вкладка; `true` - указатель на её знаке закрытия.
-    Tab(usize, bool),
-    /// Кнопка настроек внизу панели.
-    Footer,
-    /// Сообщение строки статуса, которое нажимается.
-    Notice,
-    /// Кнопка "Файлы" на полоске спрятанной панели.
-    Rail,
-    /// Значок приложения на пустом редакторе: под указателем цветной, не нажимается.
-    Logo,
-    /// Место стартового экрана.
-    Welcome(WelcomeSpot),
-    /// Пункт пустого редактора проекта.
-    Empty(EmptyItem),
-    /// Место модального окошка.
-    Modal(ModalSpot),
-    /// Строка списка поиска по проекту.
-    Line(usize),
-    /// Кнопка окошка поиска по файлу.
-    Find(FindButton),
-    /// Кнопка распаковки во вкладке архива.
-    Unpack,
-    /// Кнопка масштаба картинки.
-    Zoom(ZoomButton),
-    /// Кнопка полосы над просмотром.
-    Bar(BarButton),
-    /// Кнопка проигрывания видео.
-    Play,
-    /// Миниатюра страницы PDF.
-    Thumb(usize),
-    /// Знак реализаций или перехода к методу интерфейса у строки файла с этим номером.
-    Sign(usize),
-    /// Знак свёртки у строки файла с этим номером.
-    Fold(usize),
-    /// Плашка свёрнутого у строки файла с этим номером.
-    Plate(usize),
-    /// Знак докблока с первой строкой с этим номером и сам оформленный докблок: щелчок
-    /// переключает его вид.
-    Doc(usize),
-    /// Место во всплывающем списке.
-    Popup(PopupSpot),
-    /// Место на экране настроек.
-    Form(form::Spot),
-    /// Кнопка заголовка окна.
-    Title(Button),
-    /// Текст предпросмотра окошка поиска по проекту.
-    Peek,
-    /// Карточка подсказки о слове.
-    Info,
-    /// Текст редактора с клавишами: текст, колонка номеров и знаков.
-    Text,
-    /// Полоса прокрутки редактора.
-    Scrollbar,
-    /// Отметка замечаний у строки с этим номером на полосе прокрутки.
-    Mark(usize),
-    /// Картинка во вкладке: её тянут.
-    Picture,
-    /// Ссылка описания подсказки о слове или оформленного докблока: номер в ссылках кадра
-    /// (`Painter::link`).
-    Link(usize),
-    /// Поле ввода: на экране настроек - номер его строки, в остальных местах поле одно, 0.
-    Field(usize),
-}
-
-/// Место стартового экрана.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum WelcomeSpot {
-    /// Кнопка "Открыть папку".
-    Open,
-    /// Недавний проект с этим номером в списке.
-    Recent(usize),
-    /// Крестик "Убрать из недавних" у недавнего проекта с этим номером.
-    Forget(usize),
-}
-
-/// Пункт пустого редактора проекта: действие его сочетания.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EmptyItem {
-    /// Найти файл.
-    File,
-    /// Поиск по проекту.
-    Grep,
-}
-
-/// Кнопка окошка поиска по файлу.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FindButton {
-    /// К предыдущему найденному.
-    Previous,
-    /// К следующему найденному.
-    Next,
-    Close,
-}
-
-/// Кнопка масштаба картинки.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ZoomButton {
-    /// Мельче.
-    Out,
-    /// Вписать или 100%.
-    Toggle,
-    /// Крупнее.
-    In,
-    /// Вписать.
-    Fit,
-}
-
-/// Кнопка полосы над просмотром.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BarButton {
-    /// Открыть во внешнем плеере.
-    Player,
-}
 
 /// Слой элемента: верхний слой закрывает нижние, в слое - нарисованный позже.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
