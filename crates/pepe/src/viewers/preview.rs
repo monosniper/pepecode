@@ -1,0 +1,141 @@
+//! Разбор текста для предпросмотра справа в фоновом потоке: Markdown - в блоки документа,
+//! CSV и TSV - в разметку таблицы. Отрисовка берёт готовое.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc::Sender},
+};
+
+use pepe_core::Snapshot;
+
+pub use pepe_ui::table::{NARROW, Shape, cells};
+
+use crate::{
+    infra::proxy::Proxy,
+    markdown::{self, Block},
+};
+
+/// Готовое для предпросмотра.
+#[derive(Clone)]
+pub enum Preview {
+    Markdown(Arc<Vec<Block>>),
+    Table(Arc<Shape>),
+}
+
+/// Файл крупнее не разбирается для предпросмотра: блоки раскладываются по ширине в потоке
+/// окна, на 1 МБ Markdown это 12 мс.
+pub const LIMIT: usize = 256 << 10;
+
+/// Надпись вместо предпросмотра файла крупнее `LIMIT`.
+pub fn too_large() -> Preview {
+    let note = format!("Файл больше {} КБ: предпросмотр не строится.", LIMIT >> 10);
+
+    Preview::Markdown(Arc::new(markdown::blocks(&note)))
+}
+
+/// Есть ли у файла предпросмотр справа: Markdown или таблица.
+pub fn has(path: &Path) -> bool {
+    crate::lang::syntax::Language::of(path) == Some(crate::lang::syntax::Language::Markdown)
+        || is_table(path)
+}
+
+/// Поток разбора: просьба - снимок текста файла, ответ - путь и разобранное. Из
+/// накопившихся просьб о файле разбирается последняя, от пришедшей позже всех.
+pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
+    let same = |one: &Snapshot, other: &Snapshot| one.path() == other.path();
+
+    crate::infra::work_queue::worker(
+        "предпросмотр",
+        move |all| crate::infra::work_queue::newest_first(all, same),
+        move |snapshot: Snapshot| {
+            let (path, text) = (snapshot.path().to_owned(), snapshot.text());
+            let ready = match is_table(&path) {
+                true => Preview::Table(Arc::new(measure(&text))),
+                false => Preview::Markdown(Arc::new(markdown::blocks(&text))),
+            };
+            proxy.send_event((path, ready))
+        },
+    )
+}
+
+/// По скольким первым строкам считаются ширины колонок.
+const SAMPLE: usize = 2000;
+/// Наибольшая ширина колонки в знаках.
+const WIDE: usize = 40;
+
+/// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
+/// `SAMPLE` строкам. Вызывать не из UI-потока.
+pub fn measure(text: &str) -> Shape {
+    let mut lines = (crate::lang::syntax::lines(text.as_bytes()))
+        .map(|range| &text[range])
+        .peekable();
+    let separator = separator(lines.peek().copied().unwrap_or_default());
+    let mut widths: Vec<usize> = Vec::new();
+    for line in lines.by_ref().take(SAMPLE) {
+        for (column, cell) in cells(line, separator).iter().enumerate() {
+            let size = cell.chars().count().clamp(NARROW, WIDE);
+            match widths.get_mut(column) {
+                Some(width) => *width = (*width).max(size),
+                None => widths.push(size),
+            }
+        }
+    }
+
+    Shape { separator, widths }
+}
+
+/// Таблица ли файл: CSV или TSV по расширению.
+pub fn is_table(path: &Path) -> bool {
+    (path.extension().and_then(|extension| extension.to_str()))
+        .is_some_and(|extension| ["csv", "tsv"].contains(&extension.to_ascii_lowercase().as_str()))
+}
+
+/// Разделитель колонок: самый частый вне кавычек знак из `,`, `;`, табуляции и `|` в строке.
+fn separator(line: &str) -> char {
+    let count = |sign: char| {
+        let mut quoted = false;
+        line.chars()
+            .filter(|&other| {
+                quoted ^= other == '"';
+                !quoted && other == sign
+            })
+            .count()
+    };
+
+    [',', ';', '\t', '|']
+        .into_iter()
+        .max_by_key(|&sign| count(sign))
+        .filter(|&sign| count(sign) > 0)
+        .unwrap_or(',')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_respect_quotes_and_separator_is_guessed() {
+        assert_eq!(
+            cells("a,\"b,c\",\"d \"\"e\"\"\"", ','),
+            ["a", "b,c", "d \"e\""]
+        );
+        assert_eq!(separator("id;name;\"x,y\""), ';');
+        assert_eq!(separator("a\tb\tc"), '\t');
+        assert_eq!(separator("одно"), ',');
+    }
+
+    #[test]
+    fn widths_are_measured_by_the_longest_cell() {
+        let shape = measure("id;имя;сумма\n1;\"Иванов; И.\";10.5\n2;Петров;7\n\n3\n");
+        assert_eq!(shape.separator, ';');
+        assert_eq!(shape.widths, [3, 10, 5]);
+    }
+
+    #[test]
+    fn lone_carriage_return_ends_a_row() {
+        let shape = measure("a,b\rcccccccc,dddddddd");
+        assert_eq!(shape.widths, [8, 8]);
+        let shape = measure("aaaa,b\r\nc,dddd\r\n");
+        assert_eq!(shape.widths, [4, 4]);
+    }
+}

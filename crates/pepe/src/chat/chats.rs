@@ -1,0 +1,331 @@
+//! Чаты с Claude Code: сообщения из строки ввода, стенограмма во вкладке, запросы разрешений.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use pepe_core::Command;
+
+use crate::chat::{self, Chat, Told};
+use crate::{
+    app::{App, Event},
+    chrome::status::Work,
+    editor::layout::rows,
+    search::prompt::Hit,
+};
+
+/// Дописанная стенограмма уходит в подсветку и предпросмотр не чаще раза за столько.
+const RETEXT: Duration = Duration::from_millis(250);
+
+impl App {
+    /// Enter в строке сообщения. В показанную стенограмму сообщение уходит её чату: работающему
+    /// либо запущенному заново с той же сессией. Из любой другой вкладки начинается новый чат
+    /// в каталоге проекта: его стенограмма создаётся и открывается вкладкой, и только потом
+    /// чат запускается - всё, что он напишет, дописывается к уже прочитанному тексту.
+    pub(crate) fn tell(&mut self) {
+        let text = self
+            .find
+            .prompt
+            .take()
+            .map(|prompt| prompt.field.text)
+            .unwrap_or_default();
+        self.redraw();
+        let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
+            return;
+        };
+        let shown = self.shown_tab().map(|editor| editor.buffer());
+        let (script, root) = match shown.filter(|buffer| buffer.path().starts_with(home)) {
+            Some(buffer) => {
+                let first = buffer.line(0, 0..buffer.line_len(0));
+                let root = first.trim_end().strip_prefix(chat::TITLE).map(Into::into);
+
+                (
+                    buffer.path().to_owned(),
+                    root.unwrap_or_else(|| self.tree.root().to_owned()),
+                )
+            }
+            None => {
+                let (script, root) = match chat::session() {
+                    Ok(id) => (home.join(format!("{id}.md")), self.tree.root().to_owned()),
+                    Err(error) => return self.fail(error),
+                };
+                let title = format!("{}{}\n", chat::TITLE, root.display());
+                self.talk.waiting.insert(script.clone(), (root, text));
+
+                return self.load(script, Some(title));
+            }
+        };
+        self.dial(script, &root, &text);
+    }
+
+    /// Отдаёт сообщение `text` чату стенограммы `script`. Неработающий чат готовится к запуску
+    /// в каталоге `root` в фоновом потоке (запуск приходит событием `Launched`), сообщения ждут
+    /// его.
+    fn dial(&mut self, script: PathBuf, root: &Path, text: &str) {
+        if let Some((chat, turns)) = self.talk.chats.get_mut(&script) {
+            chat.say(text.trim());
+            *turns += 1;
+            return self.toil();
+        }
+        let (_, texts) = (self.talk.dialing.entry(script.clone()))
+            .or_insert_with(|| (root.to_owned(), Vec::new()));
+        texts.push(text.to_owned());
+        if texts.len() > 1 {
+            return;
+        }
+        let session = script
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let (command, root) = (self.settings.claude.clone(), root.to_owned());
+        self.proxy
+            .clone()
+            .spawn(move || Event::Launched(script, chat::prepare(&command, &root, &session)));
+    }
+
+    /// Запуск чата стенограммы `script` готов: чат запускается, если его вкладка ещё открыта,
+    /// и получает ждавшие сообщения.
+    pub(crate) fn launched(&mut self, script: PathBuf, launch: Result<chat::Launch, String>) {
+        let Some((root, texts)) = self.talk.dialing.remove(&script) else {
+            return;
+        };
+        if self.tab_of(&script).is_none() {
+            return;
+        }
+        let session = script.file_stem().unwrap_or_default().to_string_lossy();
+        let proxy = self.proxy.map(|(script, told)| Event::Chat(script, told));
+        let started =
+            launch.and_then(|launch| Chat::start(launch, &root, script.clone(), &session, proxy));
+        match started {
+            Ok(chat) => self.talk.chats.insert(script.clone(), (chat, 0)),
+            Err(error) => return self.fail(error),
+        };
+        log!("чат Claude в {}: {}", root.display(), script.display());
+        for text in texts {
+            self.dial(script.clone(), &root, &text);
+        }
+    }
+
+    /// Вкладка стенограммы `script` открылась: чат, ждавший её, запускается.
+    pub(crate) fn script_shown(&mut self, script: &Path) {
+        if let Some((root, text)) = self.talk.waiting.remove(script) {
+            self.dial(script.to_owned(), &root, &text);
+        }
+    }
+
+    /// Событие чата со стенограммой `script`.
+    pub(crate) fn chatted(&mut self, script: &Path, told: Told) {
+        match told {
+            Told::Wrote(text) => self.transcribe(script, text),
+            // Дерево показанных каталогов следит за диском само; вкладка файла сверяется, даже
+            // если её каталог не показан.
+            Told::Touched(path) => {
+                if let Some(index) = self.tab_of(&path) {
+                    self.recheck(index);
+                }
+            }
+            // Запрос чата, вкладку которого уже закрыли, остался бы без ответа навсегда.
+            Told::Asks(..) if !self.talk.chats.contains_key(script) => {}
+            Told::Asks(id, about, input) => {
+                log!("Claude просит разрешения: {about}");
+                let script = script.to_owned();
+                (self.talk.permits).push_back(Permit {
+                    script,
+                    id,
+                    about,
+                    input,
+                });
+                self.redraw();
+            }
+            Told::Done => {
+                self.retext();
+                if let Some((_, turns)) = self.talk.chats.get_mut(script) {
+                    *turns = turns.saturating_sub(1);
+                }
+                self.toil();
+            }
+            Told::Ended => {
+                if self.hang_up(script) {
+                    self.say("чат Claude завершился: следующее сообщение в его вкладке запустит его заново".into());
+                }
+            }
+        }
+    }
+
+    /// Дописывает текст во вкладку стенограммы. Вид, в котором был виден её конец, идёт
+    /// за текстом; курсор и выделение остаются на местах.
+    fn transcribe(&mut self, script: &Path, text: String) {
+        let Some(index) = self.tab_of(script) else {
+            return;
+        };
+        let editor = &mut self.tabs[index];
+        let (last, top) = ((editor.rows() - 1) as f64, editor.top());
+        editor.apply(Command::Append(text));
+        if let (Some(surface), true) = (&self.surface, index == self.active) {
+            let page = rows(surface.window(), self.split) as f64;
+            if last < top + page {
+                let grown = (editor.rows() - 1) as f64;
+                editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
+            }
+            self.redraw();
+        }
+        self.talk.written.insert(script.to_owned());
+        self.talk.retext_at.get_or_insert(Instant::now() + RETEXT);
+    }
+
+    /// Дописанные стенограммы уходят в подсветку, предпросмотр и проверку.
+    pub(crate) fn retext(&mut self) {
+        self.talk.retext_at = None;
+        for script in std::mem::take(&mut self.talk.written) {
+            if let Some(index) = self.tab_of(&script) {
+                self.text_changed(index);
+            }
+        }
+    }
+
+    /// Ответ на первый в очереди запрос разрешения.
+    pub(crate) fn permit(&mut self, allowed: bool) {
+        if let Some(permit) = self.talk.permits.pop_front() {
+            log!(
+                "разрешение Claude ({}): {}",
+                permit.about,
+                if allowed { "да" } else { "нет" }
+            );
+            if let Some((chat, _)) = self.talk.chats.get(&permit.script) {
+                chat.answer(&permit.id, allowed.then_some(permit.input));
+            }
+        }
+        self.redraw();
+    }
+
+    /// Останавливает чат со стенограммой `script`; `false` - такого чата не было.
+    pub(crate) fn hang_up(&mut self, script: &Path) -> bool {
+        let chat = self.talk.chats.remove(script);
+        self.talk.permits.retain(|permit| permit.script != script);
+        self.toil();
+
+        chat.is_some()
+    }
+
+    /// Стенограмма ли это: её текст ведёт чат, с клавиатуры он не правится.
+    pub(crate) fn is_script(path: &Path) -> bool {
+        chat::home().is_some_and(|home| path.starts_with(home))
+    }
+
+    /// Подпись в строке статуса, пока хоть один чат занят ходом.
+    fn toil(&mut self) {
+        let chatting = self.talk.chats.values().any(|(_, turns)| *turns > 0);
+        self.busy.set(Work::Chatting, chatting);
+        self.redraw();
+    }
+
+    /// Ctrl+Shift+L: сохранённые чаты списком в панели файлов, свежие сверху; список приходит
+    /// событием `Chats`.
+    pub(crate) fn list_chats(&mut self) {
+        let Some(home) = chat::home() else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        self.begin(Work::Searching);
+        proxy.spawn(move || {
+            let files = fs::read_dir(home).into_iter().flatten().flatten();
+            let mut chats: Vec<_> = files
+                .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+                .collect();
+            chats.sort_by(|one, other| other.cmp(one));
+            let hits = chats.into_iter().filter_map(|(_, path)| {
+                // Стенограмма читается только до первой реплики.
+                let lines = BufReader::new(fs::File::open(&path).ok()?).lines();
+                let label = (lines.map_while(Result::ok))
+                    .find_map(|line| line.strip_prefix("> ").map(str::to_owned))?;
+
+                Some(Hit::file(label, path, None))
+            });
+            Event::Chats(hits.collect())
+        });
+    }
+
+    /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
+    pub(crate) fn listed(&mut self, chats: Vec<Hit>) {
+        if self.find.prompt.is_some() {
+            return;
+        }
+        if chats.is_empty() {
+            return self.say("сохранённых чатов нет".into());
+        }
+        self.offer(chats);
+        self.focus(true);
+        self.redraw();
+    }
+}
+
+/// Чаты Claude: работающие процессы и запросы разрешений.
+#[derive(Default)]
+pub(crate) struct Talk {
+    /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
+    pub(crate) chats: HashMap<PathBuf, (Chat, usize)>,
+    /// Новые чаты, ждущие вкладки своей стенограммы: каталог и первое сообщение.
+    pub(crate) waiting: HashMap<PathBuf, (PathBuf, String)>,
+    /// Чаты, запуск которых готовится: каталог и ждущие сообщения.
+    pub(crate) dialing: HashMap<PathBuf, (PathBuf, Vec<String>)>,
+    pub(crate) permits: VecDeque<Permit>,
+    /// Стенограммы, дописанные после их последней подсветки, и когда их подсветить.
+    pub(crate) written: HashSet<PathBuf>,
+    pub(crate) retext_at: Option<Instant>,
+}
+
+/// Запрос разрешения от чата.
+pub(crate) struct Permit {
+    /// Стенограмма чата.
+    pub(crate) script: PathBuf,
+    /// Номер запроса.
+    pub(crate) id: String,
+    /// Вопрос.
+    pub(crate) about: String,
+    /// Входные данные вызова.
+    pub(crate) input: serde_json::Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use pepe_core::Buffer;
+
+    use super::*;
+    use crate::app::tests::headless;
+
+    #[test]
+    fn new_chat_starts_only_after_its_script_is_shown() {
+        let (mut app, events) = headless();
+        app.settings.claude = "/nonexistent/claude".into();
+        let dir = crate::infra::util::TempDir::new("talk");
+        let script = dir.join("chat.md");
+        fs::write(&script, "# чат\n").unwrap();
+        let buffer = Buffer::open(&script).unwrap();
+        (app.talk.waiting).insert(script.clone(), ("/".into(), "привет".into()));
+        app.show(buffer);
+        assert!(app.talk.waiting.is_empty());
+        // Второе сообщение до готовности запуска ждёт его.
+        app.dial(script.clone(), Path::new("/"), "ещё");
+        assert_eq!(app.talk.dialing[&script].1, ["привет", "ещё"]);
+        let launch = loop {
+            match events.recv_timeout(Duration::from_secs(10)) {
+                Ok(Event::Launched(launched, launch)) if launched == script => break launch,
+                Ok(_) => {}
+                Err(error) => panic!("{error}"),
+            }
+        };
+        app.launched(script, launch);
+        assert!(app.talk.dialing.is_empty() && app.talk.chats.is_empty());
+        // Чат запускался: команды нет, и ошибка запуска видна в строке статуса.
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("claude"))
+        );
+    }
+}

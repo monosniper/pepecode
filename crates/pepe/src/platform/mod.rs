@@ -1,0 +1,51 @@
+//! Всё, что зависит от операционной системы. Остальной код зовёт только этот модуль:
+//! `cfg(target_os)` и `std::os::*` есть лишь здесь, реализация - в `linux.rs`, на других
+//! системах каждая функция отвечает ошибкой "не поддерживается" (`other.rs`).
+//!
+//! Поддерживается Linux. Зависит от системы:
+//! - выбор папки - диалог `zenity` отдельным процессом (`Chooser`);
+//! - открыть файл или ссылку программой по умолчанию - `xdg-open` (`open`);
+//! - корзина и возврат из неё - `gio trash`, разбор `gio trash --list` (`trash`, `restore`);
+//! - слежка за каталогами - inotify (`Watcher`, `Change`);
+//! - низкий приоритет запуска - `nice` (`low_priority`); своя группа процессов и её
+//!   убийство - `process_group`, `kill` (`own_group`, `kill_group`);
+//! - каталоги дома, настроек, состояния, кэша и данных по XDG (`home`, `config`, `state`,
+//!   `cache`, `data_home`, `data`);
+//! - случайный UUID от ядра - `/proc/sys/kernel/random/uuid` (`uuid`);
+//! - права файла, исполняемость, файл только для владельца, символьная ссылка (`mode`,
+//!   `set_mode`, `owner_only`, `symlink`);
+//! - путь и его байты (`bytes`, `os_str`, `os_string`);
+//! - готовая сборка языкового сервера PHP под x86_64-linux и сверка архива `sha256sum`
+//!   (`PHPANTOM`, `sha256`).
+//!
+//! Вне модуля, но тоже только Linux: окно и буфер обмена - Wayland (`winit` с
+//! `WindowAttributesExtWayland` в `app.rs`, `smithay-clipboard`, `softbuffer` с фичей
+//! `wayland`). Программы `git`, `sh`, `env`, `curl`, `tar`, `ffmpeg` зовутся по имени из
+//! `PATH`.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(not(target_os = "linux"))]
+mod other;
+#[cfg(not(target_os = "linux"))]
+use other as system;
+
+use std::path::PathBuf;
+
+pub use system::{
+    Chooser, PHPANTOM, Watcher, bytes, cache, config, data, data_home, home, kill_group,
+    low_priority, open, os_str, os_string, own_group, owner_only, restore, sha256, state, symlink,
+    trash, uuid,
+};
+#[cfg(test)]
+pub use system::{mode, set_mode};
+
+/// Путь, которого коснулось изменение на диске.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub path: PathBuf,
+    /// Путь появился, пропал или переименован, а не только переписан.
+    pub presence: bool,
+}

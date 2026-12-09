@@ -24,77 +24,47 @@ use winit::{
 };
 
 use crate::{
-    clipboard::Clipboard,
-    git::Blames,
+    chat::chats,
+    chrome::{busy, menu, modal, settings, settings_dialog, status, toggle_buttons},
+    editor::{
+        frame, jump, layout, panes, pointer,
+        scroll::{Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
+        text_analysis,
+    },
+    files::{
+        disk_changes, file_ops,
+        save::{self, Stamp},
+        save_and_close,
+    },
+    infra::{clipboard::Clipboard, proxy::Closed},
+    lang::{
+        checks, code_nav, completion, hover, problems,
+        syntax::{self, Request},
+    },
+    lsp::language_servers,
     paint::{self, Painter, Zone},
-    picture::Picture,
-    proxy::Closed,
-    save::{self, Stamp},
-    scroll::{Scroller, TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
-    settings,
-    syntax::{self, Request},
+    project::{self, session},
+    search::{project_search, prompt},
+    vcs::{self, git::Blames},
+    viewers::{self, picture::Picture},
 };
-
-mod archive_viewer;
-mod busy;
-mod chats;
-mod checks;
-mod code_nav;
-mod commands;
-mod completion;
-mod disk_changes;
-mod docs;
-mod file_moves;
-mod file_ops;
-mod file_undo;
-mod files_panel;
-mod frame;
-mod hover;
-mod input_field;
-mod jump;
-mod keys;
-mod language_servers;
-mod layout;
-mod menu;
-mod modal;
-mod panes;
-mod pdf_viewer;
-mod picture_viewer;
-mod pointer;
-mod problems;
-mod project;
-mod project_search;
-mod prompt;
-mod rescue;
-mod save_and_close;
-mod session;
-mod settings_dialog;
-mod status;
-mod tabs;
-mod text_analysis;
-mod toggle_buttons;
-mod vcs;
-mod viewers;
-mod welcome;
-
-use commands::{Follow, reveal};
 use file_ops::Filed;
 use frame::{BAR_HOLD, caret};
-use layout::{Split, layout, other_layout, pane, rows, scale, text_height};
-use prompt::{Ask, Hit, Prompt};
+use layout::{Split, layout, scale};
+use prompt::Hit;
 use save_and_close::{Guard, Next};
 use status::Work;
 
 /// Пустое поле ввода.
-const EMPTY: paint::Input = paint::Input {
+pub(crate) const EMPTY: paint::Input = paint::Input {
     text: "",
     caret: Some(0),
     selection: None,
 };
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
-const BLINK: Duration = Duration::from_millis(530);
+pub(crate) const BLINK: Duration = Duration::from_millis(530);
 /// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
-const PANEL_WIDTH: f32 = 272.0;
+pub(crate) const PANEL_WIDTH: f32 = 272.0;
 const PANEL_MIN: f32 = 120.0;
 /// Ширина колонки авторов строк в пикселях до масштабирования.
 const BLAME: f32 = 160.0;
@@ -102,13 +72,13 @@ const BLAME: f32 = 160.0;
 const BLAME_MIN: f32 = 80.0;
 const BLAME_MAX: f32 = 600.0;
 
-type Outcome = Result<(), Box<dyn Error>>;
+pub(crate) type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
-type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
+pub(crate) type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
 
 /// Кто просил вставку из буфера обмена.
 #[derive(Debug, PartialEq)]
-enum Pasting {
+pub(crate) enum Pasting {
     /// Редактор: место, куда легла бы вставка.
     Editor(Place),
     /// Строка ввода с этим номером.
@@ -116,7 +86,7 @@ enum Pasting {
 }
 
 /// Отправка событий фоновых потоков в цикл событий окна.
-pub type Proxy = crate::proxy::Proxy<Event>;
+pub type Proxy = crate::infra::proxy::Proxy<Event>;
 
 /// Результат работы фонового потока.
 pub enum Event {
@@ -172,17 +142,21 @@ pub enum Event {
     /// Картинка из файла декодирована, либо текст ошибки.
     Pictured(PathBuf, Result<Picture, String>),
     /// PDF разобран, либо текст ошибки.
-    PdfOpened(PathBuf, Result<crate::pdf::Document, String>),
+    PdfOpened(PathBuf, Result<crate::viewers::pdf::Document, String>),
     /// Страница или миниатюра PDF нарисована: файл, что просили нарисовать, и картинка.
-    PdfPage(PathBuf, crate::pdf::Job, Arc<Picture>),
+    PdfPage(PathBuf, crate::viewers::pdf::Job, Arc<Picture>),
     /// Открывается архив: вкладка показывает его, пока читается содержимое.
-    ArchiveOpened(PathBuf, crate::archive::Format),
+    ArchiveOpened(PathBuf, crate::viewers::archive::Format),
     /// Содержимое архива прочитано, либо текст, почему предпросмотра нет; имя папки, в которую
     /// он распакуется.
-    ArchiveListed(PathBuf, Result<crate::archive::Listing, String>, String),
+    ArchiveListed(
+        PathBuf,
+        Result<crate::viewers::archive::Listing, String>,
+        String,
+    ),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
-    Preview(PathBuf, crate::preview::Preview),
+    Preview(PathBuf, crate::viewers::preview::Preview),
     /// Видео: кадр-превью и строка сведений о нём.
     Video(PathBuf, Result<Picture, String>, String),
     /// Архив распакован: в эту папку или файл, либо текст ошибки; имя для следующей распаковки.
@@ -190,7 +164,7 @@ pub enum Event {
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
-    Disk(Vec<crate::watch::Change>, bool),
+    Disk(Vec<crate::platform::Change>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk_changes::Recheck),
     /// Текст файла прочитан с диска по выбору стереть правки вкладки.
@@ -220,132 +194,132 @@ pub enum Event {
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// Сохранённое после сбоя для проекта с этим корнем.
-    Rescued(PathBuf, Vec<crate::rescue::Rescued>),
+    Rescued(PathBuf, Vec<crate::project::rescue_files::Rescued>),
     /// Фоновый поток с этим именем запаниковал.
     Fallen(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
     Saved(Vec<(PathBuf, Result<u64, save::Refused>)>),
 }
 
-struct App {
+pub(crate) struct App {
     /// История переходов и место, на которое встанет курсор открываемого файла.
-    history: jump::History,
+    pub(crate) history: jump::History,
     /// Чаты Claude: работающие процессы и запросы разрешений.
-    talk: chats::Talk,
+    pub(crate) talk: chats::Talk,
     /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
-    defs: code_nav::Defs,
+    pub(crate) defs: code_nav::Defs,
     /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
-    find: prompt::Finder,
+    pub(crate) find: prompt::Finder,
     /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
-    mouse: pointer::Mouse,
+    pub(crate) mouse: pointer::Mouse,
     /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный
     /// вопрос.
-    lsp: language_servers::Servers,
+    pub(crate) lsp: language_servers::Servers,
     /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на
     /// диске.
-    file_ops: file_ops::FileOps,
+    pub(crate) file_ops: file_ops::FileOps,
     /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
-    session: session::Session,
+    pub(crate) session: session::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
-    review: vcs::Vcs,
+    pub(crate) review: vcs::Vcs,
     /// Замечания: от серверов и своих проверок, сведённые, подчёркнутые, и очередь проверок.
-    checks: checks::Checks,
-    problems: problems::Problems,
+    pub(crate) checks: checks::Checks,
+    pub(crate) problems: problems::Problems,
     /// Кэш фраз дополнения.
-    phrasing: completion::Phrasing,
+    pub(crate) phrasing: completion::Phrasing,
     /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
-    hint: hover::Hint,
+    pub(crate) hint: hover::Hint,
     /// Когда нужен кадр с подсказкой под указателем, ждущей своей задержки.
-    tip_due: Option<Instant>,
+    pub(crate) tip_due: Option<Instant>,
     /// Фоновая работа и знак её хода.
-    busy: busy::Busy,
-    painter: Painter,
+    pub(crate) busy: busy::Busy,
+    pub(crate) painter: Painter,
     /// Стоит раньше окна: поток буфера обмена останавливается до закрытия дисплея и при панике.
-    clipboard: Option<Clipboard>,
+    pub(crate) clipboard: Option<Clipboard>,
     /// Кто ждёт ответа на запрос вставки: запросы идут по одному.
-    pasting: Option<Pasting>,
+    pub(crate) pasting: Option<Pasting>,
     /// Строка, скопированная Ctrl+C или вырезанная Ctrl+X без выделения: такой же текст
     /// вставляется целой строкой над строкой курсора.
-    line_copy: Option<String>,
+    pub(crate) line_copy: Option<String>,
     /// Сообщение о буфере обмена в строке статуса до следующего действия.
-    notice: Option<String>,
+    pub(crate) notice: Option<String>,
     /// Вид сообщения `notice`.
-    tone: paint::Tone,
+    pub(crate) tone: paint::Tone,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
-    syntax: Option<Sender<Request>>,
+    pub(crate) syntax: Option<Sender<Request>>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
-    known: HashMap<PathBuf, text_analysis::Known>,
+    pub(crate) known: HashMap<PathBuf, text_analysis::Known>,
     /// Очередь потока разбора для предпросмотра справа.
-    preview_queue: Option<Sender<pepe_core::Snapshot>>,
+    pub(crate) preview_queue: Option<Sender<pepe_core::Snapshot>>,
     /// Настройки, которые сейчас действуют.
-    settings: settings::Settings,
+    pub(crate) settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
-    menu: Option<menu::Menu>,
+    pub(crate) menu: Option<menu::Menu>,
     /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
-    preview_shown: bool,
+    pub(crate) preview_shown: bool,
     /// Слежка за каталогами проекта и вкладок.
-    watcher: Option<crate::watch::Watcher>,
+    pub(crate) watcher: Option<crate::platform::Watcher>,
     /// Экран настроек и запись файла настроек.
-    setup: settings_dialog::Setup,
+    pub(crate) setup: settings_dialog::Setup,
     /// Вкладки с видом вместо текста: картинка, PDF, архив.
-    views: viewers::Views,
+    pub(crate) views: viewers::Views,
     /// Нарисованный кадр анимации картинки.
-    shown_frame: Option<usize>,
-    surface: Option<Surface<OwnedDisplayHandle, Window>>,
+    pub(crate) shown_frame: Option<usize>,
+    pub(crate) surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного; вкладки левой панели - первыми.
-    tabs: Vec<Editor>,
-    active: usize,
+    pub(crate) tabs: Vec<Editor>,
+    pub(crate) active: usize,
     /// Две панели редактора: где кончается левая, что показано в другой.
-    panes: panes::Panes,
+    pub(crate) panes: panes::Panes,
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
-    opener: Option<(toggle_buttons::Source, toggle_buttons::Opened)>,
+    pub(crate) opener: Option<(toggle_buttons::Source, toggle_buttons::Opened)>,
     /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
-    usages_hidden: u8,
+    pub(crate) usages_hidden: u8,
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
-    tree: Tree,
-    split: Split,
+    pub(crate) tree: Tree,
+    pub(crate) split: Split,
     /// Ширина, с которой спрятанная панель покажется снова.
-    kept: f32,
+    pub(crate) kept: f32,
     /// Клавиши принимает панель файлов, а не редактор.
-    browsing: bool,
+    pub(crate) browsing: bool,
     /// Верхний видимый ряд вкладок.
-    tab_top: usize,
+    pub(crate) tab_top: usize,
     /// Путь пальцев над вкладками, ещё не набравший на ряд.
-    tabs_drag: f64,
-    scroller: Scroller,
+    pub(crate) tabs_drag: f64,
+    pub(crate) scroller: Scroller,
     /// Доезд горизонтальной прокрутки колесом, в символах.
-    sideways: Scroller,
+    pub(crate) sideways: Scroller,
     /// Показанная вкладка другой панели, которую листают доезды `scroller` и `sideways`;
     /// `None` - вкладка с клавишами.
-    rolled: Option<usize>,
+    pub(crate) rolled: Option<usize>,
     /// Доезд и инерция прокрутки дерева файлов.
-    tree_glide: Scroller,
+    pub(crate) tree_glide: Scroller,
     /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
-    shown: f64,
+    pub(crate) shown: f64,
     /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
-    scrolled: Option<Instant>,
-    focused: bool,
+    pub(crate) scrolled: Option<Instant>,
+    pub(crate) focused: bool,
     /// Время последнего действия с курсором: от него отсчитывается мигание.
-    blinked: Instant,
+    pub(crate) blinked: Instant,
     /// Виден ли курсор по расчёту последнего кадра.
-    caret: bool,
-    guard: Guard,
+    pub(crate) caret: bool,
+    pub(crate) guard: Guard,
     /// Модальное окошко окна: несохранённые правки, удаление в корзину.
-    modal: Option<modal::Modal>,
+    pub(crate) modal: Option<modal::Modal>,
     /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
-    dialog_shift: (f32, f32),
+    pub(crate) dialog_shift: (f32, f32),
     /// Вкладки во время протяжки: сдвиги соседей и призрак.
-    tab_glide: panes::TabGlide,
+    pub(crate) tab_glide: panes::TabGlide,
     /// Поток, пишущий файл.
-    saver: Option<JoinHandle<()>>,
-    proxy: Proxy,
-    error: Option<Box<dyn Error>>,
+    pub(crate) saver: Option<JoinHandle<()>>,
+    pub(crate) proxy: Proxy,
+    pub(crate) error: Option<Box<dyn Error>>,
     /// Паники обработчиков событий подряд.
-    fuse: crate::guard::Fuse,
+    pub(crate) fuse: crate::infra::guard::Fuse,
     /// Каталог восстановления всех проектов: аварийное сохранение.
-    rescue_home: Option<PathBuf>,
+    pub(crate) rescue_home: Option<PathBuf>,
     /// Восстановленный текст файлов, ждущих своей вкладки.
-    rescued: HashMap<PathBuf, String>,
+    pub(crate) rescued: HashMap<PathBuf, String>,
 }
 
 impl App {
@@ -427,7 +401,7 @@ impl App {
             proxy,
             error: None,
             fuse: Default::default(),
-            rescue_home: crate::dirs::state().map(|state| state.join("recovery")),
+            rescue_home: crate::platform::state().map(|state| state.join("recovery")),
             rescued: HashMap::new(),
         };
         app.painter.set_theme(app.settings.theme);
@@ -444,8 +418,8 @@ impl App {
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
         // Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
-        let kept =
-            crate::dirs::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
+        let kept = crate::platform::state()
+            .and_then(|state| fs::read_to_string(state.join("window")).ok());
         let size = kept.as_deref().and_then(|kept| {
             let (width, height) = kept.trim().split_once(' ')?;
 
@@ -466,7 +440,7 @@ impl App {
             Ok((paths, lost)) => Event::Disk(paths, lost),
             Err(failed) => Event::Failed(failed),
         });
-        match crate::watch::Watcher::start(proxy) {
+        match crate::platform::Watcher::start(proxy) {
             Ok(mut watcher) => {
                 watcher.watch(self.tree.root());
                 self.watcher = Some(watcher);
@@ -484,11 +458,11 @@ impl App {
                 256
             },
         );
-        crate::guard::spawn("значок окна", move || {
+        crate::infra::guard::spawn("значок окна", move || {
             let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
-            let path = crate::dirs::data_home().map(|data| data.join(path));
+            let path = crate::platform::data_home().map(|data| data.join(path));
             // Без установленного значка заголовок остаётся без него.
-            if let Some(Ok(picture)) = path.map(|path| crate::picture::open(&path)) {
+            if let Some(Ok(picture)) = path.map(|path| crate::viewers::picture::open(&path)) {
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 let _ = proxy.send_event(Event::Favicon(picture));
             }
@@ -583,19 +557,19 @@ impl App {
     }
 
     /// Событие колеса или тачпада в строках при нынешнем масштабе.
-    fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
+    pub(crate) fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
         wheel_of(delta, phase, self.line_px())
     }
 
     /// Высота строки кода в пикселях при нынешнем масштабе; окна ещё нет - 20.
-    fn line_px(&self) -> f64 {
+    pub(crate) fn line_px(&self) -> f64 {
         self.pane_frame()
             .map_or(20.0, |(_, scale)| paint::line_height(scale) as f64)
     }
 
     /// Выполняет решение `Guard`: пишет файлы с несохранёнными правками в фоновом потоке
     /// или закрывает окно.
-    fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
+    pub(crate) fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
         match next {
             // Идущая запись настроек и запись вкладок затёрли бы одна другую в файле настроек:
             // вкладки ждут события `Tuned`.
@@ -647,23 +621,23 @@ impl App {
     }
 
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
-    fn begin(&mut self, work: Work) {
+    pub(crate) fn begin(&mut self, work: Work) {
         self.busy.start(work);
         self.redraw();
     }
 
     /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
-    fn say(&mut self, notice: String) {
+    pub(crate) fn say(&mut self, notice: String) {
         self.notify(notice, paint::Tone::Plain);
     }
 
     /// Сообщает об отказе или ошибке: красным со значком.
-    fn fail(&mut self, notice: String) {
+    pub(crate) fn fail(&mut self, notice: String) {
         self.notify(notice, paint::Tone::Error);
     }
 
     /// Сообщает о сделанном: с галочкой.
-    fn done(&mut self, notice: String) {
+    pub(crate) fn done(&mut self, notice: String) {
         self.notify(notice, paint::Tone::Done);
     }
 
@@ -673,17 +647,17 @@ impl App {
         self.redraw();
     }
 
-    fn redraw(&self) {
+    pub(crate) fn redraw(&self) {
         if let Some(surface) = &self.surface {
             surface.window().request_redraw();
         }
     }
 
-    fn is_dirty(&self) -> bool {
+    pub(crate) fn is_dirty(&self) -> bool {
         self.tabs.iter().any(Editor::is_dirty)
     }
 
-    fn fail_on(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
+    pub(crate) fn fail_on(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
         if let Err(error) = result {
             self.error.get_or_insert(error);
             event_loop.exit();
@@ -693,7 +667,7 @@ impl App {
 
 /// Работа, которую закрывает событие `event`. У поиска одна подпись на три вида запросов,
 /// и каждый начатый получает ровно один ответ: число идущих поисков сходится.
-fn finished(event: &Event) -> Option<Work> {
+pub(crate) fn finished(event: &Event) -> Option<Work> {
     match event {
         Event::Loaded(_) => Some(Work::Opening),
         Event::Tuned(_) => Some(Work::Tuning),
@@ -748,8 +722,8 @@ impl App {
     }
 
     /// См. `bounded`; `false` - сработал предохранитель, пора выходить.
-    fn boundary(&mut self, handle: impl FnOnce(&mut App)) -> bool {
-        if crate::guard::catch(|| handle(self)).is_some() {
+    pub(crate) fn boundary(&mut self, handle: impl FnOnce(&mut App)) -> bool {
+        if crate::infra::guard::catch(|| handle(self)).is_some() {
             return true;
         }
         let file = self
@@ -761,7 +735,7 @@ impl App {
             file.map_or("нет".into(), |file| file.display().to_string())
         );
         // Паника внутри спасения не мешает остальному.
-        crate::guard::catch(|| self.rescue());
+        crate::infra::guard::catch(|| self.rescue());
         if self.fuse.trip(Instant::now()) {
             log!("три паники за 10 с: выход");
             self.error.get_or_insert_with(|| {
@@ -769,7 +743,7 @@ impl App {
             });
             return false;
         }
-        self.fail(crate::guard::NOTICE.into());
+        self.fail(crate::infra::guard::NOTICE.into());
 
         true
     }
@@ -879,7 +853,7 @@ impl App {
             Event::Rescued(root, found) => return self.rescued_found(&root, found),
             Event::Fallen(thread) => {
                 log!("паника фонового потока {thread}");
-                return self.fail(crate::guard::NOTICE.into());
+                return self.fail(crate::infra::guard::NOTICE.into());
             }
             Event::Saved(saved) => {
                 let failure = self.saved(saved);
@@ -907,7 +881,7 @@ impl App {
                 log!("завершение с ошибкой: {error}");
             }
             log!("поток буфера обмена не остановился: процесс завершается без него");
-            crate::log::flush();
+            crate::infra::log::flush();
             std::process::exit(self.error.is_some().into());
         }
     }
@@ -1126,7 +1100,7 @@ impl App {
 }
 
 /// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
-fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
+pub(crate) fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
     match delta {
         MouseScrollDelta::LineDelta(_, along) => Wheel::Push(-f64::from(along) * WHEEL_LINES),
         MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => Wheel::Release,
@@ -1137,7 +1111,7 @@ fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
 /// Время пробуждения цикла: следующая смена фазы мигания курсора, мигающего с `blinked`,
 /// начало угасания полосы прокрутки `fade` и ближайший срок `other`. Наступившее время
 /// мигания и угасания не ставится: если кадры не идут, цикл крутился бы без остановки.
-fn wake(
+pub(crate) fn wake(
     now: Instant,
     blinked: Option<Instant>,
     fade: Option<Instant>,
@@ -1190,7 +1164,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.switch_project(root);
         app.review(false);
     }
-    crate::guard::report_to(app.proxy.map(Event::Fallen));
+    crate::infra::guard::report_to(app.proxy.map(Event::Fallen));
     app.recall();
     if let Some(file) = file {
         app.open_file(file);
@@ -1201,11 +1175,11 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
-    pub(super) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
+    pub(crate) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
         let (sender, events) = std::sync::mpsc::channel();
         let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| Closed));
 
@@ -1213,8 +1187,8 @@ mod tests {
     }
 
     /// Окно без дисплея с вкладкой файла `name` с текстом `text`.
-    pub(super) fn with_tab(name: &str, text: &str) -> (App, std::sync::mpsc::Receiver<Event>) {
-        let dir = crate::util::TempDir::new("app");
+    pub(crate) fn with_tab(name: &str, text: &str) -> (App, std::sync::mpsc::Receiver<Event>) {
+        let dir = crate::infra::util::TempDir::new("app");
         let path = dir.join(name);
         fs::write(&path, text).unwrap();
         let buffer = Buffer::open(&path).unwrap();
@@ -1224,7 +1198,7 @@ mod tests {
         (app, events)
     }
 
-    pub(super) fn text(app: &App) -> String {
+    pub(crate) fn text(app: &App) -> String {
         let buffer = app.tabs[app.active].buffer();
         (0..buffer.line_count())
             .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned())
@@ -1238,7 +1212,7 @@ mod tests {
         assert!(app.boundary(|app| app.say("событие".into())));
         assert_eq!(app.notice.as_deref(), Some("событие"));
         assert!(app.boundary(|_| panic!("первая")));
-        assert_eq!(app.notice.as_deref(), Some(crate::guard::NOTICE));
+        assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
         // Редактор работает дальше: следующее событие обрабатывается.
         assert!(app.boundary(|app| app.say("дальше".into())));
         assert_eq!(app.notice.as_deref(), Some("дальше"));

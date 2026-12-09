@@ -1,0 +1,329 @@
+//! Панель файлов: чтение каталогов в фоне, нажатия и клавиши в дереве и списке найденного,
+//! показ и скрытие панели, прокрутка дерева.
+
+use std::{
+    collections::HashSet,
+    fs, io,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_core::Entry;
+use winit::{
+    event::{MouseScrollDelta, TouchPhase},
+    keyboard::{Key, NamedKey},
+};
+
+use crate::paint;
+use crate::{
+    app::{App, Event},
+    chrome::status::Work,
+    editor::{layout::layout, layout::scale},
+};
+
+/// Доля высоты панели над строкой, которую показывают в дереве, если её не было видно.
+const SEEK_LEAD: f64 = 1.0 / 3.0;
+
+impl App {
+    /// Читает каталог в фоновом потоке; содержимое приходит событием `Listed`.
+    /// `quiet` - сверка с диском, о которой пользователь не просил: без подписи в строке
+    /// статуса; каталог, который не читается, считается пустым.
+    pub(crate) fn list(&mut self, dir: PathBuf, quiet: bool) {
+        if !quiet {
+            self.begin(Work::Listing);
+        }
+        let proxy = self.proxy.clone();
+        proxy.spawn(move || {
+            let listed = match read(&dir) {
+                Err(_) if quiet => Ok(Vec::new()),
+                listed => listed.map_err(|error| format!("{}: {error}", dir.display())),
+            };
+            Event::Listed(dir, listed, !quiet)
+        });
+    }
+
+    /// Перечитывает каталоги `dirs` одним фоновым потоком, молча: каждый приходит событием
+    /// `Listed`.
+    pub(crate) fn list_all(&mut self, dirs: Vec<PathBuf>) {
+        if dirs.is_empty() {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        crate::infra::guard::spawn("чтение каталогов", move || {
+            for dir in dirs {
+                let listed = read(&dir).unwrap_or_default();
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                if proxy
+                    .send_event(Event::Listed(dir, Ok(listed), false))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Нажатие в панели файлов: панель принимает клавиши, строка под указателем выбирается;
+    /// каталог раскрывается или сворачивается, файл открывается. Шапка переключает дерево
+    /// и список, кнопки в ней открывают меню нового и прячут панель; кнопка подвала открывает
+    /// настройки, кнопка на полоске спрятанной панели возвращает её.
+    pub(crate) fn pick(&mut self) {
+        match self.mouse.hot {
+            paint::Target::Footer => self.open_setup(0),
+            paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
+            paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
+            paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
+            paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
+            paint::Target::Row(row) if self.find.listing => {
+                self.open_hit(row, self.mouse.modifiers.shift_key());
+            }
+            paint::Target::Row(row) => {
+                self.focus(true);
+                let modifiers = self.mouse.modifiers;
+                match () {
+                    _ if row >= self.tree.nodes().len() => {}
+                    _ if modifiers.control_key() => self.tree.flip(row),
+                    _ if modifiers.shift_key() => self.tree.extend(row),
+                    _ => self.press_row(row),
+                }
+                self.redraw();
+            }
+            _ => {}
+        }
+    }
+
+    /// Раскрывает или сворачивает каталог в строке `row`; файл открывает и отдаёт клавиши ему.
+    pub(crate) fn enter(&mut self, row: usize) {
+        match self.tree.nodes().get(row) {
+            Some(node) if node.dir => {
+                // Сворачиваемый каталог и раскрытые под ним уходят из дерева вместе с подписками.
+                let nodes = &self.tree.nodes()[row..];
+                let folded: Vec<PathBuf> = match node.open {
+                    true => (nodes.iter())
+                        .take_while(|under| under.depth > node.depth || under.path == node.path)
+                        .filter(|under| under.open)
+                        .map(|under| under.path.clone())
+                        .collect(),
+                    false => Vec::new(),
+                };
+                if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
+                    self.list(dir, false);
+                }
+                self.unwatch(&folded);
+                // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
+                self.tree_glide.stop();
+                self.tree.scroll(0.0, self.tree_page());
+            }
+            Some(node) => self.open_file(node.path.clone()),
+            None => {}
+        }
+    }
+
+    /// Shift+Enter в дереве: выбранный файл открывается в соседней панели редактора.
+    pub(crate) fn open_aside_picked(&mut self) {
+        let node = (self.tree.selected()).and_then(|row| self.tree.nodes().get(row));
+        if let Some(path) = node.filter(|node| !node.dir).map(|node| node.path.clone()) {
+            self.go_aside(path, None, false);
+        }
+    }
+
+    /// Клавиша, нажатая, пока клавиши принимает панель файлов: стрелки ходят по дереву,
+    /// Enter раскрывает каталог или открывает файл, Escape возвращает клавиши редактору.
+    pub(crate) fn browse(&mut self, key: &Key, repeat: bool) {
+        let Key::Named(key) = key else {
+            return;
+        };
+        if self.find.listing {
+            if self.hit_key(&Key::Named(*key), true) {
+                return;
+            }
+            return match key {
+                NamedKey::Enter => self.open_hit(self.find.hit, self.mouse.modifiers.shift_key()),
+                NamedKey::Escape => self.close_listing(),
+                _ => {}
+            };
+        }
+        match key {
+            NamedKey::Insert => return self.ask_create(false),
+            NamedKey::F6 if self.mouse.modifiers.shift_key() => return self.ask_rename(),
+            NamedKey::F2 => return self.ask_rename(),
+            // Удержание Delete не считается вторым нажатием.
+            NamedKey::Delete if repeat => return,
+            NamedKey::Delete => return self.trash(),
+            _ => {}
+        }
+        let row = self.tree.selected();
+        let node = row.and_then(|row| self.tree.nodes().get(row));
+        let folder = node.map(|node| (node.dir, node.open));
+        let page = self.tree_page().floor().max(1.0) as usize;
+        let shape = (self.tree.nodes().len(), page);
+        let moved = match row {
+            Some(row) => crate::editor::keys::pick(&Key::Named(*key), row, shape, true, |_| false),
+            // Без выбранной строки любая клавиша списка выбирает первую.
+            None => {
+                crate::editor::keys::pick(&Key::Named(*key), 0, shape, true, |_| false).map(|_| 0)
+            }
+        };
+        match (key, row) {
+            _ if let Some(moved) = moved
+                && self.mouse.modifiers.shift_key() =>
+            {
+                self.tree.extend(moved)
+            }
+            _ if let Some(moved) = moved => self.tree.select(moved),
+            (NamedKey::Escape, _) => self.focus(false),
+            (NamedKey::Enter, Some(_)) if self.mouse.modifiers.shift_key() => {
+                return self.open_aside_picked();
+            }
+            (NamedKey::Enter, Some(row)) => self.enter(row),
+            // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
+            (NamedKey::ArrowRight, Some(row)) if folder == Some((true, false)) => self.enter(row),
+            (NamedKey::ArrowRight, Some(row)) if self.tree.parent(row + 1) == Some(row) => {
+                self.tree.step(1);
+            }
+            // Влево: раскрытый каталог сворачивается, с остальных строк выбор идёт на их каталог.
+            (NamedKey::ArrowLeft, Some(row)) if folder == Some((true, true)) => self.enter(row),
+            (NamedKey::ArrowLeft, Some(row)) => {
+                if let Some(parent) = self.tree.parent(row) {
+                    self.tree.select(parent);
+                }
+            }
+            _ => return,
+        }
+        // Клавиши показывают выбранную строку: оставшийся доезд колеса её не уносит.
+        self.tree_glide.stop();
+        self.tree.reveal(self.tree_page(), 0.0);
+        self.blinked = Instant::now();
+        self.redraw();
+    }
+
+    /// Кнопка "−" в шапке панели файлов и кнопка "Файлы" на полоске: показанная панель прячется
+    /// в полоску у края окна, спрятанная возвращается прежней ширины и принимает клавиши.
+    pub(crate) fn flip_panel(&mut self) {
+        match self.split.panel == 0.0 {
+            true => self.split.panel = self.kept,
+            false => self.kept = std::mem::take(&mut self.split.panel),
+        }
+        self.focus(self.split.panel != 0.0);
+        self.redraw();
+    }
+
+    /// Alt+1: спрятанная панель файлов показывается и принимает клавиши, показанная - принимает
+    /// клавиши, а уже принимающая их - прячется.
+    pub(crate) fn toggle_panel(&mut self) {
+        // Без проекта панели нет: показывать в ней нечего.
+        if !self.has_project() {
+            return;
+        }
+        match self.split.panel == 0.0 || self.browsing {
+            true => self.flip_panel(),
+            false => self.focus(true),
+        }
+    }
+
+    /// Показывает в дереве каталог или файл `path` проекта: панель показывается, каталоги над
+    /// ним и он сам раскрываются, строка выбирается и видна выбранной и без фокуса панели,
+    /// дерево прокручивается к ней, как только она появится.
+    pub(crate) fn show_in_tree(&mut self, path: PathBuf) {
+        let root = self.tree.root().to_owned();
+        if !self.has_project() || path == root || !path.starts_with(&root) {
+            return;
+        }
+        if self.find.listing {
+            self.close_listing();
+        }
+        if self.split.panel == 0.0 {
+            self.split.panel = self.kept;
+        }
+        let opened: HashSet<&Path> = (self.tree.nodes().iter())
+            .filter(|node| node.open)
+            .map(|node| node.path.as_path())
+            .collect();
+        let dirs = (path.ancestors().skip(usize::from(!path.is_dir())))
+            .take_while(|dir| *dir != root)
+            .filter(|dir| !opened.contains(dir))
+            .map(Path::to_owned)
+            .collect::<Vec<_>>();
+        self.session.unfold.extend(dirs);
+        self.tree.choose(path.clone());
+        self.session.found = Some(path.clone());
+        self.session.seek = Some(path);
+        self.unfold();
+        self.seek_in_tree();
+        self.redraw();
+    }
+
+    /// Строка, которую показывают в дереве, появилась: дерево прокручивается к ней.
+    pub(crate) fn seek_in_tree(&mut self) {
+        let row = (self.tree.selected()).and_then(|row| self.tree.nodes().get(row));
+        if self.session.seek.is_none() || row.map(|node| &node.path) != self.session.seek.as_ref() {
+            return;
+        }
+        self.session.seek = None;
+        self.tree_glide.stop();
+        self.tree.reveal(self.tree_page(), SEEK_LEAD);
+    }
+
+    /// Число строк дерева, помещающихся в панель файлов.
+    pub(crate) fn tree_page(&self) -> f64 {
+        self.surface.as_ref().map_or(0.0, |surface| {
+            let window = surface.window();
+            let height = layout(window, self.split).panel.height;
+            let scale = scale(window, self.split);
+            // Сверху панели - шапка просмотра, внизу - подвал с кнопкой настроек.
+            let taken = self.head_height(scale) + paint::footer_height(scale);
+
+            paint::tree_page(height.saturating_sub(taken), scale)
+        })
+    }
+
+    /// Клавиши переходят к панели файлов (`browsing`) или к редактору.
+    pub(crate) fn focus(&mut self, browsing: bool) {
+        if browsing {
+            self.session.found = None;
+        }
+        if std::mem::replace(&mut self.browsing, browsing) != browsing {
+            self.blinked = Instant::now();
+            self.redraw();
+        }
+    }
+
+    /// Колесо или тачпад над панелью файлов прокручивают дерево.
+    pub(crate) fn roll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        let Some((_, scale)) = self.pane_frame() else {
+            return;
+        };
+        // Путь пальцев переводится в строки дерева, а не кода.
+        let wheel = crate::app::wheel_of(delta, phase, paint::row_height(scale) as f64);
+        let page = self.tree_page();
+        let moved = match self.find.listing {
+            true => (self.find.hits_scroll).wheel(
+                wheel,
+                Instant::now(),
+                self.find.hits.len(),
+                page.floor().max(1.0) as usize,
+            ),
+            false => {
+                let tree = &mut self.tree;
+                (self.tree_glide).feed(wheel, Instant::now(), |lines| tree.scroll(lines, page))
+            }
+        };
+        if moved {
+            self.redraw();
+        }
+    }
+}
+
+pub(crate) fn read(dir: &Path) -> io::Result<Vec<Entry>> {
+    fs::read_dir(dir)?
+        .map(|entry| {
+            let entry = entry?;
+
+            Ok(Entry {
+                name: entry.file_name(),
+                // Ссылка на каталог раскрывается как каталог.
+                dir: entry.path().is_dir(),
+            })
+        })
+        .collect()
+}

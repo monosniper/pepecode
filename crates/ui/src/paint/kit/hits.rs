@@ -12,7 +12,8 @@ use winit::window::{CursorIcon, ResizeDirection};
 
 use super::{Area, Canvas};
 use crate::paint::{
-    Button, HeadSpot, Layout, ModalSpot, Painter, PopupSpot, Rect, form, layout::SPACE,
+    Button, HeadSpot, Layout, ModalSpot, Painter, PopupSpot, Rect, chrome::form,
+    editor::layout::SPACE,
 };
 
 /// Ширина полосы у края окна, за которую меняют его размер.

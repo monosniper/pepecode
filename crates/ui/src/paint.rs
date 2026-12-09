@@ -22,58 +22,42 @@ use crate::{
     theme::{BOLD, ITALIC, ROMAN, Theme},
 };
 
-mod archive;
-mod blame;
-mod branches;
-mod doc;
-mod findbar;
-mod finder;
-mod form;
-mod image;
-mod info;
+mod chrome;
+mod editor;
+mod files;
 mod kit;
-mod layout;
-mod markdown;
-mod modal;
-mod pdf;
-mod popup;
-mod scrollbar;
-mod status;
-mod table;
-mod tabs;
-mod text;
-mod title;
-mod tree;
-mod viewer;
-mod welcome;
+mod lang;
+mod search;
+mod vcs;
+mod viewers;
 
-pub use archive::{ArchiveSheet, archive_rows};
-pub use branches::{BranchLine, BranchesView};
-pub use doc::DocBlock;
-pub use finder::{FileRow, FilesView, GrepRow, GrepView};
-pub use form::{Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_area};
-pub use image::{Shot, Zoom, fit_zoom};
-pub use info::{InfoRow, Link};
+pub use chrome::form::{Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_area};
+pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
+pub use chrome::status::{Job, Status, Tone};
+pub(crate) use chrome::title::title_height;
+pub use chrome::title::{Button, Heading};
+pub use chrome::welcome::welcome_fit;
+pub use editor::layout::{Grip, Halves, Layout, layout, pane_gap, panel_gap, panel_width};
+pub use editor::popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
+pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};
+pub use editor::tabs::{TAB_ROWS, tab_row_top};
+pub use editor::text::cursor_column;
+use editor::text::{Row, rows_from};
+pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_height, tree_page};
 pub use kit::{
     Aim, Area, BarButton, Canvas, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input, Size,
     Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, wave};
-pub use layout::{Grip, Halves, Layout, layout, pane_gap, panel_gap, panel_width};
-pub use modal::{Check, Dialog, Focus, ModalSpot, Role};
-pub use pdf::{PdfPages, PdfStrip};
-pub use popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
-pub use scrollbar::{bar_left, thumb, thumb_scroll};
-pub use status::{Job, Status, Tone};
-pub use tabs::{TAB_ROWS, tab_row_top};
-pub use text::cursor_column;
-use text::{Row, rows_from};
-pub(crate) use title::title_height;
-pub use title::{Button, Heading};
-pub use tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_height, tree_page};
-pub(crate) use viewer::VIEW_BAR;
-pub use viewer::{Notice, ViewBar};
-pub use welcome::welcome_fit;
+pub use lang::doc::DocBlock;
+pub use lang::info::{InfoRow, Link};
+pub use search::finder::{FileRow, FilesView, GrepRow, GrepView};
+pub use vcs::branches::{BranchLine, BranchesView};
+pub use viewers::archive::{ArchiveSheet, archive_rows};
+pub use viewers::image::{Shot, Zoom, fit_zoom};
+pub use viewers::pdf::{PdfPages, PdfStrip};
+pub(crate) use viewers::viewer::VIEW_BAR;
+pub use viewers::viewer::{Notice, ViewBar};
 
 /// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
 /// и высота в строках пикселей. Одно и то же место берут и отрисовка, и попадание указателя.
@@ -325,9 +309,9 @@ pub struct Painter {
     /// Поля ввода кадра в пикселях окна: место для попадания в символ.
     fields: Vec<(usize, FieldSpot)>,
     /// Разложенный документ предпросмотра Markdown.
-    document: markdown::Document,
+    document: viewers::markdown::Document,
     /// Нарисованная область картинки.
-    scaled: image::Scaled,
+    scaled: viewers::image::Scaled,
     /// Маски теней по их ключу.
     shadows: Vec<(ShadowKey, kit::Mask)>,
     /// Нажимаемые ссылки кадра по порядку (`Target::Link`): описания подсказки о слове и
@@ -382,8 +366,8 @@ impl Painter {
             tip_wait: kit::TipWait::default(),
             mute: false,
             fields: Vec::new(),
-            document: markdown::Document::default(),
-            scaled: image::Scaled::default(),
+            document: viewers::markdown::Document::default(),
+            scaled: viewers::image::Scaled::default(),
             shadows: Vec::new(),
         }
     }
