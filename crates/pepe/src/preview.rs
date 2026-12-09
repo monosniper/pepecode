@@ -44,6 +44,7 @@ pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
     let same = |one: &Snapshot, other: &Snapshot| one.path() == other.path();
 
     crate::work_queue::worker(
+        "предпросмотр",
         move |all| crate::work_queue::newest_first(all, same),
         move |snapshot: Snapshot| {
             let (path, text) = (snapshot.path().to_owned(), snapshot.text());

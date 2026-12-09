@@ -1,24 +1,23 @@
 //! Рабочий поток с очередью просьб: ждёт просьбу, забирает все накопившиеся за прошлую работу,
 //! сводит их в список дел и делает по одному.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, Sender},
-    },
-    thread,
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+    mpsc::{self, Receiver, Sender},
 };
 
 use crate::proxy::Closed;
 
-/// Запускает рабочий поток и отдаёт его очередь, см. `serve`.
+/// Запускает рабочий поток `name` и отдаёт его очередь, см. `serve`. Паника дела начинает
+/// поток заново со следующей просьбы.
 pub fn worker<T: Send + 'static, J>(
-    merge: impl FnMut(Vec<T>) -> Vec<J> + Send + 'static,
-    work: impl FnMut(J) -> Result<(), Closed> + Send + 'static,
+    name: &str,
+    mut merge: impl FnMut(Vec<T>) -> Vec<J> + Send + 'static,
+    mut work: impl FnMut(J) -> Result<(), Closed> + Send + 'static,
 ) -> Sender<T> {
     let (sender, queue) = mpsc::channel();
-    thread::spawn(move || serve(&queue, merge, work));
+    crate::guard::spawn_lasting(name, move || serve(&queue, &mut merge, &mut work));
 
     sender
 }

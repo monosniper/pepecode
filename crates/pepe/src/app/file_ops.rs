@@ -479,6 +479,7 @@ impl App {
                 .disk
                 .insert(path, super::disk_changes::Disk::Changed);
         }
+        let mut clean = Vec::new();
         for (path, state) in written {
             // Вкладку закрыли, пока файл писался.
             let Some(index) = self.tab_of(&path) else {
@@ -496,7 +497,11 @@ impl App {
             if written && settings::path().as_deref() == Some(&path) {
                 self.configure(index);
             }
+            if written {
+                clean.push(path);
+            }
         }
+        self.forget_rescued(clean);
         self.redraw();
 
         failure

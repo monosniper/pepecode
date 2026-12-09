@@ -15,7 +15,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Sender},
     },
-    thread,
     time::Duration,
 };
 
@@ -93,7 +92,7 @@ impl Server {
         };
         let id = SERVERS.fetch_add(1, Ordering::Relaxed);
         let (input, letters) = mpsc::channel::<(Value, Text)>();
-        thread::spawn(move || {
+        crate::guard::spawn("ввод сервера", move || {
             for (mut message, text) in letters {
                 if let Some((snapshot, place)) = text
                     && let Some(slot) = message.pointer_mut(place)
@@ -106,7 +105,7 @@ impl Server {
             }
         });
         let replies = input.clone();
-        thread::spawn(move || {
+        crate::guard::spawn("вывод сервера", move || {
             let mut output = BufReader::new(output);
             while let Some(message) = read(&mut output) {
                 let sent = match (message.get("id"), message.get("method")) {

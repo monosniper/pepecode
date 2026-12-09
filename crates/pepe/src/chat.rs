@@ -13,7 +13,6 @@ use std::{
         OnceLock,
         mpsc::{self, Sender},
     },
-    thread,
 };
 
 use serde_json::{Value, json};
@@ -127,7 +126,7 @@ impl Chat {
             return Err("у claude нет каналов ввода и вывода".into());
         };
         let (input, lines) = mpsc::channel::<String>();
-        thread::spawn(move || {
+        crate::guard::spawn("ввод чата", move || {
             // Запись прекращается, когда чат закрыт или процесс перестал читать.
             let sent = |line: String| writeln!(pipe, "{line}").and_then(|()| pipe.flush()).is_ok();
             lines.into_iter().all(sent);
@@ -155,7 +154,7 @@ impl Chat {
             }
         };
         let mut complain = scribe();
-        thread::spawn(move || {
+        crate::guard::spawn("ошибки чата", move || {
             // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча. Сверх
             // 64 КБ вывод дочитывается в никуда: закрытый канал уронил бы claude на записи.
             let mut said = Vec::new();
@@ -167,7 +166,7 @@ impl Chat {
             }
         });
         let mut tell = scribe();
-        thread::spawn(move || {
+        crate::guard::spawn("вывод чата", move || {
             let mut open = false;
             let events = BufReader::new(output).split(b'\n').map_while(Result::ok);
             for event in events.filter_map(|line| serde_json::from_slice::<Value>(&line).ok()) {

@@ -1042,6 +1042,7 @@ pub fn start(proxy: Proxy<(PathBuf, Result<Parsed, String>)>) -> Sender<Request>
     let same = |one: &Request, other: &Request| one.text.path() == other.text.path();
 
     crate::work_queue::worker(
+        "подсветка",
         move |all| crate::work_queue::newest_first(all, same),
         move |request: Request| {
             let text = request.text.text();

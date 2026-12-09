@@ -4,7 +4,6 @@
 use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -113,7 +112,7 @@ impl Question {
         super::modal::View {
             width: 540.0,
             warning: true,
-            title: self.title,
+            title: self.title.into(),
             close: false,
             name: self.name,
             text: self.text,
@@ -287,7 +286,7 @@ impl App {
             return;
         }
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        crate::guard::spawn("сверка с диском", move || {
             for (path, known, state, dirty) in asked {
                 let Some(outcome) = examine(&path, known, dirty) else {
                     continue;

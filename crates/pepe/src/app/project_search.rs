@@ -597,7 +597,7 @@ impl App {
             self.find.grep.latest.clone(),
         );
         let enabled = self.settings.languages;
-        thread::spawn(move || {
+        crate::guard::spawn("поиск по проекту", move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || !latest.is_current(id);
             let (mut lines, more) = search(&root, &text, &stale);

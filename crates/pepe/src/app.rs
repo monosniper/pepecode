@@ -7,7 +7,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, mpsc::Sender},
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -65,6 +65,7 @@ mod problems;
 mod project;
 mod project_search;
 mod prompt;
+mod rescue;
 mod save_and_close;
 mod session;
 mod settings_dialog;
@@ -218,6 +219,10 @@ pub enum Event {
     Stopped(u64),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
+    /// Сохранённое после сбоя для проекта с этим корнем.
+    Rescued(PathBuf, Vec<crate::rescue::Rescued>),
+    /// Фоновый поток с этим именем запаниковал.
+    Fallen(String),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
     Saved(Vec<(PathBuf, Result<u64, save::Refused>)>),
 }
@@ -332,6 +337,12 @@ struct App {
     saver: Option<JoinHandle<()>>,
     proxy: Proxy,
     error: Option<Box<dyn Error>>,
+    /// Паники обработчиков событий подряд.
+    fuse: crate::guard::Fuse,
+    /// Каталог восстановления всех проектов: аварийное сохранение.
+    rescue_home: Option<PathBuf>,
+    /// Восстановленный текст файлов, ждущих своей вкладки.
+    rescued: HashMap<PathBuf, String>,
 }
 
 impl App {
@@ -411,6 +422,9 @@ impl App {
             saver: None,
             proxy,
             error: None,
+            fuse: Default::default(),
+            rescue_home: crate::dirs::state().map(|state| state.join("recovery")),
+            rescued: HashMap::new(),
         };
         app.painter.set_theme(app.settings.theme);
         app.painter.set_code_zoom(app.settings.code_zoom());
@@ -466,7 +480,7 @@ impl App {
                 256
             },
         );
-        thread::spawn(move || {
+        crate::guard::spawn("значок окна", move || {
             let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
             let path = crate::dirs::data_home().map(|data| data.join(path));
             // Без установленного значка заголовок остаётся без него.
@@ -693,13 +707,70 @@ fn finished(event: &Event) -> Option<Work> {
     }
 }
 
+/// Каждая точка входа цикла событий - через границу паник `bounded`.
 impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let result = self.open(event_loop);
-        self.fail_on(result, event_loop);
+        self.bounded(event_loop, |app| {
+            let result = app.open(event_loop);
+            app.fail_on(result, event_loop);
+        });
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        self.bounded(event_loop, |app| app.on_user_event(event_loop, event));
+    }
+
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.bounded(event_loop, |app| app.on_exiting());
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.bounded(event_loop, |app| app.on_about_to_wait(event_loop));
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.bounded(event_loop, |app| app.on_window_event(event_loop, event));
+    }
+}
+
+impl App {
+    /// Граница паник цикла событий: `handle` - обработка события. Паника пропускает событие:
+    /// контекст - в журнал, правки - в аварийное сохранение, в строку статуса - сообщение
+    /// `guard::NOTICE`, работа идёт дальше; третья за 10 с - выход.
+    fn bounded(&mut self, event_loop: &ActiveEventLoop, handle: impl FnOnce(&mut App)) {
+        if !self.boundary(handle) {
+            event_loop.exit();
+        }
+    }
+
+    /// См. `bounded`; `false` - сработал предохранитель, пора выходить.
+    fn boundary(&mut self, handle: impl FnOnce(&mut App)) -> bool {
+        if crate::guard::catch(|| handle(self)).is_some() {
+            return true;
+        }
+        let file = self
+            .shown_tab()
+            .map(|editor| editor.buffer().path().to_owned());
+        log!(
+            "событие пропущено: проект {}, файл {}",
+            self.tree.root().display(),
+            file.map_or("нет".into(), |file| file.display().to_string())
+        );
+        // Паника внутри спасения не мешает остальному.
+        crate::guard::catch(|| self.rescue());
+        if self.fuse.trip(Instant::now()) {
+            log!("три паники за 10 с: выход");
+            self.error.get_or_insert_with(|| {
+                "три внутренние ошибки подряд: подробности в журнале".into()
+            });
+            return false;
+        }
+        self.fail(crate::guard::NOTICE.into());
+
+        true
+    }
+
+    fn on_user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         self.session.touched = true;
         let done = finished(&event);
         if done.is_some_and(|done| self.busy.finish(done)) {
@@ -801,6 +872,11 @@ impl ApplicationHandler<Event> for App {
             Event::Filed(Ok(filed)) => return self.filed(filed),
             Event::Filed(Err(error)) => return self.refused(error),
             Event::Colored(path, colored) => return self.colored(path, colored),
+            Event::Rescued(root, found) => return self.rescued_found(&root, found),
+            Event::Fallen(thread) => {
+                log!("паника фонового потока {thread}");
+                return self.fail(crate::guard::NOTICE.into());
+            }
             Event::Saved(saved) => {
                 let failure = self.saved(saved);
                 let failed = failure.is_some();
@@ -812,7 +888,7 @@ impl ApplicationHandler<Event> for App {
         self.redraw();
     }
 
-    fn exiting(&mut self, _: &ActiveEventLoop) {
+    fn on_exiting(&mut self) {
         self.session.chooser.close();
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
@@ -832,7 +908,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn on_about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.keep(session::Keep::Later);
         // Отложенная проверка состояния будит цикл один раз, когда выйдет её срок.
         let due = self
@@ -882,7 +958,7 @@ impl ApplicationHandler<Event> for App {
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn on_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         self.session.touched |= event != WindowEvent::RedrawRequested;
         // Нажатие клавиши или кнопки и колесо гасят подсказку о переходе.
         let pressed = match &event {
@@ -1110,6 +1186,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.switch_project(root);
         app.review(false);
     }
+    crate::guard::report_to(app.proxy.map(Event::Fallen));
     app.recall();
     if let Some(file) = file {
         app.open_file(file);
@@ -1149,6 +1226,22 @@ mod tests {
             .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn boundary_skips_a_panicking_event_and_the_third_in_a_row_exits() {
+        let (mut app, _events) = headless();
+        assert!(app.boundary(|app| app.say("событие".into())));
+        assert_eq!(app.notice.as_deref(), Some("событие"));
+        assert!(app.boundary(|_| panic!("первая")));
+        assert_eq!(app.notice.as_deref(), Some(crate::guard::NOTICE));
+        // Редактор работает дальше: следующее событие обрабатывается.
+        assert!(app.boundary(|app| app.say("дальше".into())));
+        assert_eq!(app.notice.as_deref(), Some("дальше"));
+        assert!(app.boundary(|_| panic!("вторая")));
+        assert!(app.error.is_none());
+        assert!(!app.boundary(|_| panic!("третья")));
+        assert!(app.error.is_some());
     }
 
     #[test]

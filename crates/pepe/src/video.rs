@@ -65,7 +65,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         return Err("ffmpeg не достал кадр".into());
     }
     let decoded = || crate::picture::png(&frame);
-    let picture = crate::util::guarded("кадр видео не разобран", decoded)?;
+    let picture = crate::guard::guarded("кадр видео не разобран", decoded)?;
     let info = [length(duration), codec]
         .into_iter()
         .filter(|part| !part.is_empty())

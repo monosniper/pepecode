@@ -5,7 +5,6 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    thread,
     time::Instant,
 };
 
@@ -46,7 +45,7 @@ impl App {
             self.begin(Work::Framing);
         }
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        crate::guard::spawn("открытие файла", move || {
             let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
             let known = stamp(&path);
@@ -75,7 +74,7 @@ impl App {
             self.begin(Work::Framing);
         }
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        crate::guard::spawn("чтение вида", move || {
             let _ = proxy.send_event(Event::Stamped(path.clone(), stamp(&path)));
             read_view(&path, &proxy);
             if video {
@@ -153,6 +152,7 @@ impl App {
 
             at
         });
+        self.put_rescued(index);
         // Первый открытый файл языка запускает его языковой сервер.
         if let Some(language) = self.language(index) {
             self.warm(language);
@@ -569,7 +569,7 @@ mod tests {
         app.begin(Work::Opening);
         let path = PathBuf::from("/p/broken.png");
         let proxy = app.proxy.clone();
-        let fallen = thread::spawn(move || {
+        let fallen = crate::guard::spawn("тест", move || {
             let _answer = Answer(Some((path, proxy)));
             panic!("разборщик упал");
         });

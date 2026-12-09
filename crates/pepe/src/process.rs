@@ -9,7 +9,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -22,7 +21,7 @@ pub fn end(mut process: Child) {
     let killer = kill_group(process.id());
     // Ошибка означает, что процесс уже завершился сам.
     let _ = process.kill();
-    thread::spawn(move || {
+    crate::guard::spawn("завершение процесса", move || {
         let _ = killer.map(|mut killer| killer.wait());
         let _ = process.wait();
     });
@@ -124,7 +123,7 @@ fn launch(
         let got = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&got);
         let done = done.clone();
-        thread::spawn(move || {
+        crate::guard::spawn("вывод процесса", move || {
             let mut chunk = [0; 8192];
             loop {
                 match pipe.read(&mut chunk) {
@@ -144,10 +143,12 @@ fn launch(
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         let input = input.to_owned();
         // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
-        thread::spawn(move || stdin.write_all(input.as_bytes()));
+        crate::guard::spawn("ввод процесса", move || {
+            stdin.write_all(input.as_bytes())
+        });
     }
     let group = child.id();
-    thread::spawn(move || {
+    crate::guard::spawn("ожидание процесса", move || {
         let _ = done.send(Some(child.wait()));
     });
     let started = Instant::now();
@@ -260,7 +261,7 @@ pub fn open(target: &OsStr) -> Result<(), String> {
         .spawn()
         .map_err(|error| format!("xdg-open: {error}"))?;
     // Завершившийся xdg-open не остаётся висеть процессом-зомби.
-    std::thread::spawn(move || child.wait());
+    crate::guard::spawn("xdg-open", move || child.wait());
 
     Ok(())
 }

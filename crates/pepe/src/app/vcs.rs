@@ -6,7 +6,6 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
     time::Duration,
 };
 
@@ -270,7 +269,7 @@ impl App {
         }
         let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
         self.begin(Work::Branching);
-        thread::spawn(move || {
+        crate::guard::spawn("ветки", move || {
             let known = [
                 "for-each-ref",
                 "--format=%(refname:short)",
@@ -336,7 +335,7 @@ impl App {
         let proxy = self.proxy.clone();
         self.begin(Work::Viewing);
         self.review.viewing = Some(0);
-        thread::spawn(move || {
+        crate::guard::spawn("просмотр ветки", move || {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let step = |step| drop(proxy.send_event(Event::Step(step)));
             let prepared = prepare(root.as_deref(), &target, &step);

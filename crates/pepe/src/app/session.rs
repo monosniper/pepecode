@@ -124,20 +124,23 @@ impl App {
             self.session.written.clone_from(&files);
             // Записи идут друг за другом: каждая ждёт прежнюю.
             let previous = self.session.writer.take();
-            self.session.writer = Some(thread::spawn(move || {
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-                for (file, text) in files {
-                    // Ошибка записи работе не мешает: окно и проект откроются как впервые.
-                    let _ = file
-                        .parent()
-                        .map_or(Ok(()), fs::create_dir_all)
-                        .and_then(|()| {
-                            crate::save::replace(&file, |writer| writer.write_all(&text))
-                        });
-                }
-            }));
+            self.session.writer = Some(crate::guard::spawn(
+                "запись сеанса",
+                move || {
+                    if let Some(previous) = previous {
+                        let _ = previous.join();
+                    }
+                    for (file, text) in files {
+                        // Ошибка записи работе не мешает: окно и проект откроются как впервые.
+                        let _ = file
+                            .parent()
+                            .map_or(Ok(()), fs::create_dir_all)
+                            .and_then(|()| {
+                                crate::save::replace(&file, |writer| writer.write_all(&text))
+                            });
+                    }
+                },
+            ));
         }
         if when == Keep::Exit
             && let Some(writer) = self.session.writer.take()

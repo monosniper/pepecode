@@ -5,7 +5,6 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
-    thread,
     time::Instant,
 };
 
@@ -46,7 +45,7 @@ impl App {
             return;
         }
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        crate::guard::spawn("чтение каталогов", move || {
             for dir in dirs {
                 let listed = read(&dir).unwrap_or_default();
                 // Ошибка отправки означает, что цикл событий уже завершён.

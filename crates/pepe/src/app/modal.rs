@@ -54,7 +54,13 @@ pub(super) enum Kind {
     /// Место переноса или копирования занято: заменить, пропустить или оставить оба; флажок -
     /// ответ для всех занятых.
     Taken(Transfer, bool),
+    /// Несохранённые правки, найденные после сбоя: восстановить или отбросить.
+    Rescued(Vec<crate::rescue::Rescued>),
 }
+
+/// Кнопки окошка правок после сбоя.
+const DROP_RESCUED: usize = 0;
+const RESTORE: usize = 1;
 
 /// Кнопки окошка занятого места и отмена всего переноса по Esc.
 const REPLACE: usize = 0;
@@ -71,7 +77,7 @@ pub(super) struct Modal {
 pub(super) struct View {
     pub(super) width: f32,
     pub(super) warning: bool,
-    pub(super) title: &'static str,
+    pub(super) title: String,
     pub(super) close: bool,
     pub(super) name: String,
     pub(super) text: &'static str,
@@ -100,7 +106,7 @@ impl View {
         let dialog = paint::Dialog {
             width: self.width,
             warning: self.warning,
-            title: self.title,
+            title: &self.title,
             close: self.close,
             name: &self.name,
             text: self.text,
@@ -227,6 +233,7 @@ impl Modal {
             Kind::Unsaved { files, .. } => (files.len(), 3, Some(CANCEL)),
             Kind::Trash(..) => (0, 2, Some(0)),
             Kind::Taken(transfer, _) => (usize::from(transfer.left() > 1), 3, Some(ABORT)),
+            Kind::Rescued(_) => (0, 2, None),
         }
     }
 
@@ -238,7 +245,8 @@ impl Modal {
                 title: match exit {
                     true => "Сохранить изменения перед выходом?",
                     false => "Сохранить изменения перед закрытием?",
-                },
+                }
+                .into(),
                 close: true,
                 name: String::new(),
                 text: "несохранённые правки пропадут",
@@ -261,7 +269,7 @@ impl Modal {
             Kind::Trash(path, dir) => View {
                 width: 480.0,
                 warning: false,
-                title: "Убрать в корзину?",
+                title: "Убрать в корзину?".into(),
                 close: true,
                 name: crate::util::name(path),
                 text: match dir {
@@ -281,7 +289,7 @@ impl Modal {
                 View {
                     width: 520.0,
                     warning: true,
-                    title: "Имя уже занято",
+                    title: "Имя уже занято".into(),
                     close: true,
                     name: job.map_or_else(String::new, |job| crate::util::name(&job.to)),
                     text: match transfer.copy {
@@ -296,6 +304,27 @@ impl Modal {
                         ("Заменить".into(), Role::Danger),
                         ("Пропустить".into(), Role::Secondary),
                         ("Оставить оба".into(), Role::Primary),
+                    ],
+                    focus: self.focus,
+                }
+            }
+            Kind::Rescued(found) => {
+                let count = found.len();
+                let files = crate::util::plural(count, ["файл", "файла", "файлов"]);
+                let names: Vec<String> = (found.iter())
+                    .map(|rescued| crate::util::name(&rescued.path))
+                    .collect();
+                View {
+                    width: 520.0,
+                    warning: true,
+                    title: format!("Найдены несохранённые правки после сбоя: {count} {files}"),
+                    close: true,
+                    name: names.join(", "),
+                    text: "восстановить - открыть вкладками с несохранёнными правками",
+                    checks: Vec::new(),
+                    buttons: vec![
+                        ("Отбросить".into(), Role::Danger),
+                        ("Восстановить".into(), Role::Primary),
                     ],
                     focus: self.focus,
                 }
@@ -331,6 +360,11 @@ impl App {
     /// Окошко о первом занятом месте переноса или копирования `transfer`.
     pub(super) fn ask_taken(&mut self, transfer: Transfer) {
         self.open_modal(Kind::Taken(transfer, false), Focus::Button(BOTH));
+    }
+
+    /// Окошко правок, найденных после сбоя.
+    pub(super) fn ask_rescued(&mut self, found: Vec<crate::rescue::Rescued>) {
+        self.open_modal(Kind::Rescued(found), Focus::Button(RESTORE));
     }
 
     fn open_modal(&mut self, kind: Kind, focus: Focus) {
@@ -443,6 +477,9 @@ impl App {
         match modal.kind {
             Kind::Trash(path, _) if button == 1 => self.trash_now(path),
             Kind::Trash(..) => {}
+            Kind::Rescued(found) if button == RESTORE => self.restore(found),
+            Kind::Rescued(_) if button == DROP_RESCUED => self.discard_rescued(),
+            Kind::Rescued(_) => {}
             Kind::Taken(mut transfer, all) => {
                 let take = match button {
                     REPLACE => Take::Replace,

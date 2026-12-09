@@ -8,7 +8,6 @@ use std::{
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
-    thread,
 };
 
 use pepe_core::Tree;
@@ -79,6 +78,7 @@ impl App {
         self.list(root.clone(), false);
         self.session.session_read = false;
         self.recall_session();
+        self.recall_rescued();
         self.heads();
         // Свои проверки проходят по области из настроек.
         self.check_scope();
@@ -120,14 +120,17 @@ impl App {
     /// список. Ошибка записи работе не мешает.
     fn rewrite_recent(&mut self, change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static) {
         let previous = self.session.writer.take();
-        self.session.writer = Some(thread::spawn(move || {
-            if let Some(previous) = previous {
-                let _ = previous.join();
-            }
-            if let Some(store) = store() {
-                let _ = rewrite(&store, change);
-            }
-        }));
+        self.session.writer = Some(crate::guard::spawn(
+            "недавние проекты",
+            move || {
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+                if let Some(store) = store() {
+                    let _ = rewrite(&store, change);
+                }
+            },
+        ));
     }
 
     /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
@@ -179,7 +182,7 @@ impl App {
     /// `Failed`.
     pub(super) fn launch(&self, root: PathBuf, base: Option<String>, label: Option<String>) {
         let proxy = self.proxy.clone();
-        thread::spawn(move || {
+        crate::guard::spawn("запуск окна", move || {
             // Команда берётся из запуска этого окна: путь к своему файлу пропадает после
             // пересборки. Завершившееся окно дожидается этот же поток.
             let command = env::args_os().next().unwrap_or_default();

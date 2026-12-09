@@ -652,6 +652,8 @@ impl App {
             problems,
             text: &status.text,
             notice: (status.notice.as_ref()).map(|(text, tone)| (text.as_str(), *tone)),
+            notice_link: (status.notice.as_ref())
+                .is_some_and(|(text, _)| text == crate::guard::NOTICE),
             job: (status.job.as_ref()).map(|(label, percent, turn)| paint::Job {
                 label,
                 percent: *percent,

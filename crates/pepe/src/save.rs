@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
     time::SystemTime,
 };
 
@@ -52,7 +52,7 @@ pub enum Refused {
 /// Пишет файлы `jobs` в фоновом потоке: отметку каждого записанного или отвергнутого файла
 /// присылает `Stamped`, итог всех - `Saved`.
 pub fn spawn(jobs: Vec<Job>, proxy: Proxy<Written>) -> JoinHandle<()> {
-    thread::spawn(move || {
+    crate::guard::spawn("запись файлов", move || {
         let saved = (jobs.into_iter())
             .map(|job| {
                 let path = job.snapshot.path().to_owned();
@@ -273,7 +273,7 @@ mod tests {
         let writers: Vec<_> = (0..4)
             .map(|_| {
                 let path = path.clone();
-                std::thread::spawn(move || {
+                crate::guard::spawn("тест записи", move || {
                     (0..20).all(|_| replace(&path, |writer| writer.write_all(b"new")).is_ok())
                 })
             })
