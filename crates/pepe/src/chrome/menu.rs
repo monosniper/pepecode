@@ -6,6 +6,7 @@ use pepe_core::{Command, Cursor};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::paint;
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
     editor::{commands::Follow, layout::layout, layout::scale},
@@ -40,11 +41,11 @@ impl Action {
     fn label(self) -> (&'static str, &'static str) {
         match self {
             Action::Blame => ("Git Blame", "Ctrl+Alt+A"),
-            Action::Cut => ("Вырезать", "Ctrl+X"),
-            Action::Copy => ("Копировать", "Ctrl+C"),
-            Action::Paste => ("Вставить", "Ctrl+V"),
-            Action::DocsRaw => ("Показать докблоки как текст", ""),
-            Action::DocsRendered => ("Показать докблоки оформленными", ""),
+            Action::Cut => (t(Text::Cut), "Ctrl+X"),
+            Action::Copy => (t(Text::Copy), "Ctrl+C"),
+            Action::Paste => (t(Text::Paste), "Ctrl+V"),
+            Action::DocsRaw => (t(Text::DocsAsText), ""),
+            Action::DocsRendered => (t(Text::DocsRendered), ""),
         }
     }
 }
@@ -72,12 +73,12 @@ impl TabAction {
     /// Подпись и сочетание; `right` - вкладка в правой панели.
     fn label(self, right: bool) -> (&'static str, &'static str) {
         match self {
-            Self::Close => ("Закрыть", "Ctrl+W"),
-            Self::Others => ("Закрыть другие", ""),
-            Self::Right => ("Закрыть вкладки справа", ""),
-            Self::All => ("Закрыть все", "Ctrl+Shift+W"),
-            Self::Carry if right => ("Перенести в соседнюю панель", "Alt+Shift+←"),
-            Self::Carry => ("Перенести в соседнюю панель", "Alt+Shift+→"),
+            Self::Close => (t(Text::CloseItem), "Ctrl+W"),
+            Self::Others => (t(Text::CloseOthers), ""),
+            Self::Right => (t(Text::CloseRight), ""),
+            Self::All => (t(Text::CloseAll), "Ctrl+Shift+W"),
+            Self::Carry if right => (t(Text::MoveToOtherPane), "Alt+Shift+←"),
+            Self::Carry => (t(Text::MoveToOtherPane), "Alt+Shift+→"),
         }
     }
 
@@ -111,14 +112,14 @@ pub(crate) enum TreeAction {
 impl TreeAction {
     fn label(self) -> (&'static str, &'static str) {
         match self {
-            Self::Aside => ("Открыть в соседней панели", "Shift+Enter"),
-            Self::Create => ("Новый файл", "Insert"),
-            Self::Folder => ("Новая папка", ""),
-            Self::Rename => ("Переименовать", "Shift+F6"),
-            Self::Cut => ("Вырезать", "Ctrl+X"),
-            Self::Copy => ("Копировать", "Ctrl+C"),
-            Self::Paste => ("Вставить", "Ctrl+V"),
-            Self::Delete => ("Удалить", "Delete"),
+            Self::Aside => (t(Text::OpenInOtherPane), "Shift+Enter"),
+            Self::Create => (t(Text::NewFile), "Insert"),
+            Self::Folder => (t(Text::NewFolder), ""),
+            Self::Rename => (t(Text::Rename), "Shift+F6"),
+            Self::Cut => (t(Text::Cut), "Ctrl+X"),
+            Self::Copy => (t(Text::Copy), "Ctrl+C"),
+            Self::Paste => (t(Text::Paste), "Ctrl+V"),
+            Self::Delete => (t(Text::Delete), "Delete"),
         }
     }
 }
@@ -147,7 +148,7 @@ pub(crate) enum Kind {
     Completion(Completing),
 }
 /// Пункт меню и подсказка: убрать проект из недавних.
-const FORGET: &str = "Убрать из недавних";
+const FORGET: &str = t(Text::ForgetRecent);
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
 pub(crate) const FEW: usize = crate::paint::POPUP_ROWS;
@@ -161,13 +162,13 @@ pub(crate) fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
 /// Виды мест списка использований по тексту строки, переключатели в шапке по порядку (цифра -
 /// номер + 1): подпись кнопки и что она скрывает.
 pub(crate) const USAGES: [(&str, &str); 7] = [
-    ("$this->", "через $this->"),
-    ("self::", "через self::"),
-    ("static::", "через static::"),
-    ("parent::", "через parent::"),
-    ("use", "в импортах use"),
-    ("чтение", "чтение"),
-    ("запись", "запись (присваивание, ++, --)"),
+    ("$this->", t(Text::ViaThis)),
+    ("self::", t(Text::ViaSelf)),
+    ("static::", t(Text::ViaStatic)),
+    ("parent::", t(Text::ViaParent)),
+    ("use", t(Text::InUseImports)),
+    (t(Text::Reading), t(Text::Reading)),
+    (t(Text::WritingShort), t(Text::Writing)),
 ];
 
 /// Виды места использования битами по порядку `USAGES`: `before` - текст строки перед именем,
@@ -424,9 +425,9 @@ impl Menu {
                 title = format!(
                     "{} · {}",
                     match method {
-                        Places::Definition => "Определения",
-                        Places::Implementation => "Реализации",
-                        Places::References => "Использования",
+                        Places::Definition => t(Text::Definitions),
+                        Places::Implementation => t(Text::Implementations),
+                        Places::References => t(Text::Usages),
                     },
                     self.all.len()
                 );
@@ -435,10 +436,17 @@ impl Menu {
                     .count();
                 counter = match (self.count() == self.all.len(), hidden) {
                     (true, _) => self.all.len().to_string(),
-                    (false, 0) => format!("{} из {}", self.count(), self.all.len()),
-                    (false, _) => {
-                        format!("{} из {} · скрыто {hidden}", self.count(), self.all.len())
+                    (false, 0) => Phrase::OfTotal {
+                        at: self.count(),
+                        total: self.all.len(),
                     }
+                    .to_string(),
+                    (false, _) => Phrase::OfTotalHidden {
+                        at: self.count(),
+                        total: self.all.len(),
+                        hidden,
+                    }
+                    .to_string(),
                 };
                 paint::Look::Places {
                     title: &title,
@@ -557,9 +565,9 @@ impl App {
             })
             .unzip();
         rows.push(Item {
-            sub: "в новом окне".into(),
+            sub: t(Text::InNewWindow).into(),
             sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
-            ..Item::plain("Открыть папку…", "Ctrl+O")
+            ..Item::plain(t(Text::OpenFolderDots), "Ctrl+O")
         });
 
         (rows, projects)

@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
     search::prompt::{Ask, Prompt},
@@ -39,24 +40,24 @@ impl Work {
     /// Короткая подпись работы в строке статуса.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Work::Opening => "Открытие",
-            Work::Listing => "Чтение папки",
-            Work::Saving => "Запись",
-            Work::Choosing => "Выбор папки",
-            Work::Searching => "Поиск",
-            Work::Tuning => "Запись настроек",
+            Work::Opening => t(Text::WorkOpening),
+            Work::Listing => t(Text::WorkListing),
+            Work::Saving => t(Text::WorkSaving),
+            Work::Choosing => t(Text::WorkChoosing),
+            Work::Searching => t(Text::WorkSearching),
+            Work::Tuning => t(Text::WorkTuning),
             Work::Chatting => "Claude",
-            Work::Branching => "Ветки",
-            Work::Viewing => "Загрузка",
-            Work::Switching => "Смена ветки",
-            Work::Connecting => "Проверка подключений",
-            Work::Defining => "Вопрос серверу",
-            Work::Providing => "Установка сервера",
-            Work::Indexing => "Индексация",
-            Work::Referencing => "Индекс использований",
-            Work::Framing => "Кадр видео",
-            Work::Moving => "Перенос",
-            Work::Copying => "Копирование",
+            Work::Branching => t(Text::WorkBranching),
+            Work::Viewing => t(Text::WorkViewing),
+            Work::Switching => t(Text::WorkSwitching),
+            Work::Connecting => t(Text::WorkConnecting),
+            Work::Defining => t(Text::WorkDefining),
+            Work::Providing => t(Text::WorkProviding),
+            Work::Indexing => t(Text::WorkIndexing),
+            Work::Referencing => t(Text::WorkReferencing),
+            Work::Framing => t(Text::WorkFraming),
+            Work::Moving => t(Text::WorkMoving),
+            Work::Copying => t(Text::WorkCopying),
         }
     }
 }
@@ -81,11 +82,14 @@ impl App {
         if !self.has_project() {
             return PanelHead::default();
         }
-        let files = ("Файлы".to_owned(), None);
+        let files = (t(Text::Files).to_owned(), None);
         let reviewed = self.review.label.is_some() && self.review.base.is_some();
         let second = match reviewed {
-            true => ("Изменения".to_owned(), Some(self.review.reviewed_files)),
-            false => ("Список".to_owned(), Some(self.find.hits.len())),
+            true => (
+                t(Text::Changes).to_owned(),
+                Some(self.review.reviewed_files),
+            ),
+            false => (t(Text::List).to_owned(), Some(self.find.hits.len())),
         };
         let segments = match reviewed || self.find.listing {
             true => vec![files, second],
@@ -108,7 +112,10 @@ impl App {
             .enumerate()
             .map(|(index, text)| match index.cmp(&step) {
                 std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
-                std::cmp::Ordering::Equal => (format!("{sign} {text}…"), format!("{spent} с")),
+                std::cmp::Ordering::Equal => (
+                    format!("{sign} {text}…"),
+                    Phrase::Seconds(&spent).to_string(),
+                ),
                 std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
             });
 
@@ -153,12 +160,7 @@ impl App {
 
     /// Запрос разрешения Claude для строки статуса.
     fn permit_line(&self) -> Option<String> {
-        (self.talk.permits.front()).map(|permit| {
-            format!(
-                "Ctrl+Enter - да, Ctrl+Delete - нет: Claude просит разрешения на {}",
-                permit.about
-            )
-        })
+        (self.talk.permits.front()).map(|permit| Phrase::ClaudeAsks(&permit.about).to_string())
     }
 
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
@@ -192,7 +194,11 @@ impl App {
         line.path = parts.join(" / ");
         if let Some(view) = self.pdf(editor.buffer().path()) {
             let pages = view.document.pages.len();
-            line.position = format!("стр. {} из {pages}", view.current + 1);
+            line.position = Phrase::PageOf {
+                page: view.current + 1,
+                pages,
+            }
+            .to_string();
             return line;
         }
         if !editor.buffer().is_supported() {
@@ -208,13 +214,11 @@ impl App {
             return line;
         }
         if let Some((start, end)) = editor.selection().filter(|_| self.find.prompt.is_none()) {
-            let lines = end.line - start.line + 1;
-            let lines = match lines {
-                1 => String::new(),
-                lines => format!(", строк: {lines}"),
+            let selected = Phrase::Selected {
+                chars: editor.selected_len(),
+                lines: end.line - start.line + 1,
             };
-            line.items
-                .push(format!("выделено: {}{lines}", editor.selected_len()));
+            line.items.push(selected.to_string());
         }
         if let Some(language) = self.language(self.active) {
             let server = (self.lsp.provided.get(&language.module()))
@@ -232,7 +236,7 @@ impl App {
             _ => "LF",
         };
         let indent = match editor.indent_unit() {
-            "\t" => "Таб".to_owned(),
+            "\t" => t(Text::Tab).to_owned(),
             spaces => spaces.len().to_string(),
         };
         line.items.push(format!("UTF-8 · {ending} · {indent}"));
@@ -297,10 +301,7 @@ pub(crate) fn tally(
         match result {
             Ok(state) => written.push((path, state)),
             Err(Refused::Changed) => {
-                failures.push(format!(
-                    "{} изменён на диске вне редактора: не записан",
-                    path.display()
-                ));
+                failures.push(Phrase::ChangedOutside(&path.display()).to_string());
                 changed.push(path);
             }
             Err(Refused::Failed(error)) => {
@@ -312,7 +313,13 @@ pub(crate) fn tally(
     let failure = match failures.len() {
         0 => None,
         1 => failures.pop(),
-        count => Some(format!("{}; не записано файлов: {count}", failures[0])),
+        count => Some(
+            Phrase::NotWrittenFiles {
+                first: &failures[0],
+                count,
+            }
+            .to_string(),
+        ),
     };
 
     (written, changed, failure)
