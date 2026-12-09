@@ -1,0 +1,509 @@
+//! Состояние редактора: область просмотра, курсор, выделение, свёрнутые строки, парные скобки,
+//! команды и их применение, отмена.
+
+use std::{cell::Cell, ops::Range, path::PathBuf, sync::atomic::AtomicU64};
+
+use ropey::Rope;
+
+use crate::buffer::{Buffer, Cursor, Snapshot};
+
+mod folds;
+mod history;
+mod motion;
+mod typing;
+
+use history::Edit;
+
+/// Число правок во всех редакторах: номер состояния текста не повторяется у файла, закрытого
+/// и открытого заново, и запись прежнего редактора не помечает новый сохранённым.
+static EDITS: AtomicU64 = AtomicU64::new(0);
+
+pub enum Motion {
+    Left,
+    Right,
+    /// К началу слова слева.
+    WordLeft,
+    /// К концу слова справа.
+    WordRight,
+    /// На число строк: положительное - вниз.
+    Lines(isize),
+    LineStart,
+    LineEnd,
+    FileStart,
+    FileEnd,
+}
+
+pub enum Command {
+    /// Файл изменился вне редактора: текст заменяется прочитанным с диска заново. История
+    /// правок сбрасывается, курсор и область просмотра остаются на местах, насколько хватает
+    /// нового текста.
+    Reload(Buffer),
+    /// Текст дописывается в конец файла, как прочитанный с диска: история правок, признак
+    /// несохранённых правок, курсор, выделение и область просмотра остаются.
+    Append(String),
+    /// Сворачивает строки после `head` по `last` включительно, а уже свёрнутое в строке `head`
+    /// разворачивает.
+    Fold(usize, usize),
+    /// Сворачивает строки после `head` по `last` включительно; строка `head` занимает на экране
+    /// `rows` рядов. Та же свёртка получает новое число рядов, а не разворачивается.
+    Tall {
+        head: usize,
+        last: usize,
+        rows: usize,
+    },
+    /// Файл переименован или перенесён: текст и история правок остаются.
+    Retarget(PathBuf),
+    /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
+    Scroll(f64),
+    /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо.
+    Shift(f64),
+    /// Движение курсора; при `select` выделение тянется за ним, иначе снимается.
+    Move {
+        motion: Motion,
+        select: bool,
+    },
+    /// Курсор в заданное место; строка и колонка за пределами файла прижимаются к его границам.
+    Place {
+        cursor: Cursor,
+        select: bool,
+    },
+    /// Выделяет слово, знаки или пробелы, в которые входит символ справа от заданного места
+    /// (в конце строки - слева).
+    SelectWord(Cursor),
+    SelectAll,
+    /// Набранный текст вместо выделения; набранное подряд отменяется одним шагом.
+    /// Без символов перевода строки: они идут через `NewLine` и `Insert`.
+    Type(String),
+    /// Вставленный текст вместо выделения, с переводами строк файла; отменяется отдельным шагом.
+    Insert(String),
+    /// Тексты на места от начала до конца, с переводами строк файла, одним шагом отмены. Места
+    /// не пересекаются и идут с конца текста к началу: правка не сдвигает места следующих.
+    /// Курсор - в конце последней правки.
+    Replace(Vec<(Cursor, Cursor, String)>),
+    /// Перевод строки вместо выделения, с отступом текущей строки.
+    NewLine,
+    /// Шаг отступа файла вместо выделения: таб, если в отступе строки курсора таб, иначе
+    /// четыре пробела.
+    Indent,
+    /// Удаляет выделение, а без него - текст от курсора до места, куда ведёт движение.
+    Delete(Motion),
+    /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
+    Duplicate,
+    /// Удаляет строку курсора с переводом строки (у последней - с переводом перед ней); курсор -
+    /// в той же колонке строки, ставшей на её место. Текст строки - `line_text`.
+    CutLine,
+    /// Строка текста, вырезанная `CutLine`, над строкой курсора; курсор остаётся у своего текста.
+    InsertLine(String),
+    Undo,
+    Redo,
+    /// Состояние `state`, снятое вместе со снимком, записано на диск.
+    Saved(u64),
+}
+
+impl Command {
+    /// Делает ли команда новую правку текста.
+    pub fn edits_text(&self) -> bool {
+        matches!(
+            self,
+            Command::Type(_)
+                | Command::Insert(_)
+                | Command::Replace(_)
+                | Command::NewLine
+                | Command::Indent
+                | Command::Delete(_)
+                | Command::Duplicate
+                | Command::CutLine
+                | Command::InsertLine(_)
+        )
+    }
+
+    /// Меняет ли команда текст: новая правка, отмена или возврат.
+    pub fn changes_text(&self) -> bool {
+        self.edits_text() || matches!(self, Command::Undo | Command::Redo)
+    }
+}
+
+/// Свёрнутое место: строка, которая осталась видна, последняя скрытая под ней и сколько рядов
+/// экрана занимает видимая строка (у обычной свёртки - один).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fold {
+    pub head: usize,
+    pub last: usize,
+    pub rows: usize,
+}
+
+impl PartialEq<(usize, usize)> for Fold {
+    fn eq(&self, &(head, last): &(usize, usize)) -> bool {
+        (self.head, self.last) == (head, last)
+    }
+}
+
+pub struct Editor {
+    buffer: Buffer,
+    top: f64,
+    left: f64,
+    cursor: Cursor,
+    /// Второй край выделения; совпадает с курсором, когда выделения нет.
+    anchor: Cursor,
+    /// Колонка, к которой курсор стремится при движении по строкам.
+    goal: usize,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+    /// Состояние, записанное на диск.
+    saved: u64,
+    /// Текст на диске; `None` - неизвестен, тогда правки есть при любом другом состоянии.
+    written: Option<Rope>,
+    /// Последний снимок для записи и его состояние: им станет `written`, когда запись ответит.
+    taken: Option<(u64, Rope)>,
+    /// Итог сравнения с `written` для состояния.
+    compared: Cell<Option<(u64, bool)>>,
+    /// Последней командой был набор текста: следующий набранный символ продолжает ту же правку.
+    typing: bool,
+    /// Свёрнутое по порядку, без пересечений.
+    folds: Vec<Fold>,
+}
+
+impl Editor {
+    pub fn new(buffer: Buffer) -> Self {
+        let start = Cursor { line: 0, column: 0 };
+
+        Self {
+            top: 0.0,
+            left: 0.0,
+            cursor: start,
+            anchor: start,
+            goal: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            saved: 0,
+            written: Some(buffer.text.clone()),
+            taken: None,
+            compared: Cell::new(None),
+            typing: false,
+            folds: Vec::new(),
+            buffer,
+        }
+    }
+
+    pub fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
+    fn reload(&mut self, buffer: Buffer) {
+        self.buffer = buffer;
+        (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
+        (self.written, self.taken) = (Some(self.buffer.text.clone()), None);
+        self.compared.set(None);
+        let cursor = self.clamp(self.cursor);
+        (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
+        self.folds.clear();
+        self.top = self.top.min((self.buffer.line_count() - 1) as f64);
+    }
+
+    /// Позиция области просмотра в видимых строках, возможно дробная.
+    pub fn top(&self) -> f64 {
+        self.top
+    }
+
+    /// Сдвиг области просмотра вправо в ширинах символа, возможно дробный.
+    pub fn left(&self) -> f64 {
+        self.left
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        self.cursor
+    }
+
+    /// Начало и конец выделения в порядке текста.
+    pub fn selection(&self) -> Option<(Cursor, Cursor)> {
+        (self.anchor != self.cursor)
+            .then(|| (self.anchor.min(self.cursor), self.anchor.max(self.cursor)))
+    }
+
+    /// Сколько символов выделено, с переводами строк.
+    pub fn selected_len(&self) -> usize {
+        self.selected().len()
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let range = self.selected();
+
+        (!range.is_empty()).then(|| self.buffer.text.slice(range).to_string())
+    }
+
+    /// Строка курсора с переводом строки файла: то, что вырезает `CutLine`.
+    pub fn line_text(&self) -> String {
+        let line = self.cursor.line;
+
+        format!(
+            "{}{}",
+            self.buffer.line(line, 0..self.len(line)),
+            self.buffer.line_break
+        )
+    }
+
+    /// Снимок текста для записи. Набор на нём завершается: следующая буква начинает новую
+    /// правку, и состояние снимка остаётся в стопке отмены, чтобы ответ записи его узнал.
+    pub fn snapshot(&mut self) -> Snapshot {
+        self.typing = false;
+        self.taken = Some((self.state(), self.buffer.text.clone()));
+
+        self.buffer.snapshot()
+    }
+
+    /// Возвращает, изменилось ли что-либо из видимого: текст, курсор, выделение,
+    /// область просмотра, признак несохранённых правок.
+    pub fn apply(&mut self, command: Command) -> bool {
+        // Неподдерживаемый файл не правится: его пустой текст не должен попасть на диск.
+        // Проверка здесь, а не только в `edit`: парные скобки и цель курсора у правящих команд
+        // двигают курсор и без `edit`.
+        if command.edits_text() && !self.buffer.supported {
+            return false;
+        }
+        let typed = matches!(command, Command::Type(_));
+        let mut paired = false;
+        // Шаг отмены и набор правок могут править где угодно.
+        let stepped = matches!(command, Command::Undo | Command::Redo | Command::Replace(_));
+        let (lines, state) = (self.buffer.line_count(), self.state());
+        let touched = [self.cursor.line, self.anchor.line];
+        let changed = match command {
+            // Вид и отметки, а не текст и курсор: набор не прерывают, хвост не нужен.
+            Command::Scroll(lines) => return self.scroll(lines),
+            Command::Shift(columns) => return self.shift(columns),
+            // Состояние другого редактора (файл закрыли и открыли заново, пока он писался)
+            // не помечает этот ни сохранённым, ни изменённым.
+            Command::Reload(buffer) => {
+                self.reload(buffer);
+
+                return true;
+            }
+            Command::Retarget(path) => {
+                self.buffer.path = path;
+
+                return true;
+            }
+            Command::Append(text) => return self.append(&text),
+            Command::Saved(state) if !self.knows(state) => return false,
+            Command::Saved(state) => return self.saved(state),
+            // Дальше - всё, что меняет курсор или текст: оно проходит общий хвост ниже.
+            Command::Fold(head, last) => self.fold(head, last),
+            Command::Tall { head, last, rows } => self.tall(head, last, rows),
+            Command::Move { motion, select } => {
+                let vertical = matches!(motion, Motion::Lines(_));
+
+                self.put(self.target(motion, select), select, vertical)
+            }
+            Command::Place { cursor, select } => self.put(self.clamp(cursor), select, false),
+            Command::SelectWord(cursor) => self.select_word(cursor),
+            Command::SelectAll => {
+                let end = self.buffer.cursor(self.buffer.text.len_chars());
+
+                self.select(Cursor { line: 0, column: 0 }, end)
+            }
+            Command::Type(text) => match self.pair(&text) {
+                Some(changed) => {
+                    paired = true;
+
+                    changed
+                }
+                None => self.edit(self.selected(), &text, true),
+            },
+            Command::Insert(text) => {
+                let range = self.selected();
+
+                self.edit(range.clone(), &self.fit(&text, range), false)
+            }
+            Command::Replace(edits) => self.replace(edits),
+            Command::NewLine => self.new_line(),
+            Command::Indent => {
+                let (_, step) = self.indent(self.cursor.line, self.cursor.column);
+
+                self.edit(self.selected(), step, false)
+            }
+            Command::Duplicate => self.duplicate(),
+            Command::CutLine => self.cut_line(),
+            Command::InsertLine(text) => self.insert_line(&text),
+            Command::Delete(motion) => self.delete(motion),
+            Command::Undo => self.undo(),
+            Command::Redo => self.redo(),
+        };
+        // После парного знака набор начинается заново: он правил не в конце прошлой правки.
+        self.typing = typed && changed && !paired;
+        if self.state() != state {
+            // Правка двигает свёрнутое ниже себя и разворачивает то, что задела; шаг отмены может
+            // править где угодно, поэтому разворачивает всё.
+            let low = touched[0].min(touched[1]).min(self.cursor.line);
+            let high = touched[0].max(touched[1]);
+            let moved = self.buffer.line_count() as isize - lines as isize;
+            self.folds
+                .retain_mut(|fold| match (fold.last < low, fold.head > high) {
+                    (true, _) => !stepped,
+                    (_, true) => {
+                        fold.head = fold.head.saturating_add_signed(moved);
+                        fold.last = fold.last.saturating_add_signed(moved);
+
+                        !stepped
+                    }
+                    _ => false,
+                });
+        }
+        // Курсор и выделение не остаются под свёрнутым: оно разворачивается.
+        let ends = [self.cursor.line, self.anchor.line];
+        self.folds.retain(|fold| {
+            !ends
+                .iter()
+                .any(|&line| fold.head < line && line <= fold.last)
+        });
+        // После удаления строк область просмотра не остаётся за концом файла.
+        self.top = self.top.min((self.rows() - 1) as f64);
+
+        changed
+    }
+
+    fn scroll(&mut self, lines: f64) -> bool {
+        if !lines.is_finite() {
+            return false;
+        }
+        let last = self.rows() - 1;
+        let top = (self.top + lines).max(0.0).min(last as f64);
+
+        std::mem::replace(&mut self.top, top) != top
+    }
+
+    fn shift(&mut self, columns: f64) -> bool {
+        if !columns.is_finite() {
+            return false;
+        }
+        let left = (self.left + columns).max(0.0);
+
+        std::mem::replace(&mut self.left, left) != left
+    }
+
+    /// Курсор без выделения на символ с номером `index`.
+    fn settle(&mut self, index: usize) {
+        let cursor = self.buffer.cursor(index);
+        (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
+    }
+
+    /// Номера символов выделения; без выделения - пустой промежуток на курсоре.
+    fn selected(&self) -> Range<usize> {
+        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+
+        self.buffer.index(start)..self.buffer.index(end)
+    }
+
+    fn clamp(&self, cursor: Cursor) -> Cursor {
+        let line = cursor.line.min(self.buffer.line_count() - 1);
+
+        Cursor {
+            line,
+            column: cursor.column.min(self.len(line)),
+        }
+    }
+
+    fn len(&self, line: usize) -> usize {
+        self.buffer.content(line).len_chars()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer::tests::buffer;
+
+    #[test]
+    fn scroll_stays_within_the_file() {
+        let mut editor = Editor::new(buffer("scroll", "a\nb\nc"));
+
+        assert!(editor.apply(Command::Scroll(0.5)));
+        assert_eq!(editor.top(), 0.5);
+        assert!(editor.apply(Command::Scroll(10.0)));
+        assert_eq!(editor.top(), 2.0);
+        assert!(!editor.apply(Command::Scroll(10.0)));
+        assert!(editor.apply(Command::Scroll(-10.0)));
+        assert_eq!(editor.top(), 0.0);
+        assert!(!editor.apply(Command::Scroll(-1.0)));
+    }
+
+    #[test]
+    fn longest_line_grows_with_edits_and_never_shrinks() {
+        let mut editor = Editor::new(buffer("longest", "аб\nабвг\nа"));
+        assert_eq!(editor.buffer().longest_line(), 5);
+
+        editor.apply(Command::Move {
+            motion: Motion::FileEnd,
+            select: false,
+        });
+        editor.apply(Command::Insert("123456\n12".into()));
+        assert_eq!(editor.buffer().longest_line(), 8);
+        editor.apply(Command::Undo);
+        assert_eq!(editor.buffer().longest_line(), 8);
+    }
+
+    #[test]
+    fn shift_moves_the_view_right_and_never_left_of_the_text() {
+        let mut editor = Editor::new(buffer("shift", "строка"));
+
+        assert!(editor.apply(Command::Shift(2.5)));
+        assert_eq!(editor.left(), 2.5);
+        assert!(editor.apply(Command::Shift(-9.0)));
+        assert_eq!(editor.left(), 0.0);
+        assert!(!editor.apply(Command::Shift(-1.0)));
+        assert!(!editor.apply(Command::Shift(f64::NAN)));
+        assert_eq!(editor.buffer().line_len(0), 6);
+    }
+
+    #[test]
+    fn scroll_ignores_a_non_finite_distance() {
+        let mut editor = Editor::new(buffer("nan", "a\nb\nc"));
+        editor.apply(Command::Scroll(1.5));
+
+        assert!(!editor.apply(Command::Scroll(f64::NAN)));
+        assert!(!editor.apply(Command::Scroll(f64::INFINITY)));
+        assert_eq!(editor.top(), 1.5);
+    }
+
+    pub(super) fn text(editor: &Editor) -> String {
+        editor.buffer.text.to_string()
+    }
+
+    pub(super) fn place(editor: &mut Editor, line: usize, column: usize, select: bool) {
+        let cursor = Cursor { line, column };
+        editor.apply(Command::Place { cursor, select });
+    }
+
+    #[test]
+    fn selected_text_is_copied_with_its_line_breaks() {
+        let mut editor = Editor::new(buffer("copy", "раз\r\nдва"));
+        assert_eq!(editor.selected_text(), None);
+        place(&mut editor, 0, 1, false);
+        place(&mut editor, 1, 2, true);
+
+        assert_eq!(editor.selected_text().as_deref(), Some("аз\r\nдв"));
+    }
+
+    #[test]
+    fn reload_takes_the_new_text_and_keeps_the_place() {
+        let mut editor = Editor::new(buffer("reload", "раз\nдва\nтри\nчетыре"));
+        editor.apply(Command::Scroll(3.0));
+        place(&mut editor, 3, 5, false);
+        editor.apply(Command::Type("!".into()));
+        editor.apply(Command::Reload(buffer("reload", "раз\nдва")));
+
+        assert_eq!(text(&editor), "раз\nдва");
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 3 });
+        assert_eq!(editor.top(), 1.0);
+        assert!(!editor.is_dirty() && !editor.apply(Command::Undo));
+        editor.apply(Command::Retarget("/x/y.rs".into()));
+        assert_eq!(editor.buffer().path(), std::path::Path::new("/x/y.rs"));
+    }
+
+    pub(super) fn moved(editor: &mut Editor, motion: Motion) -> (usize, usize) {
+        editor.apply(Command::Move {
+            motion,
+            select: false,
+        });
+
+        (editor.cursor().line, editor.cursor().column)
+    }
+}
