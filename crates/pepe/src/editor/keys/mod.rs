@@ -165,7 +165,8 @@ impl App {
             Route::Permit(allowed) => {
                 // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
                 if !event.repeat {
-                    self.permit(allowed);
+                    self.talk.answer_permit(allowed);
+                    self.redraw();
                 }
 
                 return;

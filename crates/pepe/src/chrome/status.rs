@@ -130,13 +130,6 @@ impl App {
         Some((work.label().to_owned(), percent, turn))
     }
 
-    /// Запрос разрешения Claude для строки статуса.
-    fn permit_line(&self) -> Option<String> {
-        self.talk
-            .permit()
-            .map(|permit| Phrase::ClaudeAsks(&permit.about).to_string())
-    }
-
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
     /// следом), справа - фоновая работа.
     pub(crate) fn status_line(&self) -> StatusLine {
@@ -155,7 +148,7 @@ impl App {
         };
         let link = (notice.as_ref()).is_some_and(|(text, _)| self.chrome.notice_links(text));
         let mut line = StatusLine {
-            text: self.permit_line().unwrap_or_default(),
+            text: self.talk.permit_line().unwrap_or_default(),
             notice,
             link,
             job: self.job(),

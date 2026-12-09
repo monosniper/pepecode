@@ -191,21 +191,6 @@ impl App {
         }
     }
 
-    /// Ответ на первый в очереди запрос разрешения.
-    pub(crate) fn permit(&mut self, allowed: bool) {
-        if let Some(permit) = self.talk.permits.pop_front() {
-            log!(
-                "разрешение Claude ({}): {}",
-                permit.about,
-                if allowed { "да" } else { "нет" }
-            );
-            if let Some((chat, _)) = self.talk.chats.get(&permit.script) {
-                chat.answer(&permit.id, allowed.then_some(permit.input));
-            }
-        }
-        self.redraw();
-    }
-
     /// Останавливает чат со стенограммой `script`; `false` - такого чата не было.
     pub(crate) fn hang_up(&mut self, script: &Path) -> bool {
         let chat = self.talk.chats.remove(script);
@@ -314,6 +299,30 @@ pub(crate) struct Permit {
     pub(crate) about: String,
     /// Входные данные вызова.
     pub(crate) input: serde_json::Value,
+}
+
+impl crate::chat::chats::Talk {
+    /// Ответ на первый в очереди запрос разрешения.
+    pub(crate) fn answer_permit(&mut self, allowed: bool) {
+        if let Some(permit) = self.permits.pop_front() {
+            log!(
+                "разрешение Claude ({}): {}",
+                permit.about,
+                if allowed { "да" } else { "нет" }
+            );
+            if let Some((chat, _)) = self.chats.get(&permit.script) {
+                chat.answer(&permit.id, allowed.then_some(permit.input));
+            }
+        }
+    }
+}
+
+impl Talk {
+    /// Запрос разрешения Claude для строки статуса.
+    pub(crate) fn permit_line(&self) -> Option<String> {
+        self.permit()
+            .map(|permit| crate::text::Phrase::ClaudeAsks(&permit.about).to_string())
+    }
 }
 
 #[cfg(test)]
