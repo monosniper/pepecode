@@ -20,6 +20,7 @@ pub(crate) struct Viewers {
     preview_shown: bool,
     /// Очередь потока разбора для предпросмотра справа.
     preview_queue: Option<Sender<pepe_core::Snapshot>>,
+    pub(super) selection: super::preview_selection::Selection,
 }
 
 impl Default for Viewers {
@@ -29,6 +30,7 @@ impl Default for Viewers {
             shown_frame: None,
             preview_shown: true,
             preview_queue: None,
+            selection: Default::default(),
         }
     }
 }

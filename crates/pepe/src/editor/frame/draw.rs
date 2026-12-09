@@ -176,6 +176,7 @@ impl App {
             return Ok(());
         };
         let stride = screen.width as usize;
+        let chosen = self.preview_chosen();
         let mut buffer = None;
         let frame: &mut [u32] = match (memory, &mut self.surface) {
             (Some(memory), _) => {
@@ -327,7 +328,7 @@ impl App {
                     self.painter.table(&mut aside, scale, editor, &shape)
                 }
                 Some(Preview::Markdown(blocks)) => {
-                    self.painter.markdown(&mut aside, scale, editor, &blocks);
+                    (self.painter).markdown(&mut aside, scale, (editor, chosen), &blocks);
                 }
                 Some(Preview::Svg(svg)) => {
                     let room = (layout.preview.width, layout.preview.height);
@@ -343,7 +344,7 @@ impl App {
                 // Ещё не разобрано: пусто, без мигания чужим содержимым.
                 None => self
                     .painter
-                    .markdown(&mut aside, scale, editor, &Arc::default()),
+                    .markdown(&mut aside, scale, (editor, None), &Arc::default()),
             }
         }
         let mut title = Canvas::new(frame, stride, layout.title);
