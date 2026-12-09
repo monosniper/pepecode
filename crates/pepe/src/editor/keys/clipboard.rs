@@ -89,7 +89,7 @@ impl App {
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
                     && !self.files.browsing()
-                    && (self.find.prompt().is_none() || self.peeking()) =>
+                    && (self.find.prompt().is_none() || self.find.peeking()) =>
             {
                 let command = match asked.3 {
                     None if self.line_copy.as_ref() == Some(&text) => Command::InsertLine(text),

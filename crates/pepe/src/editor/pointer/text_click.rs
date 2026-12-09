@@ -59,7 +59,7 @@ impl App {
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
         if self.mouse.modifiers.control_key() && !double && !self.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
-            if self.grepping()
+            if self.find.grepping()
                 && let Some(path) = self.tabs.shown_path().map(Path::to_owned)
             {
                 self.leave_grep(path, cursor, false);

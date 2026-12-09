@@ -240,7 +240,7 @@ impl App {
             .shown()
             .is_some_and(|editor| !editor.buffer().is_supported());
 
-        opaque && !self.grepping()
+        opaque && !self.find.grepping()
     }
 
     /// Размер файла `path` на диске по отметке, прочитанной при открытии.

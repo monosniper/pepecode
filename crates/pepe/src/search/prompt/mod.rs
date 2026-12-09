@@ -147,7 +147,7 @@ impl App {
     /// Открывает строку ввода. Поиск в файле требует показанного текста, остальное - проекта.
     pub(crate) fn ask(&mut self, ask: Ask) {
         // Другая строка ввода из предпросмотра поиска по проекту закрывает его окошко.
-        if self.grepping() && ask != Ask::Grep {
+        if self.find.grepping() && ask != Ask::Grep {
             self.dismiss();
         }
         let text = self
@@ -198,7 +198,7 @@ impl App {
 
     /// Клавиша `key` на месте `place` с набранным `text`; `repeat` - автоповтор.
     fn prompt_key(&mut self, key: &Key, place: PhysicalKey, text: Option<&str>, repeat: bool) {
-        if self.grepping() {
+        if self.find.grepping() {
             let page = self.finder_page();
             if self.grep_key(key, page) {
                 return;

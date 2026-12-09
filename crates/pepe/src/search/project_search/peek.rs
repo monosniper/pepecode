@@ -29,17 +29,6 @@ pub(crate) struct Peek {
 }
 
 impl App {
-    /// Клавиши у редактора предпросмотра.
-    pub(crate) fn peeking(&self) -> bool {
-        self.grepping()
-            && self
-                .find
-                .grep
-                .peek
-                .as_ref()
-                .is_some_and(|peek| peek.focused)
-    }
-
     /// Окошко открылось: запоминается показанная вкладка.
     pub(crate) fn start_peek(&mut self) {
         if self.find.grep.peek.is_none() {
@@ -152,12 +141,12 @@ impl App {
 
     /// Стоит ли указатель над предпросмотром.
     pub(crate) fn over_peek(&self) -> bool {
-        self.grepping() && self.mouse.hot() == Target::Peek
+        self.find.grepping() && self.mouse.hot() == Target::Peek
     }
 
     /// Сколько строк видно в предпросмотре и ширина его области, пока окошко открыто.
     pub(crate) fn peek_view(&mut self) -> Option<(usize, usize)> {
-        if !self.grepping() {
+        if !self.find.grepping() {
             return None;
         }
         let (area, scale) = self.pane_frame()?;
@@ -183,7 +172,7 @@ impl App {
             return 1;
         };
 
-        let modal = self.listing_modal();
+        let modal = self.find.listing_modal();
         let count = self.find.hits.len();
 
         self.painter.finder_page(scale, area, (modal, count))
@@ -249,10 +238,16 @@ impl App {
             );
         }
     }
+}
 
+impl crate::search::Finder {
+    /// Клавиши у редактора предпросмотра.
+    pub(crate) fn peeking(&self) -> bool {
+        self.grepping() && self.grep.peek.as_ref().is_some_and(|peek| peek.focused)
+    }
     /// Кнопка мыши отпущена: протяжка в предпросмотре закончена.
     pub(crate) fn peek_release(&mut self) {
-        if let Some(peek) = &mut self.find.grep.peek {
+        if let Some(peek) = &mut self.grep.peek {
             peek.dragging = false;
         }
     }

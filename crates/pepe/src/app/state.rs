@@ -175,8 +175,8 @@ impl App {
     /// всплывающий список, вопрос о файле или настройки.
     pub(crate) fn pane_free(&self) -> bool {
         self.mouse.zone() == Zone::Pane
-            && !self.grepping()
-            && !self.listing_modal()
+            && !self.find.grepping()
+            && !self.find.listing_modal()
             && self.chrome.menu().is_none()
             && self.question().is_none()
             && !self.chrome.setup_shown()

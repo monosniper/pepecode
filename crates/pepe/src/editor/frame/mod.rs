@@ -94,7 +94,7 @@ impl App {
 
         text && !self.files.browsing()
             && !self.chrome.setup_shown()
-            && (!self.grepping() || self.peeking())
+            && (!self.find.grepping() || self.find.peeking())
     }
 
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
@@ -143,7 +143,7 @@ impl App {
             .tabs
             .shown()
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
-        self.split.preview = self.viewers.preview_shown() && previewed && !self.grepping();
+        self.split.preview = self.viewers.preview_shown() && previewed && !self.find.grepping();
         self.split.viewer = self.viewing();
         self.split.island = self
             .tabs
@@ -280,7 +280,7 @@ mod tests {
         assert!(!app.caret_drawn());
         app.chrome.set_setup(None);
         app.open_prompt(Prompt::new(Ask::Grep, String::new()));
-        assert!(app.grepping() && !app.caret_drawn());
+        assert!(app.find.grepping() && !app.caret_drawn());
         let now = Instant::now();
         let later = now + Duration::from_secs(5);
         assert_eq!(wake(now, None, None, Some(later)), Some(later));

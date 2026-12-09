@@ -57,7 +57,7 @@ impl App {
                 ..pane
             }
         });
-        let branch_view = self.branch_popup().then(|| self.branch_lines());
+        let branch_view = self.find.branch_popup().then(|| self.branch_lines());
         let (drop_row, tree_ghost) = (self.files.drop_row(), self.files.tree_ghost());
         // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
         let len = self.tabs.list.len();
@@ -128,8 +128,8 @@ impl App {
         if window_modal.is_none() && question.is_none() {
             self.chrome.dialog_drawn((0.0, 0.0));
         }
-        let grepping = self.grepping();
-        let modal = self.listing_modal();
+        let grepping = self.find.grepping();
+        let modal = self.find.listing_modal();
         let from = self
             .find
             .grep()

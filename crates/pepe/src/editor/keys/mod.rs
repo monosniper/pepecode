@@ -150,7 +150,7 @@ impl App {
                 && event.physical_key == PhysicalKey::Code(KeyCode::Digit1),
             key: &event.logical_key,
             permits: self.talk.permit().is_some(),
-            peeking: self.peeking(),
+            peeking: self.find.peeking(),
             prompt: self.find.prompt().is_some(),
         });
         match route {

@@ -193,7 +193,7 @@ impl App {
     pub(crate) fn trace(&mut self) {
         // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
         // попадают: поиск в файле записывает место, с которого начался.
-        if self.grepping() || self.find.asking(&[Ask::Find]) {
+        if self.find.grepping() || self.find.asking(&[Ask::Find]) {
             return;
         }
         if let Some(editor) = self.tabs.shown() {

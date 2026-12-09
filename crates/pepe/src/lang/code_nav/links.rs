@@ -44,7 +44,7 @@ impl App {
         let held = self.mouse.modifiers().control_key()
             && self.mouse.hot() == crate::paint::Target::Text
             && !self.mouse.dragging()
-            && !self.grepping();
+            && !self.find.grepping();
         let editor = self
             .tabs
             .get(self.tabs.active())

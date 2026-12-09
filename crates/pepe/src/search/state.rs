@@ -89,6 +89,19 @@ impl Finder {
 
         (empty, total)
     }
+
+    /// Открыто окошко поиска по проекту.
+    pub(crate) fn grepping(&self) -> bool {
+        self.asking(&[Ask::Grep])
+    }
+    /// Открыт выбор ветки: список - в окошке под кнопкой ветки.
+    pub(crate) fn branch_popup(&self) -> bool {
+        self.asking(&[Ask::Checkout, Ask::Branch])
+    }
+    /// Открыт поиск файла по имени: его список - в окошке посреди редактора.
+    pub(crate) fn listing_modal(&self) -> bool {
+        self.asking(&[Ask::File])
+    }
 }
 
 impl Finder {

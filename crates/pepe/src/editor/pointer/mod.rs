@@ -86,7 +86,7 @@ impl App {
         // список закрываются нажатием мимо, и оно срабатывает как обычное.
         if self.input_click()
             || self.branch_click()
-            || (self.grepping() && self.grep_click())
+            || (self.find.grepping() && self.grep_click())
             || self.findbar_click()
             || self.list_click()
             || self.bar_click()
@@ -180,7 +180,7 @@ impl App {
             self.aim();
         }
         self.mouse.input_drag = None;
-        self.peek_release();
+        self.find.peek_release();
         self.preview_release();
         (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
         self.mouse.blame_sizing = false;
