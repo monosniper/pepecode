@@ -111,7 +111,7 @@ impl App {
                 settings_dialog::settings_file(),
             )
         });
-        let steps = self.review.viewing.map(|step| (step, self.steps(step)));
+        let steps = self.review.viewing().map(|step| (step, self.steps(step)));
         let head = self.head();
         let authors = self.authors();
         let pdf_frame = self.pdf_frame();
@@ -344,7 +344,7 @@ impl App {
         let heading = paint::Heading {
             project: &heading.0,
             branch: &heading.1,
-            checkout: self.review.base.is_none(),
+            checkout: self.review.base().is_none(),
         };
         (self.painter).title(&mut title, scale, heading, maximized);
         let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
@@ -353,7 +353,7 @@ impl App {
             self.tabs.top,
             own.start,
         );
-        let marked = &self.review.reviewed;
+        let marked = self.review.reviewed();
         let shown_tabs = &self.tabs.list[own.clone()];
         let ghost = self.tabs.glide.ghost.map(|(index, _)| index);
         let moved = |span: &std::ops::Range<usize>| {
@@ -443,7 +443,7 @@ impl App {
                 editor,
                 self.files.found(),
                 self.files.browsing(),
-                &self.review.reviewed,
+                self.review.reviewed(),
                 drop_row,
             ),
         );

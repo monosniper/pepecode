@@ -143,9 +143,9 @@ impl App {
         else {
             return (String::new(), String::new());
         };
-        let branch = match (&self.review.label, self.review.base.is_some()) {
-            (Some(label), true) => label.clone(),
-            _ => self.review.head.clone(),
+        let branch = match (self.review.label(), self.review.base().is_some()) {
+            (Some(label), true) => label.to_owned(),
+            _ => self.review.head().to_owned(),
         };
 
         (name.to_string_lossy().into_owned(), branch)

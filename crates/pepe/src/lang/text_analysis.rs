@@ -579,7 +579,7 @@ mod tests {
         let served = [(path.clone(), noted())].into_iter().collect();
         app.lang.problems.served.insert(1, served);
         app.remerge(&path);
-        app.review.blaming = true;
+        app.review.set_blaming(true);
         app.tabs[0].apply(pepe_core::Command::Place {
             cursor: pepe_core::Cursor { line: 0, column: 5 },
             select: false,

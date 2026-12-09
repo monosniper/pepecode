@@ -110,7 +110,7 @@ impl App {
         match prompt.ask {
             Ask::Checkout => self.offer_branches(),
             Ask::Branch => {
-                let names = rank(&self.review.branch_names, &prompt.field.text, false, FILES);
+                let names = rank(self.review.branch_names(), &prompt.field.text, false, FILES);
                 let hits = (names.into_iter())
                     .map(|name| Hit {
                         label: name.clone(),

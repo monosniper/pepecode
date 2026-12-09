@@ -240,14 +240,14 @@ impl App {
             Event::Branches(names) => return self.branched(names),
             Event::Heads(head, locals) => return self.headed(head, locals),
             Event::Switched(switched) => return self.switched(switched),
-            Event::Step(step) => self.review.viewing = self.review.viewing.map(|_| step),
+            Event::Step(step) => self.review.step(step),
             Event::Viewed(Ok((root, base, label))) => {
-                self.review.viewing = None;
+                self.review.viewed();
                 self.redraw();
                 return self.launch(root, base, Some(label));
             }
             Event::Viewed(Err(error)) => {
-                self.review.viewing = None;
+                self.review.viewed();
                 return self.fail(error);
             }
             Event::Connected(report) => self.chrome.connections_reported(&report),
@@ -548,8 +548,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         settings,
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| Closed)),
     );
-    app.review.base = base;
-    app.review.label = label;
+    app.review.start(base, label);
     app.notice = problems.into_iter().next();
     if let Some(root) = root {
         app.switch_project(root);

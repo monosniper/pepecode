@@ -26,7 +26,7 @@ impl App {
         let lines = (self.find.hits.iter())
             .map(|hit| match &hit.aim {
                 Aim::Branch { name, remote } => {
-                    let current = checkout && !remote && *name == self.review.head;
+                    let current = checkout && !remote && *name == self.review.head();
                     (hit.label.clone(), Some(current))
                 }
                 _ => (hit.label.clone(), None),

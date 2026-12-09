@@ -83,11 +83,11 @@ impl App {
             return PanelHead::default();
         }
         let files = (t(Text::Files).to_owned(), None);
-        let reviewed = self.review.label.is_some() && self.review.base.is_some();
+        let reviewed = self.review.label().is_some() && self.review.base().is_some();
         let second = match reviewed {
             true => (
                 t(Text::Changes).to_owned(),
-                Some(self.review.reviewed_files),
+                Some(self.review.reviewed_files()),
             ),
             false => (t(Text::List).to_owned(), Some(self.find.hits().len())),
         };

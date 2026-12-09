@@ -74,7 +74,7 @@ impl App {
             paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
-            paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
+            paint::Target::Head(_) if self.review.base().is_some() => self.review(true),
             paint::Target::Row(row) if self.find.listing() => {
                 self.open_hit(row, self.mouse.modifiers().shift_key());
             }

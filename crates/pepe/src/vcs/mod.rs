@@ -504,26 +504,82 @@ fn about(path: &Path, arguments: &[&str], limit: Duration) -> Option<String> {
 #[derive(Default)]
 pub(crate) struct Vcs {
     /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
-    pub(crate) base: Option<String>,
+    base: Option<String>,
     /// Подпись просматриваемой ветки или запроса на слияние.
-    pub(crate) label: Option<String>,
+    label: Option<String>,
     /// Число файлов, изменённых в просмотре.
-    pub(crate) reviewed_files: usize,
+    reviewed_files: usize,
     /// Шаг подготовки просмотра, пока она идёт.
-    pub(crate) viewing: Option<usize>,
+    viewing: Option<usize>,
     /// Файлы, изменённые от ревизии просмотра, и каталоги, в которых они лежат.
-    pub(crate) reviewed: HashSet<PathBuf>,
+    reviewed: HashSet<PathBuf>,
     /// Список изменённых файлов просили показать в панели.
-    pub(crate) listing_review: bool,
+    listing_review: bool,
     /// Колонка авторов строк включена: Ctrl+Alt+A.
-    pub(crate) blaming: bool,
+    blaming: bool,
     /// Номер последнего вопроса git о строках файлов.
-    pub(crate) blame_question: u64,
+    blame_question: u64,
     /// Ветки origin для строки выбора ветки.
-    pub(crate) branch_names: Vec<String>,
+    branch_names: Vec<String>,
     /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
-    pub(crate) head: String,
-    pub(crate) local_names: Vec<String>,
+    head: String,
+    local_names: Vec<String>,
+}
+
+impl Vcs {
+    /// Ревизия сравнения окна просмотра ветки; `None` - окно проекта.
+    pub(crate) fn base(&self) -> Option<&str> {
+        self.base.as_deref()
+    }
+
+    /// Что просматривается: ветка или запрос на слияние.
+    pub(crate) fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// Окно открыто просмотром `base` с подписью `label`.
+    pub(crate) fn start(&mut self, base: Option<String>, label: Option<String>) {
+        (self.base, self.label) = (base, label);
+    }
+
+    pub(crate) fn reviewed_files(&self) -> usize {
+        self.reviewed_files
+    }
+
+    /// Файлы, изменённые в просматриваемой ветке.
+    pub(crate) fn reviewed(&self) -> &HashSet<PathBuf> {
+        &self.reviewed
+    }
+
+    /// Шаг подготовки просмотра; `None` - она не идёт.
+    pub(crate) fn viewing(&self) -> Option<usize> {
+        self.viewing
+    }
+
+    /// Подготовка просмотра дошла до шага `step`.
+    pub(crate) fn step(&mut self, step: usize) {
+        self.viewing = self.viewing.map(|_| step);
+    }
+
+    /// Подготовка просмотра кончилась.
+    pub(crate) fn viewed(&mut self) {
+        self.viewing = None;
+    }
+
+    /// Ветки origin для строки выбора ветки.
+    pub(crate) fn branch_names(&self) -> &[String] {
+        &self.branch_names
+    }
+
+    /// Текущая ветка проекта; пустая - её нет.
+    pub(crate) fn head(&self) -> &str {
+        &self.head
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_blaming(&mut self, blaming: bool) {
+        self.blaming = blaming;
+    }
 }
 
 #[cfg(test)]
