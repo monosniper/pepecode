@@ -19,6 +19,8 @@ pub(crate) enum Source {
     Row(usize),
     /// Пункт пустого редактора.
     Empty(EmptyItem),
+    /// Кодировка в строке статуса.
+    Encoding,
 }
 
 /// Что открыто поверх редактора.
@@ -56,6 +58,7 @@ impl App {
             Target::Tab(index, false) => Some(Source::Tab(index)),
             Target::Row(row) => Some(Source::Row(row)),
             Target::Empty(item) => Some(Source::Empty(item)),
+            Target::Encoding => Some(Source::Encoding),
             _ => None,
         }
     }

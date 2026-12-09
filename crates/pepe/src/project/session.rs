@@ -41,8 +41,8 @@ impl App {
     }
 
     /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки левой (`tab`) и правой
-    /// (`side`) панели, показанная вкладка, показанная в другой панели, доля левой и спрятана ли
-    /// панель файлов (`hidden`). Сеанса
+    /// (`side`) панели, кодировки вкладок не в UTF-8 (`encoding`), показанная вкладка, показанная
+    /// в другой панели, доля левой и спрятана ли панель файлов (`hidden`). Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     pub(crate) fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
         let ready = self.has_project() && self.review.base().is_none() && self.session.session_read;
@@ -74,6 +74,13 @@ impl App {
             let span = self.tabs.panes().span(right, len);
             let paths = self.tabs[span].iter().map(|editor| editor.buffer().path());
             text.extend(paths.flat_map(|path| line(kind, path)));
+        }
+        let encoded = (self.tabs.iter())
+            .map(|editor| (editor.buffer().encoding(), editor.buffer().path()))
+            .filter(|(encoding, _)| *encoding != pepe_core::Encoding::UTF8);
+        for (encoding, path) in encoded {
+            let kind = format!("encoding {}", encoding.name().replace(' ', "_"));
+            text.extend(line(&kind, path));
         }
         let shown = [
             ("shown", Some(self.tabs.active())),
@@ -179,6 +186,7 @@ impl App {
             let hidden = text
                 .split(|&byte| byte == b'\n')
                 .any(|line| line == b"hidden");
+            let encodings = encodings(&text);
             Event::Resumed(Resume {
                 dirs: of("dir"),
                 tabs: exist("tab"),
@@ -187,6 +195,7 @@ impl App {
                 other: of("other").pop(),
                 share,
                 hidden,
+                encodings,
             })
         });
     }
@@ -202,6 +211,7 @@ impl App {
             other,
             share,
             hidden,
+            encodings,
         } = resume;
         self.session.session_read = true;
         if hidden && self.split.panel != 0.0 {
@@ -218,6 +228,7 @@ impl App {
             cut,
             other: other.filter(|_| fresh),
             share: share.filter(|_| fresh),
+            encodings,
         };
         self.tabs.resume(tabs.clone(), layout);
         let how = crate::editor::jump::How {
@@ -229,6 +240,20 @@ impl App {
         }
         self.warn_environment();
     }
+}
+
+/// Кодировки вкладок из текста сеанса `text`: строки `encoding <имя с _ вместо пробела> <путь>`.
+fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::Encoding> {
+    (text.split(|&byte| byte == b'\n'))
+        .filter_map(|line| {
+            let line = line.strip_prefix(b"encoding ")?;
+            let at = line.iter().position(|&byte| byte == b' ')?;
+            let name = std::str::from_utf8(&line[..at]).ok()?.replace('_', " ");
+            let path = PathBuf::from(crate::platform::os_str(&line[at + 1..]));
+
+            Some((path, pepe_core::Encoding::named(&name)?))
+        })
+        .collect()
 }
 
 /// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Длинное имя укорачивается и
@@ -261,6 +286,8 @@ pub struct Resume {
     pub(crate) share: Option<f32>,
     /// Панель файлов спрятана в полоску.
     pub(crate) hidden: bool,
+    /// Кодировки вкладок.
+    pub(crate) encodings: HashMap<PathBuf, pepe_core::Encoding>,
 }
 
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
@@ -415,8 +442,31 @@ mod tests {
             other: None,
             share: None,
             hidden: true,
+            encodings: Default::default(),
         });
         assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
+    }
+
+    #[test]
+    fn session_keeps_encodings_of_tabs_not_in_utf8() {
+        let text = crate::files::encodings::tests::SAMPLE;
+        let marked = pepe_core::Encoding::named("UTF-8 BOM").unwrap();
+        let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
+        let (mut app, _events) = crate::app::tests::with_tab("a b.txt", text);
+        app.tabs[0].apply(pepe_core::Command::Encode(marked));
+        let other = crate::files::encodings::tests::encoded(text, cp1251);
+        let dir = crate::infra::util::TempDir::new("session-encodings");
+        std::fs::write(dir.join("d.txt"), other).unwrap();
+        let opened = pepe_core::Buffer::open(&dir.join("d.txt")).unwrap();
+        app.tabs.push(pepe_core::Editor::new(opened));
+        app.files.open_project(PathBuf::from("/p"));
+        app.split.project = true;
+        app.session.session_read = true;
+        let (_, kept) = app.session_state().expect("сеанс проекта");
+        let paths = |index: usize| app.tabs[index].buffer().path().to_owned();
+        let read = encodings(&kept);
+        let wanted = HashMap::from([(paths(0), marked), (paths(1), cp1251)]);
+        assert_eq!(read, wanted);
     }
 
     #[test]

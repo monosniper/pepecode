@@ -303,12 +303,17 @@ impl App {
         &mut self,
         saved: Vec<(PathBuf, Result<u64, crate::files::save::Refused>)>,
     ) -> Option<String> {
-        let (written, changed, failure) = crate::chrome::status::tally(saved);
-        // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх.
-        for path in changed {
-            self.file_ops
-                .disk
-                .insert(path, crate::files::disk_changes::Disk::Changed);
+        let (written, asked, failure) = crate::chrome::status::tally(saved);
+        // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх;
+        // знака нет в кодировке файла: вопрос, сохранить ли в UTF-8.
+        for (path, refused) in asked {
+            match refused {
+                crate::files::save::Refused::Unencodable(sign) => self.unencodable(path, sign),
+                _ => {
+                    let changed = crate::files::disk_changes::Disk::Changed;
+                    self.file_ops.disk.insert(path, changed);
+                }
+            }
         }
         let mut clean = Vec::new();
         for (path, state) in written {

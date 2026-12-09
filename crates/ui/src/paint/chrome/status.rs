@@ -22,6 +22,8 @@ pub struct Status<'a> {
     pub input: Option<Input<'a>>,
     /// Пункты справа перед позицией: язык и сервер, кодировка, перевод строки, отступ.
     pub items: &'a [String],
+    /// Номер пункта с кодировкой: кнопка без рамки (`Target::Encoding`).
+    pub encoding: Option<usize>,
     /// Работает ли языковой сервер показанного файла: точка перед первым пунктом.
     pub served: bool,
     /// Позиция курсора или её замена у вкладки не с текстом.
@@ -52,6 +54,8 @@ pub struct Job<'a> {
 /// Отступ текста строки статуса от краёв и промежуток между её пунктами.
 const STATUS_LEFT: f32 = 12.0;
 const STATUS_GAP: f32 = 12.0;
+/// Поле подложки нажимаемого пункта справа от его текста.
+const ITEM_PAD: f32 = 6.0;
 
 impl Painter {
     /// Рисует строку статуса во всю ширину окна: слева путь файла, счётчики замечаний и
@@ -174,15 +178,27 @@ impl Painter {
             theme.accent,
         );
         for (index, item) in status.items.iter().enumerate().rev() {
-            right -= gap + self.measure(Face::Caption, item, scale);
-            self.write(
-                canvas,
-                scale,
-                Face::Caption,
-                item,
-                (right, top),
-                theme.muted,
-            );
+            let width = self.measure(Face::Caption, item, scale);
+            right -= gap + width;
+            let mut color = theme.muted;
+            if status.encoding == Some(index) {
+                let inline = size(INLINE, scale);
+                let ghost = kit::Ghost {
+                    rect: Rect {
+                        left: right - ITEM_PAD * scale,
+                        top: (height as i32 - inline as i32) / 2,
+                        width: width + 2.0 * ITEM_PAD * scale,
+                        height: inline,
+                    },
+                    radius: 4.0,
+                    surface: theme.chrome,
+                    target: Target::Encoding,
+                    role: kit::Role::Button,
+                    disabled: false,
+                };
+                color = self.ghost(canvas, scale, ghost, false, theme.muted);
+            }
+            self.write(canvas, scale, Face::Caption, item, (right, top), color);
             // Работающий языковой сервер - зелёная точка перед первым пунктом.
             if index == 0 && status.served {
                 let side = size(6.0, scale);
@@ -265,6 +281,7 @@ mod tests {
             job: None,
             input: Some(input),
             items: &items,
+            encoding: None,
             served: false,
             position: "",
         };

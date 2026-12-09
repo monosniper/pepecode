@@ -225,6 +225,17 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             write!(f, "второе окно завершилось с ошибкой: {status}")
         }
         Phrase::WindowNotOpened(error) => write!(f, "не удалось открыть окно: {error}"),
+        Phrase::Unencodable(path, sign) => {
+            write!(
+                f,
+                "{path}: знака \"{sign}\" нет в кодировке файла: не записан"
+            )
+        }
+        Phrase::NotInEncoding { sign, encoding } => {
+            write!(f, "Знака \"{sign}\" нет в {encoding}")
+        }
+        Phrase::RereadIn(encoding) => write!(f, "Перечитать в {encoding}?"),
+        Phrase::NotReadIn { path, encoding } => write!(f, "{path} не читается в {encoding}"),
     }
 }
 

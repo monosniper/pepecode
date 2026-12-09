@@ -335,6 +335,12 @@ pub enum Text {
     SvgNoSize,
     SvgTooLarge,
     SvgNotParsed,
+    RereadInEncoding,
+    SaveInEncoding,
+    Reread,
+    RereadLosesEdits,
+    SaveInUtf8,
+    UnencodableHint,
 }
 
 /// Фраза интерфейса с подстановками: показывается через `Display` (`format!`, `to_string`).
@@ -546,6 +552,16 @@ pub enum Phrase<'a> {
     ReadFailed(&'a dyn Display),
     SecondWindowFailed(&'a dyn Display),
     WindowNotOpened(&'a dyn Display),
+    Unencodable(&'a dyn Display, char),
+    NotInEncoding {
+        sign: char,
+        encoding: &'a dyn Display,
+    },
+    RereadIn(&'a dyn Display),
+    NotReadIn {
+        path: &'a dyn Display,
+        encoding: &'a dyn Display,
+    },
 }
 
 /// Что считает `Phrase::Count`: число и слово в форме для него.

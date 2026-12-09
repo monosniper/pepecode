@@ -354,10 +354,15 @@ impl App {
             self.find.grep.latest.clone(),
         );
         let enabled = self.chrome.settings().languages;
+        let encodings: scan::Encodings = (self.tabs.iter())
+            .map(|editor| (editor.buffer().path(), editor.buffer().encoding()))
+            .filter(|(_, encoding)| *encoding != pepe_core::Encoding::UTF8)
+            .map(|(path, encoding)| (path.to_owned(), encoding))
+            .collect();
         crate::infra::guard::spawn("поиск по проекту", move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || !latest.is_current(id);
-            let (mut lines, more) = search(&root, &text, &stale);
+            let (mut lines, more) = search(&root, &text, &encodings, &stale);
             // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
             let guess = (lines.is_empty() && !stale())
                 .then(|| guess(&root, &text, &stale))

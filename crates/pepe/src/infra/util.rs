@@ -130,11 +130,15 @@ pub fn lines(mut input: impl BufRead, limit: u64) -> impl Iterator<Item = (Vec<u
     })
 }
 
-/// Текст обычного файла `path` не больше `WHOLE`; не UTF-8 - с заменой битых знаков.
+/// Текст обычного файла `path` не больше `WHOLE` в кодировке, найденной по его байтам; не
+/// похожий на текст - с заменой битых знаков.
 pub fn read_text(path: &Path) -> io::Result<String> {
     let bytes = read_regular(path, WHOLE)?;
 
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(match pepe_core::decode(&bytes, None) {
+        Some((text, _)) => text,
+        None => String::from_utf8_lossy(&bytes).into_owned(),
+    })
 }
 
 /// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.
