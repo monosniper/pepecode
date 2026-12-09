@@ -9,12 +9,34 @@ pub(crate) struct Busy {
     /// Работа, которая идёт сейчас, и время её начала: первая показана в строке статуса.
     work: Vec<(Work, Instant)>,
     /// С какого времени идёт хоть какая-то работа: по нему вращается знак.
-    pub(crate) since: Option<Instant>,
+    pub(super) since: Option<Instant>,
     /// Нарисованный кадр знака работы.
-    pub(crate) spun: Option<usize>,
+    pub(super) spun: Option<usize>,
 }
 
 impl Busy {
+    /// Работа идёт: время, с которого она идёт без перерыва, ставится при её начале.
+    pub(crate) fn mark_start(&mut self) {
+        self.since = match self.is_empty() {
+            true => None,
+            false => self.since.or(Some(Instant::now())),
+        };
+    }
+
+    /// Кадр знака работы, нарисованный последним.
+    pub(crate) fn spun(&self) -> Option<usize> {
+        self.spun
+    }
+
+    pub(crate) fn spin_drawn(&mut self, frame: Option<usize>) {
+        self.spun = frame;
+    }
+
+    /// Время, с которого идёт работа.
+    pub(crate) fn since(&self) -> Option<Instant> {
+        self.since
+    }
+
     pub(crate) fn start(&mut self, work: Work) {
         self.work.push((work, Instant::now()));
     }

@@ -149,7 +149,7 @@ impl App {
             panel: self.mouse.modifiers().alt_key()
                 && event.physical_key == PhysicalKey::Code(KeyCode::Digit1),
             key: &event.logical_key,
-            permits: !self.talk.permits.is_empty(),
+            permits: self.talk.permit().is_some(),
             peeking: self.peeking(),
             prompt: self.find.prompt().is_some(),
         });

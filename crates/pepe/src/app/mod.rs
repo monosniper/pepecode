@@ -102,7 +102,7 @@ impl App {
         if self.find.grep_due(now) {
             self.grep_due();
         }
-        if self.talk.retext_at.is_some_and(|at| at <= now) {
+        if self.talk.retext_at().is_some_and(|at| at <= now) {
             self.retext();
         }
         if self.mouse.tip_ripe(now) {
@@ -117,7 +117,7 @@ impl App {
             .chain(check)
             .chain(told)
             .chain(self.find.grep().due)
-            .chain(self.talk.retext_at)
+            .chain(self.talk.retext_at())
             .chain(unfold)
             .chain(self.mouse.tip_due_at())
             .min()
@@ -321,13 +321,10 @@ impl App {
         let due = self.session.keep_due();
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
-        self.busy.since = match self.busy.is_empty() {
-            true => None,
-            false => self.busy.since.or(Some(Instant::now())),
-        };
+        self.busy.mark_start();
         let spin = self.spin();
         if let (Some((frame, _)), Some(surface)) = (spin, &self.surface)
-            && self.busy.spun != Some(frame)
+            && self.busy.spun() != Some(frame)
         {
             surface.window().request_redraw();
         }

@@ -97,8 +97,8 @@ impl App {
         self.history.landing = None;
         self.tabs.panes.aside.take_if(|aside| aside == path);
         self.history.untraced.remove(path);
-        self.talk.waiting.remove(path);
-        if self.talk.chats.contains_key(path) {
+        self.talk.forget_waiting(path);
+        if self.talk.has_chat(path) {
             self.hang_up(path);
         }
         self.fail(message);

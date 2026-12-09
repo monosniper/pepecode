@@ -16,13 +16,13 @@ const HISTORY: usize = 100;
 #[derive(Default)]
 pub(crate) struct History {
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
-    pub(crate) back: Vec<(PathBuf, Cursor)>,
-    pub(crate) forward: Vec<(PathBuf, Cursor)>,
+    pub(super) back: Vec<(PathBuf, Cursor)>,
+    pub(super) forward: Vec<(PathBuf, Cursor)>,
     /// Файлы, которые открываются переходом по истории или из сеанса: их показ в историю
     /// не записывается.
-    pub(crate) untraced: HashSet<PathBuf>,
+    pub(super) untraced: HashSet<PathBuf>,
     /// Место, на которое курсор встанет после открытия файла.
-    pub(crate) landing: Option<Landing>,
+    pub(super) landing: Option<Landing>,
 }
 
 /// Файл и место в нём; позиция в строке от языкового сервера - в единицах UTF-16.

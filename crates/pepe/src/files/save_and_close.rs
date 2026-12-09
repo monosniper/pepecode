@@ -47,7 +47,7 @@ pub(crate) struct Guard {
     /// Окно закроется, как только завершится запись.
     quitting: Option<Quit>,
     /// Ошибка последней записи.
-    pub(crate) failure: Option<String>,
+    pub(super) failure: Option<String>,
 }
 
 /// Два запроса записи в один: все файлы поглощают любой список, списки сливаются.
@@ -63,6 +63,16 @@ fn merge(before: Scope, after: Scope) -> Scope {
 }
 
 impl Guard {
+    /// Отказ последней записи.
+    pub(crate) fn failure(&self) -> Option<&String> {
+        self.failure.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn failed(&mut self, failure: String) {
+        self.failure = Some(failure);
+    }
+
     /// Запрос сохранения: записи идут по одной, повторный запрос ждёт конца текущей.
     pub(crate) fn save(&mut self, only: Scope) -> Next {
         if !std::mem::replace(&mut self.saving, true) {

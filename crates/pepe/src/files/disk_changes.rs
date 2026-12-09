@@ -278,7 +278,7 @@ impl App {
             .filter(|editor| {
                 let path = editor.buffer().path();
                 (editor.buffer().is_supported() || !ViewKind::of(path).edits_text())
-                    && !self.talk.chats.contains_key(path)
+                    && !self.talk.has_chat(path)
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();

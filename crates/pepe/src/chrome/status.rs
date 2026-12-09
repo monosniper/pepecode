@@ -124,7 +124,7 @@ impl App {
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
     pub(crate) fn spin(&self) -> Option<(usize, Instant)> {
-        let since = self.busy.since.filter(|_| !self.busy.is_empty())?;
+        let since = self.busy.since().filter(|_| !self.busy.is_empty())?;
         let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
 
         Some((frame as usize, since + SPIN * (frame + 1)))
@@ -157,7 +157,9 @@ impl App {
 
     /// Запрос разрешения Claude для строки статуса.
     fn permit_line(&self) -> Option<String> {
-        (self.talk.permits.front()).map(|permit| Phrase::ClaudeAsks(&permit.about).to_string())
+        self.talk
+            .permit()
+            .map(|permit| Phrase::ClaudeAsks(&permit.about).to_string())
     }
 
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
@@ -170,7 +172,7 @@ impl App {
             };
         }
         // Предупреждение о закрытии - от охраны записи, отказ записи - ошибкой.
-        let notice = match (self.guard.notice(), &self.notice, &self.guard.failure) {
+        let notice = match (self.guard.notice(), &self.notice, self.guard.failure()) {
             (Some(warning), ..) => Some((warning.to_owned(), Tone::Plain)),
             (None, Some(notice), _) => Some((notice.clone(), self.tone)),
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
@@ -370,7 +372,7 @@ mod tests {
             Some(Tone::Done)
         );
         app.notice = None;
-        app.guard.failure = Some("нет прав".into());
+        app.guard.failed("нет прав".into());
         assert_eq!(
             app.status_line().notice,
             Some(("нет прав".into(), Tone::Error))
