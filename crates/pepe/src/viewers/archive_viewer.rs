@@ -89,12 +89,11 @@ impl ArchiveView {
     }
 }
 
-impl App {
+impl super::Viewers {
     /// Файл `path` - архив формата `format`: вкладка встаёт с его видом.
     pub(crate) fn archive_opened(&mut self, path: PathBuf, format: Format) {
         let view = crate::viewers::View::Archive(ArchiveView::new(format));
-        self.viewers.views.insert(path, view);
-        self.redraw();
+        self.views.insert(path, view);
     }
 
     /// Содержимое архива `path` прочитано; `target` - куда ляжет распаковка.
@@ -107,14 +106,15 @@ impl App {
         if let Some(view) = self.archive_mut(path) {
             (view.listing, view.target) = (Some(listing), Some(target));
         }
-        self.redraw();
     }
+}
 
+impl App {
     /// Архив показанной вкладки и путь к нему.
     pub(crate) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
         let path = self.shown_path()?;
 
-        Some((path, self.archive(path)?))
+        Some((path, self.viewers.archive(path)?))
     }
 
     /// Строк списка архива вкладки `tab` на экране.
@@ -203,7 +203,11 @@ impl App {
         else {
             return;
         };
-        let Some(view) = self.archive_mut(&path).filter(|view| !view.unpacking) else {
+        let Some(view) = self
+            .viewers
+            .archive_mut(&path)
+            .filter(|view| !view.unpacking)
+        else {
             return;
         };
         view.unpacking = true;
@@ -219,7 +223,7 @@ impl App {
 
     /// Распаковка закончилась: итог в строке статуса.
     pub(crate) fn unpacked(&mut self, path: PathBuf, done: Result<PathBuf, String>, next: String) {
-        if let Some(view) = self.archive_mut(&path) {
+        if let Some(view) = self.viewers.archive_mut(&path) {
             (view.unpacking, view.target) = (false, Some(next));
         }
         let root = self.files.tree().root().to_owned();

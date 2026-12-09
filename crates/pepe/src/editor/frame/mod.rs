@@ -162,7 +162,7 @@ impl App {
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
     pub(crate) fn frame_now(&self, path: &Path) -> Option<(usize, Duration)> {
-        let view = self.picture_view(path)?;
+        let view = self.viewers.picture(path)?;
 
         view.picture.frame_at(view.since.elapsed())
     }

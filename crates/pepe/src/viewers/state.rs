@@ -136,4 +136,16 @@ impl Viewers {
             _ => None,
         }
     }
+
+    pub(crate) fn pdf_mut(&mut self, path: &Path) -> Option<&mut PdfView> {
+        self.views.get_mut(path)?.as_pdf_mut()
+    }
+    pub(crate) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
+        self.views.get_mut(path)?.as_archive_mut()
+    }
+    /// Файл `path` - видео: его открывает внешний плеер.
+    pub(crate) fn playable(&self, path: &Path) -> bool {
+        (self.picture(path)).is_some_and(|view| view.video.is_some())
+            || ViewKind::of(path) == ViewKind::Video
+    }
 }

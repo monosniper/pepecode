@@ -255,12 +255,22 @@ impl App {
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => return self.stamped(path, stamp),
-            Event::Pictured(path, pictured) => return self.pictured(path, pictured),
-            Event::PdfOpened(path, opened) => return self.pdf_opened(path, opened),
-            Event::PdfPage(path, job, picture) => return self.pdf_page(&path, job, picture),
-            Event::ArchiveOpened(path, format) => return self.archive_opened(path, format),
+            Event::Pictured(path, pictured) => {
+                let failure = self.viewers.pictured(path, pictured);
+                return self.report(failure);
+            }
+            Event::PdfOpened(path, opened) => {
+                let failure = self.viewers.pdf_opened(path, opened);
+                return self.report(failure);
+            }
+            Event::PdfPage(path, job, picture) => {
+                if !self.viewers.pdf_page(&path, job, picture) {
+                    return;
+                }
+            }
+            Event::ArchiveOpened(path, format) => self.viewers.archive_opened(path, format),
             Event::ArchiveListed(path, listing, target) => {
-                return self.archive_listed(&path, listing, target);
+                self.viewers.archive_listed(&path, listing, target);
             }
             Event::Unpacked(path, done, next) => return self.unpacked(path, done, next),
             Event::Preview(path, ready) => return self.previewed(path, ready),

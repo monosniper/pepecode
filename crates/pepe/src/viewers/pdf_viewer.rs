@@ -243,31 +243,50 @@ impl Frame {
     }
 }
 
-impl App {
-    /// PDF файла `path` открыт или нет.
-    pub(crate) fn pdf_opened(&mut self, path: PathBuf, opened: Result<Document, String>) {
-        match opened {
-            Ok(document) => {
-                let view = PdfView::new(document);
-                self.viewers
-                    .views
-                    .insert(path, crate::viewers::View::Pdf(Box::new(view)));
-                self.redraw();
-            }
+impl super::Viewers {
+    /// PDF файла `path` открыт или нет; ошибка - текст для строки статуса.
+    pub(crate) fn pdf_opened(
+        &mut self,
+        path: PathBuf,
+        opened: Result<Document, String>,
+    ) -> Option<String> {
+        let (view, failure) = match opened {
+            Ok(document) => (super::View::Pdf(Box::new(PdfView::new(document))), None),
             Err(error) => {
-                self.fail(format!("{}: {error}", path.display()));
-                self.viewers
-                    .views
-                    .insert(path, crate::viewers::View::Broken(error));
+                let failure = format!("{}: {error}", path.display());
+                (super::View::Broken(error), Some(failure))
             }
-        }
+        };
+        self.views.insert(path, view);
+
+        failure
     }
 
+    /// Нарисованная страница пришла: остаётся, если вкладка ещё открыта. `true` - осталась.
+    pub(crate) fn pdf_page(&mut self, path: &Path, job: Job, picture: Arc<Picture>) -> bool {
+        let Some(view) = self.pdf_mut(path) else {
+            return false;
+        };
+        match job.thumb {
+            true if job.width == view.thumb_width => {
+                view.thumbs.insert(job.page, picture);
+            }
+            true => {}
+            false => {
+                view.drawn.insert(job.page, (job.width, picture));
+            }
+        }
+
+        true
+    }
+}
+
+impl App {
     /// PDF показанной вкладки.
     pub(crate) fn shown_pdf(&self) -> Option<&PdfView> {
         let editor = self.shown_tab()?;
 
-        self.pdf(editor.buffer().path())
+        self.viewers.pdf(editor.buffer().path())
     }
 
     /// Расположение страниц в области редактора при нынешнем размере окна.
@@ -405,22 +424,6 @@ impl App {
         view.request(wanted);
 
         gliding | strip_gliding
-    }
-
-    /// Нарисованная страница пришла: остаётся, если вкладка ещё открыта.
-    pub(crate) fn pdf_page(&mut self, path: &Path, job: Job, picture: Arc<Picture>) {
-        if let Some(view) = self.pdf_mut(path) {
-            match job.thumb {
-                true if job.width == view.thumb_width => {
-                    view.thumbs.insert(job.page, picture);
-                }
-                true => {}
-                false => {
-                    view.drawn.insert(job.page, (job.width, picture));
-                }
-            }
-            self.redraw();
-        }
     }
 }
 

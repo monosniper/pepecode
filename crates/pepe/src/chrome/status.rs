@@ -195,7 +195,7 @@ impl App {
         let path = crate::infra::util::relative(path, self.files.tree().root());
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         line.path = parts.join(" / ");
-        if let Some(view) = self.pdf(editor.buffer().path()) {
+        if let Some(view) = self.viewers.pdf(editor.buffer().path()) {
             let pages = view.document.pages.len();
             line.position = Phrase::PageOf {
                 page: view.current + 1,
@@ -205,7 +205,7 @@ impl App {
             return line;
         }
         if !editor.buffer().is_supported() {
-            let view = self.picture_view(editor.buffer().path());
+            let view = self.viewers.picture(editor.buffer().path());
             let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
             line.position = view.map_or(String::new(), |view| {
                 let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
@@ -344,6 +344,14 @@ impl App {
     /// Сообщает об отказе или ошибке: красным со значком.
     pub(crate) fn fail(&mut self, notice: String) {
         self.notify(notice, Tone::Error);
+    }
+
+    /// Итог работы владельца: ошибка - в строку статуса, без неё - новый кадр.
+    pub(crate) fn report(&mut self, failure: Option<String>) {
+        match failure {
+            Some(failure) => self.fail(failure),
+            None => self.redraw(),
+        }
     }
 
     /// Сообщает о сделанном: с галочкой.

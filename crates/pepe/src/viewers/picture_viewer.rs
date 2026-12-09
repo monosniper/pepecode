@@ -25,7 +25,7 @@ impl App {
     /// Картинка показанной вкладки и её размер.
     pub(crate) fn shown_picture(&self) -> Option<(&Path, (usize, usize))> {
         let path = self.shown_path()?;
-        let picture = &self.picture_view(path)?.picture;
+        let picture = &self.viewers.picture(path)?.picture;
 
         Some((path, (picture.width, picture.height)))
     }
@@ -34,7 +34,7 @@ impl App {
     fn zoom_spot(&self) -> Option<Spot> {
         let path = self.shown_path()?;
         let layout = crate::editor::layout::layout(self.surface.as_ref()?.window(), self.split);
-        if let Some(view) = self.picture_view(path) {
+        if let Some(view) = self.viewers.picture(path) {
             let room = (layout.pane.width, layout.pane.height);
             return Some(Spot {
                 size: (view.picture.width, view.picture.height),
@@ -67,7 +67,7 @@ impl App {
     /// Заданный масштаб масштабируемой картинки для правки.
     fn zoom_slot(&mut self) -> Option<&mut Option<Zoom>> {
         let path = self.shown_path()?.to_owned();
-        if self.picture_view(&path).is_some() {
+        if self.viewers.picture(&path).is_some() {
             return (self.shown_view_mut()?.as_picture_mut()).map(|view| &mut view.zoom);
         }
 
