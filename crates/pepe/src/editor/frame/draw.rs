@@ -139,16 +139,8 @@ impl App {
             .and_then(|peek| peek.from.as_ref())
             .and_then(|path| self.tab_of(path));
         // Окошко поиска по файлу: набранное и счётчик найденного, без счётчика - пока пусто.
-        let finding = self
-            .find
-            .prompt()
-            .filter(|prompt| prompt.ask == Ask::Find)
-            .map(|prompt| {
-                let counter = Some(self.counter())
-                    .filter(|&(_, count)| count > 0 || !prompt.field.text.is_empty());
-
-                (prompt.field.input(), counter)
-            });
+        let bad = self.find.bad();
+        let finding = (self.find).findbar_view(self.counter(), bad.as_deref());
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
         let shown_decor = self
             .shown_tab()
@@ -265,8 +257,8 @@ impl App {
             self.painter.empty_editor(&mut pane, scale);
         }
         // Поиск по файлу - окошком в правом верхнем углу редактора.
-        if let Some((input, counter)) = finding {
-            self.painter.findbar(&mut pane, scale, input, counter);
+        if let Some(view) = finding {
+            self.painter.findbar(&mut pane, scale, view);
         }
         if let Some(menu) = self.chrome.menu().filter(|menu| !menu.window) {
             menu::paint_menu(&mut self.painter, &mut pane, scale, menu);

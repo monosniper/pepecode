@@ -44,11 +44,12 @@ pub(crate) use glyphs::Font;
 use glyphs::{draw, draw_slanted, draw_tinted, shape, shape_font, shape_with};
 pub use kit::{
     Aim, Area, BarButton, Canvas, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input, Size,
-    Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
+    Switch, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, wave};
 pub use lang::doc::DocBlock;
 pub use lang::info::{InfoRow, Link};
+pub use search::findbar::FindView;
 pub use search::finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use vcs::branches::{BranchLine, BranchesView};
 pub use viewers::archive::{ArchiveSheet, archive_rows};

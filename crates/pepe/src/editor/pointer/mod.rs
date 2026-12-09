@@ -96,8 +96,8 @@ impl App {
         // список закрываются нажатием мимо, и оно срабатывает как обычное.
         if self.input_click()
             || self.branch_click()
-            || (self.grepping() && self.grep_click())
             || self.findbar_click()
+            || (self.grepping() && self.grep_click())
             || self.list_click()
             || self.bar_click()
             || self.archive_click()

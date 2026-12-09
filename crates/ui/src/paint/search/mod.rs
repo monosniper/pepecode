@@ -2,3 +2,4 @@
 
 pub(super) mod findbar;
 pub(super) mod finder;
+mod switches;

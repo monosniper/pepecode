@@ -17,6 +17,13 @@ pub enum Text {
     ForgetRecent,
     FindFile,
     ProjectSearch,
+    ProjectReplace,
+    ReplaceAll,
+    ReplaceRow,
+    MatchCase,
+    WholeWord,
+    RegexSwitch,
+    ChangedMeanwhile,
     NoOpenFiles,
     RecentProjects,
     EnterOpens,
@@ -91,6 +98,7 @@ pub enum Text {
     WorkSaving,
     WorkChoosing,
     WorkSearching,
+    WorkReplacing,
     WorkTuning,
     WorkBranching,
     WorkViewing,
@@ -414,6 +422,18 @@ pub enum Phrase<'a> {
     NotWrittenFiles {
         first: &'a dyn Display,
         count: usize,
+    },
+    BadPattern {
+        at: usize,
+        problem: pepe_core::Problem,
+    },
+    Replaced {
+        count: usize,
+        files: usize,
+    },
+    NotReplaced {
+        done: &'a dyn Display,
+        failed: &'a dyn Display,
     },
     NotRead {
         path: &'a dyn Display,

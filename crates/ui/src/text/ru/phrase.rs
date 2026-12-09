@@ -5,6 +5,7 @@ use std::fmt::{self, Formatter};
 use super::text;
 use crate::text::{Counted, Phrase, Text};
 use crate::util::plural;
+use pepe_core::Problem;
 
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
     match phrase {
@@ -91,6 +92,22 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotWrittenFiles { first, count } => {
             write!(f, "{first}; не записано файлов: {count}")
         }
+        Phrase::BadPattern { at, problem } => {
+            write!(f, "знак {}: ", at + 1)?;
+            match problem {
+                Problem::Unclosed(bracket) => write!(f, "не закрыта {bracket}"),
+                Problem::Unopened => write!(f, "лишняя )"),
+                Problem::NothingToRepeat => write!(f, "повтор без знака"),
+                Problem::Escape => write!(f, "неизвестное после \\"),
+                Problem::Other => write!(f, "ошибка в выражении"),
+            }
+        }
+        Phrase::Replaced { count, files } => write!(
+            f,
+            "заменено {count} в {files} {}",
+            plural(files, ["файле", "файлах", "файлах"])
+        ),
+        Phrase::NotReplaced { done, failed } => write!(f, "{done}; не записано: {failed}"),
         Phrase::NotRead { path, error } => write!(f, "{path}: не прочитан: {error}"),
         Phrase::CopyName { stem, ext, number } => match number {
             1 => write!(f, "{stem} копия{ext}"),

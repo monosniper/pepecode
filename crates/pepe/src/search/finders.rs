@@ -42,9 +42,11 @@ pub(crate) fn paint_finders(
     }
     if grepping {
         let entries = find.grep.entries();
-        let row = |index: usize| find.grep.row(entries[index]);
+        let with = find.prompt.as_ref().and_then(|prompt| prompt.with());
+        let row = |index: usize| find.grep.row(entries[index], with);
         let typed = (find.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
-        let status = find.grep.status(typed);
+        let bad = find.bad();
+        let status = bad.clone().unwrap_or_else(|| find.grep.status(typed));
         let input = find
             .prompt
             .as_ref()
@@ -70,6 +72,11 @@ pub(crate) fn paint_finders(
         };
         let view = paint::GrepView {
             input,
+            replace: (find.prompt.as_ref())
+                .and_then(|prompt| prompt.replace.as_ref().map(|field| field.input())),
+            on_replace: find.prompt.as_ref().is_some_and(|prompt| prompt.on_replace),
+            switches: find.switches(),
+            bad: bad.is_some(),
             focus: !(find.grep.peek.as_ref()).is_some_and(|peek| peek.focused),
             count: entries.len(),
             row_at: &row,

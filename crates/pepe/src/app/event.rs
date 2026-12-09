@@ -36,8 +36,9 @@ pub enum Event {
     Recent(Vec<(PathBuf, String)>),
     /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
     Chosen(Result<Option<PathBuf>, String>),
-    /// Вхождения поиска в показанном файле: номер запроса, строка и столбцы начала и конца.
-    Found(u64, Vec<(usize, usize, usize)>),
+    /// Вхождения поиска в показанном файле: номер запроса, номер текста, строка и столбцы
+    /// начала и конца.
+    Found(u64, u64, Vec<(usize, usize, usize)>),
     /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
     Ranked(u64, Vec<String>),
     /// Строки кода мест всплывающего списка: номер списка и строки.
@@ -45,6 +46,8 @@ pub enum Event {
     /// Строки, найденные поиском по проекту: номер запроса, строки, есть ли их больше и
     /// близкое имя из проекта, если не нашлось ничего.
     Grepped(u64, Vec<project_search::Line>, bool, Option<String>),
+    /// Итог замены по проекту.
+    Replaced(project_search::Replaced),
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(checks::Checked),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
@@ -153,6 +156,7 @@ pub(crate) fn finished(event: &Event) -> Option<Work> {
         Event::Surveyed(_) => Some(Work::Surveying),
         Event::Video(..) => Some(Work::Framing),
         Event::Found(..) | Event::Files(..) | Event::Chats(_) => Some(Work::Searching),
+        Event::Replaced(_) => Some(Work::Replacing),
         Event::Filed(Ok(file_ops::Filed::Carried { copy: true, .. })) => Some(Work::Copying),
         Event::Filed(Ok(file_ops::Filed::Carried { copy: false, .. })) => Some(Work::Moving),
         _ => None,

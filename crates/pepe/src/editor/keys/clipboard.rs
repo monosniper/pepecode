@@ -72,7 +72,7 @@ impl App {
                     && prompt.id == id
                 {
                     prompt
-                        .field
+                        .typing()
                         .insert(text.lines().next().unwrap_or_default().trim());
                     self.refresh();
                 }

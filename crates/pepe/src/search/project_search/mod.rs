@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::Cursor;
+use pepe_core::{Cursor, Flags, Query};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::paint::{Target, Zone};
@@ -23,9 +23,11 @@ use crate::{
 };
 
 mod peek;
+mod replace;
 mod scan;
 
 pub(crate) use peek::Peek;
+pub use replace::Replaced;
 use scan::{guess, search, tint};
 
 /// Наибольшее число найденных строк в списке.
@@ -55,11 +57,12 @@ pub struct Line {
     pub(crate) colors: Vec<crate::lang::syntax::Span>,
 }
 
-/// Найденное прошлым поиском: искомое, строки, было ли их больше и близкое имя из проекта,
-/// если не нашлось ничего.
+/// Найденное прошлым поиском: искомое с переключателями, строки, было ли их больше и близкое
+/// имя из проекта, если не нашлось ничего.
 #[derive(Clone)]
 struct Searched {
     query: String,
+    flags: Flags,
     lines: Arc<[Line]>,
     more: bool,
     guess: Option<String>,
@@ -76,9 +79,14 @@ pub(crate) struct Grep {
     pub(crate) more: bool,
     /// Поиск идёт.
     pub(crate) busy: bool,
-    /// Искомое, к которому относится список, и искомое поиска в работе.
+    /// Искомое и переключатели, к которым относится список, и искомое поиска в работе.
     pub(crate) query: String,
-    pending: String,
+    flags: Flags,
+    pending: (String, Flags),
+    /// Искомое набранного: по нему - замена в строках списка.
+    matcher: Option<Arc<Query>>,
+    /// Файлы, с которых при замене снят флажок: их замена не трогает.
+    skipped: HashSet<PathBuf>,
     /// Список мог устареть: диск менялся после поиска.
     stale: bool,
     /// Найденное прошлыми поисками: искомое, строки и было ли их больше; последний - в конце.
@@ -135,29 +143,23 @@ impl Grep {
         entries(self.lines.iter().map(|line| line.path.as_path()))
     }
 
-    /// Строка `entry` окошка: файл с числом найденного или найденная строка с подсветкой.
-    pub(crate) fn row(&self, entry: Entry) -> crate::paint::GrepRow<'_> {
+    /// Строка `entry` окошка: файл с числом найденного (при замене шаблоном `with` - с
+    /// флажком) или найденная строка с подсветкой (при замене - с заменой на месте найденного).
+    pub(crate) fn row(&self, entry: Entry, with: Option<&str>) -> crate::paint::GrepRow<'_> {
         match entry {
             Entry::File(first, count) => {
-                let name = &self.lines[first].name;
+                let line = &self.lines[first];
+                let name = &line.name;
                 let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
 
                 crate::paint::GrepRow::File {
                     name: file,
                     dir,
                     count,
+                    checked: with.map(|_| self.checked(&line.path)),
                 }
             }
-            Entry::Hit(index) => {
-                let line = &self.lines[index];
-
-                crate::paint::GrepRow::Hit {
-                    line: line.line,
-                    text: &line.text,
-                    colors: &line.colors,
-                    found: line.found,
-                }
-            }
+            Entry::Hit(index) => self.hit_row(&self.lines[index], with),
         }
     }
 
@@ -276,7 +278,7 @@ impl App {
         true
     }
 
-    /// Текст окошка изменился: после паузы набора ищется заново.
+    /// Текст окошка или переключатели изменились: после паузы набора ищется заново.
     pub(crate) fn grep(&mut self) {
         let Some(text) = (self.find.prompt.as_ref())
             .filter(|prompt| prompt.ask == Ask::Grep)
@@ -286,66 +288,61 @@ impl App {
         };
         self.start_peek();
         self.find.grep.due = None;
+        let flags = self.find.flags;
+        self.find.grep.matcher = self.query().map(Arc::new);
+        let grep = &mut self.find.grep;
         // Окошко открыто снова с прежним искомым: список уже есть, выбранная строка на месте.
-        if text == self.find.grep.query && !self.find.grep.busy && !self.find.grep.stale {
+        if (&text, flags) == (&grep.query, grep.flags) && !grep.busy && !grep.stale {
             self.peek_line();
             return self.redraw();
         }
-        self.find.grep.guess = None;
+        grep.guess = None;
+        grep.skipped.clear();
+        let cached = |found: &Searched| (&found.query, found.flags) == (&text, flags);
         // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
-        if let Some(at) = (self.find.grep.searches.iter()).position(|found| found.query == text) {
-            self.find.grep.latest.next();
+        if let Some(at) = grep.searches.iter().position(cached) {
+            grep.latest.next();
             // Взятый из кэша поиск - снова последний: вытесняется давно не нужный.
-            let searched = self.find.grep.searches.remove(at);
-            self.find.grep.searches.push(searched.clone());
+            let searched = grep.searches.remove(at);
+            grep.searches.push(searched.clone());
             let Searched {
                 query,
+                flags,
                 lines,
                 more,
                 guess,
             } = searched;
-            (
-                self.find.grep.lines,
-                self.find.grep.more,
-                self.find.grep.busy,
-            ) = (lines, more, false);
-            self.find.grep.guess = guess;
-            self.find.grep.picked = 0;
-            self.find.grep.scroll.reset();
-            (self.find.grep.query, self.find.grep.stale) = (query, false);
+            (grep.lines, grep.more, grep.busy) = (lines, more, false);
+            grep.guess = guess;
+            grep.picked = 0;
+            grep.scroll.reset();
+            (grep.query, grep.flags, grep.stale) = (query, flags, false);
             self.peek_line();
             return self.redraw();
         }
-        self.find.grep.latest.next();
-        if text.is_empty() {
-            (
-                self.find.grep.lines,
-                self.find.grep.more,
-                self.find.grep.busy,
-            ) = (Arc::default(), false, false);
-            self.find.grep.query.clear();
+        grep.latest.next();
+        // Пусто или ошибка в выражении: искать нечего.
+        if grep.matcher.is_none() {
+            (grep.lines, grep.more, grep.busy) = (Arc::default(), false, false);
+            grep.query.clear();
             return self.redraw();
         }
         // Список прежнего искомого к новому не относится: он убирается сразу.
-        (
-            self.find.grep.lines,
-            self.find.grep.more,
-            self.find.grep.picked,
-        ) = (Arc::default(), false, 0);
-        self.find.grep.scroll.reset();
-        self.find.grep.busy = true;
-        self.find.grep.pending = text;
-        self.find.grep.due = Some(Instant::now() + SETTLE);
+        (grep.lines, grep.more, grep.picked) = (Arc::default(), false, 0);
+        grep.scroll.reset();
+        grep.busy = true;
+        grep.pending = (text, flags);
+        grep.due = Some(Instant::now() + SETTLE);
         self.redraw();
     }
 
     /// Набор затих: поиск искомого `pending` уходит в фоновый поток.
     pub(crate) fn grep_due(&mut self) {
-        if !self.grepping() {
+        let Some(query) = self.find.grep.matcher.clone().filter(|_| self.grepping()) else {
             return;
-        }
+        };
         let (text, id) = (
-            self.find.grep.pending.clone(),
+            self.find.grep.pending.0.clone(),
             self.find.grep.latest.current(),
         );
         let (root, proxy, latest) = (
@@ -357,9 +354,9 @@ impl App {
         crate::infra::guard::spawn("поиск по проекту", move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || !latest.is_current(id);
-            let (mut lines, more) = search(&root, &text, &stale);
+            let (mut lines, more) = search(&root, &query, &stale);
             // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
-            let guess = (lines.is_empty() && !stale())
+            let guess = (lines.is_empty() && !stale() && !query.flags().regex)
                 .then(|| guess(&root, &text, &stale))
                 .flatten();
             if stale() {
@@ -385,7 +382,7 @@ impl App {
         ) = (Arc::clone(&lines), more, false);
         self.find.grep.picked = 0;
         self.find.grep.scroll.reset();
-        self.find.grep.query = std::mem::take(&mut self.find.grep.pending);
+        (self.find.grep.query, self.find.grep.flags) = std::mem::take(&mut self.find.grep.pending);
         self.find.grep.stale = false;
         let searches = &mut self.find.grep.searches;
         if searches.len() >= SEARCHES {
@@ -393,6 +390,7 @@ impl App {
         }
         searches.push(Searched {
             query: self.find.grep.query.clone(),
+            flags: self.find.grep.flags,
             lines,
             more,
             guess,

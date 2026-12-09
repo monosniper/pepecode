@@ -1532,6 +1532,8 @@ dependencies = [
 name = "pepe-core"
 version = "0.0.0"
 dependencies = [
+ "regex",
+ "regex-syntax",
  "ropey",
 ]
 
