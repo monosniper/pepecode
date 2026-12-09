@@ -362,17 +362,18 @@ impl App {
 
     /// Вид показанной вкладки для правки.
     pub(super) fn shown_view_mut(&mut self) -> Option<&mut View> {
-        let path = self.tabs.get(self.active)?.buffer().path();
+        self.view_mut(self.active)
+    }
+
+    /// Вид вкладки `tab` для правки.
+    pub(super) fn view_mut(&mut self, tab: usize) -> Option<&mut View> {
+        let path = self.tabs.get(tab)?.buffer().path();
 
         self.views.get_mut(path)
     }
 
     pub(super) fn shown_pdf_mut(&mut self) -> Option<&mut PdfView> {
         self.shown_view_mut()?.as_pdf_mut()
-    }
-
-    pub(super) fn shown_archive_mut(&mut self) -> Option<&mut ArchiveView> {
-        self.shown_view_mut()?.as_archive_mut()
     }
 
     pub(super) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {

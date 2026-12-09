@@ -78,6 +78,7 @@ impl App {
         self.mouse.dragging = false;
         self.scroller.stop();
         self.sideways.stop();
+        self.rolled = None;
         self.blinked = Instant::now();
         let before = editor.state();
         let changed = editor.apply(command);
@@ -130,19 +131,17 @@ impl App {
         edited
     }
 
-    /// Сдвигает область просмотра по горизонтали на `columns` символов: не левее начала строк
-    /// и не правее конца самой длинной строки файла. Возвращает, сдвинулась ли она.
-    pub(super) fn slide(&mut self, columns: f64) -> bool {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
+    /// Сдвигает область просмотра вкладки `tab` по горизонтали на `columns` символов: не левее
+    /// начала строк и не правее конца самой длинной строки файла. Возвращает, сдвинулась ли она.
+    pub(super) fn slide(&mut self, tab: usize, columns: f64) -> bool {
+        let Some((area, scale)) = self.sheet(tab) else {
             return false;
         };
-        let window = surface.window();
+        let Some(editor) = self.tabs.get_mut(tab) else {
+            return false;
+        };
         let longest = editor.buffer().longest_line();
-        let visible = self.painter.text_columns(
-            pane(window, self.split).width,
-            scale(window, self.split),
-            editor,
-        );
+        let visible = self.painter.text_columns(area.width, scale, editor);
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
         editor.apply(Command::Shift(shift))

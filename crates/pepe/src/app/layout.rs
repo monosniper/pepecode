@@ -38,9 +38,22 @@ pub(super) struct Split {
 impl App {
     /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
     pub(super) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
-        let window = self.surface.as_ref()?.window();
+        self.sheet(self.active)
+    }
 
-        Some((pane(window, self.split), scale(window, self.split)))
+    /// Область редактора панели, в которой показана вкладка `tab`, и масштаб; `None` - окна
+    /// нет или вкладка не показана.
+    pub(super) fn sheet(&self, tab: usize) -> Option<(paint::Area, f32)> {
+        let window = self.surface.as_ref()?.window();
+        let area = match tab == self.active {
+            true => pane(window, self.split),
+            false if self.panes.shown_other() == Some(tab) => {
+                other_layout(window, self.split)?.pane
+            }
+            false => return None,
+        };
+
+        Some((area, scale(window, self.split)))
     }
 }
 

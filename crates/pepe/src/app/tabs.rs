@@ -322,6 +322,7 @@ impl App {
     pub(super) fn settle(&mut self) {
         self.scroller.stop();
         self.sideways.stop();
+        self.rolled = None;
         (self.mouse.dragging, self.mouse.grabbed) = (false, None);
         self.mouse.clicks.reset();
         // Поиск в прежнем файле закрывается вместе с его подсветкой.

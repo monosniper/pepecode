@@ -267,7 +267,12 @@ impl App {
 
     /// Расположение страниц в области редактора при нынешнем размере окна.
     pub(super) fn pdf_frame(&mut self) -> Option<Frame> {
-        let (area, scale) = self.pane_frame()?;
+        self.pdf_frame_at(self.active)
+    }
+
+    /// Расположение страниц в области панели, где показана вкладка `tab`.
+    fn pdf_frame_at(&mut self, tab: usize) -> Option<Frame> {
+        let (area, scale) = self.sheet(tab)?;
 
         Some(self.pdf_frame_of(area, scale))
     }
@@ -308,25 +313,31 @@ impl App {
         let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
             return false;
         };
-        if self.pdf_scroll(PdfPart::Pages, Wheel::Push(lines)) {
+        if self.pdf_scroll(self.active, PdfPart::Pages, Wheel::Push(lines)) {
             self.redraw();
         }
 
         true
     }
 
-    /// Часть PDF под указателем: её листает колесо.
-    pub(super) fn pdf_part_under(&mut self) -> PdfPart {
-        self.pdf_frame()
-            .map_or(PdfPart::Pages, |frame| part_at(self.mouse.at.x, frame))
+    /// Часть PDF вкладки `tab` под указателем: её листает колесо.
+    pub(super) fn pdf_part_under(&mut self, tab: usize) -> PdfPart {
+        let (Some((area, _)), Some(frame)) = (self.sheet(tab), self.pdf_frame_at(tab)) else {
+            return PdfPart::Pages;
+        };
+
+        part_at(self.mouse.window.x - area.left as f64, frame)
     }
 
-    /// Листает часть `part` показанного PDF; `true` - нужен кадр.
-    pub(super) fn pdf_scroll(&mut self, part: PdfPart, wheel: Wheel) -> bool {
-        let Some(frame) = self.pdf_frame() else {
+    /// Листает часть `part` PDF показанной вкладки `tab`; `true` - нужен кадр.
+    pub(super) fn pdf_scroll(&mut self, tab: usize, part: PdfPart, wheel: Wheel) -> bool {
+        let Some(frame) = self.pdf_frame_at(tab) else {
             return false;
         };
-        let Some(view) = self.shown_pdf_mut() else {
+        let Some(view) = self
+            .view_mut(tab)
+            .and_then(super::viewers::View::as_pdf_mut)
+        else {
             return false;
         };
         match part {
@@ -363,13 +374,23 @@ impl App {
         true
     }
 
-    /// Перед кадром: шаг доезда, просьбы нарисовать видимые страницы, забывание далёких.
-    /// `true` - прокрутка ещё едет.
+    /// Перед кадром у PDF обеих панелей: шаг доезда, просьбы нарисовать видимые страницы,
+    /// забывание далёких. `true` - прокрутка ещё едет.
     pub(super) fn pdf_step(&mut self, now: Instant) -> bool {
-        let Some(frame) = self.pdf_frame() else {
+        let other = self.panes.shown_other();
+        let other = other.is_some_and(|tab| self.pdf_step_at(tab, now));
+
+        self.pdf_step_at(self.active, now) | other
+    }
+
+    fn pdf_step_at(&mut self, tab: usize, now: Instant) -> bool {
+        let Some(frame) = self.pdf_frame_at(tab) else {
             return false;
         };
-        let Some(view) = self.shown_pdf_mut() else {
+        let Some(view) = self
+            .view_mut(tab)
+            .and_then(super::viewers::View::as_pdf_mut)
+        else {
             return false;
         };
         view.lay(frame);
