@@ -91,6 +91,10 @@ impl Painter {
                 continue;
             }
             let index = editor.line_at(row);
+            // Перенесённая строка - строкой таблицы в своём первом ряду.
+            if editor.row_of(index) != row {
+                continue;
+            }
             let text = line_text(index);
             self.table_row(
                 canvas,

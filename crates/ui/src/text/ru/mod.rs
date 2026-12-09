@@ -44,6 +44,8 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::SelectNextOccurrence => "Выделить следующее вхождение",
         Text::SelectEveryOccurrence => "Выделить все вхождения",
         Text::SingleCaret => "Оставить один курсор",
+        Text::WrapLines => "Переносить строки",
+        Text::NoWrapLines => "Не переносить строки",
         Text::CloseItem => "Закрыть",
         Text::CloseOthers => "Закрыть другие",
         Text::CloseRight => "Закрыть вкладки справа",
@@ -154,6 +156,8 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::FontSizeNote => "Весь интерфейс крупнее или мельче вместе с ним · от 8 до 40",
         Text::CodeSize => "Размер шрифта кода",
         Text::CodeSizeNote => "Только текст в редакторе · Ctrl+колесо, Ctrl+0 - как у интерфейса",
+        Text::EditorGroup => "Редактор",
+        Text::WrapNote => "Длинные строки - по ширине панели во вкладках по умолчанию · у вкладки Alt+Z",
         Text::OwnColors => "Свои цвета поверх темы",
         Text::OwnColorsNote => "Ключи color.* в файле настроек",
         Text::OpenFile => "Открыть файл",
@@ -208,6 +212,10 @@ font_size = 13
 # Размер шрифта кода в редакторе, от 8 до 40; без него - как font_size. Его меняют Ctrl+колесо
 # и щипок над текстом, Ctrl+0 возвращает font_size; интерфейс при этом не меняется.
 # code_size = 13
+
+# Перенос длинных строк по ширине панели: on или off. Так открываются вкладки, у вкладки
+# перенос переключает Alt+Z.
+wrap = off
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,

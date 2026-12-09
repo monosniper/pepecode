@@ -1,5 +1,5 @@
-//! Состояние редактора: область просмотра, курсоры, выделение, свёрнутые строки, парные скобки,
-//! команды и их применение, отмена.
+//! Состояние редактора: область просмотра, курсоры, выделение, свёрнутые строки, перенос строк,
+//! парные скобки, команды и их применение, отмена.
 
 use std::{cell::Cell, ops::Range, path::PathBuf, sync::atomic::AtomicU64};
 
@@ -15,9 +15,11 @@ mod folds;
 mod history;
 mod motion;
 mod typing;
+mod wrap;
 
 use carets::Caret;
 use history::Edit;
+pub use wrap::TAB_WIDTH;
 
 /// Число правок во всех редакторах: номер состояния текста не повторяется у файла, закрытого
 /// и открытого заново, и запись прежнего редактора не помечает новый сохранённым.
@@ -63,8 +65,12 @@ pub enum Command {
     Encode(Encoding),
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
     Scroll(f64),
-    /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо.
+    /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо. При
+    /// переносе строк области сдвигать некуда.
     Shift(f64),
+    /// Строки переносятся по ширине области в ячейках; ноль - не переносятся. Верх области
+    /// просмотра остаётся на том же месте текста.
+    Wrap(usize),
     /// Движение каждого курсора; при `select` выделение тянется за ним, иначе снимается.
     Move {
         motion: Motion,
@@ -195,6 +201,7 @@ pub struct Editor {
     typing: bool,
     /// Свёрнутое по порядку, без пересечений.
     folds: Vec<Fold>,
+    wraps: wrap::Wraps,
 }
 
 impl Editor {
@@ -217,6 +224,7 @@ impl Editor {
             compared: Cell::new(None),
             typing: false,
             folds: Vec::new(),
+            wraps: wrap::Wraps::default(),
             buffer,
         }
     }
@@ -316,6 +324,14 @@ impl Editor {
             return false;
         }
         let typed = matches!(command, Command::Type(_));
+        // Движение по рядам и новый курсор рядом сохраняют колонку, к которой стремится курсор.
+        let keeps_goal = matches!(
+            command,
+            Command::Move {
+                motion: Motion::Lines(_),
+                ..
+            } | Command::CaretLine(_)
+        );
         let mut paired = false;
         // Шаг отмены и набор правок могут править где угодно.
         let stepped = matches!(command, Command::Undo | Command::Redo | Command::Replace(_));
@@ -336,10 +352,18 @@ impl Editor {
             // Вид и отметки, а не текст и курсор: набор не прерывают, хвост не нужен.
             Command::Scroll(lines) => return self.scroll(lines),
             Command::Shift(columns) => return self.shift(columns),
+            Command::Wrap(width) => {
+                let changed = self.wrap(width);
+                self.regoal();
+
+                return changed;
+            }
             // Состояние другого редактора (файл закрыли и открыли заново, пока он писался)
             // не помечает этот ни сохранённым, ни изменённым.
             Command::Reload(buffer) => {
                 self.reload(buffer);
+                self.rewrap();
+                self.regoal();
 
                 return true;
             }
@@ -352,7 +376,12 @@ impl Editor {
                 return self.buffer.supported
                     && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding;
             }
-            Command::Append(text) => return self.append(&text),
+            Command::Append(text) => {
+                let changed = self.append(&text);
+                self.rewrap();
+
+                return changed;
+            }
             Command::Saved(state) if !self.knows(state) => return false,
             Command::Saved(state) => return self.saved(state),
             // Дальше - всё, что меняет курсор или текст: оно проходит общий хвост ниже.
@@ -455,10 +484,28 @@ impl Editor {
                 .iter()
                 .any(|&line| fold.head < line && line <= fold.last)
         });
+        self.rewrap();
+        if !keeps_goal {
+            self.regoal();
+        }
         // После удаления строк область просмотра не остаётся за концом файла.
         self.top = self.top.min((self.rows() - 1) as f64);
 
         changed
+    }
+
+    /// При переносе строк каждый курсор стремится к своей колонке на экране.
+    fn regoal(&mut self) {
+        if self.wraps.width == 0 {
+            return;
+        }
+        self.goal = self.row_column(self.cursor);
+        let goals: Vec<usize> = (self.others.iter())
+            .map(|caret| self.row_column(caret.cursor))
+            .collect();
+        for (caret, goal) in self.others.iter_mut().zip(goals) {
+            caret.goal = goal;
+        }
     }
 
     fn scroll(&mut self, lines: f64) -> bool {
@@ -472,7 +519,7 @@ impl Editor {
     }
 
     fn shift(&mut self, columns: f64) -> bool {
-        if !columns.is_finite() {
+        if !columns.is_finite() || self.wraps.width > 0 {
             return false;
         }
         let left = (self.left + columns).max(0.0);

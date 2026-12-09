@@ -30,10 +30,14 @@ pub(crate) enum Action {
     SelectEvery,
     /// Оставить один курсор.
     SingleCaret,
+    /// Переносить строки вкладки.
+    Wrap,
+    /// Не переносить строки вкладки.
+    NoWrap,
 }
 
 impl Action {
-    const ALL: [Action; 9] = [
+    const ALL: [Action; 11] = [
         Action::Blame,
         Action::Cut,
         Action::Copy,
@@ -43,6 +47,8 @@ impl Action {
         Action::SingleCaret,
         Action::DocsRaw,
         Action::DocsRendered,
+        Action::Wrap,
+        Action::NoWrap,
     ];
 
     /// Подпись строки и сочетание клавиш того же действия.
@@ -57,6 +63,8 @@ impl Action {
             Action::SelectNext => (t(Text::SelectNextOccurrence), "Alt+J"),
             Action::SelectEvery => (t(Text::SelectEveryOccurrence), "Ctrl+Alt+Shift+J"),
             Action::SingleCaret => (t(Text::SingleCaret), "Esc"),
+            Action::Wrap => (t(Text::WrapLines), "Alt+Z"),
+            Action::NoWrap => (t(Text::NoWrapLines), "Alt+Z"),
         }
     }
 }
@@ -168,11 +176,14 @@ impl App {
         let many = shown.is_some_and(|editor| editor.caret_count() > 1);
         let editable = self.editable();
         let docs = self.docs_shown_raw();
+        let wraps = self.shown_wraps();
         let actions: Vec<Action> = (Action::ALL.into_iter())
             .filter(|action| match action {
                 Action::DocsRaw => docs == Some(false),
                 Action::DocsRendered => docs == Some(true),
                 Action::SingleCaret => many,
+                Action::Wrap => !wraps,
+                Action::NoWrap => wraps,
                 _ => true,
             })
             .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
@@ -428,6 +439,7 @@ impl App {
                 Some(Action::SingleCaret) => {
                     self.apply_silently(Command::SingleCaret, Follow::Reveal);
                 }
+                Some(Action::Wrap | Action::NoWrap) => self.toggle_wrap(),
                 None => {}
             },
         }

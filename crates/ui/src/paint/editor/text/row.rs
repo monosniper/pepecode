@@ -9,7 +9,7 @@ use crate::text::Phrase;
 /// не раскладывал заново, и с ячейки, кратной ширине таба: от неё шейпер считает позиции табов
 /// так же, как от начала строки.
 pub(in crate::paint) fn lay_row(
-    rows: &mut HashMap<usize, Row>,
+    rows: &mut HashMap<(usize, usize), Row>,
     fonts: &mut FontSystem,
     editor: &Editor,
     index: usize,
@@ -17,7 +17,7 @@ pub(in crate::paint) fn lay_row(
     scale: f32,
 ) {
     if rows
-        .get(&index)
+        .get(&(index, 0))
         .is_some_and(|row| row.shows(editor, index, start, end))
     {
         return;
@@ -40,7 +40,42 @@ pub(in crate::paint) fn lay_row(
         limit,
         from_cell,
     };
-    rows.insert(index, row);
+    rows.insert((index, 0), row);
+}
+
+/// Раскладывает ряд перенесённой строки `index` - символы от `from` до `to`, если он разложен
+/// не таким. Ряд раскладывается целиком и сам по себе: табы в нём отсчитаны от его начала.
+pub(in crate::paint) fn lay_piece(
+    rows: &mut HashMap<(usize, usize), Row>,
+    fonts: &mut FontSystem,
+    editor: &Editor,
+    (index, from, to): (usize, usize, usize),
+    scale: f32,
+) {
+    let buffer = editor.buffer();
+    let fresh = |row: &Row| {
+        (row.from, row.limit, row.from_cell) == (from, to - from, 0)
+            && buffer.line_is(index, from..to, &row.source)
+    };
+    if rows.get(&(index, from)).is_some_and(fresh) {
+        return;
+    }
+    let source = buffer.line(index, from..to).into_owned();
+    let number = match from {
+        0 => shape(fonts, &(index + 1).to_string(), scale),
+        _ => shape(fonts, "", scale),
+    };
+    let row = Row {
+        number,
+        text: shape(fonts, &source, scale),
+        revision: buffer.revision(),
+        painted: None,
+        source,
+        from,
+        limit: to - from,
+        from_cell: 0,
+    };
+    rows.insert((index, from), row);
 }
 
 /// Кладёт в окно `row` строки `index` её участки `tints` с токенами `tokens` поверх, если там
@@ -98,7 +133,7 @@ pub(in crate::paint) fn backgrounds(
         canvas.fill(at.gutter, width, top, height, theme.changed);
     }
     // Свёрнутая строка - на плашке от начала текста до подписи о скрытых строках.
-    if let Some(more) = folded_more(editor, index) {
+    if let Some(more) = folded_more(editor, index).filter(|_| at.last) {
         let (left, right) = plate_span(at, &more, scale);
         let fill = if lit { FILL_ACTIVE } else { FILL_SELECTED };
         let plate = blend(theme.background, theme.text, fill);
@@ -122,18 +157,34 @@ pub(in crate::paint) fn backgrounds(
         canvas.fill(at.stop(from), at.stop(to), top, height, theme.shown);
         canvas.fill(at.stop(from), at.stop(to), under, thick, theme.text);
     }
-    let here = selected
-        .iter()
-        .filter(|(from, to)| (from.line..=to.line).contains(&index));
-    for &(from, to) in here {
-        let left = match index == from.line {
-            true => at.stop(from.column),
+    // Выделение в строке: от символа `low` до `high`, `usize::MAX` - с переводом строки. Ряд
+    // перенесённой строки показывает его часть, задевающую символы ряда.
+    let (start, end) = match at.last {
+        true => (at.row.from, usize::MAX),
+        false => (at.row.from, at.row.from + at.row.limit),
+    };
+    for &(from, to) in selected {
+        if !(from.line..=to.line).contains(&index) {
+            continue;
+        }
+        let low = if from.line == index { from.column } else { 0 };
+        let high = if to.line == index {
+            to.column
+        } else {
+            usize::MAX
+        };
+        if low >= end || high <= start {
+            continue;
+        }
+        // Отступ ряда продолжения не выделяется.
+        let left = match low > start || !at.first {
+            true => at.stop(low),
             false => at.gutter,
         };
         // Выделенный перевод строки показан ещё одной ячейкой.
-        let right = match index == to.line {
-            true => at.stop(to.column),
-            false => at.stop(usize::MAX) + at.cell,
+        let right = match (high, at.last) {
+            (usize::MAX, true) => at.stop(usize::MAX) + at.cell,
+            (high, _) => at.stop(high),
         };
         canvas.fill(left, right, top, height, theme.selection);
     }
@@ -148,7 +199,8 @@ pub(in crate::paint) fn underlines(
     scale: f32,
 ) {
     let found = &problems[problems.partition_point(|&(line, ..)| line < at.index)..];
-    for &(_, from, to, error) in found.iter().take_while(|place| place.0 == at.index) {
+    let here = found.iter().take_while(|place| place.0 == at.index);
+    for &(_, from, to, error) in here.filter(|place| at.meets(place.1, place.2)) {
         let color = if error { theme.error } else { theme.warning };
         let right = at
             .stop(to)

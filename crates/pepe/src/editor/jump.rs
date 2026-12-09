@@ -180,7 +180,7 @@ impl App {
             (&self.surface, self.tabs.list.get_mut(self.tabs.active))
         {
             let page = crate::editor::layout::rows(surface.window(), self.split) as f64;
-            let row = editor.row_of(editor.cursor().line) as f64;
+            let row = editor.row_at(editor.cursor()) as f64;
             let edge = (page / 4.0).floor();
             if row < editor.top() + edge || row > editor.top() + page - 1.0 - edge {
                 editor.apply(Command::Scroll(row - (page / 2.0).floor() - editor.top()));
@@ -338,6 +338,7 @@ mod tests {
             share: None,
             hidden: false,
             encodings: Default::default(),
+            wraps: Vec::new(),
         });
         app.show(a);
         app.show(b);
@@ -363,6 +364,7 @@ mod tests {
             share: None,
             hidden: false,
             encodings: Default::default(),
+            wraps: Vec::new(),
         });
         app.show(c);
         app.show(b);

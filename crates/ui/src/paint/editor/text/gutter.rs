@@ -33,7 +33,7 @@ pub(in crate::paint) fn digits(editor: &Editor) -> usize {
 /// Колонки номеров и знаков строки поверх уехавших под них текста, выделения и курсора: номер
 /// (у строки курсора - цветом `accent`, слева черта), знак перехода между интерфейсом и
 /// реализацией и знак свёртки (вниз - развёрнуто, вправо - свёрнуто); `lit` - знак строки под
-/// указателем.
+/// указателем. У рядов продолжения перенесённой строки номера и знаков нет.
 pub(in crate::paint) fn margin(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
@@ -58,6 +58,9 @@ pub(in crate::paint) fn margin(
     } else {
         theme.dim
     };
+    if !at.first {
+        return;
+    }
     let column = at.gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
     let number = column - NUMBER_PAD * scale - at.row.number.width;
     draw(

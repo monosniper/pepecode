@@ -55,6 +55,8 @@ pub(crate) struct Tabs {
     pub(super) encodings: HashMap<PathBuf, Encoding>,
     /// Вкладки, которые закроются после записи их файлов.
     pub(super) closing: Vec<PathBuf>,
+    /// Переносятся ли строки вкладок, у которых перенос переключали.
+    pub(super) wrapped: HashMap<PathBuf, bool>,
 }
 
 impl Default for Tabs {
@@ -78,6 +80,7 @@ impl Default for Tabs {
             order_other: None,
             encodings: HashMap::new(),
             closing: Vec::new(),
+            wrapped: HashMap::new(),
         }
     }
 }

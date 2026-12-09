@@ -176,7 +176,9 @@ impl App {
             Route::Prompt => return self.typed(&event),
             Route::Rest => {}
         }
-        if self.caret_key(&event.logical_key, event.physical_key) {
+        if self.caret_key(&event.logical_key, event.physical_key)
+            || self.wrap_key(event.physical_key)
+        {
             return;
         }
         if ctrl && event.physical_key == PhysicalKey::Code(KeyCode::Comma) {

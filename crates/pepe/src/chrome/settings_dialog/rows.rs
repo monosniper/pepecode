@@ -101,6 +101,13 @@ impl App {
                         Control::Button(t(Text::OpenFile).into()),
                         Act::OpenSettings,
                     ),
+                    group(t(Text::EditorGroup), ""),
+                    row(
+                        t(Text::WrapLines),
+                        t(Text::WrapNote),
+                        Control::Toggle(now.wrap),
+                        Act::Wrap,
+                    ),
                 ]
             }
             LANGUAGES => {
