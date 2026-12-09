@@ -4,27 +4,27 @@
 
 ## Стек
 
-| Компонент | Версия | Роль |
-|---|---|---|
-| Rust | stable, edition 2024 | язык |
-| `winit` | 0.30 | окно и события; фичи `rwh_06`, `wayland`, `wayland-dlopen`; рамку и заголовок окна рисует редактор |
-| `softbuffer` | 0.4 | вывод кадра, отрисовка на процессоре; фичи `wayland`, `wayland-dlopen` |
-| `cosmic-text` | 0.19 | шейпинг и растеризация глифов: код - режим `Shaping::Basic`, подписи интерфейса - `Shaping::Advanced` с кэшем; встроенные JetBrains Mono и Onest, только видимые строки и только видимая часть каждой, кэш разложенных строк; фичи `std`, `swash` |
-| `ropey` | 1.6 | буфер текста: `default-features = false`, фичи `cr_lines` и `simd` |
-| `smithay-clipboard` | =0.7.2 | буфер обмена Wayland в отдельном потоке; фича `dlopen` |
-| `tree-sitter` | 0.27 | разбор текста для подсветки синтаксиса; `default-features = false`, фича `std`; первый код на C в сборке |
-| `tree-sitter-*` | версии в dev-зависимостях `crates/pepe/Cargo.toml` | грамматики 23 языков (bash, c, cpp, css, diff, go, graphql, html, ini, java, javascript, json, lua, make, php, python, ruby, rust, toml-ng, typescript, xml, yaml) и их запросы подсветки; фич у крейтов нет; SQL - `zippa-db-tree-sitter`, только диалект MySQL (фича `mysql`). В бинарник не входят: вкомпилированы только в тесты, редактор грузит `.so`, собранные `tools/grammars.py` из исходников этих крейтов |
-| `libloading` | 0.8 | загрузка грамматик tree-sitter из `.so` |
-| `serde_json` | 1 | JSON для обмена с языковым сервером и Claude Code; `default-features = false`, фича `std`; без derive |
-| `png` | 0.18 | декодирование PNG для показа картинки во вкладке; без unsafe; `default-features = false` |
-| `zune-jpeg`, `zune-core` | 0.5 | декодирование JPEG; `default-features = false`, фича `std` (без SIMD-фичи `x86`: в пути декодирования нет unsafe) |
-| `gif` | 0.14 | декодирование GIF с анимацией; `default-features = false`, фича `std` |
-| `hayro` | 0.9 | отрисовка страниц PDF на процессоре; `default-features = false`, фичи `embed-fonts`, `embed-cmaps` (стандартные шрифты и кодировки для PDF без встроенных) |
-| `pulldown-cmark` | 0.13 | разбор Markdown для предпросмотра; `default-features = false` |
-| `resvg` | 0.51 | разбор и растр SVG для предпросмотра; `default-features = false`, фичи `text`, `system-fonts`, `memmap-fonts` (`<text>` системными шрифтами) |
-| `inotify` | 0.11 | слежка за каталогами проекта; `default-features = false` |
-| `zeno` | 0.3 | растр значков набора ДС из путей SVG со сглаживанием; `default-features = false`, фичи `eval`, `std`; тот же крейт, что растеризует глифы в `swash` |
-| `zip`, `tar`, `flate2` | 9.9, 0.4, 1.1 | список и распаковка архивов во вкладке; `default-features = false`, фичи `deflate` у `zip` и `rust_backend` у `flate2` |
+| Компонент | Роль |
+|---|---|
+| Rust | язык |
+| `winit` | окно и события; рамку и заголовок окна рисует редактор |
+| `softbuffer` | вывод кадра, отрисовка на процессоре |
+| `cosmic-text` | шейпинг и растеризация глифов: код - режим `Shaping::Basic`, подписи интерфейса - `Shaping::Advanced` с кэшем; встроенные JetBrains Mono и Onest, только видимые строки и только видимая часть каждой, кэш разложенных строк |
+| `ropey` | буфер текста |
+| `smithay-clipboard` | буфер обмена Wayland в отдельном потоке |
+| `tree-sitter` | разбор текста для подсветки синтаксиса |
+| `tree-sitter-*` | грамматики 23 языков (bash, c, cpp, css, diff, go, graphql, html, ini, java, javascript, json, lua, make, php, python, ruby, rust, toml-ng, typescript, xml, yaml) и их запросы подсветки; фич у крейтов нет; SQL - `zippa-db-tree-sitter`, только диалект MySQL (фича `mysql`). В бинарник не входят: вкомпилированы только в тесты, редактор грузит `.so`, собранные `tools/grammars.py` из исходников этих крейтов |
+| `libloading` | загрузка грамматик tree-sitter из `.so` |
+| `serde_json` | JSON для обмена с языковым сервером и Claude Code |
+| `png` | декодирование PNG для показа картинки во вкладке |
+| `zune-jpeg`, `zune-core` | декодирование JPEG |
+| `gif` | декодирование GIF с анимацией |
+| `hayro` | отрисовка страниц PDF на процессоре |
+| `pulldown-cmark` | разбор Markdown для предпросмотра |
+| `resvg` | разбор и растр SVG для предпросмотра |
+| `inotify` | слежка за каталогами проекта |
+| `zeno` | растр значков набора ДС из путей SVG со сглаживанием; тот же крейт, что растеризует глифы в `swash` |
+| `zip`, `tar`, `flate2` | список и распаковка архивов во вкладке |
 
 ## Крейты
 
