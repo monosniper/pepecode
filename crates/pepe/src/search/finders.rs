@@ -6,12 +6,12 @@ use crate::text::Phrase;
 use crate::{
     app::EMPTY,
     paint::{self, Canvas, Painter},
-    search::{project_search, prompt::Finder},
+    search::{Finder, project_search},
 };
 
 /// Рисует на холсте редактора `pane` окошко поиска файла (`modal`) или поиска по проекту
 /// (`grepping`) с предпросмотром показанной вкладки `editor`.
-pub(super) fn paint_finders(
+pub(crate) fn paint_finders(
     painter: &mut Painter,
     pane: &mut Canvas,
     scale: f32,
@@ -93,4 +93,36 @@ pub(super) fn paint_finders(
             painter.peek(pane, scale, (editor, decor), caret);
         }
     }
+}
+
+/// Рисует окошко веток на холсте `below` под кнопкой ветки с левым краем `left`: строки веток
+/// `lines` (подпись и текущая ли; `None` - заголовок группы) с отметками найденного.
+pub(crate) fn paint_branches(
+    painter: &mut Painter,
+    below: &mut Canvas,
+    scale: f32,
+    find: &Finder,
+    (left, lines): (f32, &[(String, Option<bool>)]),
+) {
+    let lines: Vec<paint::BranchLine> = (lines.iter().zip(&find.hits))
+        .map(|((label, branch), hit)| match branch {
+            Some(current) => paint::BranchLine::Branch(label, *current, &hit.letters),
+            None => paint::BranchLine::Group(label),
+        })
+        .collect();
+    let count = lines
+        .iter()
+        .filter(|line| matches!(line, paint::BranchLine::Branch(..)))
+        .count();
+    let counter = Phrase::Branches(count).to_string();
+    let input = (find.prompt.as_ref()).map_or(EMPTY, |prompt| prompt.field.input());
+    let view = paint::BranchesView {
+        left,
+        input,
+        lines: &lines,
+        top: find.hits_scroll.top(),
+        picked: find.hit,
+        counter: &counter,
+    };
+    painter.branches(below, scale, view);
 }
