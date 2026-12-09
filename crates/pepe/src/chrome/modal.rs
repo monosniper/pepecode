@@ -343,7 +343,7 @@ impl App {
         // Повторное закрытие окна не сбрасывает уже отмеченное.
         if exit
             && matches!(
-                &self.modal,
+                &self.chrome.modal,
                 Some(Modal {
                     kind: Kind::Unsaved { exit: true, .. },
                     ..
@@ -373,27 +373,28 @@ impl App {
 
     fn open_modal(&mut self, kind: Kind, focus: Focus) {
         self.close_menu();
-        self.modal = Some(Modal { kind, focus });
+        self.chrome.modal = Some(Modal { kind, focus });
         self.redraw();
     }
 
     /// Окошко для отрисовки: окна либо вопрос о файле показанной вкладки.
     pub(crate) fn modal_view(&self) -> Option<View> {
-        self.modal
+        self.chrome
+            .modal
             .as_ref()
-            .map(|modal| modal.view(self.tree.root()))
+            .map(|modal| modal.view(self.files.tree().root()))
     }
 
     /// Клавиша при открытом окошке окна.
     pub(crate) fn modal_key(&mut self, pressed: &Key, event_loop: &ActiveEventLoop) {
-        let Some(modal) = &self.modal else {
+        let Some(modal) = &self.chrome.modal else {
             return;
         };
-        let shift = self.mouse.modifiers.shift_key();
+        let shift = self.mouse.modifiers().shift_key();
         match key(modal.focus, pressed, shift, modal.shape()) {
             Act::Stay => {}
             Act::Moved(focus) => {
-                if let Some(modal) = &mut self.modal {
+                if let Some(modal) = &mut self.chrome.modal {
                     modal.focus = focus;
                 }
                 self.redraw();
@@ -405,28 +406,28 @@ impl App {
 
     fn shift_of(&mut self, which: Moving) -> &mut (f32, f32) {
         match which {
-            Moving::Dialog => &mut self.dialog_shift,
-            Moving::Setup => &mut self.setup.shift,
+            Moving::Dialog => &mut self.chrome.dialog_shift,
+            Moving::Setup => &mut self.chrome.setup.shift,
         }
     }
 
     /// Нажатие в шапке модалки `which`: начало протяжки; двойное возвращает её посреди окна.
     pub(crate) fn head_press(&mut self, which: Moving) {
-        if self.mouse.head_clicks.press(Instant::now(), which) > 1 {
-            self.mouse.head_clicks.reset();
+        if self.chrome.head_clicks.press(Instant::now(), which) > 1 {
+            self.chrome.head_clicks.reset();
             *self.shift_of(which) = (0.0, 0.0);
             return self.redraw();
         }
-        self.mouse.moving = Some((which, self.mouse.window));
+        self.chrome.moving = Some((which, self.mouse.window()));
         self.aim();
     }
 
     /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
     pub(crate) fn head_pull(&mut self, to: PhysicalPosition<f64>) {
-        let Some((which, from)) = self.mouse.moving else {
+        let Some((which, from)) = self.chrome.moving else {
             return;
         };
-        self.mouse.moving = Some((which, to));
+        self.chrome.moving = Some((which, to));
         let shift = self.shift_of(which);
         *shift = pulled(*shift, from, to);
         self.redraw();
@@ -437,7 +438,7 @@ impl App {
         if spot == ModalSpot::Head {
             return self.head_press(Moving::Dialog);
         }
-        if self.modal.is_none() {
+        if self.chrome.modal.is_none() {
             if let ModalSpot::Button(button) = spot {
                 self.answer(button, event_loop);
             }
@@ -447,7 +448,7 @@ impl App {
             ModalSpot::Button(button) => self.modal_press(button, event_loop),
             ModalSpot::Check(row) => self.modal_toggle(row),
             ModalSpot::Close => {
-                self.modal = None;
+                self.chrome.modal = None;
                 self.redraw();
             }
             ModalSpot::Head => {}
@@ -455,7 +456,7 @@ impl App {
     }
 
     fn modal_toggle(&mut self, row: usize) {
-        match &mut self.modal {
+        match &mut self.chrome.modal {
             Some(Modal {
                 kind: Kind::Unsaved { files, .. },
                 ..
@@ -474,7 +475,7 @@ impl App {
     }
 
     fn modal_press(&mut self, button: usize, event_loop: &ActiveEventLoop) {
-        let Some(modal) = self.modal.take() else {
+        let Some(modal) = self.chrome.modal.take() else {
             return;
         };
         self.redraw();
@@ -507,7 +508,7 @@ impl App {
                 }
                 (Decision::Save(on, off), false) => {
                     self.drop_tabs(&off);
-                    self.file_ops.closing.extend(on.iter().cloned());
+                    self.tabs.close_after_save(&on);
                     let next = self.guard.save(Some(on));
                     self.follow(next, event_loop);
                 }
@@ -621,20 +622,20 @@ mod tests {
     fn head_drag_moves_the_modal_and_double_press_brings_it_back() {
         let (mut app, _events) = crate::app::tests::headless();
         let at = |x, y| PhysicalPosition::new(x, y);
-        app.mouse.window = at(100.0, 50.0);
+        app.mouse.moved_to(at(100.0, 50.0));
         app.head_press(Moving::Setup);
         app.head_pull(at(130.0, 40.0));
         app.head_pull(at(160.0, 45.0));
-        assert_eq!(app.setup.shift, (60.0, -5.0));
-        assert_eq!(app.dialog_shift, (0.0, 0.0));
+        assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
+        assert_eq!(app.chrome.dialog_shift, (0.0, 0.0));
         app.left_release();
-        assert!(app.mouse.moving.is_none());
+        assert!(app.chrome.moving.is_none());
         // После отпускания указатель модалку не тянет.
         app.head_pull(at(400.0, 400.0));
-        assert_eq!(app.setup.shift, (60.0, -5.0));
+        assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
         app.head_press(Moving::Setup);
         app.left_release();
         app.head_press(Moving::Setup);
-        assert_eq!(app.setup.shift, (0.0, 0.0));
+        assert_eq!(app.chrome.setup.shift, (0.0, 0.0));
     }
 }

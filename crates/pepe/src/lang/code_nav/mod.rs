@@ -14,7 +14,7 @@ use pepe_core::Cursor;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
-    lsp::language_servers::{Asked, Kind, Places, Question, Spot, ask, send},
+    lsp::language_servers::{Asked, Kind, Places, Question, Spot, send},
 };
 
 mod interfaces;
@@ -45,17 +45,17 @@ impl App {
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
     /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
     pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
-        self.defs.told = Some(Told {
+        self.lang.defs.told = Some(Told {
             text: text.into(),
             until: std::time::Instant::now() + TOLD,
-            from: self.mouse.window,
+            from: self.mouse.window(),
         });
         self.redraw();
     }
 
     /// Подсказка о переходе гаснет.
     pub(crate) fn hush(&mut self) {
-        if self.defs.told.take().is_some() {
+        if self.lang.defs.told.take().is_some() {
             self.redraw();
         }
     }
@@ -63,8 +63,8 @@ impl App {
     /// Указатель сдвинулся: подсказка о переходе гаснет, если он ушёл от места, где она
     /// появилась, дальше дрожания руки.
     pub(crate) fn hush_moved(&mut self) {
-        let at = self.mouse.window;
-        let moved = (self.defs.told.as_ref())
+        let at = self.mouse.window();
+        let moved = (self.lang.defs.told.as_ref())
             .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
         if moved {
             self.hush();
@@ -73,7 +73,7 @@ impl App {
 
     /// Срок подсказки о переходе: вышедший гасит её, иначе - когда проснуться ради неё.
     pub(crate) fn told_due(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        let until = self.defs.told.as_ref()?.until;
+        let until = self.lang.defs.told.as_ref()?.until;
         if until > now {
             return Some(until);
         }
@@ -84,14 +84,18 @@ impl App {
 
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
-        let text = self.defs.told.as_ref()?.text.clone();
+        let text = self.lang.defs.told.as_ref()?.text.clone();
         let cursor = self.shown_tab()?.cursor();
 
         Some((text, self.spot(cursor)?))
     }
 
     pub(crate) fn define(&mut self, method: Places, at: Spot) {
-        if let Some(cursor) = self.tabs.get(self.active).map(pepe_core::Editor::cursor) {
+        if let Some(cursor) = self
+            .tabs
+            .get(self.tabs.active())
+            .map(pepe_core::Editor::cursor)
+        {
             self.define_at(method, at, cursor);
         }
     }
@@ -99,19 +103,19 @@ impl App {
     /// Спрашивает у языкового сервера места определения, реализации или использования того,
     /// что стоит в месте `from` показанного файла; курсор остаётся на своём месте.
     pub(crate) fn define_at(&mut self, method: Places, at: Spot, from: Cursor) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let language = self
-            .language(self.active)
+            .language(self.tabs.active())
             .filter(|_| editor.buffer().is_supported());
         let Some(language) = language else {
             let why = t(Text::NoLanguageForFile);
 
             return self.say(Phrase::ServerNotAsked(&why).to_string());
         };
-        self.lsp.held.remove(&language.module());
-        let command = match self.lsp.provided.get(&language.module()) {
+        self.lsp.unhold(language.module());
+        let command = match self.lsp.provided(language.module()) {
             Some(command) if command.is_empty() => {
                 return self.say(Phrase::NoServerFor(&language.id()).to_string());
             }
@@ -121,7 +125,7 @@ impl App {
                 // сервер будет готов. Подпись о подготовке уже в строке статуса.
                 let buffer = editor.buffer();
                 let file = (buffer.path().to_owned(), buffer.revision());
-                self.lsp.wish = Some((method, at, from, file));
+                self.lsp.wish((method, at, from, file));
 
                 return self.warm(language);
             }
@@ -132,16 +136,7 @@ impl App {
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
         self.cancel(|asked| matches!(asked, Asked::Places(..)));
-        for service in self.lsp.services.values_mut() {
-            service.wanted = None;
-        }
-        let Some(service) = self.lsp.services.get_mut(&command) else {
-            return;
-        };
-        service.wanted = Some(question);
-        if service.ready {
-            ask(service);
-        }
+        self.lsp.want(&command, question);
         self.rest();
     }
 
@@ -149,11 +144,11 @@ impl App {
     /// (`textDocument/hover`); ответ приходит событием `Served`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
     pub(crate) fn ask_info(&mut self, word: crate::lang::hover::Word) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let Some(language) = self
-            .language(self.active)
+            .language(self.tabs.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;
@@ -175,10 +170,10 @@ impl App {
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
     /// отвечает и во время полной индексации проекта, а она идёт минутами.
     pub(crate) fn ask_completion(&mut self) -> bool {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return false;
         };
-        let Some(language) = self.language(self.active) else {
+        let Some(language) = self.language(self.tabs.active()) else {
             return false;
         };
         let Some(service) = self.lsp.ready(language, false) else {
@@ -205,9 +200,9 @@ impl App {
             editor.buffer().path() == file && editor.buffer().revision() == revision
         });
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
-        let pointed =
-            self.defs.hovering == Some((word.0, word.1)) && self.mouse.modifiers.control_key();
-        self.defs.link = (found && same && pointed).then_some((file, word));
+        let pointed = self.lang.defs.hovering == Some((word.0, word.1))
+            && self.mouse.modifiers().control_key();
+        self.lang.defs.link = (found && same && pointed).then_some((file, word));
         self.aim();
         self.redraw();
     }
@@ -233,7 +228,7 @@ impl App {
             Err(failure) => return self.fail(failure),
         };
         let (places, hidden) = match method {
-            Places::Implementation => own_places(places, &file, self.tree.root()),
+            Places::Implementation => own_places(places, &file, self.files.tree().root()),
             _ => (places, 0),
         };
         if places.is_empty() && hidden > 0 {
@@ -528,7 +523,7 @@ mod tests {
     fn php_tab(text: &str, column: usize) -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
         let root = app.tabs[0].buffer().path().parent().unwrap().to_owned();
-        app.tree = pepe_core::Tree::new(root);
+        app.files.open_project(root);
         let cursor = Cursor { line: 1, column };
         app.tabs[0].apply(pepe_core::Command::Place {
             cursor,
@@ -542,49 +537,54 @@ mod tests {
     fn missing_namespace_dir_leaves_tree_and_tells_at_cursor() {
         let mut app = php_tab("<?php\nnamespace Nope\\Here;\n", 11);
         app.follow_link();
-        assert!(app.tree.nodes().is_empty() && app.tree.selected().is_none());
-        assert!(app.session.unfold.is_empty() && app.session.seek.is_none());
+        assert!(app.files.tree().nodes().is_empty() && app.files.tree().selected().is_none());
+        assert!(app.files.pending().0.is_empty() && app.files.pending().1.is_none());
         assert_eq!(
-            app.defs.told.as_ref().map(|told| told.text.as_ref()),
+            app.lang.defs.told.as_ref().map(|told| told.text.as_ref()),
             Some(NOTHING)
         );
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
-        assert!(app.told_due(now).is_some() && app.defs.told.is_some());
+        assert!(app.told_due(now).is_some() && app.lang.defs.told.is_some());
         assert_eq!(app.told_due(now + TOLD * 2), None);
-        assert!(app.defs.told.is_none());
+        assert!(app.lang.defs.told.is_none());
     }
 
     #[test]
     fn tip_goes_out_on_pointer_move_beyond_jitter() {
         let mut app = php_tab("<?php\nnamespace Nope;\n", 11);
         app.follow_link();
-        app.mouse.window.x += JITTER / 2.0;
+        let at = app.mouse.window();
+        app.mouse
+            .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER / 2.0, at.y));
         app.hush_moved();
-        assert!(app.defs.told.is_some());
-        app.mouse.window.x += JITTER * 2.0;
+        assert!(app.lang.defs.told.is_some());
+        let at = app.mouse.window();
+        app.mouse
+            .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER * 2.0, at.y));
         app.hush_moved();
-        assert!(app.defs.told.is_none());
+        assert!(app.lang.defs.told.is_none());
     }
 
     #[test]
     fn found_namespace_dir_is_shown_in_tree() {
         let mut app = php_tab("<?php\nnamespace Crm\\Bots\\Model;\n", 15);
-        let root = app.tree.root().to_owned();
+        let root = app.files.tree().root().to_owned();
         std::fs::create_dir_all(root.join("Crm/Bots/Model")).unwrap();
         app.split.panel = 0.0;
         app.follow_link();
         let bots = root.join("Crm/Bots");
-        assert!(app.split.panel > 0.0 && app.defs.told.is_none());
-        assert_eq!(app.session.seek.as_ref(), Some(&bots));
+        assert!(app.split.panel > 0.0 && app.lang.defs.told.is_none());
+        assert_eq!(app.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
-        assert!(!app.browsing && app.session.found.as_ref() == Some(&bots));
+        assert!(!app.files.browsing() && app.files.found() == Some(bots.as_path()));
         app.focus(true);
-        assert!(app.session.found.is_none());
+        assert!(app.files.found().is_none());
         assert!(
-            app.session.unfold.contains(&bots) && app.session.unfold.contains(&root.join("Crm"))
+            app.files.pending().0.contains(&bots)
+                && app.files.pending().0.contains(&root.join("Crm"))
         );
-        assert!(!app.session.unfold.contains(&root.join("Crm/Bots/Model")));
+        assert!(!app.files.pending().0.contains(&root.join("Crm/Bots/Model")));
     }
 
     #[test]

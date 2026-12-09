@@ -12,6 +12,7 @@ use pepe_core::{Cursor, Snapshot};
 use serde_json::json;
 
 use crate::app::App;
+use crate::text::{Text, t};
 use crate::{
     lang::syntax::Language,
     lsp::{self, Server},
@@ -388,21 +389,21 @@ pub(crate) fn send(service: &mut Service, question: Question) {
 #[derive(Default)]
 pub(crate) struct Servers {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
-    pub(crate) services: HashMap<lsp::Program, Service>,
+    services: HashMap<lsp::Program, Service>,
     /// Готовые команды языковых серверов по номерам модулей языков (пустая - сервера у языка
     /// нет) и модули, серверы которых сейчас готовятся.
-    pub(crate) provided: HashMap<usize, lsp::Program>,
-    pub(crate) providing: HashSet<usize>,
+    provided: HashMap<usize, lsp::Program>,
+    providing: HashSet<usize>,
     /// Модули, сервер которых упал сразу после запуска или не подготовился: открытие файла
     /// его не запускает, запускают Ctrl+B, смена команды в настройках и смена проекта.
-    pub(crate) held: HashSet<usize>,
+    held: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
-    pub(crate) indexed: Option<u64>,
+    indexed: Option<u64>,
     /// Вопрос о местах, заданный, пока сервер языка готовился: точка списка, место вопроса,
     /// файл и номер его текста.
-    pub(crate) wish: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
+    wish: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
     /// Файлы с правкой, которая уйдёт серверу после паузы набора, и срок паузы.
-    pub(crate) due: HashMap<PathBuf, Instant>,
+    due: HashMap<PathBuf, Instant>,
 }
 
 impl Servers {
@@ -418,11 +419,111 @@ impl Servers {
     pub(crate) fn ready(&mut self, language: Language, scan: bool) -> Option<&mut Service> {
         (self.of(language)).filter(|service| service.ready && !(scan && service.scanning()))
     }
+
+    /// Команда сервера модуля `module`, найденная или поставленная; пустая - сервера нет.
+    pub(crate) fn provided(&self, module: usize) -> Option<&lsp::Program> {
+        self.provided.get(&module)
+    }
+
+    /// Команда готового сервера модуля `module`.
+    pub(crate) fn ready_command(&self, module: usize) -> Option<&lsp::Program> {
+        (self.provided.get(&module))
+            .filter(|command| (self.services.get(*command)).is_some_and(|it| it.ready))
+    }
+
+    /// Проценты индексации проекта сервером.
+    pub(crate) fn indexed(&self) -> Option<u64> {
+        self.indexed
+    }
+
+    /// Сервер модуля `module` больше не придержан: его можно готовить и запускать.
+    pub(crate) fn unhold(&mut self, module: usize) {
+        self.held.remove(&module);
+    }
+
+    /// Вопрос о местах ждёт, пока сервер найдётся или поставится.
+    pub(crate) fn wish(&mut self, wish: (Places, Spot, Cursor, (PathBuf, u64))) {
+        self.wish = Some(wish);
+    }
+
+    /// Вопрос о местах `question` - серверу `command`, прежние такие вопросы всех серверов
+    /// отменяются; готовый сервер получает его сразу.
+    pub(crate) fn want(&mut self, command: &lsp::Program, question: Question) {
+        for service in self.services.values_mut() {
+            service.wanted = None;
+        }
+        let Some(service) = self.services.get_mut(command) else {
+            return;
+        };
+        service.wanted = Some(question);
+        if service.ready {
+            ask(service);
+        }
+    }
+
+    /// Команды серверов в настройках сменились с `before` на `after`: модули со сменённой
+    /// командой готовят её заново.
+    pub(crate) fn commands_changed(&mut self, before: &[String], after: &[String]) {
+        (self.provided).retain(|&module, _| before[module] == after[module]);
+        (self.held).retain(|&module| before[module] == after[module]);
+    }
+
+    /// Подпись состояния языка `module` на экране настроек; `on` - язык включён.
+    pub(crate) fn language_state(&self, module: usize, on: bool) -> &'static str {
+        match (on, self.provided.get(&module)) {
+            (false, _) => t(Text::LanguageOff),
+            _ if !crate::lsp::has_server(module) => "",
+            _ if self.providing.contains(&module) => t(Text::PreparingServer),
+            (_, Some(command)) if command.is_empty() => t(Text::HighlightOnlyState),
+            (_, Some(command)) if self.services.contains_key(command) => t(Text::ServerRunning),
+            _ => t(Text::ServerWithFirstFile),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn provide(&mut self, module: usize, command: lsp::Program) {
+        self.provided.insert(module, command);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn add_service(&mut self, command: lsp::Program, service: Service) {
+        self.services.insert(command, service);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn service(&self, command: &lsp::Program) -> Option<&Service> {
+        self.services.get(command)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asking(&self) -> bool {
+        (self.services.values()).any(|service| !service.asked.is_empty())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_indexed(&mut self, indexed: Option<u64>) {
+        self.indexed = indexed;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_row_tells_what_its_server_is_doing() {
+        let php = Language::Php.module();
+        let mut lsp = Servers::default();
+        assert_eq!(lsp.language_state(php, false), "выключен");
+        assert_eq!(lsp.language_state(php, true), "сервер - с первым файлом");
+        lsp.providing.insert(php);
+        assert_eq!(lsp.language_state(php, true), "готовлю сервер…");
+        lsp.providing.clear();
+        lsp.provided.insert(php, Vec::new());
+        assert_eq!(lsp.language_state(php, true), "только подсветка");
+        let markdown = Language::Markdown.module();
+        assert_eq!(lsp.language_state(markdown, true), "");
+    }
 
     #[test]
     fn edit_reaches_the_server_after_the_typing_pause() {

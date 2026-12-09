@@ -8,13 +8,13 @@ use std::{
 use pepe_core::{Editor, Tree};
 
 use crate::{
-    files::file_ops::{self, FileOps},
+    files::{FileOps, file_ops},
     paint::{self, Canvas, Painter},
-    search::prompt::Finder,
+    search::Finder,
 };
 
 /// Рисует панель файлов в части окна `layout.panel` кадра `pixels` шириной `stride`.
-pub(super) fn paint_panel(
+pub(crate) fn paint_panel(
     painter: &mut Painter,
     (pixels, stride, layout): (&mut [u32], usize, &paint::Layout),
     scale: f32,
@@ -41,14 +41,14 @@ pub(super) fn paint_panel(
     };
     let mut panel = Canvas::new(pixels, stride, inner);
     let shown = editor.map(|editor| editor.buffer().path());
-    if find.listing {
+    if find.listing() {
         let rows = find
-            .hits
+            .hits()
             .iter()
             .map(|hit| (hit.label.as_str(), hit.path().unwrap_or(Path::new(""))));
-        painter.list(&mut panel, scale, rows, find.hit, find.hits_scroll.top());
+        painter.list(&mut panel, scale, rows, find.hit(), find.hits_top());
     } else {
-        let edit = file_ops::tree_edit(find.prompt.as_ref(), file_ops, tree);
+        let edit = file_ops::tree_edit(find.prompt(), file_ops, tree);
         let marks = paint::TreeMarks {
             shown,
             found,

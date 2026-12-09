@@ -3,11 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use pepe_core::{Command, Cursor};
+use pepe_core::Command;
 use winit::{
     dpi::PhysicalPosition,
     event_loop::ActiveEventLoop,
-    keyboard::ModifiersState,
     window::{CursorIcon, ResizeDirection},
 };
 
@@ -21,10 +20,12 @@ use crate::{
 };
 
 mod drag;
+mod state;
 mod text_click;
 mod wheel;
 
 pub(crate) use drag::drag_speed;
+pub(crate) use state::Mouse;
 
 /// Наибольшее время между нажатиями двойного клика.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -66,18 +67,18 @@ impl App {
     /// клавишами. Колесо листает её, клавиши и курсор остаются в своей панели.
     pub(crate) fn pane_under(&self) -> usize {
         match self.mouse.zone {
-            Zone::Other => self.panes.shown_other().unwrap_or(self.active),
-            _ => self.active,
+            Zone::Other => self.tabs.panes.shown_other().unwrap_or(self.tabs.active),
+            _ => self.tabs.active,
         }
     }
 
     /// Доезды прокрутки листают вкладку другой панели `rolled` (`None` - вкладку с клавишами);
     /// доезд, начатый в другой вкладке, прерывается.
     pub(crate) fn aim_glides(&mut self, rolled: Option<usize>) {
-        if self.rolled != rolled {
-            self.scroller.stop();
-            self.sideways.stop();
-            self.rolled = rolled;
+        if self.tabs.rolled != rolled {
+            self.tabs.scroller.stop();
+            self.tabs.sideways.stop();
+            self.tabs.rolled = rolled;
         }
     }
 
@@ -102,7 +103,7 @@ impl App {
             || self.archive_click()
             || self.thumb_click()
             || self.picture_press()
-            || (self.menu.is_some() && self.menu_click())
+            || (self.chrome.menu().is_some() && self.menu_click())
         {
             return;
         }
@@ -133,7 +134,7 @@ impl App {
             Zone::Grip => return self.mouse.resizing = true,
             // Двойное нажатие на границе между панелями делит место поровну.
             Zone::PaneGrip if self.mouse.grip_clicks.press(Instant::now(), Zone::PaneGrip) > 1 => {
-                self.panes.share = 0.5;
+                self.tabs.panes.share = 0.5;
                 return self.redraw();
             }
             Zone::PaneGrip => {
@@ -150,7 +151,7 @@ impl App {
             }
             Zone::Panel | Zone::Rail => return self.pick(),
             Zone::Tabs => return self.tab(),
-            Zone::Pane if self.setup.shown.is_some() => return self.setup_click(),
+            Zone::Pane if self.chrome.setup_shown() => return self.setup_click(),
             Zone::Pane if self.is_welcome() => return self.greet_click(),
             Zone::Pane if let paint::Target::Empty(item) = self.mouse.hot => {
                 return self.empty_click(item);
@@ -181,7 +182,7 @@ impl App {
     /// Отпускание левой кнопки: кончаются все жесты. Отпускание над предпросмотром тоже
     /// заканчивает протяжку выделения и ползунка.
     pub(crate) fn left_release(&mut self) {
-        if self.mouse.panning.take().is_some() | self.mouse.moving.take().is_some() {
+        if self.mouse.panning.take().is_some() | self.chrome.stop_moving() {
             self.aim();
         }
         self.mouse.input_drag = None;
@@ -256,7 +257,7 @@ impl App {
         if std::mem::replace(&mut self.mouse.hovered, hovered) != hovered
             && let Some(surface) = &self.surface
         {
-            self.scrolled = Some(Instant::now());
+            self.tabs.scrolled = Some(Instant::now());
             surface.window().request_redraw();
         }
     }
@@ -298,8 +299,8 @@ impl App {
 
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(crate) fn aim(&mut self) {
-        let grabbing = self.mouse.tab_drag.is_some_and(|drag| drag.moving)
-            || self.mouse.moving.is_some()
+        let grabbing = self.tabs.drag.is_some_and(|drag| drag.moving)
+            || self.chrome.moving()
             || self.tree_dragging();
         if grabbing
             && std::mem::replace(&mut self.mouse.icon, CursorIcon::Grabbing) != CursorIcon::Grabbing
@@ -321,7 +322,7 @@ impl App {
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             _ if self.mouse.panning.is_some() => CursorIcon::Grabbing,
             // Над словом-ссылкой указатель - рука.
-            paint::Target::Text if self.defs.link.is_some() => CursorIcon::Pointer,
+            paint::Target::Text if self.lang.link().is_some() => CursorIcon::Pointer,
             _ => self.mouse.aimed,
         };
         if std::mem::replace(&mut self.mouse.icon, icon) != icon
@@ -351,12 +352,14 @@ impl App {
 
     /// Ведёт за указателем ползунок, взятый на `grip` пикселей ниже своего верха.
     pub(crate) fn pull(&mut self, grip: f64) {
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) else {
+        let (Some(surface), Some(editor)) =
+            (&self.surface, self.tabs.list.get_mut(self.tabs.active))
+        else {
             return;
         };
         let window = surface.window();
         // Доезд увёл бы ползунок из-под указателя.
-        self.scroller.stop();
+        self.tabs.scroller.stop();
         let lines = paint::thumb_scroll(
             self.mouse.at.y - grip,
             pane(window, self.split).height,
@@ -365,98 +368,6 @@ impl App {
         );
         if editor.apply(Command::Scroll(lines)) {
             window.request_redraw();
-        }
-    }
-}
-
-/// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
-pub(crate) struct Mouse {
-    /// Указатель мыши в пикселях от левого верхнего угла окна.
-    pub(crate) window: PhysicalPosition<f64>,
-    /// Он же от левого верхнего угла редактора.
-    pub(crate) at: PhysicalPosition<f64>,
-    pub(crate) zone: Zone,
-    /// Вид указателя, выставленный окну.
-    pub(crate) icon: CursorIcon,
-    /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
-    pub(crate) hot: paint::Target,
-    /// Вид указателя над местом под ним по карте кадра и подсказка этого места.
-    pub(crate) aimed: CursorIcon,
-    pub(crate) tip: Option<paint::Tip>,
-    /// Левая кнопка мыши зажата после нажатия в тексте.
-    pub(crate) dragging: bool,
-    /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
-    pub(crate) dragged: Option<Instant>,
-    /// Ползунок взят мышью на столько пикселей ниже своего верха.
-    pub(crate) grabbed: Option<f64>,
-    /// Указатель стоит на полосе прокрутки.
-    pub(crate) hovered: bool,
-    /// Границу панели тянут мышью.
-    pub(crate) resizing: bool,
-    /// Тянут границу предпросмотра Markdown.
-    pub(crate) sizing: bool,
-    /// Тянут границу колонки авторов строк.
-    pub(crate) blame_sizing: bool,
-    /// Тянут границу между панелями редактора.
-    pub(crate) pane_sizing: bool,
-    /// Путь колеса с Ctrl и щипка, ещё не набравший на пункт кегля.
-    pub(crate) zoom_drag: f64,
-    pub(crate) pinch: f64,
-    /// Картинку тянут мышью: прошлое место указателя.
-    pub(crate) panning: Option<(f64, f64)>,
-    /// Нажатия подряд в одно место текста.
-    pub(crate) clicks: Clicks<Cursor>,
-    /// Нажатия в заголовке окна: второе подряд разворачивает окно.
-    pub(crate) title_clicks: Clicks<()>,
-    /// Нажатия на границе панели файлов или панелей редактора: двойное возвращает ширину по
-    /// умолчанию.
-    pub(crate) grip_clicks: Clicks<Zone>,
-    pub(crate) modifiers: ModifiersState,
-    /// Поле ввода, в котором тянут выделение, и нажатия в нём: второе подряд в то же место
-    /// выделяет слово.
-    pub(crate) input_drag: Option<usize>,
-    pub(crate) input_clicks: Clicks<usize>,
-    /// Нажатая вкладка, которую можно протянуть в другое место.
-    pub(crate) tab_drag: Option<crate::editor::panes::TabDrag>,
-    /// Нажатые строки дерева, которые можно протянуть в папку.
-    pub(crate) tree_drag: Option<crate::files::file_moves::TreeDrag>,
-    /// Модалку тянут за шапку: какую и прошлое место указателя.
-    pub(crate) moving: Option<(crate::chrome::modal::Moving, PhysicalPosition<f64>)>,
-    /// Нажатия в шапке модалки: двойное возвращает её на место.
-    pub(crate) head_clicks: Clicks<crate::chrome::modal::Moving>,
-}
-
-impl Default for Mouse {
-    fn default() -> Self {
-        Self {
-            window: PhysicalPosition::default(),
-            at: PhysicalPosition::default(),
-            zone: Zone::Pane,
-            icon: CursorIcon::Text,
-            hot: paint::Target::Nothing,
-            aimed: CursorIcon::Default,
-            tip: None,
-            dragging: false,
-            dragged: None,
-            grabbed: None,
-            hovered: false,
-            resizing: false,
-            sizing: false,
-            blame_sizing: false,
-            pane_sizing: false,
-            zoom_drag: 0.0,
-            pinch: 0.0,
-            panning: None,
-            clicks: Clicks::default(),
-            title_clicks: Clicks::default(),
-            grip_clicks: Clicks::default(),
-            modifiers: ModifiersState::empty(),
-            input_drag: None,
-            input_clicks: Clicks::default(),
-            tab_drag: None,
-            tree_drag: None,
-            moving: None,
-            head_clicks: Clicks::default(),
         }
     }
 }

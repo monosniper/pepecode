@@ -2,7 +2,7 @@
 //! и вкладок.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -35,7 +35,7 @@ impl App {
         Some(
             crate::platform::state()?
                 .join("sessions")
-                .join(session_name(self.tree.root())),
+                .join(session_name(self.files.tree().root())),
         )
     }
 
@@ -44,7 +44,7 @@ impl App {
     /// панель файлов (`hidden`). Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     pub(crate) fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
-        let ready = self.has_project() && self.review.base.is_none() && self.session.session_read;
+        let ready = self.has_project() && self.review.base().is_none() && self.session.session_read;
         let session = self.session().filter(|_| ready)?;
         // Путь пишется байтами; путь с переводом строки разбил бы файл и не пишется.
         let line = |kind: &str, path: &Path| {
@@ -59,21 +59,24 @@ impl App {
             line
         };
         let dirs = self
-            .tree
+            .files
+            .tree()
             .nodes()
             .iter()
             .filter(|node| node.dir && node.open);
-        let dirs = dirs.map(|node| node.path.as_path()).chain(self.tree.kept());
+        let dirs = dirs
+            .map(|node| node.path.as_path())
+            .chain(self.files.tree().kept());
         let mut text: Vec<u8> = dirs.flat_map(|dir| line("dir", dir)).collect();
         let len = self.tabs.len();
         for (kind, right) in [("tab", false), ("side", true)] {
-            let span = self.panes.span(right, len);
+            let span = self.tabs.panes().span(right, len);
             let paths = self.tabs[span].iter().map(|editor| editor.buffer().path());
             text.extend(paths.flat_map(|path| line(kind, path)));
         }
         let shown = [
-            ("shown", Some(self.active)),
-            ("other", self.panes.shown_other()),
+            ("shown", Some(self.tabs.active())),
+            ("other", self.tabs.panes().shown_other()),
         ];
         for (kind, index) in shown {
             let editor = index.and_then(|index| self.tabs.get(index));
@@ -83,8 +86,8 @@ impl App {
                     .flat_map(|editor| line(kind, editor.buffer().path())),
             );
         }
-        if self.panes.cut.is_some() {
-            text.extend(format!("share {}\n", self.panes.share).into_bytes());
+        if self.tabs.panes().cut.is_some() {
+            text.extend(format!("share {}\n", self.tabs.panes().share).into_bytes());
         }
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
@@ -152,7 +155,7 @@ impl App {
 
     /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `Resumed`.
     pub(crate) fn recall_session(&self) {
-        let Some(session) = self.session().filter(|_| self.review.base.is_none()) else {
+        let Some(session) = self.session().filter(|_| self.review.base().is_none()) else {
             return;
         };
         let proxy = self.proxy.clone();
@@ -202,44 +205,25 @@ impl App {
         if hidden && self.split.panel != 0.0 {
             self.flip_panel();
         }
-        self.session.unfold = dirs.into_iter().collect();
+        self.files.unfold_later(dirs);
         self.unfold();
         let fresh = self.tabs.is_empty() && !self.opening();
-        self.session.resumed = shown.filter(|_| fresh);
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
-        self.session.cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
-        self.session.other = other.filter(|_| fresh);
-        if let Some(share) = share.filter(|_| fresh) {
-            self.panes.share = f32::clamp(
-                share,
-                crate::editor::panes::SHARE_MIN,
-                1.0 - crate::editor::panes::SHARE_MIN,
-            );
-        }
+        let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
         tabs.extend(sides);
-        self.session.order = tabs.clone();
+        let layout = crate::editor::Resumed {
+            shown: shown.filter(|_| fresh),
+            cut,
+            other: other.filter(|_| fresh),
+            share: share.filter(|_| fresh),
+        };
+        self.tabs.resume(tabs.clone(), layout);
         let how = crate::editor::jump::How {
             untraced: true,
             ..Default::default()
         };
         for path in tabs {
             self.go_to(path, None, how);
-        }
-    }
-
-    /// Раскрывает каталоги прошлого сеанса, которые уже есть в дереве.
-    pub(crate) fn unfold(&mut self) {
-        let closed = |node: &pepe_core::Node| node.dir && !node.open;
-        let rows: Vec<usize> = (0..self.tree.nodes().len())
-            .filter(|&row| {
-                closed(&self.tree.nodes()[row])
-                    && self.session.unfold.remove(&self.tree.nodes()[row].path)
-            })
-            .collect();
-        for row in rows {
-            if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
-                self.list(dir, true);
-            }
         }
     }
 }
@@ -279,38 +263,27 @@ pub struct Resume {
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
 pub(crate) struct Session {
     /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
-    pub(crate) session_read: bool,
+    pub(super) session_read: bool,
     /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
-    pub(crate) written: Vec<(PathBuf, Vec<u8>)>,
-    pub(crate) kept_at: Instant,
+    pub(super) written: Vec<(PathBuf, Vec<u8>)>,
+    pub(super) kept_at: Instant,
     /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
-    pub(crate) keep_due: bool,
+    pub(super) keep_due: bool,
     /// С прошлой проверки были события, кроме кадра: окно или сеанс могли измениться.
-    pub(crate) touched: bool,
-    /// Каталоги, которые дерево раскроет, как только они появятся в нём: из прошлого сеанса
-    /// и над тем, что показывают в дереве.
-    pub(crate) unfold: HashSet<PathBuf>,
-    /// Показываемое в дереве: к его строке дерево прокрутится, как только она появится.
-    pub(crate) seek: Option<PathBuf>,
-    /// Показанное в дереве: строка с подложкой выбранной и без фокуса панели, пока выбрана.
-    pub(crate) found: Option<PathBuf>,
-    /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
-    pub(crate) resumed: Option<PathBuf>,
-    /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
-    pub(crate) order: Vec<PathBuf>,
-    /// Сколько первых вкладок `order` - в левой панели; `None` - панель была одна.
-    pub(crate) cut: Option<usize>,
-    /// Вкладка, показанная в другой панели прошлого сеанса.
-    pub(crate) other: Option<PathBuf>,
+    pub(super) touched: bool,
     /// Недавние проекты на стартовом экране: каталог и его подпись.
-    pub(crate) recent: Vec<(PathBuf, String)>,
+    pub(super) recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
-    pub(crate) picked: usize,
-    pub(crate) chooser: Chooser,
+    pub(super) picked: usize,
+    pub(super) chooser: Chooser,
     /// Показан диалог выбора папки: второй не открывается.
-    pub(crate) choosing: bool,
+    pub(super) choosing: bool,
     /// Поток последней записи окна, сеанса и недавних проектов.
-    pub(crate) writer: Option<thread::JoinHandle<()>>,
+    pub(super) writer: Option<thread::JoinHandle<()>>,
+    /// Каталог восстановления всех проектов: аварийное сохранение.
+    pub(super) rescue_home: Option<PathBuf>,
+    /// Восстановленный текст файлов, ждущих своей вкладки.
+    pub(super) rescued: HashMap<PathBuf, String>,
 }
 
 impl Default for Session {
@@ -321,19 +294,50 @@ impl Default for Session {
             kept_at: Instant::now(),
             keep_due: false,
             touched: false,
-            unfold: HashSet::new(),
-            seek: None,
-            found: None,
-            resumed: None,
-            order: Vec::new(),
-            cut: None,
-            other: None,
             recent: Vec::new(),
             picked: 0,
             chooser: Chooser::default(),
             choosing: false,
             writer: None,
+            rescue_home: crate::platform::state().map(|state| state.join("recovery")),
+            rescued: HashMap::new(),
         }
+    }
+}
+
+impl Session {
+    /// Были события, кроме кадра: окно или сеанс могли измениться.
+    pub(crate) fn touch(&mut self) {
+        self.touched = true;
+    }
+
+    /// Срок отложенной проверки состояния окна и сеанса.
+    pub(crate) fn keep_due(&self) -> Option<Instant> {
+        self.keep_due.then(|| self.kept_at + KEEP)
+    }
+
+    /// Прочитан список недавних проектов.
+    pub(crate) fn recent_read(&mut self, recent: Vec<(PathBuf, String)>) {
+        self.recent = recent;
+    }
+
+    /// Недавние проекты: каталог и его подпись.
+    pub(crate) fn recent(&self) -> &[(PathBuf, String)] {
+        &self.recent
+    }
+
+    /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
+    pub(crate) fn picked(&self) -> usize {
+        self.picked
+    }
+
+    pub(crate) fn pick(&mut self, row: usize) {
+        self.picked = row;
+    }
+
+    /// Окно закрывается: диалог выбора папки закрывается с ним.
+    pub(crate) fn close_chooser(&mut self) {
+        self.chooser.close();
     }
 }
 
@@ -358,7 +362,6 @@ pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
 
 #[cfg(test)]
 mod tests {
-    use pepe_core::Tree;
 
     use super::*;
     use crate::paint;
@@ -380,7 +383,7 @@ mod tests {
     #[test]
     fn hidden_panel_comes_back_from_the_rail_and_the_session_keeps_it_hidden() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.tree = Tree::new(PathBuf::from("/p"));
+        app.files.open_project(PathBuf::from("/p"));
         (app.split.panel, app.split.project) = (200.0, true);
         app.session.session_read = true;
         let hidden = |app: &App| {
@@ -390,14 +393,15 @@ mod tests {
         };
         assert!(!hidden(&app));
         // "−" в шапке прячет панель, кнопка на полоске возвращает её прежней ширины.
-        app.mouse.hot = paint::Target::Head(paint::HeadSpot::Hide);
+        app.mouse
+            .set_hot(paint::Target::Head(paint::HeadSpot::Hide));
         app.toggling(App::pick);
-        assert_eq!((app.split.panel, app.kept), (0.0, 200.0));
-        assert!(hidden(&app) && !app.browsing);
-        app.mouse.hot = paint::Target::Rail;
+        assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
+        assert!(hidden(&app) && !app.files.browsing());
+        app.mouse.set_hot(paint::Target::Rail);
         app.toggling(App::pick);
         assert_eq!(app.split.panel, 200.0);
-        assert!(!hidden(&app) && app.browsing);
+        assert!(!hidden(&app) && app.files.browsing());
         // Сеанс, где панель была спрятана, прячет её снова.
         app.resume(Resume {
             dirs: Vec::new(),
@@ -408,7 +412,7 @@ mod tests {
             share: None,
             hidden: true,
         });
-        assert_eq!((app.split.panel, app.kept), (0.0, 200.0));
+        assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
     }
 
     #[test]

@@ -30,8 +30,7 @@ impl App {
     pub(crate) fn tell(&mut self) {
         let text = self
             .find
-            .prompt
-            .take()
+            .take_prompt()
             .map(|prompt| prompt.field.text)
             .unwrap_or_default();
         self.redraw();
@@ -46,12 +45,15 @@ impl App {
 
                 (
                     buffer.path().to_owned(),
-                    root.unwrap_or_else(|| self.tree.root().to_owned()),
+                    root.unwrap_or_else(|| self.files.tree().root().to_owned()),
                 )
             }
             None => {
                 let (script, root) = match chat::session() {
-                    Ok(id) => (home.join(format!("{id}.md")), self.tree.root().to_owned()),
+                    Ok(id) => (
+                        home.join(format!("{id}.md")),
+                        self.files.tree().root().to_owned(),
+                    ),
                     Err(error) => return self.fail(error),
                 };
                 let title = format!("{}{}\n", chat::TITLE, root.display());
@@ -83,7 +85,7 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let (command, root) = (self.settings.claude.clone(), root.to_owned());
+        let (command, root) = (self.chrome.settings().claude.clone(), root.to_owned());
         self.proxy
             .clone()
             .spawn(move || Event::Launched(script, chat::prepare(&command, &root, &session)));
@@ -164,10 +166,11 @@ impl App {
         let Some(index) = self.tab_of(script) else {
             return;
         };
+        let shown = index == self.tabs.active();
         let editor = &mut self.tabs[index];
         let (last, top) = ((editor.rows() - 1) as f64, editor.top());
         editor.apply(Command::Append(text));
-        if let (Some(surface), true) = (&self.surface, index == self.active) {
+        if let (Some(surface), true) = (&self.surface, shown) {
             let page = rows(surface.window(), self.split) as f64;
             if last < top + page {
                 let grown = (editor.rows() - 1) as f64;
@@ -253,7 +256,7 @@ impl App {
 
     /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
     pub(crate) fn listed(&mut self, chats: Vec<Hit>) {
-        if self.find.prompt.is_some() {
+        if self.find.prompt().is_some() {
             return;
         }
         if chats.is_empty() {
@@ -269,15 +272,37 @@ impl App {
 #[derive(Default)]
 pub(crate) struct Talk {
     /// Работающие чаты Claude по путям стенограмм: процесс и число ходов, которых он не закончил.
-    pub(crate) chats: HashMap<PathBuf, (Chat, usize)>,
+    pub(super) chats: HashMap<PathBuf, (Chat, usize)>,
     /// Новые чаты, ждущие вкладки своей стенограммы: каталог и первое сообщение.
-    pub(crate) waiting: HashMap<PathBuf, (PathBuf, String)>,
+    pub(super) waiting: HashMap<PathBuf, (PathBuf, String)>,
     /// Чаты, запуск которых готовится: каталог и ждущие сообщения.
-    pub(crate) dialing: HashMap<PathBuf, (PathBuf, Vec<String>)>,
-    pub(crate) permits: VecDeque<Permit>,
+    pub(super) dialing: HashMap<PathBuf, (PathBuf, Vec<String>)>,
+    pub(super) permits: VecDeque<Permit>,
     /// Стенограммы, дописанные после их последней подсветки, и когда их подсветить.
-    pub(crate) written: HashSet<PathBuf>,
-    pub(crate) retext_at: Option<Instant>,
+    pub(super) written: HashSet<PathBuf>,
+    pub(super) retext_at: Option<Instant>,
+}
+
+impl Talk {
+    /// У файла `path` идёт чат.
+    pub(crate) fn has_chat(&self, path: &Path) -> bool {
+        self.chats.contains_key(path)
+    }
+
+    /// Вкладки файла `path` больше нет: чат, ждавший её, не начнётся.
+    pub(crate) fn forget_waiting(&mut self, path: &Path) {
+        self.waiting.remove(path);
+    }
+
+    /// Первый запрос разрешения Claude.
+    pub(crate) fn permit(&self) -> Option<&Permit> {
+        self.permits.front()
+    }
+
+    /// Срок переписи текста чатов.
+    pub(crate) fn retext_at(&self) -> Option<Instant> {
+        self.retext_at
+    }
 }
 
 /// Запрос разрешения от чата.
@@ -302,7 +327,7 @@ mod tests {
     #[test]
     fn new_chat_starts_only_after_its_script_is_shown() {
         let (mut app, events) = headless();
-        app.settings.claude = "/nonexistent/claude".into();
+        app.chrome.settings_mut().claude = "/nonexistent/claude".into();
         let dir = crate::infra::util::TempDir::new("talk");
         let script = dir.join("chat.md");
         fs::write(&script, "# чат\n").unwrap();

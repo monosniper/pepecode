@@ -6,7 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{FileOps, Filed};
+use super::Filed;
+use crate::files::FileOps;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
@@ -22,13 +23,18 @@ impl App {
     /// либо корень проекта.
     pub(crate) fn base(&self) -> PathBuf {
         let node = self
+            .files
             .tree
             .selected()
-            .and_then(|row| self.tree.nodes().get(row));
+            .and_then(|row| self.files.tree.nodes().get(row));
         match node {
             Some(node) if node.dir => node.path.clone(),
-            Some(node) => node.path.parent().unwrap_or(self.tree.root()).to_owned(),
-            None => self.tree.root().to_owned(),
+            Some(node) => node
+                .path
+                .parent()
+                .unwrap_or(self.files.tree.root())
+                .to_owned(),
+            None => self.files.tree.root().to_owned(),
         }
     }
 
@@ -40,26 +46,34 @@ impl App {
         }
         self.dismiss();
         let base = self.base();
-        let row = self.tree.nodes().iter().position(|node| node.path == base);
+        let row = self
+            .files
+            .tree
+            .nodes()
+            .iter()
+            .position(|node| node.path == base);
         match row {
             Some(row) => {
-                if !self.tree.nodes()[row].open
-                    && let Some(dir) = self.tree.toggle(row).map(Path::to_owned)
+                if !self.files.tree.nodes()[row].open
+                    && let Some(dir) = self.files.tree.toggle(row).map(Path::to_owned)
                 {
                     self.list(dir, false);
                 }
-                self.tree.select(row);
+                self.files.tree.select(row);
                 // Под каталогом - строки поля и ошибки.
-                self.tree.reveal(self.tree_page() - 2.0, 0.0);
+                self.files.tree.reveal(self.tree_page() - 2.0, 0.0);
             }
             None => {
-                self.tree.scroll(-self.tree.top(), self.tree_page());
+                self.files
+                    .tree
+                    .scroll(-self.files.tree.top(), self.tree_page());
             }
         }
         (self.file_ops.target, self.file_ops.folder) = (base, folder);
         self.file_ops.error = None;
-        self.find.listing = false;
-        self.find.prompt = Some(Prompt::new(Ask::Create, String::new()));
+        self.find.hide_listing();
+        self.find
+            .open_prompt(Prompt::new(Ask::Create, String::new()));
         self.redraw();
     }
 
@@ -67,9 +81,10 @@ impl App {
     /// выделено.
     pub(crate) fn ask_rename(&mut self) {
         let node = self
+            .files
             .tree
             .selected()
-            .and_then(|row| self.tree.nodes().get(row));
+            .and_then(|row| self.files.tree.nodes().get(row));
         let Some((path, name, dir)) =
             node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
         else {
@@ -81,15 +96,14 @@ impl App {
         let mut prompt = Prompt::new(Ask::Rename, name);
         prompt.field.anchor = Some(0);
         prompt.field.caret = stem(&prompt.field.text, dir);
-        self.find.prompt = Some(prompt);
+        self.find.open_prompt(prompt);
         self.redraw();
     }
 
     /// Enter в поле имени: создаёт файл или папку в фоне; имя с косой чертой в конце - папка,
     /// косая черта внутри - вложенные папки. Занятое имя и негодное - ошибкой под полем.
     pub(crate) fn create(&mut self) {
-        let Some(typed) = (self.find.prompt.as_ref()).map(|prompt| prompt.field.text.clone())
-        else {
+        let Some(typed) = self.find.prompt().map(|prompt| prompt.field.text.clone()) else {
             return;
         };
         let Some(name) = name(&typed, true) else {
@@ -126,8 +140,7 @@ impl App {
 
     /// Enter в поле нового имени: переименование - перенос в ту же папку под новым именем.
     pub(crate) fn rename(&mut self) {
-        let Some(typed) = (self.find.prompt.as_ref()).map(|prompt| prompt.field.text.clone())
-        else {
+        let Some(typed) = self.find.prompt().map(|prompt| prompt.field.text.clone()) else {
             return;
         };
         let Some(name) = name(&typed, false) else {
@@ -158,7 +171,7 @@ impl App {
 
     /// Путь уже есть в дереве.
     fn in_tree(&self, path: &Path) -> bool {
-        self.tree.nodes().iter().any(|node| node.path == path)
+        self.files.tree.nodes().iter().any(|node| node.path == path)
     }
 
     /// Негодное имя `typed`: ошибка под полем.
@@ -266,25 +279,25 @@ mod tests {
     #[test]
     fn new_name_field_stands_in_the_tree_and_shows_refusals_under_itself() {
         let mut app = project();
-        app.tree.select(1);
+        app.files.tree.select(1);
         app.ask_create(true);
-        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.tree).unwrap();
+        let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
         // Каталог выбранного файла - корень: поле в первой строке, папка.
         assert_eq!((edit.at, edit.new, edit.depth), (0, Some(true), 0));
         assert!(app.status_prompt().is_none());
-        app.find.prompt.as_mut().unwrap().field.set("a.rs".into());
+        app.find.prompt_mut().unwrap().field.set("a.rs".into());
         app.create();
         assert_eq!(
             app.file_ops.error.as_deref(),
             Some("a.rs уже есть в этой папке")
         );
         assert!(app.find.asking(&[Ask::Create]));
-        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.tree).unwrap();
+        let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
         assert_eq!(edit.error, Some("a.rs уже есть в этой папке"));
         // Правка имени снимает ошибку.
         app.refresh();
         assert!(app.file_ops.error.is_none());
-        app.find.prompt.as_mut().unwrap().field.set("../x".into());
+        app.find.prompt_mut().unwrap().field.set("../x".into());
         app.create();
         assert_eq!(
             app.file_ops.error.as_deref(),
@@ -304,16 +317,16 @@ mod tests {
     #[test]
     fn rename_field_takes_the_row_with_the_name_stem_selected() {
         let mut app = project();
-        app.tree.select(1);
+        app.files.tree.select(1);
         app.ask_rename();
-        let edit = tree_edit(app.find.prompt.as_ref(), &app.file_ops, &app.tree).unwrap();
+        let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
         assert_eq!((edit.at, edit.new), (1, None));
         assert_eq!(edit.input.selection, Some((0, 1)));
         // Тот же путь - поле просто закрывается; занятое имя - ошибка под полем.
         app.rename();
-        assert!(app.find.prompt.is_none());
+        assert!(app.find.prompt().is_none());
         app.ask_rename();
-        app.find.prompt.as_mut().unwrap().field.set("src".into());
+        app.find.prompt_mut().unwrap().field.set("src".into());
         app.rename();
         assert_eq!(
             app.file_ops.error.as_deref(),

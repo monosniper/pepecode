@@ -68,8 +68,9 @@ impl App {
             return;
         };
         let path = editor.buffer().path();
-        self.checks
-            .soon(&self.settings.checks, path, Instant::now());
+        self.lang
+            .checks
+            .soon(&self.chrome.settings().checks, path, Instant::now());
     }
 
     /// Набор в файлах `paths` затих: они проверяются одним заданием, правленые - по копии
@@ -91,7 +92,7 @@ impl App {
     /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
     /// области, теряют замечания.
     pub(crate) fn check_scope(&mut self) {
-        if self.settings.checks.is_empty() || !self.has_project() {
+        if self.chrome.settings().checks.is_empty() || !self.has_project() {
             return;
         }
         let dirty: Vec<Target> = (self.tabs.iter())
@@ -107,17 +108,17 @@ impl App {
     /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) в очередь рабочего
     /// потока; итог приходит событием `Checked`.
     pub(crate) fn run_checks(&mut self, targets: Vec<Target>, whole: bool) {
-        self.checks.generation += 1;
+        self.lang.checks.generation += 1;
         let job = Job {
-            root: self.tree.root().to_owned(),
-            checks: self.settings.checks.clone(),
+            root: self.files.tree().root().to_owned(),
+            checks: self.chrome.settings().checks.clone(),
             targets,
             whole,
-            lines_only: !self.settings.whole_project,
-            generation: self.checks.generation,
+            lines_only: !self.chrome.settings().whole_project,
+            generation: self.lang.checks.generation,
         };
         let proxy = self.proxy.clone();
-        let queue = self.checks.queue.get_or_insert_with(|| worker(proxy));
+        let queue = self.lang.checks.queue.get_or_insert_with(|| worker(proxy));
         let _ = queue.send(job);
     }
 
@@ -137,30 +138,31 @@ impl App {
         };
         let mut touched = Vec::new();
         if whole {
-            let gone: Vec<PathBuf> = (self.checks.checked.keys())
+            let gone: Vec<PathBuf> = (self.lang.checks.checked.keys())
                 .filter(|path| !checked.contains(*path) && self.tab_of(path).is_none())
-                .filter(|path| fresh(&self.checks.seen, path))
+                .filter(|path| fresh(&self.lang.checks.seen, path))
                 .cloned()
                 .collect();
             for path in gone {
-                self.checks.checked.remove(&path);
+                self.lang.checks.checked.remove(&path);
                 touched.push(path);
             }
             // Выпавшие из области файлы забываются, кроме открытых и проверенных позже.
             let open: HashSet<&Path> = (self.tabs.iter())
                 .map(|editor| editor.buffer().path())
                 .collect();
-            (self.checks.seen).retain(|path, &mut seen| {
+            (self.lang.checks.seen).retain(|path, &mut seen| {
                 seen > generation || checked.contains(path) || open.contains(path.as_path())
             });
         }
         for path in checked {
-            if !fresh(&self.checks.seen, &path) {
+            if !fresh(&self.lang.checks.seen, &path) {
                 continue;
             }
-            self.checks.seen.insert(path.clone(), generation);
+            self.lang.checks.seen.insert(path.clone(), generation);
             let problems = found.remove(&path).unwrap_or_default();
             if self
+                .lang
                 .checks
                 .checked
                 .get(&path)
@@ -170,8 +172,8 @@ impl App {
                 continue;
             }
             match problems.is_empty() {
-                true => self.checks.checked.remove(&path),
-                false => self.checks.checked.insert(path.clone(), problems),
+                true => self.lang.checks.checked.remove(&path),
+                false => self.lang.checks.checked.insert(path.clone(), problems),
             };
             touched.push(path);
         }
@@ -521,7 +523,8 @@ mod tests {
             PathBuf::from("/p/gone.php"),
             PathBuf::from("/p/later.php"),
         );
-        app.checks
+        app.lang
+            .checks
             .seen
             .extend([(gone.clone(), 1), (later.clone(), 5)]);
         app.checked(Checked {
@@ -530,7 +533,7 @@ mod tests {
             whole: true,
             generation: 3,
         });
-        assert_eq!(app.checks.seen, HashMap::from([(kept, 3), (later, 5)]));
+        assert_eq!(app.lang.checks.seen, HashMap::from([(kept, 3), (later, 5)]));
     }
 
     #[test]

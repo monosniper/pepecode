@@ -1,10 +1,7 @@
 //! Файлы проекта на диске: сверка дерева и открытых файлов с диском, удаление из панели файлов
 //! и последствия переезда пути; создание и переименование полем имени - `naming`.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Command, Editor};
 
@@ -51,8 +48,8 @@ impl App {
     /// попадает сделанное вне его: в терминале, другой программой, агентом.
     pub(crate) fn sync(&mut self) {
         if self.has_project() {
-            let open = self.tree.nodes().iter().filter(|node| node.open);
-            let dirs = std::iter::once(self.tree.root().to_owned())
+            let open = self.files.tree.nodes().iter().filter(|node| node.open);
+            let dirs = std::iter::once(self.files.tree.root().to_owned())
                 .chain(open.map(|node| node.path.clone()))
                 .collect();
             self.list_all(dirs);
@@ -105,7 +102,7 @@ impl App {
         if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
             self.configure(index);
         }
-        if index == self.active {
+        if index == self.tabs.active() {
             // Вхождения поиска относились к прежнему тексту.
             if self.find.asking(&[Ask::Find]) {
                 self.dismiss();
@@ -119,9 +116,10 @@ impl App {
     /// несохранёнными правками не удаляется.
     pub(crate) fn trash(&mut self) {
         let node = self
+            .files
             .tree
             .selected()
-            .and_then(|row| self.tree.nodes().get(row));
+            .and_then(|row| self.files.tree.nodes().get(row));
         let Some((path, name, dir)) =
             node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
         else {
@@ -159,9 +157,10 @@ impl App {
     /// Читает заново ближайший показанный в дереве каталог над `path`: после создания,
     /// переименования или удаления. Новые промежуточные каталоги лежат под ним.
     fn relist(&mut self, path: &Path) {
-        let root = self.tree.root();
+        let root = self.files.tree.root();
         let shown = |dir: &Path| {
-            dir == root || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
+            dir == root
+                || (self.files.tree.nodes().iter()).any(|node| node.open && node.path == dir)
         };
         let nearest = (path.ancestors().skip(1))
             .take_while(|dir| dir.starts_with(root))
@@ -184,7 +183,7 @@ impl App {
                 self.file_ops.history.record(what, undo);
                 self.close_name();
                 self.relist(&path);
-                self.tree.choose(path.clone());
+                self.files.tree.choose(path.clone());
                 if !dir {
                     self.go(path, None);
                 }
@@ -219,7 +218,8 @@ impl App {
                 if !pairs.is_empty() && self.find.asking(&[Ask::File]) {
                     self.index();
                 }
-                self.tree
+                self.files
+                    .tree
                     .choose_all(pairs.into_iter().map(|(_, new)| new).collect());
                 match failed.is_empty() {
                     true => self.close_name(),
@@ -257,22 +257,16 @@ impl App {
     /// путём с правками, история переходов, слежка и раскрытые папки - тоже.
     fn follow_move(&mut self, old: &Path, new: &Path) {
         self.history.moved(old, new);
-        if let Some(watcher) = &mut self.watcher {
+        if let Some(watcher) = &mut self.files.watcher {
             watcher.moved(old, new);
         }
-        let opened = (self.tree.nodes().iter())
+        let opened = (self.files.tree.nodes().iter())
             .filter(|node| node.open)
             .filter_map(|node| moved(&node.path, old, new));
-        self.session.unfold.extend(opened);
-        self.tree.moved(old, new);
+        self.files.unfold.extend(opened);
+        self.files.tree.moved(old, new);
         // Найденное в панели ведёт к новому пути.
-        for hit in &mut self.find.hits {
-            if let crate::search::prompt::Aim::File { path, .. } = &mut hit.aim
-                && let Some(moved) = moved(path, old, new)
-            {
-                *path = moved;
-            }
-        }
+        self.find.hits_moved(|path| moved(path, old, new));
         for index in 0..self.tabs.len() {
             let path = self.tabs[index].buffer().path().to_owned();
             let Some(moved) = moved(&path, old, new) else {
@@ -280,20 +274,14 @@ impl App {
             };
             // Вид и отметка диска переезжают на новый путь, остальное о прежнем
             // забывается и для нового считается заново.
-            if let Some(mut view) = self.views.remove(&path) {
-                // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
-                if let crate::viewers::View::Pdf(pdf) = &mut view {
-                    pdf.forget_requests();
-                }
-                self.views.insert(moved.clone(), view);
-            }
+            self.viewers.moved(&path, moved.clone());
             if let Some(stamp) = self.file_ops.stamps.remove(&path) {
                 self.file_ops.stamps.insert(moved.clone(), stamp);
             }
             self.forget_path(&path);
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
             // заново из `text_changed`.
-            self.checks.checked.remove(&path);
+            self.lang.forget_checked_file(&path);
             self.remerge(&path);
             self.tabs[index].apply(Command::Retarget(moved));
             self.text_changed(index);
@@ -351,41 +339,6 @@ impl App {
     }
 }
 
-/// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
-#[derive(Default)]
-pub(crate) struct FileOps {
-    /// Каталог, в котором поле имени создаёт новое, либо путь, который оно переименовывает.
-    pub(crate) target: PathBuf,
-    /// Поле имени создаёт папку.
-    pub(crate) folder: bool,
-    /// Ошибка под полем имени.
-    pub(crate) error: Option<String>,
-    /// Вкладки, которые закроются после записи их файлов.
-    pub(crate) closing: Vec<PathBuf>,
-    /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
-    pub(crate) stamps: HashMap<PathBuf, Stamp>,
-    /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
-    pub(crate) writing: HashMap<PathBuf, std::time::Instant>,
-    /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
-    pub(crate) disk: HashMap<PathBuf, crate::files::disk_changes::Disk>,
-    /// Выбранная кнопка вопроса о файле; `None` - основная.
-    pub(crate) answer_at: Option<usize>,
-    /// Скопированное или вырезанное (`true`) в дереве до вставки.
-    pub(crate) clip: Option<(Vec<PathBuf>, bool)>,
-    /// Отмена и повтор действий с файлами.
-    pub(crate) history: crate::files::file_undo::History,
-}
-
-impl FileOps {
-    /// Вырезанное до вставки.
-    pub(crate) fn cut(&self) -> &[PathBuf] {
-        match &self.clip {
-            Some((paths, true)) => paths,
-            _ => &[],
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,12 +347,12 @@ mod tests {
     /// Окно с проектом `/p`: каталог `src/` и файл `a.rs`.
     pub(super) fn project() -> App {
         let (mut app, _events) = crate::app::tests::headless();
-        app.tree = pepe_core::Tree::new(PathBuf::from("/p"));
+        app.files.open_project(PathBuf::from("/p"));
         let entries = ["src/", "a.rs"].map(|name| pepe_core::Entry {
             name: name.trim_end_matches('/').into(),
             dir: name.ends_with('/'),
         });
-        app.tree.list(Path::new("/p"), entries.into());
+        app.files.tree.list(Path::new("/p"), entries.into());
 
         app
     }
@@ -407,9 +360,9 @@ mod tests {
     #[test]
     fn made_file_opens_and_takes_the_keys_from_the_tree() {
         let mut app = project();
-        app.browsing = true;
+        app.files.browsing = true;
         app.filed(Filed::Made(PathBuf::from("/p/new.rs"), false, Vec::new()));
-        assert!(!app.browsing);
+        assert!(!app.files.browsing);
     }
 
     #[test]
@@ -419,7 +372,7 @@ mod tests {
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.file_ops.stamps.insert(path.clone(), (None, 7));
-        app.known.entry(path.clone()).or_default();
+        app.lang.known_entry(path.clone());
         app.filed(Filed::Carried {
             copy: false,
             pairs: vec![(old, new.clone())],
@@ -430,7 +383,7 @@ mod tests {
         assert_eq!(app.tabs[0].buffer().path(), moved);
         assert_eq!(app.file_ops.stamps.get(&moved), Some(&(None, 7)));
         assert!(!app.file_ops.stamps.contains_key(&path));
-        assert!(!app.known.contains_key(&path));
+        assert!(app.lang.known(&path).is_none());
     }
 
     #[test]

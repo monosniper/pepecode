@@ -18,7 +18,7 @@ impl App {
     /// к определению.
     /// Часть пространства имён PHP под курсором открывает в дереве свой каталог.
     pub(crate) fn follow_link(&mut self) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let cursor = editor.cursor();
@@ -32,7 +32,7 @@ impl App {
         let Some(namespace) = namespace else {
             return self.define(Places::Definition, None);
         };
-        match namespace_dir(self.tree.root(), file, &namespace) {
+        match namespace_dir(self.files.tree().root(), file, &namespace) {
             Some(dir) => self.show_in_tree(dir),
             None => self.nav_tip(NOTHING),
         }
@@ -41,17 +41,17 @@ impl App {
     /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
     /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
     pub(crate) fn point_link(&mut self) {
-        let held = self.mouse.modifiers.control_key()
-            && self.mouse.hot == crate::paint::Target::Text
-            && !self.mouse.dragging
+        let held = self.mouse.modifiers().control_key()
+            && self.mouse.hot() == crate::paint::Target::Text
+            && !self.mouse.dragging()
             && !self.grepping();
         let editor = self
             .tabs
-            .get(self.active)
-            .filter(|_| held && self.setup.shown.is_none());
+            .get(self.tabs.active())
+            .filter(|_| held && !self.chrome.setup_shown());
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
         let url = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at.y)?;
+            let cursor = self.pointed(self.mouse.at().y)?;
             let ((start, end), address) = link_at(editor, cursor)?;
 
             Some((
@@ -60,34 +60,34 @@ impl App {
             ))
         });
         if let Some((place, address)) = url {
-            self.defs.hovering = None;
+            self.lang.defs.hovering = None;
             self.cancel(|asked| matches!(asked, Asked::Target(..)));
-            if self.defs.link.as_ref() != Some(&place) {
-                (self.defs.link, self.defs.url) = (Some(place), Some(address));
+            if self.lang.defs.link.as_ref() != Some(&place) {
+                (self.lang.defs.link, self.lang.defs.url) = (Some(place), Some(address));
                 self.aim();
                 self.redraw();
             }
             return;
         }
-        if self.defs.url.take().is_some() {
-            self.defs.link = None;
+        if self.lang.defs.url.take().is_some() {
+            self.lang.defs.link = None;
             self.aim();
             self.redraw();
         }
         let editor = self
             .shown_tab()
-            .filter(|_| held && self.setup.shown.is_none());
+            .filter(|_| held && !self.chrome.setup_shown());
         let word = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at.y)?;
+            let cursor = self.pointed(self.mouse.at().y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
             Some((cursor.line, start, end))
         });
-        if word.map(|word| (word.0, word.1)) == self.defs.hovering {
+        if word.map(|word| (word.0, word.1)) == self.lang.defs.hovering {
             return;
         }
-        self.defs.hovering = word.map(|word| (word.0, word.1));
-        if self.defs.link.take().is_some() {
+        self.lang.defs.hovering = word.map(|word| (word.0, word.1));
+        if self.lang.defs.link.take().is_some() {
             self.aim();
             self.redraw();
         }
@@ -95,7 +95,7 @@ impl App {
             return;
         };
         let Some(language) = self
-            .language(self.active)
+            .language(self.tabs.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;
@@ -121,8 +121,8 @@ impl App {
             Some(Goal::Code(from)) => {
                 let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
                 let spot = (
-                    self.mouse.at.x,
-                    self.mouse.at.y + crate::paint::line_height(scale) as f64 / 2.0,
+                    self.mouse.at().x,
+                    self.mouse.at().y + crate::paint::line_height(scale) as f64 / 2.0,
                 );
                 self.define_at(Places::Definition, Some(spot), from);
             }
@@ -142,7 +142,7 @@ impl App {
         };
         let from = self.shown_tab().and_then(|editor| {
             let buffer = editor.buffer();
-            let docs = &self.known.get(buffer.path())?.docs;
+            let docs = &self.lang.known.get(buffer.path())?.docs;
             let block = docs.blocks.iter().find(|block| block.head == head)?;
             let lines = (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
             let (line, column) = crate::lang::docblock::reference_at(lines, &link.url)?;

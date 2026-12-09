@@ -47,10 +47,10 @@ impl App {
         // Окошки посреди редактора листаются и над своей поверхностью, и над редактором вокруг.
         let pane = matches!(self.mouse.zone, Zone::Pane | Zone::Float);
         let long_menu =
-            (self.menu.as_ref()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
+            (self.chrome.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
         let zone = self.mouse.zone;
-        let view = (self.tabs.get(self.pane_under()))
-            .and_then(|editor| self.views.get(editor.buffer().path()));
+        let view = (self.tabs.list.get(self.pane_under()))
+            .and_then(|editor| self.viewers.view(editor.buffer().path()));
         let picture = view.is_some_and(|view| view.as_picture().is_some());
         let archive = view.is_some_and(|view| view.as_archive().is_some());
         let pdf = view.is_some_and(|view| view.as_pdf().is_some());
@@ -58,7 +58,7 @@ impl App {
         let other_tabs = zone == Zone::Other && self.over_other_tabs();
         match zone {
             // Модалка настроек листается и над затемнением.
-            _ if self.setup.shown.is_some() => WheelTarget::Setup,
+            _ if self.chrome.setup_shown() => WheelTarget::Setup,
             _ if self.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu && self.over_menu() => WheelTarget::Menu,
             _ if self.listing_modal() && pane => WheelTarget::Hits,
@@ -118,19 +118,14 @@ impl App {
         match target {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.grep.entries().len(), self.finder_page());
-                if self
-                    .find
-                    .grep
-                    .scroll
-                    .wheel(wheel, Instant::now(), count, page)
-                {
+                let page = self.finder_page();
+                if self.find.wheel_grep(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);
-                if let Some(menu) = &mut self.menu
+                if let Some(menu) = self.chrome.menu_mut()
                     && menu.scroll.wheel(
                         wheel,
                         Instant::now(),
@@ -143,12 +138,8 @@ impl App {
             }
             WheelTarget::Hits => {
                 let wheel = self.wheel(delta, phase);
-                let (count, page) = (self.find.hits.len(), self.hits_page());
-                if self
-                    .find
-                    .hits_scroll
-                    .wheel(wheel, Instant::now(), count, page)
-                {
+                let page = self.hits_page();
+                if self.find.wheel_hits(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }
@@ -186,10 +177,10 @@ impl App {
         // Текст сдвинется под указателем: подсказка о слове уже не о том.
         self.hide_info();
         let tab = self.pane_under();
-        if tab >= self.tabs.len() {
+        if tab >= self.tabs.list.len() {
             return;
         }
-        self.aim_glides(Some(tab).filter(|&tab| tab != self.active));
+        self.aim_glides(Some(tab).filter(|&tab| tab != self.tabs.active));
         let now = Instant::now();
         let sideways = self.mouse.modifiers.shift_key();
         match delta {
@@ -201,11 +192,15 @@ impl App {
                     (across, along)
                 };
                 if along != 0.0 {
-                    self.scroller.push(-f64::from(along) * WHEEL_LINES, now);
+                    self.tabs
+                        .scroller
+                        .push(-f64::from(along) * WHEEL_LINES, now);
                     self.redraw();
                 }
                 if across != 0.0 {
-                    self.sideways.push(-f64::from(across) * WHEEL_LINES, now);
+                    self.tabs
+                        .sideways
+                        .push(-f64::from(across) * WHEEL_LINES, now);
                     self.redraw();
                 }
             }
@@ -217,7 +212,7 @@ impl App {
                     return;
                 };
                 let cell = f64::from(self.painter.cell_width(scale));
-                self.sideways.stop();
+                self.tabs.sideways.stop();
                 if self.slide(tab, -pixels.x * TOUCHPAD_SPEED / cell) {
                     self.redraw();
                 }
@@ -227,9 +222,9 @@ impl App {
                     return;
                 };
                 let wheel = wheel_of(delta, phase, paint::line_height(scale) as f64);
-                let editor = &mut self.tabs[tab];
+                let editor = &mut self.tabs.list[tab];
                 let scroll = |lines| editor.apply(Command::Scroll(lines));
-                if self.scroller.feed(wheel, now, scroll) {
+                if self.tabs.scroller.feed(wheel, now, scroll) {
                     self.redraw();
                 }
             }
@@ -268,26 +263,26 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, text.join("\n")).unwrap();
             let buffer = pepe_core::Buffer::open(&path).unwrap();
-            app.tabs.push(pepe_core::Editor::new(buffer));
+            app.tabs.list.push(pepe_core::Editor::new(buffer));
         }
         app.carry(1, Some(true));
-        let (active, other) = (app.active, app.panes.other);
+        let (active, other) = (app.tabs.active, app.tabs.panes.other);
         assert_ne!(active, other);
-        let cursor = app.tabs[active].cursor();
+        let cursor = app.tabs.list[active].cursor();
         app.mouse.zone = Zone::Other;
         app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.tick(Instant::now() + Duration::from_secs(2));
-        assert!(app.tabs[other].top() > 0.0);
-        assert_eq!(app.tabs[active].top(), 0.0);
-        assert_eq!(app.tabs[active].cursor(), cursor);
-        assert_eq!((app.active, app.panes.other), (active, other));
+        assert!(app.tabs.list[other].top() > 0.0);
+        assert_eq!(app.tabs.list[active].top(), 0.0);
+        assert_eq!(app.tabs.list[active].cursor(), cursor);
+        assert_eq!((app.tabs.active, app.tabs.panes.other), (active, other));
         // Колесо над панелью с клавишами останавливает доезд другой и листает свою.
-        let top = app.tabs[other].top();
+        let top = app.tabs.list[other].top();
         app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.mouse.zone = Zone::Pane;
         app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.tick(Instant::now() + Duration::from_secs(4));
-        assert_eq!(app.tabs[other].top(), top);
-        assert!(app.tabs[active].top() > 0.0);
+        assert_eq!(app.tabs.list[other].top(), top);
+        assert!(app.tabs.list[active].top() > 0.0);
     }
 }

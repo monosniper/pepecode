@@ -106,7 +106,7 @@ impl App {
     /// Ctrl+запятая (с Shift - раздел подключений) открывает настройки, при открытых -
     /// закрывает их.
     pub(crate) fn setup_shortcut(&mut self, shift: bool) {
-        if self.setup.shown.is_some() {
+        if self.chrome.setup.shown.is_some() {
             return self.close_setup();
         }
         self.open_setup(if shift { CONNECTIONS } else { 0 });
@@ -118,7 +118,7 @@ impl App {
         if self.find.asking(&[Ask::Gitlab]) {
             self.typed_setting();
         }
-        if self.setup.shown.take().is_some() {
+        if self.chrome.setup.shown.take().is_some() {
             self.redraw();
         }
     }
@@ -130,11 +130,11 @@ impl App {
             .collect();
         let last = acts.len().saturating_sub(1);
         let first = crate::editor::keys::settle(0, 1, last, |row| acts[row] == Act::Nothing);
-        self.setup.shown = Some((section, first));
-        self.setup.scroll.reset();
+        self.chrome.setup.shown = Some((section, first));
+        self.chrome.setup.scroll.reset();
         self.card_styles();
         self.focus(false);
-        if section == CONNECTIONS && self.setup.report.is_empty() {
+        if section == CONNECTIONS && self.chrome.setup.report.is_empty() {
             self.connectors();
         }
         self.redraw();
@@ -143,7 +143,7 @@ impl App {
     /// Клавиша на экране настроек: вверх и вниз - строки, Tab и Shift+Tab - разделы, влево
     /// и вправо меняют значение, Enter и пробел переключают или открывают, Escape закрывает.
     pub(crate) fn setup_key(&mut self, key: &Key) {
-        let Some((section, row)) = self.setup.shown else {
+        let Some((section, row)) = self.chrome.setup.shown else {
             return;
         };
         let acts: Vec<Act> = (self.setup_rows(section).iter())
@@ -153,9 +153,9 @@ impl App {
         let moved = crate::editor::keys::pick(key, row, shape, true, |at| acts[at] == Act::Nothing);
         match key {
             Key::Named(NamedKey::Escape) => return self.close_setup(),
-            _ if let Some(row) = moved => self.setup.shown = Some((section, row)),
+            _ if let Some(row) = moved => self.chrome.setup.shown = Some((section, row)),
             Key::Named(NamedKey::Tab) => {
-                let step = if self.mouse.modifiers.shift_key() {
+                let step = if self.mouse.modifiers().shift_key() {
                     SECTIONS.len() - 1
                 } else {
                     1
@@ -175,7 +175,8 @@ impl App {
 
     /// Колонка раздела сдвигается так, чтобы выбранная строка была видна.
     fn reveal_setup(&mut self) {
-        let (Some((section, picked)), Some(surface)) = (self.setup.shown, &self.surface) else {
+        let (Some((section, picked)), Some(surface)) = (self.chrome.setup.shown, &self.surface)
+        else {
             return;
         };
         let (area, scale) = form_frame(surface.window(), self.split);
@@ -183,13 +184,16 @@ impl App {
         let (_, view) = self.painter.form_extent(scale, &rows, area);
         if let Some((from, to)) = self.painter.form_span(scale, (&rows, picked), area) {
             let span = (f64::from(from), f64::from(to));
-            self.setup.scroll.reveal(span.0, span.1, f64::from(view));
+            self.chrome
+                .setup
+                .scroll
+                .reveal(span.0, span.1, f64::from(view));
         }
     }
 
     /// Наибольший сдвиг колонки раздела в пикселях; `None` - настройки не показаны.
     fn setup_last(&mut self) -> Option<f64> {
-        let (Some((section, _)), Some(surface)) = (self.setup.shown, &self.surface) else {
+        let (Some((section, _)), Some(surface)) = (self.chrome.setup.shown, &self.surface) else {
             return None;
         };
         let (area, scale) = form_frame(surface.window(), self.split);
@@ -214,7 +218,11 @@ impl App {
     /// с доездом.
     pub(crate) fn setup_wheel(&mut self, wheel: Wheel) {
         if let Some(last) = self.setup_last()
-            && self.setup.scroll.wheel_to(wheel, Instant::now(), last)
+            && self
+                .chrome
+                .setup
+                .scroll
+                .wheel_to(wheel, Instant::now(), last)
         {
             self.redraw();
         }
@@ -223,13 +231,13 @@ impl App {
     /// Шаг доезда колонки настроек в кадре; `true` - ещё едет.
     pub(crate) fn glide_setup(&mut self, now: Instant) -> bool {
         self.setup_last()
-            .is_some_and(|last| self.setup.scroll.step_to(last, now))
+            .is_some_and(|last| self.chrome.setup.scroll.step_to(last, now))
     }
 
     /// Что на экране настроек под указателем; поле значения - часть своей строки.
     pub(crate) fn setup_spot(&self) -> Option<Spot> {
-        match self.mouse.hot {
-            _ if self.setup.shown.is_none() => None,
+        match self.mouse.hot() {
+            _ if self.chrome.setup.shown.is_none() => None,
             paint::Target::Form(spot) => Some(spot),
             paint::Target::Field(row) => Some(Spot::Row(row, None)),
             _ => None,
@@ -238,7 +246,7 @@ impl App {
 
     /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.
     pub(crate) fn setup_click(&mut self) {
-        let Some((section, _)) = self.setup.shown else {
+        let Some((section, _)) = self.chrome.setup.shown else {
             return;
         };
         // Нажатие мимо правящегося поля значения записывает набранное.
@@ -248,7 +256,7 @@ impl App {
         match self.setup_spot() {
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
-                self.setup.shown = Some((section, row));
+                self.chrome.setup.shown = Some((section, row));
                 let (step, card) = match part {
                     Some(Part::Less) => (-1, None),
                     Some(Part::More) | None => (1, None),
@@ -272,7 +280,7 @@ impl App {
         let Some(act) = self.setup_rows(section).get(row).map(|field| field.act) else {
             return;
         };
-        let now = &self.settings;
+        let now = &self.chrome.settings;
         let switch = |on: bool| if on { "off" } else { "on" }.to_owned();
         // Следующее (или выбранное карточкой) имя из списка `names` после нынешнего `now`.
         let next = |names: &[&str], now: &str| {
@@ -325,7 +333,8 @@ impl App {
                     Some(path) => {
                         // Проверка запускается в каталоге проекта: относительный путь - от него.
                         let path = self
-                            .tree
+                            .files
+                            .tree()
                             .root()
                             .join(crate::infra::dirs::expand_home(&path, &home));
                         self.close_setup();
@@ -344,7 +353,11 @@ impl App {
     fn add_check(&mut self) {
         let taken = |number: usize| {
             let name = format!("check-{number}");
-            self.settings.checks.iter().any(|check| check.name == name)
+            self.chrome
+                .settings
+                .checks
+                .iter()
+                .any(|check| check.name == name)
         };
         let number = (1..).find(|&number| !taken(number)).unwrap_or(1);
         let name = format!("check-{number}");
@@ -366,32 +379,32 @@ impl App {
 
     /// Открывает строку ввода значения настройки с нынешним значением.
     fn edit(&mut self, ask: Ask, text: String) {
-        self.find.prompt = Some(Prompt::new(ask, text));
+        self.find.open_prompt(Prompt::new(ask, text));
         self.redraw();
     }
 
     /// Enter в строке ввода значения настройки.
     pub(crate) fn typed_setting(&mut self) {
-        let Some(prompt) = self.find.prompt.take() else {
+        let Some(prompt) = self.find.take_prompt() else {
             return;
         };
         self.store("gitlab".into(), prompt.field.text.trim().to_owned());
         // Отчёт о подключениях относился к прежнему узлу.
-        self.setup.report.clear();
+        self.chrome.setup.report.clear();
         self.redraw();
     }
 
     /// Ctrl+колесо над текстом: размер кода на `step` пунктов крупнее или мельче (`None` -
     /// как у интерфейса, Ctrl+0); сразу на экране и в файле настроек. Интерфейс не меняется.
     pub(crate) fn zoom_code(&mut self, step: Option<i32>) {
-        let now = self.settings.code_size();
-        let ui = (self.settings.zoom * paint::FONT_SIZE).round();
+        let now = self.chrome.settings.code_size();
+        let ui = (self.chrome.settings.zoom * paint::FONT_SIZE).round();
         let size = step.map_or(ui, |step| code_size(now, step));
         if size == now.round() && step.is_some() {
             return;
         }
-        self.settings.code_size = Some(size);
-        self.painter.set_code_zoom(self.settings.code_zoom());
+        self.chrome.settings.code_size = Some(size);
+        self.painter.set_code_zoom(self.chrome.settings.code_zoom());
         self.say(Phrase::CodeSizeIs(&size).to_string());
         self.store("code_size".into(), size.to_string());
         self.redraw();
@@ -403,8 +416,10 @@ impl App {
         if self.busy.has(Work::Connecting) {
             return;
         }
-        let root = self.has_project().then(|| self.tree.root().to_owned());
-        let (gitlab, proxy) = (self.settings.gitlab.clone(), self.proxy.clone());
+        let root = self
+            .has_project()
+            .then(|| self.files.tree().root().to_owned());
+        let (gitlab, proxy) = (self.chrome.settings.gitlab.clone(), self.proxy.clone());
         self.begin(Work::Connecting);
         proxy.spawn(move || {
             let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
@@ -415,12 +430,12 @@ impl App {
     /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
     pub(crate) fn configure(&mut self, index: usize) {
         let text = self.tabs[index].buffer().snapshot().text();
-        if text == self.setup.applied {
+        if text == self.chrome.setup.applied {
             return;
         }
         let (settings, problems) = settings::parse(&text);
         self.adopt(settings, problems);
-        self.setup.applied = text;
+        self.chrome.setup.applied = text;
     }
 }
 
@@ -456,31 +471,31 @@ mod tests {
         use crate::paint::Target;
         let (mut app, _events) = crate::app::tests::headless();
         app.setup_shortcut(false);
-        assert!(app.setup.shown.is_some());
+        assert!(app.chrome.setup.shown.is_some());
         app.setup_shortcut(false);
-        assert!(app.setup.shown.is_none());
+        assert!(app.chrome.setup.shown.is_none());
         app.open_setup(0);
         app.setup_key(&Key::Named(NamedKey::Escape));
-        assert!(app.setup.shown.is_none());
+        assert!(app.chrome.setup.shown.is_none());
         for spot in [Spot::Close, Spot::Outside] {
             app.open_setup(0);
-            app.mouse.hot = Target::Form(spot);
+            app.mouse.set_hot(Target::Form(spot));
             app.setup_click();
-            assert!(app.setup.shown.is_none());
+            assert!(app.chrome.setup.shown.is_none());
         }
         // Кнопка "Настройки" открывает модалку; повторный щелчок по ней приходится на
         // затемнение над ней и закрывает модалку вместе с запомненным местом.
-        app.mouse.hot = Target::Footer;
+        app.mouse.set_hot(Target::Footer);
         app.toggling(App::pick);
-        assert!(app.setup.shown.is_some() && app.opener.is_some());
-        app.mouse.hot = Target::Form(Spot::Outside);
+        assert!(app.chrome.setup.shown.is_some() && app.chrome.opener.is_some());
+        app.mouse.set_hot(Target::Form(Spot::Outside));
         app.toggling(App::setup_click);
-        assert!(app.setup.shown.is_none() && app.opener.is_none());
+        assert!(app.chrome.setup.shown.is_none() && app.chrome.opener.is_none());
         // Нажатие в самой модалке её не закрывает.
         app.open_setup(0);
-        app.mouse.hot = Target::Form(Spot::Section(1));
+        app.mouse.set_hot(Target::Form(Spot::Section(1)));
         app.setup_click();
-        assert_eq!(app.setup.shown.map(|(section, _)| section), Some(1));
+        assert_eq!(app.chrome.setup.shown.map(|(section, _)| section), Some(1));
     }
 
     #[test]
@@ -494,7 +509,7 @@ mod tests {
             |app| app.setup_shortcut(false),
             |app| app.setup_key(&Key::Named(NamedKey::Escape)),
             |app| {
-                app.mouse.hot = Target::Form(Spot::Close);
+                app.mouse.set_hot(Target::Form(Spot::Close));
                 app.setup_click();
             },
         ];
@@ -503,11 +518,11 @@ mod tests {
             app.edit(Ask::Gitlab, format!("git{number}.example"));
             close(&mut app);
             assert!(
-                app.setup.shown.is_none() && app.find.prompt.is_none(),
+                app.chrome.setup.shown.is_none() && app.find.prompt().is_none(),
                 "путь {number}"
             );
             assert_eq!(
-                app.setup.pending.pop(),
+                app.chrome.setup.pending.pop(),
                 Some(("gitlab".into(), format!("git{number}.example"))),
                 "путь {number}"
             );

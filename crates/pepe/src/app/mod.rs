@@ -26,7 +26,7 @@ use crate::{
     editor::frame,
     files::save_and_close,
     infra::{clipboard::Clipboard, proxy::Closed},
-    paint::{self, Zone},
+    paint::Zone,
     project::{self, session},
 };
 use frame::{BAR_HOLD, caret};
@@ -50,10 +50,7 @@ impl App {
             Err(failed) => Event::Failed(failed),
         });
         match crate::platform::Watcher::start(proxy) {
-            Ok(mut watcher) => {
-                watcher.watch(self.tree.root());
-                self.watcher = Some(watcher);
-            }
+            Ok(watcher) => self.files.start_watching(watcher),
             Err(error) => log!("слежка за диском не запущена: {error}"),
         }
         // Значок заголовка - установленный значок приложения из темы значков пользователя.
@@ -95,37 +92,34 @@ impl App {
     /// о слове, подсказка под указателем); возвращает ближайший оставшийся: к нему цикл событий проснётся.
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
-        if self.hint.linger_at.is_some_and(|at| at <= now) {
-            self.hint.linger_at = None;
+        if self.lang.linger_due(now) {
             self.lingered();
         }
-        let (ripe, check) = self.checks.ripe(now);
+        let (ripe, check) = self.lang.ripe_checks(now);
         if !ripe.is_empty() {
             self.check_due(ripe);
         }
-        if self.find.grep.due.is_some_and(|at| at <= now) {
-            self.find.grep.due = None;
+        if self.find.grep_due(now) {
             self.grep_due();
         }
-        if self.talk.retext_at.is_some_and(|at| at <= now) {
+        if self.talk.retext_at().is_some_and(|at| at <= now) {
             self.retext();
         }
-        if self.tip_due.is_some_and(|at| at <= now) {
-            self.tip_due = None;
+        if self.mouse.tip_ripe(now) {
             self.redraw();
         }
         let told = self.settle_servers(now);
         let unfold = self.unfold_due(now);
         let hint = self.told_due(now);
 
-        (self.hint.linger_at.into_iter())
+        (self.lang.linger_at().into_iter())
             .chain(hint)
             .chain(check)
             .chain(told)
-            .chain(self.find.grep.due)
-            .chain(self.talk.retext_at)
+            .chain(self.find.grep().due)
+            .chain(self.talk.retext_at())
             .chain(unfold)
-            .chain(self.tip_due)
+            .chain(self.mouse.tip_due_at())
             .min()
     }
 
@@ -183,7 +177,7 @@ impl App {
             .map(|editor| editor.buffer().path().to_owned());
         log!(
             "событие пропущено: проект {}, файл {}",
-            self.tree.root().display(),
+            self.files.tree().root().display(),
             file.map_or("нет".into(), |file| file.display().to_string())
         );
         // Паника внутри спасения не мешает остальному.
@@ -200,39 +194,23 @@ impl App {
     }
 
     fn on_user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
-        self.session.touched = true;
+        self.session.touch();
         let done = finished(&event);
         if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
         }
-        if done == Some(Work::Saving) && !self.setup.pending.is_empty() {
-            let pending = std::mem::take(&mut self.setup.pending);
-            self.store_all(pending);
+        if done == Some(Work::Saving) {
+            self.store_pending();
         }
         match event {
             Event::Loaded(Ok(buffer)) => self.show(buffer),
-            Event::Listed(dir, Ok(entries), _) => {
-                // Каталог свернули, пока он читался: дерево не изменилось.
-                let Some(unread) = self.tree.list(&dir, entries) else {
-                    return;
-                };
-                for dir in unread {
-                    self.list(dir, true);
-                }
-                // Показанный каталог отслеживается: его изменения сразу попадают в дерево.
-                self.watch(&dir);
-                self.unfold();
-                // Строк могло стать меньше, чем над областью просмотра дерева.
-                self.tree_glide.stop();
-                self.tree.scroll(0.0, self.tree_page());
-                self.seek_in_tree();
-            }
+            Event::Listed(dir, Ok(entries), _) => self.dir_listed(dir, entries),
             Event::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
             Event::Listed(_, Err(message), _) | Event::Failed(message) => {
                 return self.fail(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
-            Event::Recent(recent) => self.session.recent = recent,
+            Event::Recent(recent) => self.session.recent_read(recent),
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Ranked(id, files) => return self.ranked(id, files),
@@ -245,7 +223,7 @@ impl App {
             Event::Resumed(resume) => return self.resume(resume),
             Event::Tuned(written) => {
                 self.tuned(written);
-                if let Some(only) = self.setup.save_after.take() {
+                if let Some(only) = self.chrome.take_save_after() {
                     self.follow(Next::Save(only), event_loop);
                 }
                 return;
@@ -262,19 +240,17 @@ impl App {
             Event::Branches(names) => return self.branched(names),
             Event::Heads(head, locals) => return self.headed(head, locals),
             Event::Switched(switched) => return self.switched(switched),
-            Event::Step(step) => self.review.viewing = self.review.viewing.map(|_| step),
+            Event::Step(step) => self.review.step(step),
             Event::Viewed(Ok((root, base, label))) => {
-                self.review.viewing = None;
+                self.review.viewed();
                 self.redraw();
                 return self.launch(root, base, Some(label));
             }
             Event::Viewed(Err(error)) => {
-                self.review.viewing = None;
+                self.review.viewed();
                 return self.fail(error);
             }
-            Event::Connected(report) => {
-                self.setup.report = report.lines().map(str::to_owned).collect()
-            }
+            Event::Connected(report) => self.chrome.connections_reported(&report),
             Event::Reviewed(hits) => return self.reviewed(hits),
             Event::Changed(path, lines) => return self.marked(path, lines),
             Event::Stamped(path, stamp) => return self.stamped(path, stamp),
@@ -320,7 +296,7 @@ impl App {
     }
 
     fn on_exiting(&mut self) {
-        self.session.chooser.close();
+        self.session.close_chooser();
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }
@@ -342,19 +318,13 @@ impl App {
     fn on_about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.keep(session::Keep::Later);
         // Отложенная проверка состояния будит цикл один раз, когда выйдет её срок.
-        let due = self
-            .session
-            .keep_due
-            .then(|| self.session.kept_at + session::KEEP);
+        let due = self.session.keep_due();
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
-        self.busy.since = match self.busy.is_empty() {
-            true => None,
-            false => self.busy.since.or(Some(Instant::now())),
-        };
+        self.busy.mark_start();
         let spin = self.spin();
         if let (Some((frame, _)), Some(surface)) = (spin, &self.surface)
-            && self.busy.spun != Some(frame)
+            && self.busy.spun() != Some(frame)
         {
             surface.window().request_redraw();
         }
@@ -363,7 +333,7 @@ impl App {
         let shown = self.shown_tab();
         let frame = shown.and_then(|editor| self.frame_now(editor.buffer().path()));
         if let (Some((frame, _)), Some(surface)) = (frame, &self.surface)
-            && self.shown_frame != Some(frame)
+            && self.viewers.frame_due(frame)
         {
             surface.window().request_redraw();
         }
@@ -374,8 +344,8 @@ impl App {
         let text = self
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());
-        let fade = (self.scrolled.filter(|_| text))
-            .filter(|_| !self.mouse.hovered && self.mouse.grabbed.is_none())
+        let fade = (self.tabs.scrolled().filter(|_| text))
+            .filter(|_| !self.mouse.hovered() && self.mouse.grabbed().is_none())
             .map(|at| at + BAR_HOLD);
         let drawn = self.caret_drawn();
         let shown = drawn && caret(self.focused, now - self.blinked);
@@ -390,7 +360,9 @@ impl App {
     }
 
     fn on_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        self.session.touched |= event != WindowEvent::RedrawRequested;
+        if event != WindowEvent::RedrawRequested {
+            self.session.touch();
+        }
         // Нажатие клавиши или кнопки и колесо гасят подсказку о переходе.
         let pressed = match &event {
             WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed,
@@ -432,7 +404,7 @@ impl App {
                 self.key(event, event_loop);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.mouse.modifiers = modifiers.state();
+                self.mouse.modifiers_changed(modifiers.state());
                 self.point_link();
             }
             WindowEvent::Focused(focused) => {
@@ -443,7 +415,7 @@ impl App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.mouse.pane_sizing {
+                if self.mouse.pane_sizing() {
                     self.pull_panes(position.x);
                 }
                 if self.surface.is_none() {
@@ -451,14 +423,14 @@ impl App {
                 }
                 self.pull_borders(position);
                 self.head_pull(position);
-                self.mouse.window = position;
+                self.mouse.moved_to(position);
                 self.hush_moved();
                 self.point();
                 self.pull_tab();
                 self.pull_tree();
-                if let Some(grip) = self.mouse.grabbed {
+                if let Some(grip) = self.mouse.grabbed() {
                     self.pull(grip);
-                } else if !self.mouse.dragging {
+                } else if !self.mouse.dragging() {
                     self.hover(self.over_bar());
                     self.aim();
                     self.point_link();
@@ -479,15 +451,15 @@ impl App {
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
                 // Указатель вне окна: после кадра под ним ничего нет.
-                self.mouse.window = winit::dpi::PhysicalPosition::new(-1.0, -1.0);
+                self.mouse
+                    .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
                 self.cancel_tab_drag();
                 self.cancel_tree_drag();
                 self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
-                if self.mouse.hot != paint::Target::Nothing {
-                    (self.mouse.zone, self.mouse.hot) = (Zone::Pane, paint::Target::Nothing);
-                    self.painter.hover(self.mouse.hot);
+                if self.mouse.forget_hot() {
+                    self.painter.hover(self.mouse.hot());
                     self.redraw();
                 }
             }
@@ -501,9 +473,9 @@ impl App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.mouse.zone == Zone::Other => {
+            } if self.mouse.zone() == Zone::Other => {
                 self.refocus(event_loop);
-                if self.mouse.zone != Zone::Other {
+                if self.mouse.zone() != Zone::Other {
                     self.right_press();
                 }
             }
@@ -576,8 +548,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         settings,
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| Closed)),
     );
-    app.review.base = base;
-    app.review.label = label;
+    app.review.start(base, label);
     app.notice = problems.into_iter().next();
     if let Some(root) = root {
         app.switch_project(root);
@@ -598,9 +569,7 @@ pub(crate) mod tests {
     use super::*;
 
     use pepe_core::Buffer;
-    use pepe_core::Cursor;
     use pepe_core::Editor;
-    use pepe_core::Tree;
 
     /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
     pub(crate) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
@@ -623,7 +592,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn text(app: &App) -> String {
-        let buffer = app.tabs[app.active].buffer();
+        let buffer = app.tabs[app.tabs.active()].buffer();
         (0..buffer.line_count())
             .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned())
             .collect::<Vec<_>>()
@@ -647,42 +616,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn project_switch_forgets_search_and_files() {
-        let (mut app, _events) = headless();
-        let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
-        app.tree = Tree::new(old.clone());
-        app.files(&old, vec!["a.php".into()], false);
-        assert_eq!(app.find.files.len(), 1);
-        app.find.listing = true;
-        let start = Cursor { line: 0, column: 0 };
-        app.find.peek_at = Some((old.join("a.php"), start, start));
-        let ranked = app.find.ranked;
-        app.find.forget_project();
-        app.tree = Tree::new(new.clone());
-        assert!(app.find.files.is_empty() && app.find.hits.is_empty());
-        assert!(!app.find.listing && app.find.peek_at.is_none());
-        assert!(app.find.ranked > ranked);
-        // Список прежнего проекта, дочитанный после смены, отбрасывается.
-        app.files(&old, vec!["a.php".into()], false);
-        assert!(app.find.files.is_empty());
-        app.files(&new, vec!["b.php".into()], false);
-        assert_eq!(*app.find.files, ["b.php"]);
-    }
-
-    #[test]
     fn preview_is_parsed_only_when_shown() {
         let (mut app, _events) = with_tab("shown.md", "# a");
         let path = app.tabs[0].buffer().path().to_owned();
-        app.preview_shown = false;
+        app.viewers.set_preview(false);
         app.text_changed(0);
         assert!(
-            app.known
-                .get(&path)
+            app.lang
+                .known(&path)
                 .is_none_or(|parsed| parsed.preview_asked.is_none())
         );
-        app.preview_shown = true;
+        app.viewers.set_preview(true);
         app.ask_preview();
         let revision = app.tabs[0].buffer().revision();
-        assert_eq!(app.known[&path].preview_asked, Some(revision));
+        assert_eq!(app.lang.known(&path).unwrap().preview_asked, Some(revision));
     }
 }

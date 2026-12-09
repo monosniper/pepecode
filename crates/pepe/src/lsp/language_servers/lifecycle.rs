@@ -27,7 +27,7 @@ impl App {
     pub(crate) fn warm(&mut self, language: Language) {
         let module = language.module();
         if !self.has_project()
-            || !self.settings.languages[module]
+            || !self.chrome.settings().languages[module]
             || self.lsp.providing.contains(&module)
             || self.lsp.held.contains(&module)
         {
@@ -37,7 +37,10 @@ impl App {
             return self.serve(&command, module);
         }
         self.lsp.providing.insert(module);
-        let (custom, proxy) = (self.settings.servers[module].clone(), self.proxy.clone());
+        let (custom, proxy) = (
+            self.chrome.settings().servers[module].clone(),
+            self.proxy.clone(),
+        );
         self.begin(Work::Providing);
         proxy.spawn(move || Event::Provided(module, lsp::provide(module, &custom)));
     }
@@ -59,7 +62,7 @@ impl App {
                 self.serve(&command, module);
                 // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан;
                 // после правки - о месте курсора.
-                let shown = (self.tabs.get(self.active))
+                let shown = (self.tabs.get(self.tabs.active()))
                     .map(|editor| (editor.buffer().path(), editor.buffer().revision()));
                 let wish = (self.lsp.wish)
                     .take_if(|(.., (file, _))| shown.is_some_and(|(path, _)| path == file));
@@ -84,14 +87,14 @@ impl App {
     pub(crate) fn serve(&mut self, command: &[std::ffi::OsString], module: usize) {
         if command.is_empty()
             || self.lsp.services.contains_key(command)
-            || !self.settings.languages[module]
+            || !self.chrome.settings().languages[module]
         {
             return;
         }
-        let root = self.tree.root();
+        let root = self.files.tree().root();
         // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
         // сборки и процедурные макросы.
-        let options = match (module == Language::Rust.module(), &self.review.base) {
+        let options = match (module == Language::Rust.module(), self.review.base()) {
             (true, Some(_)) => json!({
                 "cargo": {"buildScripts": {"enable": false}},
                 "procMacro": {"enable": false},
@@ -189,8 +192,7 @@ impl App {
     /// Забывает ошибки сервера с номером запуска `id` и вопросы об интерфейсах без ответа:
     /// их зададут снова.
     fn unserve(&mut self, id: u64) {
-        self.defs.parents.retain(|_, parent| parent.is_some());
-        let files = self.problems.served.remove(&id).unwrap_or_default();
+        let files = self.lang.unserve(id);
         self.remerge_many(files.keys().map(PathBuf::as_path));
     }
 
@@ -198,9 +200,7 @@ impl App {
     pub(crate) fn stop_servers(&mut self) {
         self.lsp.services.clear();
         self.lsp.held.clear();
-        self.defs.parents.retain(|_, parent| parent.is_some());
-        self.defs.declared.clear();
-        self.problems.served.clear();
+        self.lang.unserve_all();
         self.remerge_all();
         self.rest();
     }
@@ -217,11 +217,9 @@ impl App {
             }
             service.wanted.take_if(|question| question.file == file);
         }
-        for served in self.problems.served.values_mut() {
-            served.remove(file);
-        }
+        self.lang.unserve_file(file);
         self.remerge(file);
-        self.problems.tip = None;
+        self.lang.hide_problem_tip();
         self.rest();
     }
 
@@ -258,7 +256,7 @@ mod tests {
     #[test]
     fn server_that_stops_at_once_waits_for_ctrl_b() {
         let (mut app, events) = crate::app::tests::with_tab("stops.php", "<?php\n");
-        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         let command: lsp::Program = vec!["true".into()];
         app.lsp.provided.insert(php, command.clone());
@@ -277,7 +275,7 @@ mod tests {
     #[test]
     fn server_refusing_to_start_waits_for_ctrl_b() {
         let (mut app, _events) = crate::app::tests::with_tab("refuses.php", "<?php\n");
-        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         let command: lsp::Program = vec!["cat".into()];
         app.lsp.provided.insert(php, command.clone());
@@ -295,10 +293,10 @@ mod tests {
     #[test]
     fn failed_preparation_waits_for_ctrl_b() {
         let (mut app, _events) = crate::app::tests::with_tab("failed.php", "<?php\n");
-        app.tree = pepe_core::Tree::new(std::env::temp_dir());
+        app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         // Своя команда: подготовка ничего не ставит.
-        app.settings.servers[php] = "true".into();
+        app.chrome.settings_mut().servers[php] = "true".into();
         app.provided(php, Err("нет сети".into()));
         app.warm(Language::Php);
         assert!(app.lsp.providing.is_empty());

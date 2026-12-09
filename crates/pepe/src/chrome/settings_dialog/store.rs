@@ -16,19 +16,27 @@ impl App {
         self.store_all(vec![(key, value)]);
     }
 
+    /// Запись вкладок кончилась: ждавшие её значения настроек пишутся.
+    pub(crate) fn store_pending(&mut self) {
+        if !self.chrome.setup.pending.is_empty() {
+            let pending = std::mem::take(&mut self.chrome.setup.pending);
+            self.store_all(pending);
+        }
+    }
+
     /// Записывает несколько значений в файл настроек одной записью.
     pub(crate) fn store_all(&mut self, values: Vec<(String, String)>) {
         // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
         // или затёрла бы записанное вкладкой. Значения ждут её конца.
         if self.busy.has(Work::Tuning) || self.busy.has(Work::Saving) {
-            return self.setup.pending.extend(values);
+            return self.chrome.setup.pending.extend(values);
         }
         let Some(path) = settings::path() else {
             return self.fail(t(Text::NoSettingsDir).into());
         };
         let proxy = self.proxy.clone();
         self.begin(Work::Tuning);
-        self.setup.tuner = Some(crate::infra::guard::spawn(
+        self.chrome.setup.tuner = Some(crate::infra::guard::spawn(
             "запись настроек",
             move || {
                 let written = write_settings(&path, &values);
@@ -40,10 +48,10 @@ impl App {
 
     /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.
     pub(crate) fn finish_tuning(&mut self) {
-        if let Some(tuner) = self.setup.tuner.take() {
+        if let Some(tuner) = self.chrome.setup.tuner.take() {
             let _ = tuner.join();
         }
-        let pending = std::mem::take(&mut self.setup.pending);
+        let pending = std::mem::take(&mut self.chrome.setup.pending);
         if let (false, Some(path)) = (pending.is_empty(), settings::path())
             && let Err(error) = write_settings(&path, &pending)
         {
@@ -53,7 +61,7 @@ impl App {
 
     /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
     pub(crate) fn tuned(&mut self, written: Result<String, String>) {
-        let pending = std::mem::take(&mut self.setup.pending);
+        let pending = std::mem::take(&mut self.chrome.setup.pending);
         if !pending.is_empty() {
             self.store_all(pending);
         }
@@ -61,7 +69,7 @@ impl App {
             Ok(text) => {
                 let (settings, problems) = settings::parse(&text);
                 self.adopt(settings, problems);
-                self.setup.applied = text;
+                self.chrome.setup.applied = text;
                 let tab = settings::path().and_then(|path| self.tab_of(&path));
                 if let Some(index) = tab {
                     self.recheck(index);
@@ -74,25 +82,27 @@ impl App {
     /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
     /// показывается в строке статуса.
     pub(crate) fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
-        let checks = (self.settings.checks.clone(), self.settings.whole_project);
-        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
-        let languages = self.settings.languages;
+        let checks = (
+            self.chrome.settings.checks.clone(),
+            self.chrome.settings.whole_project,
+        );
+        let servers = std::mem::replace(&mut self.chrome.settings, settings.clone()).servers;
+        let languages = self.chrome.settings.languages;
         // Проверки или их область сменились: замечания собираются заново.
         if checks != (settings.checks.clone(), settings.whole_project) {
-            self.checks.checked.clear();
+            self.lang.forget_checked();
             self.remerge_all();
             self.check_scope();
         }
         self.painter.set_theme(settings.theme);
-        if self.setup.shown.is_some() {
+        if self.chrome.setup.shown.is_some() {
             self.card_styles();
         }
         self.split.zoom = settings.zoom;
-        self.painter.set_code_zoom(self.settings.code_zoom());
+        self.painter.set_code_zoom(self.chrome.settings.code_zoom());
         // Модуль со сменённой командой сервера готовит её заново.
         let forgotten = servers != settings.servers;
-        (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
-        (self.lsp.held).retain(|&module| servers[module] == settings.servers[module]);
+        self.lsp.commands_changed(&servers, &settings.servers);
         let retired = self.retire(&settings.languages);
         if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
@@ -149,13 +159,13 @@ mod tests {
     fn changed_server_command_keeps_other_languages() {
         let (mut app, _events) = crate::app::tests::headless();
         let (php, rust) = (Language::Php.module(), Language::Rust.module());
-        app.lsp.provided.insert(php, vec!["phpantom".into()]);
-        app.lsp.provided.insert(rust, vec!["rust-analyzer".into()]);
-        let mut settings = app.settings.clone();
+        app.lsp.provide(php, vec!["phpantom".into()]);
+        app.lsp.provide(rust, vec!["rust-analyzer".into()]);
+        let mut settings = app.chrome.settings.clone();
         settings.servers[rust] = "ra-custom".into();
         app.adopt(settings, Vec::new());
-        assert!(app.lsp.provided.contains_key(&php));
-        assert!(!app.lsp.provided.contains_key(&rust));
+        assert!(app.lsp.provided(php).is_some());
+        assert!(app.lsp.provided(rust).is_none());
     }
 
     #[test]
@@ -167,7 +177,7 @@ mod tests {
         app.notice = None;
         app.configure(0);
         assert_eq!(app.notice, None);
-        app.setup.applied.clear();
+        app.chrome.setup.applied.clear();
         app.configure(0);
         assert!(app.notice.is_some());
     }

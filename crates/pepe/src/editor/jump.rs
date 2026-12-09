@@ -16,13 +16,13 @@ const HISTORY: usize = 100;
 #[derive(Default)]
 pub(crate) struct History {
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
-    pub(crate) back: Vec<(PathBuf, Cursor)>,
-    pub(crate) forward: Vec<(PathBuf, Cursor)>,
+    pub(super) back: Vec<(PathBuf, Cursor)>,
+    pub(super) forward: Vec<(PathBuf, Cursor)>,
     /// Файлы, которые открываются переходом по истории или из сеанса: их показ в историю
     /// не записывается.
-    pub(crate) untraced: HashSet<PathBuf>,
+    pub(super) untraced: HashSet<PathBuf>,
     /// Место, на которое курсор встанет после открытия файла.
-    pub(crate) landing: Option<Landing>,
+    pub(super) landing: Option<Landing>,
 }
 
 /// Файл и место в нём; позиция в строке от языкового сервера - в единицах UTF-16.
@@ -122,7 +122,7 @@ impl App {
             cursor,
             utf16: how.utf16,
         });
-        self.panes.aside = how.aside.then(|| path.clone());
+        self.tabs.panes.aside = how.aside.then(|| path.clone());
         self.focus(false);
         match self.tab_of(&path) {
             Some(index) => {
@@ -144,7 +144,7 @@ impl App {
 
     /// Ставит курсор на место, ради которого открывали показанный файл.
     pub(crate) fn land(&mut self) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.list.get(self.tabs.active) else {
             return;
         };
         let shown = editor.buffer().path();
@@ -176,7 +176,9 @@ impl App {
         }
         // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:
         // у самого края его не видно в окружении.
-        if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(self.active)) {
+        if let (Some(surface), Some(editor)) =
+            (&self.surface, self.tabs.list.get_mut(self.tabs.active))
+        {
             let page = crate::editor::layout::rows(surface.window(), self.split) as f64;
             let row = editor.row_of(editor.cursor().line) as f64;
             let edge = (page / 4.0).floor();
@@ -205,7 +207,7 @@ impl App {
     pub(crate) fn travel(&mut self, backward: bool) {
         let here = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active)
             .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
         let Some((path, cursor)) = self.history.step(backward, here) else {
             return;
@@ -277,7 +279,10 @@ mod tests {
     #[test]
     fn travel_to_closed_file_and_back() {
         let (mut app, _events) = with_tab("here.txt", "x\n");
-        let here = (app.tabs[0].buffer().path().to_owned(), app.tabs[0].cursor());
+        let here = (
+            app.tabs.list[0].buffer().path().to_owned(),
+            app.tabs.list[0].cursor(),
+        );
         let far = read("far.txt");
         let there = (far.path().to_owned(), Cursor { line: 1, column: 0 });
         app.history.back.push(there.clone());
@@ -286,7 +291,7 @@ mod tests {
         assert_eq!(app.history.forward, vec![here.clone()]);
         assert!(app.history.back.is_empty());
         app.travel(false);
-        assert_eq!(app.active, 0);
+        assert_eq!(app.tabs.active, 0);
         assert_eq!(app.history.back, vec![there]);
         assert!(app.history.forward.is_empty());
     }
@@ -297,26 +302,26 @@ mod tests {
         let far = read("far.txt");
         let path = far.path().to_owned();
         app.go_aside(path.clone(), Some(Cursor { line: 2, column: 0 }), false);
-        assert!(app.panes.aside.is_some() && app.history.landing.is_some());
+        assert!(app.tabs.panes.aside.is_some() && app.history.landing.is_some());
         // Тот же файл открыт из дерева, пока прежний переход ещё читается.
         app.open_file(path.clone());
-        assert!(app.panes.aside.is_none() && app.history.landing.is_none());
+        assert!(app.tabs.panes.aside.is_none() && app.history.landing.is_none());
         app.show(far);
-        assert_eq!(app.tabs[app.active].cursor().line, 0);
-        assert!(!app.browsing);
+        assert_eq!(app.tabs.list[app.tabs.active].cursor().line, 0);
+        assert!(!app.files.browsing());
     }
 
     #[test]
     fn changed_line_hop_is_a_jump_back_and_forth() {
         let (mut app, _events) = with_tab("hop.txt", "a\nb\nc\nd\n");
-        let path = app.tabs[0].buffer().path().to_owned();
-        app.known.entry(path).or_default().changes = std::sync::Arc::new(vec![2]);
+        let path = app.tabs.list[0].buffer().path().to_owned();
+        app.lang.known_entry(path).changes = std::sync::Arc::new(vec![2]);
         app.hop(1);
-        assert_eq!(app.tabs[0].cursor().line, 2);
+        assert_eq!(app.tabs.list[0].cursor().line, 2);
         app.travel(true);
-        assert_eq!(app.tabs[0].cursor().line, 0);
+        assert_eq!(app.tabs.list[0].cursor().line, 0);
         app.travel(false);
-        assert_eq!(app.tabs[0].cursor().line, 2);
+        assert_eq!(app.tabs.list[0].cursor().line, 2);
     }
 
     #[test]
@@ -335,7 +340,7 @@ mod tests {
         });
         app.show(a);
         app.show(b);
-        assert_eq!(app.active, 0);
+        assert_eq!(app.tabs.active, 0);
         assert!(app.history.back.is_empty());
     }
 
@@ -360,8 +365,13 @@ mod tests {
         app.show(c);
         app.show(b);
         app.show(a);
-        let tabs: Vec<_> = app.tabs.iter().map(|tab| tab.buffer().path()).collect();
+        let tabs: Vec<_> = app
+            .tabs
+            .list
+            .iter()
+            .map(|tab| tab.buffer().path())
+            .collect();
         assert_eq!(tabs, paths);
-        assert_eq!(app.active, 1);
+        assert_eq!(app.tabs.active, 1);
     }
 }

@@ -177,7 +177,7 @@ fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
 impl App {
     /// Подписывается на изменения каталога `dir`.
     pub(crate) fn watch(&mut self, dir: &Path) {
-        if let Some(watcher) = &mut self.watcher {
+        if let Some(watcher) = &mut self.files.watcher {
             watcher.watch(dir);
         }
     }
@@ -185,12 +185,12 @@ impl App {
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
     /// открытых вкладок.
     pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
-        let Some(watcher) = &mut self.watcher else {
+        let Some(watcher) = &mut self.files.watcher else {
             return;
         };
         let shown = |dir: &Path| {
-            dir == self.tree.root()
-                || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
+            dir == self.files.tree.root()
+                || (self.files.tree.nodes().iter()).any(|node| node.open && node.path == dir)
                 || (self.tabs.iter()).any(|editor| editor.buffer().path().parent() == Some(dir))
         };
         for dir in dirs.iter().filter(|dir| !shown(dir)) {
@@ -207,7 +207,7 @@ impl App {
         let mut sorted = sort_out(changes, |path| writing.contains_key(path));
         sorted.scope |= lost;
         let declared: Vec<PathBuf> = match lost {
-            true => self.defs.declared.keys().cloned().collect(),
+            true => self.lang.declared_files(),
             false => sorted.tabs.clone(),
         };
         self.forget_declared(declared.iter().map(PathBuf::as_path));
@@ -223,11 +223,11 @@ impl App {
             return;
         }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
-        self.find.grep.mark_stale();
+        self.find.mark_stale();
         // Свои проверки: изменившиеся файлы, а при появлении, пропаже файла или смене индекса
         // git в области изменённых файлов - вся область.
-        if !self.settings.checks.is_empty() {
-            if sorted.scope && !self.settings.whole_project {
+        if !self.chrome.settings().checks.is_empty() {
+            if sorted.scope && !self.chrome.settings().whole_project {
                 self.check_scope();
             } else {
                 // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
@@ -248,9 +248,9 @@ impl App {
         }
         // Показанные каталоги дерева: корень и раскрытые. Перечитывается показанный каталог,
         // в котором путь появился или пропал.
-        let shown: HashSet<&Path> = std::iter::once(self.tree.root())
+        let shown: HashSet<&Path> = std::iter::once(self.files.tree.root())
             .chain(
-                (self.tree.nodes().iter())
+                (self.files.tree.nodes().iter())
                     .filter(|node| node.open)
                     .map(|node| node.path.as_path()),
             )
@@ -278,7 +278,7 @@ impl App {
             .filter(|editor| {
                 let path = editor.buffer().path();
                 (editor.buffer().is_supported() || !ViewKind::of(path).edits_text())
-                    && !self.talk.chats.contains_key(path)
+                    && !self.talk.has_chat(path)
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();
@@ -368,7 +368,7 @@ impl App {
             return;
         };
         let focus = Focus::Button(question.focus(self.file_ops.answer_at));
-        let shift = self.mouse.modifiers.shift_key();
+        let shift = self.mouse.modifiers().shift_key();
         let shape = (0, question.buttons.len(), None);
         match crate::chrome::modal::key(focus, key, shift, shape) {
             Act::Moved(Focus::Button(button)) => self.file_ops.answer_at = Some(button),
@@ -380,7 +380,7 @@ impl App {
 
     /// Нажата кнопка `button` вопроса о файле показанной вкладки.
     pub(crate) fn answer(&mut self, button: usize, event_loop: &ActiveEventLoop) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
         let path = editor.buffer().path().to_owned();

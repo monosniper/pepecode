@@ -14,16 +14,18 @@ impl App {
     /// Стили подсветки для экрана настроек: карточка - фон темы и образец кода цветами стиля.
     /// Собираются на смену темы, а не на каждый кадр экрана.
     pub(super) fn card_styles(&mut self) {
-        let now = &self.settings;
-        if (self.setup.style_cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
+        let now = &self.chrome.settings;
+        if (self.chrome.setup.style_cards.as_ref())
+            .is_none_or(|(theme, _)| *theme != now.theme_name)
+        {
             let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-            self.setup.style_cards = Some((now.theme_name.clone(), cards));
+            self.chrome.setup.style_cards = Some((now.theme_name.clone(), cards));
         }
     }
 
     /// Строки раздела `section` с нынешними значениями.
     pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<Act>> {
-        let now = &self.settings;
+        let now = &self.chrome.settings;
         let row = |label: &str, caption: &str, control, act| Field {
             label: label.to_owned(),
             caption: caption.to_owned(),
@@ -73,7 +75,7 @@ impl App {
                     });
                 let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
                 let size = (now.zoom * paint::FONT_SIZE).round();
-                let palettes = (self.setup.style_cards.as_ref())
+                let palettes = (self.chrome.setup.style_cards.as_ref())
                     .filter(|(theme, _)| *theme == now.theme_name)
                     .map_or_else(Vec::new, |(_, cards)| cards.clone());
                 let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
@@ -116,7 +118,7 @@ impl App {
             LANGUAGES => {
                 let switch = |module: usize| {
                     let on = now.languages[module];
-                    let state = language_state(&self.lsp, module, on);
+                    let state = self.lsp.language_state(module, on);
                     let name = Language::MODULES[module];
 
                     row(name, state, Control::Tile(on), Act::Language(module))
@@ -134,8 +136,10 @@ impl App {
             }
             CONNECTIONS => {
                 // Пока значение правится, в поле - набранное.
-                let editing =
-                    (self.find.prompt.as_ref()).filter(|prompt| prompt.ask == Ask::Gitlab);
+                let editing = self
+                    .find
+                    .prompt()
+                    .filter(|prompt| prompt.ask == Ask::Gitlab);
                 let host = match editing {
                     Some(prompt) => prompt.field.text.clone(),
                     None if now.gitlab.is_empty() => t(Text::NotSet).to_owned(),
@@ -156,9 +160,9 @@ impl App {
                         Act::Connectors,
                     ),
                 ];
-                if !self.setup.report.is_empty() {
+                if !self.chrome.setup.report.is_empty() {
                     rows.push(group(t(Text::Report), ""));
-                    rows.extend(self.setup.report.iter().map(|line| note(line)));
+                    rows.extend(self.chrome.setup.report.iter().map(|line| note(line)));
                 }
 
                 rows
@@ -215,23 +219,6 @@ impl App {
             }
             _ => Vec::new(),
         }
-    }
-}
-
-/// Подпись строки языка `module` на экране настроек: включён ли он (`on`) и что с его
-/// сервером.
-pub(super) fn language_state(
-    lsp: &crate::lsp::language_servers::Servers,
-    module: usize,
-    on: bool,
-) -> &'static str {
-    match (on, lsp.provided.get(&module)) {
-        (false, _) => t(Text::LanguageOff),
-        _ if !crate::lsp::has_server(module) => "",
-        _ if lsp.providing.contains(&module) => t(Text::PreparingServer),
-        (_, Some(command)) if command.is_empty() => t(Text::HighlightOnlyState),
-        (_, Some(command)) if lsp.services.contains_key(command) => t(Text::ServerRunning),
-        _ => t(Text::ServerWithFirstFile),
     }
 }
 
@@ -314,20 +301,5 @@ mod tests {
         );
         assert_eq!(script("./lint.sh"), Some("./lint.sh".into()));
         assert_eq!(script("phpcs --standard=x"), None);
-    }
-
-    #[test]
-    fn language_row_tells_what_its_server_is_doing() {
-        let php = Language::Php.module();
-        let mut lsp = crate::lsp::language_servers::Servers::default();
-        assert_eq!(language_state(&lsp, php, false), "выключен");
-        assert_eq!(language_state(&lsp, php, true), "сервер - с первым файлом");
-        lsp.providing.insert(php);
-        assert_eq!(language_state(&lsp, php, true), "готовлю сервер…");
-        lsp.providing.clear();
-        lsp.provided.insert(php, Vec::new());
-        assert_eq!(language_state(&lsp, php, true), "только подсветка");
-        let markdown = Language::Markdown.module();
-        assert_eq!(language_state(&lsp, markdown, true), "");
     }
 }

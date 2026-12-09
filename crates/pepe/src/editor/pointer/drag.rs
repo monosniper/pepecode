@@ -25,7 +25,9 @@ impl App {
             .at
             .y
             .clamp(0.0, text_height(surface.window(), self.split) - 1.0);
-        if let (Some(cursor), Some(editor)) = (self.pointed(y), self.tabs.get_mut(self.active)) {
+        if let (Some(cursor), Some(editor)) =
+            (self.pointed(y), self.tabs.list.get_mut(self.tabs.active))
+        {
             let select = true;
             if editor.apply(Command::Place { cursor, select }) {
                 self.blinked = Instant::now();
@@ -40,7 +42,7 @@ impl App {
     pub(crate) fn drag_speed(&mut self) -> (f64, f64) {
         let (Some(surface), Some(editor), true) = (
             &self.surface,
-            self.tabs.get(self.active),
+            self.tabs.list.get(self.tabs.active),
             self.mouse.dragging,
         ) else {
             return (0.0, 0.0);
@@ -62,8 +64,10 @@ impl App {
     /// Возвращает, нужен ли следующий кадр.
     pub(crate) fn drag_scroll(&mut self, now: Instant) -> bool {
         let (down, right) = self.drag_speed();
-        let (Some(editor), true) = (self.tabs.get_mut(self.active), (down, right) != (0.0, 0.0))
-        else {
+        let (Some(editor), true) = (
+            self.tabs.list.get_mut(self.tabs.active),
+            (down, right) != (0.0, 0.0),
+        ) else {
             self.mouse.dragged = None;
 
             return false;
@@ -75,7 +79,7 @@ impl App {
         let elapsed = (now - before).as_secs_f64().min(DRAG_STEP);
         let scrolled = editor.apply(Command::Scroll(down * elapsed));
 
-        self.slide(self.active, right * elapsed) | scrolled
+        self.slide(self.tabs.active, right * elapsed) | scrolled
     }
 }
 

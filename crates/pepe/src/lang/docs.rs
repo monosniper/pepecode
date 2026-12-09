@@ -65,7 +65,8 @@ impl App {
             Language::TypeScript,
             Language::Tsx,
         ];
-        let library = pepe_core::foreign(self.tabs[index].buffer().path(), self.tree.root());
+        let library =
+            pepe_core::foreign(self.tabs[index].buffer().path(), self.files.tree().root());
 
         library && (self.language(index)).is_some_and(|language| languages.contains(&language))
     }
@@ -77,10 +78,10 @@ impl App {
         if index >= self.tabs.len() || !self.documented(index) {
             return;
         }
-        let zoom = self.settings.code_zoom().to_bits();
+        let zoom = self.chrome.settings().code_zoom().to_bits();
         let editor = &mut self.tabs[index];
         let revision = editor.buffer().revision();
-        let known = self.known.entry(editor.buffer().path().to_owned());
+        let known = self.lang.known.entry(editor.buffer().path().to_owned());
         let docs = &mut known.or_default().docs;
         if docs.revision != Some(revision) {
             docs.blocks = Arc::new(blocks(editor.buffer()));
@@ -107,10 +108,11 @@ impl App {
     /// Щелчок по докблоку с первой строкой `line` или по его знаку: оформленный блок
     /// показывается исходным текстом, исходный - оформленным.
     pub(crate) fn toggle_doc(&mut self, line: usize) {
-        let Some(editor) = self.tabs.get(self.active) else {
+        let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
-        let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        let Some(docs) =
+            (self.lang.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
         else {
             return;
         };
@@ -136,17 +138,18 @@ impl App {
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
     pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
         let editor = self.shown_tab()?;
-        let docs = &self.known.get(editor.buffer().path())?.docs;
+        let docs = &self.lang.known.get(editor.buffer().path())?.docs;
 
-        (self.documented(self.active) && !docs.blocks.is_empty()).then_some(docs.raw)
+        (self.documented(self.tabs.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
     }
 
     /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
     pub(crate) fn show_docs_raw(&mut self, raw: bool) {
-        let Some(editor) = self.tabs.get_mut(self.active) else {
+        let Some(editor) = self.tabs.shown_mut() else {
             return;
         };
-        let Some(docs) = (self.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        let Some(docs) =
+            (self.lang.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
         else {
             return;
         };
@@ -166,7 +169,7 @@ impl App {
 mod tests {
     use std::path::PathBuf;
 
-    use pepe_core::{Cursor, Motion, Tree};
+    use pepe_core::{Cursor, Motion};
 
     use super::*;
     use crate::{
@@ -179,7 +182,7 @@ mod tests {
     /// Вкладка библиотечного файла (вне проекта) с оформленным докблоком строк 3-7.
     fn library() -> App {
         let (mut app, _events) = with_tab("lib.php", SOURCE);
-        app.tree = Tree::new(PathBuf::from("/project"));
+        app.files.open_project(PathBuf::from("/project"));
         app.lay_docs(0, 600, 1.0);
 
         app
@@ -197,7 +200,7 @@ mod tests {
         assert!(rendered(&app));
         assert_eq!(app.docs_shown_raw(), Some(false));
         assert!(
-            app.known[app.tabs[0].buffer().path()].docs.blocks[0]
+            app.lang.known[app.tabs[0].buffer().path()].docs.blocks[0]
                 .text
                 .contains("| Параметры: | `int $a` \u{2013} первый |")
         );
@@ -277,9 +280,10 @@ mod tests {
         let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
         let (mut app, _events) = with_tab("links.php", source);
         // Корень проекта - существующий каталог: в нём запускается языковой сервер.
-        app.tree = Tree::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        app.files
+            .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         app.lay_docs(0, 600, 1.0);
-        let block = app.known[app.tabs[0].buffer().path()].docs.blocks[0].clone();
+        let block = app.lang.known[app.tabs[0].buffer().path()].docs.blocks[0].clone();
         let editor = &app.tabs[0];
         let decor = paint::Decor {
             docs: Arc::new(vec![block]),
@@ -305,9 +309,9 @@ mod tests {
         assert_eq!(app.link_goal(1), Some(Goal::Code(make)));
         let php = Language::Php.module();
         let command: crate::lsp::Program = vec!["cat".into()];
-        app.lsp.provided.insert(php, command.clone());
+        app.lsp.provide(php, command.clone());
         app.open_link(1);
-        let asked = app.lsp.services[&command].wanted.as_ref().unwrap();
+        let asked = app.lsp.service(&command).unwrap().wanted.as_ref().unwrap();
         assert_eq!(asked.position, (6, 21));
         assert_eq!(app.tabs[0].cursor(), Cursor { line: 0, column: 0 });
         assert!(rendered(&app));
@@ -317,7 +321,7 @@ mod tests {
     fn project_files_keep_their_docblocks_as_text() {
         let (mut app, _events) = with_tab("own.php", SOURCE);
         let path = app.tabs[0].buffer().path().to_owned();
-        app.tree = Tree::new(path.parent().unwrap().to_owned());
+        app.files.open_project(path.parent().unwrap().to_owned());
         app.lay_docs(0, 600, 1.0);
         assert!(app.tabs[0].folds().is_empty());
         assert_eq!(app.docs_shown_raw(), None);

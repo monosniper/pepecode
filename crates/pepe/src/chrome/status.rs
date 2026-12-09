@@ -83,23 +83,23 @@ impl App {
             return PanelHead::default();
         }
         let files = (t(Text::Files).to_owned(), None);
-        let reviewed = self.review.label.is_some() && self.review.base.is_some();
+        let reviewed = self.review.label().is_some() && self.review.base().is_some();
         let second = match reviewed {
             true => (
                 t(Text::Changes).to_owned(),
-                Some(self.review.reviewed_files),
+                Some(self.review.reviewed_files()),
             ),
-            false => (t(Text::List).to_owned(), Some(self.find.hits.len())),
+            false => (t(Text::List).to_owned(), Some(self.find.hits().len())),
         };
-        let segments = match reviewed || self.find.listing {
+        let segments = match reviewed || self.find.listing() {
             true => vec![files, second],
             false => vec![files],
         };
 
         PanelHead {
             segments,
-            on: usize::from(self.find.listing),
-            add: !reviewed && !self.find.listing,
+            on: usize::from(self.find.listing()),
+            add: !reviewed && !self.find.listing(),
         }
     }
 
@@ -124,7 +124,7 @@ impl App {
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
     pub(crate) fn spin(&self) -> Option<(usize, Instant)> {
-        let since = self.busy.since.filter(|_| !self.busy.is_empty())?;
+        let since = self.busy.since().filter(|_| !self.busy.is_empty())?;
         let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
 
         Some((frame as usize, since + SPIN * (frame + 1)))
@@ -140,19 +140,16 @@ impl App {
         let tree = self.find.asking(&[Ask::Create, Ask::Rename]);
 
         // Значение настройки правится в поле на экране настроек.
-        let inline = self.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
+        let inline = self.chrome.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
 
-        self.find
-            .prompt
-            .as_ref()
-            .filter(|_| !modal && !inline && !tree)
+        self.find.prompt().filter(|_| !modal && !inline && !tree)
     }
 
     /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.
     fn job(&self) -> Option<(String, Option<u64>, usize)> {
         let (work, _) = self.busy.shown()?;
         let indexing = matches!(work, Work::Indexing | Work::Referencing);
-        let percent = self.lsp.indexed.filter(|_| indexing);
+        let percent = self.lsp.indexed().filter(|_| indexing);
         let turn = self.spin().map_or(0, |(frame, _)| frame);
 
         Some((work.label().to_owned(), percent, turn))
@@ -160,7 +157,9 @@ impl App {
 
     /// Запрос разрешения Claude для строки статуса.
     fn permit_line(&self) -> Option<String> {
-        (self.talk.permits.front()).map(|permit| Phrase::ClaudeAsks(&permit.about).to_string())
+        self.talk
+            .permit()
+            .map(|permit| Phrase::ClaudeAsks(&permit.about).to_string())
     }
 
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
@@ -173,7 +172,7 @@ impl App {
             };
         }
         // Предупреждение о закрытии - от охраны записи, отказ записи - ошибкой.
-        let notice = match (self.guard.notice(), &self.notice, &self.guard.failure) {
+        let notice = match (self.guard.notice(), &self.notice, self.guard.failure()) {
             (Some(warning), ..) => Some((warning.to_owned(), Tone::Plain)),
             (None, Some(notice), _) => Some((notice.clone(), self.tone)),
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
@@ -189,7 +188,7 @@ impl App {
             return line;
         };
         let path = editor.buffer().path();
-        let path = crate::infra::util::relative(path, self.tree.root());
+        let path = crate::infra::util::relative(path, self.files.tree().root());
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         line.path = parts.join(" / ");
         if let Some(view) = self.pdf(editor.buffer().path()) {
@@ -213,16 +212,15 @@ impl App {
             });
             return line;
         }
-        if let Some((start, end)) = editor.selection().filter(|_| self.find.prompt.is_none()) {
+        if let Some((start, end)) = editor.selection().filter(|_| self.find.prompt().is_none()) {
             let selected = Phrase::Selected {
                 chars: editor.selected_len(),
                 lines: end.line - start.line + 1,
             };
             line.items.push(selected.to_string());
         }
-        if let Some(language) = self.language(self.active) {
-            let server = (self.lsp.provided.get(&language.module()))
-                .filter(|command| (self.lsp.services.get(*command)).is_some_and(|it| it.ready))
+        if let Some(language) = self.language(self.tabs.active()) {
+            let server = (self.lsp.ready_command(language.module()))
                 .and_then(|command| server_name(command));
             line.served = server.is_some();
             line.items.push(match server {
@@ -374,13 +372,13 @@ mod tests {
             Some(Tone::Done)
         );
         app.notice = None;
-        app.guard.failure = Some("нет прав".into());
+        app.guard.failed("нет прав".into());
         assert_eq!(
             app.status_line().notice,
             Some(("нет прав".into(), Tone::Error))
         );
         app.busy.start(Work::Indexing);
-        app.lsp.indexed = Some(72);
+        app.lsp.set_indexed(Some(72));
         let (label, percent, _) = app.status_line().job.unwrap();
         assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
         app.busy.start(Work::Saving);

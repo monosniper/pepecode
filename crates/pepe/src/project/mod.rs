@@ -4,14 +4,13 @@
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
 pub(crate) mod session;
+pub(crate) mod welcome;
 
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
-
-use pepe_core::Tree;
 
 use crate::text::{Phrase, Text, t};
 use crate::{
@@ -24,7 +23,7 @@ const RECENT: usize = 20;
 
 impl App {
     pub(crate) fn has_project(&self) -> bool {
-        !self.tree.root().as_os_str().is_empty()
+        !self.files.tree().root().as_os_str().is_empty()
     }
 
     /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
@@ -54,8 +53,9 @@ impl App {
             .map(|editor| editor.buffer().path().to_owned())
             .collect();
         self.drop_tabs(&all);
-        (self.active, self.panes.cut) = (0, None);
-        (self.find.listing, self.setup.shown) = (false, None);
+        self.tabs.reset_panes();
+        self.find.hide_listing();
+        self.chrome.hide_setup();
         self.history.clear();
         self.painter.forget_rows();
         self.open_project(root);
@@ -67,17 +67,12 @@ impl App {
         // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
         // останавливает, иначе следующий файл ждал бы полной индексации заново.
         // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
-        self.checks.checked.clear();
-        self.checks.seen.clear();
+        self.lang.forget_checks();
         self.stop_servers();
-        if let Some(watcher) = &mut self.watcher {
-            watcher.clear();
-            watcher.watch(&root);
-        }
         self.find.forget_project();
-        self.tree = Tree::new(root.clone());
-        self.tree_glide.stop();
-        (self.split.panel, self.split.project) = (self.kept, true);
+        self.files.open_project(root.clone());
+        self.show_panel();
+        self.split.project = true;
         self.list(root.clone(), false);
         self.session.session_read = false;
         self.recall_session();
@@ -102,7 +97,7 @@ impl App {
         let Some(index) = recent.iter().position(|(path, _)| path == root) else {
             return;
         };
-        if root == self.tree.root() {
+        if root == self.files.tree().root() {
             return;
         }
         recent.remove(index);
@@ -139,12 +134,18 @@ impl App {
     /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
     /// просматривается. Без проекта кнопок нет.
     pub(crate) fn heading(&self) -> (String, String) {
-        let Some(name) = self.tree.root().file_name().filter(|_| self.has_project()) else {
+        let Some(name) = self
+            .files
+            .tree()
+            .root()
+            .file_name()
+            .filter(|_| self.has_project())
+        else {
             return (String::new(), String::new());
         };
-        let branch = match (&self.review.label, self.review.base.is_some()) {
-            (Some(label), true) => label.clone(),
-            _ => self.review.head.clone(),
+        let branch = match (self.review.label(), self.review.base().is_some()) {
+            (Some(label), true) => label.to_owned(),
+            _ => self.review.head().to_owned(),
         };
 
         (name.to_string_lossy().into_owned(), branch)
@@ -152,7 +153,7 @@ impl App {
 
     /// Заголовок окна: имя каталога проекта.
     pub(crate) fn title(&self) -> String {
-        match self.tree.root().file_name() {
+        match self.files.tree().root().file_name() {
             Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
             None => "PepeCode".into(),
         }
@@ -283,6 +284,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_switch_keeps_the_width_of_the_shown_panel() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let dir = std::env::temp_dir();
+        app.switch_project(dir.clone());
+        app.split.panel = 400.0;
+        app.switch_project(dir.clone());
+        assert_eq!(app.split.panel, 400.0);
+        app.flip_panel();
+        app.switch_project(dir);
+        assert_eq!(app.split.panel, 400.0);
+    }
+
+    #[test]
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
         app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
@@ -318,7 +332,7 @@ mod tests {
             |app: &mut super::App, named| app.menu_key(&Key::Named(named), None, (physical, false));
         // Пункт меню по правой кнопке: Enter или Delete.
         fn menu(app: &mut super::App, named: NamedKey) {
-            app.mouse.hot = Target::Welcome(WelcomeSpot::Recent(1));
+            app.mouse.set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
             app.recent_menu();
             let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
             app.menu_key(&Key::Named(named), None, (physical, false));
@@ -326,7 +340,7 @@ mod tests {
         let welcome_paths: [fn(&mut super::App); 4] = [
             // Крестик строки.
             |app| {
-                app.mouse.hot = Target::Welcome(WelcomeSpot::Forget(1));
+                app.mouse.set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
                 app.greet_click();
             },
             // Delete на выбранной строке.
@@ -340,12 +354,12 @@ mod tests {
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
             // Выбор - на соседней строке.
             assert_eq!(app.session.picked, 2);
-            assert!(app.menu.is_none());
+            assert!(app.chrome.menu().is_none());
         }
         // Меню проекта: Delete и крестик строки, меню остаётся открытым со своими строками.
         for delete in [true, false] {
             let mut app = welcome();
-            app.tree = Tree::new(PathBuf::from("/x"));
+            app.files.open_project(PathBuf::from("/x"));
             let (rows, projects) = app.project_rows();
             let mut menu = crate::chrome::menu::Menu::new(
                 (0.0, 0.0),
@@ -353,16 +367,16 @@ mod tests {
                 crate::chrome::menu::Kind::Projects(projects),
             );
             menu.picked = 1;
-            app.menu = Some(menu);
+            app.chrome.put_menu(menu);
             match delete {
                 true => key(&mut app, NamedKey::Delete),
                 false => app.forget_menu_row(1),
             }
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
-            let menu = app.menu.as_ref().unwrap();
+            let menu = app.chrome.menu().unwrap();
             assert_eq!((menu.count(), menu.picked), (3, 1));
             // Delete на строке "Открыть папку…" ничего не убирает.
-            app.menu.as_mut().unwrap().picked = 2;
+            app.chrome.menu_mut().unwrap().picked = 2;
             key(&mut app, NamedKey::Delete);
             assert_eq!(listed(&app).len(), 2);
         }
@@ -371,10 +385,10 @@ mod tests {
     #[test]
     fn current_project_stays_and_last_row_passes_the_pick_up() {
         let mut app = welcome();
-        app.tree = Tree::new(PathBuf::from("/b"));
+        app.files.open_project(PathBuf::from("/b"));
         app.forget_recent(Path::new("/b"));
         assert_eq!(listed(&app).len(), 3);
-        app.tree = Tree::new(PathBuf::new());
+        app.files.open_project(PathBuf::new());
         app.session.picked = 3;
         app.forget_recent(Path::new("/c"));
         assert_eq!(app.session.picked, 2);

@@ -22,8 +22,6 @@ use crate::{
 };
 
 mod draw;
-mod finders;
-mod panel;
 
 /// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
 pub(crate) const BAR_HOLD: Duration = Duration::from_secs(1);
@@ -33,7 +31,7 @@ impl App {
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
     /// интерфейсу. Их хватает проверке попадания указателя.
     pub(crate) fn signs(&self, editor: &Editor) -> paint::Decor {
-        let parsed = self.known.get(editor.buffer().path());
+        let parsed = self.lang.known(editor.buffer().path());
 
         parsed.map_or_else(Default::default, |parsed| paint::Decor {
             foldable: Arc::clone(&parsed.foldable),
@@ -49,24 +47,24 @@ impl App {
     pub(crate) fn decor(&self, editor: &Editor) -> paint::Decor {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        if let Some(parsed) = self.known.get(path) {
+        if let Some(parsed) = self.lang.known(path) {
             decor.tints = parsed.plain.clone();
             decor.tokens = (parsed.tokens.as_ref())
                 .filter(|known| known.fit(editor.buffer()))
                 .map(|known| Arc::clone(&known.tokens));
         }
-        (decor.problems, decor.starts) = (self.problems.underlined.get(path))
-            .cloned()
-            .unwrap_or_default();
-        decor.link = (self.defs.link.as_ref())
-            .filter(|(file, _)| file == path)
-            .map(|(_, word)| *word);
+        (decor.problems, decor.starts) = self.lang.underlined(path).cloned().unwrap_or_default();
+        decor.link = self
+            .lang
+            .link()
+            .filter(|(file, _)| *file == path)
+            .map(|(_, word)| word);
         let shown = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active)
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
-            decor.marks = Arc::clone(&self.find.found);
+            decor.marks = self.find.found();
             decor.note = self.note();
             decor.changed = self.changed();
         }
@@ -81,39 +79,42 @@ impl App {
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());
 
-        text && !self.browsing && self.setup.shown.is_none() && (!self.grepping() || self.peeking())
+        text && !self.files.browsing()
+            && !self.chrome.setup_shown()
+            && (!self.grepping() || self.peeking())
     }
 
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
         self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
-        self.busy.spun = self.spin().map(|(frame, _)| frame);
+        let spun = self.spin().map(|(frame, _)| frame);
+        self.busy.spin_drawn(spun);
         self.derive();
         let gliding = self.glide_lists(now)
             | self.pdf_step(now)
             | self.archive_step(now)
             | self.glide_tabs(now);
         // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
-        if self.rolled.is_some() && self.rolled != self.panes.shown_other() {
+        if self.tabs.rolled.is_some() && self.tabs.rolled != self.tabs.panes.shown_other() {
             self.aim_glides(None);
         }
-        let rolled = self.rolled.unwrap_or(self.active);
+        let rolled = self.tabs.rolled.unwrap_or(self.tabs.active);
         // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
-        let mut sideways = std::mem::replace(&mut self.sideways, Scroller::new(now));
+        let mut sideways = std::mem::replace(&mut self.tabs.sideways, Scroller::new(now));
         sideways.glide(now, |columns| self.slide(rolled, columns));
-        self.sideways = sideways;
-        let mut editor = self.tabs.get_mut(rolled);
-        (self.scroller).glide(now, |lines| {
+        self.tabs.sideways = sideways;
+        let mut editor = self.tabs.list.get_mut(rolled);
+        (self.tabs.scroller).glide(now, |lines| {
             (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
         });
-        if let Some(editor) = self.tabs.get(self.active)
-            && std::mem::replace(&mut self.shown, editor.top()) != editor.top()
+        if let Some(editor) = self.tabs.list.get(self.tabs.active)
+            && std::mem::replace(&mut self.tabs.shown, editor.top()) != editor.top()
         {
-            self.scrolled = Some(now);
+            self.tabs.scrolled = Some(now);
         }
         if self.bar(now) == 0 {
-            self.scrolled = None;
+            self.tabs.scrolled = None;
         }
 
         gliding
@@ -128,7 +129,7 @@ impl App {
         let previewed = self
             .shown_tab()
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
-        self.split.preview = self.preview_shown && previewed && !self.grepping();
+        self.split.preview = self.viewers.preview_shown() && previewed && !self.grepping();
         self.split.viewer = self.viewing();
         self.split.island = self
             .shown_tab()
@@ -142,9 +143,9 @@ impl App {
         if self.shown_tab().is_none() {
             return 0;
         }
-        let held = self.mouse.hovered || self.mouse.grabbed.is_some();
+        let held = self.mouse.hovered() || self.mouse.grabbed().is_some();
 
-        bar_alpha(held, self.scrolled.map(|at| now - at))
+        bar_alpha(held, self.tabs.scrolled.map(|at| now - at))
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
@@ -159,25 +160,12 @@ impl App {
         let page = self.finder_page();
         let tree_page = self.tree_page();
         let hits_page = self.hits_page();
-        let mut gliding = self
-            .find
-            .hits_scroll
-            .step(self.find.hits.len(), hits_page, now);
-        gliding |= self
-            .find
-            .grep
-            .scroll
-            .step(self.find.grep.entries().len(), page, now);
-        if let Some(menu) = &mut self.menu {
+        let mut gliding = self.find.glide_lists(now, hits_page, page);
+        if let Some(menu) = self.chrome.menu_mut() {
             gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
         gliding |= self.glide_setup(now);
-        let tree = &mut self.tree;
-
-        gliding
-            | self
-                .tree_glide
-                .glide(now, |lines| tree.scroll(lines, tree_page))
+        gliding | self.files.glide(now, tree_page)
     }
 }
 
@@ -197,10 +185,10 @@ pub(crate) fn paint_views(
     painter: &mut Painter,
     pane: &mut Canvas,
     scale: f32,
-    (views, path, bytes): (&viewers::Views, &Path, Option<u64>),
+    (views, path, bytes): (&viewers::Viewers, &Path, Option<u64>),
     frame: Option<pdf_viewer::Frame>,
 ) {
-    if let (Some(view), Some(frame)) = (viewers::pdf_of(views, path), frame) {
+    if let (Some(view), Some(frame)) = (views.pdf(path), frame) {
         let placed = view.pages(frame);
         let pages = paint::PdfPages {
             placed: &placed,
@@ -222,7 +210,7 @@ pub(crate) fn paint_views(
         };
         painter.pdf_strip(pane, scale, strip);
     }
-    if let Some(view) = viewers::archive_of(views, path) {
+    if let Some(view) = views.archive(path) {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy())
@@ -273,10 +261,10 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(app.caret_drawn());
-        app.setup.shown = Some((0, 0));
+        app.chrome.set_setup(Some((0, 0)));
         assert!(!app.caret_drawn());
-        app.setup.shown = None;
-        app.find.prompt = Some(Prompt::new(Ask::Grep, String::new()));
+        app.chrome.set_setup(None);
+        app.find.open_prompt(Prompt::new(Ask::Grep, String::new()));
         assert!(app.grepping() && !app.caret_drawn());
         let now = Instant::now();
         let later = now + Duration::from_secs(5);

@@ -138,7 +138,7 @@ impl App {
         let Some(editor) = self.shown_tab().filter(text) else {
             return;
         };
-        if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at.y)) {
+        if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at().y)) {
             self.apply_silently(
                 Command::Place {
                     cursor,
@@ -152,7 +152,7 @@ impl App {
         // и некуда вставить: этих строк в меню нет.
         let selected = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .is_some_and(|editor| editor.selection().is_some());
         let editable = self.editable();
         let docs = self.docs_shown_raw();
@@ -171,7 +171,7 @@ impl App {
                 Item::plain(label, hint)
             })
             .collect();
-        let at = (self.mouse.at.x, self.mouse.at.y);
+        let at = (self.mouse.at().x, self.mouse.at().y);
         self.show_menu(Menu::new(at, rows, Kind::Actions(actions)));
     }
 
@@ -184,7 +184,7 @@ impl App {
             return;
         };
         let top = layout(surface.window(), self.split).title.height;
-        let at = (self.mouse.window.x, top as f64);
+        let at = (self.mouse.window().x, top as f64);
         let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
         menu.tall = true;
         self.show_menu(menu);
@@ -192,10 +192,10 @@ impl App {
 
     /// Строки меню проекта: недавние проекты, кроме текущего, и выбор папки.
     pub(crate) fn project_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
-        let root = self.tree.root();
+        let root = self.files.tree().root();
         let recent = self
             .session
-            .recent
+            .recent()
             .iter()
             .filter(|(path, _)| path != root)
             .take(FEW);
@@ -226,11 +226,11 @@ impl App {
 
     /// Открытое меню проекта вслед за списком недавних.
     pub(crate) fn reload_project_menu(&mut self) {
-        if !(self.menu.as_ref()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
+        if !(self.chrome.menu.as_ref()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
             return;
         }
         let (rows, projects) = self.project_rows();
-        if let Some(menu) = &mut self.menu {
+        if let Some(menu) = &mut self.chrome.menu {
             menu.reload(rows, Kind::Projects(projects));
         }
     }
@@ -238,26 +238,26 @@ impl App {
     /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню
     /// у указателя.
     pub(crate) fn recent_menu(&mut self) {
-        let index = match self.mouse.hot {
+        let index = match self.mouse.hot() {
             paint::Target::Welcome(
                 paint::WelcomeSpot::Recent(index) | paint::WelcomeSpot::Forget(index),
             ) => index,
             _ => return,
         };
-        let Some((root, _)) = self.session.recent.get(index) else {
+        let Some((root, _)) = self.session.recent().get(index) else {
             return;
         };
         let kind = Kind::Recent(root.clone());
-        self.session.picked = index + 1;
+        self.session.pick(index + 1);
         let rows = vec![Item::plain(FORGET, "Delete")];
-        let at = (self.mouse.window.x, self.mouse.window.y);
+        let at = (self.mouse.window().x, self.mouse.window().y);
         self.show_menu(Menu::new(at, rows, kind).over_window());
     }
 
     /// Убирает из недавних проект строки `row` видимого меню проекта; у других строк и
     /// других списков ничего не делает.
     pub(crate) fn forget_menu_row(&mut self, row: usize) {
-        let Some(menu) = &self.menu else {
+        let Some(menu) = &self.chrome.menu else {
             return;
         };
         let root = match &menu.kind {
@@ -275,32 +275,36 @@ impl App {
             return;
         };
         self.focus(false);
-        let right = self.panes.right(index);
+        let right = self.tabs.panes().right(index);
         let rows = (TabAction::ALL.iter())
             .map(|action| {
                 let (label, hint) = action.label(right);
                 Item::plain(label, hint)
             })
             .collect();
-        let at = (self.mouse.window.x, self.mouse.window.y);
+        let at = (self.mouse.window().x, self.mouse.window().y);
         self.show_menu(Menu::new(at, rows, Kind::Tab(index)).over_window());
     }
 
     /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
     pub(crate) fn tree_menu(&mut self) {
-        let paint::Target::Row(row) = self.mouse.hot else {
+        let paint::Target::Row(row) = self.mouse.hot() else {
             return;
         };
-        let Some(node) = self.tree.nodes().get(row).filter(|_| !self.find.listing) else {
+        let Some(node) = self
+            .files
+            .tree()
+            .nodes()
+            .get(row)
+            .filter(|_| !self.find.listing())
+        else {
             return;
         };
         let file = !node.dir;
         // Строка среди выделенных оставляет выделение: пункты - о нём.
-        if !self.tree.is_marked(row) {
-            self.tree.select(row);
-        }
+        self.files.aim(row);
         self.focus(true);
-        let clip = self.file_ops.clip.is_some();
+        let clip = self.file_ops.clipped();
         let actions: Vec<TreeAction> = [
             TreeAction::Aside,
             TreeAction::Create,
@@ -321,7 +325,7 @@ impl App {
                 Item::plain(label, hint)
             })
             .collect();
-        let at = (self.mouse.window.x, self.mouse.window.y);
+        let at = (self.mouse.window().x, self.mouse.window().y);
         self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
     }
 
@@ -373,7 +377,7 @@ impl App {
                 Some(TabAction::Carry) => self.carry(index, None),
                 // Вкладки закрываются в панели той, что под меню.
                 Some(&action) => {
-                    let pane = self.panes.own(index, self.tabs.len());
+                    let pane = self.tabs.panes().own(index, self.tabs.len());
                     self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
                 }
                 None => {}

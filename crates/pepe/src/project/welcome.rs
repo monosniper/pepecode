@@ -38,7 +38,7 @@ impl App {
     /// Нажатие на стартовом экране открывает строку под указателем, крестик строки убирает
     /// проект из недавних.
     pub(crate) fn greet_click(&mut self) {
-        let row = match self.mouse.hot {
+        let row = match self.mouse.hot() {
             paint::Target::Welcome(paint::WelcomeSpot::Open) => 0,
             paint::Target::Welcome(paint::WelcomeSpot::Recent(index)) => index + 1,
             paint::Target::Welcome(paint::WelcomeSpot::Forget(index)) => {

@@ -93,7 +93,7 @@ impl App {
     /// Файл `path` - архив формата `format`: вкладка встаёт с его видом.
     pub(crate) fn archive_opened(&mut self, path: PathBuf, format: Format) {
         let view = crate::viewers::View::Archive(ArchiveView::new(format));
-        self.views.insert(path, view);
+        self.viewers.views.insert(path, view);
         self.redraw();
     }
 
@@ -138,10 +138,11 @@ impl App {
             }
             return true;
         }
-        let Some(lines) = scroll_lines(key, 1.0, self.archive_page(self.active) as f64) else {
+        let Some(lines) = scroll_lines(key, 1.0, self.archive_page(self.tabs.active()) as f64)
+        else {
             return false;
         };
-        if self.archive_wheel(self.active, Wheel::Push(lines)) {
+        if self.archive_wheel(self.tabs.active(), Wheel::Push(lines)) {
             self.redraw();
         }
 
@@ -164,10 +165,10 @@ impl App {
 
     /// Шаг доезда списков архивов обеих панелей в кадре; `true` - ещё едет.
     pub(crate) fn archive_step(&mut self, now: Instant) -> bool {
-        let other = self.panes.shown_other();
+        let other = self.tabs.panes().shown_other();
         let other = other.is_some_and(|tab| self.archive_step_at(tab, now));
 
-        self.archive_step_at(self.active, now) | other
+        self.archive_step_at(self.tabs.active(), now) | other
     }
 
     fn archive_step_at(&mut self, tab: usize, now: Instant) -> bool {
@@ -185,7 +186,7 @@ impl App {
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.
     pub(crate) fn archive_click(&mut self) -> bool {
-        if self.mouse.hot != paint::Target::Unpack {
+        if self.mouse.hot() != paint::Target::Unpack {
             return false;
         }
         self.unpack();
@@ -197,7 +198,7 @@ impl App {
     pub(crate) fn unpack(&mut self) {
         let Some(path) = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .map(|editor| editor.buffer().path().to_owned())
         else {
             return;
@@ -221,7 +222,7 @@ impl App {
         if let Some(view) = self.archive_mut(&path) {
             (view.unpacking, view.target) = (false, Some(next));
         }
-        let root = self.tree.root().to_owned();
+        let root = self.files.tree().root().to_owned();
         let shown = |target: &Path| {
             crate::infra::util::relative(target, &root)
                 .display()

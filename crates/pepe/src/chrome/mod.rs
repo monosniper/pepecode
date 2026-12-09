@@ -5,6 +5,8 @@ pub(crate) mod menu;
 pub(crate) mod modal;
 pub(crate) mod settings;
 pub(crate) mod settings_dialog;
+mod state;
 pub(crate) mod status;
 pub(crate) mod toggle_buttons;
-pub(crate) mod welcome;
+
+pub(crate) use state::Chrome;

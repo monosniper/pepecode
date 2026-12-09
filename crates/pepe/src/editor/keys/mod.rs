@@ -100,7 +100,7 @@ pub(crate) fn settle(at: usize, toward: isize, last: usize, skip: impl Fn(usize)
 impl App {
     /// Движение курсора с клавиатуры; с Shift тянет выделение.
     fn press(&mut self, motion: Motion) {
-        let select = self.mouse.modifiers.shift_key();
+        let select = self.mouse.modifiers().shift_key();
         self.apply_silently(Command::Move { motion, select }, Follow::Reveal);
     }
 
@@ -108,7 +108,7 @@ impl App {
     fn turn_page(&mut self, sign: isize) {
         if let Some(page) = self.page_rows() {
             let lines = sign * page as isize;
-            let select = self.mouse.modifiers.shift_key();
+            let select = self.mouse.modifiers().shift_key();
             let motion = Motion::Lines(lines);
             self.apply_silently(
                 Command::Move { motion, select },
@@ -119,38 +119,39 @@ impl App {
 
     pub(crate) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
         // Escape отменяет протяжку вкладки.
-        if self.mouse.tab_drag.is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
+        if self.tabs.drag.is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.cancel_tab_drag();
         }
         if event.logical_key == Key::Named(NamedKey::Escape) && self.cancel_tree_drag() {
             return;
         }
-        self.mouse.clicks.reset();
-        self.problems.tip = None;
+        self.mouse.forget_clicks();
+        self.lang.hide_problem_tip();
         self.hide_info();
         let (ctrl, shift) = (
-            self.mouse.modifiers.control_key(),
-            self.mouse.modifiers.shift_key(),
+            self.mouse.modifiers().control_key(),
+            self.mouse.modifiers().shift_key(),
         );
-        let plain = !ctrl && !self.mouse.modifiers.alt_key() && !self.mouse.modifiers.super_key();
+        let plain =
+            !ctrl && !self.mouse.modifiers().alt_key() && !self.mouse.modifiers().super_key();
         // Список дополнения забирает только свои клавиши; правка слова его сужает, остальные
         // клавиши его закрывают.
-        let completing = self.menu.as_ref().is_some_and(|menu| menu.completing());
+        let completing = self.chrome.menu().is_some_and(|menu| menu.completing());
         if completing && self.completion_key(&event.logical_key, plain) {
             return;
         }
         let route = route(Keys {
-            modal: self.modal.is_some(),
-            menu: self.menu.as_ref().is_some_and(|menu| !menu.completing()),
+            modal: self.chrome.modal_shown(),
+            menu: self.chrome.menu().is_some_and(|menu| !menu.completing()),
             asking: self.question().is_some(),
             ctrl,
             // Место клавиши, а не её символ: сочетание не зависит от раскладки.
-            panel: self.mouse.modifiers.alt_key()
+            panel: self.mouse.modifiers().alt_key()
                 && event.physical_key == PhysicalKey::Code(KeyCode::Digit1),
             key: &event.logical_key,
-            permits: !self.talk.permits.is_empty(),
+            permits: self.talk.permit().is_some(),
             peeking: self.peeking(),
-            prompt: self.find.prompt.is_some(),
+            prompt: self.find.prompt().is_some(),
         });
         match route {
             Route::Menu => {
@@ -178,7 +179,7 @@ impl App {
         }
         if ctrl && let Some(letter) = shortcut(&event.logical_key, event.physical_key) {
             // Удержание клавиши не ставит запись в очередь повторно.
-            if letter == 's' && !event.repeat && !self.tabs.is_empty() {
+            if letter == 's' && !event.repeat && !self.tabs.list.is_empty() {
                 // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
                 // начинается с него заново, а ошибка записи видна в строке статуса.
                 self.notice = None;
@@ -208,7 +209,7 @@ impl App {
         if ctrl && event.logical_key == Key::Named(NamedKey::Tab) {
             return self.cycle(if shift { -1 } else { 1 });
         }
-        if self.setup.shown.is_some() {
+        if self.chrome.setup_shown() {
             return self.setup_key(&event.logical_key);
         }
         if self.is_welcome() {
@@ -218,11 +219,11 @@ impl App {
         if self.opening() {
             return self.say(OPENING.into());
         }
-        if self.browsing {
+        if self.files.browsing() {
             return self.browse(&event.logical_key, event.repeat);
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
-        if self.find.listing && event.logical_key == Key::Named(NamedKey::Escape) {
+        if self.find.listing() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.close_listing();
         }
         // Картинка: `+`, `-`, `0` - масштаб.
@@ -236,7 +237,7 @@ impl App {
         }
         match event.logical_key {
             // Использования того, что под курсором: Alt+F7 и Shift+F12.
-            Key::Named(NamedKey::F7) if self.mouse.modifiers.alt_key() && !event.repeat => {
+            Key::Named(NamedKey::F7) if self.mouse.modifiers().alt_key() && !event.repeat => {
                 self.define(Places::References, None)
             }
             Key::Named(NamedKey::F12) if shift && !event.repeat => {
@@ -246,12 +247,14 @@ impl App {
             Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
             // Alt+Shift+стрелка - вкладка в левую или правую панель.
             Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
-                if shift && self.mouse.modifiers.alt_key() =>
+                if shift && self.mouse.modifiers().alt_key() =>
             {
-                self.carry(self.active, Some(key == NamedKey::ArrowRight));
+                self.carry(self.tabs.active, Some(key == NamedKey::ArrowRight));
             }
-            Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers.alt_key() => self.travel(true),
-            Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers.alt_key() => {
+            Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers().alt_key() => {
+                self.travel(true)
+            }
+            Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers().alt_key() => {
                 self.travel(false)
             }
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
@@ -302,21 +305,21 @@ impl App {
         match letter {
             // Предпросмотр Markdown справа от текста включается и выключается.
             'v' if shift => {
-                self.preview_shown = !self.preview_shown;
+                self.viewers.toggle_preview();
                 self.ask_preview();
                 self.redraw();
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
-            'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
-            'a' if self.browsing && !self.find.listing => {
-                self.tree.mark_all();
+            'a' if self.mouse.modifiers().alt_key() => self.toggle_blame(),
+            'a' if self.files.browsing() && !self.find.listing() => {
+                self.files.mark_all();
                 self.redraw();
             }
-            'c' | 'x' if self.browsing && !shift && !self.find.listing => {
+            'c' | 'x' if self.files.browsing() && !shift && !self.find.listing() => {
                 self.clip_files(letter == 'x');
             }
-            'v' if self.browsing && !shift && !self.find.listing => self.paste_files(),
-            'z' | 'y' if self.browsing && !self.find.listing => {
+            'v' if self.files.browsing() && !shift && !self.find.listing() => self.paste_files(),
+            'z' | 'y' if self.files.browsing() && !self.find.listing() => {
                 self.undo_files(letter == 'z' && !shift);
             }
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
@@ -324,7 +327,7 @@ impl App {
             }
             // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
             // настроек.
-            'w' | 'b' | 'f' | 'c' if !shift && self.setup.shown.is_some() => {}
+            'w' | 'b' | 'f' | 'c' if !shift && self.chrome.setup_shown() => {}
             'd' => self.apply_silently(Command::Duplicate, Follow::Reveal),
             'z' if shift => self.apply_silently(Command::Redo, Follow::Reveal),
             'z' => self.apply_silently(Command::Undo, Follow::Reveal),
@@ -346,18 +349,18 @@ impl App {
             'b' if shift => self.ask(Ask::Branch),
             'g' if shift => self.ask(Ask::Checkout),
             'b' if repeat || self.opening() => {}
-            'b' if self.mouse.modifiers.alt_key() => self.define(Places::Implementation, None),
+            'b' if self.mouse.modifiers().alt_key() => self.define(Places::Implementation, None),
             'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
-            'm' if shift && self.review.base.is_some() => self.review(true),
+            'm' if shift && self.review.base().is_some() => self.review(true),
             'm' if shift => self.ask(Ask::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.
             'w' if shift && !repeat => {
-                let own = self.panes.own(self.active, self.tabs.len());
+                let own = self.tabs.panes.own(self.tabs.active, self.tabs.list.len());
                 self.close_tabs(|index| own.contains(&index));
             }
-            'w' if !repeat => self.close(self.active),
+            'w' if !repeat => self.close(self.tabs.active),
             _ => {}
         }
     }
@@ -368,10 +371,10 @@ impl App {
     /// и вырезании говорит `exchange`).
     fn refusal(&self, letter: char) -> Option<&'static str> {
         match () {
-            _ if self.setup.shown.is_some() => Some(UNDER_SETUP),
-            _ if self.browsing => Some(BROWSING),
+            _ if self.chrome.setup_shown() => Some(UNDER_SETUP),
+            _ if self.files.browsing() => Some(BROWSING),
             _ if self.opening() => Some(OPENING),
-            _ if self.tabs.is_empty() => None,
+            _ if self.tabs.list.is_empty() => None,
             _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
             _ => None,
         }
@@ -538,7 +541,7 @@ mod tests {
         ));
         assert_eq!(text(&app), "xabc");
         assert!(app.editable());
-        app.setup.shown = Some((0, 0));
+        app.chrome.set_setup(Some((0, 0)));
         assert!(!app.editable());
         assert!(!app.apply(Command::Type("y".into()), Follow::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
@@ -546,10 +549,10 @@ mod tests {
         }
         app.apply_silently(Command::Type("y".into()), Follow::Reveal);
         assert_eq!(text(&app), "xabc");
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tabs.list.len(), 1);
         app.chord('w', false, false);
-        assert_eq!(app.tabs.len(), 1);
-        app.setup.shown = None;
+        assert_eq!(app.tabs.list.len(), 1);
+        app.chrome.set_setup(None);
         app.chord('z', false, false);
         assert_eq!(text(&app), "abc");
     }
@@ -576,17 +579,17 @@ mod tests {
         app.chord('y', false, false);
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
         app.chord('a', false, false);
-        assert!(app.tabs[0].selection().is_some());
+        assert!(app.tabs.list[0].selection().is_some());
     }
 
     #[test]
     fn refused_ctrl_edit_says_why() {
         let (mut app, _events) = with_tab("refused.php", "<?php\n");
-        app.browsing = true;
+        app.focus(true);
         app.chord('d', false, false);
         assert_eq!(text(&app), "<?php\n");
         assert_eq!(app.notice.as_deref(), Some(BROWSING));
-        app.browsing = false;
+        app.focus(false);
         app.begin(crate::chrome::status::Work::Opening);
         app.chord('d', true, false);
         assert_eq!(app.notice.as_deref(), Some(OPENING));

@@ -19,7 +19,8 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::status::Work,
-    editor::{commands::Follow, text_analysis::Known},
+    editor::commands::Follow,
+    lang::text_analysis::Known,
     search::prompt::{Ask, Hit},
 };
 use crate::{
@@ -43,10 +44,10 @@ impl App {
         let path = buffer.path().to_owned();
         self.review.blame_question += 1;
         let (asked, proxy) = (self.review.blame_question, self.proxy.clone());
-        let parsed = self.known.entry(path.clone()).or_default();
+        let parsed = self.lang.known_entry(path.clone());
         (parsed.blame_asked, parsed.blame_text) = (asked, buffer.revision());
         // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
-        if index != self.active {
+        if index != self.tabs.active() {
             parsed.blame = None;
             return;
         }
@@ -60,13 +61,13 @@ impl App {
     pub(crate) fn blame_shown(&mut self) {
         let shown = self
             .tabs
-            .get(self.active)
+            .get(self.tabs.active())
             .map(|editor| editor.buffer().path());
         let known = shown
-            .and_then(|path| self.known.get(path))
+            .and_then(|path| self.lang.known(path))
             .is_some_and(|parsed| parsed.blame.is_some());
         if shown.is_some() && !known {
-            self.blame(self.active);
+            self.blame(self.tabs.active());
         }
     }
 
@@ -76,7 +77,7 @@ impl App {
         let Some(index) = self.tab_of(&path) else {
             return;
         };
-        let parsed = self.known.entry(path).or_default();
+        let parsed = self.lang.known_entry(path);
         if parsed.blame_asked == asked {
             // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
             // в каждом кадре без прохода по строкам.
@@ -106,7 +107,7 @@ impl App {
         let editor = self.shown_tab()?;
 
         // У файла вне репозитория авторов нет: колонка для него не нужна.
-        let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
+        let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
 
         (!blames.is_empty()).then(|| blames.clone())
     }
@@ -115,7 +116,7 @@ impl App {
     pub(crate) fn note(&self) -> Option<(usize, String)> {
         let editor = self.shown_tab()?;
         let line = editor.cursor().line;
-        let blames = self.known.get(editor.buffer().path())?.blame.as_ref()?;
+        let blames = self.lang.known(editor.buffer().path())?.blame.as_ref()?;
         let blame = blames.get(line)?.as_ref()?;
         let date = git::date(blame.time);
 
@@ -128,7 +129,7 @@ impl App {
     /// Строки показанного файла, изменённые от ревизии просмотра.
     pub(crate) fn changed(&self) -> Arc<Vec<usize>> {
         let editor = self.shown_tab();
-        let parsed = editor.and_then(|editor| self.known.get(editor.buffer().path()));
+        let parsed = editor.and_then(|editor| self.lang.known(editor.buffer().path()));
 
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
     }
@@ -159,7 +160,7 @@ impl App {
         if !self.has_project() || self.review.base.is_some() {
             return;
         }
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         proxy.spawn(move || {
             let head = git::run(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL)
                 .unwrap_or_default();
@@ -188,8 +189,7 @@ impl App {
     pub(crate) fn offer_branches(&mut self) {
         let typed = self
             .find
-            .prompt
-            .as_ref()
+            .prompt()
             .map(|prompt| prompt.field.text.clone())
             .unwrap_or_default();
         let fits = |name: &&String| crate::search::fuzzy::find(&typed, name).is_some();
@@ -236,7 +236,7 @@ impl App {
         let first =
             (hits.iter()).position(|hit| !matches!(hit.aim, crate::search::prompt::Aim::Title));
         self.offer(hits);
-        self.find.hit = first.unwrap_or(0);
+        self.find.pick_hit(first.unwrap_or(0));
     }
 
     /// Переключает проект на ветку `name`; ветка из origin (`remote`) сначала забирается
@@ -248,7 +248,7 @@ impl App {
         if self.is_dirty() {
             return self.say(t(Text::SaveBeforeBranch).into());
         }
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         self.begin(Work::Switching);
         proxy.spawn(move || {
             // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
@@ -278,7 +278,7 @@ impl App {
         if self.busy.has(Work::Branching) {
             return;
         }
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         self.begin(Work::Branching);
         crate::infra::guard::spawn("ветки", move || {
             let known = [
@@ -322,13 +322,13 @@ impl App {
         if std::mem::replace(&mut self.review.branch_names, names.clone()) != names && asking {
             let picked = self
                 .find
-                .hits
-                .get(self.find.hit)
+                .hits()
+                .get(self.find.hit())
                 .map(|hit| hit.label.clone());
             self.refresh();
-            let kept =
-                picked.and_then(|picked| self.find.hits.iter().position(|hit| hit.label == picked));
-            self.find.hit = kept.unwrap_or(0);
+            let kept = picked
+                .and_then(|picked| self.find.hits().iter().position(|hit| hit.label == picked));
+            self.find.pick_hit(kept.unwrap_or(0));
             self.settle_hit();
         }
         self.redraw();
@@ -342,7 +342,9 @@ impl App {
         {
             return self.say(Phrase::BadBranchName(&name).to_string());
         }
-        let root = self.has_project().then(|| self.tree.root().to_owned());
+        let root = self
+            .has_project()
+            .then(|| self.files.tree().root().to_owned());
         let proxy = self.proxy.clone();
         self.begin(Work::Viewing);
         self.review.viewing = Some(0);
@@ -360,7 +362,7 @@ impl App {
             return;
         };
         self.review.listing_review = list;
-        let (root, proxy) = (self.tree.root().to_owned(), self.proxy.clone());
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
         proxy.spawn(move || {
             let range = [
                 "diff",
@@ -382,7 +384,7 @@ impl App {
     /// Файлы, изменённые от ревизии просмотра: в дереве они и их каталоги помечаются цветом,
     /// а список встаёт в панель, если его просили.
     pub(crate) fn reviewed(&mut self, hits: Vec<Hit>) {
-        let root = self.tree.root();
+        let root = self.files.tree().root();
         let inside = |hit: &Hit| {
             let above = (hit.path().into_iter())
                 .flat_map(Path::ancestors)
@@ -416,7 +418,7 @@ impl App {
         let fresh = self.shown_tab().is_some_and(|editor| {
             editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
         });
-        self.known.entry(path.clone()).or_default().changes = Arc::new(lines);
+        self.lang.known_entry(path.clone()).changes = Arc::new(lines);
         match first.filter(|_| fresh && self.review.base.is_some()) {
             Some(line) => self.apply_silently(
                 Command::Place {
@@ -502,26 +504,82 @@ fn about(path: &Path, arguments: &[&str], limit: Duration) -> Option<String> {
 #[derive(Default)]
 pub(crate) struct Vcs {
     /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
-    pub(crate) base: Option<String>,
+    base: Option<String>,
     /// Подпись просматриваемой ветки или запроса на слияние.
-    pub(crate) label: Option<String>,
+    label: Option<String>,
     /// Число файлов, изменённых в просмотре.
-    pub(crate) reviewed_files: usize,
+    reviewed_files: usize,
     /// Шаг подготовки просмотра, пока она идёт.
-    pub(crate) viewing: Option<usize>,
+    viewing: Option<usize>,
     /// Файлы, изменённые от ревизии просмотра, и каталоги, в которых они лежат.
-    pub(crate) reviewed: HashSet<PathBuf>,
+    reviewed: HashSet<PathBuf>,
     /// Список изменённых файлов просили показать в панели.
-    pub(crate) listing_review: bool,
+    listing_review: bool,
     /// Колонка авторов строк включена: Ctrl+Alt+A.
-    pub(crate) blaming: bool,
+    blaming: bool,
     /// Номер последнего вопроса git о строках файлов.
-    pub(crate) blame_question: u64,
+    blame_question: u64,
     /// Ветки origin для строки выбора ветки.
-    pub(crate) branch_names: Vec<String>,
+    branch_names: Vec<String>,
     /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
-    pub(crate) head: String,
-    pub(crate) local_names: Vec<String>,
+    head: String,
+    local_names: Vec<String>,
+}
+
+impl Vcs {
+    /// Ревизия сравнения окна просмотра ветки; `None` - окно проекта.
+    pub(crate) fn base(&self) -> Option<&str> {
+        self.base.as_deref()
+    }
+
+    /// Что просматривается: ветка или запрос на слияние.
+    pub(crate) fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// Окно открыто просмотром `base` с подписью `label`.
+    pub(crate) fn start(&mut self, base: Option<String>, label: Option<String>) {
+        (self.base, self.label) = (base, label);
+    }
+
+    pub(crate) fn reviewed_files(&self) -> usize {
+        self.reviewed_files
+    }
+
+    /// Файлы, изменённые в просматриваемой ветке.
+    pub(crate) fn reviewed(&self) -> &HashSet<PathBuf> {
+        &self.reviewed
+    }
+
+    /// Шаг подготовки просмотра; `None` - она не идёт.
+    pub(crate) fn viewing(&self) -> Option<usize> {
+        self.viewing
+    }
+
+    /// Подготовка просмотра дошла до шага `step`.
+    pub(crate) fn step(&mut self, step: usize) {
+        self.viewing = self.viewing.map(|_| step);
+    }
+
+    /// Подготовка просмотра кончилась.
+    pub(crate) fn viewed(&mut self) {
+        self.viewing = None;
+    }
+
+    /// Ветки origin для строки выбора ветки.
+    pub(crate) fn branch_names(&self) -> &[String] {
+        &self.branch_names
+    }
+
+    /// Текущая ветка проекта; пустая - её нет.
+    pub(crate) fn head(&self) -> &str {
+        &self.head
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_blaming(&mut self, blaming: bool) {
+        self.blaming = blaming;
+    }
 }
 
 #[cfg(test)]
@@ -531,29 +589,29 @@ mod tests {
     #[test]
     fn branches_arriving_later_select_the_first_branch_not_the_title() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.find.prompt = Some(crate::search::prompt::Prompt::new(
+        app.find.open_prompt(crate::search::prompt::Prompt::new(
             Ask::Checkout,
             String::new(),
         ));
         app.refresh();
-        assert!(app.find.hits.is_empty());
+        assert!(app.find.hits().is_empty());
         app.branched(Some(vec!["main".into(), "dev".into()]));
         assert!(matches!(
-            app.find.hits[0].aim,
+            app.find.hits()[0].aim,
             crate::search::prompt::Aim::Title
         ));
-        assert_eq!(app.find.hit, 1);
+        assert_eq!(app.find.hit(), 1);
     }
 
     #[test]
     fn typed_letters_are_marked_in_branch_names() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.find.prompt = Some(crate::search::prompt::Prompt::new(
+        app.find.open_prompt(crate::search::prompt::Prompt::new(
             Ask::Checkout,
             "8".into(),
         ));
         app.branched(Some(vec!["feature/DP-5820".into(), "main".into()]));
-        let names: Vec<_> = (app.find.hits.iter())
+        let names: Vec<_> = (app.find.hits().iter())
             .filter(|hit| !matches!(hit.aim, crate::search::prompt::Aim::Title))
             .map(|hit| (hit.label.as_str(), hit.letters.clone()))
             .collect();
