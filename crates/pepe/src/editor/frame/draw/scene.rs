@@ -59,6 +59,7 @@ impl App {
         let word = self.lang.hint_word();
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let told = self.told_at();
+        let signature = self.signature_at();
         let (question, window_modal) = self.dialogs();
         let (grepping, modal) = (self.find.grepping(), self.find.listing_modal());
         let from = (self.find.grep().peek.as_ref())
@@ -108,6 +109,7 @@ impl App {
             heading,
             info_at,
             told,
+            signature,
             question,
             window_modal,
             grepping,

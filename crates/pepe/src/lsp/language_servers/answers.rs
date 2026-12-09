@@ -120,6 +120,10 @@ impl App {
                 self.tokens_arrived(file, revision, tokens);
             }
             (Asked::Tokens(..), Some(failure)) => log!("семантическая подсветка: {failure}"),
+            (Asked::Signature(file, revision, at), failure) => {
+                let result = message.get("result").filter(|_| failure.is_none());
+                self.answered_signature((file, revision, at), result.unwrap_or(&Value::Null));
+            }
             (Asked::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_parent(file, interface, places);

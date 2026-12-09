@@ -173,6 +173,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),
         Phrase::Opening(url) => write!(f, "открываю {url}"),
         Phrase::OnlyInLibraries(hidden) => write!(f, "реализации только в библиотеках: {hidden}"),
+        Phrase::Overload(at, of) => write!(f, "{at} из {of}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),
         Phrase::NoGrammarFile(name) => {
             write!(f, "нет грамматики {name}; {}", text(Text::InstallGrammars))

@@ -43,6 +43,8 @@ pub(crate) enum Asked {
     Info(PathBuf, u64, crate::lang::hover::Word),
     /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
+    /// Параметров вызова у места курсора файла с этим номером текста.
+    Signature(PathBuf, u64, Cursor),
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
@@ -54,6 +56,8 @@ pub(crate) struct Question {
     pub(crate) text: Snapshot,
     /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
     pub(crate) position: (usize, usize),
+    /// Место вопроса в символах.
+    pub(crate) at: Cursor,
 }
 
 impl Question {
@@ -74,6 +78,7 @@ impl Question {
             revision: buffer.revision(),
             text: buffer.snapshot(),
             position: (at.line, before.encode_utf16().count()),
+            at,
         }
     }
 }
@@ -100,6 +105,8 @@ pub(crate) struct Service {
 pub(crate) struct Abilities {
     /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
     pub(crate) sync: Option<sync::Units>,
+    /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
+    pub(crate) signature: Option<Vec<char>>,
 }
 
 impl Abilities {
@@ -108,8 +115,18 @@ impl Abilities {
         let capabilities = message.pointer("/result/capabilities");
         let capabilities = capabilities.unwrap_or(&serde_json::Value::Null);
 
+        let signature = capabilities.get("signatureHelpProvider").map(|provider| {
+            let triggers = provider
+                .get("triggerCharacters")
+                .and_then(|it| it.as_array());
+            (triggers.into_iter().flatten())
+                .filter_map(|it| it.as_str()?.chars().next())
+                .collect()
+        });
+
         Self {
             sync: sync::incremental(capabilities),
+            signature,
         }
     }
 }
@@ -217,6 +234,8 @@ pub(crate) enum Kind {
     Complete,
     /// Подсказки о слове под указателем.
     Info(crate::lang::hover::Word),
+    /// Параметров вызова у курсора.
+    Signature(crate::lang::signature::Call),
 }
 
 impl Kind {
@@ -226,6 +245,7 @@ impl Kind {
             Kind::Target(_) | Kind::Parent(_) => "textDocument/definition",
             Kind::Complete => "textDocument/completion",
             Kind::Info(_) => "textDocument/hover",
+            Kind::Signature(_) => "textDocument/signatureHelp",
         }
     }
 }
@@ -354,6 +374,7 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
             params["context"] = json!({"includeDeclaration": false});
         }
         Kind::Complete => params["context"] = json!({"triggerKind": 1}),
+        Kind::Signature(ref call) => params["context"] = call.context(),
         _ => {}
     }
     let id = service.server.request(question.kind.method(), params);
@@ -364,6 +385,7 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
         Kind::Parent(interface) => Asked::Parent(file, interface),
         Kind::Complete => Asked::Complete(file, revision),
         Kind::Info(word) => Asked::Info(file, revision, word),
+        Kind::Signature(_) => Asked::Signature(file, revision, question.at),
     };
     service.asked.insert(id, asked);
 }
@@ -511,8 +533,34 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Готовый сервер PHP-заглушка (`sleep`) с возможностями `abilities`: вопросы к нему
+    /// остаются ждущими. Возвращает его команду.
+    pub(crate) fn serving(app: &mut App, abilities: Abilities) -> lsp::Program {
+        let dir = crate::infra::util::TempDir::new("serving");
+        let proxy = (app.proxy).map(|(id, _): (u64, Option<serde_json::Value>)| {
+            crate::app::Event::Lsp(LspEvent::Stopped(id))
+        });
+        let command: lsp::Program = vec!["sleep".into(), "30".into()];
+        let server = Server::start(&command, &dir, proxy).unwrap();
+        let service = Service {
+            server,
+            ready: true,
+            asked: HashMap::new(),
+            opened: HashMap::new(),
+            wanted: None,
+            indexing: Indexing::default(),
+            legend: Vec::new(),
+            abilities,
+            started: Instant::now(),
+        };
+        app.lsp.provide(Language::Php.module(), command.clone());
+        app.lsp.add_service(command.clone(), service);
+
+        command
+    }
 
     #[test]
     fn language_row_tells_what_its_server_is_doing() {

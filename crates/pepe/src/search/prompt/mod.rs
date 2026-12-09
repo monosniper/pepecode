@@ -396,7 +396,7 @@ fn asked(letter: char, shift: bool) -> Option<Ask> {
     match (letter, shift) {
         ('f', false) => Some(Ask::Find),
         ('f', true) => Some(Ask::Grep),
-        ('p', _) | ('n', true) => Some(Ask::File),
+        ('n', true) => Some(Ask::File),
         ('b', true) => Some(Ask::Branch),
         ('g', true) => Some(Ask::Checkout),
         ('m', true) => Some(Ask::Review),

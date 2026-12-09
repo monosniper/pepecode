@@ -10,6 +10,7 @@ pub(crate) mod grammars;
 pub(crate) mod hover;
 pub(crate) mod problems;
 pub(crate) mod semantic_tokens;
+pub(crate) mod signature;
 mod state;
 pub(crate) mod syntax;
 pub(crate) mod text_analysis;

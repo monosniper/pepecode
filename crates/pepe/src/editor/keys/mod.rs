@@ -262,6 +262,10 @@ impl App {
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
             Key::Named(NamedKey::Home) if ctrl => self.press(Motion::FileStart),
             Key::Named(NamedKey::End) if ctrl => self.press(Motion::FileEnd),
+            Key::Named(NamedKey::Escape) => self.hide_signature(),
+            // Пока видна подсказка с перегрузками, стрелки вверх и вниз выбирают перегрузку.
+            Key::Named(NamedKey::ArrowUp) if self.overloads_shown() => self.turn_signature(-1),
+            Key::Named(NamedKey::ArrowDown) if self.overloads_shown() => self.turn_signature(1),
             Key::Named(NamedKey::ArrowLeft) => self.press(Motion::Left),
             Key::Named(NamedKey::ArrowRight) => self.press(Motion::Right),
             Key::Named(NamedKey::ArrowUp) => self.press(Motion::Lines(-1)),
@@ -296,6 +300,7 @@ impl App {
                     && self.apply(Command::Type(text.as_str().into()), Follow::Reveal)
                 {
                     self.complete(Some(&text));
+                    self.signature_typed(&text);
                 }
             }
         }
@@ -339,8 +344,8 @@ impl App {
             'o' if !repeat => self.choose(),
             'f' if shift => self.ask(Ask::Grep),
             'f' => self.ask(Ask::Find),
-            // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
-            'p' => self.ask(Ask::File),
+            // Ctrl+P - подсказка параметров, как в IDEA.
+            'p' => self.ask_signature(crate::lang::signature::Call::Invoked),
             'l' if CHATS && shift => {
                 if self.files.has_project() {
                     self.list_chats();

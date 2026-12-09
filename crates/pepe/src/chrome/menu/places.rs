@@ -201,8 +201,8 @@ impl App {
 
     /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
     pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
-        let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.tabs.active())?);
-        let scale = scale(surface.window(), self.split);
+        let (screen, editor) = (self.screen()?, self.tabs.get(self.tabs.active())?);
+        let scale = scale(screen, self.split);
         let column = cursor.column as f64 - editor.left();
         let cell = f64::from(self.painter.cell_width(scale));
         let x = f64::from(self.painter.gutter(editor, scale)) + column * cell;

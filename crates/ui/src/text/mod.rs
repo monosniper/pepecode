@@ -505,6 +505,8 @@ pub enum Phrase<'a> {
     NoServerFor(&'a dyn Display),
     Opening(&'a dyn Display),
     OnlyInLibraries(usize),
+    /// Номер перегрузки в подсказке параметров и их число.
+    Overload(usize, usize),
     Deprecated(&'a dyn Display),
     NoGrammarFile(&'a dyn Display),
     GrammarFailed {
