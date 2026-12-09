@@ -286,9 +286,9 @@ impl Language {
                 tree_sitter_css::HIGHLIGHTS_QUERY,
             ),
             Self::Sql => pair(
-                tree_sitter_sequel::LANGUAGE,
+                zippa_db_tree_sitter::LANGUAGE_MYSQL,
                 helix!("sql"),
-                tree_sitter_sequel::HIGHLIGHTS_QUERY,
+                zippa_db_tree_sitter::HIGHLIGHTS_QUERY_MYSQL,
             ),
             Self::Yaml => pair(
                 tree_sitter_yaml::LANGUAGE,
@@ -1353,6 +1353,30 @@ mod tests {
         let sql = colored(Language::Sql, "SELECT id FROM users WHERE name = 'a';\n", 0);
 
         assert!(has(&sql, "SELECT", Class::Keyword) && has(&sql, "'a'", Class::String));
+    }
+
+    #[test]
+    fn mysql_statements_are_colored_by_their_structure() {
+        let text = "-- заметка\n\
+            INSERT INTO `t` (a) VALUES (1) ON DUPLICATE KEY UPDATE a = VALUES(a);\n\
+            CREATE TABLE t (d DATETIME NOT NULL, n INT(11) UNSIGNED) ENGINE=InnoDB;\n\
+            SELECT COUNT(*) FROM t WHERE f = TRUE LIMIT 5;\n";
+        assert!(has(
+            &colored(Language::Sql, text, 0),
+            "-- заметка",
+            Class::Comment
+        ));
+        let insert = colored(Language::Sql, text, 1);
+        assert!(
+            has(&insert, "DUPLICATE", Class::Keyword) && has(&insert, "UPDATE", Class::Keyword)
+        );
+        assert!(has(&insert, "1", Class::Constant));
+        let create = colored(Language::Sql, text, 2);
+        assert!(has(&create, "DATETIME", Class::Type) && has(&create, "INT", Class::Type));
+        assert!(has(&create, "UNSIGNED", Class::Property));
+        let select = colored(Language::Sql, text, 3);
+        assert!(has(&select, "COUNT", Class::Function) && has(&select, "TRUE", Class::Constant));
+        assert!(has(&select, "LIMIT", Class::Keyword) && has(&select, "5", Class::Constant));
     }
 
     #[test]

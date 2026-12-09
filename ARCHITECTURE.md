@@ -13,7 +13,7 @@
 | `ropey` | 1.6 | буфер текста: `default-features = false`, фичи `cr_lines` и `simd` |
 | `smithay-clipboard` | =0.7.2 | буфер обмена Wayland в отдельном потоке; фича `dlopen` |
 | `tree-sitter` | 0.27 | разбор текста для подсветки синтаксиса; `default-features = false`, фича `std`; первый код на C в сборке |
-| `tree-sitter-*` | версии в `crates/pepe/Cargo.toml` | грамматики 23 языков (bash, c, cpp, css, diff, go, graphql, html, ini, java, javascript, json, lua, make, php, python, ruby, rust, sequel, toml-ng, typescript, xml, yaml) и их запросы подсветки; фич у крейтов нет |
+| `tree-sitter-*` | версии в `crates/pepe/Cargo.toml` | грамматики 23 языков (bash, c, cpp, css, diff, go, graphql, html, ini, java, javascript, json, lua, make, php, python, ruby, rust, toml-ng, typescript, xml, yaml) и их запросы подсветки; фич у крейтов нет; SQL - `zippa-db-tree-sitter`, только диалект MySQL (фича `mysql`) |
 | `serde_json` | 1 | JSON для обмена с языковым сервером и Claude Code; `default-features = false`, фича `std`; без derive |
 | `png` | 0.18 | декодирование PNG для показа картинки во вкладке; без unsafe; `default-features = false` |
 | `zune-jpeg`, `zune-core` | 0.5 | декодирование JPEG; `default-features = false`, фича `std` (без SIMD-фичи `x86`: в пути декодирования нет unsafe) |
