@@ -21,7 +21,7 @@ use crate::{
         layout::{other_layout, scale},
     },
     search::prompt::Ask,
-    viewers::{View, ViewKind},
+    viewers::ViewKind,
 };
 use crate::{chrome::settings, files::save::stamp, paint, viewers::picture};
 
@@ -155,7 +155,7 @@ impl App {
             let path = self.tabs[at].buffer().path().to_owned();
             self.remerge(&path);
             if ViewKind::of(&path) == ViewKind::Video {
-                self.views.insert(path, View::Frame(None));
+                self.viewers.await_frame(path);
             }
 
             at
@@ -320,7 +320,7 @@ impl App {
         self.shut(path);
         self.known.remove(path);
         self.defs.parents.retain(|(file, _), _| file != path);
-        self.views.remove(path);
+        self.viewers.forget(path);
         self.file_ops.stamps.remove(path);
         self.hint.infos.retain(|(file, ..), _| file != path);
         self.problems.underlined.remove(path);

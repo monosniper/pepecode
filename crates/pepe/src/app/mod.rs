@@ -363,7 +363,7 @@ impl App {
         let shown = self.shown_tab();
         let frame = shown.and_then(|editor| self.frame_now(editor.buffer().path()));
         if let (Some((frame, _)), Some(surface)) = (frame, &self.surface)
-            && self.shown_frame != Some(frame)
+            && self.viewers.frame_due(frame)
         {
             surface.window().request_redraw();
         }
@@ -673,14 +673,14 @@ pub(crate) mod tests {
     fn preview_is_parsed_only_when_shown() {
         let (mut app, _events) = with_tab("shown.md", "# a");
         let path = app.tabs[0].buffer().path().to_owned();
-        app.preview_shown = false;
+        app.viewers.set_preview(false);
         app.text_changed(0);
         assert!(
             app.known
                 .get(&path)
                 .is_none_or(|parsed| parsed.preview_asked.is_none())
         );
-        app.preview_shown = true;
+        app.viewers.set_preview(true);
         app.ask_preview();
         let revision = app.tabs[0].buffer().revision();
         assert_eq!(app.known[&path].preview_asked, Some(revision));

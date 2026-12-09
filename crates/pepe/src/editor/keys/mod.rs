@@ -302,7 +302,7 @@ impl App {
         match letter {
             // Предпросмотр Markdown справа от текста включается и выключается.
             'v' if shift => {
-                self.preview_shown = !self.preview_shown;
+                self.viewers.toggle_preview();
                 self.ask_preview();
                 self.redraw();
             }

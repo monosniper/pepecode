@@ -9,7 +9,10 @@ pub(crate) mod pdf_viewer;
 pub(crate) mod picture;
 pub(crate) mod picture_viewer;
 pub(crate) mod preview;
+mod state;
 pub(crate) mod video;
+
+pub(crate) use state::Viewers;
 
 use std::{
     path::{Path, PathBuf},
@@ -75,39 +78,6 @@ pub(crate) fn zoom_in(picture: &Picture, zoom: Option<Zoom>, room: (usize, usize
     })
 }
 
-/// Картинка вкладки `path` среди видов `views`: для мест, где `self` уже занят по частям.
-pub(crate) fn picture_of<'a>(views: &'a Views, path: &Path) -> Option<&'a PictureView> {
-    views.get(path)?.as_picture()
-}
-
-pub(crate) fn pdf_of<'a>(views: &'a Views, path: &Path) -> Option<&'a PdfView> {
-    views.get(path)?.as_pdf()
-}
-
-/// Надпись посреди вкладки `path` без текста и без картинки: ход или отказ кадра видео,
-/// отказ картинки или PDF.
-pub(crate) fn note_of(views: &Views, path: &Path) -> Option<Notice> {
-    let notice = |sign, error, title: &str, detail: &str| Notice {
-        sign,
-        error,
-        title: title.to_owned(),
-        detail: detail.to_owned(),
-    };
-
-    match views.get(path)? {
-        View::Frame(None) => Some(notice(Icon::Film, false, t(Text::GettingFrame), "")),
-        View::Frame(Some(error)) => Some(notice(Icon::Film, true, t(Text::FrameFailed), error)),
-        View::Broken(error) => {
-            let title = match ViewKind::of(path) {
-                ViewKind::Pdf => t(Text::PdfUnreadable),
-                _ => t(Text::PictureUnreadable),
-            };
-            Some(notice(Icon::Film, true, title, error))
-        }
-        _ => None,
-    }
-}
-
 /// Подписи полосы над просмотром.
 pub(crate) struct BarTexts {
     pub(crate) name: String,
@@ -121,10 +91,6 @@ fn format_of(path: &Path) -> String {
     (path.extension())
         .map(|extension| extension.to_string_lossy().to_uppercase())
         .unwrap_or_default()
-}
-
-pub(crate) fn archive_of<'a>(views: &'a Views, path: &Path) -> Option<&'a ArchiveView> {
-    views.get(path)?.as_archive()
 }
 
 impl View {
@@ -210,9 +176,6 @@ impl ViewKind {
     }
 }
 
-/// Виды вкладок по пути файла.
-pub(crate) type Views = std::collections::HashMap<PathBuf, View>;
-
 impl App {
     /// Картинка файла `path` декодирована. Она приходит раньше вкладки и лежит в `views`
     /// по пути; отрисовка находит её по пути показанной вкладки.
@@ -220,12 +183,12 @@ impl App {
         match pictured {
             Ok(picture) => {
                 let view = PictureView::new(picture);
-                self.views.insert(path, View::Picture(view));
+                self.viewers.views.insert(path, View::Picture(view));
                 self.redraw();
             }
             Err(error) => {
                 self.fail(format!("{}: {error}", path.display()));
-                self.views.insert(path, View::Broken(error));
+                self.viewers.views.insert(path, View::Broken(error));
             }
         }
     }
@@ -240,12 +203,12 @@ impl App {
             Ok(frame) => {
                 let mut view = PictureView::new(frame);
                 view.video = Some(info);
-                self.views.insert(path, View::Picture(view));
+                self.viewers.views.insert(path, View::Picture(view));
                 self.redraw();
             }
             Err(error) => {
                 self.fail(format!("{}: {error}", path.display()));
-                self.views.insert(path, View::Frame(Some(error)));
+                self.viewers.views.insert(path, View::Frame(Some(error)));
             }
         }
     }
@@ -269,7 +232,7 @@ impl App {
     /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла -
     /// его формат и размер.
     pub(crate) fn notice_of(&self, path: &Path) -> Option<Notice> {
-        if let Some(notice) = note_of(&self.views, path) {
+        if let Some(notice) = self.viewers.note(path) {
             return Some(notice);
         }
         if ViewKind::of(path) != ViewKind::Text {
@@ -365,19 +328,19 @@ impl App {
     }
 
     pub(crate) fn picture_view(&self, path: &Path) -> Option<&PictureView> {
-        picture_of(&self.views, path)
+        self.viewers.picture(path)
     }
 
     pub(crate) fn pdf(&self, path: &Path) -> Option<&PdfView> {
-        pdf_of(&self.views, path)
+        self.viewers.pdf(path)
     }
 
     pub(crate) fn pdf_mut(&mut self, path: &Path) -> Option<&mut PdfView> {
-        self.views.get_mut(path)?.as_pdf_mut()
+        self.viewers.views.get_mut(path)?.as_pdf_mut()
     }
 
     pub(crate) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
-        archive_of(&self.views, path)
+        self.viewers.archive(path)
     }
 
     /// Вид показанной вкладки для правки.
@@ -389,7 +352,7 @@ impl App {
     pub(crate) fn view_mut(&mut self, tab: usize) -> Option<&mut View> {
         let path = self.tabs.get(tab)?.buffer().path();
 
-        self.views.get_mut(path)
+        self.viewers.views.get_mut(path)
     }
 
     pub(crate) fn shown_pdf_mut(&mut self) -> Option<&mut PdfView> {
@@ -397,7 +360,7 @@ impl App {
     }
 
     pub(crate) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
-        self.views.get_mut(path)?.as_archive_mut()
+        self.viewers.views.get_mut(path)?.as_archive_mut()
     }
 }
 
@@ -434,7 +397,7 @@ mod tests {
         };
         let open = app.tabs[0].buffer().path().to_owned();
         app.video(PathBuf::from("/closed.mp4"), frame(), String::new());
-        assert!(app.views.is_empty());
+        assert!(app.viewers.views.is_empty());
         app.video(open.clone(), frame(), "1 с".into());
         assert_eq!(
             app.picture_view(&open).unwrap().video.as_deref(),
@@ -450,14 +413,14 @@ mod tests {
         std::fs::write(&path, "").unwrap();
         let buffer = ViewKind::read(&path).unwrap();
         app.show(buffer);
-        let title = |app: &App| note_of(&app.views, &path).map(|notice| notice.title);
+        let title = |app: &App| app.viewers.note(&path).map(|notice| notice.title);
         assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));
         app.video(
             path.clone(),
             Err("нет ffprobe (пакет ffmpeg)".into()),
             String::new(),
         );
-        let failed = note_of(&app.views, &path).unwrap();
+        let failed = app.viewers.note(&path).unwrap();
         assert!(failed.error && failed.title == "кадр не получен");
         assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
         // Нетекстовый файл без вида - формат и размер по отметке диска.

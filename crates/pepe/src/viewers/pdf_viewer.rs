@@ -249,13 +249,16 @@ impl App {
         match opened {
             Ok(document) => {
                 let view = PdfView::new(document);
-                self.views
+                self.viewers
+                    .views
                     .insert(path, crate::viewers::View::Pdf(Box::new(view)));
                 self.redraw();
             }
             Err(error) => {
                 self.fail(format!("{}: {error}", path.display()));
-                self.views.insert(path, crate::viewers::View::Broken(error));
+                self.viewers
+                    .views
+                    .insert(path, crate::viewers::View::Broken(error));
             }
         }
     }

@@ -93,7 +93,7 @@ impl App {
     /// Файл `path` - архив формата `format`: вкладка встаёт с его видом.
     pub(crate) fn archive_opened(&mut self, path: PathBuf, format: Format) {
         let view = crate::viewers::View::Archive(ArchiveView::new(format));
-        self.views.insert(path, view);
+        self.viewers.views.insert(path, view);
         self.redraw();
     }
 

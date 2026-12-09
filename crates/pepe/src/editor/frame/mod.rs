@@ -128,7 +128,7 @@ impl App {
         let previewed = self
             .shown_tab()
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
-        self.split.preview = self.preview_shown && previewed && !self.grepping();
+        self.split.preview = self.viewers.preview_shown() && previewed && !self.grepping();
         self.split.viewer = self.viewing();
         self.split.island = self
             .shown_tab()
@@ -197,10 +197,10 @@ pub(crate) fn paint_views(
     painter: &mut Painter,
     pane: &mut Canvas,
     scale: f32,
-    (views, path, bytes): (&viewers::Views, &Path, Option<u64>),
+    (views, path, bytes): (&viewers::Viewers, &Path, Option<u64>),
     frame: Option<pdf_viewer::Frame>,
 ) {
-    if let (Some(view), Some(frame)) = (viewers::pdf_of(views, path), frame) {
+    if let (Some(view), Some(frame)) = (views.pdf(path), frame) {
         let placed = view.pages(frame);
         let pages = paint::PdfPages {
             placed: &placed,
@@ -222,7 +222,7 @@ pub(crate) fn paint_views(
         };
         painter.pdf_strip(pane, scale, strip);
     }
-    if let Some(view) = viewers::archive_of(views, path) {
+    if let Some(view) = views.archive(path) {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy())

@@ -8,10 +8,7 @@ use crate::lang::{
     syntax::{self, Colors, Contracts, Heirs, Language, Request},
 };
 use crate::text::{Text, t};
-use crate::{
-    app::{App, Event},
-    viewers::ViewKind,
-};
+use crate::{app::App, viewers::ViewKind};
 
 impl App {
     /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
@@ -55,7 +52,7 @@ impl App {
             return;
         };
         let path = buffer.path();
-        if !self.preview_shown
+        if !self.viewers.preview_shown()
             || !crate::viewers::preview::has(path)
             || !ViewKind::of(path).edits_text()
         {
@@ -70,11 +67,7 @@ impl App {
             parsed.preview = Some(crate::viewers::preview::too_large());
             return self.redraw();
         }
-        let proxy = self.proxy.map(|(path, ready)| Event::Preview(path, ready));
-        let queue = self
-            .preview_queue
-            .get_or_insert_with(|| crate::viewers::preview::worker(proxy));
-        let _ = queue.send(buffer.snapshot());
+        self.viewers.parse_preview(&self.proxy, buffer.snapshot());
     }
 
     /// Предпросмотр файла `path` разобран.
@@ -471,10 +464,10 @@ mod tests {
     fn large_file_gets_a_note_instead_of_a_preview() {
         let text = "слово ".repeat(crate::viewers::preview::LIMIT / 10);
         let (mut app, _events) = crate::app::tests::with_tab("large.md", &text);
-        app.preview_shown = true;
+        app.viewers.set_preview(true);
         app.ask_preview();
         let path = app.tabs[0].buffer().path();
-        assert!(app.known[path].preview.is_some() && app.preview_queue.is_none());
+        assert!(app.known[path].preview.is_some() && !app.viewers.preview_started());
     }
 
     #[test]

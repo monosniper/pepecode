@@ -50,7 +50,7 @@ impl App {
             (self.menu.as_ref()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
         let zone = self.mouse.zone;
         let view = (self.tabs.get(self.pane_under()))
-            .and_then(|editor| self.views.get(editor.buffer().path()));
+            .and_then(|editor| self.viewers.view(editor.buffer().path()));
         let picture = view.is_some_and(|view| view.as_picture().is_some());
         let archive = view.is_some_and(|view| view.as_archive().is_some());
         let pdf = view.is_some_and(|view| view.as_pdf().is_some());

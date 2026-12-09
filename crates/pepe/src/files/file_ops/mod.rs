@@ -280,13 +280,7 @@ impl App {
             };
             // Вид и отметка диска переезжают на новый путь, остальное о прежнем
             // забывается и для нового считается заново.
-            if let Some(mut view) = self.views.remove(&path) {
-                // Страницы PDF рисуются для прежнего пути: после переезда их просят заново.
-                if let crate::viewers::View::Pdf(pdf) = &mut view {
-                    pdf.forget_requests();
-                }
-                self.views.insert(moved.clone(), view);
-            }
+            self.viewers.moved(&path, moved.clone());
             if let Some(stamp) = self.file_ops.stamps.remove(&path) {
                 self.file_ops.stamps.insert(moved.clone(), stamp);
             }

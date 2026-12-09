@@ -108,22 +108,16 @@ pub(crate) struct App {
     pub(crate) syntax: Option<Sender<Request>>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     pub(crate) known: HashMap<PathBuf, text_analysis::Known>,
-    /// Очередь потока разбора для предпросмотра справа.
-    pub(crate) preview_queue: Option<Sender<pepe_core::Snapshot>>,
     /// Настройки, которые сейчас действуют.
     pub(crate) settings: settings::Settings,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     pub(crate) menu: Option<menu::Menu>,
-    /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
-    pub(crate) preview_shown: bool,
     /// Слежка за каталогами проекта и вкладок.
     pub(crate) watcher: Option<crate::platform::Watcher>,
     /// Экран настроек и запись файла настроек.
     pub(crate) setup: settings_dialog::Setup,
-    /// Вкладки с видом вместо текста: картинка, PDF, архив.
-    pub(crate) views: viewers::Views,
-    /// Нарисованный кадр анимации картинки.
-    pub(crate) shown_frame: Option<usize>,
+    /// Просмотрщики: виды вкладок без текста, кадр анимации, предпросмотр справа.
+    pub(crate) viewers: viewers::Viewers,
     pub(crate) surface: Option<Surface<OwnedDisplayHandle, Window>>,
     /// Открытые файлы в порядке вкладок и номер показанного; вкладки левой панели - первыми.
     pub(crate) tabs: Vec<Editor>,
@@ -208,15 +202,12 @@ impl App {
             syntax: Some(syntax::start(proxy.map(|(path, revision, colored)| {
                 Event::Colored(path, revision, colored)
             }))),
-            views: HashMap::new(),
-            shown_frame: None,
+            viewers: Default::default(),
             known: HashMap::new(),
-            preview_queue: None,
             settings: settings.clone(),
             setup: settings_dialog::Setup::default(),
             menu: None,
             watcher: None,
-            preview_shown: true,
             surface: None,
             tabs: Vec::new(),
             active: 0,

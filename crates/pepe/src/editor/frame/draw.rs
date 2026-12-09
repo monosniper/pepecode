@@ -199,12 +199,11 @@ impl App {
         };
         self.painter.flagged(Arc::clone(&self.problems.flagged));
         let mut pane = Canvas::new(&mut frame, stride, layout.pane);
-        let shown_picture =
-            behind.and_then(|editor| viewers::picture_of(&self.views, editor.buffer().path()));
         let animation = animated
             .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
             .map(|(_, index)| index);
-        self.shown_frame = animation;
+        self.viewers.frame_drawn(animation);
+        let shown_picture = behind.and_then(|editor| self.viewers.picture(editor.buffer().path()));
         let room = (layout.pane.width, layout.pane.height);
         let shot = shown_picture.map(|view| paint::Shot {
             picture: &view.picture,
@@ -225,7 +224,7 @@ impl App {
                 &mut self.painter,
                 &mut pane,
                 scale,
-                (&self.views, path, bytes),
+                (&self.viewers, path, bytes),
                 pdf_frame,
             );
         }
@@ -368,7 +367,7 @@ impl App {
             let path = editor.buffer().path();
             let mut sheet = Canvas::new(&mut frame, stride, parts.pane);
             let room = (parts.pane.width, parts.pane.height);
-            let shot = viewers::picture_of(&self.views, path).map(|view| paint::Shot {
+            let shot = self.viewers.picture(path).map(|view| paint::Shot {
                 picture: &view.picture,
                 zoom: view.zoom_in(room),
                 frame: 0,
@@ -376,7 +375,7 @@ impl App {
             });
             let parts_of = (Some(editor), &other.decor, shot, other.notice.as_ref());
             self.painter.other_pane(&mut sheet, scale, parts_of);
-            let views = (&self.views, path, other.bytes);
+            let views = (&self.viewers, path, other.bytes);
             paint_views(
                 &mut self.painter,
                 &mut sheet,
