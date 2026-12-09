@@ -1,13 +1,13 @@
 //! Архивы во вкладке: список содержимого и распаковка в папку рядом. zip и tar (с gzip)
-//! читаются сами; tar.xz, tar.bz2, tar.zst - разжатые системными `xz`, `bzip2`, `zstd`,
-//! распаковываются системным `tar`; 7z и rar - только распаковка программами `7z` и `unrar`,
-//! если они стоят.
+//! читаются сами; tar.xz, tar.bz2, tar.zst - разжатые системными `xz`, `bzip2`, `zstd`;
+//! 7z и rar - только распаковка программами `7z` и `unrar`, если они стоят. Архив-бомба
+//! отсекается пределами размера, числа файлов и сжатия до записи на диск.
 
 use std::{
     fs::{self, File},
     io::{BufReader, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     time::Duration,
 };
 
@@ -19,6 +19,16 @@ const UNPACK: Duration = Duration::from_secs(600);
 
 /// Сколько файлов архива показывается в списке.
 const SHOWN: usize = 20_000;
+
+/// Предел распакованного размера архива, байт.
+const SIZE: u64 = 16 << 30;
+/// Предел числа файлов и папок в архиве.
+const FILES: usize = 200_000;
+/// Предел сжатия: распакованное больше сжатого в `RATIO` раз и больше `FREE` байт - архив-бомба.
+const RATIO: u64 = 200;
+const FREE: u64 = 256 << 20;
+/// Предел служебной записи tar (длинное имя, заголовок pax), байт: она читается в память.
+const HEADER: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Format {
@@ -86,13 +96,144 @@ pub fn format(path: &Path) -> Option<Format> {
     })
 }
 
+/// Счёт файлов и байт архива против пределов.
+struct Tally {
+    /// Сколько байт архив может дать при распаковке.
+    budget: u64,
+    files: usize,
+    size: u64,
+}
+
+impl Tally {
+    fn of(path: &Path) -> Result<Self, String> {
+        let packed = fs::metadata(path).map_err(|error| error.to_string())?.len();
+
+        Ok(Self::within(budget(packed)))
+    }
+
+    fn within(budget: u64) -> Self {
+        Self {
+            budget,
+            files: 0,
+            size: 0,
+        }
+    }
+
+    /// Ещё один файл в `size` байт; сверх пределов - отказ.
+    fn add(&mut self, size: u64) -> Result<(), String> {
+        self.files += 1;
+        self.size = self.size.saturating_add(size);
+        if self.files > FILES {
+            return Err(Phrase::ArchiveFiles(FILES).to_string());
+        }
+        if self.size > self.budget {
+            let limit = crate::infra::util::size(self.budget);
+            return Err(Phrase::ArchiveOver(&limit).to_string());
+        }
+
+        Ok(())
+    }
+}
+
+/// Сколько байт может дать при распаковке архив в `packed` байт.
+fn budget(packed: u64) -> u64 {
+    packed.saturating_mul(RATIO).clamp(FREE, SIZE)
+}
+
+/// Разжатый поток tar `path`. Сжатый xz, bzip2 или zstd разжимает системная программа: она
+/// вторым значением, после чтения её завершает `finish`.
+fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Child>), String> {
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    match format {
+        Format::TarGz => Ok((
+            Box::new(flate2::read::GzDecoder::new(BufReader::new(file))),
+            None,
+        )),
+        Format::TarOther => {
+            let mut unpacker = Command::new(unpacker(path))
+                .arg("-dc")
+                .stdin(file)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|error| format!("{}: {error}", unpacker(path)))?;
+            match unpacker.stdout.take() {
+                Some(output) => Ok((Box::new(output), Some(unpacker))),
+                None => {
+                    finish(Some(unpacker));
+                    Err(t(Text::NoUnpackOutput).into())
+                }
+            }
+        }
+        _ => Ok((Box::new(BufReader::new(file)), None)),
+    }
+}
+
+fn finish(unpacker: Option<Child>) {
+    if let Some(mut unpacker) = unpacker {
+        let _ = unpacker.kill();
+        let _ = unpacker.wait();
+    }
+}
+
+/// Проходит записи tar `path`, отдавая каждую в `each`, пока он не откажет. `raw` - без
+/// разбора служебных записей: так их размер виден до чтения в память.
+fn walk_tar(
+    path: &Path,
+    format: Format,
+    raw: bool,
+    mut each: impl FnMut(tar::Entry<'_, Box<dyn Read>>) -> Result<(), String>,
+) -> Result<(), String> {
+    let (reader, unpacker) = tar_stream(path, format)?;
+    let mut tar = tar::Archive::new(reader);
+    let walked = tar
+        .entries()
+        .map_err(|error| error.to_string())
+        .and_then(|entries| {
+            for entry in entries.raw(raw) {
+                each(entry.map_err(|error| error.to_string())?)?;
+            }
+            Ok(())
+        });
+    drop(tar);
+    finish(unpacker);
+
+    walked
+}
+
+/// Проверка tar до чтения списка и распаковки: служебные записи не длиннее `HEADER`, а
+/// файлов и байт - не больше пределов.
+fn vet_tar(path: &Path, format: Format) -> Result<(), String> {
+    let (mut tally, mut headers) = (Tally::of(path)?, 0);
+    walk_tar(path, format, true, |entry| {
+        let header = entry.header();
+        let kind = header.entry_type();
+        let service = kind.is_gnu_longname()
+            || kind.is_gnu_longlink()
+            || kind.is_pax_local_extensions()
+            || kind.is_pax_global_extensions();
+        if !service {
+            return tally.add(header.size().unwrap_or(0));
+        }
+        headers += 1;
+        match (header.entry_size().unwrap_or(u64::MAX), headers) {
+            (size, _) if size > HEADER => Err(t(Text::ArchiveHugeHeader).into()),
+            (_, headers) if headers > FILES => Err(Phrase::ArchiveFiles(FILES).to_string()),
+            _ => Ok(()),
+        }
+    })
+}
+
 /// Список содержимого: вызывать не из UI-потока. `Err` - текст, почему предпросмотра нет.
 pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
+    let mut tally = Tally::of(path)?;
     let mut entries = Vec::new();
     let mut add = |name: String, size: u64, dir: bool| {
+        tally.add(size)?;
         if !dir {
             entries.push((name, size));
         }
+        Ok::<(), String>(())
     };
     match format {
         Format::Zip => {
@@ -105,54 +246,16 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
                     .name()
                     .map_err(|error| error.to_string())?
                     .into_owned();
-                add(name, entry.size(), entry.is_dir());
+                add(name, entry.size(), entry.is_dir())?;
             }
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
-            let file = File::open(path).map_err(|error| error.to_string())?;
-            // Сжатый xz, bzip2 или zstd tar распаковывает в поток системная программа.
-            let mut unpacker = match format {
-                Format::TarOther => Some(
-                    Command::new(unpacker(path))
-                        .arg("-dc")
-                        .stdin(file.try_clone().map_err(|error| error.to_string())?)
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .map_err(|error| format!("{}: {error}", unpacker(path)))?,
-                ),
-                _ => None,
-            };
-            let reader: Box<dyn Read> = match (format, &mut unpacker) {
-                (Format::TarGz, _) => Box::new(flate2::read::GzDecoder::new(BufReader::new(file))),
-                (_, Some(unpacker)) => {
-                    Box::new(unpacker.stdout.take().ok_or(t(Text::NoUnpackOutput))?)
-                }
-                _ => Box::new(BufReader::new(file)),
-            };
-            let mut tar = tar::Archive::new(reader);
-            let listed = tar
-                .entries()
-                .map_err(|error| error.to_string())
-                .and_then(|entries| {
-                    for entry in entries {
-                        let entry = entry.map_err(|error| error.to_string())?;
-                        let name = entry.path().map_err(|error| error.to_string())?;
-                        let dir = entry.header().entry_type().is_dir();
-                        add(
-                            name.to_string_lossy().into_owned(),
-                            entry.header().size().unwrap_or(0),
-                            dir,
-                        );
-                    }
-                    Ok(())
-                });
-            drop(tar);
-            if let Some(mut unpacker) = unpacker {
-                let _ = unpacker.kill();
-                let _ = unpacker.wait();
-            }
-            listed?;
+            vet_tar(path, format)?;
+            walk_tar(path, format, false, |entry| {
+                let name = entry.path().map_err(|error| error.to_string())?;
+                let dir = entry.header().entry_type().is_dir();
+                add(name.to_string_lossy().into_owned(), entry.size(), dir)
+            })?;
         }
         Format::Gz => return Err(t(Text::GzNotArchive).into()),
         Format::SevenZ => return Err(t(Text::SevenZOnlyUnpack).into()),
@@ -213,15 +316,30 @@ pub fn target_name(path: &Path) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
-/// Распаковывает архив в `target`: вызывать не из UI-потока. Папка, оставшаяся пустой после
-/// отказа, и недописанный файл `.gz` удаляются: следующая попытка распакует в то же имя.
+/// Распаковывает архив в `target`: вызывать не из UI-потока. Папку (у `.gz` - файл) `target`
+/// создаёт сама; после отказа она удаляется со всем распакованным: следующая попытка
+/// распакует в то же имя.
 pub fn extract(path: &Path, format: Format, target: &Path) -> Result<(), String> {
+    let made = match format {
+        Format::Gz => File::create_new(target).map(drop),
+        _ => fs::create_dir(target),
+    };
+    made.map_err(|error| error.to_string())?;
     let unpacked = unpack(path, format, target);
-    if unpacked.is_err() && format != Format::Gz {
-        let _ = fs::remove_dir(target);
+    if unpacked.is_err() {
+        let _ = match format {
+            Format::Gz => fs::remove_file(target),
+            _ => fs::remove_dir_all(target),
+        };
     }
 
     unpacked
+}
+
+/// Размеры файлов из списка программы: числа после `key` в начале строки.
+fn sizes<'a>(listed: &'a str, key: &'a str) -> impl Iterator<Item = u64> + 'a {
+    (listed.lines())
+        .filter_map(move |line| line.trim_start().strip_prefix(key)?.trim().parse().ok())
 }
 
 fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
@@ -229,78 +347,75 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
     let run = |program: &str, args: &[&std::ffi::OsStr]| {
         let done = process::run(program, args, None, None, UNPACK)?;
         match done.success {
-            true => Ok(()),
+            true => Ok(done.said),
             false => Err(done.failed.lines().next().unwrap_or(program).to_owned()),
         }
     };
-    if format != Format::Gz {
-        fs::create_dir_all(target).map_err(text)?;
-    }
+    let mut tally = Tally::of(path)?;
     match format {
         Format::Zip => {
             let file = BufReader::new(File::open(path).map_err(text)?);
             let mut zip = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
-            // Пути, уходящие за папку (`../`), архив не распаковывает.
+            for index in 0..zip.len() {
+                let entry = zip.by_index_raw(index).map_err(|error| error.to_string())?;
+                tally.add(entry.size())?;
+            }
+            // Файл длиннее заявленного размера архив не распаковывает, как и пути, уходящие за
+            // папку (`../`).
             zip.extract(target).map_err(|error| error.to_string())
         }
-        Format::Tar | Format::TarGz => {
-            let file = BufReader::new(File::open(path).map_err(text)?);
-            let reader: Box<dyn Read> = match format {
-                Format::TarGz => Box::new(flate2::read::GzDecoder::new(file)),
-                _ => Box::new(file),
-            };
-            tar::Archive::new(reader).unpack(target).map_err(text)
-        }
-        Format::TarOther => run(
-            "tar",
-            &[
-                "-xf".as_ref(),
-                path.as_os_str(),
-                "-C".as_ref(),
-                target.as_os_str(),
-            ],
-        ),
-        Format::Gz => {
-            let file = BufReader::new(File::open(path).map_err(text)?);
-            let mut out = File::create(target).map_err(text)?;
-            let copied = std::io::copy(&mut flate2::read::GzDecoder::new(file), &mut out);
-            if copied.is_err() {
-                let _ = fs::remove_file(target);
-            }
-            copied.map(|_| ()).map_err(text)
-        }
-        Format::SevenZ => {
-            let out = format!("-o{}", target.display());
-            run(
-                "7z",
-                &["x".as_ref(), "-y".as_ref(), path.as_os_str(), out.as_ref()],
-            )
-            .map_err(|error| {
-                Phrase::NeedPackage {
-                    error: &error,
-                    package: "p7zip-full",
-                }
-                .to_string()
+        Format::Tar | Format::TarGz | Format::TarOther => {
+            vet_tar(path, format)?;
+            let target = target.canonicalize().map_err(text)?;
+            walk_tar(path, format, false, |mut entry| {
+                tally.add(entry.size())?;
+                entry.unpack_in(&target).map(drop).map_err(text)
             })
         }
-        Format::Rar => run(
-            "unrar",
-            &[
-                "x".as_ref(),
-                "-o-".as_ref(),
-                "-p-".as_ref(),
-                path.as_os_str(),
-                target.as_os_str(),
-            ],
-        )
-        .map_err(|error| {
-            Phrase::NeedPackage {
-                error: &error,
-                package: "unrar",
-            }
-            .to_string()
-        }),
+        Format::Gz => gunzip(path, target, &mut tally),
+        Format::SevenZ => {
+            let seven = |args: &[&std::ffi::OsStr]| {
+                run("7z", args).map_err(|error| need(&error, "p7zip-full"))
+            };
+            let listed = seven(&["l".as_ref(), "-slt".as_ref(), path.as_os_str()])?;
+            sizes(&listed, "Size = ").try_for_each(|size| tally.add(size))?;
+            let out = format!("-o{}", target.display());
+            seven(&["x".as_ref(), "-y".as_ref(), path.as_os_str(), out.as_ref()]).map(drop)
+        }
+        Format::Rar => {
+            let rar = |args: &[&std::ffi::OsStr]| {
+                run("unrar", args).map_err(|error| need(&error, "unrar"))
+            };
+            let listed = rar(&["lt".as_ref(), "-p-".as_ref(), path.as_os_str()])?;
+            sizes(&listed, "Size: ").try_for_each(|size| tally.add(size))?;
+            let unpack = ["x", "-o-", "-p-"].map(std::ffi::OsStr::new);
+            let unpack: Vec<_> = unpack
+                .into_iter()
+                .chain([path.as_os_str(), target.as_os_str()])
+                .collect();
+            rar(&unpack).map(drop)
+        }
     }
+}
+
+/// Разжимает `.gz` в файл `target`, не дальше предела `tally`.
+fn gunzip(path: &Path, target: &Path, tally: &mut Tally) -> Result<(), String> {
+    let text = |error: std::io::Error| error.to_string();
+    let file = BufReader::new(File::open(path).map_err(text)?);
+    let mut out = File::create(target).map_err(text)?;
+    let mut unzipped = flate2::read::GzDecoder::new(file).take(tally.budget + 1);
+    let copied = std::io::copy(&mut unzipped, &mut out).map_err(text)?;
+
+    tally.add(copied)
+}
+
+/// Отказ внешней программы с подсказкой, какой пакет её ставит.
+fn need(error: &str, package: &str) -> String {
+    Phrase::NeedPackage {
+        error: &error,
+        package,
+    }
+    .to_string()
 }
 
 #[cfg(test)]
@@ -318,6 +433,100 @@ mod tests {
 
         assert!(failed);
         assert!(!left);
+    }
+
+    /// tar из записей: имя, вид и заявленный размер; данные - нули настоящей длины `data`.
+    fn tar_of(entries: &[(&str, tar::EntryType, u64, usize)]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for &(name, kind, size, data) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_path(name).unwrap();
+            header.set_entry_type(kind);
+            header.set_size(size);
+            header.set_mode(0o644);
+            header.set_cksum();
+            bytes.extend_from_slice(header.as_bytes());
+            bytes.resize(bytes.len() + data.div_ceil(512) * 512, 0);
+        }
+
+        bytes
+    }
+
+    #[test]
+    fn budget_follows_the_packed_size_between_the_limits() {
+        assert_eq!(budget(1), FREE);
+        assert_eq!(budget(10 << 20), 2000 << 20);
+        assert_eq!(budget(1 << 30), SIZE);
+        let mut tally = Tally::within(10);
+        assert!(tally.add(10).is_ok());
+        assert_eq!(
+            tally.add(1).unwrap_err(),
+            "после распаковки больше 10 Б: похоже на архив-бомбу"
+        );
+        let mut tally = Tally::within(u64::MAX);
+        let counted = (0..=FILES).try_for_each(|_| tally.add(0));
+        assert_eq!(counted.unwrap_err(), "в архиве больше 200000 файлов");
+    }
+
+    #[test]
+    fn tar_declaring_too_much_is_refused_before_writing() {
+        let place = crate::infra::util::TempDir::new("bomb");
+        let bomb = place.join("bomb.tar");
+        let file = tar::EntryType::Regular;
+        fs::write(&bomb, tar_of(&[("a.txt", file, SIZE + 1, 0)])).unwrap();
+        let target = place.join("bomb");
+        let listed = list(&bomb, Format::Tar).err().unwrap_or_default();
+        let unpacked = extract(&bomb, Format::Tar, &target);
+
+        assert!(listed.ends_with("похоже на архив-бомбу"), "{listed}");
+        assert_eq!(unpacked.err(), Some(listed));
+        assert!(!target.exists());
+        // Длинное имя читается в память: больше предела - отказ до чтения.
+        let long = tar::EntryType::GNULongName;
+        fs::write(&bomb, tar_of(&[("././@LongLink", long, HEADER + 1, 0)])).unwrap();
+        let refused = list(&bomb, Format::Tar).err();
+        assert_eq!(refused.as_deref(), Some(t(Text::ArchiveHugeHeader)));
+    }
+
+    #[test]
+    fn failed_unpack_removes_what_was_unpacked() {
+        let place = crate::infra::util::TempDir::new("partial");
+        let packed = place.join("partial.tar");
+        let file = tar::EntryType::Regular;
+        // Второй файл - внутри первого: распаковка падает после первого.
+        let entries = [("a", file, 3, 3), ("a/b", file, 3, 3)];
+        fs::write(&packed, tar_of(&entries)).unwrap();
+        let target = place.join("partial");
+        let failed = extract(&packed, Format::Tar, &target).is_err();
+
+        assert!(failed);
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn gz_stops_at_the_limit() {
+        let place = crate::infra::util::TempDir::new("gzbomb");
+        let packed = place.join("zeros.gz");
+        let mut gz =
+            flate2::write::GzEncoder::new(File::create(&packed).unwrap(), Default::default());
+        std::io::Write::write_all(&mut gz, &[0; 4096]).unwrap();
+        gz.finish().unwrap();
+        let target = place.join("zeros");
+        let cut = gunzip(&packed, &target, &mut Tally::within(1000));
+
+        assert!(cut.is_err());
+        assert_eq!(fs::metadata(&target).unwrap().len(), 1001);
+        assert!(gunzip(&packed, &target, &mut Tally::within(4096)).is_ok());
+    }
+
+    #[test]
+    fn sizes_are_read_from_7z_and_unrar_lists() {
+        let seven = "Path = a.7z\nType = 7z\nPhysical Size = 300\n\n----------\n\
+            Path = a.txt\nSize = 1000\nPacked Size = 20\n\nPath = b\nSize = 0\nFolder = +\n";
+        assert_eq!(sizes(seven, "Size = ").collect::<Vec<_>>(), [1000, 0]);
+        let rar = "Archive: a.rar\n\n        Name: a.txt\n        Type: File\n        \
+            Size: 1000\n Packed size: 20\n";
+        assert_eq!(sizes(rar, "Size: ").collect::<Vec<_>>(), [1000]);
     }
 
     #[test]
@@ -374,6 +583,9 @@ mod tests {
             [("a  b.txt".to_owned(), "1.5 КБ".to_owned())]
         );
         assert_eq!(listed.size, 1536);
+        let target = place.join("data");
+        extract(&packed, Format::TarOther, &target).unwrap();
+        assert_eq!(fs::metadata(target.join("a  b.txt")).unwrap().len(), 1536);
     }
 
     #[test]

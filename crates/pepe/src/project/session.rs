@@ -13,6 +13,7 @@ use std::{
 use winit::{dpi::PhysicalSize, window::WindowAttributes};
 
 use crate::app::{App, Event};
+use crate::infra::util::{STATE, read_regular};
 use crate::platform::Chooser;
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
@@ -160,7 +161,8 @@ impl App {
         };
         let proxy = self.proxy.clone();
         proxy.spawn(move || {
-            let text = fs::read(session).unwrap_or_default();
+            let text = crate::infra::util::read_regular(&session, crate::infra::util::STATE);
+            let text = text.unwrap_or_default();
             let of = |kind: &str| {
                 let paths = (text.split(|&byte| byte == b'\n'))
                     .filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
@@ -344,8 +346,9 @@ impl Session {
 
 /// Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
 pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
-    let kept =
-        crate::platform::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
+    let kept = crate::platform::state()
+        .and_then(|state| read_regular(&state.join("window"), STATE).ok())
+        .map(|kept| String::from_utf8_lossy(&kept).into_owned());
     let size = kept.as_deref().and_then(|kept| {
         let (width, height) = kept.trim().split_once(' ')?;
 

@@ -7,7 +7,7 @@ mod search;
 mod tree;
 mod word;
 
-pub use buffer::{Buffer, Change, Cursor, Snapshot, Spot};
+pub use buffer::{Buffer, Change, Cursor, LARGEST, Snapshot, Spot};
 pub use editor::{Command, Editor, Fold, Motion};
 pub use search::Query;
 pub use tree::{Entry, Node, Tree, foreign};

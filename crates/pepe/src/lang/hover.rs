@@ -20,6 +20,9 @@ use crate::{
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
 const REST: Duration = Duration::from_millis(500);
 
+/// Предел кэша подсказок в записях: больше - кэш сбрасывается целиком.
+const INFOS: usize = 500;
+
 /// Слово показанного файла: строка, начало и конец в символах.
 pub(crate) type Word = (usize, usize, usize);
 
@@ -140,7 +143,7 @@ impl App {
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     pub(crate) fn informed(&mut self, id: u64, info: Info) {
         // Разросшийся кэш сбрасывается целиком.
-        if self.lang.hint.infos.len() > 500 {
+        if self.lang.hint.infos.len() > INFOS {
             self.lang.hint.infos.clear();
         }
         let key = (info.file.clone(), info.revision, info.word);

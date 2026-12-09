@@ -378,7 +378,7 @@ fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option<PathBuf> {
     let homes = (file.ancestors().skip(1)).take_while(|dir| dir.starts_with(root));
     let mut best: Option<(usize, PathBuf)> = None;
     for home in homes.chain([root]) {
-        let Ok(text) = std::fs::read_to_string(home.join("composer.json")) else {
+        let Ok(text) = crate::infra::util::read_text(&home.join("composer.json")) else {
             continue;
         };
         let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {

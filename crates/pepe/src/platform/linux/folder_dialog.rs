@@ -11,6 +11,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Предел ответа диалога (выбранный путь), байт.
+const CHOSEN: u64 = 64 << 10;
+
 /// Системный диалог выбора каталога: отдельный процесс `zenity`.
 #[derive(Clone, Default)]
 pub struct Chooser {
@@ -50,7 +53,7 @@ impl Chooser {
         shown.dialog = Some(dialog);
         drop(shown);
         let mut output = Vec::new();
-        let read = stdout.map(|mut stdout| stdout.read_to_end(&mut output));
+        let read = stdout.map(|stdout| stdout.take(CHOSEN).read_to_end(&mut output));
         let dialog = (self.shown.lock().ok()).and_then(|mut shown| shown.dialog.take());
         let chosen = match (dialog.map(|mut dialog| dialog.wait()), read) {
             (Some(Ok(status)), Some(Ok(_))) if status.success() => path(output),

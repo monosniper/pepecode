@@ -14,6 +14,9 @@ use std::{
 /// Размер файла лога, после которого он начинается заново; прежний остаётся рядом как `.old`.
 const LIMIT: u64 = 1 << 20;
 
+/// Предел строки лога, байт: от длинной остаётся начало и пометка с полной длиной.
+const LINE: usize = 16 << 10;
+
 enum Message {
     Line(String),
     /// Дописать всё полученное и сообщить об этом.
@@ -29,7 +32,9 @@ pub fn start() {
         return;
     }
     crate::infra::guard::spawn(crate::infra::guard::LOG_THREAD, move || {
-        let mut file = open();
+        let path = crate::platform::state().map(|state| state.join("pepe.log"));
+        let reopen = || path.as_deref().and_then(open);
+        let mut file = reopen();
         for message in lines {
             match (message, &mut file) {
                 (Message::Line(line), Some((log, size))) => {
@@ -37,7 +42,7 @@ pub fn start() {
                     let _ = writeln!(log, "{line}");
                     *size += line.len() as u64 + 1;
                     if *size > LIMIT {
-                        file = open();
+                        file = reopen();
                     }
                 }
                 (Message::Flush(done), _) => {
@@ -65,7 +70,10 @@ pub fn write(message: Arguments) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        let line = format!("{} {message}", stamp(now.as_secs(), now.subsec_millis()));
+        let line = cut(format!(
+            "{} {message}",
+            stamp(now.as_secs(), now.subsec_millis())
+        ));
         // Ошибка отправки означает, что поток лога уже завершён.
         let _ = writer.send(Message::Line(line));
     }
@@ -78,13 +86,23 @@ macro_rules! log {
     };
 }
 
-/// Открывает лог на дописывание, отложив переполненный; второе - размер файла.
-fn open() -> Option<(File, u64)> {
-    let path = crate::platform::state()?.join("pepe.log");
+/// Строка не длиннее `LINE` байт: длинная - начало и полная длина.
+fn cut(mut line: String) -> String {
+    if line.len() <= LINE {
+        return line;
+    }
+    let full = line.len();
+    line.truncate(line.floor_char_boundary(LINE));
+
+    format!("{line}… ({full} B)")
+}
+
+/// Открывает лог `path` на дописывание, отложив переполненный; второе - размер файла.
+fn open(path: &std::path::Path) -> Option<(File, u64)> {
     fs::create_dir_all(path.parent()?).ok()?;
-    if fs::metadata(&path).is_ok_and(|file| file.len() > LIMIT) {
+    if fs::metadata(path).is_ok_and(|file| file.len() > LIMIT) {
         // Не удалось отложить старый лог - новый допишется в его конец.
-        let _ = fs::rename(&path, path.with_extension("log.old"));
+        let _ = fs::rename(path, path.with_extension("log.old"));
     }
 
     let file = OpenOptions::new()
@@ -122,5 +140,26 @@ mod tests {
         assert_eq!(stamp(951_782_399, 7), "2000-02-28 23:59:59.007");
         assert_eq!(stamp(951_782_400, 0), "2000-02-29 00:00:00.000");
         assert_eq!(stamp(1_796_258_467, 123), "2026-12-03 00:41:07.123");
+    }
+
+    #[test]
+    fn long_line_keeps_its_start_and_length() {
+        assert_eq!(cut("короткая".into()), "короткая");
+        let long = cut("я".repeat(LINE));
+        assert!(long.len() < LINE + 32);
+        assert!(long.ends_with(&format!("… ({} B)", LINE * 2)), "{long}");
+    }
+
+    #[test]
+    fn full_log_is_set_aside_on_open() {
+        let dir = crate::infra::util::TempDir::new("log");
+        let path = dir.join("pepe.log");
+        fs::write(&path, vec![b'x'; LIMIT as usize + 1]).unwrap();
+        let (_, size) = open(&path).unwrap();
+
+        assert_eq!(size, 0);
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        let old = fs::metadata(path.with_extension("log.old")).unwrap().len();
+        assert_eq!(old, LIMIT + 1);
     }
 }

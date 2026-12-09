@@ -290,6 +290,7 @@ pub enum Text {
     SevenZOnlyUnpack,
     RarOnlyUnpack,
     ArchiveStem,
+    ArchiveHugeHeader,
     Unpacking,
     Unpack,
     ReadingContents,
@@ -524,6 +525,13 @@ pub enum Phrase<'a> {
     AfterUnpack(&'a dyn Display),
     Unpacked(&'a dyn Display),
     NotUnpacked(&'a dyn Display),
+    ArchiveOver(&'a dyn Display),
+    ArchiveFiles(usize),
+    OutputOverMb {
+        program: &'a dyn Display,
+        megabytes: usize,
+    },
+    LineSkipped(u64),
     PdfNotParsedBecause(&'a dyn Debug),
     PictureTooBig {
         width: usize,
