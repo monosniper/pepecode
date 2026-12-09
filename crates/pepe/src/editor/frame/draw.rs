@@ -1,158 +1,30 @@
-//! Сборка кадра: шаги анимации и раскладка перед кадром, оформление текста вкладок, отрисовка
-//! окна целиком, вид нетекстовых вкладок, мигание курсора и угасание полосы прокрутки.
+//! Отрисовка окна целиком: данные кадра, части окна по слоям, окошки поверх.
 
-use std::{
-    num::NonZeroU32,
-    path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{num::NonZeroU32, sync::Arc, time::Instant};
 
-use pepe_core::{Command, Cursor, Editor};
+use pepe_core::Cursor;
 
+use super::{OtherPane, finders::paint_finders, paint_views, panel::paint_panel};
 use crate::text::{Phrase, Text, t};
 use crate::{
-    app::{App, BLINK, EMPTY, Outcome, PANEL_WIDTH},
+    app::{App, EMPTY, Outcome, PANEL_WIDTH},
     chrome::{menu, settings_dialog},
     editor::{
         layout::layout,
         layout::{other_layout, scale},
         panes,
     },
-    files::{file_moves, file_ops},
+    files::file_moves,
     lang::hover,
-    search::{project_search, prompt::Ask},
+    search::prompt::Ask,
     viewers,
-    viewers::pdf_viewer,
 };
 use crate::{
-    editor::scroll::Scroller,
-    paint::{self, Canvas, Painter, Zone},
+    paint::{self, Canvas, Zone},
     viewers::preview::Preview,
 };
 
-/// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
-pub(crate) const BAR_HOLD: Duration = Duration::from_secs(1);
-const BAR_FADE: Duration = Duration::from_millis(200);
-
 impl App {
-    /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
-    /// интерфейсу. Их хватает проверке попадания указателя.
-    pub(crate) fn signs(&self, editor: &Editor) -> paint::Decor {
-        let parsed = self.known.get(editor.buffer().path());
-
-        parsed.map_or_else(Default::default, |parsed| paint::Decor {
-            foldable: Arc::clone(&parsed.foldable),
-            contracts: Arc::clone(&parsed.contracts),
-            ups: Arc::clone(&parsed.up_lines),
-            docs: Arc::clone(&parsed.docs.blocks),
-            ..paint::Decor::default()
-        })
-    }
-
-    /// Оформление текста редактора `editor` по состоянию его файла. Вхождения поиска, подпись
-    /// строки и изменённые строки есть только у показанной вкладки.
-    pub(crate) fn decor(&self, editor: &Editor) -> paint::Decor {
-        let path = editor.buffer().path();
-        let mut decor = self.signs(editor);
-        if let Some(parsed) = self.known.get(path) {
-            decor.tints = parsed.plain.clone();
-            decor.tokens = (parsed.tokens.as_ref())
-                .filter(|known| known.fit(editor.buffer()))
-                .map(|known| Arc::clone(&known.tokens));
-        }
-        (decor.problems, decor.starts) = (self.problems.underlined.get(path))
-            .cloned()
-            .unwrap_or_default();
-        decor.link = (self.defs.link.as_ref())
-            .filter(|(file, _)| file == path)
-            .map(|(_, word)| *word);
-        let shown = self
-            .tabs
-            .get(self.active)
-            .is_some_and(|tab| tab.buffer().path() == path);
-        if shown {
-            decor.marks = Arc::clone(&self.find.found);
-            decor.note = self.note();
-            decor.changed = self.changed();
-        }
-
-        decor
-    }
-
-    /// Рисуется ли курсор текста: показана вкладка с текстом, клавиши не у панели файлов, нет
-    /// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
-    pub(crate) fn caret_drawn(&self) -> bool {
-        let text = self
-            .shown_tab()
-            .is_some_and(|editor| editor.buffer().is_supported());
-
-        text && !self.browsing && self.setup.shown.is_none() && (!self.grepping() || self.peeking())
-    }
-
-    /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
-    /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
-    pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
-        self.busy.spun = self.spin().map(|(frame, _)| frame);
-        self.derive();
-        let gliding = self.glide_lists(now)
-            | self.pdf_step(now)
-            | self.archive_step(now)
-            | self.glide_tabs(now);
-        // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
-        if self.rolled.is_some() && self.rolled != self.panes.shown_other() {
-            self.aim_glides(None);
-        }
-        let rolled = self.rolled.unwrap_or(self.active);
-        // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
-        let mut sideways = std::mem::replace(&mut self.sideways, Scroller::new(now));
-        sideways.glide(now, |columns| self.slide(rolled, columns));
-        self.sideways = sideways;
-        let mut editor = self.tabs.get_mut(rolled);
-        (self.scroller).glide(now, |lines| {
-            (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
-        });
-        if let Some(editor) = self.tabs.get(self.active)
-            && std::mem::replace(&mut self.shown, editor.top()) != editor.top()
-        {
-            self.scrolled = Some(now);
-        }
-        if self.bar(now) == 0 {
-            self.scrolled = None;
-        }
-
-        gliding
-    }
-
-    /// Раскладка из состояния: колонка авторов, предпросмотр, полоса просмотра, две панели,
-    /// ряды вкладок.
-    pub(crate) fn derive(&mut self) {
-        let blamed = self.authors().is_some();
-        self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
-        // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
-        let previewed = self
-            .shown_tab()
-            .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
-        self.split.preview = self.preview_shown && previewed && !self.grepping();
-        self.split.viewer = self.viewing();
-        self.split.island = self
-            .shown_tab()
-            .is_some_and(|editor| crate::viewers::preview::is_table(editor.buffer().path()));
-        self.halve();
-        self.slide_tabs(0, false);
-    }
-
-    /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
-    pub(crate) fn bar(&self, now: Instant) -> u32 {
-        if self.shown_tab().is_none() {
-            return 0;
-        }
-        let held = self.mouse.hovered || self.mouse.grabbed.is_some();
-
-        bar_alpha(held, self.scrolled.map(|at| now - at))
-    }
-
     pub(crate) fn draw(&mut self) -> Outcome {
         let now = Instant::now();
         // Высоты оформленных докблоков - по ширине области, в которой их вкладка показана.
@@ -391,96 +263,14 @@ impl App {
         if let Some((text, at)) = told {
             self.painter.point_tip(&mut pane, scale, at, &text);
         }
-        // Поиск файла - окошком посреди редактора, без предпросмотра.
-        if modal {
-            let root_name = (self.tree.root().file_name())
-                .map_or(String::new(), |name| name.to_string_lossy().into_owned());
-            let row = |index| self.find.hit_row(index, &root_name);
-            let (empty, total) = self.find.hit_heading();
-            let input = self
-                .find
-                .prompt
-                .as_ref()
-                .map_or(EMPTY, |prompt| prompt.field.input());
-            let view = paint::FilesView {
-                input,
-                count: self.find.hits.len(),
-                row_at: &row,
-                top: self.find.hits_scroll.top(),
-                picked: self.find.hit,
-                empty,
-                total: &total,
-            };
-            self.painter.files(&mut pane, scale, view);
-        }
-        if grepping {
-            let entries = self.find.grep.entries();
-            let row = |index: usize| self.find.grep.row(entries[index]);
-            let typed =
-                (self.find.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
-            let status = self.find.grep.status(typed);
-            let input = self
-                .find
-                .prompt
-                .as_ref()
-                .map_or(EMPTY, |prompt| prompt.field.input());
-            let line = self.find.grep.lines.get(self.find.grep.picked);
-            let place = line.map(|line| {
-                let (dir, name) = line
-                    .name
-                    .rsplit_once('/')
-                    .map_or(("", line.name.as_str()), |(dir, name)| (dir, name));
-                (dir, name, line.line + 1)
-            });
-            let dir = place.map(|(dir, ..)| {
-                if dir.is_empty() {
-                    String::new()
-                } else {
-                    format!("{dir}/")
-                }
-            });
-            let more = match self.find.grep.more {
-                true => Phrase::ShownFirst(self.find.grep.lines.len()).to_string(),
-                false => String::new(),
-            };
-            let view = paint::GrepView {
-                input,
-                focus: !(self.find.grep.peek.as_ref()).is_some_and(|peek| peek.focused),
-                count: entries.len(),
-                row_at: &row,
-                top: self.find.grep.scroll.top(),
-                picked: project_search::Grep::entry_of(&entries, self.find.grep.picked),
-                status: &status,
-                empty: self.find.grep.empty(typed),
-                guess: self
-                    .find
-                    .grep
-                    .guess
-                    .as_deref()
-                    .filter(|_| entries.is_empty()),
-                more: &more,
-                place: place.map(|(_, name, line)| (dir.as_deref().unwrap_or(""), name, line)),
-            };
-            self.painter.grep(&mut pane, scale, view);
-            // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.
-            let picked = self
-                .find
-                .grep
-                .lines
-                .get(self.find.grep.picked)
-                .map(|line| line.path.as_path());
-            if let Some(editor) = editor.filter(|editor| Some(editor.buffer().path()) == picked) {
-                let caret = self.caret
-                    && self
-                        .find
-                        .grep
-                        .peek
-                        .as_ref()
-                        .is_some_and(|peek| peek.focused);
-                self.painter
-                    .peek(&mut pane, scale, (editor, &shown_decor), caret);
-            }
-        }
+        paint_finders(
+            &mut self.painter,
+            &mut pane,
+            scale,
+            (&self.find, &self.tree),
+            (modal, grepping),
+            (editor, &shown_decor, self.caret),
+        );
         if let Some((step, rows)) = &steps {
             let rows: Vec<_> = (rows.iter())
                 .map(|(text, hint)| paint::PopRow {
@@ -625,48 +415,20 @@ impl App {
             let mut column = Canvas::new(&mut frame, stride, layout.blame);
             self.painter.authors(&mut column, scale, blames, editor);
         }
-        // Дерево и список занимают панель между шапкой и подвалом.
-        let above = match head.segments.is_empty() {
-            true => 0,
-            false => paint::footer_height(scale),
-        };
-        let below = paint::footer_height(scale);
-        let inner = paint::Area {
-            top: layout.panel.top + above,
-            height: layout.panel.height.saturating_sub(above + below),
-            ..layout.panel
-        };
-        let mut panel = Canvas::new(&mut frame, stride, inner);
-        let shown = editor.map(|editor| editor.buffer().path());
-        if self.find.listing {
-            let rows = self
-                .find
-                .hits
-                .iter()
-                .map(|hit| (hit.label.as_str(), hit.path().unwrap_or(Path::new(""))));
-            self.painter.list(
-                &mut panel,
-                scale,
-                rows,
-                self.find.hit,
-                self.find.hits_scroll.top(),
-            );
-        } else {
-            let edit = file_ops::tree_edit(self.find.prompt.as_ref(), &self.file_ops, &self.tree);
-            let marks = paint::TreeMarks {
-                shown,
-                found: self.session.found.as_deref(),
-                focused: self.browsing,
-                changed: &self.review.reviewed,
-                drop: drop_row,
-                cut: self.file_ops.cut(),
-            };
-            self.painter
-                .tree(&mut panel, scale, (&self.tree, edit), marks);
-        }
-        let mut panel = Canvas::new(&mut frame, stride, layout.panel);
-        self.painter.header(&mut panel, scale, head.view());
-        self.painter.footer(&mut panel, scale);
+        paint_panel(
+            &mut self.painter,
+            (&mut frame, stride, &layout),
+            scale,
+            (&self.find, &self.tree, &self.file_ops),
+            head.view(),
+            (
+                editor,
+                self.session.found.as_deref(),
+                self.browsing,
+                &self.review.reviewed,
+                drop_row,
+            ),
+        );
         let problems =
             (shown_decor.problems.iter()).fold((0, 0), |(errors, warnings), place| match place.3 {
                 true => (errors + 1, warnings),
@@ -817,162 +579,5 @@ impl App {
         }
 
         Ok(())
-    }
-
-    /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
-    pub(crate) fn frame_now(&self, path: &Path) -> Option<(usize, Duration)> {
-        let view = self.picture_view(path)?;
-
-        view.picture.frame_at(view.since.elapsed())
-    }
-
-    /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
-    pub(crate) fn glide_lists(&mut self, now: Instant) -> bool {
-        let page = self.finder_page();
-        let tree_page = self.tree_page();
-        let hits_page = self.hits_page();
-        let mut gliding = self
-            .find
-            .hits_scroll
-            .step(self.find.hits.len(), hits_page, now);
-        gliding |= self
-            .find
-            .grep
-            .scroll
-            .step(self.find.grep.entries().len(), page, now);
-        if let Some(menu) = &mut self.menu {
-            gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
-        }
-        gliding |= self.glide_setup(now);
-        let tree = &mut self.tree;
-
-        gliding
-            | self
-                .tree_glide
-                .glide(now, |lines| tree.scroll(lines, tree_page))
-    }
-}
-
-/// Что нужно для кадра другой панели, кроме её вкладок.
-struct OtherPane {
-    decor: paint::Decor,
-    notice: Option<paint::Notice>,
-    pill: Option<String>,
-    bar: viewers::BarTexts,
-    bytes: Option<u64>,
-    frame: pdf_viewer::Frame,
-}
-
-/// Рисует на холсте редактора `pane` вид файла `path` не с текстом: страницы PDF в рамке
-/// `frame` или архив с карточкой (`bytes` - размер файла).
-pub(crate) fn paint_views(
-    painter: &mut Painter,
-    pane: &mut Canvas,
-    scale: f32,
-    (views, path, bytes): (&viewers::Views, &Path, Option<u64>),
-    frame: Option<pdf_viewer::Frame>,
-) {
-    if let (Some(view), Some(frame)) = (viewers::pdf_of(views, path), frame) {
-        let placed = view.pages(frame);
-        let pages = paint::PdfPages {
-            placed: &placed,
-            drawn: &view.drawn,
-            left: frame.left,
-            width: frame.width,
-            top: view.scroll.top() * frame.line as f64,
-        };
-        painter.pdf(pane, scale, pages);
-        let thumbs = view.thumbs_placed(frame);
-        let strip = paint::PdfStrip {
-            placed: &thumbs,
-            thumbs: &view.thumbs,
-            left: frame.strip,
-            width: frame.thumb,
-            pad: frame.pad,
-            top: view.strip.top() * frame.line as f64,
-            current: view.current,
-        };
-        painter.pdf_strip(pane, scale, strip);
-    }
-    if let Some(view) = viewers::archive_of(views, path) {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default();
-        let (summary, button, notice) = (view.summary(bytes), view.button(), view.notice());
-        let sheet = paint::ArchiveSheet {
-            name: &name,
-            summary: &summary,
-            button: &button,
-            busy: view.unpacking,
-            entries: view.entries(),
-            top: view.scroll.top(),
-            notice: notice.as_ref(),
-        };
-        painter.archive(pane, scale, sheet);
-    }
-}
-
-/// Виден ли курсор спустя `elapsed` после последнего действия с ним:
-/// в окне без фокуса он не мигает.
-pub(crate) fn caret(focused: bool, elapsed: Duration) -> bool {
-    !focused || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
-}
-
-/// Видимость полосы прокрутки от 0 до 255: полная, пока её держит указатель (`held`)
-/// и `BAR_HOLD` после прокрутки, затем гаснет за `BAR_FADE`; `idle` - время с прокрутки.
-pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
-    match idle {
-        _ if held => 255,
-        None => 0,
-        Some(idle) => {
-            let faded = idle.saturating_sub(BAR_HOLD).as_secs_f64() / BAR_FADE.as_secs_f64();
-
-            (255.0 * (1.0 - faded.min(1.0))) as u32
-        }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        app::{tests::with_tab, wake},
-        search::prompt::Prompt,
-    };
-
-    #[test]
-    fn caret_blinks_only_where_it_is_drawn() {
-        let (mut app, _events) = with_tab("blink.txt", "x");
-        assert!(app.caret_drawn());
-        app.setup.shown = Some((0, 0));
-        assert!(!app.caret_drawn());
-        app.setup.shown = None;
-        app.find.prompt = Some(Prompt::new(Ask::Grep, String::new()));
-        assert!(app.grepping() && !app.caret_drawn());
-        let now = Instant::now();
-        let later = now + Duration::from_secs(5);
-        assert_eq!(wake(now, None, None, Some(later)), Some(later));
-        assert_eq!(wake(now, None, Some(now), None), None);
-        assert_eq!(wake(now, Some(now), None, Some(later)), Some(now + BLINK));
-    }
-
-    #[test]
-    fn caret_blinks_only_in_a_focused_window() {
-        assert!(caret(true, Duration::ZERO));
-        assert!(caret(true, BLINK - Duration::from_millis(1)));
-        assert!(!caret(true, BLINK));
-        assert!(caret(true, BLINK * 2));
-        assert!(caret(false, BLINK));
-    }
-
-    #[test]
-    fn bar_is_shown_while_held_and_fades_after_the_scroll() {
-        assert_eq!(bar_alpha(false, None), 0);
-        assert_eq!(bar_alpha(true, None), 255);
-        assert_eq!(bar_alpha(true, Some(BAR_HOLD * 9)), 255);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD)), 255);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE / 2)), 127);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE)), 0);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD * 9)), 0);
     }
 }

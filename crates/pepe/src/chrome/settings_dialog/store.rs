@@ -1,0 +1,174 @@
+//! Запись выбора в файл настроек в фоне и применение прочитанных настроек.
+
+use std::{fs, io, path::Path};
+
+use crate::chrome::settings;
+use crate::text::{Phrase, Text, t};
+use crate::{
+    app::{App, Event},
+    chrome::status::Work,
+};
+
+impl App {
+    /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
+    /// событием `Tuned`.
+    pub(super) fn store(&mut self, key: String, value: String) {
+        self.store_all(vec![(key, value)]);
+    }
+
+    /// Записывает несколько значений в файл настроек одной записью.
+    pub(crate) fn store_all(&mut self, values: Vec<(String, String)>) {
+        // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
+        // или затёрла бы записанное вкладкой. Значения ждут её конца.
+        if self.busy.has(Work::Tuning) || self.busy.has(Work::Saving) {
+            return self.setup.pending.extend(values);
+        }
+        let Some(path) = settings::path() else {
+            return self.fail(t(Text::NoSettingsDir).into());
+        };
+        let proxy = self.proxy.clone();
+        self.begin(Work::Tuning);
+        self.setup.tuner = Some(crate::infra::guard::spawn(
+            "запись настроек",
+            move || {
+                let written = write_settings(&path, &values);
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                let _ = proxy.send_event(Event::Tuned(written));
+            },
+        ));
+    }
+
+    /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.
+    pub(crate) fn finish_tuning(&mut self) {
+        if let Some(tuner) = self.setup.tuner.take() {
+            let _ = tuner.join();
+        }
+        let pending = std::mem::take(&mut self.setup.pending);
+        if let (false, Some(path)) = (pending.is_empty(), settings::path())
+            && let Err(error) = write_settings(&path, &pending)
+        {
+            log!("{error}");
+        }
+    }
+
+    /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
+    pub(crate) fn tuned(&mut self, written: Result<String, String>) {
+        let pending = std::mem::take(&mut self.setup.pending);
+        if !pending.is_empty() {
+            self.store_all(pending);
+        }
+        match written {
+            Ok(text) => {
+                let (settings, problems) = settings::parse(&text);
+                self.adopt(settings, problems);
+                self.setup.applied = text;
+                let tab = settings::path().and_then(|path| self.tab_of(&path));
+                if let Some(index) = tab {
+                    self.recheck(index);
+                }
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
+    /// показывается в строке статуса.
+    pub(crate) fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
+        let checks = (self.settings.checks.clone(), self.settings.whole_project);
+        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
+        let languages = self.settings.languages;
+        // Проверки или их область сменились: замечания собираются заново.
+        if checks != (settings.checks.clone(), settings.whole_project) {
+            self.checks.checked.clear();
+            self.remerge_all();
+            self.check_scope();
+        }
+        self.painter.set_theme(settings.theme);
+        if self.setup.shown.is_some() {
+            self.card_styles();
+        }
+        self.split.zoom = settings.zoom;
+        self.painter.set_code_zoom(self.settings.code_zoom());
+        // Модуль со сменённой командой сервера готовит её заново.
+        let forgotten = servers != settings.servers;
+        (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
+        (self.lsp.held).retain(|&module| servers[module] == settings.servers[module]);
+        let retired = self.retire(&settings.languages);
+        if languages != settings.languages {
+            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
+            (0..self.tabs.len()).for_each(|index| self.text_changed(index));
+        }
+        if forgotten || retired || languages != settings.languages {
+            self.warm_open();
+        }
+        for problem in problems.iter().skip(1) {
+            log!("{problem}");
+        }
+        match problems.into_iter().next() {
+            Some(problem) => self.say(problem),
+            None => self.redraw(),
+        }
+    }
+}
+
+/// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
+pub(super) fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, String> {
+    let text = match fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
+        read => read,
+    };
+    let written = text.and_then(|text| {
+        let text = values
+            .iter()
+            .fold(text, |text, (key, value)| settings::set(&text, key, value));
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
+        crate::files::save::replace(path, |writer| writer.write_all(text.as_bytes()))?;
+
+        Ok(text)
+    });
+
+    written.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::syntax::Language;
+
+    #[test]
+    fn settings_are_written_over_the_template() {
+        let dir = crate::infra::util::TempDir::new("tune");
+        let path = dir.join("settings.conf");
+        let values = [("theme".to_owned(), "forest".to_owned())];
+        let written = write_settings(&path, &values).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), written);
+        assert_eq!(settings::parse(&written).0.theme_name, "forest");
+    }
+
+    #[test]
+    fn changed_server_command_keeps_other_languages() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let (php, rust) = (Language::Php.module(), Language::Rust.module());
+        app.lsp.provided.insert(php, vec!["phpantom".into()]);
+        app.lsp.provided.insert(rust, vec!["rust-analyzer".into()]);
+        let mut settings = app.settings.clone();
+        settings.servers[rust] = "ra-custom".into();
+        app.adopt(settings, Vec::new());
+        assert!(app.lsp.provided.contains_key(&php));
+        assert!(!app.lsp.provided.contains_key(&rust));
+    }
+
+    #[test]
+    fn same_settings_text_is_applied_once() {
+        let text = "theme = нет-такой\n";
+        let (mut app, _events) = crate::app::tests::with_tab("settings.conf", text);
+        app.tuned(Ok(text.into()));
+        assert!(app.notice.is_some());
+        app.notice = None;
+        app.configure(0);
+        assert_eq!(app.notice, None);
+        app.setup.applied.clear();
+        app.configure(0);
+        assert!(app.notice.is_some());
+    }
+}

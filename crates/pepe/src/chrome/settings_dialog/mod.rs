@@ -1,7 +1,7 @@
 //! Настройки модалкой посреди окна: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
-use std::{fs, io, path::Path, thread::JoinHandle, time::Instant};
+use std::{thread::JoinHandle, time::Instant};
 
 use winit::{
     keyboard::{Key, NamedKey},
@@ -19,9 +19,10 @@ use crate::{
     chrome::settings,
     editor::scroll::Wheel,
     lang::syntax::Language,
-    paint::{self, Control, Field, Part, Spot},
-    theme::{self, Theme},
+    paint::{self, Part, Spot},
+    theme::{self},
 };
+use rows::script;
 
 pub(crate) const SECTIONS: [&str; 4] = [
     t(Text::SectionView),
@@ -45,6 +46,9 @@ const THEMES: [(&str, &str); 5] = [
     (t(Text::ThemeSand), t(Text::ThemeWarm)),
     (t(Text::ThemeForest), t(Text::ThemeDarkGreen)),
 ];
+
+mod rows;
+mod store;
 
 /// Что делает строка настроек.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,212 +138,6 @@ impl App {
             self.connectors();
         }
         self.redraw();
-    }
-
-    /// Стили подсветки для экрана настроек: карточка - фон темы и образец кода цветами стиля.
-    /// Собираются на смену темы, а не на каждый кадр экрана.
-    fn card_styles(&mut self) {
-        let now = &self.settings;
-        if (self.setup.style_cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
-            let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-            self.setup.style_cards = Some((now.theme_name.clone(), cards));
-        }
-    }
-
-    /// Строки раздела `section` с нынешними значениями.
-    pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<Act>> {
-        let now = &self.settings;
-        let row = |label: &str, caption: &str, control, act| Field {
-            label: label.to_owned(),
-            caption: caption.to_owned(),
-            control,
-            act,
-        };
-        let group = |label: &str, caption: &str| row(label, caption, Control::Group, Act::Nothing);
-        let note = |text: &str| row(text, "", Control::Note, Act::Nothing);
-        match section {
-            VIEW => {
-                let cards = theme::NAMES
-                    .iter()
-                    .zip(THEMES)
-                    .filter_map(|(name, (title, kind))| {
-                        let theme = Theme::named(name)?;
-                        let color = |class: crate::lang::syntax::Class| theme.syntax[class.index()];
-                        use crate::lang::syntax::Class;
-
-                        Some(paint::Card {
-                            name: title.to_owned(),
-                            note: kind.to_owned(),
-                            background: theme.background,
-                            chrome: theme.chrome,
-                            text: theme.text,
-                            sample: vec![
-                                vec![
-                                    ("public", color(Class::Keyword)),
-                                    ("function", color(Class::Keyword)),
-                                    ("logout", color(Class::Function)),
-                                ],
-                                vec![
-                                    ("$ttl", theme.text),
-                                    ("=", theme.dim),
-                                    ("config", color(Class::Function)),
-                                ],
-                                vec![
-                                    ("// TTL", color(Class::Comment)),
-                                    (t(Text::SampleFrom), color(Class::Comment)),
-                                ],
-                                vec![
-                                    ("return", color(Class::Keyword)),
-                                    ("'ok'", color(Class::String)),
-                                ],
-                            ],
-                            code: false,
-                        })
-                    });
-                let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
-                let size = (now.zoom * paint::FONT_SIZE).round();
-                let palettes = (self.setup.style_cards.as_ref())
-                    .filter(|(theme, _)| *theme == now.theme_name)
-                    .map_or_else(Vec::new, |(_, cards)| cards.clone());
-                let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
-                vec![
-                    group(t(Text::Theme), ""),
-                    row(
-                        "",
-                        "",
-                        Control::Cards(cards.collect(), chosen.unwrap_or(0)),
-                        Act::Theme,
-                    ),
-                    group(t(Text::HighlightStyle), t(Text::OverAnyTheme)),
-                    row(
-                        "",
-                        "",
-                        Control::Cards(palettes, style.unwrap_or(0)),
-                        Act::Style,
-                    ),
-                    group(t(Text::Font), ""),
-                    row(
-                        t(Text::FontSize),
-                        t(Text::FontSizeNote),
-                        Control::Stepper(size.to_string(), at_ends(size)),
-                        Act::FontSize,
-                    ),
-                    row(
-                        t(Text::CodeSize),
-                        t(Text::CodeSizeNote),
-                        Control::Stepper(now.code_size().to_string(), at_ends(now.code_size())),
-                        Act::CodeSize,
-                    ),
-                    row(
-                        t(Text::OwnColors),
-                        t(Text::OwnColorsNote),
-                        Control::Button(t(Text::OpenFile).into()),
-                        Act::OpenSettings,
-                    ),
-                ]
-            }
-            LANGUAGES => {
-                let switch = |module: usize| {
-                    let on = now.languages[module];
-                    let state = language_state(&self.lsp, module, on);
-                    let name = Language::MODULES[module];
-
-                    row(name, state, Control::Tile(on), Act::Language(module))
-                };
-                let (served, plain): (Vec<usize>, Vec<usize>) = (0..Language::MODULES.len())
-                    .partition(|&module| crate::lsp::has_server(module));
-                let mut rows = vec![group(t(Text::WithServer), t(Text::WithServerNote))];
-                rows.extend(served.into_iter().map(switch));
-                rows.push(group(t(Text::HighlightOnly), ""));
-                rows.extend(plain.into_iter().map(switch));
-                rows.push(note(t(Text::ServerGives)));
-                rows.push(note(t(Text::ServerInstalled)));
-
-                rows
-            }
-            CONNECTIONS => {
-                // Пока значение правится, в поле - набранное.
-                let editing =
-                    (self.find.prompt.as_ref()).filter(|prompt| prompt.ask == Ask::Gitlab);
-                let host = match editing {
-                    Some(prompt) => prompt.field.text.clone(),
-                    None if now.gitlab.is_empty() => t(Text::NotSet).to_owned(),
-                    None => now.gitlab.clone(),
-                };
-                let mut rows = vec![
-                    group("GitLab", ""),
-                    row(
-                        t(Text::GitlabHost),
-                        t(Text::GitlabHostNote),
-                        Control::Value(host),
-                        Act::Gitlab,
-                    ),
-                    row(
-                        t(Text::SectionConnections),
-                        t(Text::ConnectionsNote),
-                        Control::Button(t(Text::Check).into()),
-                        Act::Connectors,
-                    ),
-                ];
-                if !self.setup.report.is_empty() {
-                    rows.push(group(t(Text::Report), ""));
-                    rows.extend(self.setup.report.iter().map(|line| note(line)));
-                }
-
-                rows
-            }
-            CHECKS => {
-                let segments = vec![
-                    t(Text::ChangedLines).to_owned(),
-                    t(Text::WholeProject).to_owned(),
-                ];
-                let mut rows = vec![
-                    group(t(Text::WhenAndWhat), ""),
-                    row(
-                        t(Text::WhatToCheck),
-                        t(Text::WhatToCheckNote),
-                        Control::Segments(segments, usize::from(now.whole_project)),
-                        Act::Scope,
-                    ),
-                    group(t(Text::SectionChecks), t(Text::ChecksNote)),
-                ];
-                for (number, check) in now.checks.iter().enumerate() {
-                    let files = match check.extensions.is_empty() {
-                        true => t(Text::AnyFiles).to_owned(),
-                        false => check
-                            .extensions
-                            .iter()
-                            .map(|ext| format!("*.{ext}"))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    };
-                    let code = script(&check.command).unwrap_or_else(|| check.command.clone());
-                    rows.push(row(
-                        &check.name,
-                        &format!("{files} · {code}"),
-                        Control::Toggle(check.enabled),
-                        Act::CheckSwitch(number),
-                    ));
-                    rows.push(row(
-                        &Phrase::CheckCode(&check.name).to_string(),
-                        &code,
-                        Control::Button(t(Text::OpenButton).into()),
-                        Act::CheckCode(number),
-                    ));
-                }
-                rows.push(row(
-                    t(Text::NewCheck),
-                    t(Text::NewCheckNote),
-                    Control::Button(t(Text::Add).into()),
-                    Act::AddCheck,
-                ));
-                rows.push(note(t(Text::ChecksMarks)));
-                rows.push(note(t(Text::ChecksInSettings)));
-
-                rows
-            }
-            _ => Vec::new(),
-        }
     }
 
     /// Клавиша на экране настроек: вверх и вниз - строки, Tab и Shift+Tab - разделы, влево
@@ -599,67 +397,6 @@ impl App {
         self.redraw();
     }
 
-    /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
-    /// событием `Tuned`.
-    fn store(&mut self, key: String, value: String) {
-        self.store_all(vec![(key, value)]);
-    }
-
-    /// Записывает несколько значений в файл настроек одной записью.
-    pub(crate) fn store_all(&mut self, values: Vec<(String, String)>) {
-        // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
-        // или затёрла бы записанное вкладкой. Значения ждут её конца.
-        if self.busy.has(Work::Tuning) || self.busy.has(Work::Saving) {
-            return self.setup.pending.extend(values);
-        }
-        let Some(path) = settings::path() else {
-            return self.fail(t(Text::NoSettingsDir).into());
-        };
-        let proxy = self.proxy.clone();
-        self.begin(Work::Tuning);
-        self.setup.tuner = Some(crate::infra::guard::spawn(
-            "запись настроек",
-            move || {
-                let written = write_settings(&path, &values);
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Tuned(written));
-            },
-        ));
-    }
-
-    /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.
-    pub(crate) fn finish_tuning(&mut self) {
-        if let Some(tuner) = self.setup.tuner.take() {
-            let _ = tuner.join();
-        }
-        let pending = std::mem::take(&mut self.setup.pending);
-        if let (false, Some(path)) = (pending.is_empty(), settings::path())
-            && let Err(error) = write_settings(&path, &pending)
-        {
-            log!("{error}");
-        }
-    }
-
-    /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
-    pub(crate) fn tuned(&mut self, written: Result<String, String>) {
-        let pending = std::mem::take(&mut self.setup.pending);
-        if !pending.is_empty() {
-            self.store_all(pending);
-        }
-        match written {
-            Ok(text) => {
-                let (settings, problems) = settings::parse(&text);
-                self.adopt(settings, problems);
-                self.setup.applied = text;
-                let tab = settings::path().and_then(|path| self.tab_of(&path));
-                if let Some(index) = tab {
-                    self.recheck(index);
-                }
-            }
-            Err(error) => self.fail(error),
-        }
-    }
-
     /// Собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для
     /// раздела подключений; он приходит событием `Connected`.
     pub(crate) fn connectors(&mut self) {
@@ -685,45 +422,6 @@ impl App {
         self.adopt(settings, problems);
         self.setup.applied = text;
     }
-
-    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
-    /// показывается в строке статуса.
-    pub(crate) fn adopt(&mut self, settings: settings::Settings, problems: Vec<String>) {
-        let checks = (self.settings.checks.clone(), self.settings.whole_project);
-        let servers = std::mem::replace(&mut self.settings, settings.clone()).servers;
-        let languages = self.settings.languages;
-        // Проверки или их область сменились: замечания собираются заново.
-        if checks != (settings.checks.clone(), settings.whole_project) {
-            self.checks.checked.clear();
-            self.remerge_all();
-            self.check_scope();
-        }
-        self.painter.set_theme(settings.theme);
-        if self.setup.shown.is_some() {
-            self.card_styles();
-        }
-        self.split.zoom = settings.zoom;
-        self.painter.set_code_zoom(self.settings.code_zoom());
-        // Модуль со сменённой командой сервера готовит её заново.
-        let forgotten = servers != settings.servers;
-        (self.lsp.provided).retain(|&module, _| servers[module] == settings.servers[module]);
-        (self.lsp.held).retain(|&module| servers[module] == settings.servers[module]);
-        let retired = self.retire(&settings.languages);
-        if languages != settings.languages {
-            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
-            (0..self.tabs.len()).for_each(|index| self.text_changed(index));
-        }
-        if forgotten || retired || languages != settings.languages {
-            self.warm_open();
-        }
-        for problem in problems.iter().skip(1) {
-            log!("{problem}");
-        }
-        match problems.into_iter().next() {
-            Some(problem) => self.say(problem),
-            None => self.redraw(),
-        }
-    }
 }
 
 /// Путь файла настроек для подвала разделов: дом - `~`.
@@ -732,33 +430,6 @@ pub(crate) fn settings_file() -> String {
     settings::path().map_or_else(String::new, |path| {
         crate::infra::dirs::shorten_home(&path, &home)
     })
-}
-
-/// Подпись строки языка `module` на экране настроек: включён ли он (`on`) и что с его
-/// сервером.
-fn language_state(
-    lsp: &crate::lsp::language_servers::Servers,
-    module: usize,
-    on: bool,
-) -> &'static str {
-    match (on, lsp.provided.get(&module)) {
-        (false, _) => t(Text::LanguageOff),
-        _ if !crate::lsp::has_server(module) => "",
-        _ if lsp.providing.contains(&module) => t(Text::PreparingServer),
-        (_, Some(command)) if command.is_empty() => t(Text::HighlightOnlyState),
-        (_, Some(command)) if lsp.services.contains_key(command) => t(Text::ServerRunning),
-        _ => t(Text::ServerWithFirstFile),
-    }
-}
-
-/// Путь к файлу кода проверки в её команде: первое слово с расширением скрипта.
-fn script(command: &str) -> Option<String> {
-    let scripts = [".php", ".sh", ".py", ".rb", ".js", ".pl"];
-
-    command
-        .split_whitespace()
-        .find(|word| scripts.iter().any(|extension| word.ends_with(extension)))
-        .map(str::to_owned)
 }
 
 /// Отключены ли "−" и "+" у размера шрифта `size`: он на пределе `FONT_SIZES`.
@@ -775,82 +446,6 @@ fn code_size(now: f32, step: i32) -> f32 {
 
 /// Пределы размера кода, до которых его меняет Ctrl+колесо.
 const CODE_SIZES: std::ops::RangeInclusive<f32> = 8.0..=32.0;
-
-/// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
-fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, String> {
-    let text = match fs::read_to_string(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
-        read => read,
-    };
-    let written = text.and_then(|text| {
-        let text = values
-            .iter()
-            .fold(text, |text, (key, value)| settings::set(&text, key, value));
-        path.parent().map_or(Ok(()), fs::create_dir_all)?;
-        crate::files::save::replace(path, |writer| writer.write_all(text.as_bytes()))?;
-
-        Ok(text)
-    });
-
-    written.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
-}
-
-/// Карточки стилей подсветки поверх темы `base`: фон темы и образец кода цветами стиля.
-fn style_cards(base: Theme) -> Vec<paint::Card> {
-    let cards = theme::STYLES.iter().map(|(name, style)| {
-        let styled = base.styled(style);
-        let color = |scope| {
-            crate::lang::syntax::Class::of(scope)
-                .map_or(styled.text, |class| styled.syntax[class.index()])
-        };
-        let (keyword, function, punct, variable, comment, string) = (
-            color("keyword"),
-            color("function"),
-            color("punctuation"),
-            color("variable"),
-            color("comment"),
-            color("string"),
-        );
-        let sample = vec![
-            vec![
-                ("public ", keyword),
-                ("function ", keyword),
-                ("logout", function),
-                ("(", punct),
-                ("$s", variable),
-                (")", punct),
-            ],
-            vec![("{", punct)],
-            vec![(t(Text::SampleComment), comment)],
-            vec![
-                ("    $ttl", variable),
-                (" = ", punct),
-                ("config", function),
-                ("(", punct),
-                ("'session'", string),
-                (");", punct),
-            ],
-            vec![("}", punct)],
-        ];
-        let note = match *name {
-            "theme" => "PepeCode",
-            "idea" => "IDEA",
-            _ => "Helix",
-        };
-
-        paint::Card {
-            name: theme::label(style).to_owned(),
-            note: note.to_owned(),
-            background: base.background,
-            chrome: base.chrome,
-            text: base.text,
-            sample,
-            code: true,
-        }
-    });
-
-    cards.collect()
-}
 
 #[cfg(test)]
 mod tests {
@@ -927,67 +522,5 @@ mod tests {
         assert_eq!(code_size(8.0, -1), 8.0);
         assert_eq!(code_size(32.0, 3), 32.0);
         assert_eq!(code_size(31.0, 5), 32.0);
-    }
-
-    #[test]
-    fn settings_are_written_over_the_template() {
-        let dir = crate::infra::util::TempDir::new("tune");
-        let path = dir.join("settings.conf");
-        let values = [("theme".to_owned(), "forest".to_owned())];
-        let written = write_settings(&path, &values).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), written);
-        assert_eq!(settings::parse(&written).0.theme_name, "forest");
-    }
-
-    #[test]
-    fn script_is_the_first_word_with_a_script_extension() {
-        assert_eq!(
-            script("php tools/check.php --all"),
-            Some("tools/check.php".into())
-        );
-        assert_eq!(script("./lint.sh"), Some("./lint.sh".into()));
-        assert_eq!(script("phpcs --standard=x"), None);
-    }
-
-    #[test]
-    fn changed_server_command_keeps_other_languages() {
-        let (mut app, _events) = crate::app::tests::headless();
-        let (php, rust) = (Language::Php.module(), Language::Rust.module());
-        app.lsp.provided.insert(php, vec!["phpantom".into()]);
-        app.lsp.provided.insert(rust, vec!["rust-analyzer".into()]);
-        let mut settings = app.settings.clone();
-        settings.servers[rust] = "ra-custom".into();
-        app.adopt(settings, Vec::new());
-        assert!(app.lsp.provided.contains_key(&php));
-        assert!(!app.lsp.provided.contains_key(&rust));
-    }
-
-    #[test]
-    fn same_settings_text_is_applied_once() {
-        let text = "theme = нет-такой\n";
-        let (mut app, _events) = crate::app::tests::with_tab("settings.conf", text);
-        app.tuned(Ok(text.into()));
-        assert!(app.notice.is_some());
-        app.notice = None;
-        app.configure(0);
-        assert_eq!(app.notice, None);
-        app.setup.applied.clear();
-        app.configure(0);
-        assert!(app.notice.is_some());
-    }
-
-    #[test]
-    fn language_row_tells_what_its_server_is_doing() {
-        let php = Language::Php.module();
-        let mut lsp = crate::lsp::language_servers::Servers::default();
-        assert_eq!(language_state(&lsp, php, false), "выключен");
-        assert_eq!(language_state(&lsp, php, true), "сервер - с первым файлом");
-        lsp.providing.insert(php);
-        assert_eq!(language_state(&lsp, php, true), "готовлю сервер…");
-        lsp.providing.clear();
-        lsp.provided.insert(php, Vec::new());
-        assert_eq!(language_state(&lsp, php, true), "только подсветка");
-        let markdown = Language::Markdown.module();
-        assert_eq!(language_state(&lsp, markdown, true), "");
     }
 }

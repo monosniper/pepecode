@@ -1,0 +1,143 @@
+//! Поиск в файле: вхождения набранного, шаг по ним, счётчик и кнопки окошка.
+
+use std::sync::Arc;
+
+use pepe_core::{Cursor, Query};
+
+use super::Ask;
+use crate::paint;
+use crate::{
+    app::{App, Event},
+    chrome::status::Work,
+};
+
+impl App {
+    /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
+    /// событием `Found`. Пустую строку искать незачем.
+    pub(super) fn seek(&mut self) {
+        let (Some(prompt), Some(editor)) = (&self.find.prompt, self.shown_tab()) else {
+            return;
+        };
+        let id = self.find.searched.next();
+        if prompt.field.text.is_empty() {
+            self.find.found = Arc::default();
+            return;
+        }
+        let snapshot = editor.buffer().snapshot();
+        let query = Query::new(&prompt.field.text);
+        let (proxy, searched) = (self.proxy.clone(), self.find.searched.clone());
+        self.begin(Work::Searching);
+        // Поток на каждую букву; поиск, сменённый следующей буквой, бросается, но отвечает:
+        // ответ снимает подпись поиска.
+        proxy.spawn(move || {
+            let wanted = || searched.is_current(id);
+            let found = snapshot.find(&query, wanted).unwrap_or_default();
+            Event::Found(id, found)
+        });
+    }
+
+    /// Вхождения поиска `id` в показанном файле. Ответ на устаревший запрос и ответ, пришедший
+    /// после закрытия строки поиска, отбрасываются.
+    pub(crate) fn found(&mut self, id: u64, found: Vec<(usize, usize, usize)>) {
+        let finding = self.find.asking(&[Ask::Find]);
+        if self.find.searched.is_current(id) && finding {
+            self.find.found = Arc::new(found);
+            self.jump(0);
+            self.redraw();
+        }
+    }
+
+    /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
+    /// по кругу.
+    pub(super) fn jump(&mut self, step: isize) {
+        let (Some(editor), false) = (self.shown_tab(), self.find.found.is_empty()) else {
+            return;
+        };
+        let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
+        let index = next(&self.find.found, (at.line, at.column), step);
+        let (line, start, end) = self.find.found[index];
+        let at = |column| Cursor { line, column };
+        self.reach(at(start), Some(at(end)));
+    }
+
+    /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
+    /// и закрывают окошко. `true` - нажатие досталось окошку.
+    pub(crate) fn findbar_click(&mut self) -> bool {
+        match self.mouse.hot {
+            paint::Target::Find(paint::FindButton::Previous) => self.jump(-1),
+            paint::Target::Find(paint::FindButton::Next) => self.jump(1),
+            paint::Target::Find(paint::FindButton::Close) => self.dismiss(),
+            _ => return false,
+        }
+
+        true
+    }
+
+    /// Номер выделенного вхождения (от нуля) и число вхождений, для окошка поиска.
+    pub(crate) fn counter(&self) -> (Option<usize>, usize) {
+        let start = self.shown_tab().and_then(|editor| editor.selection());
+        let at = start.and_then(|(start, _)| {
+            let at = (start.line, start.column);
+
+            (self
+                .find
+                .found
+                .binary_search_by_key(&at, |&(line, column, _)| (line, column)))
+            .ok()
+        });
+
+        (at, self.find.found.len())
+    }
+}
+
+/// Номер вхождения для курсора в месте `at` (строка, столбец): ближайшее не раньше него
+/// (`step` 0), следующее за ним (1) или предыдущее (-1), по кругу. `found` не пуст.
+pub(super) fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usize {
+    let count = found.len();
+    let ahead = found.partition_point(|&(line, start, _)| (line, start) < at);
+    let on = found
+        .get(ahead)
+        .is_some_and(|&(line, start, _)| (line, start) == at);
+    match step {
+        1 if on => (ahead + 1) % count,
+        -1 => (ahead + count - 1) % count,
+        _ => ahead % count,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_in_file_returns_back_to_where_it_started() {
+        let (mut app, _events) = crate::app::tests::with_tab("found.txt", "a\nb\nfoo\nfoo\n");
+        app.ask(Ask::Find);
+        app.find.found = Arc::new(vec![(2, 0, 3), (3, 0, 3)]);
+        app.jump(0);
+        app.jump(1);
+        app.dismiss();
+        assert_eq!(app.tabs[0].cursor().line, 3);
+        app.travel(true);
+        assert_eq!(app.tabs[0].cursor().line, 0);
+    }
+
+    #[test]
+    fn search_steps_over_matches_in_a_circle() {
+        let found = [(1, 4, 6), (1, 9, 11), (5, 0, 2)];
+
+        // Ближайшее не раньше курсора; с конца файла - первое.
+        assert_eq!(next(&found, (0, 0), 0), 0);
+        assert_eq!(next(&found, (1, 4), 0), 0);
+        assert_eq!(next(&found, (1, 5), 0), 1);
+        assert_eq!(next(&found, (9, 0), 0), 0);
+        // Следующее и предыдущее от выделенного вхождения.
+        assert_eq!(next(&found, (1, 4), 1), 1);
+        assert_eq!(next(&found, (5, 0), 1), 0);
+        assert_eq!(next(&found, (1, 4), -1), 2);
+        assert_eq!(next(&found, (5, 0), -1), 1);
+        // Курсор между вхождениями.
+        assert_eq!(next(&found, (3, 0), 1), 2);
+        assert_eq!(next(&found, (3, 0), -1), 1);
+    }
+}
