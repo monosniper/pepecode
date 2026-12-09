@@ -3,6 +3,10 @@
 
 use std::time::{Duration, Instant};
 
+use winit::event::{MouseScrollDelta, TouchPhase};
+
+use crate::app::App;
+
 /// Строк на щелчок колеса.
 pub const WHEEL_LINES: f64 = 3.0;
 /// Во сколько раз путь пальцев на тачпаде длиннее пути текста.
@@ -249,6 +253,22 @@ impl Scroller {
 /// Доля величины, оставшаяся через `elapsed` при времени затухания `decay`.
 fn fade(elapsed: Duration, decay: f64) -> f64 {
     (-elapsed.as_secs_f64() / decay).exp()
+}
+
+impl App {
+    /// Событие колеса или тачпада в строках при нынешнем масштабе.
+    pub(crate) fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
+        wheel_of(delta, phase, self.line_px())
+    }
+}
+
+/// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
+pub(crate) fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
+    match delta {
+        MouseScrollDelta::LineDelta(_, along) => Wheel::Push(-f64::from(along) * WHEEL_LINES),
+        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => Wheel::Release,
+        MouseScrollDelta::PixelDelta(pixels) => Wheel::Drag(-pixels.y * TOUCHPAD_SPEED / line),
+    }
 }
 
 #[cfg(test)]

@@ -325,6 +325,35 @@ pub(crate) fn tally(
     (written, changed, failure)
 }
 
+impl App {
+    /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
+    pub(crate) fn begin(&mut self, work: Work) {
+        self.busy.start(work);
+        self.redraw();
+    }
+
+    /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
+    pub(crate) fn say(&mut self, notice: String) {
+        self.notify(notice, Tone::Plain);
+    }
+
+    /// Сообщает об отказе или ошибке: красным со значком.
+    pub(crate) fn fail(&mut self, notice: String) {
+        self.notify(notice, Tone::Error);
+    }
+
+    /// Сообщает о сделанном: с галочкой.
+    pub(crate) fn done(&mut self, notice: String) {
+        self.notify(notice, Tone::Done);
+    }
+
+    fn notify(&mut self, notice: String, tone: Tone) {
+        log!("сообщение: {notice}");
+        (self.notice, self.tone) = (Some(notice), tone);
+        self.redraw();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

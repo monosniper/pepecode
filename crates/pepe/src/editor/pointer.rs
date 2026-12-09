@@ -15,6 +15,7 @@ use winit::{
     window::{CursorIcon, ResizeDirection},
 };
 
+use crate::editor::scroll::wheel_of;
 use crate::{
     app::App,
     editor::{
@@ -299,7 +300,7 @@ impl App {
                 let Some((_, scale)) = self.sheet(tab) else {
                     return;
                 };
-                let wheel = crate::app::wheel_of(delta, phase, paint::line_height(scale) as f64);
+                let wheel = wheel_of(delta, phase, paint::line_height(scale) as f64);
                 let editor = &mut self.tabs[tab];
                 let scroll = |lines| editor.apply(Command::Scroll(lines));
                 if self.scroller.feed(wheel, now, scroll) {

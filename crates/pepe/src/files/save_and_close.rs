@@ -1,7 +1,16 @@
 //! Порядок записи файлов и закрытия окна: правки не теряются молча.
 
-use crate::text::{Text, t};
 use std::path::PathBuf;
+use std::time::Instant;
+
+use pepe_core::Editor;
+use winit::event_loop::ActiveEventLoop;
+
+use crate::app::{App, Event};
+use crate::chrome::status::Work;
+use crate::files::save;
+use crate::project::session;
+use crate::text::{Text, t};
 
 const CLOSING: &str = t(Text::WindowClosesAfterSave);
 
@@ -119,6 +128,56 @@ impl Guard {
     /// Сообщение, которое занимает строку статуса целиком.
     pub(crate) fn notice(&self) -> Option<&'static str> {
         self.quitting.as_ref().map(|_| CLOSING)
+    }
+}
+
+impl App {
+    /// Выполняет решение `Guard`: пишет файлы с несохранёнными правками в фоновом потоке
+    /// или закрывает окно.
+    pub(crate) fn follow(&mut self, next: Next, event_loop: &ActiveEventLoop) {
+        match next {
+            // Идущая запись настроек и запись вкладок затёрли бы одна другую в файле настроек:
+            // вкладки ждут события `Tuned`.
+            Next::Save(only) if self.busy.has(Work::Tuning) => self.setup.save_after = Some(only),
+            Next::Save(only) => {
+                self.begin(Work::Saving);
+                let chosen = |editor: &Editor| {
+                    only.as_ref()
+                        .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
+                };
+                let dirty =
+                    (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
+                let jobs: Vec<save::Job> = dirty
+                    .map(|editor| save::Job {
+                        known: self.file_ops.stamps.get(editor.buffer().path()).copied(),
+                        snapshot: editor.snapshot(),
+                        state: editor.state(),
+                    })
+                    .collect();
+                let now = Instant::now();
+                for job in &jobs {
+                    let path = job.snapshot.path().to_owned();
+                    self.file_ops.writing.insert(path, now);
+                }
+                let proxy = self.proxy.map(|written| match written {
+                    save::Written::Stamped(path, stamp) => Event::Stamped(path, stamp),
+                    save::Written::Saved(saved) => Event::Saved(saved),
+                });
+                self.saver = Some(save::spawn(jobs, proxy));
+            }
+            Next::Ask => {
+                let dirty = (self.tabs.iter())
+                    .filter(|editor| editor.is_dirty())
+                    .map(|editor| editor.buffer().path().to_owned())
+                    .collect();
+                self.ask_unsaved(true, dirty);
+            }
+            Next::Exit => {
+                self.keep(session::Keep::Exit);
+                event_loop.exit();
+            }
+            Next::Stay => {}
+        }
     }
 }
 
