@@ -215,7 +215,11 @@ impl App {
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Ranked(id, files) => return self.ranked(id, files),
-            Event::PlaceLines(id, lines) => return self.place_lines(id, lines),
+            Event::PlaceLines(id, lines) => {
+                if !self.chrome.place_lines(id, lines) {
+                    return;
+                }
+            }
             Event::Grepped(id, lines, more, guess) => return self.grepped(id, lines, more, guess),
             Event::Checked(checked) => return self.checked(checked),
             Event::Informed(id, info) => return self.informed(id, info),
@@ -312,7 +316,7 @@ impl App {
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }
-        self.finish_tuning();
+        self.chrome.finish_tuning();
         if let Some(clipboard) = &mut self.clipboard
             && !clipboard.stop()
         {

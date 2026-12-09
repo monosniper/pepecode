@@ -46,19 +46,6 @@ impl App {
         ));
     }
 
-    /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.
-    pub(crate) fn finish_tuning(&mut self) {
-        if let Some(tuner) = self.chrome.setup.tuner.take() {
-            let _ = tuner.join();
-        }
-        let pending = std::mem::take(&mut self.chrome.setup.pending);
-        if let (false, Some(path)) = (pending.is_empty(), settings::path())
-            && let Err(error) = write_settings(&path, &pending)
-        {
-            log!("{error}");
-        }
-    }
-
     /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
     pub(crate) fn tuned(&mut self, written: Result<String, String>) {
         let pending = std::mem::take(&mut self.chrome.setup.pending);
@@ -96,7 +83,7 @@ impl App {
         }
         self.painter.set_theme(settings.theme);
         if self.chrome.setup.shown.is_some() {
-            self.card_styles();
+            self.chrome.card_styles();
         }
         self.split.zoom = settings.zoom;
         self.painter.set_code_zoom(self.chrome.settings.code_zoom());
@@ -138,6 +125,21 @@ pub(super) fn write_settings(path: &Path, values: &[(String, String)]) -> Result
     });
 
     written.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
+}
+
+impl crate::chrome::Chrome {
+    /// Окно закрывается: идущая запись настроек дописывается, отложенные значения пишутся сразу.
+    pub(crate) fn finish_tuning(&mut self) {
+        if let Some(tuner) = self.setup.tuner.take() {
+            let _ = tuner.join();
+        }
+        let pending = std::mem::take(&mut self.setup.pending);
+        if let (false, Some(path)) = (pending.is_empty(), settings::path())
+            && let Err(error) = write_settings(&path, &pending)
+        {
+            log!("{error}");
+        }
+    }
 }
 
 #[cfg(test)]

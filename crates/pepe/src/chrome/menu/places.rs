@@ -198,16 +198,6 @@ impl App {
         });
     }
 
-    /// Строки кода мест списка `id` прочитаны: встают в список, если он ещё открыт.
-    pub(crate) fn place_lines(&mut self, id: u64, lines: Vec<PlaceLine>) {
-        if let Some(menu) = &mut self.chrome.menu
-            && matches!(menu.kind, Kind::Places { id: open, .. } if open == id)
-        {
-            menu.place_lines(lines);
-            self.redraw();
-        }
-    }
-
     /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
     pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
         let (surface, editor) = (self.surface.as_ref()?, self.tabs.get(self.tabs.active())?);
@@ -230,6 +220,22 @@ impl App {
             menu.refilter();
             self.redraw();
         }
+    }
+}
+
+impl crate::chrome::Chrome {
+    /// Строки кода мест списка `id` прочитаны: встают в список, если он ещё открыт. `true` -
+    /// встали.
+    pub(crate) fn place_lines(&mut self, id: u64, lines: Vec<PlaceLine>) -> bool {
+        let Some(menu) = &mut self.menu else {
+            return false;
+        };
+        if !matches!(menu.kind, Kind::Places { id: open, .. } if open == id) {
+            return false;
+        }
+        menu.place_lines(lines);
+
+        true
     }
 }
 

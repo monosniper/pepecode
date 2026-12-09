@@ -180,7 +180,7 @@ impl App {
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
             (None, None, None) => None,
         };
-        let link = (notice.as_ref()).is_some_and(|(text, _)| self.notice_links(text));
+        let link = (notice.as_ref()).is_some_and(|(text, _)| self.chrome.notice_links(text));
         let mut line = StatusLine {
             text: self.permit_line().unwrap_or_default(),
             notice,
