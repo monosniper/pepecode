@@ -74,6 +74,7 @@ impl Files {
     }
 
     /// Ширина, с которой спрятанная панель покажется снова.
+    #[cfg(test)]
     pub(crate) fn hidden_width(&self) -> f32 {
         self.kept
     }

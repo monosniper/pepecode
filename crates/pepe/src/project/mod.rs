@@ -74,7 +74,8 @@ impl App {
         }
         self.find.forget_project();
         self.files.open_project(root.clone());
-        (self.split.panel, self.split.project) = (self.files.hidden_width(), true);
+        self.show_panel();
+        self.split.project = true;
         self.list(root.clone(), false);
         self.session.session_read = false;
         self.recall_session();
@@ -284,6 +285,19 @@ fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_switch_keeps_the_width_of_the_shown_panel() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let dir = std::env::temp_dir();
+        app.switch_project(dir.clone());
+        app.split.panel = 400.0;
+        app.switch_project(dir.clone());
+        assert_eq!(app.split.panel, 400.0);
+        app.flip_panel();
+        app.switch_project(dir);
+        assert_eq!(app.split.panel, 400.0);
+    }
 
     #[test]
     fn chosen_folder_opens_through_the_project_switch() {
