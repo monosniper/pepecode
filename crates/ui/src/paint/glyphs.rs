@@ -84,6 +84,8 @@ pub(super) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid
         baseline: (font.line + line.max_ascent - line.max_descent) / 2.0,
         width: line.w,
         stops,
+        #[cfg(any(test, feature = "drawn"))]
+        drawn: (text.into_owned(), font.family, font.weight, font.line),
     }
 }
 
@@ -167,6 +169,17 @@ pub(super) fn draw_glyphs(
     (color, plain): (u32, u8),
     tint: Option<(&[Span], usize, &Theme)>,
 ) {
+    #[cfg(any(test, feature = "drawn"))]
+    {
+        let (text, family, weight, line) = laid.drawn.clone();
+        let kind = super::drawn::Kind::Text {
+            text,
+            family,
+            weight,
+        };
+        let place = (left, top as f32, left + laid.width, top as f32 + line);
+        super::drawn::note(kind, canvas.area, place, color);
+    }
     let mut span = 0;
     for glyph in &laid.glyphs {
         // Участок под глифом ищется с прошлого места: в тексте слева направо глифы идут

@@ -356,10 +356,9 @@ impl App {
     /// `show` - ещё и настолько, чтобы показанная вкладка была видна. Показанная вкладка другой
     /// панели видна всегда. Возвращает, сдвинулись ли ряды своей панели.
     pub(crate) fn slide_tabs(&mut self, shift: isize, show: bool) -> bool {
-        let Some(surface) = &self.surface else {
+        let Some(window) = self.screen() else {
             return false;
         };
-        let window = surface.window();
         let scale = scale(window, self.split);
         let len = self.tabs.list.len();
         // Ширина полосы вкладок от числа их рядов не зависит.

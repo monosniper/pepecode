@@ -140,6 +140,8 @@ impl App {
             files: Default::default(),
             tabs: Default::default(),
             split: Split {
+                #[cfg(test)]
+                screen: None,
                 panel: 0.0,
                 project: false,
                 tab_rows: 1,

@@ -27,19 +27,20 @@ use crate::{
 };
 
 impl App {
-    pub(crate) fn draw(&mut self) -> Outcome {
+    /// Рисует кадр в окно, а с `memory` - в память.
+    pub(super) fn compose(&mut self, memory: Option<&mut Vec<u32>>) -> Outcome {
+        let Some(screen) = self.screen() else {
+            return Ok(());
+        };
         let now = Instant::now();
         // Высоты оформленных докблоков - по ширине области, в которой их вкладка показана.
-        if let Some(surface) = &self.surface {
-            let window = surface.window();
-            let scale = scale(window, self.split);
-            let width = layout(window, self.split).pane.width;
-            let other = (other_layout(window, self.split).map(|parts| parts.pane.width))
-                .zip(self.tabs.panes.shown_other());
-            self.lay_docs(self.tabs.active, width, scale);
-            if let Some((width, index)) = other {
-                self.lay_docs(index, width, scale);
-            }
+        let scale_now = scale(screen, self.split);
+        let width = layout(screen, self.split).pane.width;
+        let other = (other_layout(screen, self.split).map(|parts| parts.pane.width))
+            .zip(self.tabs.panes.shown_other());
+        self.lay_docs(self.tabs.active, width, scale_now);
+        if let Some((width, index)) = other {
+            self.lay_docs(index, width, scale_now);
         }
         let gliding = self.tick(now);
         let bar = self.bar(now);
@@ -47,28 +48,24 @@ impl App {
         let target = (self.tabs.drag)
             .filter(|drag| drag.moving)
             .and_then(|drag| drag.target);
-        let drop_zone = (self.surface.as_ref())
-            .filter(|_| target == Some(panes::TabDrop::Split))
-            .map(|surface| {
-                let pane = layout(surface.window(), self.split).pane;
-                let half = pane.width / 2;
-                paint::Area {
-                    left: pane.left + half,
-                    width: pane.width - half,
-                    ..pane
-                }
-            });
+        let drop_zone = (target == Some(panes::TabDrop::Split)).then(|| {
+            let pane = layout(screen, self.split).pane;
+            let half = pane.width / 2;
+            paint::Area {
+                left: pane.left + half,
+                width: pane.width - half,
+                ..pane
+            }
+        });
         let branch_view = self.branch_popup().then(|| self.branch_lines());
         let (drop_row, tree_ghost) = (self.drop_row(), self.tree_ghost());
         // Другая панель: её показанная вкладка с оформлением, надписью, пилюлей и полосой вида.
         let len = self.tabs.list.len();
         let right = self.tabs.panes.right(self.tabs.active);
-        let other_parts = (self.surface.as_ref())
-            .and_then(|surface| other_layout(surface.window(), self.split))
+        let other_parts = other_layout(screen, self.split)
             .zip(self.tabs.panes.shown_other())
             .filter(|(_, index)| *index < len);
-        let other_scale =
-            (self.surface.as_ref()).map_or(1.0, |surface| scale(surface.window(), self.split));
+        let other_scale = scale(screen, self.split);
         let other = other_parts.as_ref().map(|(parts, index)| {
             let path = self.tabs.list[*index].buffer().path().to_owned();
             let frame = self.pdf_frame_of(parts.pane, other_scale);
@@ -169,32 +166,41 @@ impl App {
         let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));
         let pill = behind_path.as_deref().and_then(|path| self.pill_of(path));
         let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
-        let Some(surface) = &mut self.surface else {
+        let maximized = screen.maximized;
+        let scale = scale(screen, self.split);
+        let layout = layout(screen, self.split);
+        let (Some(width), Some(height)) = (
+            NonZeroU32::new(screen.width),
+            NonZeroU32::new(screen.height),
+        ) else {
             return Ok(());
         };
-        let maximized = surface.window().is_maximized();
-        let size = surface.window().inner_size();
-        let scale = scale(surface.window(), self.split);
-        let layout = layout(surface.window(), self.split);
-        let (Some(width), Some(height)) =
-            (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-        else {
-            return Ok(());
+        let stride = screen.width as usize;
+        let mut buffer = None;
+        let frame: &mut [u32] = match (memory, &mut self.surface) {
+            (Some(memory), _) => {
+                memory.clear();
+                memory.resize(stride * screen.height as usize, 0);
+                memory
+            }
+            (None, Some(surface)) => {
+                surface.resize(width, height)?;
+                // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно
+                // недоступно.
+                surface.window().pre_present_notify();
+                buffer.insert(surface.buffer_mut()?)
+            }
+            (None, None) => return Ok(()),
         };
-        surface.resize(width, height)?;
-        // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно недоступно.
-        surface.window().pre_present_notify();
-        let mut frame = surface.buffer_mut()?;
-        let stride = size.width as usize;
         let window_area = paint::Area {
             left: 0,
             top: 0,
             width: stride,
-            height: size.height as usize,
+            height: screen.height as usize,
         };
         // Карта попаданий кадра: сначала части окна, поверх них - элементы по ходу отрисовки.
         self.painter.begin();
-        let mut whole = Canvas::new(&mut frame, stride, window_area);
+        let mut whole = Canvas::new(frame, stride, window_area);
         self.painter.regions(&mut whole, scale, &layout, maximized);
         let editor = self.tabs.list.get(self.tabs.active);
         // Под окошком поиска по проекту - вкладка, показанная до него: показанная сейчас
@@ -204,7 +210,7 @@ impl App {
             None => editor.filter(|_| !grepping),
         };
         self.painter.flagged(self.lang.flagged());
-        let mut pane = Canvas::new(&mut frame, stride, layout.pane);
+        let mut pane = Canvas::new(frame, stride, layout.pane);
         let animation = animated
             .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
             .map(|(_, index)| index);
@@ -314,7 +320,7 @@ impl App {
             self.painter.mute(false);
         }
         if let Some(editor) = editor.filter(|_| layout.preview.width > 0) {
-            let mut aside = Canvas::new(&mut frame, stride, layout.preview);
+            let mut aside = Canvas::new(frame, stride, layout.preview);
             let ready = self.lang.known(editor.buffer().path());
             match ready.and_then(|parsed| parsed.preview.clone()) {
                 Some(Preview::Table(shape)) => {
@@ -340,14 +346,14 @@ impl App {
                     .markdown(&mut aside, scale, editor, &Arc::default()),
             }
         }
-        let mut title = Canvas::new(&mut frame, stride, layout.title);
+        let mut title = Canvas::new(frame, stride, layout.title);
         let heading = paint::Heading {
             project: &heading.0,
             branch: &heading.1,
             checkout: self.review.base().is_none(),
         };
         (self.painter).title(&mut title, scale, heading, maximized);
-        let mut tabs = Canvas::new(&mut frame, stride, layout.tabs);
+        let mut tabs = Canvas::new(frame, stride, layout.tabs);
         let places = (
             self.tabs.active.saturating_sub(own.start),
             self.tabs.top,
@@ -384,7 +390,7 @@ impl App {
         if let (Some((parts, index)), Some(other)) = (&other_parts, &other) {
             let editor = &self.tabs.list[*index];
             let path = editor.buffer().path();
-            let mut sheet = Canvas::new(&mut frame, stride, parts.pane);
+            let mut sheet = Canvas::new(frame, stride, parts.pane);
             let room = (parts.pane.width, parts.pane.height);
             let shot = self.viewers.picture(path).map(|view| paint::Shot {
                 picture: &view.picture,
@@ -405,7 +411,7 @@ impl App {
             if let Some(pill) = &other.pill {
                 self.painter.view_pill(&mut sheet, scale, pill);
             }
-            let mut tabs = Canvas::new(&mut frame, stride, parts.tabs);
+            let mut tabs = Canvas::new(frame, stride, parts.tabs);
             let places = (
                 index - other_span.start,
                 self.tabs.panes.other_top,
@@ -426,16 +432,16 @@ impl App {
             );
         }
         if let Some(area) = drop_zone {
-            let mut zone = Canvas::new(&mut frame, stride, area);
+            let mut zone = Canvas::new(frame, stride, area);
             self.painter.drop_zone(&mut zone);
         }
         if let (Some(editor), Some(blames), true) = (editor, &authors, layout.blame.width > 0) {
-            let mut column = Canvas::new(&mut frame, stride, layout.blame);
+            let mut column = Canvas::new(frame, stride, layout.blame);
             self.painter.authors(&mut column, scale, blames, editor);
         }
         paint_panel(
             &mut self.painter,
-            (&mut frame, stride, &layout),
+            (&mut *frame, stride, &layout),
             scale,
             (&self.find, self.files.tree(), &self.file_ops),
             head.view(),
@@ -473,9 +479,9 @@ impl App {
             served: status.served,
             position: &status.position,
         };
-        let mut bottom = Canvas::new(&mut frame, stride, layout.status);
+        let mut bottom = Canvas::new(frame, stride, layout.status);
         self.painter.status(&mut bottom, scale, &status);
-        let mut whole = Canvas::new(&mut frame, stride, window_area);
+        let mut whole = Canvas::new(frame, stride, window_area);
         let other_layout = other_parts.as_ref().map(|(parts, _)| parts);
         self.painter
             .islands(&mut whole, scale, &layout, other_layout);
@@ -490,7 +496,7 @@ impl App {
                 aside: &other.bar.aside,
                 actions: &other.bar.actions,
             };
-            let mut strip = Canvas::new(&mut frame, stride, parts.bar);
+            let mut strip = Canvas::new(frame, stride, parts.bar);
             self.painter.mute(true);
             self.painter.view_bar(&mut strip, scale, &bar);
             self.painter.mute(false);
@@ -505,10 +511,10 @@ impl App {
                 aside: &texts.aside,
                 actions: &texts.actions,
             };
-            let mut strip = Canvas::new(&mut frame, stride, layout.bar);
+            let mut strip = Canvas::new(frame, stride, layout.bar);
             self.painter.view_bar(&mut strip, scale, &bar);
         }
-        let mut whole = Canvas::new(&mut frame, stride, window_area);
+        let mut whole = Canvas::new(frame, stride, window_area);
         if grepping {
             self.painter.grep_scrim(&mut whole, scale, layout.pane);
         }
@@ -545,7 +551,7 @@ impl App {
         }
         // Окошко веток - под кнопкой ветки, поверх всего окна.
         if let Some((left, lines)) = &branch_view {
-            let height = (size.height as usize).saturating_sub(layout.title.height);
+            let height = (screen.height as usize).saturating_sub(layout.title.height);
             let mut below = whole.part(0, layout.title.height, stride, height);
             let branches = (*left, lines.as_slice());
             paint_branches(&mut self.painter, &mut below, scale, &self.find, branches);
@@ -578,11 +584,13 @@ impl App {
             let shift = modal.paint(&mut self.painter, &mut whole, scale, shift);
             self.chrome.dialog_drawn(shift);
         }
-        frame.present()?;
+        if let Some(buffer) = buffer {
+            buffer.present()?;
+        }
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
         let moving = self.tabs.scroller.is_gliding() || self.tabs.sideways.is_gliding() || gliding;
         if moving || (1..255).contains(&bar) {
-            surface.window().request_redraw();
+            self.redraw();
         }
 
         Ok(())

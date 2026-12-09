@@ -16,6 +16,8 @@ use pepe_core::{Cursor, Editor};
 use crate::{picture::Picture, syntax::Colors, theme::Theme};
 
 mod chrome;
+#[cfg(any(test, feature = "drawn"))]
+pub mod drawn;
 mod editor;
 mod files;
 mod glyphs;
@@ -66,7 +68,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub(crate) fn right(&self) -> f32 {
+    pub fn right(&self) -> f32 {
         self.left + self.width
     }
 
@@ -330,6 +332,9 @@ struct Laid {
     width: f32,
     /// Левый край каждого символа и правый край последнего, в порядке символов строки.
     stops: Vec<f32>,
+    /// Строка, шрифт и высота строки - для списка нарисованного.
+    #[cfg(any(test, feature = "drawn"))]
+    drawn: (String, &'static str, u16, f32),
 }
 
 impl Painter {

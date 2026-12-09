@@ -88,6 +88,17 @@ impl Rasters {
         color: u32,
     ) {
         let side = size.side(scale);
+        #[cfg(any(test, feature = "drawn"))]
+        {
+            let (x, y) = (left.round(), top as f32);
+            let place = (x, y, x + side as f32, y + side as f32);
+            crate::paint::drawn::note(
+                crate::paint::drawn::Kind::Icon(icon),
+                canvas.area,
+                place,
+                color,
+            );
+        }
         let alpha = self.get(icon, size, scale);
         let left = left.round() as i32;
         let width = canvas.area.width as i32;

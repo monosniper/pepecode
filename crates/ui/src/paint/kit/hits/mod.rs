@@ -496,6 +496,8 @@ impl Painter {
 
     /// Новый кадр: карта собирается заново.
     pub fn begin(&mut self) {
+        #[cfg(any(test, feature = "drawn"))]
+        crate::paint::drawn::clear();
         self.hits.hits.clear();
         self.fields.clear();
         self.links.clear();

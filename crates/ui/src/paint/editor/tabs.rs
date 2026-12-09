@@ -21,7 +21,7 @@ const TABS_TOP: f32 = 6.0;
 /// Наибольшее число рядов вкладок на экране.
 pub const TAB_ROWS: usize = 3;
 /// Вкладка при масштабе 1: высота (стоит на нижней кромке ряда высотой `size-head`), отступы
-/// слева и справа, место знака закрытия.
+/// слева и справа, место знака закрытия; между значком типа, именем и знаком закрытия - `GAP`.
 const TAB: f32 = 30.0;
 const TAB_LEFT: f32 = 12.0;
 const TAB_RIGHT: f32 = 4.0;
@@ -58,7 +58,7 @@ pub fn tab_row_top(row: usize, scale: f32) -> usize {
 impl Painter {
     /// Ширины вкладок: имя файла с отступами и местом знака закрытия.
     pub(in crate::paint) fn tab_sizes(&mut self, scale: f32, tabs: &[Editor]) -> Vec<f32> {
-        let around = (TAB_LEFT + GAP + CLOSE + TAB_RIGHT) * scale;
+        let around = (TAB_LEFT + 2.0 * GAP + CLOSE + TAB_RIGHT) * scale + Size::S16.width(scale);
 
         (tabs.iter())
             .map(|editor| self.measure(Face::Body, name(editor), scale) + around)
@@ -242,7 +242,14 @@ impl Painter {
             }
             (false, false) => {}
         }
-        let text_left = left + TAB_LEFT * scale;
+        // Имя файла начинается со значка его типа.
+        let path = editor.buffer().path();
+        let file = path.file_name().map(|name| name.to_string_lossy());
+        let (sign, tint) = self.file_sign(file.as_deref().unwrap_or_default(), theme.dim);
+        let sign_left = left + TAB_LEFT * scale;
+        let sign_top = Size::S16.top(tab_top, tab, scale);
+        (self.icons).draw(canvas, scale, sign, Size::S16, (sign_left, sign_top), tint);
+        let text_left = sign_left + Size::S16.width(scale) + GAP * scale;
         let text_top = Face::Body.centered(tab_top, tab, scale);
         let named = self.write(
             canvas,
@@ -430,6 +437,14 @@ mod tests {
         assert_eq!(slot(&mut painter, c_middle + 1.0, Some(0)), 3);
     }
 
+    /// Сдвиг совпадает с ожидаемым до ошибки округления дробных ширин.
+    fn near(moved: (f32, f32), expected: (f32, f32)) {
+        let off = (moved.0 - expected.0)
+            .abs()
+            .max((moved.1 - expected.1).abs());
+        assert!(off < 1e-3, "{moved:?} {expected:?}");
+    }
+
     #[test]
     fn dragged_neighbours_wrap_to_the_next_row_like_the_rows_of_tabs() {
         let mut painter = Painter::new();
@@ -457,17 +472,17 @@ mod tests {
         // a протянута к месту перед d: b и c смыкаются, c поднимается в первый ряд, d
         // сдвигается на ширину a.
         let moved = spread(Some(0), Some((3, size[0])));
-        assert_eq!(moved[0], (0.0, 0.0));
-        assert_eq!(moved[1], (pad - shown[1].1, 0.0));
-        assert_eq!(moved[2], (pad + size[1] + 1.0 - shown[2].1, -tab));
-        assert_eq!(moved[3], (pad + size[0] + 1.0 - shown[3].1, 0.0));
+        near(moved[0], (0.0, 0.0));
+        near(moved[1], (pad - shown[1].1, 0.0));
+        near(moved[2], (pad + size[1] + 1.0 - shown[2].1, -tab));
+        near(moved[3], (pad + size[0] + 1.0 - shown[3].1, 0.0));
         // Вкладка из другой панели перед a: b уходит во второй ряд, c встаёт за ней, d - в новый
         // третий.
         let moved = spread(None, Some((0, size[0])));
-        assert_eq!(moved[0], (pad + size[0] + 1.0 - shown[0].1, 0.0));
-        assert_eq!(moved[1], (pad - shown[1].1, tab));
-        assert_eq!(moved[2], (pad + size[1] + 1.0 - shown[2].1, 0.0));
-        assert_eq!(moved[3], (pad - shown[3].1, tab));
+        near(moved[0], (pad + size[0] + 1.0 - shown[0].1, 0.0));
+        near(moved[1], (pad - shown[1].1, tab));
+        near(moved[2], (pad + size[1] + 1.0 - shown[2].1, 0.0));
+        near(moved[3], (pad - shown[3].1, tab));
         // Место броска считается по рядам без протянутой a: второй ряд - одна d.
         let slot = painter.tab_slot((7.0, 46.0), 1.0, &tabs, (width, 0), Some(0));
         assert_eq!(slot, 3);
@@ -608,8 +623,14 @@ mod tests {
             .file_name()
             .unwrap()
             .to_string_lossy();
-        let first =
-            f64::from(painter.measure(Face::Body, name, 1.0) + TAB_LEFT + GAP + CLOSE + TAB_RIGHT);
+        let first = f64::from(
+            painter.measure(Face::Body, name, 1.0)
+                + TAB_LEFT
+                + 2.0 * GAP
+                + 16.0
+                + CLOSE
+                + TAB_RIGHT,
+        );
         let mut pixels = vec![0; 5000 * 80];
         let mut at = |painter: &mut Painter, (x, y): (f64, f64), (width, top, active)| {
             let area = Area {

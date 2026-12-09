@@ -308,8 +308,7 @@ impl App {
 
     /// Число строк дерева, помещающихся в панель файлов.
     pub(crate) fn tree_page(&self) -> f64 {
-        self.surface.as_ref().map_or(0.0, |surface| {
-            let window = surface.window();
+        self.screen().map_or(0.0, |window| {
             let height = layout(window, self.split).panel.height;
             let scale = scale(window, self.split);
             // Сверху панели - шапка просмотра, внизу - подвал с кнопкой настроек.
