@@ -119,6 +119,7 @@ impl App {
                     wanted: None,
                     indexing: Indexing::default(),
                     legend: Vec::new(),
+                    abilities: Default::default(),
                     started: Instant::now(),
                 };
                 self.lsp.services.insert(command.to_vec(), service);

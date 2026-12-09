@@ -77,6 +77,7 @@ impl App {
             (Asked::Start, None) => {
                 service.ready = true;
                 service.legend = legend(&message);
+                service.abilities = super::Abilities::of(&message);
                 service.server.notify("initialized", json!({}), None);
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.

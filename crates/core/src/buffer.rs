@@ -317,10 +317,77 @@ impl Buffer {
         Some(self.changes.iter().skip(skip))
     }
 
+    /// Правки от текста с номером `revision` до нынешнего одной правкой: от первого
+    /// затронутого места до последнего. `None` - правок нет, буфер их не помнит или их больше
+    /// `most`.
+    pub fn joined_since(&self, revision: u64, most: usize) -> Option<Change> {
+        let mut changes = self.changes_since(revision)?;
+        let first = *changes.next()?;
+        let mut count = 1;
+        let mut joined = first;
+        for change in changes {
+            count += 1;
+            if count > most {
+                return None;
+            }
+            joined = join(joined, change);
+        }
+
+        Some(joined)
+    }
+
     /// Номер текста: меняется с каждой правкой, в том числе с каждой набранной буквой, и не
     /// повторяется. В отличие от состояния редактора не возвращается при отмене правки.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+}
+
+/// Порядок мест в тексте.
+fn key(spot: Spot) -> (usize, usize) {
+    (spot.line, spot.chars)
+}
+
+/// Место `at` не раньше `from` после сдвига, переносящего `from` в `to`: строки ниже -
+/// на разницу строк, остаток строки `from` - вслед за ним.
+fn carry(at: Spot, from: Spot, to: Spot) -> Spot {
+    match at.line == from.line {
+        true => Spot {
+            line: to.line,
+            byte: at.byte - from.byte + to.byte,
+            utf16: at.utf16 - from.utf16 + to.utf16,
+            chars: at.chars - from.chars + to.chars,
+        },
+        false => Spot {
+            line: at.line - from.line + to.line,
+            ..at
+        },
+    }
+}
+
+/// Сведённая правка `joined` (от исходного текста до текста перед `next`) и следующая за ней
+/// `next` - одной правкой от исходного текста до текста после `next`.
+fn join(joined: Change, next: &Change) -> Change {
+    let start = match key(next.start) < key(joined.start) {
+        true => next.start,
+        false => joined.start,
+    };
+    let (old_end, new_end) = match key(next.old_end) <= key(joined.new_end) {
+        true => (
+            joined.old_end,
+            carry(joined.new_end, next.old_end, next.new_end),
+        ),
+        false => (
+            carry(next.old_end, joined.new_end, joined.old_end),
+            next.new_end,
+        ),
+    };
+
+    Change {
+        from: joined.from,
+        start,
+        old_end,
+        new_end,
     }
 }
 
@@ -363,6 +430,13 @@ impl Snapshot {
 
     pub fn text(&self) -> String {
         self.text.to_string()
+    }
+
+    /// Текст от места `start` до места `end`.
+    pub fn between(&self, start: Spot, end: Spot) -> String {
+        let at = |spot: Spot| self.text.line_to_char(spot.line) + spot.chars;
+
+        self.text.slice(at(start)..at(end)).to_string()
     }
 }
 
@@ -541,6 +615,49 @@ pub(crate) mod tests {
         buffer.replace(0..0, "✓");
         assert_eq!(buffer.snapshot().unencodable(), Some('✓'));
         assert!(buffer.snapshot().write_to(Vec::new()).is_err());
+    }
+
+    #[test]
+    fn joined_change_turns_the_old_text_into_the_new() {
+        let start = "привет 😀 мир\r\nвторая\r\nтретья\r\n";
+        // Правки в символах: до, внутри, после и поперёк уже изменённого, со строками.
+        let edits: [(usize, usize, &str); 7] = [
+            (8, 8, "x"),
+            (19, 21, "ая\r\nновая"),
+            (0, 1, ""),
+            (7, 9, "😀😀\r\n"),
+            (39, 39, "конец"),
+            (3, 31, "ё"),
+            (1, 1, "\r\n"),
+        ];
+        for count in 1..=edits.len() {
+            let mut buffer = buffer("joined", start);
+            let old = buffer.snapshot();
+            for &(from, to, text) in &edits[..count] {
+                buffer.replace(from..to, text);
+            }
+            let joined = buffer.joined_since(old.revision(), 100).unwrap();
+            let new = buffer.snapshot();
+            let at = |spot: Spot| old.text.line_to_char(spot.line) + spot.chars;
+            let mut text = old.text.clone();
+            text.remove(at(joined.start)..at(joined.old_end));
+            text.insert(at(joined.start), &new.between(joined.start, joined.new_end));
+            assert_eq!(text.to_string(), new.text(), "{count}");
+            let line = old
+                .text
+                .line(joined.old_end.line)
+                .slice(..joined.old_end.chars);
+            assert_eq!(joined.old_end.utf16, line.len_utf16_cu(), "{count}");
+            assert_eq!(joined.old_end.byte, line.len_bytes(), "{count}");
+        }
+        let mut buffer = buffer("joined-most", "a");
+        let revision = buffer.revision();
+        assert_eq!(buffer.joined_since(revision, 1), None);
+        buffer.replace(0..0, "b");
+        buffer.replace(0..0, "c");
+        assert!(buffer.joined_since(revision, 2).is_some());
+        assert_eq!(buffer.joined_since(revision, 1), None);
+        assert_eq!(buffer.joined_since(12345, 9), None);
     }
 
     #[test]

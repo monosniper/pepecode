@@ -55,7 +55,7 @@ impl App {
                 column: *column,
             };
             let question = Question::at(editor, language, Kind::Parent(interface.clone()), at);
-            send(service, question);
+            send(service, question, Some(editor.buffer()));
         }
         for interface in asked {
             self.lang

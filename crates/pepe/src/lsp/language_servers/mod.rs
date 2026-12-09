@@ -21,6 +21,9 @@ use crate::{
 
 mod answers;
 mod lifecycle;
+mod sync;
+
+use sync::tell;
 
 /// Чего редактор ждёт в ответ на запрос.
 pub(crate) enum Asked {
@@ -88,7 +91,27 @@ pub(crate) struct Service {
     pub(crate) indexing: Indexing,
     /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
     pub(crate) legend: Vec<Option<crate::lang::syntax::Class>>,
+    pub(crate) abilities: Abilities,
     pub(crate) started: Instant,
+}
+
+/// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
+#[derive(Default)]
+pub(crate) struct Abilities {
+    /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
+    pub(crate) sync: Option<sync::Units>,
+}
+
+impl Abilities {
+    /// Возможности сервера из ответа `message` на `initialize`.
+    pub(crate) fn of(message: &serde_json::Value) -> Self {
+        let capabilities = message.pointer("/result/capabilities");
+        let capabilities = capabilities.unwrap_or(&serde_json::Value::Null);
+
+        Self {
+            sync: sync::incremental(capabilities),
+        }
+    }
 }
 
 /// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
@@ -234,8 +257,8 @@ impl App {
                     service,
                     file.to_owned(),
                     language,
-                    revision,
                     editor.buffer().snapshot(),
+                    None,
                 );
                 ask_tokens(service, file, revision);
             }
@@ -261,8 +284,8 @@ impl App {
                 service,
                 path.to_owned(),
                 language,
-                revision,
                 editor.buffer().snapshot(),
+                Some(editor.buffer()),
             );
         }
         ask_tokens(service, path, revision);
@@ -289,41 +312,7 @@ pub(crate) fn ask(service: &mut Service) {
         return;
     }
     if let Some(question) = service.wanted.take() {
-        send(service, question);
-    }
-}
-
-/// Отправляет серверу текст файла `file` с номером текста `revision`: открывает файл у сервера или
-/// заменяет его текст.
-pub(crate) fn tell(
-    service: &mut Service,
-    file: PathBuf,
-    language: Language,
-    revision: u64,
-    text: Snapshot,
-) {
-    let address = lsp::uri(&file);
-    match service.opened.get(&file).copied() {
-        Some((_, version)) => {
-            service.opened.insert(file, (revision, version + 1));
-            let document = json!({"uri": address, "version": version + 1});
-            let params = json!({"textDocument": document, "contentChanges": [{"text": ""}]});
-            let text = Some((text, "/params/contentChanges/0/text"));
-            service
-                .server
-                .notify("textDocument/didChange", params, text);
-        }
-        None => {
-            service.opened.insert(file, (revision, 1));
-            let document =
-                json!({"uri": address, "languageId": language.id(), "version": 1, "text": ""});
-            let text = Some((text, "/params/textDocument/text"));
-            service.server.notify(
-                "textDocument/didOpen",
-                json!({"textDocument": document}),
-                text,
-            );
-        }
+        send(service, question, None);
     }
 }
 
@@ -341,8 +330,9 @@ fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
         .insert(id, Asked::Tokens(file.to_owned(), revision));
 }
 
-/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой.
-pub(crate) fn send(service: &mut Service, question: Question) {
+/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой;
+/// `buffer` - буфер файла, правки которого уходят диапазоном.
+pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pepe_core::Buffer>) {
     let (address, revision) = (lsp::uri(&question.file), question.revision);
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
     if known != Some(revision) {
@@ -350,8 +340,8 @@ pub(crate) fn send(service: &mut Service, question: Question) {
             service,
             question.file.clone(),
             question.language,
-            revision,
             question.text,
+            buffer,
         );
     }
     let (line, character) = question.position;
