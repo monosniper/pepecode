@@ -342,7 +342,7 @@ impl App {
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
         self.busy.mark_start();
-        let spin = self.spin();
+        let spin = self.busy.spin();
         if let (Some((frame, _)), Some(surface)) = (spin, &self.surface)
             && self.busy.spun() != Some(frame)
         {

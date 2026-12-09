@@ -195,7 +195,7 @@ impl App {
             self.show_tab(shown);
         }
         self.tabs.regroup();
-        if !self.opening() {
+        if !self.busy.opening() {
             self.tabs.resumed = None;
             self.tabs.order.clear();
             (self.tabs.order_cut, self.tabs.order_other) = (None, None);
@@ -568,7 +568,7 @@ mod tests {
         assert!(matches!(&event, Event::Loaded(Err((path, _))) if path.ends_with("broken.png")));
         assert_eq!(crate::app::finished(&event), Some(Work::Opening));
         assert!(app.busy.finish(Work::Opening));
-        assert!(!app.opening());
+        assert!(!app.busy.opening());
         // Ответ уже ушёл: второго при раскрутке нет.
         let mut answer = Answer(Some((PathBuf::from("/p/a.txt"), app.proxy.clone())));
         answer.send(Err((PathBuf::from("/p/a.txt"), String::new())));

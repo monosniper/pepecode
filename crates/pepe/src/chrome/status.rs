@@ -105,33 +105,6 @@ impl App {
         }
     }
 
-    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
-    pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
-        let spent = self.busy.spent(Work::Viewing);
-        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        let rows = crate::vcs::branch_review::STEPS
-            .iter()
-            .enumerate()
-            .map(|(index, text)| match index.cmp(&step) {
-                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
-                std::cmp::Ordering::Equal => (
-                    format!("{sign} {text}…"),
-                    Phrase::Seconds(&spent).to_string(),
-                ),
-                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
-            });
-
-        rows.collect()
-    }
-
-    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
-    pub(crate) fn spin(&self) -> Option<(usize, Instant)> {
-        let since = self.busy.since().filter(|_| !self.busy.is_empty())?;
-        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
-
-        Some((frame as usize, since + SPIN * (frame + 1)))
-    }
-
     /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
     /// файлов и символов и поля имени в дереве.
     pub(crate) fn status_prompt(&self) -> Option<&Prompt> {
@@ -152,7 +125,7 @@ impl App {
         let (work, _) = self.busy.shown()?;
         let indexing = matches!(work, Work::Indexing | Work::Referencing);
         let percent = self.lsp.indexed().filter(|_| indexing);
-        let turn = self.spin().map_or(0, |(frame, _)| frame);
+        let turn = self.busy.spin().map_or(0, |(frame, _)| frame);
 
         Some((work.label().to_owned(), percent, turn))
     }
@@ -363,6 +336,34 @@ impl App {
         log!("сообщение: {notice}");
         (self.notice, self.tone) = (Some(notice), tone);
         self.redraw();
+    }
+}
+
+impl crate::chrome::busy::Busy {
+    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
+    pub(crate) fn spin(&self) -> Option<(usize, Instant)> {
+        let since = self.since().filter(|_| !self.is_empty())?;
+        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
+
+        Some((frame as usize, since + SPIN * (frame + 1)))
+    }
+    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
+    pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
+        let spent = self.spent(Work::Viewing);
+        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
+        let rows = crate::vcs::branch_review::STEPS
+            .iter()
+            .enumerate()
+            .map(|(index, text)| match index.cmp(&step) {
+                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
+                std::cmp::Ordering::Equal => (
+                    format!("{sign} {text}…"),
+                    Phrase::Seconds(&spent).to_string(),
+                ),
+                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
+            });
+
+        rows.collect()
     }
 }
 

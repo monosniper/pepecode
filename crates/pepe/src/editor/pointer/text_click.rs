@@ -57,7 +57,7 @@ impl App {
             _ => self.apply_silently(Command::Place { cursor, select }, Follow::Stay),
         }
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
-        if self.mouse.modifiers.control_key() && !double && !self.opening() {
+        if self.mouse.modifiers.control_key() && !double && !self.busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
             if self.find.grepping()
                 && let Some(path) = self.tabs.shown_path().map(Path::to_owned)

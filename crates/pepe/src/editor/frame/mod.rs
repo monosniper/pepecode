@@ -101,7 +101,7 @@ impl App {
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
         self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
-        let spun = self.spin().map(|(frame, _)| frame);
+        let spun = self.busy.spin().map(|(frame, _)| frame);
         self.busy.spin_drawn(spun);
         self.derive();
         let gliding = self.glide_lists(now)

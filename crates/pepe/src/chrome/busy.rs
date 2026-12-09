@@ -77,6 +77,11 @@ impl Busy {
 
         since.map_or(0, |(_, since)| since.elapsed().as_secs())
     }
+
+    /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
+    pub(crate) fn opening(&self) -> bool {
+        self.has(Work::Opening)
+    }
 }
 
 #[cfg(test)]

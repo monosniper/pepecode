@@ -108,7 +108,7 @@ impl App {
                 settings_dialog::settings_file(),
             )
         });
-        let steps = self.review.viewing().map(|step| (step, self.steps(step)));
+        let steps = (self.review.viewing()).map(|step| (step, self.busy.steps(step)));
         let head = self.head();
         let authors = self.authors();
         let pdf_frame = self.pdf_frame();

@@ -208,7 +208,7 @@ impl App {
         }
         self.files.unfold_later(dirs);
         self.unfold();
-        let fresh = self.tabs.is_empty() && !self.opening();
+        let fresh = self.tabs.is_empty() && !self.busy.opening();
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
         let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
         tabs.extend(sides);

@@ -14,7 +14,7 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 use crate::app::{Event, Proxy};
 use crate::{
     chat::chats,
-    chrome::{busy, settings, status},
+    chrome::{busy, settings},
     editor::{jump, layout, pointer},
     files::save_and_close,
     infra::clipboard::Clipboard,
@@ -26,7 +26,6 @@ use crate::{
 };
 use layout::Split;
 use save_and_close::Guard;
-use status::Work;
 
 /// Пустое поле ввода.
 pub(crate) const EMPTY: paint::Input = paint::Input {
@@ -197,11 +196,6 @@ impl App {
     pub(crate) fn line_px(&self) -> f64 {
         self.pane_frame()
             .map_or(20.0, |(_, scale)| paint::line_height(scale) as f64)
-    }
-
-    /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
-    pub(crate) fn opening(&self) -> bool {
-        self.busy.has(Work::Opening)
     }
 
     pub(crate) fn redraw(&self) {
