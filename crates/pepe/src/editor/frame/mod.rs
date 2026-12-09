@@ -145,6 +145,7 @@ impl App {
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
         self.split.preview = self.viewers.preview_shown() && previewed && !self.find.grepping();
         self.split.viewer = self.viewing();
+        self.split.crumbs = !self.find.grepping() && self.has_crumbs(self.tabs.active);
         self.split.island = self
             .tabs
             .shown()
@@ -190,6 +191,7 @@ struct OtherPane {
     notice: Option<paint::Notice>,
     pill: Option<String>,
     bar: viewers::BarTexts,
+    crumbs: Option<Vec<String>>,
     bytes: Option<u64>,
     frame: pdf_viewer::Frame,
 }

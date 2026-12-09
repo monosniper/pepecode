@@ -84,6 +84,9 @@ impl App {
         let pill = behind_path.as_deref().and_then(|path| self.pill_of(path));
         let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
         let chosen = self.preview_chosen();
+        let crumbs = (self.split.crumbs)
+            .then(|| self.crumbs(self.tabs.active))
+            .flatten();
         Scene {
             gliding,
             bar,
@@ -122,6 +125,7 @@ impl App {
             pill,
             bar_texts,
             chosen,
+            crumbs,
         }
     }
 
@@ -161,6 +165,11 @@ impl App {
                 notice: self.notice_of(&path),
                 pill: self.pill_of(&path),
                 bar: self.bar_texts(&path),
+                crumbs: self
+                    .split
+                    .other_crumbs
+                    .then(|| self.crumbs(*index))
+                    .flatten(),
                 bytes: self.file_ops.bytes(&path),
                 frame,
             }

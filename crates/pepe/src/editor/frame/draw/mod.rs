@@ -90,6 +90,8 @@ struct Scene {
     pill: Option<String>,
     bar_texts: Option<crate::viewers::BarTexts>,
     chosen: Option<(paint::MarkdownSpot, paint::MarkdownSpot)>,
+    /// Хлебные крошки показанной вкладки.
+    crumbs: Option<Vec<String>>,
 }
 
 /// Окошко веток: левый край кнопки ветки и строки списка.

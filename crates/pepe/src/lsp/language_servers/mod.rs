@@ -45,6 +45,8 @@ pub(crate) enum Asked {
     Tokens(PathBuf, u64),
     /// Параметров вызова у места курсора файла с этим номером текста.
     Signature(PathBuf, u64, Cursor),
+    /// Структуры файла с этим номером текста.
+    Symbols(PathBuf, u64),
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
@@ -107,6 +109,8 @@ pub(crate) struct Abilities {
     pub(crate) sync: Option<sync::Units>,
     /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
     pub(crate) signature: Option<Vec<char>>,
+    /// Сервер отдаёт структуру файла (`documentSymbol`).
+    pub(crate) symbols: bool,
 }
 
 impl Abilities {
@@ -124,9 +128,13 @@ impl Abilities {
                 .collect()
         });
 
+        let symbols = (capabilities.get("documentSymbolProvider"))
+            .is_some_and(|provider| provider.as_bool() == Some(true) || provider.is_object());
+
         Self {
             sync: sync::incremental(capabilities),
             signature,
+            symbols,
         }
     }
 }
@@ -281,6 +289,7 @@ impl App {
                     None,
                 );
                 ask_tokens(service, file, revision);
+                ask_symbols(service, file, revision);
             }
         }
     }
@@ -309,6 +318,7 @@ impl App {
             );
         }
         ask_tokens(service, path, revision);
+        ask_symbols(service, path, revision);
     }
 
     /// Срабатывают наступившие паузы набора; возвращает ближайший оставшийся срок.
@@ -348,6 +358,20 @@ fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
     service
         .asked
         .insert(id, Asked::Tokens(file.to_owned(), revision));
+}
+
+/// Спрашивает структуру текста `revision` файла `file` (хлебные крошки); прежний вопрос о ней
+/// отменяется и у сервера.
+fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
+    if !service.abilities.symbols {
+        return;
+    }
+    service.cancel(|asked| matches!(asked, Asked::Symbols(known, _) if known == file));
+    let document = json!({"textDocument": {"uri": lsp::uri(file)}});
+    let id = (service.server).request("textDocument/documentSymbol", document);
+    service
+        .asked
+        .insert(id, Asked::Symbols(file.to_owned(), revision));
 }
 
 /// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой;
@@ -428,6 +452,14 @@ impl Servers {
     /// Команда сервера модуля `module`, найденная или поставленная; пустая - сервера нет.
     pub(crate) fn provided(&self, module: usize) -> Option<&lsp::Program> {
         self.provided.get(&module)
+    }
+
+    /// Готовый сервер языка `language` отдаёт структуру файла: у его вкладок хлебные крошки.
+    pub(crate) fn gives_symbols(&self, language: Language) -> bool {
+        let command = self.provided.get(&language.module());
+        let service = command.and_then(|command| self.services.get(command));
+
+        service.is_some_and(|service| service.ready && service.abilities.symbols)
     }
 
     /// Команда готового сервера модуля `module`.
@@ -575,6 +607,21 @@ pub(crate) mod tests {
         assert_eq!(lsp.language_state(php, true), "только подсветка");
         let markdown = Language::Markdown.module();
         assert_eq!(lsp.language_state(markdown, true), "");
+    }
+
+    #[test]
+    fn abilities_are_read_from_the_initialize_answer() {
+        let answer = json!({"result": {"capabilities": {
+            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+            "documentSymbolProvider": {"label": "x"},
+        }}});
+        let abilities = Abilities::of(&answer);
+        assert_eq!(abilities.signature, Some(vec!['(', ',']));
+        assert!(abilities.symbols && abilities.sync.is_none());
+        let bare = Abilities::of(&json!({"result": {"capabilities": {
+            "documentSymbolProvider": false,
+        }}}));
+        assert!(bare.signature.is_none() && !bare.symbols);
     }
 
     #[test]

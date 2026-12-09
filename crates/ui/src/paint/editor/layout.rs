@@ -36,7 +36,8 @@ pub struct Layout {
     pub preview: Area,
     /// Строка статуса: снизу, во всю ширину.
     pub status: Area,
-    /// Полоса над просмотром файла не с текстом, над редактором; без неё высота нулевая.
+    /// Полоса над просмотром файла не с текстом или хлебные крошки над редактором; без них
+    /// высота нулевая.
     pub bar: Area,
     /// Предпросмотр - отдельный остров справа от острова редактора (таблица CSV).
     pub(crate) island: bool,
@@ -81,6 +82,26 @@ impl Layout {
             height: self.panel.height,
         };
         self.island = true;
+
+        self
+    }
+
+    /// Та же раскладка с хлебными крошками: полоса над колонкой авторов и редактором встаёт на
+    /// место отступа над текстом, они - под ней.
+    pub fn with_crumbs(mut self, scale: f32) -> Self {
+        let top = self.sheet.top;
+        let bottom = self.pane.top + self.pane.height;
+        let height = crate::paint::size(crate::paint::CRUMBS, scale).min(bottom - top);
+        self.bar = Area {
+            left: self.blame.left,
+            top,
+            width: self.blame.width + self.pane.width,
+            height,
+        };
+        for part in [&mut self.blame, &mut self.pane] {
+            part.top = top + height;
+            part.height = bottom - part.top;
+        }
 
         self
     }

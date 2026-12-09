@@ -32,6 +32,8 @@ pub(crate) struct Split {
     pub(crate) share: f32,
     /// Показан файл не с текстом: над ним полоса просмотра.
     pub(crate) viewer: bool,
+    /// Над показанным файлом хлебные крошки.
+    pub(crate) crumbs: bool,
     /// Предпросмотр - таблица: он стоит отдельным островом.
     pub(crate) island: bool,
     /// Две панели редактора: доля левой и раскладывается ли правая; `None` - панель одна.
@@ -39,6 +41,7 @@ pub(crate) struct Split {
     /// Число рядов вкладок другой панели на экране и показан ли в ней файл не с текстом.
     pub(crate) other_rows: usize,
     pub(crate) other_viewer: bool,
+    pub(crate) other_crumbs: bool,
     /// Окно теста без дисплея: кадр рисуется в память (`App::draw_to`).
     #[cfg(test)]
     pub(crate) screen: Option<Screen>,
@@ -162,9 +165,10 @@ pub(crate) fn layout(window: impl Into<Screen>, split: Split) -> paint::Layout {
         true => layout.with_island(scale(window, split)),
         false => layout,
     };
-    match split.viewer {
-        true => layout.with_view_bar(scale(window, split)),
-        false => layout,
+    match (split.viewer, split.crumbs) {
+        (true, _) => layout.with_view_bar(scale(window, split)),
+        (false, true) => layout.with_crumbs(scale(window, split)),
+        (false, false) => layout,
     }
 }
 
@@ -189,9 +193,10 @@ pub(crate) fn other_layout(window: impl Into<Screen>, split: Split) -> Option<pa
         }),
     );
 
-    Some(match split.other_viewer {
-        true => layout.with_view_bar(scale),
-        false => layout,
+    Some(match (split.other_viewer, split.other_crumbs) {
+        (true, _) => layout.with_view_bar(scale),
+        (false, true) => layout.with_crumbs(scale),
+        (false, false) => layout,
     })
 }
 

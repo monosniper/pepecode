@@ -106,6 +106,7 @@ impl App {
             paint::Target::Modal(spot) => return self.modal_click(spot, event_loop),
             paint::Target::Notice => return self.notice_click(),
             paint::Target::Encoding => return self.encoding_menu(),
+            paint::Target::Crumb(part) => return self.crumb_clicked(part),
             _ => {}
         }
         match self.mouse.zone {

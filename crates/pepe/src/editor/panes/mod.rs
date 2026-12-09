@@ -253,6 +253,8 @@ impl App {
             right: self.tabs.panes.right(self.tabs.active),
         });
         self.split.other_viewer = other.is_some_and(|editor| !editor.buffer().is_supported());
+        self.split.other_crumbs =
+            (self.tabs.panes.shown_other()).is_some_and(|other| self.has_crumbs(other));
         if let Some(halves) = self.split.halves {
             self.painter.side(halves.right);
         }

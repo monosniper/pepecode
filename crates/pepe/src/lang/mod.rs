@@ -4,6 +4,7 @@ use crate::app::{App, LangEvent};
 pub(crate) mod checks;
 pub(crate) mod code_nav;
 pub(crate) mod completion;
+pub(crate) mod crumbs;
 pub(crate) mod docblock;
 pub(crate) mod docs;
 pub(crate) mod grammars;
