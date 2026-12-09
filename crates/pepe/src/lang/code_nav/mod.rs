@@ -85,7 +85,7 @@ impl App {
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
         let text = self.lang.defs.told.as_ref()?.text.clone();
-        let cursor = self.shown_tab()?.cursor();
+        let cursor = self.tabs.shown()?.cursor();
 
         Some((text, self.spot(cursor)?))
     }
@@ -135,7 +135,7 @@ impl App {
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
-        self.cancel(|asked| matches!(asked, Asked::Places(..)));
+        self.lsp.cancel(|asked| matches!(asked, Asked::Places(..)));
         self.lsp.want(&command, question);
         self.rest();
     }
@@ -195,7 +195,7 @@ impl App {
         word: (usize, usize, usize),
         found: bool,
     ) {
-        let editor = self.shown_tab();
+        let editor = self.tabs.shown();
         let same = editor.is_some_and(|editor| {
             editor.buffer().path() == file && editor.buffer().revision() == revision
         });
@@ -217,7 +217,7 @@ impl App {
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
         self.rest();
-        let editor = self.shown_tab();
+        let editor = self.tabs.shown();
         if editor.is_none_or(|editor| {
             editor.buffer().path() != file || editor.buffer().revision() != revision
         }) {
@@ -252,7 +252,8 @@ impl App {
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
         if self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| constructs(editor, from))
         {
             places.truncate(1);
@@ -275,7 +276,7 @@ impl App {
 impl App {
     /// Слово в месте `cursor` показанной вкладки: имя, о местах которого спрашивали.
     fn word_at(&self, cursor: Cursor) -> String {
-        let Some(editor) = self.shown_tab() else {
+        let Some(editor) = self.tabs.shown() else {
             return String::new();
         };
         let buffer = editor.buffer();

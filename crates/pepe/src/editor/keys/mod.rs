@@ -150,7 +150,7 @@ impl App {
                 && event.physical_key == PhysicalKey::Code(KeyCode::Digit1),
             key: &event.logical_key,
             permits: self.talk.permit().is_some(),
-            peeking: self.peeking(),
+            peeking: self.find.peeking(),
             prompt: self.find.prompt().is_some(),
         });
         match route {
@@ -165,7 +165,8 @@ impl App {
             Route::Permit(allowed) => {
                 // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
                 if !event.repeat {
-                    self.permit(allowed);
+                    self.talk.answer_permit(allowed);
+                    self.redraw();
                 }
 
                 return;
@@ -216,7 +217,7 @@ impl App {
             return self.greet(&event.logical_key, event.repeat);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
-        if self.opening() {
+        if self.busy.opening() {
             return self.say(OPENING.into());
         }
         if self.files.browsing() {
@@ -341,7 +342,7 @@ impl App {
             // Ctrl+Shift+N - поиск файла по имени, как в IDEA; Ctrl+P - то же.
             'p' => self.ask(Ask::File),
             'l' if CHATS && shift => {
-                if self.has_project() {
+                if self.files.has_project() {
                     self.list_chats();
                 }
             }
@@ -349,7 +350,7 @@ impl App {
             'n' if shift => self.ask(Ask::File),
             'b' if shift => self.ask(Ask::Branch),
             'g' if shift => self.ask(Ask::Checkout),
-            'b' if repeat || self.opening() => {}
+            'b' if repeat || self.busy.opening() => {}
             'b' if self.mouse.modifiers().alt_key() => self.define(Places::Implementation, None),
             'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
@@ -374,7 +375,7 @@ impl App {
         match () {
             _ if self.chrome.setup_shown() => Some(UNDER_SETUP),
             _ if self.files.browsing() => Some(BROWSING),
-            _ if self.opening() => Some(OPENING),
+            _ if self.busy.opening() => Some(OPENING),
             _ if self.tabs.list.is_empty() => None,
             _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
             _ => None,

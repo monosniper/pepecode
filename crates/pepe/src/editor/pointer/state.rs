@@ -248,4 +248,20 @@ impl Mouse {
     pub(crate) fn set_zone(&mut self, zone: Zone) {
         self.zone = zone;
     }
+    /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
+    /// стоит ли указатель на её знаке закрытия.
+    pub(crate) fn tab_hit(&self) -> Option<(usize, bool)> {
+        match self.hot() {
+            paint::Target::Tab(index, close) => Some((index, close)),
+            _ => None,
+        }
+    }
+    /// Вкладка под указателем.
+    pub(crate) fn tab_under(&self) -> Option<usize> {
+        self.tab_hit().map(|(index, _)| index)
+    }
+    /// Стоит ли указатель на полосе прокрутки или отметке на ней.
+    pub(crate) fn over_bar(&self) -> bool {
+        matches!(self.hot, paint::Target::Scrollbar | paint::Target::Mark(_))
+    }
 }

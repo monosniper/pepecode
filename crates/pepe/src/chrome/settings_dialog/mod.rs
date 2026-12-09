@@ -1,6 +1,7 @@
 //! Настройки модалкой посреди окна: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
+use crate::app::ChromeEvent;
 use std::{thread::JoinHandle, time::Instant};
 
 use winit::{
@@ -145,7 +146,7 @@ impl App {
         let first = crate::editor::keys::settle(0, 1, last, |row| acts[row] == Act::Nothing);
         self.chrome.setup.shown = Some((section, first));
         self.chrome.setup.scroll.reset();
-        self.card_styles();
+        self.chrome.card_styles();
         self.focus(false);
         if section == CONNECTIONS && self.chrome.setup.report.is_empty() {
             self.connectors();
@@ -435,13 +436,14 @@ impl App {
             return;
         }
         let root = self
+            .files
             .has_project()
             .then(|| self.files.tree().root().to_owned());
         let (gitlab, proxy) = (self.chrome.settings.gitlab.clone(), self.proxy.clone());
         self.begin(Work::Connecting);
         proxy.spawn(move || {
             let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
-            Event::Connected(report)
+            Event::Chrome(ChromeEvent::Connected(report))
         });
     }
 

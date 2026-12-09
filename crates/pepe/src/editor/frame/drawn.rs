@@ -1,6 +1,7 @@
 //! Проверки смысла вида по списку нарисованного (`paint::drawn`): кадр рисуется в память тем же
 //! путём, что в окно, на реальных экранах; без картинок и эталонов.
 
+use crate::app::VcsEvent;
 use std::{fs, sync::Arc, sync::mpsc::Receiver, time::Duration};
 
 use pepe_core::{Buffer, Command, Cursor, Editor, Entry};
@@ -340,7 +341,7 @@ fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
     app.toggle_blame();
     let (path, asked) = loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Blamed(path, asked, _) => break (path, asked),
+            Event::Vcs(VcsEvent::Blamed(path, asked, _)) => break (path, asked),
             _ => continue,
         }
     };

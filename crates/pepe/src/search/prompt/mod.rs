@@ -147,13 +147,14 @@ impl App {
     /// Открывает строку ввода. Поиск в файле требует показанного текста, остальное - проекта.
     pub(crate) fn ask(&mut self, ask: Ask) {
         // Другая строка ввода из предпросмотра поиска по проекту закрывает его окошко.
-        if self.grepping() && ask != Ask::Grep {
+        if self.find.grepping() && ask != Ask::Grep {
             self.dismiss();
         }
         let text = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
-        if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.has_project()) {
+        if (ask == Ask::Find && !text) || (ask != Ask::Find && !self.files.has_project()) {
             return;
         }
         // Поиск начинается с выделенного текста, если он в одну строку.
@@ -161,7 +162,8 @@ impl App {
             (editor.selection()).is_some_and(|(start, end)| start.line == end.line)
         };
         let selected = self
-            .shown_tab()
+            .tabs
+            .shown()
             .filter(|_| matches!(ask, Ask::Find | Ask::Grep))
             .filter(one_line)
             .and_then(|editor| editor.selected_text());
@@ -196,7 +198,7 @@ impl App {
 
     /// Клавиша `key` на месте `place` с набранным `text`; `repeat` - автоповтор.
     fn prompt_key(&mut self, key: &Key, place: PhysicalKey, text: Option<&str>, repeat: bool) {
-        if self.grepping() {
+        if self.find.grepping() {
             let page = self.finder_page();
             if self.grep_key(key, page) {
                 return;

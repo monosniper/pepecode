@@ -1,6 +1,7 @@
 //! Подсказка о том, что под указателем: докблок, сигнатура и выведенный тип от языкового
 //! сервера (`textDocument/hover`). Всплывает, когда указатель полсекунды стоит на имени.
 
+use crate::app::LangEvent;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -45,7 +46,7 @@ pub struct Info {
 impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
     pub(crate) fn word_under(&self) -> Option<Word> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let cursor = self.pointed(self.mouse.at().y)?;
         let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
@@ -71,7 +72,8 @@ impl App {
             && !self.mouse.modifiers().control_key()
             && !self.mouse.hovered();
         let text = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
         if word == self.lang.hint.lingering {
@@ -136,27 +138,13 @@ impl App {
                 word,
                 lines,
             };
-            Event::Informed(id, info)
+            Event::Lang(LangEvent::Informed(id, info))
         });
-    }
-
-    /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
-    pub(crate) fn informed(&mut self, id: u64, info: Info) {
-        // Разросшийся кэш сбрасывается целиком.
-        if self.lang.hint.infos.len() > INFOS {
-            self.lang.hint.infos.clear();
-        }
-        let key = (info.file.clone(), info.revision, info.word);
-        self.lang.hint.infos.insert(key, Arc::clone(&info.lines));
-        if id == self.lang.hint.linger_id && self.lang.hint.lingering == Some(info.word) {
-            self.lang.hint.info = Some(info);
-            self.redraw();
-        }
     }
 
     /// Ключ кэша подсказок: файл показанной вкладки, номер его текста и слово.
     fn info_key(&self, word: Word) -> Option<(PathBuf, u64, Word)> {
-        let buffer = self.shown_tab()?.buffer();
+        let buffer = self.tabs.shown()?.buffer();
 
         Some((buffer.path().to_owned(), buffer.revision(), word))
     }
@@ -171,6 +159,25 @@ impl App {
         if self.lang.hint.info.take().is_some() {
             self.redraw();
         }
+    }
+}
+
+impl crate::lang::Lang {
+    /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
+    /// `true` - показывается.
+    pub(crate) fn informed(&mut self, id: u64, info: Info) -> bool {
+        // Разросшийся кэш сбрасывается целиком.
+        if self.hint.infos.len() > INFOS {
+            self.hint.infos.clear();
+        }
+        let key = (info.file.clone(), info.revision, info.word);
+        self.hint.infos.insert(key, Arc::clone(&info.lines));
+        let shown = id == self.hint.linger_id && self.hint.lingering == Some(info.word);
+        if shown {
+            self.hint.info = Some(info);
+        }
+
+        shown
     }
 }
 

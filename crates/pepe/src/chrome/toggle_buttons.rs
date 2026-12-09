@@ -48,21 +48,6 @@ pub(crate) fn closes(
 }
 
 impl App {
-    /// Нажимаемое место под указателем, которое может что-то открыть.
-    pub(crate) fn source_under(&self) -> Option<Source> {
-        match self.mouse.hot() {
-            Target::Title(button) => Some(Source::Title(button)),
-            Target::Head(spot) => Some(Source::Head(spot)),
-            Target::Footer => Some(Source::Footer),
-            Target::Rail => Some(Source::Rail),
-            Target::Tab(index, false) => Some(Source::Tab(index)),
-            Target::Row(row) => Some(Source::Row(row)),
-            Target::Empty(item) => Some(Source::Empty(item)),
-            Target::Encoding => Some(Source::Encoding),
-            _ => None,
-        }
-    }
-
     /// Что открыто сейчас: меню, строка ввода или окошко, экран настроек, список в панели.
     pub(crate) fn opened_now(&self) -> Option<Opened> {
         match () {
@@ -80,7 +65,7 @@ impl App {
     /// Нажатие `act` по месту под указателем: если это место открыло то, что открыто сейчас,
     /// оно закрывается вместо нажатия; если нажатие что-то открыло - место запоминается.
     pub(crate) fn toggling(&mut self, act: impl FnOnce(&mut Self)) {
-        self.toggling_from(self.source_under(), act);
+        self.toggling_from(source_under(self.mouse.hot()), act);
     }
 
     /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
@@ -132,6 +117,21 @@ impl App {
             Opened::Listing => self.close_listing(),
         }
         self.redraw();
+    }
+}
+
+/// Нажимаемое место под указателем, которое может что-то открыть.
+fn source_under(hot: Target) -> Option<Source> {
+    match hot {
+        Target::Title(button) => Some(Source::Title(button)),
+        Target::Head(spot) => Some(Source::Head(spot)),
+        Target::Footer => Some(Source::Footer),
+        Target::Rail => Some(Source::Rail),
+        Target::Tab(index, false) => Some(Source::Tab(index)),
+        Target::Row(row) => Some(Source::Row(row)),
+        Target::Empty(item) => Some(Source::Empty(item)),
+        Target::Encoding => Some(Source::Encoding),
+        _ => None,
     }
 }
 

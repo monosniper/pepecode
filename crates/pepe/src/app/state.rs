@@ -1,5 +1,6 @@
 //! Состояние приложения: поля `App`, его создание и общие вопросы к нему.
 
+use crate::app::LangEvent;
 use std::{
     error::Error,
     path::{Path, PathBuf},
@@ -7,14 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Cursor, Editor};
+use pepe_core::Cursor;
 use softbuffer::Surface;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
 use crate::app::{Event, Proxy};
 use crate::{
     chat::chats,
-    chrome::{busy, settings, status},
+    chrome::{busy, settings},
     editor::{jump, layout, pointer},
     files::save_and_close,
     infra::clipboard::Clipboard,
@@ -26,7 +27,6 @@ use crate::{
 };
 use layout::Split;
 use save_and_close::Guard;
-use status::Work;
 
 /// Пустое поле ввода.
 pub(crate) const EMPTY: paint::Input = paint::Input {
@@ -131,9 +131,9 @@ impl App {
             line_copy: None,
             notice: None,
             tone: paint::Tone::Plain,
-            lang: crate::lang::Lang::new(syntax::start(
-                proxy.map(|(path, revision, colored)| Event::Colored(path, revision, colored)),
-            )),
+            lang: crate::lang::Lang::new(syntax::start(proxy.map(|(path, revision, colored)| {
+                Event::Lang(LangEvent::Colored(path, revision, colored))
+            }))),
             chrome: crate::chrome::Chrome::new(settings.clone()),
             viewers: Default::default(),
             surface: None,
@@ -175,27 +175,18 @@ impl App {
     /// всплывающий список, вопрос о файле или настройки.
     pub(crate) fn pane_free(&self) -> bool {
         self.mouse.zone() == Zone::Pane
-            && !self.grepping()
-            && !self.listing_modal()
+            && !self.find.grepping()
+            && !self.find.listing_modal()
             && self.chrome.menu().is_none()
             && self.question().is_none()
             && !self.chrome.setup_shown()
     }
 
-    /// Показанная вкладка.
-    pub(crate) fn shown_tab(&self) -> Option<&Editor> {
-        self.tabs.get(self.tabs.active())
-    }
-
-    /// Путь файла показанной вкладки.
-    pub(crate) fn shown_path(&self) -> Option<&Path> {
-        Some(self.shown_tab()?.buffer().path())
-    }
-
     /// Закрывает вкладку файла `path`, если она без правок.
     pub(crate) fn drop_if_clean(&mut self, path: &Path) {
         if let Some(index) = self
-            .tab_of(path)
+            .tabs
+            .index_of(path)
             .filter(|&index| !self.tabs[index].is_dirty())
         {
             self.remove_tab(index);
@@ -208,18 +199,9 @@ impl App {
             .map_or(20.0, |(_, scale)| paint::line_height(scale) as f64)
     }
 
-    /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
-    pub(crate) fn opening(&self) -> bool {
-        self.busy.has(Work::Opening)
-    }
-
     pub(crate) fn redraw(&self) {
         if let Some(surface) = &self.surface {
             surface.window().request_redraw();
         }
-    }
-
-    pub(crate) fn is_dirty(&self) -> bool {
-        self.tabs.iter().any(Editor::is_dirty)
     }
 }

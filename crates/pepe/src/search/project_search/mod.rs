@@ -4,6 +4,7 @@
 //! закрывается вместе с окошком, если в ней ничего не правили, и остаётся обычной вкладкой,
 //! если правили или файл открыт двойным нажатием.
 
+use crate::app::SearchEvent;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -220,11 +221,6 @@ impl Grep {
 }
 
 impl App {
-    /// Открыто окошко поиска по проекту.
-    pub(crate) fn grepping(&self) -> bool {
-        self.find.asking(&[Ask::Grep])
-    }
-
     /// Нажатие мыши при открытом окошке: строка списка выбирается (второе подряд открывает
     /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие
     /// досталось окошку.
@@ -341,7 +337,7 @@ impl App {
 
     /// Набор затих: поиск искомого `pending` уходит в фоновый поток.
     pub(crate) fn grep_due(&mut self) {
-        if !self.grepping() {
+        if !self.find.grepping() {
             return;
         }
         let (text, id) = (
@@ -372,7 +368,7 @@ impl App {
             }
             tint(&mut lines, &enabled);
             // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Grepped(id, lines, more, guess));
+            let _ = proxy.send_event(Event::Search(SearchEvent::Grepped(id, lines, more, guess)));
         });
     }
 

@@ -1,5 +1,6 @@
 //! Список мест с их строками кода: чтение строк в фоне, виды мест использования и их скрытие.
 
+use crate::app::ChromeEvent;
 use std::path::PathBuf;
 
 use pepe_core::Cursor;
@@ -121,7 +122,7 @@ impl App {
         (method, name): (Places, String),
         at: Spot,
     ) {
-        let Some(cursor) = self.shown_tab().map(pepe_core::Editor::cursor) else {
+        let Some(cursor) = self.tabs.shown().map(pepe_core::Editor::cursor) else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {
@@ -165,7 +166,7 @@ impl App {
     fn read_places(&mut self, id: u64, places: &[(PathBuf, Cursor)], name: &str) {
         let known: Vec<Option<String>> = (places.iter())
             .map(|(file, place)| {
-                let editor = &self.tabs[self.tab_of(file)?];
+                let editor = &self.tabs[self.tabs.index_of(file)?];
                 let buffer = editor.buffer();
                 (place.line < buffer.line_count()).then(|| {
                     buffer
@@ -194,18 +195,8 @@ impl App {
                 })
                 .collect();
 
-            crate::app::Event::PlaceLines(id, lines)
+            crate::app::Event::Chrome(ChromeEvent::PlaceLines(id, lines))
         });
-    }
-
-    /// Строки кода мест списка `id` прочитаны: встают в список, если он ещё открыт.
-    pub(crate) fn place_lines(&mut self, id: u64, lines: Vec<PlaceLine>) {
-        if let Some(menu) = &mut self.chrome.menu
-            && matches!(menu.kind, Kind::Places { id: open, .. } if open == id)
-        {
-            menu.place_lines(lines);
-            self.redraw();
-        }
     }
 
     /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
@@ -230,6 +221,22 @@ impl App {
             menu.refilter();
             self.redraw();
         }
+    }
+}
+
+impl crate::chrome::Chrome {
+    /// Строки кода мест списка `id` прочитаны: встают в список, если он ещё открыт. `true` -
+    /// встали.
+    pub(crate) fn place_lines(&mut self, id: u64, lines: Vec<PlaceLine>) -> bool {
+        let Some(menu) = &mut self.menu else {
+            return false;
+        };
+        if !matches!(menu.kind, Kind::Places { id: open, .. } if open == id) {
+            return false;
+        }
+        menu.place_lines(lines);
+
+        true
     }
 }
 

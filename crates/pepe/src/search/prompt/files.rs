@@ -1,6 +1,7 @@
 //! Быстрое открытие файла и список найденного в панели: обход проекта, ранжирование имён,
 //! выбор строки клавишами и нажатием.
 
+use crate::app::SearchEvent;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -28,7 +29,7 @@ impl App {
     /// Показывает список в панели файлов вместо дерева; список поиска файла - в
     /// окошке посреди редактора.
     pub(crate) fn offer(&mut self, mut hits: Vec<Hit>) {
-        let (modal, popup) = (self.listing_modal(), self.branch_popup());
+        let (modal, popup) = (self.find.listing_modal(), self.find.branch_popup());
         // Окошки подсвечивают куски набранного - в имени файла, в имени ветки целиком: они
         // ищутся раз на список, а не в кадре.
         if let Some(prompt) = self.find.prompt.as_ref().filter(|_| modal || popup) {
@@ -45,15 +46,10 @@ impl App {
         }
     }
 
-    /// Открыт поиск файла по имени: его список - в окошке посреди редактора.
-    pub(crate) fn listing_modal(&self) -> bool {
-        self.find.asking(&[Ask::File])
-    }
-
     /// Нажатие при открытом окошке поиска файла: строка открывается, нажатие мимо
     /// закрывает окошко. `true` - нажатие досталось окошку.
     pub(crate) fn list_click(&mut self) -> bool {
-        if !self.listing_modal() {
+        if !self.find.listing_modal() {
             return false;
         }
         match self.mouse.hot() {
@@ -78,7 +74,7 @@ impl App {
             let files = (files.into_iter())
                 .map(|file| file.to_string_lossy().into_owned())
                 .collect();
-            Event::Files(root, files, cut)
+            Event::Search(SearchEvent::Files(root, files, cut))
         });
     }
 
@@ -129,7 +125,7 @@ impl App {
                 let (typed, proxy) = (prompt.field.text.clone(), self.proxy.clone());
                 proxy.spawn(move || {
                     let found = rank(&files, &typed, true, FILES).into_iter().cloned();
-                    Event::Ranked(id, found.collect())
+                    Event::Search(SearchEvent::Ranked(id, found.collect()))
                 });
             }
         }
@@ -187,10 +183,10 @@ impl App {
 
     /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
     pub(crate) fn hits_page(&mut self) -> usize {
-        if self.listing_modal() {
+        if self.find.listing_modal() {
             return self.finder_page();
         }
-        if self.branch_popup() {
+        if self.find.branch_popup() {
             return self.branches_page();
         }
 
@@ -349,7 +345,7 @@ mod tests {
         assert!(app.list_click());
         assert!(app.find.prompt.is_none());
         // Файл уехал в соседнюю панель, как по Shift+Enter.
-        let index = app.tab_of(&path).unwrap();
+        let index = app.tabs.index_of(&path).unwrap();
         assert!(app.tabs.panes().right(index) != app.tabs.panes().right(1 - index));
     }
 

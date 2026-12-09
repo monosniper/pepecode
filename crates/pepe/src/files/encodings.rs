@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use pepe_core::{Buffer, Command, Encoding};
 
-use crate::app::{App, Event};
+use crate::app::{App, Event, FileEvent};
 use crate::chrome::menu::{Item, Kind, Menu};
 use crate::files::save::stamp;
 use crate::text::{Phrase, Text, t};
@@ -15,7 +15,7 @@ use crate::{chrome::modal, paint};
 impl App {
     /// Щелчок по кодировке в строке статуса: меню "перечитать" и "сохранить" над ней.
     pub(crate) fn encoding_menu(&mut self) {
-        let Some(path) = self.shown_path().map(PathBuf::from) else {
+        let Some(path) = self.tabs.shown_path().map(PathBuf::from) else {
             return;
         };
         let rows = [Text::RereadInEncoding, Text::SaveInEncoding]
@@ -27,7 +27,7 @@ impl App {
     /// Строка меню кодировки: список кодировок, в которые файл `path` перечитывается
     /// (`reread`) или сохраняется; нынешняя выбрана и отмечена галочкой.
     pub(crate) fn encodings_menu(&mut self, path: PathBuf, reread: bool) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let mut now = self.tabs[index].buffer().encoding();
@@ -69,7 +69,7 @@ impl App {
 
     /// Выбрано "перечитать файл `path` в кодировке `encoding`": с правками - вопрос.
     pub(crate) fn reread_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         match self.tabs[index].is_dirty() {
@@ -81,7 +81,7 @@ impl App {
     /// Перечитывает файл `path` с диска в кодировке `encoding`: текст вкладки заменяется,
     /// правки пропадают. Байты, которые в ней не читаются, - отказ, вкладка остаётся как была.
     pub(crate) fn reread(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let (state, proxy) = (self.tabs[index].state(), self.proxy.clone());
@@ -97,14 +97,14 @@ impl App {
                     }
                     .to_string()),
                 });
-            Event::Restored(read, state, stamp(&path))
+            Event::File(FileEvent::Restored(read, state, stamp(&path)))
         });
     }
 
     /// Сохраняет файл `path` в кодировке `encoding`: пункт меню кодировки и ответ на вопрос
     /// о знаке, которого нет в кодировке файла.
     pub(crate) fn save_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         self.tabs[index].apply(Command::Encode(encoding));
@@ -114,7 +114,7 @@ impl App {
 
     /// Запись файла `path` отказалась: знака `sign` нет в кодировке файла.
     pub(crate) fn unencodable(&mut self, path: PathBuf, sign: char) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let encoding = self.tabs[index].buffer().encoding();
@@ -162,12 +162,12 @@ pub(crate) mod tests {
     fn take_saved(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
         loop {
             match events.recv_timeout(Duration::from_secs(5)).unwrap() {
-                Event::Saved(saved) => {
+                Event::File(FileEvent::Saved(saved)) => {
                     let failure = app.saved(saved);
-                    app.guard.saved(failure, app.is_dirty());
+                    app.guard.saved(failure, app.tabs.any_dirty());
                     return;
                 }
-                Event::Stamped(path, stamp) => app.stamped(path, stamp),
+                Event::File(FileEvent::Stamped(path, stamp)) => app.file_ops.stamped(path, stamp),
                 _ => {}
             }
         }
@@ -210,11 +210,11 @@ pub(crate) mod tests {
     fn take_reread(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) -> Option<String> {
         loop {
             match events.recv_timeout(Duration::from_secs(5)).unwrap() {
-                Event::Restored(Ok(buffer), state, stamp) => {
+                Event::File(FileEvent::Restored(Ok(buffer), state, stamp)) => {
                     app.reloaded(buffer, state, stamp, true);
                     return None;
                 }
-                Event::Restored(Err(error), ..) => return Some(error),
+                Event::File(FileEvent::Restored(Err(error), ..)) => return Some(error),
                 _ => {}
             }
         }

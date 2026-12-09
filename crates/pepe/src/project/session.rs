@@ -1,6 +1,7 @@
 //! Сеанс: запись размера окна и сеанса проекта, чтение прошлого сеанса и раскрытие его каталогов
 //! и вкладок.
 
+use crate::app::ProjectEvent;
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -45,7 +46,8 @@ impl App {
     /// в другой панели, доля левой и спрятана ли панель файлов (`hidden`). Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     pub(crate) fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
-        let ready = self.has_project() && self.review.base().is_none() && self.session.session_read;
+        let ready =
+            self.files.has_project() && self.review.base().is_none() && self.session.session_read;
         let session = self.session().filter(|_| ready)?;
         // Путь пишется байтами; путь с переводом строки разбил бы файл и не пишется.
         let line = |kind: &str, path: &Path| {
@@ -187,7 +189,7 @@ impl App {
                 .split(|&byte| byte == b'\n')
                 .any(|line| line == b"hidden");
             let encodings = encodings(&text);
-            Event::Resumed(Resume {
+            Event::Project(ProjectEvent::Resumed(Resume {
                 dirs: of("dir"),
                 tabs: exist("tab"),
                 sides: exist("side"),
@@ -196,7 +198,7 @@ impl App {
                 share,
                 hidden,
                 encodings,
-            })
+            }))
         });
     }
 
@@ -219,7 +221,7 @@ impl App {
         }
         self.files.unfold_later(dirs);
         self.unfold();
-        let fresh = self.tabs.is_empty() && !self.opening();
+        let fresh = self.tabs.is_empty() && !self.busy.opening();
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
         let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
         tabs.extend(sides);

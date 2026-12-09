@@ -471,18 +471,11 @@ impl App {
         }
     }
 
-    fn shift_of(&mut self, which: Moving) -> &mut (f32, f32) {
-        match which {
-            Moving::Dialog => &mut self.chrome.dialog_shift,
-            Moving::Setup => &mut self.chrome.setup.shift,
-        }
-    }
-
     /// Нажатие в шапке модалки `which`: начало протяжки; двойное возвращает её посреди окна.
     pub(crate) fn head_press(&mut self, which: Moving) {
         if self.chrome.head_clicks.press(Instant::now(), which) > 1 {
             self.chrome.head_clicks.reset();
-            *self.shift_of(which) = (0.0, 0.0);
+            *self.chrome.shift_of(which) = (0.0, 0.0);
             return self.redraw();
         }
         self.chrome.moving = Some((which, self.mouse.window()));
@@ -495,7 +488,7 @@ impl App {
             return;
         };
         self.chrome.moving = Some((which, to));
-        let shift = self.shift_of(which);
+        let shift = self.chrome.shift_of(which);
         *shift = pulled(*shift, from, to);
         self.redraw();
     }
@@ -583,6 +576,15 @@ impl App {
                     self.follow(next, event_loop);
                 }
             },
+        }
+    }
+}
+
+impl crate::chrome::Chrome {
+    pub(crate) fn shift_of(&mut self, which: Moving) -> &mut (f32, f32) {
+        match which {
+            Moving::Dialog => &mut self.dialog_shift,
+            Moving::Setup => &mut self.setup.shift,
         }
     }
 }

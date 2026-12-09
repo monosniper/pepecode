@@ -1,6 +1,8 @@
 //! Изменения на диске: дерево и вкладки следуют за ними, а вкладке, файл которой изменили
 //! или удалили при несохранённых правках, редактор задаёт вопрос окошком.
 
+use crate::app::FileEvent;
+use crate::files::Files;
 use std::{
     collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
@@ -179,13 +181,6 @@ fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
 }
 
 impl App {
-    /// Подписывается на изменения каталога `dir`.
-    pub(crate) fn watch(&mut self, dir: &Path) {
-        if let Some(watcher) = &mut self.files.watcher {
-            watcher.watch(dir);
-        }
-    }
-
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
     /// открытых вкладок.
     pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
@@ -219,7 +214,7 @@ impl App {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.
             let tabs: Vec<usize> = (sorted.tabs.iter())
-                .filter_map(|path| self.tab_of(path))
+                .filter_map(|path| self.tabs.index_of(path))
                 .collect();
             self.recheck_all(&tabs);
         }
@@ -236,7 +231,7 @@ impl App {
             } else {
                 // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
                 let targets: Vec<_> = (sorted.foreign.iter())
-                    .filter(|path| self.tab_of(path).is_none())
+                    .filter(|path| self.tabs.index_of(path).is_none())
                     .map(|path| crate::lang::checks::Target {
                         path: path.clone(),
                         text: None,
@@ -304,7 +299,7 @@ impl App {
                 };
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy
-                    .send_event(Event::Rechecked(path, state, outcome))
+                    .send_event(Event::File(FileEvent::Rechecked(path, state, outcome)))
                     .is_err()
                 {
                     return;
@@ -315,7 +310,7 @@ impl App {
 
     /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
     pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: Recheck) {
-        let Some(index) = self.tab_of(&path) else {
+        let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let dirty = self.tabs[index].is_dirty();
@@ -356,7 +351,7 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(crate) fn question(&self) -> Option<Question> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let disk = self.file_ops.disk.get(editor.buffer().path())?;
 
         let name = editor
@@ -402,7 +397,7 @@ impl App {
                 proxy.spawn(move || {
                     let read = ViewKind::read(&path, Some(encoding))
                         .map_err(|error| format!("{}: {error}", path.display()));
-                    Event::Restored(read, state, stamp(&path))
+                    Event::File(FileEvent::Restored(read, state, stamp(&path)))
                 });
             }
             Reply::Overwrite => {
@@ -476,11 +471,21 @@ fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
     }
 }
 
+impl Files {
+    /// Подписывается на изменения каталога `dir`.
+    pub(crate) fn watch(&mut self, dir: &Path) {
+        if let Some(watcher) = &mut self.watcher {
+            watcher.watch(dir);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use super::*;
+    use crate::app::ViewEvent;
 
     #[test]
     fn unreadable_file_is_not_gone() {
@@ -584,15 +589,17 @@ mod tests {
             .push(pepe_core::Editor::new(ViewKind::read(&path, None).unwrap()));
         app.recheck(0);
         let rechecked = events.recv_timeout(Duration::from_secs(5)).unwrap();
-        let Event::Rechecked(checked, state, outcome) = rechecked else {
+        let Event::File(FileEvent::Rechecked(checked, state, outcome)) = rechecked else {
             panic!("ждали Rechecked");
         };
         app.rechecked(checked, state, outcome);
         let stamped = events.recv_timeout(Duration::from_secs(5)).unwrap();
         let pictured = events.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        assert!(matches!(stamped, Event::Stamped(ref at, Some(_)) if *at == path));
-        assert!(matches!(pictured, Event::Pictured(ref at, Err(_)) if *at == path));
+        assert!(matches!(stamped, Event::File(FileEvent::Stamped(ref at, Some(_))) if *at == path));
+        assert!(
+            matches!(pictured, Event::View(ViewEvent::Pictured(ref at, Err(_))) if *at == path)
+        );
     }
 
     #[test]

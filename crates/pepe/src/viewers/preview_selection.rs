@@ -4,6 +4,7 @@
 use std::{path::PathBuf, time::Instant};
 
 use crate::paint::MarkdownSpot;
+use crate::viewers::Viewers;
 use crate::{app::App, editor::pointer::Clicks, viewers::preview::Preview};
 
 /// Выделение предпросмотра справа.
@@ -24,12 +25,15 @@ impl App {
     pub(crate) fn preview_chosen(&self) -> Option<(MarkdownSpot, MarkdownSpot)> {
         let (path, from, to) = self.viewers.selection.range.as_ref()?;
 
-        (Some(path.as_path()) == self.shown_path()).then_some((*from, *to))
+        (Some(path.as_path()) == self.tabs.shown_path()).then_some((*from, *to))
     }
 
     /// Показан ли справа предпросмотр Markdown.
     fn markdown_shown(&self) -> bool {
-        let known = self.shown_path().and_then(|path| self.lang.known(path));
+        let known = self
+            .tabs
+            .shown_path()
+            .and_then(|path| self.lang.known(path));
 
         matches!(
             known.and_then(|known| known.preview.as_ref()),
@@ -42,8 +46,10 @@ impl App {
     /// справа не Markdown.
     pub(crate) fn preview_press(&mut self) -> bool {
         let window = (self.mouse.window().x, self.mouse.window().y);
-        let (true, Some(path)) = (self.markdown_shown(), self.shown_path().map(PathBuf::from))
-        else {
+        let (true, Some(path)) = (
+            self.markdown_shown(),
+            self.tabs.shown_path().map(PathBuf::from),
+        ) else {
             return false;
         };
         let Some(spot) = self.painter.markdown_spot(window) else {
@@ -95,18 +101,9 @@ impl App {
 
     /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её.
     pub(crate) fn preview_release(&mut self) {
-        if let Some(url) = self.preview_released() {
+        if let Some(url) = self.viewers.preview_released() {
             self.open_url(&url);
         }
-    }
-
-    /// Протяжка кончилась: адрес ссылки, нажатой без протяжки.
-    fn preview_released(&mut self) -> Option<String> {
-        let selection = &mut self.viewers.selection;
-
-        std::mem::take(&mut selection.dragging)
-            .then(|| selection.link.take())
-            .flatten()
     }
 
     /// Нажатие мимо предпросмотра снимает выделение в нём и забирает у него Ctrl+C.
@@ -132,6 +129,17 @@ impl App {
         }
 
         true
+    }
+}
+
+impl Viewers {
+    /// Протяжка кончилась: адрес ссылки, нажатой без протяжки.
+    pub(crate) fn preview_released(&mut self) -> Option<String> {
+        let selection = &mut self.selection;
+
+        std::mem::take(&mut selection.dragging)
+            .then(|| selection.link.take())
+            .flatten()
     }
 }
 
@@ -258,13 +266,13 @@ mod tests {
         point(&mut app, "ссылкой", 0.5);
         app.preview_press();
         let url = Some("https://example.org".to_owned());
-        assert_eq!(app.preview_released(), url);
+        assert_eq!(app.viewers.preview_released(), url);
         // Протяжка, начатая на ссылке, - выделение.
         app.viewers.selection.clicks.reset();
         point(&mut app, "ссылкой", 0.5);
         app.preview_press();
         point(&mut app, " и словом.", 0.5);
-        assert_eq!(app.preview_released(), None);
+        assert_eq!(app.viewers.preview_released(), None);
         assert!(chosen(&app).contains("кой и "), "{}", chosen(&app));
     }
 }

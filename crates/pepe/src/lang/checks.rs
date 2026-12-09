@@ -2,6 +2,7 @@
 //! `файл:строка: сообщение`. Показанный файл проверяется по ходу набора (копия несохранённого
 //! текста), остальные - изменённые в git или весь проект - в фоне.
 
+use crate::app::LangEvent;
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
@@ -78,7 +79,7 @@ impl App {
     pub(crate) fn check_due(&mut self, paths: Vec<PathBuf>) {
         let targets: Vec<Target> = (paths.into_iter())
             .filter_map(|path| {
-                let editor = &self.tabs[self.tab_of(&path)?];
+                let editor = &self.tabs[self.tabs.index_of(&path)?];
                 let text = editor.is_dirty().then(|| editor.buffer().snapshot());
                 Some(Target { path, text })
             })
@@ -92,7 +93,7 @@ impl App {
     /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
     /// области, теряют замечания.
     pub(crate) fn check_scope(&mut self) {
-        if self.chrome.settings().checks.is_empty() || !self.has_project() {
+        if self.chrome.settings().checks.is_empty() || !self.files.has_project() {
             return;
         }
         let dirty: Vec<Target> = (self.tabs.iter())
@@ -139,7 +140,7 @@ impl App {
         let mut touched = Vec::new();
         if whole {
             let gone: Vec<PathBuf> = (self.lang.checks.checked.keys())
-                .filter(|path| !checked.contains(*path) && self.tab_of(path).is_none())
+                .filter(|path| !checked.contains(*path) && self.tabs.index_of(path).is_none())
                 .filter(|path| fresh(&self.lang.checks.seen, path))
                 .cloned()
                 .collect();
@@ -225,7 +226,7 @@ fn worker(proxy: Proxy) -> Sender<Job> {
             let (scope, files) = coalesce(jobs.into_iter());
             scope.into_iter().chain(files).collect()
         },
-        move |job| proxy.send_event(Event::Checked(inspect_job(job))),
+        move |job| proxy.send_event(Event::Lang(LangEvent::Checked(inspect_job(job)))),
     )
 }
 

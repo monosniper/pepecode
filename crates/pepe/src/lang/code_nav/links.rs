@@ -44,7 +44,7 @@ impl App {
         let held = self.mouse.modifiers().control_key()
             && self.mouse.hot() == crate::paint::Target::Text
             && !self.mouse.dragging()
-            && !self.grepping();
+            && !self.find.grepping();
         let editor = self
             .tabs
             .get(self.tabs.active())
@@ -61,7 +61,7 @@ impl App {
         });
         if let Some((place, address)) = url {
             self.lang.defs.hovering = None;
-            self.cancel(|asked| matches!(asked, Asked::Target(..)));
+            self.lsp.cancel(|asked| matches!(asked, Asked::Target(..)));
             if self.lang.defs.link.as_ref() != Some(&place) {
                 (self.lang.defs.link, self.lang.defs.url) = (Some(place), Some(address));
                 self.aim();
@@ -75,7 +75,8 @@ impl App {
             self.redraw();
         }
         let editor = self
-            .shown_tab()
+            .tabs
+            .shown()
             .filter(|_| held && !self.chrome.setup_shown());
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at().y)?;
@@ -91,7 +92,7 @@ impl App {
             self.aim();
             self.redraw();
         }
-        let (Some(word), Some(editor)) = (word, self.shown_tab()) else {
+        let (Some(word), Some(editor)) = (word, self.tabs.shown()) else {
             return;
         };
         let Some(language) = self
@@ -105,7 +106,7 @@ impl App {
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Target(word), at);
-        self.cancel(|asked| matches!(asked, Asked::Target(..)));
+        self.lsp.cancel(|asked| matches!(asked, Asked::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         if let Some(service) = self.lsp.ready(language, true) {
             send(service, question);
@@ -140,7 +141,7 @@ impl App {
         else {
             return Some(Goal::Page(link.url.clone()));
         };
-        let from = self.shown_tab().and_then(|editor| {
+        let from = self.tabs.shown().and_then(|editor| {
             let buffer = editor.buffer();
             let docs = &self.lang.known.get(buffer.path())?.docs;
             let block = docs.blocks.iter().find(|block| block.head == head)?;

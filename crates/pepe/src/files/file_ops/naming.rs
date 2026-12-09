@@ -1,5 +1,6 @@
 //! Создание и переименование полем имени в строке дерева: проверка имени, ошибка под полем.
 
+use crate::files::Files;
 use std::{
     fs::{self, OpenOptions},
     io,
@@ -19,33 +20,14 @@ use crate::{
 };
 
 impl App {
-    /// Каталог, в котором создаётся новое: выбранный в дереве каталог, каталог выбранного файла
-    /// либо корень проекта.
-    pub(crate) fn base(&self) -> PathBuf {
-        let node = self
-            .files
-            .tree
-            .selected()
-            .and_then(|row| self.files.tree.nodes().get(row));
-        match node {
-            Some(node) if node.dir => node.path.clone(),
-            Some(node) => node
-                .path
-                .parent()
-                .unwrap_or(self.files.tree.root())
-                .to_owned(),
-            None => self.files.tree.root().to_owned(),
-        }
-    }
-
     /// Новый файл или папка (`folder`): поле имени в строке дерева под выбранным каталогом
     /// (каталогом выбранного файла, корнем); свёрнутый каталог раскрывается.
     pub(crate) fn ask_create(&mut self, folder: bool) {
-        if !self.has_project() {
+        if !self.files.has_project() {
             return;
         }
         self.dismiss();
-        let base = self.base();
+        let base = self.files.base();
         let row = self
             .files
             .tree
@@ -112,7 +94,7 @@ impl App {
             self.file_ops.target.join(name),
             self.file_ops.folder || typed.ends_with('/'),
         );
-        if self.in_tree(&path) {
+        if self.files.in_tree(&path) {
             return self.refuse_taken(&path);
         }
         self.file(move || {
@@ -150,7 +132,7 @@ impl App {
         if new == old {
             return self.dismiss();
         }
-        if self.in_tree(&new) {
+        if self.files.in_tree(&new) {
             return self.refuse_taken(&new);
         }
         let jobs = vec![Job {
@@ -166,11 +148,6 @@ impl App {
         if self.find.asking(&[Ask::Create, Ask::Rename]) {
             self.dismiss();
         }
-    }
-
-    /// Путь уже есть в дереве.
-    fn in_tree(&self, path: &Path) -> bool {
-        self.files.tree.nodes().iter().any(|node| node.path == path)
     }
 
     /// Негодное имя `typed`: ошибка под полем.
@@ -252,6 +229,26 @@ fn refusal(path: &Path, error: &io::Error) -> String {
         io::ErrorKind::AlreadyExists => Phrase::Exists(&name).to_string(),
         io::ErrorKind::PermissionDenied => t(Text::NoWriteRights).into(),
         _ => error.to_string(),
+    }
+}
+
+impl Files {
+    /// Каталог, в котором создаётся новое: выбранный в дереве каталог, каталог выбранного файла
+    /// либо корень проекта.
+    pub(crate) fn base(&self) -> PathBuf {
+        let node = self
+            .tree
+            .selected()
+            .and_then(|row| self.tree.nodes().get(row));
+        match node {
+            Some(node) if node.dir => node.path.clone(),
+            Some(node) => node.path.parent().unwrap_or(self.tree.root()).to_owned(),
+            None => self.tree.root().to_owned(),
+        }
+    }
+    /// Путь уже есть в дереве.
+    pub(crate) fn in_tree(&self, path: &Path) -> bool {
+        self.tree.nodes().iter().any(|node| node.path == path)
     }
 }
 

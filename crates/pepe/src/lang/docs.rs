@@ -137,7 +137,7 @@ impl App {
 
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
     pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
-        let editor = self.shown_tab()?;
+        let editor = self.tabs.shown()?;
         let docs = &self.lang.known.get(editor.buffer().path())?.docs;
 
         (self.documented(self.tabs.active()) && !docs.blocks.is_empty()).then_some(docs.raw)

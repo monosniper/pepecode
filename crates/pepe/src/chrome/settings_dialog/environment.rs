@@ -1,6 +1,7 @@
 //! Раздел настроек "Окружение": что нужно редактору из системы, найдено ли и как поставить;
 //! уведомление о нехватке нужного открытому проекту.
 
+use crate::app::ChromeEvent;
 use std::path::Path;
 
 use super::{Act, ENVIRONMENT};
@@ -24,7 +25,12 @@ impl App {
         self.begin(Work::Surveying);
         self.proxy.clone().spawn(move || {
             let look = |name: &str| crate::infra::process::tool(name, &home);
-            Event::Surveyed(environment::survey(&claude, look, Path::is_file, &data))
+            Event::Chrome(ChromeEvent::Surveyed(environment::survey(
+                &claude,
+                look,
+                Path::is_file,
+                &data,
+            )))
         });
     }
 
@@ -70,7 +76,7 @@ impl App {
         let Some(needs) = &self.chrome.setup.needs else {
             return;
         };
-        if self.chrome.setup.told.is_some() || !self.has_project() {
+        if self.chrome.setup.told.is_some() || !self.files.has_project() {
             return;
         }
         let count = environment::missing(needs, &self.project_modules());
@@ -90,11 +96,6 @@ impl App {
         }
     }
 
-    /// Нажимается ли сообщение строки статуса `notice`.
-    pub(crate) fn notice_links(&self, notice: &str) -> bool {
-        notice == crate::infra::guard::NOTICE || self.chrome.setup.told.as_deref() == Some(notice)
-    }
-
     /// Строка `index` раздела окружения нажата: в буфер обмена - найденный путь или команда
     /// установки.
     pub(super) fn copy_need(&mut self, index: usize) {
@@ -111,6 +112,13 @@ impl App {
         }
         self.done(Phrase::CopiedText(&text).to_string());
     }
+}
+
+impl crate::chrome::Chrome {
+    /// Нажимается ли сообщение строки статуса `notice`.
+    pub(crate) fn notice_links(&self, notice: &str) -> bool {
+        notice == crate::infra::guard::NOTICE || self.setup.told.as_deref() == Some(notice)
+    }
 
     /// Строки раздела окружения: итог, кнопка проверки и нужное по группам.
     pub(super) fn environment_rows(&self) -> Vec<Field<Act>> {
@@ -120,7 +128,7 @@ impl App {
             control,
             act,
         };
-        let Some(needs) = &self.chrome.setup.needs else {
+        let Some(needs) = &self.setup.needs else {
             return vec![row(t(Text::WorkSurveying), "", Control::Note, Act::Nothing)];
         };
         let total = needs.iter().filter(|need| need.found.is_none()).count();
@@ -199,7 +207,7 @@ mod tests {
         // Сервер и грамматика PHP.
         let told = Phrase::Missing(2).to_string();
         assert_eq!(app.notice.as_deref(), Some(told.as_str()));
-        assert!(app.notice_links(&told));
+        assert!(app.chrome.notice_links(&told));
         // Второй раз за открытие проекта не говорится.
         app.notice = None;
         app.warn_environment();
@@ -215,15 +223,18 @@ mod tests {
     #[test]
     fn environment_section_sums_up_and_copies_by_click() {
         let (mut app, _events) = crate::app::tests::headless();
-        assert!(matches!(app.environment_rows()[0].control, Control::Note));
+        assert!(matches!(
+            app.chrome.environment_rows()[0].control,
+            Control::Note
+        ));
         let mut all = needs();
         for need in &mut all {
             need.found.get_or_insert_with(|| PathBuf::from("/x"));
         }
         app.surveyed(all);
-        assert_eq!(app.environment_rows()[0].label, t(Text::AllInPlace));
+        assert_eq!(app.chrome.environment_rows()[0].label, t(Text::AllInPlace));
         app.surveyed(needs());
-        let rows = app.environment_rows();
+        let rows = app.chrome.environment_rows();
         let missing = needs().iter().filter(|need| need.found.is_none()).count();
         assert_eq!(rows[0].label, Phrase::Missing(missing).to_string());
         let php = rows.iter().find(|row| row.label == "php").unwrap();
@@ -236,6 +247,6 @@ mod tests {
             app.notice,
             Some(Phrase::CopiedText(&"tools/grammars.py").to_string())
         );
-        assert!(!app.notice_links(app.notice.as_deref().unwrap()));
+        assert!(!app.chrome.notice_links(app.notice.as_deref().unwrap()));
     }
 }

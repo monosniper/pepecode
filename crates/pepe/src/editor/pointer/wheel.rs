@@ -59,14 +59,14 @@ impl App {
         match zone {
             // Модалка настроек листается и над затемнением.
             _ if self.chrome.setup_shown() => WheelTarget::Setup,
-            _ if self.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
+            _ if self.find.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu && self.over_menu() => WheelTarget::Menu,
-            _ if self.listing_modal() && pane => WheelTarget::Hits,
+            _ if self.find.listing_modal() && pane => WheelTarget::Hits,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
-            Zone::Float if self.branch_popup() => WheelTarget::Hits,
+            Zone::Float if self.find.branch_popup() => WheelTarget::Hits,
             _ if self.is_welcome() => WheelTarget::Nothing,
             Zone::Pane if picture => WheelTarget::Picture,
             // Над SVG в предпросмотре колесо - его масштаб.
@@ -180,7 +180,8 @@ impl App {
         if tab >= self.tabs.list.len() {
             return;
         }
-        self.aim_glides(Some(tab).filter(|&tab| tab != self.tabs.active));
+        self.tabs
+            .aim_glides(Some(tab).filter(|&tab| tab != self.tabs.active));
         let now = Instant::now();
         let sideways = self.mouse.modifiers.shift_key();
         match delta {

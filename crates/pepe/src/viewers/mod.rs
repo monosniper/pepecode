@@ -2,6 +2,7 @@
 //! что о таком виде известно, лежит в одном месте по пути файла: закрытие и переименование
 //! вкладки трогают одну запись.
 
+use crate::app::ViewEvent;
 pub(crate) mod archive;
 pub(crate) mod archive_viewer;
 pub(crate) mod pdf;
@@ -181,50 +182,70 @@ impl ViewKind {
     }
 }
 
-impl App {
+impl Viewers {
     /// Картинка файла `path` декодирована. Она приходит раньше вкладки и лежит в `views`
-    /// по пути; отрисовка находит её по пути показанной вкладки.
-    pub(crate) fn pictured(&mut self, path: PathBuf, pictured: Result<Picture, String>) {
-        match pictured {
-            Ok(picture) => {
-                let view = PictureView::new(picture);
-                self.viewers.views.insert(path, View::Picture(view));
-                self.redraw();
-            }
-            Err(error) => {
-                self.fail(format!("{}: {error}", path.display()));
-                self.viewers.views.insert(path, View::Broken(error));
-            }
-        }
+    /// по пути; отрисовка находит её по пути показанной вкладки. Ошибка - текст для строки
+    /// статуса.
+    pub(crate) fn pictured(
+        &mut self,
+        path: PathBuf,
+        pictured: Result<Picture, String>,
+    ) -> Option<String> {
+        let (view, failure) = match pictured {
+            Ok(picture) => (View::Picture(PictureView::new(picture)), None),
+            Err(error) => (
+                View::Broken(error.clone()),
+                Some(format!("{}: {error}", path.display())),
+            ),
+        };
+        self.views.insert(path, view);
+
+        failure
     }
 
-    /// Кадр-превью и строка сведений о видео `path`. Приходит после вкладки: у закрытой
-    /// за это время вкладки кадр отбрасывается.
-    pub(crate) fn video(&mut self, path: PathBuf, frame: Result<Picture, String>, info: String) {
-        if self.tab_of(&path).is_none() {
-            return;
-        }
-        match frame {
+    /// Кадр-превью и строка сведений о видео `path`; ошибка - текст для строки статуса.
+    fn video(
+        &mut self,
+        path: PathBuf,
+        frame: Result<Picture, String>,
+        info: String,
+    ) -> Option<String> {
+        let (view, failure) = match frame {
             Ok(frame) => {
                 let mut view = PictureView::new(frame);
                 view.video = Some(info);
-                self.viewers.views.insert(path, View::Picture(view));
-                self.redraw();
+                (View::Picture(view), None)
             }
             Err(error) => {
-                self.fail(format!("{}: {error}", path.display()));
-                self.viewers.views.insert(path, View::Frame(Some(error)));
+                let failure = format!("{}: {error}", path.display());
+                (View::Frame(Some(error)), Some(failure))
             }
+        };
+        self.views.insert(path, view);
+
+        failure
+    }
+}
+
+impl App {
+    /// Кадр-превью и строка сведений о видео `path`. Приходит после вкладки: у закрытой
+    /// за это время вкладки кадр отбрасывается.
+    pub(crate) fn video(&mut self, path: PathBuf, frame: Result<Picture, String>, info: String) {
+        if self.tabs.index_of(&path).is_none() {
+            return;
         }
+        let failure = self.viewers.video(path, frame, info);
+        self.report(failure);
     }
 
     /// Показан файл не с текстом: над ним полоса просмотра.
     pub(crate) fn viewing(&self) -> bool {
         let opaque = self
-            .shown_tab()
+            .tabs
+            .shown()
             .is_some_and(|editor| !editor.buffer().is_supported());
 
-        opaque && !self.grepping()
+        opaque && !self.find.grepping()
     }
 
     /// Размер файла `path` на диске по отметке, прочитанной при открытии.
@@ -257,7 +278,7 @@ impl App {
 
     /// Пилюля сведений о картинке или кадре видео `path`: размер, формат, кадры, объём.
     pub(crate) fn pill_of(&self, path: &Path) -> Option<String> {
-        let view = self.picture_view(path)?;
+        let view = self.viewers.picture(path)?;
         let picture = &view.picture;
         let mut facts = vec![format!("{} × {}", picture.width, picture.height)];
         match &view.video {
@@ -281,7 +302,7 @@ impl App {
         let folder = crate::infra::util::folder(path, self.files.tree().root());
         let mut facts = vec![folder];
         let mut aside = String::new();
-        if let Some(view) = self.pdf(path) {
+        if let Some(view) = self.viewers.pdf(path) {
             let count = view.document.pages.len();
             facts.push(Phrase::Count(Counted::Pages, count).to_string());
             facts.extend(self.bytes_of(path));
@@ -291,7 +312,7 @@ impl App {
             }
             .to_string();
         }
-        let actions = match self.playable(path) {
+        let actions = match self.viewers.playable(path) {
             true => vec![(BarButton::Player, Icon::External, t(Text::OpenInPlayer))],
             false => Vec::new(),
         };
@@ -310,19 +331,17 @@ impl App {
         self.mouse.hot() == paint::Target::Bar(BarButton::Player) && self.play_shown()
     }
 
-    /// Файл `path` - видео: его открывает внешний плеер.
-    fn playable(&self, path: &Path) -> bool {
-        (self.picture_view(path)).is_some_and(|view| view.video.is_some())
-            || ViewKind::of(path) == ViewKind::Video
-    }
-
     /// Открывает видео показанной вкладки внешним плеером: кнопка на кадре и кнопка полосы.
     /// Под меню и вопросом о файле не срабатывает. `true` - плеер запускается.
     pub(crate) fn play_shown(&mut self) -> bool {
         if self.chrome.menu().is_some() || self.question().is_some() {
             return false;
         }
-        let Some(path) = self.shown_path().filter(|path| self.playable(path)) else {
+        let Some(path) = self
+            .tabs
+            .shown_path()
+            .filter(|path| self.viewers.playable(path))
+        else {
             return false;
         };
         if let Err(error) = crate::platform::open(path.as_os_str()) {
@@ -330,22 +349,6 @@ impl App {
         }
 
         true
-    }
-
-    pub(crate) fn picture_view(&self, path: &Path) -> Option<&PictureView> {
-        self.viewers.picture(path)
-    }
-
-    pub(crate) fn pdf(&self, path: &Path) -> Option<&PdfView> {
-        self.viewers.pdf(path)
-    }
-
-    pub(crate) fn pdf_mut(&mut self, path: &Path) -> Option<&mut PdfView> {
-        self.viewers.views.get_mut(path)?.as_pdf_mut()
-    }
-
-    pub(crate) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
-        self.viewers.archive(path)
     }
 
     /// Вид показанной вкладки для правки.
@@ -363,9 +366,36 @@ impl App {
     pub(crate) fn shown_pdf_mut(&mut self) -> Option<&mut PdfView> {
         self.shown_view_mut()?.as_pdf_mut()
     }
+}
 
-    pub(crate) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
-        self.viewers.views.get_mut(path)?.as_archive_mut()
+impl App {
+    /// Событие просмотрщиков: картинки, видео, PDF, архивы.
+    pub(crate) fn on_view(&mut self, event: ViewEvent) {
+        match event {
+            ViewEvent::Pictured(path, pictured) => {
+                let failure = self.viewers.pictured(path, pictured);
+                self.report(failure);
+            }
+            ViewEvent::PdfOpened(path, opened) => {
+                let failure = self.viewers.pdf_opened(path, opened);
+                self.report(failure);
+            }
+            ViewEvent::PdfPage(path, job, picture) => {
+                if self.viewers.pdf_page(&path, job, picture) {
+                    self.redraw();
+                }
+            }
+            ViewEvent::ArchiveOpened(path, format) => {
+                self.viewers.archive_opened(path, format);
+                self.redraw();
+            }
+            ViewEvent::ArchiveListed(path, listing, target) => {
+                self.viewers.archive_listed(&path, listing, target);
+                self.redraw();
+            }
+            ViewEvent::Unpacked(path, done, next) => self.unpacked(path, done, next),
+            ViewEvent::Video(path, frame, info) => self.video(path, frame, info),
+        }
     }
 }
 
@@ -405,7 +435,7 @@ mod tests {
         assert!(app.viewers.views.is_empty());
         app.video(open.clone(), frame(), "1 с".into());
         assert_eq!(
-            app.picture_view(&open).unwrap().video.as_deref(),
+            app.viewers.picture(&open).unwrap().video.as_deref(),
             Some("1 с")
         );
     }
@@ -430,7 +460,7 @@ mod tests {
         assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
         // Нетекстовый файл без вида - формат и размер по отметке диска.
         let font = PathBuf::from("/fonts/a.woff2");
-        app.file_ops.stamped(font.clone(), (None, 15_872));
+        app.file_ops.stamped(font.clone(), Some((None, 15_872)));
         let binary = app.notice_of(&font).unwrap();
         assert_eq!(
             (binary.title.as_str(), binary.detail.as_str()),

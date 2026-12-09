@@ -266,6 +266,7 @@ pub(crate) fn about(act: Text, pairs: &[(PathBuf, PathBuf)]) -> String {
 mod tests {
     use super::*;
     use crate::app::Event;
+    use crate::app::FileEvent;
     use crate::infra::util::TempDir;
     use pepe_core::{Buffer, Command, Editor, Entry};
     use std::sync::mpsc::Receiver;
@@ -294,7 +295,7 @@ mod tests {
     fn settle(app: &mut App, events: &Receiver<Event>) {
         let wait = std::time::Duration::from_secs(20);
         while let Ok(event) = events.recv_timeout(wait) {
-            if let Event::Filed(Ok(filed)) = event {
+            if let Event::File(FileEvent::Filed(Ok(filed))) = event {
                 let last = !matches!(filed, Filed::Checked(_));
                 app.filed(filed);
                 if last {
