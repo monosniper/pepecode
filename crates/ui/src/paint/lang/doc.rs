@@ -181,7 +181,7 @@ impl Painter {
             };
             let block = &docs[at];
             // Тот же признак, по которому строки текста уступают блоку место.
-            let rendered = editor.rows_of(index) > 1;
+            let rendered = editor.is_tall(index);
             let lit = self.hover == Target::Doc(index);
             let column = gutter
                 - (MARK

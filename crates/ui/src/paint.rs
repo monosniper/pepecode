@@ -218,7 +218,7 @@ impl Face {
         top + (height as i32 - self.line(scale) as i32) / 2
     }
 }
-const TAB_WIDTH: u16 = 4;
+const TAB_WIDTH: u16 = pepe_core::TAB_WIDTH as u16;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
 const CURSOR_WIDTH: f32 = 2.0;
@@ -273,15 +273,15 @@ pub struct Painter {
     fonts: FontSystem,
     glyphs: SwashCache,
     /// Видимые строки файла по индексу строки.
-    rows: HashMap<usize, Row>,
+    rows: HashMap<(usize, usize), Row>,
     /// Для чего разложены `rows`.
     rows_for: LaidFor,
     /// Свои разложенные строки и их ключ у редактора предпросмотра поиска по проекту: он
     /// рисуется в том же кадре, что редактор под окошком.
-    peek_rows: (HashMap<usize, Row>, LaidFor),
+    peek_rows: (HashMap<(usize, usize), Row>, LaidFor),
     /// Разложенные строки и их ключ у другой панели редактора: попадание указателя считается
     /// по `rows` панели с клавишами.
-    other_rows: (HashMap<usize, Row>, LaidFor),
+    other_rows: (HashMap<(usize, usize), Row>, LaidFor),
     /// `rows` разложены для правой панели.
     rows_right: bool,
     /// Масштаб и ширина символа при нём.

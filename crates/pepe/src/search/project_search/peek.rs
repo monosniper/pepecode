@@ -132,7 +132,7 @@ impl App {
         );
         let rows = self.peek_rows() as f64;
         if let Some(editor) = self.tabs.shown_mut() {
-            let row = editor.row_of(start.line) as f64;
+            let row = editor.row_at(start) as f64;
             editor.apply(Command::Scroll(row - (rows / 3.0).floor() - editor.top()));
             editor.apply(Command::Shift(-editor.left()));
         }

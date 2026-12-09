@@ -203,11 +203,11 @@ impl App {
     pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
         let (screen, editor) = (self.screen()?, self.tabs.get(self.tabs.active())?);
         let scale = scale(screen, self.split);
-        let column = cursor.column as f64 - editor.left();
+        let column = editor.row_column(cursor) as f64 - editor.left();
         let cell = f64::from(self.painter.cell_width(scale));
         let x = f64::from(self.painter.gutter(editor, scale)) + column * cell;
-        let y = (editor.row_of(cursor.line) as f64 - editor.top() + 1.0)
-            * paint::line_height(scale) as f64;
+        let y =
+            (editor.row_at(cursor) as f64 - editor.top() + 1.0) * paint::line_height(scale) as f64;
 
         Some((x, y))
     }

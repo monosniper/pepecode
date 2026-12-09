@@ -260,7 +260,7 @@ impl Editor {
     /// Новый главный курсор на строку выше (`step` -1) или ниже (1) главного, в его колонке.
     pub(super) fn caret_line(&mut self, step: isize) -> bool {
         let cursor = self.target(Motion::Lines(step), false);
-        if cursor.line == self.cursor.line {
+        if self.row_at(cursor) == self.row_at(self.cursor) {
             return false;
         }
         let mut carets = self.all();

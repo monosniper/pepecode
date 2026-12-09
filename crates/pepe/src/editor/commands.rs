@@ -90,7 +90,7 @@ impl App {
         let edited = editor.state() != before;
         let shift = |glide| {
             follow_cursor(
-                editor.row_of(editor.cursor().line) as f64,
+                editor.row_at(editor.cursor()) as f64,
                 editor.top(),
                 (editor.rows() - 1) as f64,
                 page as f64,

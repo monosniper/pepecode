@@ -7,7 +7,9 @@ mod gutter;
 mod row;
 
 pub(in crate::paint) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
-pub(in crate::paint) use row::{backgrounds, folded_more, lay_row, plate_span, underlines};
+pub(in crate::paint) use row::{
+    backgrounds, folded_more, lay_piece, lay_row, plate_span, underlines,
+};
 use row::{note_left, paint_tokens};
 
 /// Разложенное окно строки файла.
@@ -129,8 +131,10 @@ pub(in crate::paint) fn rows_from(top: f64, line: usize) -> (usize, usize) {
     (offset / line, offset % line)
 }
 
-/// Строка файла на экране: номер, верх, разложенное окно, ширина колонки номеров, сдвиг
-/// текста влево, ширина символа и высота строки.
+/// Ряд строки файла на экране: номер строки, верх, разложенное окно, ширина колонки номеров,
+/// сдвиг текста влево, ширина символа и высота строки. У перенесённой строки ряд - её часть:
+/// `lead` - отступ продолжения в пикселях, `first` и `last` - первый ли это ряд строки
+/// и последний ли.
 pub(in crate::paint) struct OnScreen<'a> {
     pub(in crate::paint) index: usize,
     pub(in crate::paint) top: i32,
@@ -139,12 +143,23 @@ pub(in crate::paint) struct OnScreen<'a> {
     pub(in crate::paint) shift: f32,
     pub(in crate::paint) cell: f32,
     pub(in crate::paint) height: usize,
+    pub(in crate::paint) lead: f32,
+    pub(in crate::paint) first: bool,
+    pub(in crate::paint) last: bool,
 }
 
 impl OnScreen<'_> {
     /// Граница символа `column` от левого края кадра.
     pub(in crate::paint) fn stop(&self, column: usize) -> f32 {
-        self.gutter - self.shift + self.row.stop(column, self.cell)
+        self.gutter + self.lead - self.shift + self.row.stop(column, self.cell)
+    }
+
+    /// Задевает ли ряд место строки от символа `from` до `to`: у ряда, за которым идёт
+    /// продолжение строки, его конец - уже следующий ряд.
+    pub(in crate::paint) fn meets(&self, from: usize, to: usize) -> bool {
+        let (start, end) = (self.row.from, self.row.from + self.row.limit);
+
+        self.first && self.last || (to > start && (from < end || self.last))
     }
 }
 
@@ -195,14 +210,21 @@ impl Painter {
         let count = (height + hidden)
             .div_ceil(line_height)
             .min(editor.rows() - first);
-        // Строки файла в рядах экрана: свёрнутые строки пропущены, высокая строка - одна.
-        let mut lines: Vec<usize> = (first..first + count)
-            .map(|row| editor.line_at(row))
-            .collect();
-        lines.dedup();
-        let mut shown = Vec::with_capacity(lines.len());
+        let wrap = editor.wrap_width() > 0;
+        // Ряды экрана: строка файла и номер её ряда; свёрнутые строки пропущены, высокая
+        // строка - одна.
+        let mut pieces: Vec<(usize, usize)> = Vec::with_capacity(count);
+        for row in first..first + count {
+            let line = editor.line_at(row);
+            let piece = (row - editor.row_of(line)).min(editor.breaks(line).len());
+            if pieces.last() != Some(&(line, piece)) {
+                pieces.push((line, piece));
+            }
+        }
+        let mut shown = Vec::with_capacity(pieces.len());
         // Курсоры и выделения, задевающие видимые строки.
-        let seen = lines.first().copied().unwrap_or(0)..=lines.last().copied().unwrap_or(0);
+        let seen =
+            pieces.first().map_or(0, |piece| piece.0)..=pieces.last().map_or(0, |piece| piece.0);
         let (mut carets, mut selected) = (Vec::new(), Vec::new());
         for (cursor, anchor) in editor.carets() {
             let (start, end) = (cursor.min(anchor), cursor.max(anchor));
@@ -220,23 +242,40 @@ impl Painter {
             (shift / cell) as usize,
             ((shift + width as f32) / cell).ceil() as usize,
         );
-        rows.retain(|index, _| lines.binary_search(index).is_ok());
-        for index in lines {
-            lay_row(rows, fonts, editor, index, cells, scale);
+        let keys: Vec<(usize, usize)> = (pieces.iter())
+            .map(|&(index, piece)| (index, start_of(editor, index, piece)))
+            .collect();
+        rows.retain(|key, _| keys.contains(key));
+        for (&(index, piece), &key) in pieces.iter().zip(&keys) {
+            let breaks = editor.breaks(index);
+            match wrap {
+                true => {
+                    let end = breaks.get(piece).copied().unwrap_or(buffer.line_len(index));
+                    lay_piece(rows, fonts, editor, (index, key.1, end), scale);
+                }
+                false => lay_row(rows, fonts, editor, index, cells, scale),
+            }
             let tinted = (decor.tints.as_ref()).and_then(|tints| tints.get(index));
             if let (Some(tints), Some(tokens)) = (tinted, &decor.tokens) {
-                paint_tokens(rows.get_mut(&index), buffer, index, tints, tokens);
+                paint_tokens(rows.get_mut(&key), buffer, index, tints, tokens);
             }
-            let row = &rows[&index];
-            let top = (editor.row_of(index) as i64 - first as i64) * line_height as i64;
+            let row = &rows[&key];
+            let top = (editor.row_of(index) + piece) as i64 - first as i64;
+            let lead = match piece {
+                0 => 0.0,
+                _ => editor.lead(index) as f32 * cell,
+            };
             let at = OnScreen {
                 index,
-                top: (top - hidden as i64) as i32,
+                top: (top * line_height as i64 - hidden as i64) as i32,
                 row,
                 gutter,
                 shift,
                 cell,
                 height: line_height,
+                lead,
+                first: piece == 0,
+                last: piece == breaks.len(),
             };
             let plate_lit = self_hover == Target::Plate(index);
             let line = |left: f32, right: f32| Rect {
@@ -251,7 +290,7 @@ impl Painter {
             let foldable = (decor.foldable)
                 .binary_search_by_key(&index, |fold| fold.0)
                 .is_ok();
-            if folded || foldable {
+            if (folded || foldable) && at.first {
                 let right = gutter - TEXT_PAD * scale;
                 spots.push((line(right - FOLD * scale, right), Target::Fold(index)));
             }
@@ -259,13 +298,15 @@ impl Painter {
                 .contracts
                 .binary_search_by_key(&index, |mark| mark.line))
             .is_ok();
-            if contract || decor.ups.binary_search(&index).is_ok() {
+            if (contract || decor.ups.binary_search(&index).is_ok()) && at.first {
                 let left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
                 spots.push((line(left, left + MARK * scale), Target::Sign(index)));
             }
-            shown.push((index, at.top));
+            if at.first {
+                shown.push((index, at.top));
+            }
             // Оформленный докблок рисуется поверх своих рядов после строк.
-            let doc = editor.rows_of(index) > 1
+            let doc = editor.is_tall(index)
                 && (decor.docs)
                     .binary_search_by_key(&index, |block| block.head)
                     .is_ok();
@@ -275,13 +316,13 @@ impl Painter {
                 margin(canvas, painter, &at, (editor, decor), theme, scale);
                 continue;
             }
-            if let Some(more) = folded_more(editor, index) {
+            if let Some(more) = folded_more(editor, index).filter(|_| at.last) {
                 let (left, right) = plate_span(&at, &more, scale);
                 spots.push((line(left, right), Target::Plate(index)));
             }
             let under = (editor, decor, &selected[..]);
             backgrounds(canvas, &at, under, (&theme, plate_lit), scale);
-            let origin = at.gutter - shift + row.from_cell as f32 * cell;
+            let origin = at.gutter + at.lead - shift + row.from_cell as f32 * cell;
             // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
             let spans = match (&row.painted, tinted) {
                 (Some(painted), Some(_)) if decor.tokens.is_some() => Some(&painted.spans[..]),
@@ -298,7 +339,7 @@ impl Painter {
             let text_at = (origin, at.top);
             draw_tinted(canvas, fonts, glyphs, &row.text, text_at, theme.text, tint);
             underlines(canvas, &at, &decor.problems, &theme, scale);
-            let ends = buffer.line_len(index) <= row.from + row.limit;
+            let ends = buffer.line_len(index) <= row.from + row.limit && at.last;
             if let Some(more) = folded_more(editor, index).filter(|_| ends) {
                 let left = at.stop(usize::MAX) + cell;
                 let laid = kit::label(labels, fonts, Face::Code, more, scale);
@@ -314,7 +355,8 @@ impl Painter {
                 let top = Face::Caption.centered(at.top, line_height, scale);
                 draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
             }
-            let laid = row.from..row.from + row.text.stops.len();
+            // У ряда, за которым идёт продолжение, курсор в его конце стоит уже в следующем.
+            let laid = row.from..row.from + row.text.stops.len() - usize::from(!at.last);
             let here = carets.iter().filter(|cursor| cursor.line == index);
             for cursor in here.filter(|cursor| caret && laid.contains(&cursor.column)) {
                 let left = at.stop(cursor.column);
@@ -342,13 +384,18 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<Cursor> {
-        let (line, x, row) = self.row(x, y, height, scale, editor)?;
+        let (line, x, row, last) = self.row(x, y, height, scale, editor)?;
         let stops = &row.text.stops;
         let right = stops.partition_point(|&stop| stop < x);
         let column = match (right.checked_sub(1), stops.get(right)) {
             (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
             (Some(left), None) => left,
             _ => right,
+        };
+        // Конец ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
+        let column = match last {
+            true => column,
+            false => column.min(row.limit.saturating_sub(1)),
         };
 
         Some(Cursor {
@@ -366,7 +413,7 @@ impl Painter {
         scale: f32,
         editor: &Editor,
     ) -> Option<Cursor> {
-        let (line, x, row) = self.row(x, y, height, scale, editor)?;
+        let (line, x, row, _) = self.row(x, y, height, scale, editor)?;
         let stops = &row.text.stops;
         let right = stops.partition_point(|&stop| stop <= x);
         let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
@@ -378,7 +425,8 @@ impl Painter {
         })
     }
 
-    /// Строка файла под точкой, положение точки от начала разложенного окна строки и само окно.
+    /// Строка файла под точкой, положение точки от начала разложенного окна её ряда, само окно
+    /// и последний ли это ряд строки.
     pub(in crate::paint) fn row(
         &self,
         x: f64,
@@ -386,23 +434,36 @@ impl Painter {
         height: usize,
         scale: f32,
         editor: &Editor,
-    ) -> Option<(usize, f32, &Row)> {
+    ) -> Option<(usize, f32, &Row, bool)> {
         if y < 0.0 || y as usize >= height {
             return None;
         }
         let (first, hidden) = origin(editor, scale);
         let row = (first + (y as usize + hidden) / line_height(scale)).min(editor.rows() - 1);
         let line = editor.line_at(row);
-        let row = self.rows.get(&line)?;
+        let breaks = editor.breaks(line).len();
+        let piece = (row - editor.row_of(line)).min(breaks);
+        let laid = self.rows.get(&(line, start_of(editor, line, piece)))?;
         let cell = self.rows_for.3;
         let shift = (editor.left() as f32 * cell).round();
+        let lead = match piece {
+            0 => 0.0,
+            _ => editor.lead(line) as f32 * cell,
+        };
         // Точка на номерах строк считается стоящей на их правом краю: левее него окно из кэша
         // и свежее окно могут начинаться с разных символов.
         let gutter = self.laid_gutter();
-        let x = (x as f32).max(gutter) - gutter + shift - row.from_cell as f32 * cell;
+        let x = (x as f32).max(gutter) - gutter - lead + shift - laid.from_cell as f32 * cell;
 
-        Some((line, x, row))
+        Some((line, x, laid, piece == breaks))
     }
+}
+
+/// Первый символ ряда `piece` строки `index`: ключ его окна среди разложенных.
+fn start_of(editor: &Editor, index: usize, piece: usize) -> usize {
+    piece
+        .checked_sub(1)
+        .map_or(0, |piece| editor.breaks(index)[piece])
 }
 
 #[cfg(test)]
@@ -468,6 +529,116 @@ pub(in crate::paint) mod tests {
         (row * ROW..(row + 1) * ROW)
             .flat_map(|y| pixels[y * WIDTH..][columns.clone()].iter().copied())
             .collect()
+    }
+
+    /// Редактор `content` с переносом строк по ширине кадра, кадр в десять рядов и список
+    /// нарисованного в нём.
+    fn wrapped(painter: &mut Painter, name: &str, content: &str) -> Editor {
+        let mut editor = editor(name, content);
+        let columns = painter.text_columns(WIDTH, 1.0, &editor) as usize - 1;
+        editor.apply(Command::Wrap(columns));
+
+        editor
+    }
+
+    fn drawn_frame(painter: &mut Painter, editor: &Editor) -> Vec<crate::paint::drawn::Drawn> {
+        painter.begin();
+        render(painter, (editor, &Decor::default()), (WIDTH, 10, 1.0), true);
+
+        crate::paint::drawn::list()
+    }
+
+    #[test]
+    fn wrapped_line_is_numbered_once_and_its_rows_stay_within_the_frame() {
+        use crate::paint::drawn;
+        let mut painter = Painter::new();
+        let long = format!("    {}", "слово ".repeat(30));
+        let editor = wrapped(&mut painter, "wrap-rows", &format!("{long}\nдва"));
+        let breaks = editor.breaks(0).to_vec();
+        assert!(breaks.len() >= 2);
+        let list = drawn_frame(&mut painter, &editor);
+        assert_eq!(
+            drawn::texts(&list, "1").len(),
+            1,
+            "номер только у первого ряда"
+        );
+        let two = drawn::text(&list, "2").expect("номер второй строки");
+        assert_eq!(two.place.top as usize, (breaks.len() + 1) * ROW);
+        let piece = |from: usize, to: usize, row: usize| {
+            let text = editor.buffer().line(0, from..to).into_owned();
+            let rows = drawn::texts(&list, &text);
+            let found = rows
+                .iter()
+                .find(|drawn| drawn.place.top as usize == row * ROW);
+
+            found.unwrap_or_else(|| panic!("ряд {row}: {text:?}")).place
+        };
+        let (first, next) = (piece(0, breaks[0], 0), piece(breaks[0], breaks[1], 1));
+        let cell = painter.cell_width(1.0);
+        let gutter = painter.gutter(&editor, 1.0);
+        assert_eq!((first.top, next.top), (0.0, ROW as f32));
+        assert_eq!(first.left, gutter);
+        assert_eq!(
+            next.left,
+            gutter + editor.lead(0) as f32 * cell,
+            "отступ продолжения"
+        );
+        assert_eq!(editor.lead(0), 6);
+        for place in [first, next] {
+            assert!(place.right <= WIDTH as f32, "ряд не уходит за край");
+        }
+    }
+
+    #[test]
+    fn click_selection_and_caret_in_a_wrapped_line_follow_its_rows() {
+        use crate::paint::drawn::{self, Kind};
+        let mut painter = Painter::new();
+        let mut editor = wrapped(&mut painter, "wrap-click", &"слово ".repeat(30));
+        let breaks = editor.breaks(0).to_vec();
+        let cell = f64::from(painter.cell_width(1.0));
+        let gutter = f64::from(painter.gutter(&editor, 1.0));
+        let lead = editor.lead(0) as f64;
+        drawn_frame(&mut painter, &editor);
+        let row = |at: usize| (at * ROW + ROW / 2) as f64;
+        let locate = |painter: &Painter, x: f64, y: f64| {
+            painter.locate(x, y, tall(10), 1.0, &editor).unwrap().column
+        };
+        // Щелчок в продолжении строки - символ ряда продолжения; за концом ряда - его последний
+        // символ: конец ряда - уже начало следующего.
+        let x = gutter + (lead + 2.0) * cell + 1.0;
+        assert_eq!(locate(&painter, x, row(1)), breaks[0] + 2);
+        assert_eq!(locate(&painter, WIDTH as f64 - 1.0, row(0)), breaks[0] - 1);
+        assert_eq!(locate(&painter, gutter, row(1)), breaks[0]);
+        // Курсор на разрыве стоит в начале ряда продолжения, а не в конце прежнего ряда.
+        let place = |cursor, select| Command::Place { cursor, select };
+        let at = |column| Cursor { line: 0, column };
+        editor.apply(place(at(breaks[0]), false));
+        let list = drawn_frame(&mut painter, &editor);
+        let rects = |list: &[drawn::Drawn], color| -> Vec<drawn::Place> {
+            (list.iter())
+                .filter(|drawn| drawn.kind == Kind::Rect && drawn.color == color)
+                .map(|drawn| drawn.place)
+                .filter(|place| f64::from(place.left) >= gutter)
+                .collect()
+        };
+        let carets = rects(&list, CURSOR);
+        assert_eq!(carets.len(), 1);
+        // Заливка встаёт на целые пиксели.
+        let near = |drawn: f32, at: f64| (f64::from(drawn) - at).abs() < 1.0;
+        assert_eq!(carets[0].top, ROW as f32);
+        assert!(near(carets[0].left, gutter + lead * cell));
+        // Выделение через разрыв - в обоих рядах: до конца первого и от отступа второго.
+        editor.apply(place(at(breaks[0] - 2), false));
+        editor.apply(place(at(breaks[0] + 2), true));
+        let list = drawn_frame(&mut painter, &editor);
+        let selected = rects(&list, SELECTION);
+        assert_eq!(selected.len(), 2);
+        assert_eq!((selected[0].top, selected[1].top), (0.0, ROW as f32));
+        let stop = |column: usize| gutter + column as f64 * cell;
+        assert!(near(selected[0].left, stop(breaks[0] - 2)));
+        assert!(near(selected[0].right, stop(breaks[0])));
+        assert!(near(selected[1].left, gutter + lead * cell));
+        assert!(near(selected[1].right, gutter + (lead + 2.0) * cell));
     }
 
     #[test]

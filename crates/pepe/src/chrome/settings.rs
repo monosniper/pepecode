@@ -34,6 +34,8 @@ pub struct Settings {
     /// Свои проверки кода и что они проверяют: только изменённые файлы или весь проект.
     pub checks: Vec<Check>,
     pub whole_project: bool,
+    /// Строки вкладок переносятся по ширине панели, пока у вкладки перенос не переключили.
+    pub wrap: bool,
 }
 
 /// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
@@ -74,6 +76,7 @@ impl Default for Settings {
             claude: CLAUDE.to_owned(),
             checks: Vec::new(),
             whole_project: false,
+            wrap: false,
         }
     }
 }
@@ -170,7 +173,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
     )
 }
 
-/// Ключ без группы: тема, стиль, область проверок, шрифт, Claude, GitLab.
+/// Ключ без группы: тема, стиль, область проверок, шрифт, перенос строк, Claude, GitLab.
 fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     match key {
         "theme" => {
@@ -197,6 +200,7 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
             _ => return Err(Phrase::BadCodeSize(&value).to_string()),
         },
         "claude" => settings.claude = value.to_owned(),
+        "wrap" => settings.wrap = switch(t(Text::WrapLines), value)?,
         "gitlab" => {
             let named = value
                 .chars()

@@ -32,10 +32,14 @@ pub(crate) enum Action {
     SingleCaret,
     /// Недостающий `use` класса у курсора.
     Import,
+    /// Переносить строки вкладки.
+    Wrap,
+    /// Не переносить строки вкладки.
+    NoWrap,
 }
 
 impl Action {
-    const ALL: [Action; 10] = [
+    const ALL: [Action; 12] = [
         Action::Import,
         Action::Blame,
         Action::Cut,
@@ -46,6 +50,8 @@ impl Action {
         Action::SingleCaret,
         Action::DocsRaw,
         Action::DocsRendered,
+        Action::Wrap,
+        Action::NoWrap,
     ];
 
     /// Подпись строки и сочетание клавиш того же действия.
@@ -61,6 +67,8 @@ impl Action {
             Action::SelectEvery => (t(Text::SelectEveryOccurrence), "Ctrl+Alt+Shift+J"),
             Action::SingleCaret => (t(Text::SingleCaret), "Esc"),
             Action::Import => (t(Text::ImportClass), "Alt+Enter"),
+            Action::Wrap => (t(Text::WrapLines), "Alt+Z"),
+            Action::NoWrap => (t(Text::NoWrapLines), "Alt+Z"),
         }
     }
 }
@@ -173,12 +181,15 @@ impl App {
         let editable = self.editable();
         let docs = self.docs_shown_raw();
         let imports = self.offers_imports();
+        let wraps = self.shown_wraps();
         let actions: Vec<Action> = (Action::ALL.into_iter())
             .filter(|action| match action {
                 Action::DocsRaw => docs == Some(false),
                 Action::DocsRendered => docs == Some(true),
                 Action::SingleCaret => many,
                 Action::Import => editable && imports,
+                Action::Wrap => !wraps,
+                Action::NoWrap => wraps,
                 _ => true,
             })
             .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
@@ -439,6 +450,7 @@ impl App {
                     self.apply_silently(Command::SingleCaret, Follow::Reveal);
                 }
                 Some(Action::Import) => self.offer_imports(),
+                Some(Action::Wrap | Action::NoWrap) => self.toggle_wrap(),
                 None => {}
             },
         }

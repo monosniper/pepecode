@@ -80,19 +80,22 @@ impl Editor {
                 (line, column + word(after))
             }
             (Motion::Lines(lines), _) => {
-                // Шаг идёт по видимым строкам: свёрнутое курсор перешагивает, высокую строку
-                // проходит за один шаг.
-                let from = match lines > 0 {
+                // Шаг идёт по рядам экрана: свёрнутое курсор перешагивает, высокую строку
+                // проходит за один шаг, по рядам перенесённой строки идёт ряд за рядом.
+                let from = match lines > 0 && self.is_tall(line) {
                     true => self.row_of(line) + self.rows_of(line) - 1,
-                    false => self.row_of(line),
+                    false => self.row_at(self.cursor),
                 };
                 let row = from.saturating_add_signed(lines).min(self.rows() - 1);
                 let line = self.line_at(row);
 
-                (line, self.goal.min(self.len(line)))
+                (
+                    line,
+                    self.in_piece(line, row - self.row_of(line), self.goal),
+                )
             }
-            (Motion::LineStart, _) => (line, 0),
-            (Motion::LineEnd, _) => (line, self.len(line)),
+            (Motion::LineStart, _) => (line, self.row_edge(self.cursor, false)),
+            (Motion::LineEnd, _) => (line, self.row_edge(self.cursor, true)),
             (Motion::FileStart, _) => (0, 0),
             (Motion::FileEnd, _) => (last, self.len(last)),
         };

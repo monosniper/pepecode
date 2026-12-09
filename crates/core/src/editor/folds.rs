@@ -9,47 +9,69 @@ impl Editor {
         &self.folds
     }
 
-    /// Число рядов на экране: строки файла без скрытых, с лишними рядами высоких строк.
+    /// Число рядов на экране: строки файла без скрытых, с рядами продолжения перенесённых
+    /// строк и лишними рядами высоких строк.
     pub fn rows(&self) -> usize {
-        let hidden: usize = (self.folds.iter()).map(|fold| fold.last - fold.head).sum();
-        let extra: usize = self.folds.iter().map(|fold| fold.rows - 1).sum();
-
-        self.buffer.line_count() - hidden + extra
+        self.rows_before(self.buffer.line_count())
     }
 
     /// Первый ряд экрана строки файла `line`; у скрытой строки - ряд строки, под которой она
     /// свёрнута.
     pub fn row_of(&self, line: usize) -> usize {
+        let at = self.folds.partition_point(|fold| fold.head < line);
+        match at.checked_sub(1).map(|at| self.folds[at]) {
+            Some(fold) if line <= fold.last => self.rows_before(fold.head),
+            _ => self.rows_before(line),
+        }
+    }
+
+    /// Рядов экрана до строки `line`, которая не скрыта свёрткой (или идёт за концом файла).
+    fn rows_before(&self, line: usize) -> usize {
+        let wraps = &self.wraps;
         let above = self.folds.iter().take_while(|fold| fold.head < line);
 
-        above.fold(line, |row, fold| match line <= fold.last {
-            true => row - (line - fold.head),
-            false => row + fold.rows - 1 - (fold.last - fold.head),
+        above.fold(line + wraps.extra_before(line), |row, fold| {
+            let hidden = fold.last - fold.head;
+            let wrapped = wraps.extra_before(fold.last + 1) - wraps.extra_before(fold.head + 1);
+            let row = row - hidden - wrapped;
+            match fold.rows > 1 {
+                // Высокая строка занимает свои ряды вместо рядов переноса.
+                true => row - wraps.breaks(fold.head).len() + fold.rows - 1,
+                false => row,
+            }
         })
     }
 
     /// Сколько рядов экрана занимает строка `line`.
     pub fn rows_of(&self, line: usize) -> usize {
         (self.folds.binary_search_by_key(&line, |fold| fold.head))
-            .map_or(1, |at| self.folds[at].rows)
+            .ok()
+            .filter(|&at| self.folds[at].rows > 1)
+            .map_or_else(|| self.breaks(line).len() + 1, |at| self.folds[at].rows)
+    }
+
+    /// Свёрнута ли строка `line` высокой строкой: её ряды не ряды переноса.
+    pub fn is_tall(&self, line: usize) -> bool {
+        (self.folds.binary_search_by_key(&line, |fold| fold.head))
+            .is_ok_and(|at| self.folds[at].rows > 1)
     }
 
     /// Строка файла, которая стоит на экране в ряду `row`.
     pub fn line_at(&self, row: usize) -> usize {
-        let mut line = row;
-        for fold in &self.folds {
-            if fold.head >= line {
-                break;
+        // Последняя строка, первый ряд которой не ниже `row`: ряды строк не убывают.
+        let (mut low, mut high) = (0, self.buffer.line_count());
+        while high - low > 1 {
+            let middle = (low + high) / 2;
+            match self.row_of(middle) <= row {
+                true => low = middle,
+                false => high = middle,
             }
-            // Ряд внутри высокой строки - сама строка.
-            let extra = fold.rows - 1;
-            if line - fold.head <= extra {
-                return fold.head;
-            }
-            line = line - extra + fold.last - fold.head;
         }
-
-        line.min(self.buffer.line_count() - 1)
+        let at = self.folds.partition_point(|fold| fold.head < low);
+        match at.checked_sub(1).map(|at| self.folds[at]) {
+            Some(fold) if low <= fold.last => fold.head,
+            _ => low,
+        }
     }
 
     /// Сворачивает строки после `head` по `last`, а свёрнутое в `head` разворачивает.
