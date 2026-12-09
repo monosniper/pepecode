@@ -59,7 +59,7 @@ pub use kit::{
     Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, wave};
-pub use layout::{Grip, Halves, Layout, layout, pane_gap, panel_width};
+pub use layout::{Grip, Halves, Layout, layout, pane_gap, panel_gap, panel_width};
 pub use modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use pdf::{PdfPages, PdfStrip};
 pub use popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
