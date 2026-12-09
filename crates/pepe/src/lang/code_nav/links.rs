@@ -41,9 +41,9 @@ impl App {
     /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
     /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
     pub(crate) fn point_link(&mut self) {
-        let held = self.mouse.modifiers.control_key()
-            && self.mouse.hot == crate::paint::Target::Text
-            && !self.mouse.dragging
+        let held = self.mouse.modifiers().control_key()
+            && self.mouse.hot() == crate::paint::Target::Text
+            && !self.mouse.dragging()
             && !self.grepping();
         let editor = self
             .tabs
@@ -51,7 +51,7 @@ impl App {
             .filter(|_| held && !self.chrome.setup_shown());
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
         let url = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at.y)?;
+            let cursor = self.pointed(self.mouse.at().y)?;
             let ((start, end), address) = link_at(editor, cursor)?;
 
             Some((
@@ -78,7 +78,7 @@ impl App {
             .shown_tab()
             .filter(|_| held && !self.chrome.setup_shown());
         let word = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at.y)?;
+            let cursor = self.pointed(self.mouse.at().y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
             Some((cursor.line, start, end))
@@ -121,8 +121,8 @@ impl App {
             Some(Goal::Code(from)) => {
                 let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
                 let spot = (
-                    self.mouse.at.x,
-                    self.mouse.at.y + crate::paint::line_height(scale) as f64 / 2.0,
+                    self.mouse.at().x,
+                    self.mouse.at().y + crate::paint::line_height(scale) as f64 / 2.0,
                 );
                 self.define_at(Places::Definition, Some(spot), from);
             }

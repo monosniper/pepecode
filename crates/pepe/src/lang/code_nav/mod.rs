@@ -48,7 +48,7 @@ impl App {
         self.lang.defs.told = Some(Told {
             text: text.into(),
             until: std::time::Instant::now() + TOLD,
-            from: self.mouse.window,
+            from: self.mouse.window(),
         });
         self.redraw();
     }
@@ -63,7 +63,7 @@ impl App {
     /// Указатель сдвинулся: подсказка о переходе гаснет, если он ушёл от места, где она
     /// появилась, дальше дрожания руки.
     pub(crate) fn hush_moved(&mut self) {
-        let at = self.mouse.window;
+        let at = self.mouse.window();
         let moved = (self.lang.defs.told.as_ref())
             .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
         if moved {
@@ -200,8 +200,8 @@ impl App {
             editor.buffer().path() == file && editor.buffer().revision() == revision
         });
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
-        let pointed =
-            self.lang.defs.hovering == Some((word.0, word.1)) && self.mouse.modifiers.control_key();
+        let pointed = self.lang.defs.hovering == Some((word.0, word.1))
+            && self.mouse.modifiers().control_key();
         self.lang.defs.link = (found && same && pointed).then_some((file, word));
         self.aim();
         self.redraw();
@@ -554,10 +554,14 @@ mod tests {
     fn tip_goes_out_on_pointer_move_beyond_jitter() {
         let mut app = php_tab("<?php\nnamespace Nope;\n", 11);
         app.follow_link();
-        app.mouse.window.x += JITTER / 2.0;
+        let at = app.mouse.window();
+        app.mouse
+            .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER / 2.0, at.y));
         app.hush_moved();
         assert!(app.lang.defs.told.is_some());
-        app.mouse.window.x += JITTER * 2.0;
+        let at = app.mouse.window();
+        app.mouse
+            .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER * 2.0, at.y));
         app.hush_moved();
         assert!(app.lang.defs.told.is_none());
     }

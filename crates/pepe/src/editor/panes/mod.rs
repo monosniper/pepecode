@@ -647,7 +647,7 @@ mod tests {
         app.cycle(1);
         assert_eq!((app.tabs.active, app.files.browsing()), (1, false));
         app.focus(true);
-        app.mouse.hot = paint::Target::Tab(0, false);
+        app.mouse.set_hot(paint::Target::Tab(0, false));
         app.tab();
         assert_eq!((app.tabs.active, app.files.browsing()), (0, false));
     }

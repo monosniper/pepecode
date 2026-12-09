@@ -368,7 +368,7 @@ impl App {
             return;
         };
         let focus = Focus::Button(question.focus(self.file_ops.answer_at));
-        let shift = self.mouse.modifiers.shift_key();
+        let shift = self.mouse.modifiers().shift_key();
         let shape = (0, question.buttons.len(), None);
         match crate::chrome::modal::key(focus, key, shift, shape) {
             Act::Moved(Focus::Button(button)) => self.file_ops.answer_at = Some(button),

@@ -152,7 +152,7 @@ impl App {
 
     /// Стоит ли указатель над предпросмотром.
     pub(crate) fn over_peek(&self) -> bool {
-        self.grepping() && self.mouse.hot == Target::Peek
+        self.grepping() && self.mouse.hot() == Target::Peek
     }
 
     /// Сколько строк видно в предпросмотре и ширина его области, пока окошко открыто.
@@ -196,8 +196,8 @@ impl App {
             let peek = self.painter.hits().find(Target::Peek)?.rect;
             let editor = self.tabs.get(self.tabs.active())?;
             let (x, y) = (
-                self.mouse.window.x - f64::from(peek.left),
-                self.mouse.window.y - f64::from(peek.top),
+                self.mouse.window().x - f64::from(peek.left),
+                self.mouse.window().y - f64::from(peek.top),
             );
 
             Some(self.painter.peek_locate((x, y), peek.height, scale, editor))

@@ -26,7 +26,7 @@ use crate::{
     editor::frame,
     files::save_and_close,
     infra::{clipboard::Clipboard, proxy::Closed},
-    paint::{self, Zone},
+    paint::Zone,
     project::{self, session},
 };
 use frame::{BAR_HOLD, caret};
@@ -105,8 +105,7 @@ impl App {
         if self.talk.retext_at.is_some_and(|at| at <= now) {
             self.retext();
         }
-        if self.tip_due.is_some_and(|at| at <= now) {
-            self.tip_due = None;
+        if self.mouse.tip_ripe(now) {
             self.redraw();
         }
         let told = self.settle_servers(now);
@@ -120,7 +119,7 @@ impl App {
             .chain(self.find.grep().due)
             .chain(self.talk.retext_at)
             .chain(unfold)
-            .chain(self.tip_due)
+            .chain(self.mouse.tip_due_at())
             .min()
     }
 
@@ -349,7 +348,7 @@ impl App {
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());
         let fade = (self.tabs.scrolled().filter(|_| text))
-            .filter(|_| !self.mouse.hovered && self.mouse.grabbed.is_none())
+            .filter(|_| !self.mouse.hovered() && self.mouse.grabbed().is_none())
             .map(|at| at + BAR_HOLD);
         let drawn = self.caret_drawn();
         let shown = drawn && caret(self.focused, now - self.blinked);
@@ -408,7 +407,7 @@ impl App {
                 self.key(event, event_loop);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.mouse.modifiers = modifiers.state();
+                self.mouse.modifiers_changed(modifiers.state());
                 self.point_link();
             }
             WindowEvent::Focused(focused) => {
@@ -419,7 +418,7 @@ impl App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.mouse.pane_sizing {
+                if self.mouse.pane_sizing() {
                     self.pull_panes(position.x);
                 }
                 if self.surface.is_none() {
@@ -427,14 +426,14 @@ impl App {
                 }
                 self.pull_borders(position);
                 self.head_pull(position);
-                self.mouse.window = position;
+                self.mouse.moved_to(position);
                 self.hush_moved();
                 self.point();
                 self.pull_tab();
                 self.pull_tree();
-                if let Some(grip) = self.mouse.grabbed {
+                if let Some(grip) = self.mouse.grabbed() {
                     self.pull(grip);
-                } else if !self.mouse.dragging {
+                } else if !self.mouse.dragging() {
                     self.hover(self.over_bar());
                     self.aim();
                     self.point_link();
@@ -455,15 +454,15 @@ impl App {
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
                 // Указатель вне окна: после кадра под ним ничего нет.
-                self.mouse.window = winit::dpi::PhysicalPosition::new(-1.0, -1.0);
+                self.mouse
+                    .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
                 self.cancel_tab_drag();
                 self.cancel_tree_drag();
                 self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
-                if self.mouse.hot != paint::Target::Nothing {
-                    (self.mouse.zone, self.mouse.hot) = (Zone::Pane, paint::Target::Nothing);
-                    self.painter.hover(self.mouse.hot);
+                if self.mouse.forget_hot() {
+                    self.painter.hover(self.mouse.hot());
                     self.redraw();
                 }
             }
@@ -477,9 +476,9 @@ impl App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.mouse.zone == Zone::Other => {
+            } if self.mouse.zone() == Zone::Other => {
                 self.refocus(event_loop);
-                if self.mouse.zone != Zone::Other {
+                if self.mouse.zone() != Zone::Other {
                     self.right_press();
                 }
             }

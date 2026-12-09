@@ -69,18 +69,18 @@ impl App {
     /// и список, кнопки в ней открывают меню нового и прячут панель; кнопка подвала открывает
     /// настройки, кнопка на полоске спрятанной панели возвращает её.
     pub(crate) fn pick(&mut self) {
-        match self.mouse.hot {
+        match self.mouse.hot() {
             paint::Target::Footer => self.open_setup(0),
             paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
             paint::Target::Head(_) if self.review.base.is_some() => self.review(true),
             paint::Target::Row(row) if self.find.listing() => {
-                self.open_hit(row, self.mouse.modifiers.shift_key());
+                self.open_hit(row, self.mouse.modifiers().shift_key());
             }
             paint::Target::Row(row) => {
                 self.focus(true);
-                let modifiers = self.mouse.modifiers;
+                let modifiers = self.mouse.modifiers();
                 match () {
                     _ if row >= self.files.tree.nodes().len() => {}
                     _ if modifiers.control_key() => self.files.tree.flip(row),
@@ -139,14 +139,16 @@ impl App {
                 return;
             }
             return match key {
-                NamedKey::Enter => self.open_hit(self.find.hit(), self.mouse.modifiers.shift_key()),
+                NamedKey::Enter => {
+                    self.open_hit(self.find.hit(), self.mouse.modifiers().shift_key())
+                }
                 NamedKey::Escape => self.close_listing(),
                 _ => {}
             };
         }
         match key {
             NamedKey::Insert => return self.ask_create(false),
-            NamedKey::F6 if self.mouse.modifiers.shift_key() => return self.ask_rename(),
+            NamedKey::F6 if self.mouse.modifiers().shift_key() => return self.ask_rename(),
             NamedKey::F2 => return self.ask_rename(),
             // Удержание Delete не считается вторым нажатием.
             NamedKey::Delete if repeat => return,
@@ -167,13 +169,13 @@ impl App {
         };
         match (key, row) {
             _ if let Some(moved) = moved
-                && self.mouse.modifiers.shift_key() =>
+                && self.mouse.modifiers().shift_key() =>
             {
                 self.files.tree.extend(moved)
             }
             _ if let Some(moved) = moved => self.files.tree.select(moved),
             (NamedKey::Escape, _) => self.focus(false),
-            (NamedKey::Enter, Some(_)) if self.mouse.modifiers.shift_key() => {
+            (NamedKey::Enter, Some(_)) if self.mouse.modifiers().shift_key() => {
                 return self.open_aside_picked();
             }
             (NamedKey::Enter, Some(row)) => self.enter(row),

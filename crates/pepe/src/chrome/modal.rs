@@ -390,7 +390,7 @@ impl App {
         let Some(modal) = &self.chrome.modal else {
             return;
         };
-        let shift = self.mouse.modifiers.shift_key();
+        let shift = self.mouse.modifiers().shift_key();
         match key(modal.focus, pressed, shift, modal.shape()) {
             Act::Stay => {}
             Act::Moved(focus) => {
@@ -418,7 +418,7 @@ impl App {
             *self.shift_of(which) = (0.0, 0.0);
             return self.redraw();
         }
-        self.chrome.moving = Some((which, self.mouse.window));
+        self.chrome.moving = Some((which, self.mouse.window()));
         self.aim();
     }
 
@@ -622,7 +622,7 @@ mod tests {
     fn head_drag_moves_the_modal_and_double_press_brings_it_back() {
         let (mut app, _events) = crate::app::tests::headless();
         let at = |x, y| PhysicalPosition::new(x, y);
-        app.mouse.window = at(100.0, 50.0);
+        app.mouse.moved_to(at(100.0, 50.0));
         app.head_press(Moving::Setup);
         app.head_pull(at(130.0, 40.0));
         app.head_pull(at(160.0, 45.0));

@@ -332,7 +332,7 @@ mod tests {
             |app: &mut super::App, named| app.menu_key(&Key::Named(named), None, (physical, false));
         // Пункт меню по правой кнопке: Enter или Delete.
         fn menu(app: &mut super::App, named: NamedKey) {
-            app.mouse.hot = Target::Welcome(WelcomeSpot::Recent(1));
+            app.mouse.set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
             app.recent_menu();
             let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
             app.menu_key(&Key::Named(named), None, (physical, false));
@@ -340,7 +340,7 @@ mod tests {
         let welcome_paths: [fn(&mut super::App); 4] = [
             // Крестик строки.
             |app| {
-                app.mouse.hot = Target::Welcome(WelcomeSpot::Forget(1));
+                app.mouse.set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
                 app.greet_click();
             },
             // Delete на выбранной строке.

@@ -40,7 +40,7 @@ impl crate::app::App {
         let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
         let input = self.find.prompt()?.field.input();
-        let point = (self.mouse.window.x, self.mouse.window.y);
+        let point = (self.mouse.window().x, self.mouse.window().y);
 
         self.painter.field_hit(scale, spot, input, point)
     }
@@ -48,20 +48,19 @@ impl crate::app::App {
     /// Нажатие в поле ввода: курсор под указатель (с Shift - выделение до него), второе
     /// нажатие подряд выделяет слово, третье - всё. `true` - нажатие досталось полю.
     pub(crate) fn input_click(&mut self) -> bool {
-        let Target::Field(id) = self.mouse.hot else {
+        let Target::Field(id) = self.mouse.hot() else {
             return false;
         };
         let Some(at) = self.field_point(id) else {
             return false;
         };
-        let count = self.mouse.input_clicks.press(std::time::Instant::now(), at);
-        let extend = self.mouse.modifiers.shift_key();
+        let count = self.mouse.input_press(id, at);
+        let extend = self.mouse.modifiers().shift_key();
         if let Some(prompt) = self.find.prompt_mut() {
             prompt.field.press(at, count, extend);
         }
         // Клавиши - у поля, а не у редактора предпросмотра.
         self.find.unfocus_peek();
-        self.mouse.input_drag = (count == 1).then_some(id);
         self.redraw();
 
         true
@@ -69,7 +68,7 @@ impl crate::app::App {
 
     /// Указатель двинулся при зажатой кнопке в поле ввода: выделение тянется за ним.
     pub(crate) fn input_pull(&mut self) {
-        let Some(id) = self.mouse.input_drag else {
+        let Some(id) = self.mouse.input_drag() else {
             return;
         };
         if let Some(at) = self.field_point(id)

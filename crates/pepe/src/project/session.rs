@@ -393,11 +393,12 @@ mod tests {
         };
         assert!(!hidden(&app));
         // "−" в шапке прячет панель, кнопка на полоске возвращает её прежней ширины.
-        app.mouse.hot = paint::Target::Head(paint::HeadSpot::Hide);
+        app.mouse
+            .set_hot(paint::Target::Head(paint::HeadSpot::Hide));
         app.toggling(App::pick);
         assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
         assert!(hidden(&app) && !app.files.browsing());
-        app.mouse.hot = paint::Target::Rail;
+        app.mouse.set_hot(paint::Target::Rail);
         app.toggling(App::pick);
         assert_eq!(app.split.panel, 200.0);
         assert!(!hidden(&app) && app.files.browsing());

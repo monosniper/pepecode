@@ -196,7 +196,7 @@ impl App {
                 return;
             }
         }
-        let modifiers = self.mouse.modifiers;
+        let modifiers = self.mouse.modifiers();
         let letter = shortcut(&event.logical_key, event.physical_key);
         // Список под строкой ввода есть у быстрого открытия и выбора ветки.
         let listed = self.find.asking(&[Ask::File, Ask::Branch, Ask::Checkout]);

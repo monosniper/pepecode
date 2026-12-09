@@ -331,7 +331,7 @@ impl App {
             return PdfPart::Pages;
         };
 
-        part_at(self.mouse.window.x - area.left as f64, frame)
+        part_at(self.mouse.window().x - area.left as f64, frame)
     }
 
     /// Листает часть `part` PDF показанной вкладки `tab`; `true` - нужен кадр.
@@ -361,7 +361,7 @@ impl App {
 
     /// Нажатие на миниатюру: документ встаёт на начало её страницы. `true` - нажатие ей.
     pub(crate) fn thumb_click(&mut self) -> bool {
-        let crate::paint::Target::Thumb(page) = self.mouse.hot else {
+        let crate::paint::Target::Thumb(page) = self.mouse.hot() else {
             return false;
         };
         let Some(frame) = self.pdf_frame() else {

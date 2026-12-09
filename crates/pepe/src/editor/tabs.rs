@@ -333,8 +333,7 @@ impl App {
         self.tabs.scroller.stop();
         self.tabs.sideways.stop();
         self.tabs.rolled = None;
-        (self.mouse.dragging, self.mouse.grabbed) = (false, None);
-        self.mouse.clicks.reset();
+        self.mouse.settle();
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self.find.asking(&[Ask::Find]) {
             self.dismiss();
@@ -342,7 +341,8 @@ impl App {
         self.guard.acted();
         self.tabs.shown = self.shown_tab().map_or(0.0, Editor::top);
         self.tabs.scrolled = None;
-        self.mouse.hovered = self.over_bar();
+        let over = self.over_bar();
+        self.mouse.hover_bar(over);
         self.aim();
         self.painter.forget_rows();
         self.blame_shown();
@@ -395,7 +395,7 @@ impl App {
     /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
     /// стоит ли указатель на её знаке закрытия.
     pub(crate) fn tab_hit(&self) -> Option<(usize, bool)> {
-        match self.mouse.hot {
+        match self.mouse.hot() {
             paint::Target::Tab(index, close) => Some((index, close)),
             _ => None,
         }
@@ -414,7 +414,7 @@ impl App {
                 self.close(index);
             }
             Some((index, false)) => {
-                let at = (self.mouse.window.x, self.mouse.window.y);
+                let at = (self.mouse.window().x, self.mouse.window().y);
                 // Призрак идёт от места вкладки при нажатии.
                 let spot = (self.painter.hits())
                     .find(paint::Target::Tab(index, false))

@@ -230,9 +230,9 @@ impl App {
     /// досталось окошку.
     pub(crate) fn grep_click(&mut self) -> bool {
         let entries = self.find.grep.entries();
-        let at = match self.mouse.hot {
+        let at = match self.mouse.hot() {
             Target::Line(row) => Some(Some(row)),
-            _ if self.mouse.zone == Zone::Float => Some(None),
+            _ if self.mouse.zone() == Zone::Float => Some(None),
             _ => None,
         };
         // Строка файла выбирает его первую найденную строку.
@@ -243,7 +243,7 @@ impl App {
             })
         });
         match at {
-            _ if self.mouse.hot == Target::Peek => return self.peek_click(),
+            _ if self.mouse.hot() == Target::Peek => return self.peek_click(),
             // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
             Some(Some(_)) if self.find.grep.lines.is_empty() && self.find.grep.guess.is_some() => {
                 self.take_guess();
@@ -253,7 +253,7 @@ impl App {
             Some(Some(index)) => {
                 if self.find.grep.clicks.press(Instant::now(), index) > 1 {
                     self.find.grep.clicks.reset();
-                    self.open_line(index, self.mouse.modifiers.shift_key());
+                    self.open_line(index, self.mouse.modifiers().shift_key());
                 } else {
                     let page = self.finder_page();
                     self.pick_line(index, page);
@@ -420,7 +420,7 @@ impl App {
                 true
             }
             Key::Named(NamedKey::Enter) => {
-                self.open_line(self.find.grep.picked, self.mouse.modifiers.shift_key());
+                self.open_line(self.find.grep.picked, self.mouse.modifiers().shift_key());
 
                 true
             }

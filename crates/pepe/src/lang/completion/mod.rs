@@ -598,7 +598,7 @@ mod tests {
         assert!(app.chrome.menu().is_none() && !asking(&app));
         // Повторное нажатие на место, открывшее список.
         let mut app = completing();
-        app.mouse.hot = crate::paint::Target::Footer;
+        app.mouse.set_hot(crate::paint::Target::Footer);
         app.chrome.set_opener(
             crate::chrome::toggle_buttons::Source::Footer,
             crate::chrome::toggle_buttons::Opened::Menu,

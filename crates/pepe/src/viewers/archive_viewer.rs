@@ -186,7 +186,7 @@ impl App {
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.
     pub(crate) fn archive_click(&mut self) -> bool {
-        if self.mouse.hot != paint::Target::Unpack {
+        if self.mouse.hot() != paint::Target::Unpack {
             return false;
         }
         self.unpack();

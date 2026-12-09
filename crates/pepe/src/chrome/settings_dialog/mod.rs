@@ -155,7 +155,7 @@ impl App {
             Key::Named(NamedKey::Escape) => return self.close_setup(),
             _ if let Some(row) = moved => self.chrome.setup.shown = Some((section, row)),
             Key::Named(NamedKey::Tab) => {
-                let step = if self.mouse.modifiers.shift_key() {
+                let step = if self.mouse.modifiers().shift_key() {
                     SECTIONS.len() - 1
                 } else {
                     1
@@ -236,7 +236,7 @@ impl App {
 
     /// Что на экране настроек под указателем; поле значения - часть своей строки.
     pub(crate) fn setup_spot(&self) -> Option<Spot> {
-        match self.mouse.hot {
+        match self.mouse.hot() {
             _ if self.chrome.setup.shown.is_none() => None,
             paint::Target::Form(spot) => Some(spot),
             paint::Target::Field(row) => Some(Spot::Row(row, None)),
@@ -479,21 +479,21 @@ mod tests {
         assert!(app.chrome.setup.shown.is_none());
         for spot in [Spot::Close, Spot::Outside] {
             app.open_setup(0);
-            app.mouse.hot = Target::Form(spot);
+            app.mouse.set_hot(Target::Form(spot));
             app.setup_click();
             assert!(app.chrome.setup.shown.is_none());
         }
         // Кнопка "Настройки" открывает модалку; повторный щелчок по ней приходится на
         // затемнение над ней и закрывает модалку вместе с запомненным местом.
-        app.mouse.hot = Target::Footer;
+        app.mouse.set_hot(Target::Footer);
         app.toggling(App::pick);
         assert!(app.chrome.setup.shown.is_some() && app.chrome.opener.is_some());
-        app.mouse.hot = Target::Form(Spot::Outside);
+        app.mouse.set_hot(Target::Form(Spot::Outside));
         app.toggling(App::setup_click);
         assert!(app.chrome.setup.shown.is_none() && app.chrome.opener.is_none());
         // Нажатие в самой модалке её не закрывает.
         app.open_setup(0);
-        app.mouse.hot = Target::Form(Spot::Section(1));
+        app.mouse.set_hot(Target::Form(Spot::Section(1)));
         app.setup_click();
         assert_eq!(app.chrome.setup.shown.map(|(section, _)| section), Some(1));
     }
@@ -509,7 +509,7 @@ mod tests {
             |app| app.setup_shortcut(false),
             |app| app.setup_key(&Key::Named(NamedKey::Escape)),
             |app| {
-                app.mouse.hot = Target::Form(Spot::Close);
+                app.mouse.set_hot(Target::Form(Spot::Close));
                 app.setup_click();
             },
         ];

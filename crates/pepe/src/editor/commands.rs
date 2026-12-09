@@ -79,7 +79,7 @@ impl App {
         self.file_ops.closing.clear();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
-        self.mouse.dragging = false;
+        self.mouse.stop_dragging();
         self.tabs.scroller.stop();
         self.tabs.sideways.stop();
         self.tabs.rolled = None;

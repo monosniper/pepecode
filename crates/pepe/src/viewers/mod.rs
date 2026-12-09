@@ -302,7 +302,7 @@ impl App {
     /// Нажатие на кнопку полосы над просмотром: у видео - внешний плеер. `true` - нажатие
     /// досталось кнопке.
     pub(crate) fn bar_click(&mut self) -> bool {
-        self.mouse.hot == paint::Target::Bar(BarButton::Player) && self.play_shown()
+        self.mouse.hot() == paint::Target::Bar(BarButton::Player) && self.play_shown()
     }
 
     /// Файл `path` - видео: его открывает внешний плеер.
@@ -378,9 +378,9 @@ mod tests {
         // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.
         app.chrome
             .put_menu(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
-        app.mouse.hot = paint::Target::Play;
+        app.mouse.set_hot(paint::Target::Play);
         assert!(!app.picture_press());
-        app.mouse.hot = paint::Target::Bar(BarButton::Player);
+        app.mouse.set_hot(paint::Target::Bar(BarButton::Player));
         assert!(!app.bar_click());
     }
 

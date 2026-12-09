@@ -62,9 +62,9 @@ impl App {
         if !self.branch_popup() {
             return false;
         }
-        match self.mouse.hot {
+        match self.mouse.hot() {
             paint::Target::Line(row) => self.open_hit(row, false),
-            _ if self.mouse.zone == paint::Zone::Float => {}
+            _ if self.mouse.zone() == paint::Zone::Float => {}
             _ => {
                 self.dismiss();
 

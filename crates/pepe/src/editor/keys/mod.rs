@@ -100,7 +100,7 @@ pub(crate) fn settle(at: usize, toward: isize, last: usize, skip: impl Fn(usize)
 impl App {
     /// Движение курсора с клавиатуры; с Shift тянет выделение.
     fn press(&mut self, motion: Motion) {
-        let select = self.mouse.modifiers.shift_key();
+        let select = self.mouse.modifiers().shift_key();
         self.apply_silently(Command::Move { motion, select }, Follow::Reveal);
     }
 
@@ -108,7 +108,7 @@ impl App {
     fn turn_page(&mut self, sign: isize) {
         if let Some(page) = self.page_rows() {
             let lines = sign * page as isize;
-            let select = self.mouse.modifiers.shift_key();
+            let select = self.mouse.modifiers().shift_key();
             let motion = Motion::Lines(lines);
             self.apply_silently(
                 Command::Move { motion, select },
@@ -125,14 +125,15 @@ impl App {
         if event.logical_key == Key::Named(NamedKey::Escape) && self.cancel_tree_drag() {
             return;
         }
-        self.mouse.clicks.reset();
+        self.mouse.forget_clicks();
         self.lang.hide_problem_tip();
         self.hide_info();
         let (ctrl, shift) = (
-            self.mouse.modifiers.control_key(),
-            self.mouse.modifiers.shift_key(),
+            self.mouse.modifiers().control_key(),
+            self.mouse.modifiers().shift_key(),
         );
-        let plain = !ctrl && !self.mouse.modifiers.alt_key() && !self.mouse.modifiers.super_key();
+        let plain =
+            !ctrl && !self.mouse.modifiers().alt_key() && !self.mouse.modifiers().super_key();
         // Список дополнения забирает только свои клавиши; правка слова его сужает, остальные
         // клавиши его закрывают.
         let completing = self.chrome.menu().is_some_and(|menu| menu.completing());
@@ -145,7 +146,7 @@ impl App {
             asking: self.question().is_some(),
             ctrl,
             // Место клавиши, а не её символ: сочетание не зависит от раскладки.
-            panel: self.mouse.modifiers.alt_key()
+            panel: self.mouse.modifiers().alt_key()
                 && event.physical_key == PhysicalKey::Code(KeyCode::Digit1),
             key: &event.logical_key,
             permits: !self.talk.permits.is_empty(),
@@ -236,7 +237,7 @@ impl App {
         }
         match event.logical_key {
             // Использования того, что под курсором: Alt+F7 и Shift+F12.
-            Key::Named(NamedKey::F7) if self.mouse.modifiers.alt_key() && !event.repeat => {
+            Key::Named(NamedKey::F7) if self.mouse.modifiers().alt_key() && !event.repeat => {
                 self.define(Places::References, None)
             }
             Key::Named(NamedKey::F12) if shift && !event.repeat => {
@@ -246,12 +247,14 @@ impl App {
             Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
             // Alt+Shift+стрелка - вкладка в левую или правую панель.
             Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
-                if shift && self.mouse.modifiers.alt_key() =>
+                if shift && self.mouse.modifiers().alt_key() =>
             {
                 self.carry(self.tabs.active, Some(key == NamedKey::ArrowRight));
             }
-            Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers.alt_key() => self.travel(true),
-            Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers.alt_key() => {
+            Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers().alt_key() => {
+                self.travel(true)
+            }
+            Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers().alt_key() => {
                 self.travel(false)
             }
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
@@ -307,7 +310,7 @@ impl App {
                 self.redraw();
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
-            'a' if self.mouse.modifiers.alt_key() => self.toggle_blame(),
+            'a' if self.mouse.modifiers().alt_key() => self.toggle_blame(),
             'a' if self.files.browsing() && !self.find.listing() => {
                 self.files.mark_all();
                 self.redraw();
@@ -346,7 +349,7 @@ impl App {
             'b' if shift => self.ask(Ask::Branch),
             'g' if shift => self.ask(Ask::Checkout),
             'b' if repeat || self.opening() => {}
-            'b' if self.mouse.modifiers.alt_key() => self.define(Places::Implementation, None),
+            'b' if self.mouse.modifiers().alt_key() => self.define(Places::Implementation, None),
             'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
             'm' if shift && self.review.base.is_some() => self.review(true),

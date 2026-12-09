@@ -81,7 +81,7 @@ impl App {
         let Some(window) = self.surface.as_ref().map(|surface| surface.window()) else {
             return;
         };
-        let at = self.mouse.window;
+        let at = self.mouse.window();
         let far = f64::from(scale(window, self.split)) * TAB_DRAG_START;
         drag.moving |= (at.x - drag.from.0).hypot(at.y - drag.from.1) > far;
         if !drag.moving {
@@ -108,7 +108,7 @@ impl App {
             return Some(TabDrop::Row { right, slot });
         }
         let window = self.surface.as_ref()?.window();
-        let (x, y) = (self.mouse.window.x, self.mouse.window.y);
+        let (x, y) = (self.mouse.window().x, self.mouse.window().y);
         let inside = |area: paint::Area| {
             (area.left as f64..(area.left + area.width) as f64).contains(&x)
                 && (area.top as f64..(area.top + area.height) as f64).contains(&y)
@@ -151,7 +151,7 @@ impl App {
     fn tab_slot(&mut self, dragged: usize) -> Option<(bool, usize)> {
         let window = self.surface.as_ref()?.window();
         let scale = scale(window, self.split);
-        let (x, y) = (self.mouse.window.x, self.mouse.window.y);
+        let (x, y) = (self.mouse.window().x, self.mouse.window().y);
         let (area, right, span, top) = self.strips().into_iter().find(|(area, ..)| {
             let (left, top) = (area.left as f64, area.top as f64);
             (left..left + area.width as f64).contains(&x)
@@ -229,7 +229,7 @@ impl App {
         glide.ghost = match (drag, glide.ghost) {
             (Some(drag), _) => {
                 let (left, top) = drag.spot;
-                let at = self.mouse.window;
+                let at = self.mouse.window();
                 let moved = ((at.x - drag.from.0) as f32, (at.y - drag.from.1) as f32);
                 Some((drag.index, (left + moved.0, top + moved.1)))
             }

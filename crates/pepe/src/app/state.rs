@@ -73,8 +73,6 @@ pub(crate) struct App {
     pub(crate) session: session::Session,
     /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
     pub(crate) review: vcs::Vcs,
-    /// Когда нужен кадр с подсказкой под указателем, ждущей своей задержки.
-    pub(crate) tip_due: Option<Instant>,
     /// Фоновая работа и знак её хода.
     pub(crate) busy: busy::Busy,
     pub(crate) painter: Painter,
@@ -126,7 +124,6 @@ impl App {
             file_ops: Default::default(),
             session: Default::default(),
             review: Default::default(),
-            tip_due: None,
             busy: Default::default(),
             painter: Painter::new(),
             clipboard: None,
@@ -175,7 +172,7 @@ impl App {
     /// Указатель над самой вкладкой: в области редактора, и её не закрывают окошки поиска,
     /// всплывающий список, вопрос о файле или настройки.
     pub(crate) fn pane_free(&self) -> bool {
-        self.mouse.zone == Zone::Pane
+        self.mouse.zone() == Zone::Pane
             && !self.grepping()
             && !self.listing_modal()
             && self.chrome.menu().is_none()

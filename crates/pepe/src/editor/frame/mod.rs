@@ -143,7 +143,7 @@ impl App {
         if self.shown_tab().is_none() {
             return 0;
         }
-        let held = self.mouse.hovered || self.mouse.grabbed.is_some();
+        let held = self.mouse.hovered() || self.mouse.grabbed().is_some();
 
         bar_alpha(held, self.tabs.scrolled.map(|at| now - at))
     }

@@ -3,11 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use pepe_core::{Command, Cursor};
+use pepe_core::Command;
 use winit::{
     dpi::PhysicalPosition,
     event_loop::ActiveEventLoop,
-    keyboard::ModifiersState,
     window::{CursorIcon, ResizeDirection},
 };
 
@@ -21,10 +20,12 @@ use crate::{
 };
 
 mod drag;
+mod state;
 mod text_click;
 mod wheel;
 
 pub(crate) use drag::drag_speed;
+pub(crate) use state::Mouse;
 
 /// Наибольшее время между нажатиями двойного клика.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -367,86 +368,6 @@ impl App {
         );
         if editor.apply(Command::Scroll(lines)) {
             window.request_redraw();
-        }
-    }
-}
-
-/// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
-pub(crate) struct Mouse {
-    /// Указатель мыши в пикселях от левого верхнего угла окна.
-    pub(crate) window: PhysicalPosition<f64>,
-    /// Он же от левого верхнего угла редактора.
-    pub(crate) at: PhysicalPosition<f64>,
-    pub(crate) zone: Zone,
-    /// Вид указателя, выставленный окну.
-    pub(crate) icon: CursorIcon,
-    /// Нажимаемое место под указателем, подсвеченное, и нужна ли над ним рука-указатель.
-    pub(crate) hot: paint::Target,
-    /// Вид указателя над местом под ним по карте кадра и подсказка этого места.
-    pub(crate) aimed: CursorIcon,
-    pub(crate) tip: Option<paint::Tip>,
-    /// Левая кнопка мыши зажата после нажатия в тексте.
-    pub(crate) dragging: bool,
-    /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
-    pub(crate) dragged: Option<Instant>,
-    /// Ползунок взят мышью на столько пикселей ниже своего верха.
-    pub(crate) grabbed: Option<f64>,
-    /// Указатель стоит на полосе прокрутки.
-    pub(crate) hovered: bool,
-    /// Границу панели тянут мышью.
-    pub(crate) resizing: bool,
-    /// Тянут границу предпросмотра Markdown.
-    pub(crate) sizing: bool,
-    /// Тянут границу колонки авторов строк.
-    pub(crate) blame_sizing: bool,
-    /// Тянут границу между панелями редактора.
-    pub(crate) pane_sizing: bool,
-    /// Путь колеса с Ctrl и щипка, ещё не набравший на пункт кегля.
-    pub(crate) zoom_drag: f64,
-    pub(crate) pinch: f64,
-    /// Картинку тянут мышью: прошлое место указателя.
-    pub(crate) panning: Option<(f64, f64)>,
-    /// Нажатия подряд в одно место текста.
-    pub(crate) clicks: Clicks<Cursor>,
-    /// Нажатия в заголовке окна: второе подряд разворачивает окно.
-    pub(crate) title_clicks: Clicks<()>,
-    /// Нажатия на границе панели файлов или панелей редактора: двойное возвращает ширину по
-    /// умолчанию.
-    pub(crate) grip_clicks: Clicks<Zone>,
-    pub(crate) modifiers: ModifiersState,
-    /// Поле ввода, в котором тянут выделение, и нажатия в нём: второе подряд в то же место
-    /// выделяет слово.
-    pub(crate) input_drag: Option<usize>,
-    pub(crate) input_clicks: Clicks<usize>,
-}
-
-impl Default for Mouse {
-    fn default() -> Self {
-        Self {
-            window: PhysicalPosition::default(),
-            at: PhysicalPosition::default(),
-            zone: Zone::Pane,
-            icon: CursorIcon::Text,
-            hot: paint::Target::Nothing,
-            aimed: CursorIcon::Default,
-            tip: None,
-            dragging: false,
-            dragged: None,
-            grabbed: None,
-            hovered: false,
-            resizing: false,
-            sizing: false,
-            blame_sizing: false,
-            pane_sizing: false,
-            zoom_drag: 0.0,
-            pinch: 0.0,
-            panning: None,
-            clicks: Clicks::default(),
-            title_clicks: Clicks::default(),
-            grip_clicks: Clicks::default(),
-            modifiers: ModifiersState::empty(),
-            input_drag: None,
-            input_clicks: Clicks::default(),
         }
     }
 }

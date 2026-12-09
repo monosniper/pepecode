@@ -180,7 +180,7 @@ impl App {
     /// Нажатие на отметку строки с ошибкой: курсор встаёт к первой ошибке этой строки,
     /// строка - в середину экрана. `false` - отметки под указателем нет.
     pub(crate) fn mark_click(&mut self) -> bool {
-        let Target::Mark(line) = self.mouse.hot else {
+        let Target::Mark(line) = self.mouse.hot() else {
             return false;
         };
         let editor = &self.tabs[self.tabs.active()];
@@ -199,13 +199,13 @@ impl App {
 
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
     pub(crate) fn point_problem(&mut self) {
-        let over = self.pane_free() && self.mouse.hot == Target::Text;
-        let marked = match &self.mouse.tip {
+        let over = self.pane_free() && self.mouse.hot() == Target::Text;
+        let marked = match self.mouse.tip() {
             Some(crate::paint::Tip::Problem { text, error }) => Some((text.to_string(), *error)),
             _ => None,
         };
         let tip = self
-            .pointed(self.mouse.at.y)
+            .pointed(self.mouse.at().y)
             .filter(|_| over && marked.is_none())
             .and_then(|cursor| {
                 let editor = self.shown_tab()?;
@@ -230,7 +230,7 @@ impl App {
         if tip.as_ref().map(|(text, _)| text.as_str())
             != self.lang.problems.tip.as_ref().map(|tip| tip.text.as_str())
         {
-            let at = (self.mouse.at.x, self.mouse.at.y + 4.0);
+            let at = (self.mouse.at().x, self.mouse.at().y + 4.0);
             self.lang.problems.tip = tip.map(|(text, error)| Tip { at, text, error });
             self.redraw();
         }

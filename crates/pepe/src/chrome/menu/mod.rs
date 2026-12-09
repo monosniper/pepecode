@@ -272,7 +272,7 @@ impl Menu {
 impl App {
     /// Место открытого списка под указателем.
     pub(crate) fn menu_spot(&self) -> Option<paint::PopupSpot> {
-        match self.mouse.hot {
+        match self.mouse.hot() {
             paint::Target::Popup(spot) if self.chrome.menu.is_some() => Some(spot),
             _ => None,
         }
@@ -289,7 +289,7 @@ impl App {
     /// Указатель над открытым списком.
     pub(crate) fn over_menu(&self) -> bool {
         self.chrome.menu.is_some()
-            && (self.menu_spot().is_some() || self.mouse.zone == paint::Zone::Float)
+            && (self.menu_spot().is_some() || self.mouse.zone() == paint::Zone::Float)
     }
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
@@ -299,7 +299,7 @@ impl App {
         text: Option<&str>,
         (physical, repeat): (winit::keyboard::PhysicalKey, bool),
     ) {
-        let held = self.mouse.modifiers.control_key() || self.mouse.modifiers.alt_key();
+        let held = self.mouse.modifiers().control_key() || self.mouse.modifiers().alt_key();
         let Some(menu) = &mut self.chrome.menu else {
             return;
         };
@@ -355,7 +355,7 @@ impl App {
             _ if count == 0 => return self.redraw(),
             _ if let Some(picked) = moved => menu.picked = picked,
             _ if enter => {
-                let aside = self.mouse.modifiers.shift_key();
+                let aside = self.mouse.modifiers().shift_key();
                 if let Some(menu) = self.chrome.menu.take() {
                     self.choose_item(menu, None, aside);
                 }
@@ -395,7 +395,7 @@ impl App {
             return false;
         }
         if let Some(menu) = self.chrome.menu.take() {
-            self.choose_item(menu, row, self.mouse.modifiers.shift_key());
+            self.choose_item(menu, row, self.mouse.modifiers().shift_key());
         }
 
         true

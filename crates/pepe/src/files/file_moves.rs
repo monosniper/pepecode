@@ -278,7 +278,7 @@ impl App {
             .collect();
         self.files.drag = Some(TreeDrag {
             row,
-            from: (self.mouse.window.x, self.mouse.window.y),
+            from: (self.mouse.window().x, self.mouse.window().y),
             keep,
             moving: false,
             paths,
@@ -294,18 +294,18 @@ impl App {
         let Some(mut drag) = self.files.drag.take() else {
             return;
         };
-        let at = self.mouse.window;
+        let at = self.mouse.window();
         let far = self.surface.as_ref().map_or(1.0, |surface| {
             f64::from(scale(surface.window(), self.split)) * crate::editor::panes::TAB_DRAG_START
         });
         let still = !drag.moving;
         drag.moving |= (at.x - drag.from.0).hypot(at.y - drag.from.1) > far;
         if drag.moving {
-            let copy = self.mouse.modifiers.control_key();
-            let dir = drop_dir(&self.files.tree, self.mouse.hot, self.mouse.zone)
+            let copy = self.mouse.modifiers().control_key();
+            let dir = drop_dir(&self.files.tree, self.mouse.hot(), self.mouse.zone())
                 .filter(|_| !self.find.listing())
                 .filter(|dir| droppable(&drag.paths, dir, copy));
-            let folded = match self.mouse.hot {
+            let folded = match self.mouse.hot() {
                 Target::Row(row) => (self.files.tree.nodes().get(row))
                     .filter(|node| node.dir && !node.open && Some(&node.path) == dir.as_ref()),
                 _ => None,
@@ -343,7 +343,7 @@ impl App {
         self.aim();
         self.redraw();
         if let Some(dir) = drag.target {
-            self.transfer(drag.paths, dir, self.mouse.modifiers.control_key());
+            self.transfer(drag.paths, dir, self.mouse.modifiers().control_key());
         }
     }
 
@@ -423,7 +423,7 @@ impl App {
         let row = f64::from(paint::row_height(scale) as u32);
         let page = self.tree_page();
         let top = (panel.top + self.head_height(scale)) as f64;
-        let (x, y) = (self.mouse.window.x, self.mouse.window.y - top);
+        let (x, y) = (self.mouse.window().x, self.mouse.window().y - top);
         let inside = (panel.left as f64..(panel.left + panel.width) as f64).contains(&x);
         let speed = match inside {
             true => crate::editor::pointer::drag_speed(y, row, page * row - row, row),
@@ -670,14 +670,15 @@ mod tests {
     fn dragged_file_lands_in_the_folder_under_the_pointer_and_its_tab_follows() {
         let (dir, mut app, events) = project();
         app.press_row(1);
-        app.mouse.window = winit::dpi::PhysicalPosition::new(40.0, 40.0);
+        app.mouse
+            .moved_to(winit::dpi::PhysicalPosition::new(40.0, 40.0));
         // Над своей же строкой бросать некуда: файл уже лежит в этой папке.
-        app.mouse.hot = Target::Row(1);
+        app.mouse.set_hot(Target::Row(1));
         app.pull_tree();
         assert!(app.tree_dragging());
         assert_eq!(app.drop_row(), None);
         assert_eq!(app.tree_ghost(), Some(("a.rs".into(), 1)));
-        app.mouse.hot = Target::Row(0);
+        app.mouse.set_hot(Target::Row(0));
         app.pull_tree();
         assert_eq!(app.drop_row(), Some(0));
         app.drop_tree();
@@ -693,8 +694,9 @@ mod tests {
     fn folder_is_not_dropped_into_itself_and_esc_cancels() {
         let (dir, mut app, _events) = project();
         app.press_row(0);
-        app.mouse.window = winit::dpi::PhysicalPosition::new(40.0, 40.0);
-        app.mouse.hot = Target::Row(0);
+        app.mouse
+            .moved_to(winit::dpi::PhysicalPosition::new(40.0, 40.0));
+        app.mouse.set_hot(Target::Row(0));
         app.pull_tree();
         assert_eq!(app.drop_row(), None);
         assert!(app.cancel_tree_drag());
@@ -778,7 +780,7 @@ mod tests {
         let (_dir, mut app, _events) = project();
         app.files.tree.select(0);
         app.files.tree.flip(1);
-        app.mouse.hot = Target::Row(1);
+        app.mouse.set_hot(Target::Row(1));
         let actions = |app: &App| match app.chrome.menu().map(|menu| &menu.kind) {
             Some(Kind::Tree(actions)) => actions.clone(),
             _ => Vec::new(),

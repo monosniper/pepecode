@@ -83,9 +83,9 @@ impl App {
         let own = self.tabs.panes.span(right, len);
         let other_span = self.tabs.panes.span(!right, len);
         // Граница под указателем или та, что тянут, и подпись ширины рядом с ней.
-        let grip = match self.mouse.zone {
-            _ if self.mouse.pane_sizing => Some((true, paint::Grip::Drag)),
-            _ if self.mouse.resizing => Some((false, paint::Grip::Drag)),
+        let grip = match self.mouse.zone() {
+            _ if self.mouse.pane_sizing() => Some((true, paint::Grip::Drag)),
+            _ if self.mouse.resizing() => Some((false, paint::Grip::Drag)),
             Zone::PaneGrip => Some((true, paint::Grip::Lit)),
             Zone::Grip => Some((false, paint::Grip::Lit)),
             _ => None,
@@ -363,7 +363,7 @@ impl App {
         let own_moved = moved(&own);
         let focused = !self.files.browsing();
         // Подсказка вкладки под указателем - путь файла; на протяжке её нет.
-        let tab_tip = match self.mouse.hot {
+        let tab_tip = match self.mouse.hot() {
             paint::Target::Tab(index, false) if self.tabs.drag.is_none() => {
                 let home = crate::platform::home().unwrap_or_default();
                 (self.tabs.list.get(index)).map(|tab| {
@@ -522,7 +522,8 @@ impl App {
                 self.painter.splitter(&mut whole, scale, place, grip, tip);
             }
         }
-        self.tip_due = self.painter.button_tip(&mut whole, scale, Instant::now());
+        let due = self.painter.button_tip(&mut whole, scale, Instant::now());
+        self.mouse.tip_due_by(due);
         if let Some((section, row, rows, file)) = &setup {
             let form = paint::Form {
                 sections: &settings_dialog::SECTIONS,
@@ -558,7 +559,7 @@ impl App {
             self.painter.tab_ghost(&mut whole, scale, editor, at);
         }
         if let Some((name, count)) = tree_ghost {
-            let at = (self.mouse.window.x as f32, self.mouse.window.y as f32);
+            let at = (self.mouse.window().x as f32, self.mouse.window().y as f32);
             let at = (
                 at.0 + file_moves::GHOST_SHIFT * scale,
                 at.1 + file_moves::GHOST_SHIFT * scale,

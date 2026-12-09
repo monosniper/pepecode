@@ -56,9 +56,9 @@ impl App {
         if !self.listing_modal() {
             return false;
         }
-        match self.mouse.hot {
-            paint::Target::Line(row) => self.open_hit(row, self.mouse.modifiers.shift_key()),
-            _ if self.mouse.zone == paint::Zone::Float => {}
+        match self.mouse.hot() {
+            paint::Target::Line(row) => self.open_hit(row, self.mouse.modifiers().shift_key()),
+            _ if self.mouse.zone() == paint::Zone::Float => {}
             _ => {
                 self.dismiss();
 
@@ -336,8 +336,9 @@ mod tests {
         ));
         app.find.prompt = Some(Prompt::new(Ask::File, String::new()));
         app.find.hits = vec![Hit::file("a.txt".into(), path.clone(), None)];
-        app.mouse.modifiers = winit::keyboard::ModifiersState::SHIFT;
-        app.mouse.hot = paint::Target::Line(0);
+        app.mouse
+            .modifiers_changed(winit::keyboard::ModifiersState::SHIFT);
+        app.mouse.set_hot(paint::Target::Line(0));
         assert!(app.list_click());
         assert!(app.find.prompt.is_none());
         // Файл уехал в соседнюю панель, как по Shift+Enter.
@@ -350,7 +351,8 @@ mod tests {
         let (mut app, _events) = crate::app::tests::headless();
         app.find.listing = true;
         app.focus(true);
-        app.mouse.hot = paint::Target::Head(paint::HeadSpot::Segment(0));
+        app.mouse
+            .set_hot(paint::Target::Head(paint::HeadSpot::Segment(0)));
         app.pick();
         assert!(!app.find.listing && !app.files.browsing());
     }

@@ -138,7 +138,7 @@ impl App {
         let Some(editor) = self.shown_tab().filter(text) else {
             return;
         };
-        if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at.y)) {
+        if let (None, Some(cursor)) = (editor.selection(), self.pointed(self.mouse.at().y)) {
             self.apply_silently(
                 Command::Place {
                     cursor,
@@ -171,7 +171,7 @@ impl App {
                 Item::plain(label, hint)
             })
             .collect();
-        let at = (self.mouse.at.x, self.mouse.at.y);
+        let at = (self.mouse.at().x, self.mouse.at().y);
         self.show_menu(Menu::new(at, rows, Kind::Actions(actions)));
     }
 
@@ -184,7 +184,7 @@ impl App {
             return;
         };
         let top = layout(surface.window(), self.split).title.height;
-        let at = (self.mouse.window.x, top as f64);
+        let at = (self.mouse.window().x, top as f64);
         let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
         menu.tall = true;
         self.show_menu(menu);
@@ -238,7 +238,7 @@ impl App {
     /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню
     /// у указателя.
     pub(crate) fn recent_menu(&mut self) {
-        let index = match self.mouse.hot {
+        let index = match self.mouse.hot() {
             paint::Target::Welcome(
                 paint::WelcomeSpot::Recent(index) | paint::WelcomeSpot::Forget(index),
             ) => index,
@@ -250,7 +250,7 @@ impl App {
         let kind = Kind::Recent(root.clone());
         self.session.pick(index + 1);
         let rows = vec![Item::plain(FORGET, "Delete")];
-        let at = (self.mouse.window.x, self.mouse.window.y);
+        let at = (self.mouse.window().x, self.mouse.window().y);
         self.show_menu(Menu::new(at, rows, kind).over_window());
     }
 
@@ -282,13 +282,13 @@ impl App {
                 Item::plain(label, hint)
             })
             .collect();
-        let at = (self.mouse.window.x, self.mouse.window.y);
+        let at = (self.mouse.window().x, self.mouse.window().y);
         self.show_menu(Menu::new(at, rows, Kind::Tab(index)).over_window());
     }
 
     /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
     pub(crate) fn tree_menu(&mut self) {
-        let paint::Target::Row(row) = self.mouse.hot else {
+        let paint::Target::Row(row) = self.mouse.hot() else {
             return;
         };
         let Some(node) = self
@@ -325,7 +325,7 @@ impl App {
                 Item::plain(label, hint)
             })
             .collect();
-        let at = (self.mouse.window.x, self.mouse.window.y);
+        let at = (self.mouse.window().x, self.mouse.window().y);
         self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
     }
 

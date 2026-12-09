@@ -63,7 +63,7 @@ impl App {
     /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
     /// и закрывают окошко. `true` - нажатие досталось окошку.
     pub(crate) fn findbar_click(&mut self) -> bool {
-        match self.mouse.hot {
+        match self.mouse.hot() {
             paint::Target::Find(paint::FindButton::Previous) => self.jump(-1),
             paint::Target::Find(paint::FindButton::Next) => self.jump(1),
             paint::Target::Find(paint::FindButton::Close) => self.dismiss(),

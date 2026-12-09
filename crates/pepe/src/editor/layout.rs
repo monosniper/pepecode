@@ -48,14 +48,14 @@ impl App {
             return;
         };
         let window = surface.window();
-        if self.mouse.resizing {
+        if self.mouse.resizing() {
             let scale = scale(window, self.split);
             let half = window.inner_size().width as f32 / scale / 2.0;
             let width = paint::panel_width(position.x, scale);
             self.split.panel = width.min(half).max(PANEL_MIN);
             window.request_redraw();
         }
-        if self.mouse.blame_sizing {
+        if self.mouse.blame_sizing() {
             let scale = f64::from(scale(window, self.split));
             let left = layout(window, self.split).blame.left as f64;
             let width = (((position.x - left) / scale) as f32).clamp(BLAME_MIN, BLAME_MAX);
@@ -63,7 +63,7 @@ impl App {
             window.request_redraw();
         }
         // Граница предпросмотра Markdown идёт за указателем: от 15 до 85% места.
-        if self.mouse.sizing {
+        if self.mouse.sizing() {
             let layout = layout(window, self.split);
             let (left, right) = (
                 layout.pane.left as f64,

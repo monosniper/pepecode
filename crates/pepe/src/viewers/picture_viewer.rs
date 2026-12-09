@@ -142,8 +142,8 @@ impl App {
             return false;
         };
         let anchor = (
-            self.mouse.at.x - spot.origin.0,
-            self.mouse.at.y - spot.origin.1,
+            self.mouse.at().x - spot.origin.0,
+            self.mouse.at().y - spot.origin.1,
         );
         self.zoom_by(PER_LINE.powf(-lines as f32), anchor);
 
@@ -154,14 +154,14 @@ impl App {
     /// `true` - нажатие досталось картинке.
     pub(crate) fn picture_press(&mut self) -> bool {
         let middle = self.middle();
-        match self.mouse.hot {
+        match self.mouse.hot() {
             Target::Play => return self.play_shown(),
             Target::Zoom(ZoomButton::Out) => self.zoom_by(1.0 / STEP, middle),
             Target::Zoom(ZoomButton::Toggle) => self.zoom_toggle(),
             Target::Zoom(ZoomButton::In) => self.zoom_by(STEP, middle),
             Target::Zoom(ZoomButton::Fit) => self.zoom_fit(),
             Target::Picture => {
-                self.mouse.panning = Some((self.mouse.at.x, self.mouse.at.y));
+                self.mouse.start_panning();
                 self.aim();
             }
             _ => return false,
@@ -172,14 +172,13 @@ impl App {
 
     /// Указатель двинулся при зажатой кнопке над картинкой: картинка едет за ним.
     pub(crate) fn picture_pull(&mut self) {
-        let Some(last) = self.mouse.panning else {
-            return;
-        };
         let Some(Spot { size, zoom, .. }) = self.zoom_spot() else {
             return;
         };
-        let now = (self.mouse.at.x, self.mouse.at.y);
-        self.mouse.panning = Some(now);
+        let Some(last) = self.mouse.pan() else {
+            return;
+        };
+        let now = (self.mouse.at().x, self.mouse.at().y);
         let shift = f64::from(zoom.scale);
         let center = (
             zoom.center.0 - (now.0 - last.0) / shift,

@@ -43,7 +43,7 @@ impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
     pub(crate) fn word_under(&self) -> Option<Word> {
         let editor = self.shown_tab()?;
-        let cursor = self.pointed(self.mouse.at.y)?;
+        let cursor = self.pointed(self.mouse.at().y)?;
         let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
         Some((cursor.line, start, end))
@@ -53,7 +53,7 @@ impl App {
     /// слове спросят, когда указатель на нём постоит.
     pub(crate) fn linger(&mut self) {
         // Указатель на карточке подсказки: она остаётся, по её ссылкам можно щёлкнуть.
-        let over = match self.mouse.hot {
+        let over = match self.mouse.hot() {
             paint::Target::Info => true,
             paint::Target::Link(index) => {
                 (self.painter.link(index)).is_some_and(|link| link.doc.is_none())
@@ -64,9 +64,9 @@ impl App {
             return;
         }
         let calm = self.pane_free()
-            && !self.mouse.dragging
-            && !self.mouse.modifiers.control_key()
-            && !self.mouse.hovered;
+            && !self.mouse.dragging()
+            && !self.mouse.modifiers().control_key()
+            && !self.mouse.hovered();
         let text = self
             .shown_tab()
             .is_some_and(|editor| editor.buffer().is_supported());

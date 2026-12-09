@@ -46,7 +46,7 @@ pub(crate) fn closes(
 impl App {
     /// Нажимаемое место под указателем, которое может что-то открыть.
     pub(crate) fn source_under(&self) -> Option<Source> {
-        match self.mouse.hot {
+        match self.mouse.hot() {
             Target::Title(button) => Some(Source::Title(button)),
             Target::Head(spot) => Some(Source::Head(spot)),
             Target::Footer => Some(Source::Footer),
@@ -78,13 +78,13 @@ impl App {
     /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
     /// закрывает открытое им меню.
     pub(crate) fn right_press(&mut self) {
-        match self.mouse.zone {
+        match self.mouse.zone() {
             Zone::Tabs => self.toggling(Self::tab_menu),
             Zone::Panel => self.toggling(Self::tree_menu),
             Zone::Pane if self.is_welcome() => self.recent_menu(),
             Zone::Pane if self.chrome.setup.shown.is_none() => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
-                let source = (self.mouse.hot == Target::Text).then_some(Source::Text);
+                let source = (self.mouse.hot() == Target::Text).then_some(Source::Text);
                 self.toggling_from(source, Self::open_menu);
             }
             _ => {}
@@ -144,15 +144,15 @@ mod tests {
     fn second_right_click_closes_the_menu_everywhere() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         // Вкладка, в том числе бывшая в другой панели: после передачи клавиш она в этой.
-        app.mouse.zone = Zone::Tabs;
-        app.mouse.hot = Target::Tab(0, false);
+        app.mouse.set_zone(Zone::Tabs);
+        app.mouse.set_hot(Target::Tab(0, false));
         app.right_press();
         assert!(app.chrome.menu.is_some());
         app.right_press();
         assert!(app.chrome.menu.is_none());
         // Текст: второе нажатие в любое его место закрывает меню.
-        app.mouse.zone = Zone::Pane;
-        app.mouse.hot = Target::Text;
+        app.mouse.set_zone(Zone::Pane);
+        app.mouse.set_hot(Target::Text);
         app.right_press();
         assert!(app.chrome.menu.is_some());
         app.right_press();
@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn opener_is_remembered_and_forgotten_with_what_it_opened() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.mouse.hot = Target::Footer;
+        app.mouse.set_hot(Target::Footer);
         app.toggling(|app| app.chrome.setup.shown = Some((0, 0)));
         assert!(app.chrome.opener == Some((Source::Footer, Opened::Setup)));
         // Повторное нажатие на ту же кнопку закрывает экран настроек.
@@ -170,7 +170,7 @@ mod tests {
         assert!(app.chrome.setup.shown.is_none() && app.chrome.opener.is_none());
         // Открытое клавишами другим местом не закрывается.
         app.chrome.setup.shown = Some((0, 0));
-        app.mouse.hot = Target::Row(3);
+        app.mouse.set_hot(Target::Row(3));
         let mut acted = false;
         app.toggling(|_| acted = true);
         assert!(acted && app.chrome.setup.shown.is_some());
