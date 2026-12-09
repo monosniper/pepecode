@@ -204,6 +204,22 @@ pub fn pane_gap(layout: &Layout) -> Option<(usize, usize)> {
     Some((from, right.left.saturating_sub(from)))
 }
 
+/// Зазор между панелью файлов и первым островом редактора, за который тянут панель: левый
+/// край и ширина; без панели - нет.
+pub fn panel_gap(layout: &Layout) -> Option<(usize, usize)> {
+    let panel = layout.panel;
+    if panel.width == 0 {
+        return None;
+    }
+    let from = panel.left + panel.width;
+    let island = match layout.other.width > 0 {
+        true => layout.own.left.min(layout.other.left),
+        false => layout.own.left,
+    };
+
+    Some((from, island.saturating_sub(from)))
+}
+
 /// Ширина панели файлов при масштабе 1, если её правую границу ведут к точке `x` окна.
 pub fn panel_width(x: f64, scale: f32) -> f32 {
     (x / f64::from(scale)) as f32 - 1.5 * SPACE
@@ -433,8 +449,29 @@ mod tests {
         assert_eq!((left.pane.top, right.pane.top), (80, 110));
         assert_eq!(pane_gap(&left), Some((630, 6)));
         assert_eq!(pane_gap(&right), Some((630, 6)));
+        // Граница панели файлов - у левого острова, какая бы панель ни была активной.
+        assert_eq!(panel_gap(&left), Some((266, 6)));
+        assert_eq!(panel_gap(&right), Some((266, 6)));
         assert_eq!(
             pane_gap(&layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, None)),
+            None
+        );
+        assert_eq!(
+            panel_gap(&layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, None)),
+            Some((266, 6))
+        );
+        assert_eq!(
+            panel_gap(&layout(
+                1000,
+                562,
+                1.0,
+                0.0,
+                true,
+                1,
+                0.0,
+                0.0,
+                halves(true)
+            )),
             None
         );
     }

@@ -210,9 +210,17 @@ impl App {
         self.arrange();
     }
 
-    /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов.
+    /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов. Клавиши
+    /// уходят в другую панель вместе с её рядами вкладок: прокрутка и число рядов каждой панели
+    /// остаются при ней, раскладка - сразу по новой панели.
     pub(super) fn show_tab(&mut self, index: usize) {
+        let right = self.panes.right(self.active);
         self.panes.focus(&mut self.active, index);
+        if self.panes.cut.is_some() && self.panes.right(self.active) != right {
+            std::mem::swap(&mut self.tab_top, &mut self.panes.other_top);
+            std::mem::swap(&mut self.split.tab_rows, &mut self.split.other_rows);
+            self.halve();
+        }
         // Показанный файл закрывает настройки.
         self.close_setup();
         self.settle();

@@ -706,10 +706,7 @@ impl App {
         if let Some((panes, grip)) = grip {
             let gap = match panes {
                 true => paint::pane_gap(&layout),
-                false => (layout.panel.width > 0).then(|| {
-                    let from = layout.panel.left + layout.panel.width;
-                    (from, layout.own.left.saturating_sub(from))
-                }),
+                false => paint::panel_gap(&layout),
             };
             if let Some((left, width)) = gap {
                 let place = (left, width, layout.panel.top, layout.panel.height);

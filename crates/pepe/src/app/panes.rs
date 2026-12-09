@@ -762,6 +762,32 @@ mod tests {
         assert!(!state(&app).4);
     }
 
+    #[test]
+    fn focusing_a_pane_keeps_every_pane_its_tabs_rows_and_shown_tab() {
+        let mut app = with_tabs(&["a", "b", "c", "d", "e", "f"]);
+        (app.panes.cut, app.panes.other, app.active) = (Some(3), 5, 1);
+        app.halve();
+        // Левая панель прокручена на ряд и в ней два ряда, правая - на два ряда и их три.
+        (app.tab_top, app.split.tab_rows) = (1, 2);
+        (app.panes.other_top, app.split.other_rows) = (2, 3);
+        // Ряды левой и правой панели: верхний ряд, число рядов, показанная вкладка.
+        let sides = |app: &App| {
+            let own = (app.tab_top, app.split.tab_rows, app.active);
+            let other = (app.panes.other_top, app.split.other_rows, app.panes.other);
+            match app.panes.right(app.active) {
+                false => (own, other),
+                true => (other, own),
+            }
+        };
+        let before = (names(&app), sides(&app));
+        for right in [true, false, false, true, true] {
+            app.focus_pane(Some(right));
+            assert_eq!(app.panes.right(app.active), right);
+            assert_eq!(app.split.halves.map(|halves| halves.right), Some(right));
+            assert_eq!((names(&app), sides(&app)), before);
+        }
+    }
+
     fn split(cut: usize, other: usize) -> Panes {
         Panes {
             cut: Some(cut),

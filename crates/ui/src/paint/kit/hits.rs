@@ -553,10 +553,10 @@ impl Painter {
         if layout.rail.width > 0 {
             zones.push((area(layout.rail), Zone::Rail));
         }
-        if panel.width > 0 {
+        if let Some((from, gap)) = crate::paint::panel_gap(layout) {
             let rect = Rect {
-                left: panel_right,
-                width: space,
+                left: from as f32,
+                width: gap as f32,
                 ..middle
             };
             zones.push((rect, Zone::Grip));
