@@ -14,6 +14,7 @@ use crate::paint::{
     self, Icon, Target,
     drawn::{self, Drawn, Kind, Place},
 };
+use crate::text::{Counted, Phrase};
 
 const HEIGHT: u32 = 900;
 
@@ -505,4 +506,41 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     let row = row.expect("кодировка в списке над строкой статуса");
     assert_eq!(drawn::icon_at(&list, row), Some(Icon::Check));
     assert!(drawn::text(&list, "KOI8-R").is_some());
+}
+
+#[test]
+fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
+    let names = ["carets.txt"];
+    let (_dir, mut app, _events) = project(1400, &names, &names, "one two\nthree\nfour\n");
+    let at = |line, column| Cursor { line, column };
+    app.tabs[0].apply(Command::Carets(vec![
+        (at(0, 0), at(0, 3)),
+        (at(2, 1), at(2, 4)),
+    ]));
+    app.focused = true;
+    let (_, list) = frame(&mut app);
+    let text = Place::from(layout(screen(&app), app.split).pane);
+    let rects = |name: &str| -> Vec<Place> {
+        let color = color(&app, name);
+        (list.iter())
+            .filter(|drawn| drawn.kind == Kind::Rect && drawn.color == color)
+            .map(|drawn| drawn.place)
+            .filter(|place| place.within(&text))
+            .collect()
+    };
+    let (carets, selections) = (rects("cursor"), rects("selection"));
+    // Черта строки главного курсора у края области и отметка на полосе прокрутки - не курсоры.
+    let carets: Vec<_> = (carets.into_iter())
+        .filter(|place| place.left > text.left && place.width() < 4.0)
+        .collect();
+    assert_eq!(carets.len(), 2, "курсор у каждого");
+    assert!(carets[0].top < carets[1].top);
+    assert_eq!(selections.len(), 2, "выделение у каждого");
+    for (caret, selection) in carets.iter().zip(&selections) {
+        assert_eq!((caret.top, caret.left), (selection.top, selection.right));
+    }
+    let count = Phrase::Count(Counted::Carets, 2).to_string();
+    let counted =
+        (list.iter()).any(|drawn| matches!(&drawn.kind, Kind::Text { text, .. } if *text == count));
+    assert!(counted, "в строке статуса - число курсоров");
 }

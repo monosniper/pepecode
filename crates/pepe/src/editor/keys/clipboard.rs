@@ -1,6 +1,6 @@
 //! Обмен с буфером обмена: Ctrl+C, Ctrl+X, Ctrl+V, копирование строки и ответ на вставку.
 
-use pepe_core::{Command, Editor, Motion};
+use pepe_core::{Command, Editor};
 
 use crate::text::{Phrase, Text, t};
 use crate::{
@@ -18,7 +18,7 @@ impl App {
         let (Some(clipboard), Some(editor)) = (&self.clipboard, self.tabs.shown()) else {
             return;
         };
-        match exchange(letter, self.pasting.is_some(), editor.selection().is_some()) {
+        match exchange(letter, self.pasting.is_some(), editor.has_selection()) {
             Exchange::Paste if !self.editable() => {
                 self.say(t(Text::PasteNotEditable).into());
             }
@@ -34,8 +34,9 @@ impl App {
                     clipboard.copy(text);
                     self.line_copy = None;
                 }
+                // Курсоры без выделения ничего не стирают.
                 if cut {
-                    self.apply_silently(Command::Delete(Motion::Left), Follow::Reveal);
+                    self.apply_silently(Command::Insert(String::new()), Follow::Reveal);
                 }
             }
             Exchange::Line { cut: true } if !self.editable() => {
@@ -50,13 +51,16 @@ impl App {
         }
     }
 
-    /// Строка курсора `text` уже в буфере обмена: она помечается строчной копией и при `cut`
-    /// удаляется, иначе выделяется.
+    /// Строки курсоров `text` уже в буфере обмена: они помечаются строчной копией и при `cut`
+    /// удаляются, иначе строка единственного курсора выделяется.
     pub(super) fn copy_line(&mut self, text: String, cut: bool) {
         self.line_copy = Some(text);
         match (cut, self.tabs.shown()) {
             (true, _) => self.apply_silently(Command::CutLine, Follow::Reveal),
-            (false, Some(editor)) => self.select_line(editor.cursor().line),
+            (false, Some(editor)) if editor.caret_count() == 1 => {
+                self.select_line(editor.cursor().line)
+            }
+            (false, Some(_)) => {}
             (false, None) => {}
         }
     }
@@ -145,6 +149,22 @@ pub(crate) fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
 mod tests {
     use super::*;
     use crate::app::tests::{text, with_tab};
+    use pepe_core::Motion;
+
+    #[test]
+    fn lines_of_every_caret_are_cut_and_pasted_back_one_per_caret() {
+        let (mut app, _events) = with_tab("lines.txt", "1\n2\n3\n4");
+        let at = |line| pepe_core::Cursor { line, column: 0 };
+        app.apply_silently(
+            Command::Carets(vec![(at(0), at(0)), (at(2), at(2))]),
+            Follow::Stay,
+        );
+        app.copy_line(app.tabs.list[0].line_text(), true);
+        assert_eq!(text(&app), "2\n4");
+        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
+        app.pasted(Ok(Some("1\n3\n".into())));
+        assert_eq!(text(&app), "1\n2\n3\n4");
+    }
 
     #[test]
     fn paste_after_edit_is_dropped() {

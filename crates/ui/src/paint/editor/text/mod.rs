@@ -201,7 +201,18 @@ impl Painter {
             .collect();
         lines.dedup();
         let mut shown = Vec::with_capacity(lines.len());
-        let cursor = editor.cursor();
+        // Курсоры и выделения, задевающие видимые строки.
+        let seen = lines.first().copied().unwrap_or(0)..=lines.last().copied().unwrap_or(0);
+        let (mut carets, mut selected) = (Vec::new(), Vec::new());
+        for (cursor, anchor) in editor.carets() {
+            let (start, end) = (cursor.min(anchor), cursor.max(anchor));
+            if seen.contains(&cursor.line) {
+                carets.push(cursor);
+            }
+            if start != end && start.line <= *seen.end() && end.line >= *seen.start() {
+                selected.push((start, end));
+            }
+        }
         let gutter = gutter_width(digits, scale, cell);
         // Сдвиг текста влево в целых пикселях и видимые ячейки строки: от `start` до `end`.
         let shift = (editor.left() as f32 * cell).round();
@@ -268,7 +279,8 @@ impl Painter {
                 let (left, right) = plate_span(&at, &more, scale);
                 spots.push((line(left, right), Target::Plate(index)));
             }
-            backgrounds(canvas, &at, (editor, decor), (&theme, plate_lit), scale);
+            let under = (editor, decor, &selected[..]);
+            backgrounds(canvas, &at, under, (&theme, plate_lit), scale);
             let origin = at.gutter - shift + row.from_cell as f32 * cell;
             // Участки цветов считаются в байтах от начала строки, глифы - от начала окна.
             let spans = match (&row.painted, tinted) {
@@ -303,7 +315,8 @@ impl Painter {
                 draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
             }
             let laid = row.from..row.from + row.text.stops.len();
-            if caret && cursor.line == index && laid.contains(&cursor.column) {
+            let here = carets.iter().filter(|cursor| cursor.line == index);
+            for cursor in here.filter(|cursor| caret && laid.contains(&cursor.column)) {
                 let left = at.stop(cursor.column);
                 let thick = (CURSOR_WIDTH * scale).round().max(1.0);
                 canvas.fill(left, left + thick, at.top, line_height, theme.cursor);

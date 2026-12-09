@@ -3,13 +3,14 @@
 use crate::app::SearchEvent;
 use std::sync::Arc;
 
-use pepe_core::{Cursor, Query};
+use pepe_core::{Command, Cursor, Query};
 
 use super::Ask;
 use crate::paint;
 use crate::{
     app::{App, Event},
     chrome::status::Work,
+    editor::commands::Follow,
 };
 
 impl App {
@@ -59,6 +60,33 @@ impl App {
         let (line, start, end) = self.find.found[index];
         let at = |column| Cursor { line, column };
         self.reach(at(start), Some(at(end)));
+    }
+
+    /// Alt+Enter в строке поиска: курсоры с выделением на все найденные, главный - на
+    /// ближайшем от курсора; строка поиска закрывается.
+    pub(super) fn select_found(&mut self) {
+        let (Some(editor), false) = (self.tabs.shown(), self.find.found.is_empty()) else {
+            return;
+        };
+        let found = Arc::clone(&self.find.found);
+        let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
+        let main = next(&found, (at.line, at.column), 0);
+        let spot = |&(line, start, end): &(usize, usize, usize)| {
+            (
+                Cursor {
+                    line,
+                    column: start,
+                },
+                Cursor { line, column: end },
+            )
+        };
+        let mut spots: Vec<_> = (found.iter().enumerate())
+            .filter(|&(index, _)| index != main)
+            .map(|(_, place)| spot(place))
+            .collect();
+        spots.push(spot(&found[main]));
+        self.dismiss();
+        self.apply_silently(Command::Carets(spots), Follow::Reveal);
     }
 
     /// Нажатие в окошке поиска по файлу: кнопки ведут к предыдущему и следующему найденному
@@ -121,6 +149,26 @@ mod tests {
         assert_eq!(app.tabs[0].cursor().line, 3);
         app.travel(true);
         assert_eq!(app.tabs[0].cursor().line, 0);
+    }
+
+    #[test]
+    fn alt_enter_puts_a_caret_on_every_match_and_closes_the_search() {
+        let (mut app, _events) = crate::app::tests::with_tab("every.txt", "foo\nx foo\nfoo");
+        app.apply_silently(
+            Command::Place {
+                cursor: Cursor { line: 1, column: 0 },
+                select: false,
+            },
+            Follow::Stay,
+        );
+        app.ask(Ask::Find);
+        app.find.found = Arc::new(vec![(0, 0, 3), (1, 2, 5), (2, 0, 3)]);
+        app.select_found();
+        assert!(app.find.prompt().is_none());
+        let editor = &app.tabs[0];
+        assert_eq!(editor.caret_count(), 3);
+        assert_eq!(editor.selected_text().as_deref(), Some("foo\nfoo\nfoo"));
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 5 });
     }
 
     #[test]

@@ -220,6 +220,9 @@ impl App {
                 return self.typed_setting();
             }
             Key::Named(NamedKey::Escape) => return self.dismiss(),
+            Key::Named(NamedKey::Enter) if prompt.ask == Ask::Find && modifiers.alt_key() => {
+                return self.select_found();
+            }
             // Удержание Enter не запускает поиск по проекту раз за разом.
             Key::Named(NamedKey::Enter) if listed || !repeat || prompt.ask == Ask::Find => {
                 return self.submit(modifiers.shift_key());
