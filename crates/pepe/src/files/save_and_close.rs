@@ -1,8 +1,9 @@
 //! Порядок записи файлов и закрытия окна: правки не теряются молча.
 
+use crate::text::{Text, t};
 use std::path::PathBuf;
 
-const CLOSING: &str = "окно закроется, когда файлы запишутся";
+const CLOSING: &str = t(Text::WindowClosesAfterSave);
 
 /// Какие файлы писать: `None` - все с несохранёнными правками.
 pub(crate) type Scope = Option<Vec<PathBuf>>;

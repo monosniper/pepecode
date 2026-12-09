@@ -14,6 +14,7 @@ use std::{
 use pepe_core::Snapshot;
 
 use crate::infra::proxy::Proxy;
+use crate::text::Phrase;
 
 /// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
 pub type Stamp = (Option<SystemTime>, u64);
@@ -77,7 +78,13 @@ fn save(job: &Job) -> Result<u64, Refused> {
     }
 
     write(&job.snapshot).map(|()| job.state).map_err(|error| {
-        Refused::Failed(format!("не удалось сохранить {}: {error}", path.display()))
+        Refused::Failed(
+            Phrase::NotSaved {
+                path: &path.display(),
+                error: &error,
+            }
+            .to_string(),
+        )
     })
 }
 

@@ -10,6 +10,7 @@ use std::{
 use pepe_core::Buffer;
 use winit::{event_loop::ActiveEventLoop, keyboard::Key};
 
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     chrome::modal::Act,
@@ -334,7 +335,13 @@ impl App {
                 if let Some(stamp) = stamp {
                     self.file_ops.stamps.insert(path.clone(), stamp);
                 }
-                self.fail(format!("{}: не прочитан: {error}", path.display()));
+                self.fail(
+                    Phrase::NotRead {
+                        path: &path.display(),
+                        error: &error,
+                    }
+                    .to_string(),
+                );
             }
             _ => {}
         }
@@ -408,32 +415,36 @@ impl App {
 fn ask(disk: Disk, dirty: bool, name: String) -> Question {
     match (disk, dirty) {
         (Disk::Changed, dirty) => Question {
-            title: "Файл изменён на диске",
+            title: t(Text::FileChangedOnDisk),
             name,
             text: if dirty {
-                "изменён на диске, а во вкладке несохранённые правки: взять текст с диска или записать свой поверх."
+                t(Text::ChangedWithEdits)
             } else {
-                "изменён на диске, правок во вкладке нет."
+                t(Text::ChangedNoEdits)
             },
-            buttons: &[
-                ("Записать мои", Role::Quiet),
-                ("Взять с диска", Role::Primary),
-            ],
+            buttons: const {
+                &[
+                    (t(Text::WriteMine), Role::Quiet),
+                    (t(Text::TakeFromDisk), Role::Primary),
+                ]
+            },
         },
         (Disk::Deleted, true) => Question {
-            title: "Файл удалён с диска",
+            title: t(Text::FileDeletedFromDisk),
             name,
-            text: "удалён с диска, а во вкладке несохранённые правки: закрыть её без них или сохранить файл заново.",
-            buttons: &[
-                ("Сохранить заново", Role::Quiet),
-                ("Закрыть вкладку", Role::Primary),
-            ],
+            text: t(Text::DeletedWithEdits),
+            buttons: const {
+                &[
+                    (t(Text::SaveAgain), Role::Quiet),
+                    (t(Text::CloseTab), Role::Primary),
+                ]
+            },
         },
         (Disk::Deleted, false) => Question {
-            title: "Файл удалён с диска",
+            title: t(Text::FileDeletedFromDisk),
             name,
-            text: "удалён с диска, вкладка закроется.",
-            buttons: &[("Закрыть вкладку", Role::Primary)],
+            text: t(Text::DeletedTabCloses),
+            buttons: const { &[(t(Text::CloseTab), Role::Primary)] },
         },
     }
 }

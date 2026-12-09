@@ -9,6 +9,7 @@ use std::{
 };
 
 use crate::infra::util::name;
+use crate::text::{Phrase, Text, t};
 use crate::{app::App, files::file_ops::Filed};
 
 /// Отпечаток файла или папки со всем содержимым: последняя правка, число путей, байты.
@@ -75,7 +76,7 @@ impl App {
     pub(crate) fn undo_files(&mut self, back: bool) {
         let history = &mut self.file_ops.history;
         if history.busy {
-            return self.say("прошлая отмена ещё идёт".into());
+            return self.say(t(Text::UndoBusy).into());
         }
         let stack = match back {
             true => &mut history.undo,
@@ -83,8 +84,8 @@ impl App {
         };
         let Some(record) = stack.pop() else {
             return self.say(match back {
-                true => "в дереве отменять нечего".into(),
-                false => "в дереве повторять нечего".into(),
+                true => t(Text::NothingToUndo).into(),
+                false => t(Text::NothingToRedo).into(),
             });
         };
         let dirty = record.steps.iter().find_map(|step| match step {
@@ -95,9 +96,7 @@ impl App {
         });
         if let Some(dirty) = dirty {
             stack.push(record);
-            return self.say(format!(
-                "в \"{dirty}\" несохранённые правки: сначала сохраните или закройте вкладку"
-            ));
+            return self.say(Phrase::UnsavedIn(&dirty).to_string());
         }
         history.busy = true;
         self.file(move || Ok(Filed::Undone(run(record, back))));
@@ -128,14 +127,17 @@ impl App {
                 steps: ran.inverse,
             });
         }
-        let done = if ran.back {
-            "отменено"
-        } else {
-            "повторено"
-        };
+        let back = ran.back;
         match ran.failed {
-            Some(reason) => self.fail(format!("не {done}: {what}: {reason}")),
-            None => self.say(format!("{done}: {what}")),
+            Some(reason) => self.fail(
+                Phrase::NotDone {
+                    back,
+                    what: &what,
+                    reason: &reason,
+                }
+                .to_string(),
+            ),
+            None => self.say(Phrase::Done { back, what: &what }.to_string()),
         }
     }
 }
@@ -176,10 +178,10 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
     match step {
         Step::Move { from, to } => {
             if !exists(from) {
-                return Err(format!("{} уже не на месте", name(from)));
+                return Err(Phrase::NotInPlace(&name(from)).to_string());
             }
             if exists(to) {
-                return Err(format!("место {} уже занято", name(to)));
+                return Err(Phrase::PlaceTaken(&name(to)).to_string());
             }
             crate::files::file_moves::move_one(from, to)
                 .map_err(|error| format!("{}: {error}", name(from)))?;
@@ -198,10 +200,10 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
         }
         Step::Trash { path, mark: was } => {
             if !exists(path) {
-                return Err(format!("{} уже нет", name(path)));
+                return Err(Phrase::Gone(&name(path)).to_string());
             }
             if mark(path) != *was {
-                return Err(format!("{} изменён с тех пор", name(path)));
+                return Err(Phrase::ChangedSince(&name(path)).to_string());
             }
             let uri = crate::platform::trash(path)?;
             let inverse = uri.map(|uri| Step::Restore {
@@ -213,10 +215,10 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
         }
         Step::Restore { path, uri } => {
             if exists(path) {
-                return Err(format!("место {} уже занято", name(path)));
+                return Err(Phrase::PlaceTaken(&name(path)).to_string());
             }
             crate::platform::restore(uri)
-                .map_err(|_| format!("{} в корзине уже нет", name(path)))?;
+                .map_err(|_| Phrase::NotInTrash(&name(path)).to_string())?;
             let inverse = Step::Trash {
                 path: path.clone(),
                 mark: mark(path),
@@ -245,10 +247,18 @@ pub(crate) fn mark(path: &Path) -> Option<Mark> {
 }
 
 /// Название действия над парами путей для строки статуса.
-pub(crate) fn about(verb: &str, pairs: &[(PathBuf, PathBuf)]) -> String {
+pub(crate) fn about(act: Text, pairs: &[(PathBuf, PathBuf)]) -> String {
     match pairs {
-        [(from, _)] => format!("{verb} {}", name(from)),
-        _ => format!("{verb}: {}", pairs.len()),
+        [(from, _)] => Phrase::Act {
+            act,
+            name: &name(from),
+        }
+        .to_string(),
+        _ => Phrase::ActCount {
+            act,
+            count: pairs.len(),
+        }
+        .to_string(),
     }
 }
 
