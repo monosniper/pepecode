@@ -2,6 +2,7 @@
 //! и вкладок.
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -262,23 +263,27 @@ pub struct Resume {
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
 pub(crate) struct Session {
     /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
-    pub(crate) session_read: bool,
+    pub(super) session_read: bool,
     /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
-    pub(crate) written: Vec<(PathBuf, Vec<u8>)>,
-    pub(crate) kept_at: Instant,
+    pub(super) written: Vec<(PathBuf, Vec<u8>)>,
+    pub(super) kept_at: Instant,
     /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
-    pub(crate) keep_due: bool,
+    pub(super) keep_due: bool,
     /// С прошлой проверки были события, кроме кадра: окно или сеанс могли измениться.
-    pub(crate) touched: bool,
+    pub(super) touched: bool,
     /// Недавние проекты на стартовом экране: каталог и его подпись.
-    pub(crate) recent: Vec<(PathBuf, String)>,
+    pub(super) recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
-    pub(crate) picked: usize,
-    pub(crate) chooser: Chooser,
+    pub(super) picked: usize,
+    pub(super) chooser: Chooser,
     /// Показан диалог выбора папки: второй не открывается.
-    pub(crate) choosing: bool,
+    pub(super) choosing: bool,
     /// Поток последней записи окна, сеанса и недавних проектов.
-    pub(crate) writer: Option<thread::JoinHandle<()>>,
+    pub(super) writer: Option<thread::JoinHandle<()>>,
+    /// Каталог восстановления всех проектов: аварийное сохранение.
+    pub(super) rescue_home: Option<PathBuf>,
+    /// Восстановленный текст файлов, ждущих своей вкладки.
+    pub(super) rescued: HashMap<PathBuf, String>,
 }
 
 impl Default for Session {
@@ -294,7 +299,45 @@ impl Default for Session {
             chooser: Chooser::default(),
             choosing: false,
             writer: None,
+            rescue_home: crate::platform::state().map(|state| state.join("recovery")),
+            rescued: HashMap::new(),
         }
+    }
+}
+
+impl Session {
+    /// Были события, кроме кадра: окно или сеанс могли измениться.
+    pub(crate) fn touch(&mut self) {
+        self.touched = true;
+    }
+
+    /// Срок отложенной проверки состояния окна и сеанса.
+    pub(crate) fn keep_due(&self) -> Option<Instant> {
+        self.keep_due.then(|| self.kept_at + KEEP)
+    }
+
+    /// Прочитан список недавних проектов.
+    pub(crate) fn recent_read(&mut self, recent: Vec<(PathBuf, String)>) {
+        self.recent = recent;
+    }
+
+    /// Недавние проекты: каталог и его подпись.
+    pub(crate) fn recent(&self) -> &[(PathBuf, String)] {
+        &self.recent
+    }
+
+    /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
+    pub(crate) fn picked(&self) -> usize {
+        self.picked
+    }
+
+    pub(crate) fn pick(&mut self, row: usize) {
+        self.picked = row;
+    }
+
+    /// Окно закрывается: диалог выбора папки закрывается с ним.
+    pub(crate) fn close_chooser(&mut self) {
+        self.chooser.close();
     }
 }
 

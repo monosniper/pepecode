@@ -242,8 +242,12 @@ impl App {
             self.painter.marks(&mut pane, scale, editor, &shown_decor);
         }
         if welcome {
-            self.painter
-                .welcome(&mut pane, scale, &self.session.recent, self.session.picked);
+            self.painter.welcome(
+                &mut pane,
+                scale,
+                self.session.recent(),
+                self.session.picked(),
+            );
         } else if self.tabs.list.is_empty() {
             self.painter.empty_editor(&mut pane, scale);
         }

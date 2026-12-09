@@ -195,7 +195,7 @@ impl App {
         let root = self.files.tree().root();
         let recent = self
             .session
-            .recent
+            .recent()
             .iter()
             .filter(|(path, _)| path != root)
             .take(FEW);
@@ -244,11 +244,11 @@ impl App {
             ) => index,
             _ => return,
         };
-        let Some((root, _)) = self.session.recent.get(index) else {
+        let Some((root, _)) = self.session.recent().get(index) else {
             return;
         };
         let kind = Kind::Recent(root.clone());
-        self.session.picked = index + 1;
+        self.session.pick(index + 1);
         let rows = vec![Item::plain(FORGET, "Delete")];
         let at = (self.mouse.window.x, self.mouse.window.y);
         self.show_menu(Menu::new(at, rows, kind).over_window());

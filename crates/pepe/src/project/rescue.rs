@@ -11,7 +11,11 @@ use crate::project::rescue_files::{self, Rescued};
 impl App {
     /// Каталог восстановления открытого проекта.
     fn rescue_dir(&self) -> Option<PathBuf> {
-        let home = self.rescue_home.as_ref().filter(|_| self.has_project())?;
+        let home = self
+            .session
+            .rescue_home
+            .as_ref()
+            .filter(|_| self.has_project())?;
 
         Some(home.join(crate::project::session::session_name(
             self.files.tree().root(),
@@ -60,7 +64,7 @@ impl App {
     /// до записи файла.
     pub(crate) fn restore(&mut self, found: Vec<Rescued>) {
         for Rescued { path, text } in found {
-            self.rescued.insert(path.clone(), text);
+            self.session.rescued.insert(path.clone(), text);
             match self.tab_of(&path) {
                 Some(index) => self.put_rescued(index),
                 None => self.open_file(path),
@@ -71,7 +75,7 @@ impl App {
     /// Вкладка `index` открыта: ждущий её восстановленный текст встаёт вместо прочитанного.
     pub(crate) fn put_rescued(&mut self, index: usize) {
         let editor = &mut self.tabs[index];
-        let Some(text) = self.rescued.remove(editor.buffer().path()) else {
+        let Some(text) = self.session.rescued.remove(editor.buffer().path()) else {
             return;
         };
         if !editor.buffer().is_supported() {
@@ -127,7 +131,7 @@ mod tests {
         app.tabs.push(pepe_core::Editor::new(
             pepe_core::Buffer::open(&path).unwrap(),
         ));
-        app.rescue_home = Some(home.join("recovery"));
+        app.session.rescue_home = Some(home.join("recovery"));
         app.files.open_project(home.to_path_buf());
         app.tabs[0].apply(Command::Insert("правка ".into()));
         assert!(app.boundary(|_| panic!("обработчик упал")));
@@ -145,6 +149,6 @@ mod tests {
         app.restore(found);
         assert_eq!(crate::app::tests::text(&app), "правка диск");
         assert!(app.tabs[0].is_dirty());
-        assert!(app.rescued.is_empty());
+        assert!(app.session.rescued.is_empty());
     }
 }

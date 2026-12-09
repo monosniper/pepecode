@@ -142,10 +142,6 @@ pub(crate) struct App {
     pub(crate) error: Option<Box<dyn Error>>,
     /// Паники обработчиков событий подряд.
     pub(crate) fuse: crate::infra::guard::Fuse,
-    /// Каталог восстановления всех проектов: аварийное сохранение.
-    pub(crate) rescue_home: Option<PathBuf>,
-    /// Восстановленный текст файлов, ждущих своей вкладки.
-    pub(crate) rescued: HashMap<PathBuf, String>,
 }
 
 impl App {
@@ -210,8 +206,6 @@ impl App {
             proxy,
             error: None,
             fuse: Default::default(),
-            rescue_home: crate::platform::state().map(|state| state.join("recovery")),
-            rescued: HashMap::new(),
         };
         app.painter.set_theme(app.settings.theme);
         app.painter.set_code_zoom(app.settings.code_zoom());

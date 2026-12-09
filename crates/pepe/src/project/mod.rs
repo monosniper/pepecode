@@ -4,6 +4,7 @@
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
 pub(crate) mod session;
+pub(crate) mod welcome;
 
 use std::{
     env, fs, io,

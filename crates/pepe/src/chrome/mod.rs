@@ -7,4 +7,3 @@ pub(crate) mod settings;
 pub(crate) mod settings_dialog;
 pub(crate) mod status;
 pub(crate) mod toggle_buttons;
-pub(crate) mod welcome;

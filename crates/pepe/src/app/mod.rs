@@ -197,7 +197,7 @@ impl App {
     }
 
     fn on_user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
-        self.session.touched = true;
+        self.session.touch();
         let done = finished(&event);
         if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
@@ -214,7 +214,7 @@ impl App {
                 return self.fail(message);
             }
             Event::Pasted(pasted) => return self.pasted(pasted),
-            Event::Recent(recent) => self.session.recent = recent,
+            Event::Recent(recent) => self.session.recent_read(recent),
             Event::Chosen(chosen) => return self.chosen(chosen),
             Event::Found(id, found) => return self.found(id, found),
             Event::Ranked(id, files) => return self.ranked(id, files),
@@ -302,7 +302,7 @@ impl App {
     }
 
     fn on_exiting(&mut self) {
-        self.session.chooser.close();
+        self.session.close_chooser();
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }
@@ -324,10 +324,7 @@ impl App {
     fn on_about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.keep(session::Keep::Later);
         // Отложенная проверка состояния будит цикл один раз, когда выйдет её срок.
-        let due = self
-            .session
-            .keep_due
-            .then(|| self.session.kept_at + session::KEEP);
+        let due = self.session.keep_due();
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
         self.busy.since = match self.busy.is_empty() {
@@ -372,7 +369,9 @@ impl App {
     }
 
     fn on_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        self.session.touched |= event != WindowEvent::RedrawRequested;
+        if event != WindowEvent::RedrawRequested {
+            self.session.touch();
+        }
         // Нажатие клавиши или кнопки и колесо гасят подсказку о переходе.
         let pressed = match &event {
             WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed,
