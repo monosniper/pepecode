@@ -2,10 +2,13 @@
 //! команды и их применение, отмена.
 
 use std::{
+    cell::Cell,
     ops::Range,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
+
+use ropey::Rope;
 
 use crate::{
     buffer::{Buffer, Cursor, Snapshot},
@@ -163,6 +166,12 @@ pub struct Editor {
     redo: Vec<Edit>,
     /// Состояние, записанное на диск.
     saved: u64,
+    /// Текст на диске; `None` - неизвестен, тогда правки есть при любом другом состоянии.
+    written: Option<Rope>,
+    /// Последний снимок для записи и его состояние: им станет `written`, когда запись ответит.
+    taken: Option<(u64, Rope)>,
+    /// Итог сравнения с `written` для состояния.
+    compared: Cell<Option<(u64, bool)>>,
     /// Последней командой был набор текста: следующий набранный символ продолжает ту же правку.
     typing: bool,
     /// Свёрнутое по порядку, без пересечений.
@@ -174,7 +183,6 @@ impl Editor {
         let start = Cursor { line: 0, column: 0 };
 
         Self {
-            buffer,
             top: 0.0,
             left: 0.0,
             cursor: start,
@@ -183,8 +191,12 @@ impl Editor {
             undo: Vec::new(),
             redo: Vec::new(),
             saved: 0,
+            written: Some(buffer.text.clone()),
+            taken: None,
+            compared: Cell::new(None),
             typing: false,
             folds: Vec::new(),
+            buffer,
         }
     }
 
@@ -195,6 +207,8 @@ impl Editor {
     fn reload(&mut self, buffer: Buffer) {
         self.buffer = buffer;
         (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
+        (self.written, self.taken) = (Some(self.buffer.text.clone()), None);
+        self.compared.set(None);
         let cursor = self.clamp(self.cursor);
         (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
         self.folds.clear();
@@ -293,7 +307,18 @@ impl Editor {
 
     /// Отличается ли текст от записанного на диск.
     pub fn is_dirty(&self) -> bool {
-        self.state() != self.saved
+        let state = self.state();
+        if state == self.saved {
+            return false;
+        }
+        if let Some((_, dirty)) = self.compared.get().filter(|&(known, _)| known == state) {
+            return dirty;
+        }
+        // Сравнение `Rope` - сначала длина в байтах, потом куски.
+        let dirty = self.written.as_ref() != Some(&self.buffer.text);
+        self.compared.set(Some((state, dirty)));
+
+        dirty
     }
 
     /// Состояние текста: меняется с каждой правкой и возвращается к прежнему при её отмене.
@@ -305,6 +330,7 @@ impl Editor {
     /// правку, и состояние снимка остаётся в стопке отмены, чтобы ответ записи его узнал.
     pub fn snapshot(&mut self) -> Snapshot {
         self.typing = false;
+        self.taken = Some((self.state(), self.buffer.text.clone()));
 
         self.buffer.snapshot()
     }
@@ -342,7 +368,7 @@ impl Editor {
             }
             Command::Append(text) => return self.append(&text),
             Command::Saved(state) if !self.knows(state) => return false,
-            Command::Saved(state) => return std::mem::replace(&mut self.saved, state) != state,
+            Command::Saved(state) => return self.saved(state),
             // Дальше - всё, что меняет курсор или текст: оно проходит общий хвост ниже.
             Command::Fold(head, last) => self.fold(head, last),
             Command::Tall { head, last, rows } => self.tall(head, last, rows),
@@ -756,6 +782,18 @@ impl Editor {
         }
 
         text
+    }
+
+    /// Записано состояние `state`; возвращает, сменилось ли записанное.
+    fn saved(&mut self, state: u64) -> bool {
+        self.written = match self.taken.take() {
+            Some((taken, text)) if taken == state => Some(text),
+            _ if state == self.state() => Some(self.buffer.text.clone()),
+            _ => None,
+        };
+        self.compared.set(None);
+
+        std::mem::replace(&mut self.saved, state) != state
     }
 
     /// Было ли у этого текста состояние `state`: исходное или после одной из правок в стопках.
@@ -1839,6 +1877,59 @@ mod tests {
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "а");
         assert!(!editor.is_dirty());
+    }
+
+    #[test]
+    fn text_back_to_the_written_one_is_clean() {
+        let mut editor = Editor::new(buffer("typed-erased", "текст"));
+        editor.apply(Command::Type("а".into()));
+        assert!(editor.is_dirty());
+        editor.apply(Command::Delete(Motion::Left));
+        assert_eq!(text(&editor), "текст");
+        assert!(!editor.is_dirty());
+        editor.apply(Command::Type("б".into()));
+        editor.apply(Command::Undo);
+        assert!(!editor.is_dirty());
+    }
+
+    #[test]
+    fn same_length_other_text_is_dirty() {
+        let mut editor = Editor::new(buffer("same-length", "ab"));
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Insert("ba".into()));
+
+        assert_eq!(text(&editor), "ba");
+        assert!(editor.is_dirty());
+    }
+
+    #[test]
+    fn written_snapshot_becomes_the_text_on_disk() {
+        let mut editor = Editor::new(buffer("written", ""));
+        editor.apply(Command::Type("а".into()));
+        let state = editor.state();
+        editor.snapshot();
+        editor.apply(Command::Type("б".into()));
+        editor.apply(Command::Saved(state));
+        assert!(editor.is_dirty());
+        editor.apply(Command::Delete(Motion::Left));
+        assert!(
+            !editor.is_dirty(),
+            "текст снова совпал с записанным снимком"
+        );
+        editor.apply(Command::Delete(Motion::Left));
+        assert!(editor.is_dirty());
+    }
+
+    #[test]
+    fn comparison_is_cached_for_the_state() {
+        let mut editor = Editor::new(buffer("big", &"строка\n".repeat(100_000)));
+        editor.apply(Command::Type("а".into()));
+        editor.apply(Command::Delete(Motion::Left));
+        editor.apply(Command::Type("б".into()));
+        assert!(editor.is_dirty());
+        // Записанный текст подменён на текущий: признак берётся из кэша, без нового сравнения.
+        editor.written = Some(editor.buffer.text.clone());
+        assert!(editor.is_dirty());
     }
 
     #[test]
