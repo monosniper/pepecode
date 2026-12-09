@@ -10,6 +10,7 @@ use crate::paint::{
     },
     size,
 };
+use crate::text::{Phrase, Text, t};
 
 /// Окно поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, строка
 /// запроса, отступ списка, строка списка и промежуток между строками, наибольшее число строк.
@@ -176,7 +177,16 @@ impl Painter {
             width: width - 2.0 * pad,
             height: size(FIELD, scale),
         };
-        let status = self.measure(Face::Small, "99 999 совпадений · 9 999 файлов", scale);
+        let status = self.measure(
+            Face::Small,
+            Phrase::MatchesInFiles {
+                matches: 99_999,
+                more: true,
+                files: 9_999,
+            }
+            .to_string(),
+            scale,
+        );
         let text_left = field.left + 32.0 * scale;
         let text = (
             text_left,
@@ -307,7 +317,7 @@ impl Painter {
             canvas,
             scale,
             Face::Label,
-            "Найти файл",
+            t(Text::FindFile),
             (x, top),
             theme.text,
         );
@@ -380,7 +390,10 @@ impl Painter {
             canvas,
             scale,
             frame.foot,
-            &[("Enter", "открыть"), ("Shift+Enter", "в соседней панели")],
+            &[
+                ("Enter", t(Text::Open)),
+                ("Shift+Enter", t(Text::InOtherPane)),
+            ],
             view.total,
         );
     }
@@ -412,7 +425,7 @@ impl Painter {
         let head = size(HEAD, scale);
         let x = rect.left + 16.0 * scale;
         let top = Face::Title.centered(rect.top, head, scale);
-        let title = "Поиск по проекту";
+        let title = t(Text::ProjectSearch);
         let wrote = self.write(canvas, scale, Face::Title, title, (x, top), theme.text);
         self.kbd(
             canvas,
@@ -486,7 +499,7 @@ impl Painter {
             let line = format!(":{line}");
             let top = Face::Small.centered(head.top, head.height, scale);
             self.write(canvas, scale, Face::Small, &line, (x, top), theme.dim);
-            let note = "правки сохраняются в файл";
+            let note = t(Text::EditsSaveToFile);
             let width = self.measure(Face::Caption, note, scale);
             let top = Face::Caption.centered(head.top, head.height, scale);
             let at = (head.right() - 12.0 * scale - width, top);
@@ -587,7 +600,10 @@ impl Painter {
             canvas,
             scale,
             frame.foot,
-            &[("Enter", "открыть"), ("Shift+Enter", "в соседней панели")],
+            &[
+                ("Enter", t(Text::Open)),
+                ("Shift+Enter", t(Text::InOtherPane)),
+            ],
             aside,
         );
     }
@@ -636,13 +652,13 @@ impl Painter {
             canvas,
             scale,
             Face::Caption,
-            "ничего не найдено, похоже на ",
+            t(Text::NothingFoundLooksLike),
             (x, caption),
             theme.muted,
         );
         let mono = Face::Mono.centered(top, height, scale);
         self.write(canvas, scale, Face::Mono, guess, (x, mono), theme.text);
-        let action = "искать его";
+        let action = t(Text::SearchForIt);
         let width = self.measure(Face::Caption, action, scale)
             + self.kbd_width("Enter", scale)
             + 6.0 * scale;

@@ -15,6 +15,7 @@ use crate::paint::{
         Target, Tip, Under, visible_rows,
     },
 };
+use crate::text::{Phrase, Text, t};
 
 /// Место значка в строке и промежуток после значка или стрелки.
 const ICON: f32 = 16.0;
@@ -28,7 +29,7 @@ const BUTTON: f32 = 24.0;
 pub(in crate::paint) const RAIL: f32 = 30.0;
 const SEGMENT_PAD: f32 = 8.0;
 /// Надпись кнопки настроек в подвале панели.
-const SETTINGS: &str = "Настройки";
+const SETTINGS: &str = t(Text::Settings);
 /// Волосяная черта на раме (`line-hair`): доля `text` из 255.
 const HAIR: u32 = 0x17;
 
@@ -60,7 +61,7 @@ impl Painter {
     ) {
         let more = match count {
             0 | 1 => String::new(),
-            _ => format!("и ещё {}", count - 1),
+            _ => Phrase::AndMore(count - 1).to_string(),
         };
         let canvas = &mut canvas.above(crate::paint::Layer::Over);
         self.chip(
@@ -92,12 +93,17 @@ impl Painter {
         let files = place(rail.top + space);
         let setup = place((rail.top + rail.height).saturating_sub(space + side));
         let buttons = [
-            (files, Icon::Folder, Target::Rail, ("Файлы", "· Alt+1")),
+            (
+                files,
+                Icon::Folder,
+                Target::Rail,
+                (t(Text::Files), "· Alt+1"),
+            ),
             (
                 setup,
                 Icon::Sliders,
                 Target::Footer,
-                ("Настройки", "· Ctrl+,"),
+                (t(Text::Settings), "· Ctrl+,"),
             ),
         ];
         for (rect, icon, target, (name, key)) in buttons {

@@ -8,6 +8,7 @@ use crate::paint::{
     },
     size,
 };
+use crate::text::{Phrase, Text, t};
 
 /// Размеры при масштабе 1 (`pc-search.is-floating`): ширина и высота окошка, поля слева и
 /// справа, отступ от верха и от полосы прокрутки, кнопка-значок, промежуток.
@@ -20,7 +21,7 @@ const AWAY: f32 = 22.0;
 const BUTTON: f32 = 24.0;
 const GAP: f32 = 4.0;
 /// Самый широкий счётчик: место под него не зависит от числа найденного.
-const WIDEST: &str = "Нет совпадений";
+const WIDEST: &str = t(Text::NoMatchesTitle);
 
 /// Кнопки окошка по порядку.
 const BUTTONS: [(FindButton, Icon); 3] = [
@@ -128,7 +129,14 @@ impl Painter {
         let (text, color) = match counter {
             None => (String::new(), theme.dim),
             Some((_, 0)) => (WIDEST.to_owned(), theme.error),
-            Some((Some(at), count)) => (format!("{} из {count}", at + 1), theme.dim),
+            Some((Some(at), count)) => (
+                Phrase::OfTotal {
+                    at: at + 1,
+                    total: count,
+                }
+                .to_string(),
+                theme.dim,
+            ),
             Some((None, count)) => (count.to_string(), theme.dim),
         };
         let (from, room) = parts.counter;

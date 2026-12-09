@@ -9,6 +9,7 @@ use crate::paint::{
     size,
 };
 use crate::picture::Picture;
+use crate::text::Phrase;
 
 /// Страницы PDF для отрисовки.
 pub struct PdfPages<'a> {
@@ -80,7 +81,7 @@ impl Painter {
             let picture = drawn.get(&page).filter(|(drawn, _)| *drawn == width);
             let Some((_, picture)) = picture else {
                 part.fill(left as f32, (left + width) as f32, y as i32, tall, 0xffffff);
-                let page_label = format!("стр. {}", page + 1);
+                let page_label = Phrase::Page(page + 1).to_string();
                 let text_width = self.measure(Face::Small, &page_label, scale);
                 let x = left as f32 + (width as f32 - text_width) / 2.0;
                 let middle = Face::Small.centered(y as i32, tall, scale);

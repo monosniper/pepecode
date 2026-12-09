@@ -6,6 +6,7 @@ use crate::paint::{
     kit::{Area, BADGE, Canvas, Fill, Icon, Role, Size, Solid, Target, visible_rows},
     row_height, size,
 };
+use crate::text::{Text, t};
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
 const MARGIN: f32 = 16.0;
@@ -136,14 +137,14 @@ impl Painter {
             canvas,
             scale,
             Face::Label,
-            "Имя",
+            t(Text::Name),
             (left + pad, head),
             theme.dim,
         );
-        let wide = self.measure(Face::Label, "Размер", scale);
+        let wide = self.measure(Face::Label, t(Text::Size), scale);
         let size_right = right - pad;
         let at = (size_right - wide, head);
-        self.write(canvas, scale, Face::Label, "Размер", at, theme.dim);
+        self.write(canvas, scale, Face::Label, t(Text::Size), at, theme.dim);
         let rule = table + row as i32;
         canvas.fill(
             left + ring as f32,

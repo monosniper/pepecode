@@ -9,6 +9,7 @@ use crate::paint::{
     size,
 };
 use crate::picture::Picture;
+use crate::text::{Text, t};
 
 /// Кнопки масштаба по порядку.
 const ZOOM_BUTTONS: [ZoomButton; 4] = [
@@ -26,7 +27,7 @@ const DOCK_GAP: f32 = 2.0;
 const DOCK_BUTTON: f32 = 24.0;
 const PERCENT: (f32, f32) = (52.0, 28.0);
 const RULE: f32 = 9.0;
-const FIT: &str = "Вписать";
+const FIT: &str = t(Text::Fit);
 /// Кнопка проигрывания: диаметр.
 const PLAY: f32 = 64.0;
 

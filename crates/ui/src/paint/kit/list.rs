@@ -7,6 +7,7 @@
 use super::{Canvas, Ghost, Icon, Size, Target, Tip, blend, hits::Role, labels};
 use crate::paint::{FILL_HOVER, Face, Painter, Rect, draw_tinted, rows_from, size};
 use crate::syntax::Span;
+use crate::text::{Text, t};
 
 /// Доля `accent` поверх поверхности у выбранной строки (`snout-row`).
 const PICKED: u32 = 0x29;
@@ -21,7 +22,7 @@ const TALL_RADIUS: f32 = 6.0;
 const ROW_BUTTON: f32 = 24.0;
 pub(in crate::paint) const ROW_BUTTON_ROOM: f32 = 32.0;
 /// Надпись пустого списка, если место не даёт своей.
-pub(in crate::paint) const NOTHING: &str = "ничего не найдено";
+pub(in crate::paint) const NOTHING: &str = t(Text::NothingFound);
 
 /// Поверхность под списком: от неё считаются подложки строк.
 #[derive(Clone, Copy, Debug, PartialEq)]

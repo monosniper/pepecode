@@ -1,11 +1,12 @@
 //! Цвета интерфейса: встроенные темы и стили подсветки.
 
 use crate::syntax::{SCOPES, TEXT};
+use crate::text::{Text, t};
 
 /// Стили подсветки поверх темы: имя в настройках и строки `вид = #rrggbb` (первая -
 /// `# Подпись`). Пустой - цвета самой темы. Стили из тем Helix сводит `tools/helix-styles.py`.
 pub const STYLES: [(&str, &str); 13] = [
-    ("theme", "# как в теме"),
+    ("theme", ""),
     ("idea", include_str!("../styles/idea.conf")),
     ("darcula", include_str!("../styles/darcula.conf")),
     ("onedark", include_str!("../styles/onedark.conf")),
@@ -26,8 +27,12 @@ pub const STYLES: [(&str, &str); 13] = [
     ("github_light", include_str!("../styles/github_light.conf")),
 ];
 
-/// Подпись стиля - первая строка его текста.
+/// Подпись стиля - первая строка его текста; у пустого - `Text::StyleOfTheme`.
 pub fn label(style: &str) -> &str {
+    if style.is_empty() {
+        return t(Text::StyleOfTheme);
+    }
+
     style
         .lines()
         .next()

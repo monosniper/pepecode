@@ -13,6 +13,7 @@ use crate::paint::{
     },
     size,
 };
+use crate::text::{Phrase, Text, t};
 
 /// Размеры доски при масштабе 1: колонка 680 с полями 24, отступ сверху 48, знак 88, кнопка
 /// 32 через 116 от верха, заголовок списка через 184, строки 52 через 218 (поиска проекта
@@ -27,11 +28,11 @@ const HEADING_TOP: f32 = 184.0;
 const ROWS_TOP: f32 = 218.0;
 const ROW: f32 = 52.0;
 const BOTTOM: f32 = 24.0;
-const OPEN: &str = "Открыть папку";
+const OPEN: &str = t(Text::OpenFolder);
 const OPEN_KEY: &str = "Ctrl+O";
 /// Подсказка крестика недавнего проекта.
 pub(in crate::paint) const FORGET_TIP: Tip = Tip::Button {
-    name: "Убрать из недавних",
+    name: t(Text::ForgetRecent),
     key: "· Delete",
 };
 
@@ -44,8 +45,8 @@ const KEY_ROW_GAP: f32 = 8.0;
 const KEY_COLUMN_GAP: f32 = 24.0;
 /// Сочетания пустого редактора по порядку: пункт, подпись и клавиши.
 const EMPTY_KEYS: [(EmptyItem, &str, &str); 2] = [
-    (EmptyItem::File, "Найти файл", "Ctrl+Shift+N"),
-    (EmptyItem::Grep, "Поиск по проекту", "Ctrl+Shift+F"),
+    (EmptyItem::File, t(Text::FindFile), "Ctrl+Shift+N"),
+    (EmptyItem::Grep, t(Text::ProjectSearch), "Ctrl+Shift+F"),
 ];
 
 /// Левый край текста колонки и верх экрана в области шириной `width`.
@@ -100,7 +101,7 @@ impl Painter {
         let gap = EMPTY_GAP * scale;
         let (row, row_gap) = (size(KEY_ROW, scale), KEY_ROW_GAP * scale);
         let side = size(QUIET_LOGO, scale);
-        let title = "Нет открытых файлов";
+        let title = t(Text::NoOpenFiles);
         let title_height = Face::Title.line(scale) as f32;
         let keys_height = EMPTY_KEYS.len() as f32 * (row as f32 + row_gap) - row_gap;
         let total = side as f32 + gap + title_height + gap + keys_height;
@@ -195,7 +196,7 @@ impl Painter {
             (name_left, name_top),
             theme.text,
         );
-        let version = concat!("версия ", env!("CARGO_PKG_VERSION"));
+        let version = &Phrase::Version(env!("CARGO_PKG_VERSION")).to_string();
         let version_top = top as i32 + (53.0 * scale) as i32;
         self.write(
             canvas,
@@ -236,11 +237,11 @@ impl Painter {
             canvas,
             scale,
             Face::Title,
-            "Недавние проекты",
+            t(Text::RecentProjects),
             (left, heading_top),
             theme.text,
         );
-        let hint = "Enter - открыть";
+        let hint = t(Text::EnterOpens);
         let right = left + (COLUMN - 2.0 * SIDE) * scale;
         let hint_left = right - self.measure(Face::Caption, hint, scale);
         let hint_top = heading_top + (2.0 * scale) as i32;

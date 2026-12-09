@@ -10,5 +10,6 @@ pub mod picture;
 pub mod semantic;
 pub mod syntax;
 pub mod table;
+pub mod text;
 pub mod theme;
 pub mod util;
