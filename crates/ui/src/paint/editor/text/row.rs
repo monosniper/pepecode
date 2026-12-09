@@ -1,0 +1,212 @@
+//! Раскладка строки текста: токены, фон выделения и найденного, подчёркивания, плашка свёрнутого.
+
+use super::{OnScreen, Painted, seek};
+use crate::paint::*;
+use crate::text::Phrase;
+
+/// Раскладывает строку `index`, если разложенное окно не показывает ячеек `cells` в её
+/// нынешнем виде. При сдвиге окно раскладывается с запасом по краям, чтобы следующий сдвиг его
+/// не раскладывал заново, и с ячейки, кратной ширине таба: от неё шейпер считает позиции табов
+/// так же, как от начала строки.
+pub(in crate::paint) fn lay_row(
+    rows: &mut HashMap<usize, Row>,
+    fonts: &mut FontSystem,
+    editor: &Editor,
+    index: usize,
+    (start, end): (usize, usize),
+    scale: f32,
+) {
+    if rows
+        .get(&index)
+        .is_some_and(|row| row.shows(editor, index, start, end))
+    {
+        return;
+    }
+    let buffer = editor.buffer();
+    let margin = if start == 0 { 0 } else { (end - start) / 4 };
+    let aligned = start.saturating_sub(margin) / TAB_WIDTH as usize * TAB_WIDTH as usize;
+    let (from, from_cell) = seek(buffer.line_chunks(index), aligned);
+    let limit = end + margin - from_cell.min(end);
+    let source = buffer.line(index, from..from + limit).into_owned();
+    let number = shape(fonts, &(index + 1).to_string(), scale);
+    let text = shape(fonts, &source, scale);
+    let row = Row {
+        number,
+        text,
+        revision: buffer.revision(),
+        painted: None,
+        source,
+        from,
+        limit,
+        from_cell,
+    };
+    rows.insert(index, row);
+}
+
+/// Кладёт в окно `row` строки `index` её участки `tints` с токенами `tokens` поверх, если там
+/// сложены не они: в кадре наложение считается только после смены текста, цветов или токенов.
+pub(super) fn paint_tokens(
+    row: Option<&mut Row>,
+    buffer: &pepe_core::Buffer,
+    index: usize,
+    tints: &Arc<[crate::syntax::Span]>,
+    tokens: &Arc<[crate::semantic::Token]>,
+) {
+    let Some(row) = row else {
+        return;
+    };
+    let revision = buffer.revision();
+    if (row.painted.as_ref()).is_some_and(|painted| {
+        painted.revision == revision
+            && Arc::ptr_eq(&painted.tints, tints)
+            && Arc::ptr_eq(&painted.tokens, tokens)
+    }) {
+        return;
+    }
+    let run = crate::semantic::on_line(tokens, index);
+    if run.is_empty() {
+        row.painted = None;
+        return;
+    }
+    // Накладывается только разложенное окно строки.
+    let base = buffer.line_byte(index, row.from) as u32;
+    let column = buffer.line_utf16(index, row.from);
+    let spans = crate::semantic::overlay(tints, run, &row.source, base, column);
+    row.painted = Some(Painted {
+        revision,
+        tints: Arc::clone(tints),
+        tokens: Arc::clone(tokens),
+        spans,
+    });
+}
+
+/// Фоны строки под текстом: изменённая строка, плашка свёрнутого (под указателем, `lit`, -
+/// ярче), вхождения поиска, слово-ссылка, выделение.
+pub(in crate::paint) fn backgrounds(
+    canvas: &mut Canvas,
+    at: &OnScreen,
+    (editor, decor): (&Editor, &Decor),
+    (theme, lit): (&Theme, bool),
+    scale: f32,
+) {
+    let (index, top, height) = (at.index, at.top, at.height);
+    let width = canvas.area.width as f32;
+    if index == editor.cursor().line {
+        canvas.fill(0.0, width, top, height, theme.current);
+    }
+    if decor.changed.binary_search(&index).is_ok() {
+        canvas.fill(at.gutter, width, top, height, theme.changed);
+    }
+    // Свёрнутая строка - на плашке от начала текста до подписи о скрытых строках.
+    if let Some(more) = folded_more(editor, index) {
+        let (left, right) = plate_span(at, &more, scale);
+        let fill = if lit { FILL_ACTIVE } else { FILL_SELECTED };
+        let plate = blend(theme.background, theme.text, fill);
+        let inset = crate::paint::size(1.0, scale);
+        canvas.round(
+            (left, right),
+            top + inset as i32,
+            height - 2 * inset,
+            PLATE_PAD * scale,
+            plate,
+        );
+    }
+    let marks = &decor.marks[decor.marks.partition_point(|&(line, ..)| line < index)..];
+    for &(_, from, to) in marks.iter().take_while(|mark| mark.0 == index) {
+        canvas.fill(at.stop(from), at.stop(to), top, height, theme.found);
+    }
+    if let Some((_, from, to)) = decor.link.filter(|link| link.0 == index) {
+        // Слово-ссылка: лёгкий фон и черта под ним.
+        let thick = scale.ceil() as usize;
+        let under = top + height as i32 - 2 * thick as i32;
+        canvas.fill(at.stop(from), at.stop(to), top, height, theme.shown);
+        canvas.fill(at.stop(from), at.stop(to), under, thick, theme.text);
+    }
+    if let Some((from, to)) = editor.selection()
+        && (from.line..=to.line).contains(&index)
+    {
+        let left = match index == from.line {
+            true => at.stop(from.column),
+            false => at.gutter,
+        };
+        // Выделенный перевод строки показан ещё одной ячейкой.
+        let right = match index == to.line {
+            true => at.stop(to.column),
+            false => at.stop(usize::MAX) + at.cell,
+        };
+        canvas.fill(left, right, top, height, theme.selection);
+    }
+}
+
+/// Волны замечаний под строкой; конец за пределом строки - до её конца.
+pub(in crate::paint) fn underlines(
+    canvas: &mut Canvas,
+    at: &OnScreen,
+    problems: &[(usize, usize, usize, bool)],
+    theme: &Theme,
+    scale: f32,
+) {
+    let found = &problems[problems.partition_point(|&(line, ..)| line < at.index)..];
+    for &(_, from, to, error) in found.iter().take_while(|place| place.0 == at.index) {
+        let color = if error { theme.error } else { theme.warning };
+        let right = at
+            .stop(to)
+            .min(at.stop(usize::MAX))
+            .max(at.stop(from) + at.cell);
+        let bottom = at.top + at.height as i32;
+        wave(canvas, at.stop(from), right, bottom, scale, color);
+    }
+}
+
+/// Подпись о скрытых строках свёрнутой строки, если строка `index` свёрнута.
+/// Поле плашки свёрнутого вокруг текста строки и подписи о скрытых строках.
+const PLATE_PAD: f32 = 4.0;
+
+/// Левый и правый край плашки свёрнутой строки `at` с подписью `more`: от начала текста
+/// строки до конца подписи. По ним и рисуется плашка, и ищется щелчок по ней.
+pub(in crate::paint) fn plate_span(at: &OnScreen, more: &str, scale: f32) -> (f32, f32) {
+    let indent = (at.row.source.chars())
+        .take_while(|sign| sign.is_whitespace())
+        .count();
+    let left = at.stop(at.row.from + indent) - PLATE_PAD * scale;
+
+    (left, plate_right(at.stop(usize::MAX), at.cell, more, scale))
+}
+
+/// Правый край плашки свёрнутой строки, текст которой кончается в `end`, с подписью `more`
+/// через ячейку `cell` после него.
+pub(super) fn plate_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
+    end + cell * (1 + more.chars().count()) as f32 + PLATE_PAD * scale
+}
+
+/// Левый край подписи строки, текст которой кончается в `end`: после плашки свёрнутого с
+/// подписью `folded`, если строка свёрнута.
+pub(super) fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
+    let end = folded.map_or(end, |more| plate_right(end, cell, more, scale));
+
+    end + NOTE_GAP * cell
+}
+
+pub(in crate::paint) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
+    let at = (editor.folds())
+        .binary_search_by_key(&index, |fold| fold.head)
+        .ok()?;
+    let hidden = editor.folds()[at].last - index;
+
+    Some(Phrase::FoldedLines(hidden).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn note_of_a_folded_line_stands_after_its_plate() {
+        let (end, cell) = (100.0, 8.0);
+        let plate = super::plate_right(end, cell, "… 28 строк", 1.0);
+        assert!(super::note_left(end, cell, Some("… 28 строк"), 1.0) > plate);
+        assert_eq!(
+            super::note_left(end, cell, None, 1.0),
+            end + super::NOTE_GAP * cell
+        );
+    }
+}

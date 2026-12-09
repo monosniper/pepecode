@@ -1,9 +1,15 @@
 //! Раскладка окна: от чего она зависит, части окна, масштаб, область редактора и число строк.
 
-use winit::window::Window;
+use winit::{dpi::PhysicalPosition, window::Window};
 
 use crate::app::App;
 use crate::paint::{self, Area};
+
+/// Наименьшая ширина панели файлов, до которой её сужают мышью.
+const PANEL_MIN: f32 = 120.0;
+/// Пределы ширины колонки авторов, которую тянут мышью.
+const BLAME_MIN: f32 = 80.0;
+const BLAME_MAX: f32 = 600.0;
 
 /// То, от чего зависит раскладка окна.
 #[derive(Clone, Copy)]
@@ -36,6 +42,39 @@ pub(crate) struct Split {
 }
 
 impl App {
+    /// Граница панели файлов, колонки авторов или предпросмотра идёт за указателем.
+    pub(crate) fn pull_borders(&mut self, position: PhysicalPosition<f64>) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let window = surface.window();
+        if self.mouse.resizing {
+            let scale = scale(window, self.split);
+            let half = window.inner_size().width as f32 / scale / 2.0;
+            let width = paint::panel_width(position.x, scale);
+            self.split.panel = width.min(half).max(PANEL_MIN);
+            window.request_redraw();
+        }
+        if self.mouse.blame_sizing {
+            let scale = f64::from(scale(window, self.split));
+            let left = layout(window, self.split).blame.left as f64;
+            let width = (((position.x - left) / scale) as f32).clamp(BLAME_MIN, BLAME_MAX);
+            (self.split.blame_width, self.split.blame) = (width, width);
+            window.request_redraw();
+        }
+        // Граница предпросмотра Markdown идёт за указателем: от 15 до 85% места.
+        if self.mouse.sizing {
+            let layout = layout(window, self.split);
+            let (left, right) = (
+                layout.pane.left as f64,
+                (layout.preview.left + layout.preview.width) as f64,
+            );
+            let share = ((right - position.x) / (right - left).max(1.0)) as f32;
+            self.split.share = share.clamp(0.15, 0.85);
+            window.request_redraw();
+        }
+    }
+
     /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
     pub(crate) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
         self.sheet(self.active)

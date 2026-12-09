@@ -14,6 +14,7 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
+use crate::editor::scroll::wheel_of;
 use crate::paint;
 use crate::{
     app::{App, Event},
@@ -294,7 +295,7 @@ impl App {
             return;
         };
         // Путь пальцев переводится в строки дерева, а не кода.
-        let wheel = crate::app::wheel_of(delta, phase, paint::row_height(scale) as f64);
+        let wheel = wheel_of(delta, phase, paint::row_height(scale) as f64);
         let page = self.tree_page();
         let moved = match self.find.listing {
             true => (self.find.hits_scroll).wheel(

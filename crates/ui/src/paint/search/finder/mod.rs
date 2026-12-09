@@ -1,0 +1,337 @@
+//! Окна поиска посреди редактора: поиск файла по имени - строка запроса и список; поиск по
+//! проекту - `grep`.
+
+use crate::paint::{
+    Face, Painter, Rect,
+    kit::{
+        Area, Canvas, FOOT, FieldSpot, Frame, Icon, Layer, Lift, ListRow, Mark, Role, Target,
+        Under, list_part, visible_rows,
+    },
+    size,
+};
+use crate::text::{Text, t};
+
+mod grep;
+
+pub use grep::{GrepRow, GrepView};
+
+/// Окно поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, строка
+/// запроса, отступ списка, строка списка и промежуток между строками, наибольшее число строк.
+const FILES_WIDTH: f32 = 720.0;
+const FILES_TOP: f32 = 16.0;
+const NAME_ROW: f32 = 30.0;
+const QUERY: f32 = 44.0;
+const LIST_PAD: f32 = 4.0;
+const TALL: f32 = 36.0;
+const ROW_GAP: f32 = 1.0;
+const FILES_ROWS: usize = 10;
+
+/// Строка списка поиска файла: имя, каталог и номера символов набранного в имени.
+pub struct FileRow<'a> {
+    pub name: &'a str,
+    pub dir: &'a str,
+    pub letters: &'a [usize],
+}
+
+/// Окно поиска файла для отрисовки.
+pub struct FilesView<'a, 'r> {
+    pub input: crate::paint::Input<'a>,
+    /// Строк в списке; строку по номеру даёт `row_at`, спрашиваются только видимые.
+    pub count: usize,
+    pub row_at: &'a dyn Fn(usize) -> FileRow<'r>,
+    /// Верх списка в строках, дробный: список едет плавно.
+    pub top: f64,
+    pub picked: usize,
+    /// Надпись на месте пустого списка и сводка в подвале справа.
+    pub empty: &'a str,
+    pub total: &'a str,
+}
+
+/// Место окна поиска файла.
+struct FilesFrame {
+    rect: Rect,
+    field: (f32, f32),
+    list: i32,
+    shown: usize,
+    foot: Rect,
+}
+
+impl Painter {
+    /// Место окна поиска файла со списком из `count` строк в редакторе `area`.
+    fn files_frame(&mut self, scale: f32, area: Area, count: usize) -> FilesFrame {
+        let pitch = size(TALL + ROW_GAP, scale);
+        let top = size(FILES_TOP, scale) as i32;
+        let fixed = size(NAME_ROW, scale) + size(QUERY, scale) + 2 * size(LIST_PAD, scale);
+        let foot = size(FOOT, scale);
+        let room = area.height.saturating_sub(fixed + foot + 2 * top as usize);
+        let most = (room / pitch).clamp(1, FILES_ROWS);
+        let shown = count.clamp(1, most);
+        let width = (FILES_WIDTH * scale).min(area.width.saturating_sub(2 * top as usize) as f32);
+        let height = fixed + shown * pitch + foot;
+        let left = ((area.width as f32 - width) / 2.0).max(0.0);
+        let rect = Rect {
+            left,
+            top,
+            width,
+            height,
+        };
+        let query = top + size(NAME_ROW, scale) as i32;
+        let field_left = left + 40.0 * scale;
+        let field = (
+            field_left,
+            (rect.right() - 16.0 * scale - field_left).max(0.0),
+        );
+        let list = query + (size(QUERY, scale) + size(LIST_PAD, scale)) as i32;
+
+        FilesFrame {
+            rect,
+            field,
+            list,
+            shown,
+            foot: Rect {
+                top: top + (height - foot) as i32,
+                height: foot,
+                ..rect
+            },
+        }
+    }
+
+    /// Сколько строк списка видно в окне: поиска файла (`compact`, со списком из `count`
+    /// строк) или поиска по проекту.
+    pub fn finder_page(
+        &mut self,
+        scale: f32,
+        area: Area,
+        (compact, count): (bool, usize),
+    ) -> usize {
+        match compact {
+            true => self.files_frame(scale, area, FILES_ROWS.max(count)).shown,
+            false => self.grep_frame(scale, area).rows,
+        }
+    }
+
+    /// Поле запроса окна поиска файла (`compact`, со списком из `count` строк) или поиска по
+    /// проекту в редакторе `area`.
+    fn finder_field(
+        &mut self,
+        scale: f32,
+        (area, compact, count): (Area, bool, usize),
+    ) -> FieldSpot {
+        match compact {
+            true => {
+                let frame = self.files_frame(scale, area, count);
+                FieldSpot {
+                    rect: Rect {
+                        top: frame.rect.top + size(NAME_ROW, scale) as i32,
+                        height: size(QUERY, scale),
+                        ..frame.rect
+                    },
+                    text: frame.field,
+                    face: Face::Query,
+                    frame: None,
+                }
+            }
+            false => {
+                let frame = self.grep_frame(scale, area);
+                FieldSpot {
+                    rect: frame.field,
+                    text: frame.text,
+                    face: Face::Plain,
+                    frame: Some(Frame {
+                        radius: 6.0,
+                        under: self.theme.raised,
+                    }),
+                }
+            }
+        }
+    }
+
+    /// Рисует окно поиска файла `view`.
+    /// В карте попаданий: строки - `Target::Line` (`Item`); окошко закрывает свою площадь.
+    pub fn files(&mut self, canvas: &mut Canvas, scale: f32, view: FilesView) {
+        let theme = self.theme;
+        let frame = self.files_frame(scale, canvas.area, view.count);
+        let rect = frame.rect;
+        let canvas = &mut canvas.above(Layer::Modal);
+        self.float(canvas, scale, rect, Lift::High);
+        // Верхняя строка: название окна и его клавиша.
+        let pad = 6.0 * scale;
+        let name_top = rect.top + pad as i32;
+        let name_row = size(NAME_ROW, scale) - pad as usize;
+        let x = rect.left + pad + 8.0 * scale;
+        let top = Face::Label.centered(name_top, name_row, scale);
+        let wrote = self.write(
+            canvas,
+            scale,
+            Face::Label,
+            t(Text::FindFile),
+            (x, top),
+            theme.text,
+        );
+        let at = x + wrote + 10.0 * scale;
+        self.kbd(
+            canvas,
+            scale,
+            "Ctrl+Shift+N",
+            (at, name_top, name_row),
+            None,
+        );
+        let spot = self.finder_field(scale, (canvas.area, true, view.count));
+        self.query_bar(canvas, scale, spot, (Icon::Search, ""), view.input);
+        // Список.
+        let pitch = size(TALL + ROW_GAP, scale);
+        let tall = size(TALL, scale);
+        let sides = (rect.left + 4.0 * scale, rect.right() - 4.0 * scale);
+        let list = &mut list_part(canvas, frame.list, frame.shown * pitch);
+        if view.count == 0 {
+            self.list_empty(
+                list,
+                scale,
+                ((rect.left, rect.right()), 0, tall),
+                view.empty,
+            );
+        }
+        for (index, y) in visible_rows(view.top, pitch, frame.shown * pitch, view.count) {
+            let row = (view.row_at)(index);
+            let hit = Rect {
+                top: y,
+                height: pitch,
+                ..rect
+            };
+            let fill = Rect {
+                left: sides.0,
+                top: y,
+                width: sides.1 - sides.0,
+                height: tall,
+            };
+            let mark = match index == view.picked {
+                true => Mark::Picked,
+                false => Mark::Plain,
+            };
+            let ink = self.list_row(
+                list,
+                scale,
+                ListRow {
+                    hit,
+                    fill,
+                    target: Target::Line(index),
+                    role: Role::Item,
+                    mark,
+                    under: Under::Raised,
+                },
+            );
+            let faint = ink.faint;
+            let (sign, color) = self.file_sign(row.name, faint);
+            let x = self.row_icon(list, scale, sign, (sides.0 + 8.0 * scale, y, tall), color);
+            let top = Face::Plain.centered(y, tall, scale);
+            let room = sides.1 - 8.0 * scale - x;
+            let name = self.fit(Face::Plain, row.name, room, scale);
+            let wrote = self.write(list, scale, Face::Plain, &*name, (x, top), theme.text);
+            self.underline(list, scale, Face::Plain, (&name, row.letters), (x, top));
+            let from = x + wrote + 8.0 * scale;
+            let dir = self.fit_start(Face::Small, row.dir, sides.1 - 8.0 * scale - from, scale);
+            let top = Face::Small.centered(y, tall, scale);
+            self.write(list, scale, Face::Small, &*dir, (from, top), faint);
+        }
+        self.list_foot(
+            canvas,
+            scale,
+            frame.foot,
+            &[
+                ("Enter", t(Text::Open)),
+                ("Shift+Enter", t(Text::InOtherPane)),
+            ],
+            view.total,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paint::kit::Zone;
+    use grep::ROW;
+
+    #[test]
+    fn finder_rows_are_hit_where_they_are_drawn_and_the_window_covers_the_editor() {
+        let mut painter = Painter::new();
+        let (width, height) = (1300, 800);
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        let mut pixels = vec![0; width * height];
+        let input = crate::paint::Input {
+            text: "",
+            caret: Some(0),
+            selection: None,
+        };
+        let row = |_| GrepRow::File {
+            name: "a.rs",
+            dir: "src",
+            count: 1,
+        };
+        let mut grep = |painter: &mut Painter| {
+            let view = GrepView {
+                input,
+                focus: true,
+                count: 100,
+                row_at: &row,
+                top: 0.0,
+                picked: 0,
+                status: "",
+                empty: "",
+                guess: None,
+                more: "",
+                place: None,
+            };
+            painter.begin();
+            let mut canvas = Canvas::new(&mut pixels, width, area);
+            painter.zone(&canvas, Zone::Pane, Role::Text);
+            painter.grep(&mut canvas, 1.0, view);
+        };
+        let frame = painter.grep_frame(1.0, area);
+        let line = ROW as f64;
+        let list = f64::from(frame.list.top) + f64::from(LIST_PAD);
+        let x = f64::from(frame.list.left) + 50.0;
+        let at =
+            |painter: &Painter, (x, y): (f64, f64)| painter.hits().at((x, y)).map(|hit| hit.target);
+        grep(&mut painter);
+        assert_eq!(at(&painter, (x, list + 0.5 * line)), Some(Target::Line(0)));
+        assert_eq!(at(&painter, (x, list + 1.5 * line)), Some(Target::Line(1)));
+        // Шапка - поверхность окна; мимо окна затемнённый редактор не наводится, но остаётся
+        // частью окна под указателем.
+        let head = (x, f64::from(frame.rect.top) + 5.0);
+        assert_eq!(at(&painter, head), Some(Target::Zone(Zone::Float)));
+        assert_eq!(at(&painter, (1.0, list)), Some(Target::Nothing));
+        assert_eq!(painter.hits().zone((1.0, list)), Some(Zone::Pane));
+        assert_eq!(
+            painter.hits().at((x, list)).map(|hit| hit.layer),
+            Some(Layer::Modal)
+        );
+        // Окно поиска файла: строки по 36 с промежутком 1.
+        let file = |_| FileRow {
+            name: "a.rs",
+            dir: "src",
+            letters: &[],
+        };
+        let view = FilesView {
+            input,
+            count: 3,
+            row_at: &file,
+            top: 0.0,
+            picked: 0,
+            empty: "",
+            total: "",
+        };
+        painter.begin();
+        painter.files(&mut Canvas::new(&mut pixels, width, area), 1.0, view);
+        let files = painter.files_frame(1.0, area, 3);
+        assert_eq!(files.shown, 3);
+        let y = f64::from(files.list) + 37.0 * 1.5;
+        let x = f64::from(files.rect.left) + 50.0;
+        assert_eq!(at(&painter, (x, y)), Some(Target::Line(1)));
+    }
+}

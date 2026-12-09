@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use winit::{dpi::PhysicalSize, window::WindowAttributes};
+
 use crate::app::{App, Event};
 use crate::platform::Chooser;
 
@@ -334,6 +336,26 @@ impl Default for Session {
         }
     }
 }
+
+/// Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
+pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
+    let kept =
+        crate::platform::state().and_then(|state| fs::read_to_string(state.join("window")).ok());
+    let size = kept.as_deref().and_then(|kept| {
+        let (width, height) = kept.trim().split_once(' ')?;
+
+        Some(PhysicalSize::new(
+            width.parse::<u32>().ok()?,
+            height.parse::<u32>().ok()?,
+        ))
+    });
+    match (kept.as_deref().map(str::trim), size) {
+        (Some("maximized"), _) => attributes.with_maximized(true),
+        (_, Some(size)) => attributes.with_inner_size(size),
+        _ => attributes,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pepe_core::Tree;
