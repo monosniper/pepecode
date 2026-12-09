@@ -16,7 +16,7 @@ const NOTHING: [&str; 2] = ["selection is empty", "supported mime-type is not fo
 /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
 pub type Pasted = Result<Option<String>, String>;
 
-enum Request {
+pub(crate) enum Request {
     Copy(String),
     Paste,
 }
@@ -63,6 +63,21 @@ impl Clipboard {
             stopped,
             finished: false,
         }
+    }
+
+    /// Буфер обмена без дисплея: запросы уходят в возвращённую очередь.
+    #[cfg(test)]
+    pub(crate) fn fake() -> (Self, Receiver<Request>) {
+        let (requests, queue) = mpsc::channel();
+        let (stop, stopped) = mpsc::channel();
+        let _ = stop.send(());
+        let clipboard = Self {
+            requests: Some(requests),
+            stopped,
+            finished: false,
+        };
+
+        (clipboard, queue)
     }
 
     pub fn copy(&self, text: String) {

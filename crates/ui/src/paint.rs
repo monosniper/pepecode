@@ -53,6 +53,7 @@ pub use search::finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use vcs::branches::{BranchLine, BranchesView};
 pub use viewers::archive::{ArchiveSheet, archive_rows};
 pub use viewers::image::{Shot, Zoom, fit_zoom};
+pub use viewers::markdown::MarkdownSpot;
 pub use viewers::pdf::{PdfPages, PdfStrip};
 pub(crate) use viewers::viewer::VIEW_BAR;
 pub use viewers::viewer::{Notice, ViewBar};

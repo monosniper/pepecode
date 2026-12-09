@@ -322,6 +322,7 @@ impl App {
             'z' | 'y' if self.files.browsing() && !self.find.listing() => {
                 self.undo_files(letter == 'z' && !shift);
             }
+            'c' if !shift && self.preview_copy() => {}
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
                 self.say(refusal.into());
             }

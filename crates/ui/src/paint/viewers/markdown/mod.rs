@@ -6,12 +6,12 @@ use std::{collections::HashMap, sync::Arc};
 use pepe_core::Editor;
 
 use crate::paint::{
-    Font, Laid, Painter, draw_slanted,
-    kit::{Area, Canvas},
+    Font, Laid, Link, Painter, Rect, Target, Zone, draw_slanted,
+    kit::{Area, Canvas, Role},
     shape_font,
 };
 use crate::{
-    markdown::{Block, CELL, Kind, Style},
+    markdown::{Block, Kind, Style},
     theme::{BOLD, ITALIC, ROMAN},
 };
 
@@ -80,12 +80,22 @@ impl Type {
     }
 }
 
+mod select;
+mod table;
+
+pub use select::MarkdownSpot;
+
 /// Кусок строки одного шрифта и вида с левым краем от начала строки.
 struct Piece {
     text: String,
     kind: Type,
     style: Style,
     x: f32,
+    /// Знак пункта: в текст документа не входит.
+    mark: bool,
+    /// Начало ячейки таблицы после первой: в скопированном тексте перед ним табуляция.
+    cell: bool,
+    url: Option<String>,
 }
 
 /// Строка документа: куски, левый край, верх от начала документа и высота в пикселях.
@@ -96,6 +106,12 @@ struct Line {
     height: f32,
     /// Глубина цитаты: черты слева.
     quoted: usize,
+    /// Блок строки и сколько символов его текста в строках выше.
+    block: usize,
+    start: usize,
+    /// Что стоит в скопированном тексте перед строкой: пусто у переноса по ширине, `\n` у
+    /// жёсткого переноса и следующего пункта, строки кода или таблицы, `\n\n` у нового блока.
+    joint: &'static str,
 }
 
 /// Подложка под строками: блок кода, черта под строкой таблицы или линейка.
@@ -126,6 +142,9 @@ pub(crate) struct Document {
     /// документа меряет только новые слова.
     widths: HashMap<(Type, String), f32>,
     widths_scale: u32,
+    /// Прокрутка документа и левый верхний угол области в окне на последнем кадре.
+    shift: f32,
+    origin: (f64, f64),
 }
 
 impl Document {
@@ -154,14 +173,17 @@ impl Painter {
     /// Рисует предпросмотр Markdown файла `editor` по его блокам `found`, разобранным в фоне,
     /// в области `canvas`: прокручен вместе с текстом - доля прокрутки документа та же, что
     /// у редактора. Раскладка блоков по ширине повторяется, только когда сменились блоки,
-    /// ширина или масштаб; шейпер раскладывает только строки, попавшие в окно.
+    /// ширина или масштаб; шейпер раскладывает только строки, попавшие в окно. Выделенное
+    /// между `chosen` - на подложке выделения; строки текста оставляют в карте кадра место
+    /// выделения, ссылки - свои места.
     pub fn markdown(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        editor: &Editor,
+        (editor, chosen): (&Editor, Option<(MarkdownSpot, MarkdownSpot)>),
         found: &Arc<Vec<Block>>,
     ) {
+        let chosen = chosen.map(|(a, b)| (a.min(b), a.max(b)));
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         canvas.fill(0.0, width as f32, 0, height, theme.background);
@@ -188,7 +210,10 @@ impl Painter {
         let rows = (editor.rows().saturating_sub(1)).max(1) as f32;
         let share = (editor.top() as f32 / rows).clamp(0.0, 1.0);
         let shift = share * (document.height - view).max(0.0);
+        document.shift = shift;
+        document.origin = (canvas.area.left as f64, canvas.area.top as f64);
         let at = |top: f32| (top - shift).round() as i32;
+        let (mut texts, mut links) = (Vec::new(), Vec::new());
         for &(plate, left, right, top, tall) in &document.plates {
             let (y, tall_px) = (at(top), tall.round() as usize);
             if y + tall_px as i32 <= 0 || y >= height as i32 {
@@ -239,6 +264,8 @@ impl Painter {
                     .map(|piece| shape_font(fonts, &piece.text, piece.kind.font(scale)))
                     .collect()
             });
+            let part = chosen.and_then(|chosen| line.part(chosen));
+            let (mut count, mut edges) = (0, None::<(f32, f32)>);
             for (piece, laid) in line.pieces.iter().zip(shaped.iter()) {
                 let font = piece.kind.font(scale);
                 let y = top + ((line.height - font.line) / 2.0).round() as i32;
@@ -257,6 +284,24 @@ impl Painter {
                         fill,
                     );
                     x += pad;
+                }
+                if !piece.mark {
+                    let size = piece.text.chars().count();
+                    if let Some((from, to)) = part
+                        && from < count + size
+                        && to > count
+                    {
+                        let stop = |at: usize| x + select::stop(&laid.stops, at);
+                        let (left, right) = (stop(from.saturating_sub(count)), stop(to - count));
+                        let tall = line.height.round() as usize;
+                        canvas.fill(left, right, top, tall, theme.selection);
+                    }
+                    count += size;
+                    let (left, right) = edges.unwrap_or((x, x));
+                    edges = Some((left.min(x), right.max(x + laid.width)));
+                }
+                if let Some(url) = &piece.url {
+                    links.push((x, laid.width, top, line.height, url.clone()));
                 }
                 let color = match () {
                     _ if style.link => theme.info,
@@ -278,6 +323,24 @@ impl Painter {
                     canvas.fill(x, x + laid.width, under, hair as usize, color);
                 }
             }
+            if let Some((left, right)) = edges {
+                texts.push((left, right - left, top, line.height));
+            }
+        }
+        let rect = |left, width, top, tall: f32| Rect {
+            left,
+            top,
+            width,
+            height: tall.round() as usize,
+        };
+        for (left, width, top, tall) in texts {
+            let target = Target::Zone(Zone::Aside);
+            self.hit(canvas, rect(left, width, top, tall), target, Role::Text);
+        }
+        for (left, width, top, tall, url) in links {
+            let target = Target::Link(self.links.len());
+            self.hit(canvas, rect(left, width, top, tall), target, Role::Link);
+            self.links.push(Link { url, doc: None });
         }
     }
 }
@@ -323,10 +386,10 @@ fn lay(
                     .iter()
                     .take_while(|block| matches!(block.kind, Kind::Row(_)))
                     .count();
-                top = table(
+                top = table::table(
                     document,
                     fonts,
-                    &blocks[index..index + rows],
+                    (&blocks[index..index + rows], index),
                     (start, right),
                     top,
                     scale,
@@ -348,11 +411,17 @@ fn lay(
                             kind: Type::Pre,
                             style: Style::default(),
                             x: 0.0,
+                            mark: false,
+                            cell: false,
+                            url: None,
                         }],
                         left: start + side,
                         top,
                         height: font.line,
                         quoted: block.quoted,
+                        block: index,
+                        start: 0,
+                        joint: "\n",
                     });
                     top += font.line;
                 }
@@ -375,7 +444,7 @@ fn lay(
                 let room = (right - line_left).max(40.0 * scale);
                 let height = type_of(kind, Style::default()).font(scale).line;
                 let lines = wrap(document, fonts, block, room, scale);
-                for (number, mut pieces) in lines.into_iter().enumerate() {
+                for (number, (mut pieces, joint)) in lines.into_iter().enumerate() {
                     // Знак пункта - перед первой строкой, в отступе пункта.
                     if let (0, Some(mark)) = (number, mark) {
                         let size = document.width(fonts, Type::Prose, mark, scale);
@@ -386,6 +455,9 @@ fn lay(
                                 kind: Type::Prose,
                                 style: Style::default(),
                                 x: -size - MARK_GAP * scale,
+                                mark: true,
+                                cell: false,
+                                url: None,
                             },
                         );
                     }
@@ -395,6 +467,9 @@ fn lay(
                         top,
                         height,
                         quoted: block.quoted,
+                        block: index,
+                        start: 0,
+                        joint,
                     });
                     top += height;
                 }
@@ -416,25 +491,26 @@ fn lay(
         index += 1;
     }
     document.height = top - GAP * scale + PAD_BOTTOM * scale;
+    select::join(&mut document.lines, blocks);
 }
 
 /// Переносит куски блока по словам на строки не шире `room` пикселей; `\n` - жёсткий
-/// перенос. Код в строке не рвётся.
+/// перенос. Код в строке не рвётся. У строки - что стоит перед ней в скопированном тексте.
 fn wrap(
     document: &mut Document,
     fonts: &mut cosmic_text::FontSystem,
     block: &Block,
     room: f32,
     scale: f32,
-) -> Vec<Vec<Piece>> {
+) -> Vec<(Vec<Piece>, &'static str)> {
     let pad = 2.0 * CODE_PAD * scale;
-    let mut lines: Vec<Vec<Piece>> = vec![Vec::new()];
+    let mut lines: Vec<(Vec<Piece>, &'static str)> = vec![(Vec::new(), "")];
     let mut x = 0.0;
     for run in &block.runs {
         let kind = type_of(&block.kind, run.style);
         for (part, piece) in run.text.split('\n').enumerate() {
             if part > 0 {
-                lines.push(Vec::new());
+                lines.push((Vec::new(), "\n"));
                 x = 0.0;
             }
             let words: Vec<&str> = match kind {
@@ -445,13 +521,16 @@ fn wrap(
                 let extra = if kind == Type::Code { pad } else { 0.0 };
                 let size = document.width(fonts, kind, word, scale) + extra;
                 if x + size > room && x > 0.0 {
-                    lines.push(Vec::new());
+                    lines.push((Vec::new(), ""));
                     x = 0.0;
                 }
-                let line = lines.last_mut().expect("строк всегда хотя бы одна");
+                let line = &mut lines.last_mut().expect("строк всегда хотя бы одна").0;
                 match line.last_mut() {
                     Some(last)
-                        if last.kind == kind && last.style == run.style && kind != Type::Code =>
+                        if last.kind == kind
+                            && last.style == run.style
+                            && last.url == run.url
+                            && kind != Type::Code =>
                     {
                         last.text.push_str(word);
                     }
@@ -460,6 +539,9 @@ fn wrap(
                         kind,
                         style: run.style,
                         x,
+                        mark: false,
+                        cell: false,
+                        url: run.url.clone(),
                     }),
                 }
                 x += size;
@@ -468,88 +550,6 @@ fn wrap(
     }
 
     lines
-}
-
-/// Раскладывает строки таблицы `rows` между краями `edges` с верха `top`: колонки по самой
-/// широкой ячейке, строка 30, ячейка с полями 12. Возвращает низ таблицы.
-fn table(
-    document: &mut Document,
-    fonts: &mut cosmic_text::FontSystem,
-    rows: &[Block],
-    (left, right): (f32, f32),
-    mut top: f32,
-    scale: f32,
-) -> f32 {
-    let pad = CELL_PAD * scale;
-    let cells: Vec<Vec<Vec<(String, Style)>>> = rows
-        .iter()
-        .map(|row| {
-            let mut cells = vec![Vec::new()];
-            for run in &row.runs {
-                for (part, text) in run.text.split(CELL).enumerate() {
-                    if part > 0 {
-                        cells.push(Vec::new());
-                    }
-                    if !text.is_empty() {
-                        cells
-                            .last_mut()
-                            .expect("ячейка есть")
-                            .push((text.to_owned(), run.style));
-                    }
-                }
-            }
-            cells
-        })
-        .collect();
-    let mut widths: Vec<f32> = Vec::new();
-    for (row, block) in cells.iter().zip(rows) {
-        for (column, cell) in row.iter().enumerate() {
-            let size: f32 = cell
-                .iter()
-                .map(|(text, style)| {
-                    document.width(fonts, type_of(&block.kind, *style), text, scale)
-                })
-                .sum();
-            if widths.len() <= column {
-                widths.push(0.0);
-            }
-            widths[column] = widths[column].max(size + 2.0 * pad);
-        }
-    }
-    let width = (widths.iter().sum::<f32>()).min(right - left);
-    let height = ROW * scale;
-    for (row, block) in cells.iter().zip(rows) {
-        let mut pieces = Vec::new();
-        let mut x = pad;
-        for (column, cell) in row.iter().enumerate() {
-            let mut at = x;
-            for (text, style) in cell {
-                let kind = type_of(&block.kind, *style);
-                pieces.push(Piece {
-                    text: text.clone(),
-                    kind,
-                    style: *style,
-                    x: at,
-                });
-                at += document.width(fonts, kind, text, scale);
-            }
-            x += widths.get(column).copied().unwrap_or_default();
-        }
-        let head = block.kind == Kind::Row(true);
-        document
-            .plates
-            .push((Plate::Row { head }, left, left + width, top, height));
-        document.lines.push(Line {
-            pieces,
-            left,
-            top,
-            height,
-            quoted: block.quoted,
-        });
-        top += height;
-    }
-
-    top
 }
 
 #[cfg(test)]
@@ -567,13 +567,13 @@ mod tests {
         let mut pixels = vec![0; 600 * 400];
         let mut canvas = crate::paint::tests::whole(&mut pixels, 600);
         let found = Arc::new(crate::markdown::blocks(text));
-        painter.markdown(&mut canvas, 1.0, &editor, &found);
+        painter.markdown(&mut canvas, 1.0, (&editor, None), &found);
         // Та же ширина и те же блоки - без новой раскладки; новые блоки - новая.
         let laid = painter.document.shaped.as_ptr();
-        painter.markdown(&mut canvas, 1.0, &editor, &found);
+        painter.markdown(&mut canvas, 1.0, (&editor, None), &found);
         assert_eq!(painter.document.shaped.as_ptr(), laid);
         let again = Arc::new(crate::markdown::blocks(text));
-        painter.markdown(&mut canvas, 1.0, &editor, &again);
+        painter.markdown(&mut canvas, 1.0, (&editor, None), &again);
         let key = painter
             .document
             .key
@@ -629,10 +629,10 @@ mod tests {
         let lines = wrap(&mut document, fonts, &block, wide + 1.0, 1.0);
         let texts: Vec<Vec<&str>> = lines
             .iter()
-            .map(|line| line.iter().map(|piece| piece.text.as_str()).collect())
+            .map(|line| line.0.iter().map(|piece| piece.text.as_str()).collect())
             .collect();
         assert_eq!(texts, [vec!["раз два "], vec!["три"]]);
-        assert_eq!(lines[1][0].kind, Type::Strong);
+        assert_eq!(lines[1].0[0].kind, Type::Strong);
         // Узкие буквы Onest: "iii" уже "ШШШ", ширина не по числу знаков.
         let narrow = document.width(fonts, Type::Prose, "iii", 1.0);
         let broad = document.width(fonts, Type::Prose, "ШШШ", 1.0);
@@ -651,7 +651,7 @@ mod tests {
         for width in 100..500 {
             let mut pixels = vec![0; width * 80];
             let mut canvas = crate::paint::tests::whole(&mut pixels, width);
-            painter.markdown(&mut canvas, 1.0, &editor, &found);
+            painter.markdown(&mut canvas, 1.0, (&editor, None), &found);
         }
     }
 }

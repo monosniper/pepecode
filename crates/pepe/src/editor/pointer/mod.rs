@@ -107,6 +107,10 @@ impl App {
         {
             return;
         }
+        if self.mouse.zone == Zone::Aside && self.preview_press() {
+            return;
+        }
+        self.preview_leave();
         match self.mouse.hot {
             paint::Target::Link(index) => return self.open_link(index),
             paint::Target::Modal(spot) => return self.modal_click(spot, event_loop),
@@ -115,7 +119,7 @@ impl App {
         }
         match self.mouse.zone {
             Zone::Edge(direction) => return self.resize_window(direction),
-            // Предпросмотр нажатий не принимает: его правят в тексте слева.
+            // Таблицу и картинку справа правят в тексте слева.
             Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => return,
             Zone::AsideGrip => return self.mouse.sizing = true,
             Zone::BlameGrip => return self.mouse.blame_sizing = true,
@@ -187,6 +191,7 @@ impl App {
         }
         self.mouse.input_drag = None;
         self.peek_release();
+        self.preview_release();
         (self.mouse.sizing, self.mouse.resizing, self.mouse.dragging) = (false, false, false);
         self.mouse.blame_sizing = false;
         self.drop_dragged_tab();
@@ -288,6 +293,7 @@ impl App {
             self.linger();
         }
         self.peek_drag();
+        self.preview_drag();
         self.input_pull();
         self.picture_pull();
         self.drag();
