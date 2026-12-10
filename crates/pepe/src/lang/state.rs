@@ -14,7 +14,7 @@ use crate::lang::{
     completion::PhraseCache,
     hover::{HoverState, Info, WordSpan},
     problems::{Problem, ProblemLines, Problems, Tip, Underlines},
-    syntax::Request,
+    syntax::{Colors, Language, Request, pieces},
     text_analysis::TextFacts,
 };
 
@@ -23,6 +23,8 @@ pub(crate) struct Lang {
     pub(super) text_facts: HashMap<PathBuf, TextFacts>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     pub(super) syntax: Option<Sender<Request>>,
+    /// Очередь потока цветов файлов без вкладки для кусков их кода.
+    pub(super) pieces: Sender<pieces::Ask>,
     /// Замечания своих проверок и очередь проверок.
     pub(super) checks: Checks,
     /// Замечания от серверов и своих проверок, сведённые и подчёркнутые.
@@ -40,10 +42,11 @@ pub(crate) struct Lang {
 }
 
 impl Lang {
-    pub(crate) fn new(syntax: Sender<Request>) -> Self {
+    pub(crate) fn new(syntax: Sender<Request>, pieces: Sender<pieces::Ask>) -> Self {
         Self {
             text_facts: HashMap::new(),
             syntax: Some(syntax),
+            pieces,
             checks: Checks::default(),
             problems: Problems::default(),
             hint: HoverState::default(),
@@ -68,6 +71,19 @@ impl Lang {
     /// Запись о тексте файла `path` для правки своей части; записи нет - она заводится.
     pub(crate) fn text_facts_entry(&mut self, path: PathBuf) -> &mut TextFacts {
         self.text_facts.entry(path).or_default()
+    }
+
+    /// Цвета файла `path` на языке `language` для кусков его кода вне файла: открытого во
+    /// вкладке - из её подсветки, иначе файл уходит на разбор в фон и цвета приходят событием
+    /// `FileColored`.
+    pub(crate) fn file_colors(&self, path: &Path, language: Language) -> Option<Arc<Colors>> {
+        let known = self.text_facts(path).and_then(|facts| facts.plain.clone());
+        if known.is_none() {
+            // Поток закрыт - редактор закрывается: цвета никому не нужны.
+            let _ = self.pieces.send((path.to_owned(), language));
+        }
+
+        known
     }
 
     /// Подчёркивания замечаний и их начала в тексте файла `path`.

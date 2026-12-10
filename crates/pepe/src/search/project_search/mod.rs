@@ -28,9 +28,10 @@ mod peek;
 mod replace;
 mod scan;
 
+use crate::lang::syntax::{Colors, pieces::Spot};
 pub(crate) use peek::PreviewTab;
 pub use replace::ReplaceResult;
-use scan::{guess, search, tint};
+use scan::{guess, search};
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
@@ -55,6 +56,8 @@ pub struct Line {
     pub(crate) found: (usize, usize),
     /// Цвета подсветки синтаксиса строки: участки в байтах от начала `text`.
     pub(crate) colors: Vec<crate::lang::syntax::Span>,
+    /// Где `text` лежит в строке файла: по нему режутся цвета разбора файла.
+    pub(crate) spot: Spot,
 }
 
 /// Найденное поиском: искомое с переключателями, строки, было ли их больше и близкое имя из
@@ -196,6 +199,22 @@ impl Grep {
         }
     }
 
+    /// Цвета строк файла `path` готовы: его найденные строки перекрашиваются. `true` - такие
+    /// строки есть.
+    pub(super) fn recolor(&mut self, path: &Path, colors: &Colors) -> bool {
+        if !self.lines.iter().any(|line| line.path == path) {
+            return false;
+        }
+        let mut lines = self.lines.to_vec();
+        for line in lines.iter_mut().filter(|line| line.path == path) {
+            line.colors =
+                (colors.get(line.line)).map_or_else(Vec::new, |spans| line.spot.cut(spans));
+        }
+        self.lines = lines.into();
+
+        true
+    }
+
     /// Файлы на диске изменились: найденное могло устареть.
     pub(crate) fn mark_stale(&mut self) {
         self.searches.lock().clear();
@@ -331,7 +350,6 @@ impl App {
             self.proxy.clone(),
             self.find.grep.latest.clone(),
         );
-        let enabled = self.chrome.settings().languages;
         let encodings: scan::Encodings = (self.tabs.iter())
             .map(|editor| (editor.buffer().path(), editor.buffer().encoding()))
             .filter(|(_, encoding)| *encoding != pepe_core::Encoding::UTF8)
@@ -342,7 +360,7 @@ impl App {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || !latest.is_current(id);
             let fetch = || {
-                let (mut lines, more) = search(&root, &query, &encodings, &stale);
+                let (lines, more) = search(&root, &query, &encodings, &stale);
                 // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
                 let guess = (lines.is_empty() && !stale() && !query.flags().regex)
                     .then(|| guess(&root, &text, &stale))
@@ -350,7 +368,6 @@ impl App {
                 if stale() {
                     return None;
                 }
-                tint(&mut lines, &enabled);
 
                 Some(SearchResults {
                     query: text.clone(),
@@ -382,6 +399,7 @@ impl App {
             more,
             guess,
         } = found;
+        let files: Vec<PathBuf> = lines.iter().map(|line| line.path.clone()).collect();
         (grep.lines, grep.more, grep.busy, grep.guess) = (lines, more, false, guess);
         (grep.query, grep.flags, grep.stale) = (query, flags, false);
         match again {
@@ -393,6 +411,7 @@ impl App {
         }
         self.peek_line();
         self.redraw();
+        self.color_pieces(files);
     }
 
     /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
@@ -489,6 +508,7 @@ mod tests {
             text: String::new(),
             found: (0, 0),
             colors: Vec::new(),
+            spot: Spot::default(),
         };
         grep.lines = vec![line("a"), line("a"), line("b")].into();
         assert_eq!(grep.status(true), "3 совпадения · 2 файла");
@@ -527,6 +547,7 @@ mod tests {
             text: String::new(),
             found: (0, 0),
             colors: Vec::new(),
+            spot: Spot::default(),
         };
         let found = |numbers: &[usize]| SearchResults {
             query: "a".into(),
@@ -552,5 +573,60 @@ mod tests {
             },
         );
         assert_eq!(app.find.grep.picked, 0);
+    }
+
+    #[test]
+    fn found_lines_take_colors_of_the_open_tab_at_once_and_of_a_closed_file_once_parsed() {
+        use crate::app::{Event, LangEvent};
+        let wait = std::time::Duration::from_secs(10);
+        let (mut app, events) = crate::app::tests::with_tab("open.php", "<?php\n/*\n * $a\n */\n");
+        app.text_changed(0);
+        while let Ok(event) = events.recv_timeout(wait) {
+            if let Event::Lang(event @ LangEvent::Highlighted(..)) = event {
+                app.on_lang(event);
+                break;
+            }
+        }
+        let open = app.tabs[0].buffer().path().to_owned();
+        let closed = open.with_file_name("closed.rs");
+        std::fs::write(&closed, "fn f() {\n    let s = \"a\n    b\";\n}\n").unwrap();
+        let lines = vec![
+            scan::found(open.clone(), "open.php".into(), 2, " * $a", 3, 2),
+            scan::found(closed.clone(), "closed.rs".into(), 2, "    b\";", 4, 1),
+        ];
+        let id = app.find.grep.latest.current();
+        app.find.grep.busy = true;
+        app.search_done(
+            id,
+            SearchResults {
+                query: "a".into(),
+                flags: Flags::default(),
+                lines: lines.into(),
+                more: false,
+                guess: None,
+            },
+        );
+        let base = |line: &Line| -> Vec<(String, crate::lang::syntax::Class)> {
+            (line.colors.iter())
+                .map(|&(start, end, class)| {
+                    let base = crate::lang::syntax::Class(pepe_ui::syntax::SCOPES[class.index()].1);
+                    (line.text[start as usize..end as usize].to_owned(), base)
+                })
+                .collect()
+        };
+        let class = |name| crate::lang::syntax::Class::of(name).unwrap();
+        let (comment, string) = (class("comment"), class("string"));
+        assert_eq!(
+            base(&app.find.grep.lines[0]),
+            [("* $a".to_owned(), comment)]
+        );
+        assert!(app.find.grep.lines[1].colors.is_empty());
+        while let Ok(event) = events.recv_timeout(wait) {
+            if let Event::Lang(event @ LangEvent::FileColored(..)) = event {
+                app.on_lang(event);
+                break;
+            }
+        }
+        assert_eq!(base(&app.find.grep.lines[1]), [("b\";".to_owned(), string)]);
     }
 }

@@ -104,6 +104,8 @@ pub enum LangEvent {
     HoverReady(u64, hover::Info),
     /// Цвета подсветки синтаксиса файла с номером его разобранного текста либо текст ошибки.
     Highlighted(PathBuf, u64, Result<syntax::ParseResult, String>),
+    /// Цвета строк файла без вкладки для кусков его кода.
+    FileColored(PathBuf, std::sync::Arc<syntax::Colors>),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
     Preview(PathBuf, crate::viewers::preview::Preview),

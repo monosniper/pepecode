@@ -71,8 +71,13 @@ pub(crate) struct Item {
     /// Клавиша пункта меню.
     pub(crate) key: String,
     pub(crate) sign: Option<paint::Sign<'static>>,
-    /// `text` - строка кода места: участки подсветки и найденное имя (символы).
-    pub(crate) code: Option<(Vec<crate::lang::syntax::Span>, (usize, usize))>,
+    /// `text` - строка кода места: участки подсветки, найденное имя (символы) и место текста
+    /// в строке файла.
+    pub(crate) code: Option<(
+        Vec<crate::lang::syntax::Span>,
+        (usize, usize),
+        crate::lang::syntax::pieces::Spot,
+    )>,
     /// Виды места использования битами (`usage_kinds`); у строки без кода - ноль.
     pub(crate) kinds: u8,
     /// Недавний проект: у строки крестик "Убрать из недавних".
@@ -215,7 +220,8 @@ impl Menu {
                         }
                         _ => item.sign.unwrap_or(paint::Sign::None),
                     },
-                    code: (item.code.as_ref()).map(|(colors, found)| (colors.as_slice(), *found)),
+                    code: (item.code.as_ref())
+                        .map(|(colors, found, _)| (colors.as_slice(), *found)),
                     forget: item.forget,
                 }
             })

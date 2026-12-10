@@ -167,10 +167,7 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
             continue;
         }
         if let Some(block) = &mut code {
-            // Открывающий тег PHP в подсказке ничего не говорит.
-            if raw.trim() != "<?php" {
-                block.push(raw.to_owned());
-            }
+            block.push(raw.to_owned());
             continue;
         }
         // Разметку описания разбирает отрисовка.
@@ -209,9 +206,9 @@ fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     lines
 }
 
-/// Строки кода с цветами: блок разбирается целиком (у PHP - с открывающим тегом), а
-/// показывается без обёртки, которую сервер дописывает ради разбора: `namespace`, заголовка
-/// класса и закрывающей скобки. Отступ оставшихся строк убран.
+/// Строки кода с цветами: блок разбирается целиком, а показывается без обёртки, которую
+/// сервер дописывает ради разбора: открывающего тега PHP, `namespace`, заголовка класса и
+/// закрывающей скобки. Отступ оставшихся строк убран.
 fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
     let php = language == Some(Language::Php);
     let typed: Vec<String> = match php {
@@ -220,17 +217,21 @@ fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
     };
     let block = &typed[..];
     let colors = language.map(|language| snippet_colors(language, &block.join("\n")));
+    let tag = |text: &str| text.trim() == "<?php";
     let wrapper = |text: &str| {
         let text = text.trim();
         text.starts_with("namespace ") || text.ends_with('{') || text == "}"
     };
-    let kept = block.iter().filter(|text| !wrapper(text)).count();
+    let kept = block
+        .iter()
+        .filter(|text| !tag(text) && !wrapper(text))
+        .count();
 
     block
         .iter()
         .enumerate()
-        // Без обёртки не остаётся ничего - блок показывается как есть.
-        .filter(|(_, text)| kept == 0 || !wrapper(text))
+        // Без обёртки не остаётся ничего - блок показывается как есть, но без тега.
+        .filter(|(_, text)| !tag(text) && (kept == 0 || !wrapper(text)))
         .map(|(index, text)| {
             let indent = text.len() - text.trim_start().len();
             let spans = (colors.as_ref()).and_then(|colors| colors.get(index));

@@ -360,10 +360,7 @@ mod tests {
                 let (head, last) = (block.head, block.last);
                 editor.apply(Command::Tall { head, last, rows });
             }
-            // Тег `<?php` цвета снимают сами: строка тега - без цветов.
-            let body = text.split_once('\n').map_or("", |(_, body)| body);
-            let mut colors = crate::lang::syntax::snippet_colors(Language::Php, body);
-            colors.insert(0, Default::default());
+            let colors = crate::lang::syntax::snippet_colors(Language::Php, &text);
             let decor = paint::TextDecorations {
                 docs: Arc::new(found),
                 tints: Some(Arc::new(colors)),

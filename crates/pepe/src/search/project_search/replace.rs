@@ -311,6 +311,7 @@ mod tests {
             text: "let x = run(1);".into(),
             found: (8, 12),
             colors: vec![(0, 3, Class(1)), (12, 13, Class(2))],
+            spot: Default::default(),
         };
         let crate::paint::GrepRow::Hit {
             text,

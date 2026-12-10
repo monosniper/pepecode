@@ -89,6 +89,7 @@ impl App {
             LangEvent::Highlighted(path, revision, colored) => {
                 self.colored(path, revision, colored)
             }
+            LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::ParentFound(file, name, parent) => self.parent_found(file, name, parent),
             LangEvent::HeirsFound(file, class, heirs) => self.heirs_found(file, class, heirs),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
@@ -179,14 +180,18 @@ impl App {
                 self.painter.favicon(picture);
                 self.redraw();
             }
-            ChromeEvent::PlaceLines(id, lines) => self.within(
-                |app| &mut app.chrome,
-                |chrome, fx| {
-                    if chrome.place_lines(id, lines) {
-                        fx.redraw();
-                    }
-                },
-            ),
+            ChromeEvent::PlaceLines(id, lines) => {
+                let files = (self.chrome.menu()).map_or_else(Vec::new, |menu| menu.files(id));
+                self.within(
+                    |app| &mut app.chrome,
+                    |chrome, fx| {
+                        if chrome.place_lines(id, lines) {
+                            fx.redraw();
+                        }
+                    },
+                );
+                self.color_pieces(files);
+            }
             ChromeEvent::Failed(message) => self.fail(message),
             ChromeEvent::ThreadPanicked(thread) => {
                 log!("паника фонового потока {thread}");

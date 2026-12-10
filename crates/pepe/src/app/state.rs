@@ -139,7 +139,10 @@ impl App {
             line_copy: None,
             notice: None,
             tone: paint::Tone::Plain,
-            lang: crate::lang::Lang::new(crate::lang::text_analysis::highlighter(&proxy)),
+            lang: crate::lang::Lang::new(
+                crate::lang::text_analysis::highlighter(&proxy),
+                crate::lang::text_analysis::piece_colorer(&proxy),
+            ),
             chrome: crate::chrome::Chrome::new(settings.clone()),
             viewers: Default::default(),
             surface: None,
