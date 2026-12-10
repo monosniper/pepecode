@@ -323,7 +323,7 @@ impl Servers {
 
     /// Запущенный сервер языка `language`, готовый к вопросам; `scan` - и закончивший первый
     /// скан проекта.
-    pub(crate) fn ready(&mut self, language: Language, scan: bool) -> Option<&mut Service> {
+    fn ready(&mut self, language: Language, scan: bool) -> Option<&mut Service> {
         (self.of(language)).filter(|service| service.ready && !(scan && service.scanning()))
     }
 

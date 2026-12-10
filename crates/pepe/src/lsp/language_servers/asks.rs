@@ -4,8 +4,14 @@
 use std::{ops::Range, path::Path, time::Instant};
 
 use lsp_types::{
-    CodeAction, InlayHintParams, Position, TextDocumentIdentifier, WorkDoneProgressParams,
-    request::{CodeActionResolveRequest, InlayHintRequest},
+    CodeAction, DocumentSymbolParams, InlayHintParams, PartialResultParams, Position,
+    TextDocumentIdentifier, TextDocumentPositionParams, TypeHierarchyItem,
+    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
+    WorkDoneProgressParams,
+    request::{
+        CodeActionResolveRequest, DocumentSymbolRequest, InlayHintRequest, TypeHierarchyPrepare,
+        TypeHierarchySubtypes, TypeHierarchySupertypes,
+    },
 };
 use pepe_core::Buffer;
 
@@ -14,7 +20,10 @@ use super::{
     questions::{ask_symbols, ask_tokens, send},
     sync::send_text,
 };
-use crate::{lang::syntax::Language, lsp};
+use crate::{
+    lang::{code_nav::Step, syntax::Language},
+    lsp,
+};
 
 impl Servers {
     /// Готовый сервер языка `language` получает текст `buffer`, если его не знает: новый файл
@@ -131,6 +140,71 @@ impl Servers {
         };
         let id = service.server.request::<InlayHintRequest>(params);
         (service.asked).insert(id, PendingRequest::Inlays(file.to_owned(), revision, lines));
+    }
+}
+
+impl Servers {
+    /// Сервер языка `language` отвечает об иерархии типов и закончил первый скан.
+    pub(crate) fn hierarchy_ready(&mut self, language: Language) -> bool {
+        (self.ready(language, true)).is_some_and(|service| service.abilities.hierarchy)
+    }
+
+    /// Вопросы `asks` об иерархии типов серверу языка `language`, если он умеет на них
+    /// отвечать и закончил первый скан. `false` - не умеет.
+    pub(crate) fn ask_hierarchy(
+        &mut self,
+        language: Language,
+        asks: Vec<(Step, Option<TypeHierarchyItem>)>,
+    ) -> bool {
+        let Some(service) = self
+            .ready(language, true)
+            .filter(|service| service.abilities.hierarchy)
+        else {
+            return false;
+        };
+        for (step, item) in asks {
+            let work = WorkDoneProgressParams::default();
+            let partial = PartialResultParams::default();
+            let server = &mut service.server;
+            let document = |file: &Path| TextDocumentIdentifier::new(lsp::uri(file));
+            let id = match (&step, item) {
+                (Step::Outline(file), _) => {
+                    server.request::<DocumentSymbolRequest>(DocumentSymbolParams {
+                        text_document: document(file),
+                        work_done_progress_params: work,
+                        partial_result_params: partial,
+                    })
+                }
+                (Step::Prepare(file, at), _) => {
+                    let position = Position::new(at.line as u32, at.column as u32);
+                    server.request::<TypeHierarchyPrepare>(TypeHierarchyPrepareParams {
+                        text_document_position_params: TextDocumentPositionParams::new(
+                            document(file),
+                            position,
+                        ),
+                        work_done_progress_params: work,
+                    })
+                }
+                (Step::Supers(_), Some(item)) => {
+                    server.request::<TypeHierarchySupertypes>(TypeHierarchySupertypesParams {
+                        item,
+                        work_done_progress_params: work,
+                        partial_result_params: partial,
+                    })
+                }
+                (Step::Subs(_), Some(item)) => {
+                    server.request::<TypeHierarchySubtypes>(TypeHierarchySubtypesParams {
+                        item,
+                        work_done_progress_params: work,
+                        partial_result_params: partial,
+                    })
+                }
+                (Step::Supers(_) | Step::Subs(_), None) => continue,
+            };
+            service.asked.insert(id, PendingRequest::Hierarchy(step));
+        }
+
+        true
     }
 }
 

@@ -9,10 +9,7 @@ use std::{
 };
 
 use lsp_types::{
-    DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse, PartialResultParams, Position,
-    SymbolKind, TextDocumentIdentifier, TextDocumentPositionParams, TypeHierarchyItem,
-    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
-    WorkDoneProgressParams,
+    DocumentSymbol, DocumentSymbolResponse, SymbolKind, TypeHierarchyItem,
     request::{
         DocumentSymbolRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
@@ -20,10 +17,7 @@ use lsp_types::{
 use pepe_core::Cursor;
 use serde_json::Value;
 
-use crate::lsp::{
-    self,
-    language_servers::{PendingRequest, Service},
-};
+use crate::lsp::{self};
 
 /// Глубже стольких звеньев иерархия не проходится: защита от петли.
 pub(crate) const DEPTH: usize = 32;
@@ -172,8 +166,12 @@ impl crate::lang::Lang {
     }
 
     /// Спрашивает сервер `service` о недостающем `steps`.
-    pub(crate) fn ask_hierarchy(&mut self, service: &mut Service, steps: Vec<Step>) {
-        self.defs.hierarchy.ask(service, steps);
+    /// Вопросы `steps` об иерархии отмечены заданными; что спросить у сервера.
+    pub(crate) fn ask_hierarchy(
+        &mut self,
+        steps: Vec<Step>,
+    ) -> Vec<(Step, Option<TypeHierarchyItem>)> {
+        self.defs.hierarchy.asked(steps)
     }
 
     /// Файлы `paths` изменились на диске: их типы (кроме открытых во вкладках `tabs`, их типы -
@@ -251,60 +249,35 @@ impl Hierarchy {
         keys.collect()
     }
 
-    /// Задаёт серверу `service` вопросы `steps` и отмечает их заданными.
-    pub(super) fn ask(&mut self, service: &mut Service, steps: Vec<Step>) {
+    /// Вопросы `steps` отмечены заданными; у вопросов о родителях и наследниках - элемент
+    /// иерархии типа, без известного элемента вопрос пропускается.
+    pub(super) fn asked(&mut self, steps: Vec<Step>) -> Vec<(Step, Option<TypeHierarchyItem>)> {
+        let mut asks = Vec::new();
         for step in steps {
-            let work = WorkDoneProgressParams::default();
-            let partial = PartialResultParams::default();
-            let server = &mut service.server;
-            let id = match &step {
+            let item = match &step {
                 Step::Outline(file) => {
                     self.files.insert(file.clone(), None);
-                    server.request::<DocumentSymbolRequest>(DocumentSymbolParams {
-                        text_document: document(file),
-                        work_done_progress_params: work,
-                        partial_result_params: partial,
-                    })
+                    None
                 }
                 Step::Prepare(file, at) => {
                     self.items.insert((file.clone(), *at), None);
-                    let position = Position::new(at.line as u32, at.column as u32);
-                    server.request::<TypeHierarchyPrepare>(TypeHierarchyPrepareParams {
-                        text_document_position_params: TextDocumentPositionParams::new(
-                            document(file),
-                            position,
-                        ),
-                        work_done_progress_params: work,
-                    })
+                    None
                 }
                 Step::Supers(key) | Step::Subs(key) => {
                     let Some(Some(item)) = self.items.get(key).cloned() else {
                         continue;
                     };
                     match step {
-                        Step::Supers(_) => {
-                            self.supers.insert(key.clone(), None);
-                            server.request::<TypeHierarchySupertypes>(
-                                TypeHierarchySupertypesParams {
-                                    item,
-                                    work_done_progress_params: work,
-                                    partial_result_params: partial,
-                                },
-                            )
-                        }
-                        _ => {
-                            self.subs.insert(key.clone(), None);
-                            server.request::<TypeHierarchySubtypes>(TypeHierarchySubtypesParams {
-                                item,
-                                work_done_progress_params: work,
-                                partial_result_params: partial,
-                            })
-                        }
-                    }
+                        Step::Supers(_) => self.supers.insert(key.clone(), None),
+                        _ => self.subs.insert(key.clone(), None),
+                    };
+                    Some(item)
                 }
             };
-            service.asked.insert(id, PendingRequest::Hierarchy(step));
+            asks.push((step, item));
         }
+
+        asks
     }
 
     /// Вопросы без ответа забываются: их зададут снова.
@@ -324,16 +297,12 @@ impl Hierarchy {
     }
 }
 
-fn document(file: &Path) -> TextDocumentIdentifier {
-    TextDocumentIdentifier::new(lsp::uri(file))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::{Event, LspEvent};
-    use crate::lsp::language_servers::ServerCapabilities;
+    use crate::lsp::language_servers::{PendingRequest, ServerCapabilities};
     use serde_json::json;
     use std::sync::mpsc::Receiver;
 

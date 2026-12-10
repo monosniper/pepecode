@@ -454,9 +454,9 @@ impl App {
         if !self.tabs[index].buffer().is_supported() {
             return;
         }
-        let service = self.lsp.ready(language, true);
-        if let Some(service) = service.filter(|service| service.abilities.hierarchy) {
-            self.lang.ask_hierarchy(service, steps);
+        if self.lsp.hierarchy_ready(language) {
+            let asks = self.lang.ask_hierarchy(steps);
+            self.lsp.ask_hierarchy(language, asks);
         }
     }
 
