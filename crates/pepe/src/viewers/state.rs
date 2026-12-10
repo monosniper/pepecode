@@ -160,22 +160,10 @@ impl Viewers {
         }
     }
 
-    /// Заданный масштаб картинки файла `path`; `None` - вписана целиком.
-    pub(crate) fn set_picture_zoom(&mut self, path: &Path, zoom: Option<crate::paint::Zoom>) {
-        if let Some(view) = self.views.get_mut(path).and_then(View::as_picture_mut) {
-            view.zoom = zoom;
-        }
-    }
-
-    /// Вид файла `path` для правки.
-    pub(crate) fn view_mut(&mut self, path: &Path) -> Option<&mut View> {
-        self.views.get_mut(path)
-    }
-
-    pub(crate) fn pdf_mut(&mut self, path: &Path) -> Option<&mut PdfView> {
+    pub(super) fn pdf_mut(&mut self, path: &Path) -> Option<&mut PdfView> {
         self.views.get_mut(path)?.as_pdf_mut()
     }
-    pub(crate) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
+    pub(super) fn archive_mut(&mut self, path: &Path) -> Option<&mut ArchiveView> {
         self.views.get_mut(path)?.as_archive_mut()
     }
     /// Файл `path` - видео: его открывает внешний плеер.

@@ -4,6 +4,7 @@
 
 pub(crate) mod archive;
 pub(crate) mod archive_viewer;
+mod commands;
 pub(crate) mod pdf;
 pub(crate) mod pdf_viewer;
 pub(crate) mod picture;
@@ -99,7 +100,7 @@ impl View {
         }
     }
 
-    pub(crate) fn as_picture_mut(&mut self) -> Option<&mut PictureView> {
+    pub(in crate::viewers) fn as_picture_mut(&mut self) -> Option<&mut PictureView> {
         match self {
             View::Picture(view) => Some(view),
             _ => None,
@@ -113,7 +114,7 @@ impl View {
         }
     }
 
-    pub(crate) fn as_pdf_mut(&mut self) -> Option<&mut PdfView> {
+    pub(in crate::viewers) fn as_pdf_mut(&mut self) -> Option<&mut PdfView> {
         match self {
             View::Pdf(view) => Some(view),
             _ => None,
@@ -127,7 +128,7 @@ impl View {
         }
     }
 
-    pub(crate) fn as_archive_mut(&mut self) -> Option<&mut ArchiveView> {
+    pub(in crate::viewers) fn as_archive_mut(&mut self) -> Option<&mut ArchiveView> {
         match self {
             View::Archive(view) => Some(view),
             _ => None,
