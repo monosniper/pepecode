@@ -30,7 +30,7 @@ impl App {
         {
             let select = true;
             if editor.apply(Command::Place { cursor, select }) {
-                self.blinked = Instant::now();
+                self.blink_start = Instant::now();
                 surface.window().request_redraw();
             }
         }

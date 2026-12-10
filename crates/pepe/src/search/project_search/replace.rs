@@ -15,18 +15,18 @@ use super::{BIG, Entry, Grep, Line, scan};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event, SearchEvent},
-    chrome::status::Work,
+    chrome::status::BackgroundWork,
     viewers::ViewKind,
 };
 
 /// Правки текста одной командой `Command::Replace`: места и тексты.
-type Swaps = Vec<(Cursor, Cursor, String)>;
+type TextEdits = Vec<(Cursor, Cursor, String)>;
 
 /// Итог замены по проекту в фоне.
 #[derive(Default)]
-pub struct Replaced {
+pub struct ReplaceResult {
     /// Правки открытых вкладок: файл, номер текста, в котором они найдены, и правки.
-    tabs: Vec<(PathBuf, u64, Swaps)>,
+    tabs: Vec<(PathBuf, u64, TextEdits)>,
     /// Сколько замен в каждом записанном файле.
     written: Vec<usize>,
     /// Не записанные файлы: путь от корня и ошибка.
@@ -111,7 +111,7 @@ impl App {
             .map(|buffer| (buffer.path().to_owned(), buffer.snapshot()))
             .collect();
         let proxy = self.proxy.clone();
-        self.begin(Work::Replacing);
+        self.begin(BackgroundWork::Replacing);
         crate::infra::guard::spawn("замена по проекту", move || {
             let files = scan::project_files(&root, &|| false);
             let replaced = replace_files(&root, &files, (&query, &with), (&open, &skipped));
@@ -122,8 +122,8 @@ impl App {
 
     /// Итог замены по проекту: правки открытых вкладок применяются, если их текст с тех пор
     /// не менялся; список поиска ищется заново, итог - в строке статуса.
-    pub(crate) fn replaced(&mut self, replaced: Replaced) {
-        let Replaced {
+    pub(crate) fn replaced(&mut self, replaced: ReplaceResult) {
+        let ReplaceResult {
             tabs,
             written,
             mut failed,
@@ -169,8 +169,8 @@ fn replace_files(
     files: &[PathBuf],
     (query, with): (&Query, &str),
     (open, skipped): (&HashMap<PathBuf, Snapshot>, &HashSet<PathBuf>),
-) -> Replaced {
-    let mut replaced = Replaced::default();
+) -> ReplaceResult {
+    let mut replaced = ReplaceResult::default();
     for file in files {
         let path = root.join(file);
         if skipped.contains(&path) {

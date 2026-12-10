@@ -25,7 +25,7 @@ const DETAIL_GAP: f32 = 4.0;
 /// (значок и подпись).
 pub struct ViewBar<'a> {
     pub name: &'a str,
-    pub facts: &'a [&'a str],
+    pub details: &'a [&'a str],
     pub aside: &'a str,
     pub actions: &'a [(BarButton, Icon, &'a str)],
 }
@@ -86,7 +86,7 @@ impl Painter {
             (left, top(Face::Strong)),
             theme.text,
         );
-        for fact in bar.facts.iter().filter(|fact| !fact.is_empty()) {
+        for fact in bar.details.iter().filter(|fact| !fact.is_empty()) {
             let dot = self.measure(Face::Caption, "·", scale);
             let wide = self.measure(Face::Small, fact, scale);
             if left + 2.0 * gap + dot + wide > limit {
@@ -216,7 +216,7 @@ mod tests {
         let actions = [(BarButton::Player, Icon::External, "Открыть в плеере")];
         let bar = ViewBar {
             name: "clip.mp4",
-            facts: &["docs"],
+            details: &["docs"],
             aside: "",
             actions: &actions,
         };

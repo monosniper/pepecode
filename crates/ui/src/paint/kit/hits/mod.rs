@@ -15,7 +15,7 @@ use crate::paint::{Layout, Painter, Rect, editor::layout::SPACE};
 
 mod target;
 
-pub use target::{BarButton, EmptyItem, FindButton, Switch, Target, WelcomeSpot, ZoomButton};
+pub use target::{BarButton, EmptyItem, FindButton, SearchToggle, Target, WelcomeSpot, ZoomButton};
 
 /// Ширина полосы у края окна, за которую меняют его размер.
 const EDGE: f32 = 5.0;
@@ -145,7 +145,7 @@ impl Hit {
     }
 
     /// Подсвечивается ли элемент под указателем.
-    pub(crate) fn lit(&self) -> bool {
+    pub(crate) fn highlighted(&self) -> bool {
         look(self.role, self.disabled).1
     }
 }
@@ -213,7 +213,7 @@ impl TipWait {
 /// Что под указателем: нажимаемый элемент (`Target::Nothing` над частью окна, отключённым и
 /// пустым местом), подсвечивается ли он, вид указателя и подсказка.
 #[derive(Debug, PartialEq)]
-pub struct Aim {
+pub struct PointerHit {
     pub hot: Target,
     pub lit: bool,
     pub icon: CursorIcon,
@@ -247,9 +247,11 @@ impl Hits {
     }
 
     /// Что под точкой окна `point` для указателя по верхнему месту.
-    pub fn aim(&self, point: (f64, f64)) -> Aim {
+    pub fn pointer_hit(&self, point: (f64, f64)) -> PointerHit {
         let hit = self.at(point);
-        let (icon, lit) = hit.map_or((CursorIcon::Default, false), |hit| (hit.icon(), hit.lit()));
+        let (icon, lit) = hit.map_or((CursorIcon::Default, false), |hit| {
+            (hit.icon(), hit.highlighted())
+        });
         // Отключённое закрывает лежащее под ним, но не нажимается.
         let hot = match hit {
             Some(hit) if !hit.disabled && !matches!(hit.target, Target::Zone(_)) => hit.target,
@@ -257,7 +259,7 @@ impl Hits {
         };
         let tip = hit.and_then(|hit| hit.tip.clone());
 
-        Aim {
+        PointerHit {
             hot,
             lit,
             icon,
@@ -631,13 +633,13 @@ mod tests {
             false,
         );
         let hits = painter.hits();
-        let aim = hits.aim((5.0, 5.0));
+        let aim = hits.pointer_hit((5.0, 5.0));
         assert_eq!(
             (aim.hot, aim.lit, aim.icon),
             (Target::Nothing, false, CursorIcon::Default)
         );
         assert_eq!(hits.zone((5.0, 5.0)), Some(Zone::Title));
-        let aim = hits.aim((25.0, 5.0));
+        let aim = hits.pointer_hit((25.0, 5.0));
         assert_eq!(
             (aim.hot, aim.lit, aim.icon),
             (Target::Footer, true, CursorIcon::Pointer)
@@ -667,18 +669,18 @@ mod tests {
             Role::Button,
         );
         let hits = painter.hits();
-        let label = hits.aim((5.0, 25.0));
+        let label = hits.pointer_hit((5.0, 25.0));
         assert_eq!(
             (label.hot, label.lit, label.icon),
             (Target::Nothing, false, CursorIcon::Default)
         );
         // Текст нажимается, но не подсвечивается.
-        let text = hits.aim((5.0, 5.0));
+        let text = hits.pointer_hit((5.0, 5.0));
         assert_eq!(
             (text.hot, text.lit, text.icon),
             (Target::Text, false, CursorIcon::Text)
         );
-        assert_eq!(hits.aim((35.0, 35.0)).hot, Target::Footer);
+        assert_eq!(hits.pointer_hit((35.0, 35.0)).hot, Target::Footer);
     }
 
     #[test]
@@ -783,9 +785,9 @@ mod tests {
             key: "b",
         };
         painter.tip(Target::Rail, tip.clone());
-        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, None);
+        assert_eq!(painter.hits().pointer_hit((5.0, 5.0)).tip, None);
         painter.tip(Target::Footer, tip.clone());
-        assert_eq!(painter.hits().aim((5.0, 5.0)).tip, Some(tip));
+        assert_eq!(painter.hits().pointer_hit((5.0, 5.0)).tip, Some(tip));
     }
 
     #[test]

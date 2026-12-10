@@ -14,7 +14,7 @@ const STOP: Duration = Duration::from_millis(500);
 const NOTHING: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
 
 /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
-pub type Pasted = Result<Option<String>, String>;
+pub type PasteResult = Result<Option<String>, String>;
 
 pub(crate) enum Request {
     Copy(String),
@@ -22,7 +22,7 @@ pub(crate) enum Request {
 }
 
 /// Буфер обмена в отдельном потоке: чтение ждёт программу, которая держит текст,
-/// и не должно задерживать окно. На каждый запрос вставки приходит один итог `Pasted`.
+/// и не должно задерживать окно. На каждый запрос вставки приходит один итог `PasteReply`.
 pub struct Clipboard {
     /// `None` после остановки.
     requests: Option<Sender<Request>>,
@@ -35,7 +35,7 @@ impl Clipboard {
     ///
     /// `display` - указатель на `wl_display`, который остаётся действительным, пока `stop`
     /// не вернёт `true`. Если поток не остановился, `drop` обрывает процесс.
-    pub unsafe fn new(display: *mut c_void, proxy: Proxy<Pasted>) -> Self {
+    pub unsafe fn new(display: *mut c_void, proxy: Proxy<PasteResult>) -> Self {
         // SAFETY: требование к `display` передано вызывающему.
         let clipboard = unsafe { smithay_clipboard::Clipboard::new(display) };
         let (requests, queue) = mpsc::channel();
@@ -67,7 +67,7 @@ impl Clipboard {
 
     /// Буфер обмена без дисплея: запросы уходят в возвращённую очередь.
     #[cfg(test)]
-    pub(crate) fn fake() -> (Self, Receiver<Request>) {
+    pub(crate) fn headless() -> (Self, Receiver<Request>) {
         let (requests, queue) = mpsc::channel();
         let (stop, stopped) = mpsc::channel();
         let _ = stop.send(());

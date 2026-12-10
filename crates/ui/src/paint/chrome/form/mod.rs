@@ -6,7 +6,7 @@
 
 use crate::paint::{
     Face, Painter, Rect,
-    kit::{Area, Canvas, Ghost, Icon, Input, Layer, Lift, Role, Size, Target, Zone, blend},
+    kit::{Area, Canvas, Elevation, Ghost, Icon, Input, Layer, Role, Size, Target, Zone, blend},
     size,
 };
 use crate::text::{Text, t};
@@ -206,10 +206,10 @@ impl Painter {
         };
         self.backdrop(canvas, scale, rect, Target::Form(Spot::Outside));
         self.hit(canvas, rect, Target::Zone(Zone::Pane), Role::Area);
-        self.shadow(canvas, scale, rect, Lift::High);
+        self.shadow(canvas, scale, rect, Elevation::High);
         let ring = size(1.0, scale);
         let wide = (rect.left - ring as f32, rect.right() + ring as f32);
-        let radius = Lift::High.radius() * scale + ring as f32;
+        let radius = Elevation::High.radius() * scale + ring as f32;
         let (top, tall) = (rect.top - ring as i32, rect.height + 2 * ring);
         canvas.round(wide, top, tall, radius, self.theme.strong);
         let mut inside = canvas.part(area.left, area.top, area.width, area.height);
@@ -228,7 +228,7 @@ impl Painter {
             _ => None,
         };
         // Разделы на раме, содержимое на фоне; углы модалки скруглены.
-        let radius = Lift::High.radius() * scale;
+        let radius = Elevation::High.radius() * scale;
         canvas.round((0.0, width as f32), 0, height, radius, theme.chrome);
         let seam = (frame.nav - radius).max(0.0);
         canvas.round((seam, width as f32), 0, height, radius, theme.background);
@@ -625,7 +625,10 @@ mod tests {
             target(right - 100.0, top + 600.0),
             Some(Target::Zone(Zone::Pane))
         );
-        assert_eq!(hits.aim((right - 100.0, top + 600.0)).hot, Target::Nothing);
+        assert_eq!(
+            hits.pointer_hit((right - 100.0, top + 600.0)).hot,
+            Target::Nothing
+        );
         // Угол модалки скруглён: там затемнение, а не заливка.
         let at = |x: usize, y: usize| pixels[y * width + x];
         assert_ne!(at(area.left, area.top), at(area.left + 20, area.top + 20));

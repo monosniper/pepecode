@@ -30,7 +30,7 @@ pub fn find<S: AsRef<str>>(lines: impl Iterator<Item = S>) -> Vec<(usize, usize)
 }
 
 /// Строки докблока без `/**`, `*/` и звёздочек в начале строк.
-fn bare<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+fn strip_comment_marks<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut bare: Vec<&str> = (lines.map(|line| {
         let line = line.trim_start();
         let line = line.strip_prefix("/**").unwrap_or(line);
@@ -64,7 +64,7 @@ pub struct Tag {
 pub fn parse<'a>(lines: impl Iterator<Item = &'a str>) -> (String, Vec<Tag>) {
     let mut description = String::new();
     let mut tags: Vec<Tag> = Vec::new();
-    for line in bare(lines) {
+    for line in strip_comment_marks(lines) {
         if let Some(rest) = line.strip_prefix('@') {
             let name = rest.split_whitespace().next().unwrap_or("");
             tags.push(Tag {

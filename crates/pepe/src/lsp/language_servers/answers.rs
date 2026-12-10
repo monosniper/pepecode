@@ -5,14 +5,14 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use super::{Asked, Note, ask};
+use super::{PendingRequest, ProgressUpdate, ask};
 use crate::app::App;
 use crate::lsp;
 use crate::text::{Phrase, Text, t};
 
 impl App {
     /// Ответ языкового сервера с номером запуска `id` на запрос редактора.
-    pub(crate) fn served(&mut self, id: u64, message: Value) {
+    pub(crate) fn server_replied(&mut self, id: u64, message: Value) {
         let found = self
             .lsp
             .services
@@ -31,7 +31,7 @@ impl App {
             let scanning = service.scanning();
             match service.indexing.note(lsp::progress(&message)) {
                 // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
-                Note::Report => {
+                ProgressUpdate::Report => {
                     let busy = service.indexing.busy();
                     let indexed = done.or(self.lsp.indexed).filter(|_| busy);
                     if std::mem::replace(&mut self.lsp.indexed, indexed) != indexed {
@@ -39,8 +39,8 @@ impl App {
                     }
                     return;
                 }
-                Note::Other => return,
-                Note::Changed => {}
+                ProgressUpdate::Other => return,
+                ProgressUpdate::Changed => {}
             }
             // Доля сделанного, если сервер её сообщает, идёт в подпись индексации.
             let busy = service.indexing.busy();
@@ -64,7 +64,7 @@ impl App {
         let number = message.get("id").and_then(Value::as_u64);
         // Ответ из кэша оставляет вопрос ждать свежего ответа сервера; свежий, совпавший
         // с показанным из кэша, не показывается снова.
-        let show = service.server.arrived(&message);
+        let show = service.server.should_show(&message);
         let asked = match message.get(lsp::cached::MARK).is_some() {
             true => number.and_then(|number| service.asked.get(&number).cloned()),
             false => number.and_then(|number| service.asked.remove(&number)),
@@ -84,25 +84,25 @@ impl App {
             Phrase::ServerSays(&reason).to_string()
         });
         match (asked, failure) {
-            (Asked::Start, None) => {
+            (PendingRequest::Start, None) => {
                 service.ready = true;
                 service.legend = legend(&message);
-                service.abilities = super::Abilities::of(&message);
+                service.abilities = super::ServerCapabilities::of(&message);
                 service.server.notify("initialized", json!({}), None);
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.
-                (0..self.tabs.len()).for_each(|index| self.tell_server(index));
+                (0..self.tabs.len()).for_each(|index| self.sync_server(index));
             }
-            (Asked::Start, Some(failure)) => {
+            (PendingRequest::Start, Some(failure)) => {
                 // Сервер, который не начал работу, останавливается и ждёт Ctrl+B, как упавший
                 // сразу после запуска.
                 let command = command.clone();
                 self.lsp.services.remove(&command);
-                self.lsp.hold(&command);
+                self.lsp.defer_start(&command);
                 self.rest();
                 self.fail(Phrase::CtrlBRestarts(&failure).to_string());
             }
-            (Asked::Target(file, revision, word), failure) => {
+            (PendingRequest::Target(file, revision, word), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 self.answered_hover(
                     file,
@@ -111,17 +111,17 @@ impl App {
                     failure.is_none() && !places.is_empty(),
                 );
             }
-            (Asked::Complete(file, revision), None) => {
+            (PendingRequest::Complete(file, revision), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.completed(file, revision, result);
             }
-            (Asked::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
-            (Asked::Info(file, revision, word), None) => {
+            (PendingRequest::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
+            (PendingRequest::Info(file, revision, word), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.answered_info((file, revision, word), result);
             }
-            (Asked::Info(..), Some(_)) => {}
-            (Asked::Tokens(file, revision), None) => {
+            (PendingRequest::Info(..), Some(_)) => {}
+            (PendingRequest::Tokens(file, revision), None) => {
                 let data = message.pointer("/result/data").and_then(Value::as_array);
                 let numbers: Vec<u64> = data
                     .map(|data| data.iter().filter_map(Value::as_u64).collect())
@@ -129,37 +129,39 @@ impl App {
                 let tokens = crate::lang::semantic_tokens::decode(&numbers, &service.legend);
                 self.tokens_arrived(file, revision, tokens);
             }
-            (Asked::Tokens(..), Some(failure)) => log!("семантическая подсветка: {failure}"),
-            (Asked::Symbols(file, revision), None) => {
+            (PendingRequest::Tokens(..), Some(failure)) => {
+                log!("семантическая подсветка: {failure}")
+            }
+            (PendingRequest::Symbols(file, revision), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.answered_symbols(file, revision, result);
             }
-            (Asked::Symbols(..), Some(failure)) => log!("структура файла: {failure}"),
-            (Asked::Imports(file, revision, at), None) => {
+            (PendingRequest::Symbols(..), Some(failure)) => log!("структура файла: {failure}"),
+            (PendingRequest::Imports(file, revision, at), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.answered_imports((file, revision, at), result);
             }
-            (Asked::Resolved(file, revision), None) => {
+            (PendingRequest::Resolved(file, revision), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.resolved(file, revision, result);
             }
-            (Asked::Inlays(file, revision, lines), None) => {
+            (PendingRequest::Inlays(file, revision, lines), None) => {
                 let result = message.get("result").unwrap_or(&Value::Null);
                 self.inlays_arrived((file, revision, lines), result);
             }
-            (Asked::Inlays(..), Some(failure)) => log!("подсказки в коде: {failure}"),
-            (Asked::Imports(..) | Asked::Resolved(..), Some(failure)) => {
+            (PendingRequest::Inlays(..), Some(failure)) => log!("подсказки в коде: {failure}"),
+            (PendingRequest::Imports(..) | PendingRequest::Resolved(..), Some(failure)) => {
                 log!("действия импорта: {failure}");
             }
-            (Asked::Signature(file, revision, at), failure) => {
+            (PendingRequest::Signature(file, revision, at), failure) => {
                 let result = message.get("result").filter(|_| failure.is_none());
                 self.answered_signature((file, revision, at), result.unwrap_or(&Value::Null));
             }
-            (Asked::Parent(file, interface), _) => {
+            (PendingRequest::Parent(file, interface), _) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
-                self.answered_parent(file, interface, places);
+                self.answered_interface(file, interface, places);
             }
-            (Asked::Places(file, revision, method, at, from), failure) => {
+            (PendingRequest::Places(file, revision, method, at, from), failure) => {
                 let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let answer = match failure {
                     Some(failure) => Err(failure),
@@ -205,12 +207,12 @@ mod tests {
         let note = |indexing: &mut Indexing, message: Value| indexing.note(lsp::progress(&message));
         let work =
             |kind: &str| json!({"method": "$/progress", "params": {"value": {"kind": kind}}});
-        assert_eq!(note(&mut indexing, work("begin")), Note::Changed);
+        assert_eq!(note(&mut indexing, work("begin")), ProgressUpdate::Changed);
         assert!(scanning(&indexing));
-        assert_eq!(note(&mut indexing, work("report")), Note::Report);
+        assert_eq!(note(&mut indexing, work("report")), ProgressUpdate::Report);
         let log = json!({"method": "window/logMessage"});
-        assert_eq!(note(&mut indexing, log), Note::Other);
-        assert_eq!(note(&mut indexing, work("end")), Note::Changed);
+        assert_eq!(note(&mut indexing, log), ProgressUpdate::Other);
+        assert_eq!(note(&mut indexing, work("end")), ProgressUpdate::Changed);
         assert!(!indexing.busy() && indexing.scanned);
         // Полная индексация после скана: сервер занят, но вопросы не ждут.
         note(&mut indexing, json!({"method": "indexingStarted"}));

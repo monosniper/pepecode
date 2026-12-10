@@ -17,11 +17,11 @@ const CHOSEN: u64 = 64 << 10;
 /// Системный диалог выбора каталога: отдельный процесс `zenity`.
 #[derive(Clone, Default)]
 pub struct Chooser {
-    shown: Arc<Mutex<Shown>>,
+    shown: Arc<Mutex<DialogState>>,
 }
 
 #[derive(Default)]
-struct Shown {
+struct DialogState {
     /// Процесс показанного диалога.
     dialog: Option<Child>,
     /// Редактор закрывается: диалог не показывается.

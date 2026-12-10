@@ -16,7 +16,7 @@ pub enum Kind {
 
 /// Программа или файл, нужные функции редактора.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Need {
+pub struct Requirement {
     /// Имя программы или грамматики.
     pub name: String,
     pub kind: Kind,
@@ -50,14 +50,14 @@ const NODE: &str = "sudo apt install nodejs npm";
 /// Собирает, что нужно редактору и что из этого есть. `claude` - команда чата из настроек,
 /// `look` ищет программу по имени, `has` - есть ли файл, `data` - каталог данных редактора
 /// (серверы и грамматики).
-pub fn survey(
+pub fn check_environment(
     claude: &str,
     look: impl Fn(&str) -> Option<PathBuf>,
     has: impl Fn(&Path) -> bool,
     data: &Path,
-) -> Vec<Need> {
+) -> Vec<Requirement> {
     let module = |name: &str| Language::MODULES.iter().position(|known| *known == name);
-    let need = |name: &str, purpose: String, modules: &[&str], found, install: &str| Need {
+    let need = |name: &str, purpose: String, modules: &[&str], found, install: &str| Requirement {
         name: name.to_owned(),
         kind: Kind::Program,
         purpose,
@@ -66,7 +66,7 @@ pub fn survey(
         install: install.to_owned(),
     };
     let file = |path: PathBuf| Some(path).filter(|path| has(path));
-    let mut needs: Vec<Need> = (PROGRAMS.iter())
+    let mut needs: Vec<Requirement> = (PROGRAMS.iter())
         .map(|&(name, purpose, install)| need(name, t(purpose).into(), &[], look(name), install))
         .collect();
     let chat = claude.split_whitespace().next().unwrap_or("claude");
@@ -121,13 +121,13 @@ pub fn survey(
             "rustup component add rust-analyzer",
         ),
     ];
-    needs.extend(served.map(|need| Need {
+    needs.extend(served.map(|need| Requirement {
         kind: Kind::Server,
         ..need
     }));
     let grammars = data.join("grammars");
     for (name, languages) in Language::grammars() {
-        needs.push(Need {
+        needs.push(Requirement {
             name: name.to_owned(),
             kind: Kind::Grammar,
             purpose: Phrase::HighlightFor(&languages[0].title()).to_string(),
@@ -156,7 +156,7 @@ fn phpantom_install(servers: &Path) -> String {
 }
 
 /// Сколько нужного проекту с модулями языков `used` не найдено; общее нужно всегда.
-pub fn missing(needs: &[Need], used: &[usize]) -> usize {
+pub fn missing(needs: &[Requirement], used: &[usize]) -> usize {
     (needs.iter())
         .filter(|need| need.found.is_none())
         .filter(|need| need.modules.is_empty() || need.modules.iter().any(|m| used.contains(m)))
@@ -167,7 +167,7 @@ pub fn missing(needs: &[Need], used: &[usize]) -> usize {
 mod tests {
     use super::*;
 
-    fn listed(present: &[&str]) -> Vec<Need> {
+    fn listed(present: &[&str]) -> Vec<Requirement> {
         let present: Vec<String> = present.iter().map(|name| (*name).to_owned()).collect();
         let look = |name: &str| {
             present
@@ -176,7 +176,7 @@ mod tests {
         };
         let has = |path: &Path| path.ends_with("grammars/php.so");
 
-        survey("claude --x", look, has, Path::new("/d"))
+        check_environment("claude --x", look, has, Path::new("/d"))
     }
 
     #[test]

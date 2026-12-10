@@ -4,13 +4,13 @@
 use pepe_ui::syntax::{Contracts, Place};
 use tree_sitter::{Parser, Range, Tree, TreeCursor};
 
-use super::{Heir, Heirs, Language, lines};
+use super::{ImplementedMethod, ImplementedMethods, Language, lines};
 
 /// Начала строк текста в байтах. Строки делятся, как в `lines`: номера строк из дерева разбора
 /// считают только `\n` и не годятся.
-pub(super) struct Starts(Vec<usize>);
+pub(super) struct LineStarts(Vec<usize>);
 
-impl Starts {
+impl LineStarts {
     pub(super) fn new(text: &[u8]) -> Self {
         Self(lines(text).map(|line| line.start).collect())
     }
@@ -50,7 +50,7 @@ const METHODS: [&str; 4] = [
 
 /// Имена интерфейсов (трейтов) и их методов в дереве разбора. У таких строк редактор
 /// показывает знак перехода к реализациям.
-pub(super) fn contracts(tree: &Tree, text: &[u8], starts: &Starts) -> Contracts {
+pub(super) fn contracts(tree: &Tree, text: &[u8], starts: &LineStarts) -> Contracts {
     let mut found = Vec::new();
     walk(tree, |cursor| {
         let node = cursor.node();
@@ -82,7 +82,11 @@ const CLASSES: [&str; 2] = ["class_declaration", "impl_item"];
 const CLAUSES: [&str; 2] = ["class_interface_clause", "implements_clause"];
 const DEFINED: [&str; 3] = ["method_declaration", "method_definition", "function_item"];
 
-pub(super) fn heirs(tree: &Tree, text: &[u8], starts: &Starts) -> Heirs {
+pub(super) fn implemented_methods(
+    tree: &Tree,
+    text: &[u8],
+    starts: &LineStarts,
+) -> ImplementedMethods {
     // Имя без пространства имён и параметров типа и место его начала.
     let named = |node: tree_sitter::Node| {
         let whole = String::from_utf8_lossy(&text[node.byte_range()]).into_owned();
@@ -136,7 +140,7 @@ pub(super) fn heirs(tree: &Tree, text: &[u8], starts: &Starts) -> Heirs {
                 let method = starts.place(text, name.start_byte());
                 let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
                 for (interface, interface_name) in &interfaces {
-                    found.push(Heir {
+                    found.push(ImplementedMethod {
                         method,
                         method_name: word.clone(),
                         interface: *interface,
@@ -162,7 +166,7 @@ pub fn declared(language: Language, text: &[u8]) -> Vec<(String, usize, usize)> 
     let Some(tree) = tree else {
         return Vec::new();
     };
-    let starts = Starts::new(text);
+    let starts = LineStarts::new(text);
     let mut found = Vec::new();
     walk(&tree, |cursor| {
         let name = Some(cursor.node())
@@ -187,7 +191,7 @@ const IMPORTS: [&str; 3] = [
 
 /// Добавляет в `found` свёртки дерева разбора: узлы длиной от трёх строк, кроме корня. Последняя
 /// строка узла остаётся видна: на ней закрывающая скобка или тег.
-pub(super) fn folds(tree: Option<&Tree>, starts: &Starts, found: &mut Folds) {
+pub(super) fn folds(tree: Option<&Tree>, starts: &LineStarts, found: &mut Folds) {
     let Some(tree) = tree else {
         return;
     };

@@ -1,10 +1,10 @@
-//! Плашка-подсказка (`Lift::Chip`) и подсказка кнопки под указателем из карты кадра.
+//! Плашка-подсказка (`Elevation::Chip`) и подсказка кнопки под указателем из карты кадра.
 
 use std::{ops::Range, time::Instant};
 
 use super::{
     Canvas, Layer, Role,
-    float::{Lift, anchor},
+    float::{Elevation, anchor},
     hits::Tip,
 };
 use crate::paint::{Face, Painter, Rect, Target, size};
@@ -15,7 +15,7 @@ const CHIP_PAD: f32 = 8.0;
 const CHIP_GAP: f32 = 6.0;
 
 impl Painter {
-    /// Плашка-подсказка (`Lift::Chip`) с левым верхним углом `at`: текст `text` начертанием
+    /// Плашка-подсказка (`Elevation::Chip`) с левым верхним углом `at`: текст `text` начертанием
     /// `face` и приглушённая подпись `hint` через промежуток (пустая не рисуется).
     pub(in crate::paint) fn chip(
         &mut self,
@@ -40,7 +40,7 @@ impl Painter {
             width: (wide + 2.0 * pad).round(),
             height: tall,
         };
-        self.float(canvas, scale, rect, Lift::Chip);
+        self.float(canvas, scale, rect, Elevation::Chip);
         let x = rect.left + pad;
         let at = (x, face.centered(rect.top, tall, scale));
         let wrote = self.write(canvas, scale, face, text, at, self.theme.text);
@@ -108,7 +108,7 @@ impl Painter {
             height,
         };
         let canvas = &mut canvas.above(Layer::Over);
-        self.float(canvas, scale, rect, Lift::Chip);
+        self.float(canvas, scale, rect, Elevation::Chip);
         let byte = |at: usize| {
             label
                 .char_indices()
@@ -217,7 +217,7 @@ mod tests {
             };
             painter.tip(Target::Rail, tip.clone());
             painter.button_tip(canvas, 1.0, Instant::now());
-            assert_eq!(painter.hits().aim((20.0, 30.0)).tip, Some(tip));
+            assert_eq!(painter.hits().pointer_hit((20.0, 30.0)).tip, Some(tip));
         };
         frame(&mut painter, &mut pixels, false);
         assert!(pixels.iter().all(|&pixel| pixel == theme.chrome));

@@ -39,7 +39,7 @@ impl Pixels<'_> {
 }
 
 /// Владельцы, которых слои только читают.
-struct Parts<'a> {
+struct ReadOnlyOwners<'a> {
     tabs: &'a crate::editor::Tabs,
     lang: &'a crate::lang::Lang,
     file_ops: &'a crate::files::FileOps,
@@ -52,7 +52,7 @@ struct Parts<'a> {
 
 /// Собранное до отрисовки: всё, что слои берут не у владельцев, а у `App`.
 struct Scene {
-    gliding: bool,
+    animating: bool,
     bar: u32,
     drop_zone: Option<paint::Area>,
     branch_view: Option<Branches>,
@@ -62,7 +62,7 @@ struct Scene {
     other: Option<OtherPane>,
     own: Range<usize>,
     other_span: Range<usize>,
-    grip: Option<(bool, paint::Grip)>,
+    grip: Option<(bool, paint::BorderDrag)>,
     grip_tip: Option<GripTip>,
     status: status::StatusLine,
     welcome: bool,
@@ -75,7 +75,7 @@ struct Scene {
     animated: Option<(std::path::PathBuf, usize)>,
     heading: (String, String),
     info_at: Option<(f64, f64)>,
-    told: Option<(std::borrow::Cow<'static, str>, (f64, f64))>,
+    nav_hint: Option<(std::borrow::Cow<'static, str>, (f64, f64))>,
     signature: Option<crate::lang::signature::Tip>,
     question: Option<modal::View>,
     window_modal: Option<modal::View>,
@@ -84,8 +84,8 @@ struct Scene {
     /// Вкладка под окошком поиска по проекту.
     from: Option<usize>,
     counter: (Option<usize>, usize),
-    shown_decor: paint::Decor,
-    behind_decor: paint::Decor,
+    shown_decor: paint::TextDecorations,
+    other_pane_decor: paint::TextDecorations,
     notice: Option<paint::Notice>,
     pill: Option<String>,
     bar_texts: Option<crate::viewers::BarTexts>,
@@ -102,7 +102,7 @@ type GripTip = (String, String);
 type Setup = (
     usize,
     usize,
-    Vec<paint::Field<crate::chrome::settings_dialog::Act>>,
+    Vec<paint::Field<crate::chrome::settings_dialog::RowAction>>,
     String,
 );
 
@@ -170,7 +170,7 @@ impl App {
             window,
             maximized,
         };
-        let parts = Parts {
+        let parts = ReadOnlyOwners {
             tabs,
             lang,
             file_ops,
@@ -193,8 +193,9 @@ impl App {
             buffer.present()?;
         }
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        let moving = self.tabs.scroller.is_gliding() || self.tabs.sideways.is_gliding();
-        if moving || scene.gliding || (1..255).contains(&scene.bar) {
+        let moving =
+            self.tabs.scroller.is_animating() || self.tabs.horizontal_scroller.is_animating();
+        if moving || scene.animating || (1..255).contains(&scene.bar) {
             self.redraw();
         }
 
@@ -204,7 +205,7 @@ impl App {
 
 /// Фон и рамка: карта попаданий кадра начинается с частей окна, поверх них - элементы по
 /// ходу отрисовки.
-fn backdrop(painter: &mut Painter, sheet: &mut Sheet, parts: &Parts) {
+fn backdrop(painter: &mut Painter, sheet: &mut Sheet, parts: &ReadOnlyOwners) {
     painter.begin();
     let (scale, maximized, window) = (sheet.scale, sheet.maximized, sheet.window);
     let layout = &sheet.layout;

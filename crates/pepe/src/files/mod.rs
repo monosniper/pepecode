@@ -32,9 +32,9 @@ impl App {
                 return self.reloaded(buffer, state, stamp, true);
             }
             FileEvent::Restored(Err(error), ..) => return self.fail(error),
-            FileEvent::Stamped(path, stamp) => return self.file_ops.stamped(path, stamp),
-            FileEvent::Filed(Ok(filed)) => return self.filed(filed),
-            FileEvent::Filed(Err(error)) => return self.refused(error),
+            FileEvent::StampRead(path, stamp) => return self.file_ops.stamp_read(path, stamp),
+            FileEvent::FileOp(Ok(result)) => return self.file_op_done(result),
+            FileEvent::FileOp(Err(error)) => return self.refused(error),
             FileEvent::Saved(saved) => {
                 let failure = self.saved(saved);
                 let failed = failure.is_some();

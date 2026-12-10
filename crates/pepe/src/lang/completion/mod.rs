@@ -8,18 +8,18 @@ use serde_json::Value;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::lsp;
-use crate::text::{Counted, Phrase, Text, t};
+use crate::text::{CountNoun, Phrase, Text, t};
 use crate::{
     app::App,
     chrome::menu::{Kind, Menu},
-    editor::commands::Follow,
+    editor::commands::ScrollAfter,
 };
 
 mod server;
 mod words;
 
 use server::items;
-pub(crate) use words::Phrasing;
+pub(crate) use words::PhraseCache;
 use words::{PHRASE, phrases, words};
 
 /// Вариант дополнения.
@@ -58,24 +58,24 @@ pub(crate) struct Completing {
 }
 
 /// Буква вида варианта, вид подсветки её цвета и что он для сводки.
-fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::Class>, Counted) {
+fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::Class>, CountNoun) {
     use crate::lang::syntax::Class;
     match item.kind {
-        _ if item.phrase => ('s', Some(Class::String), Counted::Phrases),
-        Some(2..=4) => ('m', Some(Class::Function), Counted::Methods),
-        Some(5 | 10) => ('p', Some(Class::Property), Counted::Properties),
-        Some(7 | 8 | 13 | 22) => ('t', Some(Class::Type), Counted::Classes),
-        Some(20 | 21) => ('c', Some(Class::Constant), Counted::Constants),
-        Some(14) => ('k', Some(Class::Keyword), Counted::Keywords),
-        Some(6) => ('v', None, Counted::Variables),
-        _ => ('w', None, Counted::Words),
+        _ if item.phrase => ('s', Some(Class::String), CountNoun::Phrases),
+        Some(2..=4) => ('m', Some(Class::Function), CountNoun::Methods),
+        Some(5 | 10) => ('p', Some(Class::Property), CountNoun::Properties),
+        Some(7 | 8 | 13 | 22) => ('t', Some(Class::Type), CountNoun::Classes),
+        Some(20 | 21) => ('c', Some(Class::Constant), CountNoun::Constants),
+        Some(14) => ('k', Some(Class::Keyword), CountNoun::Keywords),
+        Some(6) => ('v', None, CountNoun::Variables),
+        _ => ('w', None, CountNoun::Words),
     }
 }
 
 impl Completing {
     /// Сводка вариантов по видам в порядке первого появления: "4 метода · 1 константа".
     pub(crate) fn summary(&self) -> String {
-        let mut counts: Vec<(Counted, usize)> = Vec::new();
+        let mut counts: Vec<(CountNoun, usize)> = Vec::new();
         for item in &self.items {
             let counted = kind_of(item).2;
             match counts.iter_mut().find(|(known, _)| *known == counted) {
@@ -108,7 +108,7 @@ impl App {
             return self.close_completion();
         };
         let cursor = editor.cursor();
-        let typing = Typing::of(editor);
+        let typing = TypedPrefix::of(editor);
         let (before, prefix) = (&typing.before, &typing.prefix);
         let dot = self.language(self.tabs.active()) != Some(crate::lang::syntax::Language::Php);
         let triggered = typed.is_some_and(|typed| trigger(before, typed, dot));
@@ -151,16 +151,16 @@ impl App {
         if self.chrome.menu().is_some_and(|menu| !menu.completing()) {
             return;
         }
-        let typing = Typing::of(editor);
+        let typing = TypedPrefix::of(editor);
         self.show_completion(file, items(result), typing);
     }
 
     /// Показывает варианты `items`, подходящие к слову перед курсором, а перед ними - фразы
     /// кода, которые сокращает это слово.
-    fn show_completion(&mut self, file: PathBuf, mut items: Vec<Item>, typing: Typing) {
+    fn show_completion(&mut self, file: PathBuf, mut items: Vec<Item>, typing: TypedPrefix) {
         let editor = &self.tabs[self.tabs.active()];
         let cursor = editor.cursor();
-        let Typing {
+        let TypedPrefix {
             before,
             start,
             prefix,
@@ -312,7 +312,7 @@ impl App {
             at(*start) < at(end) && at(*stop) > at(word)
         };
         if edits.iter().any(touches) {
-            return self.say(t(Text::CompletionClash).into());
+            return self.show_notice(t(Text::CompletionClash).into());
         }
         let text = match item.keyword {
             true => format!("{} ", item.text),
@@ -329,14 +329,14 @@ impl App {
             }
         }
         // Отвергнутая правка (вопрос о файле, экран настроек) курсор не двигает.
-        if !self.apply(Command::Replace(all), Follow::Stay) {
+        if !self.apply(Command::Replace(all), ScrollAfter::Stay) {
             return;
         }
         let at = |offset| shifted(word, &text[..crate::search::fuzzy::byte(&text, offset)]);
         let (from, to) = item.caret.unwrap_or((text.chars().count(), 0));
-        self.apply_silently(place(at(from), false), Follow::Reveal);
+        self.apply_silently(place(at(from), false), ScrollAfter::Reveal);
         if to > from {
-            self.apply_silently(place(at(to), true), Follow::Stay);
+            self.apply_silently(place(at(to), true), ScrollAfter::Stay);
         }
         self.redraw();
     }
@@ -369,13 +369,13 @@ fn word_end(line: &str, column: usize) -> usize {
 }
 
 /// Строка до курсора, колонка начала набираемого слова и набранное начало слова.
-struct Typing {
+struct TypedPrefix {
     before: String,
     start: usize,
     prefix: String,
 }
 
-impl Typing {
+impl TypedPrefix {
     fn of(editor: &Editor) -> Self {
         let cursor = editor.cursor();
         let before = editor
@@ -542,7 +542,7 @@ mod tests {
             ready: true,
             asked: std::collections::HashMap::from([(
                 7,
-                crate::lsp::language_servers::Asked::Complete(file, 0),
+                crate::lsp::language_servers::PendingRequest::Complete(file, 0),
             )]),
             opened: std::collections::HashMap::new(),
             wanted: None,
@@ -583,7 +583,7 @@ mod tests {
         app.mouse.set_hot(crate::paint::Target::Footer);
         app.chrome.set_opener(
             crate::chrome::toggle_buttons::Source::Footer,
-            crate::chrome::toggle_buttons::Opened::Completion,
+            crate::chrome::toggle_buttons::OpenOverlay::Completion,
         );
         app.toggling(|_| panic!("нажатие не должно сработать"));
         assert!(app.chrome.menu().is_none() && !asking(&app));
@@ -599,7 +599,7 @@ mod tests {
 
     #[test]
     fn closed_completion_leaves_no_opener_and_buttons_still_toggle() {
-        use crate::chrome::toggle_buttons::{Opened, Source};
+        use crate::chrome::toggle_buttons::{OpenOverlay, Source};
         use crate::paint::{Target, Zone};
         let ways: [fn(&mut App); 5] = [
             App::close_menu,
@@ -612,7 +612,8 @@ mod tests {
         ];
         for close in ways {
             let mut app = completing();
-            app.chrome.set_opener(Source::Footer, Opened::Completion);
+            app.chrome
+                .set_opener(Source::Footer, OpenOverlay::Completion);
             close(&mut app);
             assert!(app.chrome.menu().is_none() && app.chrome.opener().is_none());
         }
@@ -622,7 +623,7 @@ mod tests {
         app.mouse.set_zone(Zone::Tabs);
         app.mouse.set_hot(Target::Tab(0, false));
         app.right_press();
-        assert!(app.chrome.opener() == Some((Source::Tab(0), Opened::Menu)));
+        assert!(app.chrome.opener() == Some((Source::Tab(0), OpenOverlay::Menu)));
         let menu = Menu::completion((0.0, 0.0), every(), &app.chrome.settings().theme);
         app.show_menu(menu);
         assert!(app.chrome.opener().is_none());

@@ -80,7 +80,7 @@ impl Query {
             while at <= line.len() {
                 let found = self.pattern.find_at(line, at)?;
                 let (start, end) = (found.start(), found.end());
-                if start < end && (!self.flags.word || bounded(line, start, end)) {
+                if start < end && (!self.flags.word || is_whole_word(line, start, end)) {
                     at = end;
                     return Some((start, end));
                 }
@@ -184,7 +184,7 @@ impl Query {
 }
 
 /// Вхождение с байта `start` по `end` стоит целым словом: соседние знаки - не знаки слова.
-fn bounded(line: &str, start: usize, end: usize) -> bool {
+fn is_whole_word(line: &str, start: usize, end: usize) -> bool {
     let before = line[..start].chars().next_back();
     let after = line[end..].chars().next();
 

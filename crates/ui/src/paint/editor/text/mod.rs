@@ -11,14 +11,14 @@ mod row;
 pub(in crate::paint) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
 use inlay::draw_inlays;
 pub(in crate::paint) use row::{
-    backgrounds, folded_more, lay_piece, lay_row, plate_span, underlines,
+    backgrounds, fold_badge_span, folded_more, lay_piece, lay_row, underlines,
 };
 use row::{note_left, paint_tokens};
 
 /// Разложенное окно строки файла.
 pub(in crate::paint) struct Row {
-    pub(in crate::paint) number: Laid,
-    pub(in crate::paint) text: Laid,
+    pub(in crate::paint) number: LaidOutLines,
+    pub(in crate::paint) text: LaidOutLines,
     /// Символы строки, разложенные в `text`: с номера `from`, запрошено `limit` штук.
     pub(in crate::paint) source: String,
     pub(in crate::paint) from: usize,
@@ -28,7 +28,7 @@ pub(in crate::paint) struct Row {
     /// Номер текста (`Buffer::revision`), при котором окно разложено.
     pub(in crate::paint) revision: u64,
     /// Участки цветов окна с токенами сервера поверх.
-    pub(in crate::paint) painted: Option<Painted>,
+    pub(in crate::paint) painted: Option<MergedColors>,
     /// Подсказки перед символами окна: под них оно раздвинуто.
     pub(in crate::paint) inlays: Vec<pepe_core::Inlay>,
 }
@@ -36,7 +36,7 @@ pub(in crate::paint) struct Row {
 /// Участки цветов окна строки с токенами сервера поверх и то, из чего они сложены: номер текста,
 /// участки грамматики строки и токены файла. Ссылки держат прежние участки и токены живыми:
 /// новые не займут их адрес, и сравнение по адресу не ошибётся.
-pub(in crate::paint) struct Painted {
+pub(in crate::paint) struct MergedColors {
     revision: u64,
     tints: Arc<[crate::syntax::Span]>,
     tokens: Arc<[crate::semantic::Token]>,
@@ -143,7 +143,7 @@ pub(in crate::paint) fn rows_from(top: f64, line: usize) -> (usize, usize) {
 /// сдвиг текста влево, ширина символа и высота строки. У перенесённой строки ряд - её часть:
 /// `lead` - отступ продолжения в пикселях, `first` и `last` - первый ли это ряд строки
 /// и последний ли.
-pub(in crate::paint) struct OnScreen<'a> {
+pub(in crate::paint) struct VisibleRow<'a> {
     pub(in crate::paint) index: usize,
     pub(in crate::paint) top: i32,
     pub(in crate::paint) row: &'a Row,
@@ -156,7 +156,7 @@ pub(in crate::paint) struct OnScreen<'a> {
     pub(in crate::paint) last: bool,
 }
 
-impl OnScreen<'_> {
+impl VisibleRow<'_> {
     /// Граница символа `column` от левого края кадра.
     pub(in crate::paint) fn stop(&self, column: usize) -> f32 {
         self.gutter + self.lead - self.shift + self.row.stop(column, self.cell)
@@ -177,7 +177,7 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         editor: &Editor,
-        decor: &Decor,
+        decor: &TextDecorations,
         caret: bool,
     ) {
         let theme = self.theme;
@@ -273,9 +273,9 @@ impl Painter {
             let top = (editor.row_of(index) + piece) as i64 - first as i64;
             let lead = match piece {
                 0 => 0.0,
-                _ => editor.lead(index) as f32 * cell,
+                _ => editor.continuation_indent(index) as f32 * cell,
             };
-            let at = OnScreen {
+            let at = VisibleRow {
                 index,
                 top: (top * line_height as i64 - hidden as i64) as i32,
                 row,
@@ -308,7 +308,7 @@ impl Painter {
                 .contracts
                 .binary_search_by_key(&index, |mark| mark.line))
             .is_ok();
-            if (contract || decor.ups.binary_search(&index).is_ok()) && at.first {
+            if (contract || decor.interface_mark_lines.binary_search(&index).is_ok()) && at.first {
                 let left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
                 spots.push((line(left, left + MARK * scale), Target::Sign(index)));
             }
@@ -327,7 +327,7 @@ impl Painter {
                 continue;
             }
             if let Some(more) = folded_more(editor, index).filter(|_| at.last) {
-                let (left, right) = plate_span(&at, &more, scale);
+                let (left, right) = fold_badge_span(&at, &more, scale);
                 spots.push((line(left, right), Target::Plate(index)));
             }
             let under = (editor, decor, &selected[..]);
@@ -463,7 +463,7 @@ impl Painter {
         let shift = (editor.left() as f32 * cell).round();
         let lead = match piece {
             0 => 0.0,
-            _ => editor.lead(line) as f32 * cell,
+            _ => editor.continuation_indent(line) as f32 * cell,
         };
         // Точка на номерах строк считается стоящей на их правом краю: левее него окно из кэша
         // и свежее окно могут начинаться с разных символов.
@@ -511,7 +511,7 @@ pub(in crate::paint) mod tests {
     /// `editor` с оформлением `decor`, курсор виден при `caret`.
     fn render(
         painter: &mut Painter,
-        (editor, decor): (&Editor, &Decor),
+        (editor, decor): (&Editor, &TextDecorations),
         (width, rows, scale): (usize, usize, f32),
         caret: bool,
     ) -> Vec<u32> {
@@ -533,7 +533,7 @@ pub(in crate::paint) mod tests {
     pub(in crate::paint) fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
         render(
             &mut Painter::new(),
-            (editor, &Decor::default()),
+            (editor, &TextDecorations::default()),
             (WIDTH, rows, 1.0),
             true,
         )
@@ -558,7 +558,12 @@ pub(in crate::paint) mod tests {
 
     fn drawn_frame(painter: &mut Painter, editor: &Editor) -> Vec<crate::paint::drawn::Drawn> {
         painter.begin();
-        render(painter, (editor, &Decor::default()), (WIDTH, 10, 1.0), true);
+        render(
+            painter,
+            (editor, &TextDecorations::default()),
+            (WIDTH, 10, 1.0),
+            true,
+        );
 
         crate::paint::drawn::list()
     }
@@ -595,10 +600,10 @@ pub(in crate::paint) mod tests {
         assert_eq!(first.left, gutter);
         assert_eq!(
             next.left,
-            gutter + editor.lead(0) as f32 * cell,
+            gutter + editor.continuation_indent(0) as f32 * cell,
             "отступ продолжения"
         );
-        assert_eq!(editor.lead(0), 6);
+        assert_eq!(editor.continuation_indent(0), 6);
         for place in [first, next] {
             assert!(place.right <= WIDTH as f32, "ряд не уходит за край");
         }
@@ -612,7 +617,7 @@ pub(in crate::paint) mod tests {
         let breaks = editor.breaks(0).to_vec();
         let cell = f64::from(painter.cell_width(1.0));
         let gutter = f64::from(painter.gutter(&editor, 1.0));
-        let lead = editor.lead(0) as f64;
+        let lead = editor.continuation_indent(0) as f64;
         drawn_frame(&mut painter, &editor);
         let row = |at: usize| (at * ROW + ROW / 2) as f64;
         let locate = |painter: &Painter, x: f64, y: f64| {
@@ -743,7 +748,7 @@ pub(in crate::paint) mod tests {
             let frame = |painter: &mut Painter| {
                 render(
                     painter,
-                    (&editor, &Decor::default()),
+                    (&editor, &TextDecorations::default()),
                     (width, 6, scale),
                     true,
                 )
@@ -774,7 +779,7 @@ pub(in crate::paint) mod tests {
                 painter.pane(
                     &mut whole(&mut pixels, WIDTH),
                     1.0,
-                    (Some(editor), &Decor::default(), None, None),
+                    (Some(editor), &TextDecorations::default(), None, None),
                     true,
                 );
                 // Левее текста цвета курсора - черта и номер строки курсора.
@@ -819,7 +824,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         let ink = (plain[0] - 4..WIDTH)
@@ -851,7 +856,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut vec![0; WIDTH * tall(5)], WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         // Строка 3 при прокрутке на 2.5 строки занимает пиксели с 11 по 32.
@@ -890,7 +895,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         // Колонки кадра, закрашенные выделением в верхнем ряду пикселей строки `line`.
@@ -930,7 +935,7 @@ pub(in crate::paint) mod tests {
         let mut frame = |caret| {
             render(
                 &mut painter,
-                (&editor, &Decor::default()),
+                (&editor, &TextDecorations::default()),
                 (WIDTH, 4, 1.0),
                 caret,
             )
@@ -963,7 +968,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         assert_eq!(line(&painter, &editor), Some(4));
@@ -973,7 +978,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         assert_eq!(line(&painter, &editor), Some(11));
@@ -984,7 +989,12 @@ pub(in crate::paint) mod tests {
         let mut editor = editor("edited", "было\nвторая");
         let mut painter = Painter::new();
         let frame = |painter: &mut Painter, editor: &Editor| {
-            render(painter, (editor, &Decor::default()), (WIDTH, 4, 1.0), false)
+            render(
+                painter,
+                (editor, &TextDecorations::default()),
+                (WIDTH, 4, 1.0),
+                false,
+            )
         };
         let before = frame(&mut painter, &editor);
         editor.apply(Command::SelectAll);
@@ -1007,7 +1017,12 @@ pub(in crate::paint) mod tests {
         let gutter = cursor_columns(&mut editor, &mut painter, 0, 0)[0];
         let cell = painter.cell_width(1.0);
         let frame = |painter: &mut Painter, editor: &Editor| {
-            render(painter, (editor, &Decor::default()), (WIDTH, 4, 1.0), false)
+            render(
+                painter,
+                (editor, &TextDecorations::default()),
+                (WIDTH, 4, 1.0),
+                false,
+            )
         };
         // Колонки кадра правее номеров, в которых на первой строке что-то нарисовано.
         let ink = |pixels: &[u32]| -> Vec<usize> {
@@ -1072,7 +1087,12 @@ pub(in crate::paint) mod tests {
         {
             editor.apply(command);
             let frame = |painter: &mut Painter| {
-                render(painter, (&editor, &Decor::default()), (WIDTH, 6, 1.0), true)
+                render(
+                    painter,
+                    (&editor, &TextDecorations::default()),
+                    (WIDTH, 6, 1.0),
+                    true,
+                )
             };
 
             assert!(
@@ -1089,7 +1109,12 @@ pub(in crate::paint) mod tests {
         let cells = (WIDTH as f32 / painter.cell_width(1.0)).ceil() as usize;
         let mut editor = editor("tail", &"x".repeat(cells));
         let frame = |painter: &mut Painter, editor: &Editor| {
-            render(painter, (editor, &Decor::default()), (WIDTH, 4, 1.0), true)
+            render(
+                painter,
+                (editor, &TextDecorations::default()),
+                (WIDTH, 4, 1.0),
+                true,
+            )
         };
         frame(&mut painter, &editor);
         editor.apply(Command::Move {
@@ -1112,7 +1137,7 @@ pub(in crate::paint) mod tests {
             painter.pane(
                 &mut whole(&mut vec![0; WIDTH * tall(3)], WIDTH),
                 1.0,
-                (Some(editor), &Decor::default(), None, None),
+                (Some(editor), &TextDecorations::default(), None, None),
                 true,
             );
         };
@@ -1138,7 +1163,7 @@ pub(in crate::paint) mod tests {
             painter.pane(
                 &mut whole(&mut vec![0; WIDTH * tall(3)], WIDTH),
                 1.0,
-                (Some(editor), &Decor::default(), None, None),
+                (Some(editor), &TextDecorations::default(), None, None),
                 true,
             );
         };
@@ -1184,7 +1209,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         let row = &pixels[..WIDTH];
@@ -1196,7 +1221,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         let row = &pixels[..WIDTH];
@@ -1224,10 +1249,10 @@ pub(in crate::paint) mod tests {
     #[test]
     fn gutter_signs_are_hit_in_their_columns() {
         let editor = editor("signs", "a {\nb\n}");
-        let decor = Decor {
+        let decor = TextDecorations {
             foldable: Arc::new(vec![(0, 2)]),
-            ups: Arc::new(vec![1]),
-            ..Decor::default()
+            interface_mark_lines: Arc::new(vec![1]),
+            ..TextDecorations::default()
         };
         let mut painter = Painter::new();
         render(&mut painter, (&editor, &decor), (WIDTH, 4, 1.0), false);
@@ -1259,7 +1284,7 @@ pub(in crate::paint) mod tests {
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
 
@@ -1296,7 +1321,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut whole(&mut vec![0; WIDTH * tall(3)], WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
         let locate = |x, y| painter.locate(x, y, tall(3), 1.0, &editor);
@@ -1338,7 +1363,7 @@ pub(in crate::paint) mod tests {
             Painter::new().pane(
                 &mut whole(&mut pixels, WIDTH),
                 scale,
-                (Some(&editor), &Decor::default(), None, None),
+                (Some(&editor), &TextDecorations::default(), None, None),
                 true,
             );
             let mut edge = pixels[..WIDTH * 20]
@@ -1356,7 +1381,7 @@ pub(in crate::paint) mod tests {
         Painter::new().pane(
             &mut whole(&mut pixels, WIDTH),
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             true,
         );
 
@@ -1367,13 +1392,13 @@ pub(in crate::paint) mod tests {
     fn search_matches_are_highlighted_under_the_text() {
         let editor = editor("marks", "раз два\nтри\n");
         let mut painter = Painter::new();
-        let frame = |painter: &mut Painter, decor: &Decor| {
+        let frame = |painter: &mut Painter, decor: &TextDecorations| {
             render(painter, (&editor, decor), (WIDTH, 4, 1.0), false)
         };
-        let plain = frame(&mut painter, &Decor::default());
-        let decor = Decor {
+        let plain = frame(&mut painter, &TextDecorations::default());
+        let decor = TextDecorations {
             marks: Arc::new(vec![(0, 4, 7), (1, 0, 3)]),
-            ..Decor::default()
+            ..TextDecorations::default()
         };
         let marked = frame(&mut painter, &decor);
         let found = Theme::DARK.found;
@@ -1389,7 +1414,7 @@ pub(in crate::paint) mod tests {
     fn syntax_spans_color_their_bytes_also_in_a_shifted_view() {
         let mut editor = editor("tint", &format!("{}fn я\n", "ж".repeat(60)));
         let mut painter = Painter::new();
-        let frame = |painter: &mut Painter, editor: &Editor, decor: &Decor| {
+        let frame = |painter: &mut Painter, editor: &Editor, decor: &TextDecorations| {
             render(painter, (editor, decor), (WIDTH, 3, 1.0), false)
         };
         // Свой цвет слова: у Графита цвет ключевого слова совпадает с цветом строки статуса.
@@ -1397,15 +1422,15 @@ pub(in crate::paint) mod tests {
         let mut theme = Theme::DARK;
         theme.syntax[0] = keyword;
         painter.set_theme(theme);
-        assert!(!frame(&mut painter, &editor, &Decor::default()).contains(&keyword));
+        assert!(!frame(&mut painter, &editor, &TextDecorations::default()).contains(&keyword));
 
         // Слово `fn` стоит после 60 двухбайтовых букв: байты 120..122.
-        let decor = Decor {
+        let decor = TextDecorations {
             tints: Some(Arc::new(vec![
                 [(120, 122, Class::Keyword)].into(),
                 Arc::new([]),
             ])),
-            ..Decor::default()
+            ..TextDecorations::default()
         };
         assert!(!frame(&mut painter, &editor, &decor).contains(&keyword));
         editor.apply(Command::Shift(55.0));
@@ -1424,13 +1449,13 @@ pub(in crate::paint) mod tests {
     fn note_is_drawn_after_the_end_of_its_line() {
         let editor = editor("note", "раз\nдва\n");
         let mut painter = Painter::new();
-        let frame = |painter: &mut Painter, decor: &Decor| {
+        let frame = |painter: &mut Painter, decor: &TextDecorations| {
             render(painter, (&editor, decor), (WIDTH, 4, 1.0), false)
         };
-        let plain = frame(&mut painter, &Decor::default());
-        let decor = Decor {
+        let plain = frame(&mut painter, &TextDecorations::default());
+        let decor = TextDecorations {
             note: Some((1, "подпись".into())),
-            ..Decor::default()
+            ..TextDecorations::default()
         };
         let noted = frame(&mut painter, &decor);
 
@@ -1449,9 +1474,9 @@ pub(in crate::paint) mod tests {
         (width, scale): (usize, f32),
     ) -> Option<crate::paint::drawn::Drawn> {
         use crate::paint::drawn::Kind;
-        let decor = Decor {
+        let decor = TextDecorations {
             note: Some((line, note.into())),
-            ..Decor::default()
+            ..TextDecorations::default()
         };
         painter.begin();
         render(painter, (editor, &decor), (width, 10, scale), false);
@@ -1579,7 +1604,7 @@ pub(in crate::paint) mod tests {
                 length,
                 class: Class::Type,
             };
-            let decor = Decor {
+            let decor = TextDecorations {
                 tints: Some(Arc::new(vec![spans; count])),
                 tokens: Some(
                     (0..count)
@@ -1593,7 +1618,7 @@ pub(in crate::paint) mod tests {
                         .collect(),
                 ),
                 problems: Arc::new((0..count).map(|line| (line, 4, 7, line % 2 == 0)).collect()),
-                ..Decor::default()
+                ..TextDecorations::default()
             };
             // Прокрутка идёт кадр за кадром, поэтому в бюджет должен попасть p99;
             // кадр со всеми новыми строками одиночный, для него проверяется медиана.
@@ -1714,7 +1739,7 @@ pub(in crate::paint) mod tests {
 
     #[test]
     fn folded_plate_is_hit_where_it_is_drawn() {
-        use crate::paint::{Decor, Painter, Target, tests};
+        use crate::paint::{Painter, Target, TextDecorations, tests};
         let mut editor = tests::editor("plate.php", "<?php\nfunction a() {\n    x();\n}\nb();\n");
         editor.apply(pepe_core::Command::Fold(1, 3));
         let mut painter = Painter::new();
@@ -1724,7 +1749,7 @@ pub(in crate::paint) mod tests {
         painter.pane(
             &mut canvas,
             1.0,
-            (Some(&editor), &Decor::default(), None, None),
+            (Some(&editor), &TextDecorations::default(), None, None),
             false,
         );
         let line = crate::paint::line_height(1.0) as f64;
@@ -1745,13 +1770,13 @@ pub(in crate::paint) mod tests {
 
     #[test]
     fn click_in_the_pane_with_keys_hits_its_own_text_after_the_other_pane_is_drawn() {
-        use crate::paint::{Decor, Painter, tests};
+        use crate::paint::{Painter, TextDecorations, tests};
         let long = tests::editor("long.php", "<?php\n$value = some_function($argument);\n");
         let short = tests::editor("short.php", "<?php\n$a;\n");
         let mut painter = Painter::new();
         let (width, height) = (600, 200);
         let mut pixels = vec![0; width * height];
-        let decor = Decor::default();
+        let decor = TextDecorations::default();
         let parts = |editor| (Some(editor), &decor, None, None);
         // Клавиши у правой панели с длинной строкой, слева - короткая.
         painter.side(true);

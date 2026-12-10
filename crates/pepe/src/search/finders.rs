@@ -17,7 +17,7 @@ pub(crate) fn paint_finders(
     scale: f32,
     (find, tree): (&Finder, &Tree),
     (modal, grepping): (bool, bool),
-    (editor, decor, caret): (Option<&Editor>, &paint::Decor, bool),
+    (editor, decor, caret): (Option<&Editor>, &paint::TextDecorations, bool),
 ) {
     // Поиск файла - окошком посреди редактора, без предпросмотра.
     if modal {

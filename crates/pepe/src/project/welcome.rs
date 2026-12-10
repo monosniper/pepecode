@@ -13,7 +13,7 @@ impl App {
 
     /// Клавиша на стартовом экране: стрелки двигают выбор по видимым строкам, Enter открывает
     /// выбранное, Delete убирает выбранный проект из недавних (`repeat` - удержание, не убирает).
-    pub(crate) fn greet(&mut self, key: &Key, repeat: bool) {
+    pub(crate) fn welcome_key(&mut self, key: &Key, repeat: bool) {
         let Some((area, scale)) = self.pane_frame() else {
             return;
         };
@@ -37,8 +37,8 @@ impl App {
 
     /// Нажатие на стартовом экране открывает строку под указателем, крестик строки убирает
     /// проект из недавних.
-    pub(crate) fn greet_click(&mut self) {
-        let row = match self.mouse.hot() {
+    pub(crate) fn welcome_click(&mut self) {
+        let row = match self.mouse.hovered_target() {
             paint::Target::Welcome(paint::WelcomeSpot::Open) => 0,
             paint::Target::Welcome(paint::WelcomeSpot::Recent(index)) => index + 1,
             paint::Target::Welcome(paint::WelcomeSpot::Forget(index)) => {
@@ -66,8 +66,8 @@ impl App {
     /// Нажатие на пункт пустого редактора `item`: то же, что его сочетание.
     pub(crate) fn empty_click(&mut self, item: paint::EmptyItem) {
         match item {
-            paint::EmptyItem::File => self.ask(crate::search::prompt::Ask::File),
-            paint::EmptyItem::Grep => self.ask(crate::search::prompt::Ask::Grep),
+            paint::EmptyItem::File => self.ask(crate::search::prompt::PromptKind::File),
+            paint::EmptyItem::Grep => self.ask(crate::search::prompt::PromptKind::Grep),
         }
     }
 

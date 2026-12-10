@@ -39,7 +39,7 @@ pub struct FieldSpot {
 /// Поле в карте кадра (`Target::Field`): на экране настроек - номер его строки, в остальных
 /// местах поле одно, 0; в фокусе ли оно; с ошибкой ли (рамка `error`).
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Look {
+pub(crate) struct FieldState {
     pub(crate) id: usize,
     pub(crate) focus: bool,
     pub(crate) error: bool,
@@ -69,7 +69,7 @@ impl Painter {
             );
             self.write(canvas, scale, Face::Body, empty, at, dim);
         }
-        let look = Look {
+        let look = FieldState {
             id: 0,
             focus: true,
             error: false,
@@ -89,7 +89,7 @@ impl Painter {
         scale: f32,
         spot: FieldSpot,
         input: Input,
-        look: Look,
+        look: FieldState,
     ) {
         let theme = self.theme;
         let rect = spot.rect;
@@ -297,7 +297,7 @@ mod tests {
         let mut painter = Painter::new();
         let theme = painter.theme;
         let (width, height) = (200, 40);
-        let paint = |painter: &mut Painter, look: Look, lit: bool| {
+        let paint = |painter: &mut Painter, look: FieldState, lit: bool| {
             painter.begin();
             painter.hover(match lit {
                 true => Target::Field(look.id),
@@ -331,7 +331,7 @@ mod tests {
             // Левая черта рамки посередине высоты и пиксель кольца фокуса левее неё.
             (pixels[20 * width + 10], pixels[20 * width + 8])
         };
-        let rest = paint(&mut painter, Look::default(), false);
+        let rest = paint(&mut painter, FieldState::default(), false);
         let hit = painter.hits().at((50.0, 20.0)).cloned();
         assert_eq!(
             hit.map(|hit| (hit.target, hit.role)),
@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(painter.field_spot(0).map(|spot| spot.rect.left), Some(10.0));
         let lit = paint(
             &mut painter,
-            Look {
+            FieldState {
                 id: 3,
                 focus: false,
                 error: false,
@@ -349,7 +349,7 @@ mod tests {
         );
         let focus = paint(
             &mut painter,
-            Look {
+            FieldState {
                 id: 3,
                 focus: true,
                 error: false,

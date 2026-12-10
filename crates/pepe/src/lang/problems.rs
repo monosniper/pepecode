@@ -48,7 +48,7 @@ impl App {
     /// Ошибки файла `file` для показа: от языкового сервера и от своих проверок. Позиции
     /// сервера хранятся в единицах UTF-16 и у открытого файла переводятся в символы по его
     /// тексту; закрытому нужны только строки - для отметок в дереве.
-    pub(crate) fn remerge(&mut self, file: &Path) {
+    pub(crate) fn remap_problems(&mut self, file: &Path) {
         self.remerge_many([file]);
     }
 
@@ -92,8 +92,13 @@ impl App {
             .flatten()
             .cloned();
         let all: Vec<Problem> = served.chain(own).collect();
-        let was = self.lang.problems.merged.get(file).map(|list| worst(list));
-        let now = (!all.is_empty()).then(|| worst(&all));
+        let was = self
+            .lang
+            .problems
+            .merged
+            .get(file)
+            .map(|list| has_error(list));
+        let now = (!all.is_empty()).then(|| has_error(&all));
         if all.is_empty() {
             self.lang.problems.merged.remove(file);
         } else {
@@ -149,7 +154,7 @@ impl App {
             found = true;
         }
         if found {
-            self.remerge(file);
+            self.remap_problems(file);
         }
     }
 
@@ -180,13 +185,13 @@ impl App {
         } else {
             served.insert(file.clone(), problems);
         }
-        self.remerge(&file);
+        self.remap_problems(&file);
     }
 
     /// Нажатие на отметку строки с ошибкой: курсор встаёт к первой ошибке этой строки,
     /// строка - в середину экрана. `false` - отметки под указателем нет.
     pub(crate) fn mark_click(&mut self) -> bool {
-        let Target::Mark(line) = self.mouse.hot() else {
+        let Target::Mark(line) = self.mouse.hovered_target() else {
             return false;
         };
         let editor = &self.tabs[self.tabs.active()];
@@ -205,7 +210,7 @@ impl App {
 
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
     pub(crate) fn point_problem(&mut self) {
-        let over = self.pane_free() && self.mouse.hot() == Target::Text;
+        let over = self.pane_free() && self.mouse.hovered_target() == Target::Text;
         let marked = match self.mouse.tip() {
             Some(crate::paint::Tip::Problem { text, error }) => Some((text.to_string(), *error)),
             _ => None,
@@ -254,7 +259,7 @@ pub(crate) struct Problems {
     pub(crate) served: HashMap<u64, HashMap<PathBuf, Vec<Problem>>>,
     /// Подчёркивания ошибок открытых вкладок: считаются, когда ошибки меняются, а не на
     /// каждом кадре.
-    pub(crate) underlined: HashMap<PathBuf, (Underlines, Starts)>,
+    pub(crate) underlined: HashMap<PathBuf, (Underlines, ProblemLines)>,
     /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка: для волны у
     /// вкладок и в дереве.
     pub(crate) flagged: Arc<Vec<(PathBuf, bool)>>,
@@ -297,11 +302,11 @@ pub(crate) struct Tip {
 pub(crate) type Underlines = Arc<Vec<(usize, usize, usize, bool)>>;
 
 /// Строки начал замечаний: отметки у полосы прокрутки.
-pub(crate) type Starts = Arc<Vec<Start>>;
+pub(crate) type ProblemLines = Arc<Vec<Start>>;
 
 /// Строки начал замечаний `problems`, не дальше последней строки `last`, по одной на строку:
 /// ошибка ли среди них есть и их тексты, ошибки первыми.
-pub(crate) fn starts(problems: &[Problem], last: usize) -> Starts {
+pub(crate) fn starts(problems: &[Problem], last: usize) -> ProblemLines {
     let mut sorted: Vec<&Problem> = problems.iter().collect();
     sorted.sort_by_key(|problem| (problem.start.line.min(last), !problem.error));
     let starts = sorted.chunk_by(|a, b| a.start.line.min(last) == b.start.line.min(last));
@@ -358,14 +363,14 @@ pub(crate) fn underlines(problems: &[Problem], last: usize) -> Underlines {
 }
 
 /// Худший уровень замечаний: `true` - есть ошибка, иначе одни предупреждения.
-fn worst(problems: &[Problem]) -> bool {
+fn has_error(problems: &[Problem]) -> bool {
     problems.iter().any(|problem| problem.error)
 }
 
 /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка.
 pub(crate) fn flagged(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<(PathBuf, bool)> {
     let mut flagged: Vec<_> = (problems.iter())
-        .map(|(file, list)| (file.clone(), worst(list)))
+        .map(|(file, list)| (file.clone(), has_error(list)))
         .collect();
     flagged.sort_unstable();
 
@@ -410,7 +415,7 @@ fn problems(params: &Value) -> Vec<Problem> {
             start: point(range, "start")?,
             end: point(range, "end")?,
             error: severity == 1,
-            message: brief(message.lines().next().unwrap_or_default()),
+            message: truncate_message(message.lines().next().unwrap_or_default()),
             code: value.get("code").and_then(Value::as_str).map(str::to_owned),
         })
     };
@@ -419,7 +424,7 @@ fn problems(params: &Value) -> Vec<Problem> {
 }
 
 /// Сообщение не длиннее `MESSAGE` знаков.
-fn brief(message: &str) -> String {
+fn truncate_message(message: &str) -> String {
     match message.char_indices().nth(MESSAGE) {
         Some((at, _)) => format!("{}…", &message[..at]),
         None => message.to_owned(),
@@ -457,7 +462,7 @@ mod tests {
             vec![(a.clone(), true), (b.clone(), true)]
         );
         app.lang.checks.checked.remove(&a);
-        app.remerge(&a);
+        app.remap_problems(&a);
         assert_eq!(*app.lang.problems.flagged, vec![(b.clone(), true)]);
         // Замечание своей проверки - предупреждение: файл с одним им отмечен жёлтым.
         let warning = Problem::noted("phpcs", 0, 0, "длинная строка");
@@ -465,14 +470,14 @@ mod tests {
             .checks
             .checked
             .insert(a.clone(), vec![warning.clone()]);
-        app.remerge(&a);
+        app.remap_problems(&a);
         assert_eq!(
             *app.lang.problems.flagged,
             vec![(a.clone(), false), (b.clone(), true)]
         );
         // Ошибка уходит, предупреждение остаётся: уровень файла падает.
         app.lang.checks.checked.insert(b.clone(), vec![warning]);
-        app.remerge(&b);
+        app.remap_problems(&b);
         assert_eq!(*app.lang.problems.flagged, vec![(a, false), (b, false)]);
     }
 

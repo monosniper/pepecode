@@ -5,7 +5,7 @@ use std::{path::Path, time::Instant};
 
 use pepe_core::{Command, Cursor};
 
-use crate::{app::App, editor::commands::Follow, lsp::language_servers::Places, paint};
+use crate::{app::App, editor::commands::ScrollAfter, lsp::language_servers::Places, paint};
 
 impl App {
     /// Место в тексте под указателем мыши, стоящим на высоте `y`.
@@ -50,7 +50,7 @@ impl App {
         let double = clicks > 1;
         // Alt+щелчок добавляет курсор или убирает его; протяжки он не начинает.
         if self.mouse.modifiers.alt_key() && !double {
-            self.apply_silently(Command::ToggleCaret(cursor), Follow::Stay);
+            self.apply_silently(Command::ToggleCaret(cursor), ScrollAfter::Stay);
 
             return false;
         }
@@ -58,11 +58,11 @@ impl App {
         match (double, letter) {
             (true, _) if clicks >= 3 => self.select_line(cursor.line),
             (true, Some(letter)) => {
-                self.apply_silently(Command::SelectWord(letter), Follow::Reveal)
+                self.apply_silently(Command::SelectWord(letter), ScrollAfter::Reveal)
             }
             // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
             // тут же выделила бы соседний символ.
-            _ => self.apply_silently(Command::Place { cursor, select }, Follow::Stay),
+            _ => self.apply_silently(Command::Place { cursor, select }, ScrollAfter::Stay),
         }
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
         if self.mouse.modifiers.control_key() && !double && !self.busy.opening() {
@@ -102,10 +102,17 @@ impl App {
             decor.foldable.get(at).copied()
         };
         match self.mouse.hot {
-            paint::Target::Sign(line) if decor.ups.binary_search(&line).is_ok() => {
-                let parsed = self.lang.known(editor.buffer().path());
-                let target =
-                    parsed.and_then(|parsed| parsed.ups.iter().find(|up| up.line == line).cloned());
+            paint::Target::Sign(line)
+                if decor.interface_mark_lines.binary_search(&line).is_ok() =>
+            {
+                let parsed = self.lang.text_facts(editor.buffer().path());
+                let target = parsed.and_then(|parsed| {
+                    parsed
+                        .interface_marks
+                        .iter()
+                        .find(|up| up.line == line)
+                        .cloned()
+                });
                 if let Some(up) = target {
                     self.go(up.file, Some(up.at));
                 }
@@ -124,7 +131,7 @@ impl App {
                         cursor,
                         select: false,
                     },
-                    Follow::Stay,
+                    ScrollAfter::Stay,
                 );
                 let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
                 let at = (self.mouse.at.x, self.mouse.at.y);
@@ -135,14 +142,14 @@ impl App {
                 let Some((head, last)) = folded(line).or_else(|| foldable(line)) else {
                     return false;
                 };
-                self.apply_silently(Command::Fold(head, last), Follow::Stay);
+                self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
             }
             paint::Target::Doc(line) => self.toggle_doc(line),
             paint::Target::Plate(line) => {
                 let Some((head, last)) = folded(line) else {
                     return false;
                 };
-                self.apply_silently(Command::Fold(head, last), Follow::Stay);
+                self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
             }
             _ => return false,
         }
@@ -165,14 +172,14 @@ impl App {
                 cursor: start,
                 select: false,
             },
-            Follow::Stay,
+            ScrollAfter::Stay,
         );
         self.apply_silently(
             Command::Place {
                 cursor: end,
                 select: true,
             },
-            Follow::Stay,
+            ScrollAfter::Stay,
         );
     }
 

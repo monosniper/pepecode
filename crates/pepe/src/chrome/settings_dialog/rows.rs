@@ -1,9 +1,9 @@
 //! Строки разделов настроек с нынешними значениями: темы и стили карточками, языки и их
 //! серверы, подключения.
 
-use super::{Act, CHECKS, CONNECTIONS, ENVIRONMENT, LANGUAGES, THEMES, VIEW, at_ends};
+use super::{CHECKS, CONNECTIONS, ENVIRONMENT, LANGUAGES, RowAction, THEMES, VIEW, at_ends};
 use crate::text::{Phrase, Text, t};
-use crate::{app::App, search::prompt::Ask};
+use crate::{app::App, search::prompt::PromptKind};
 use crate::{
     lang::syntax::Language,
     paint::{self, Control, Field},
@@ -12,7 +12,7 @@ use crate::{
 
 impl App {
     /// Строки раздела `section` с нынешними значениями.
-    pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<Act>> {
+    pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<RowAction>> {
         let now = &self.chrome.settings;
         let row = |label: &str, caption: &str, control, act| Field {
             label: label.to_owned(),
@@ -20,8 +20,9 @@ impl App {
             control,
             act,
         };
-        let group = |label: &str, caption: &str| row(label, caption, Control::Group, Act::Nothing);
-        let note = |text: &str| row(text, "", Control::Note, Act::Nothing);
+        let group =
+            |label: &str, caption: &str| row(label, caption, Control::Group, RowAction::Nothing);
+        let note = |text: &str| row(text, "", Control::Note, RowAction::Nothing);
         match section {
             VIEW => {
                 let cards = theme::NAMES
@@ -73,46 +74,46 @@ impl App {
                         "",
                         "",
                         Control::Cards(cards.collect(), chosen.unwrap_or(0)),
-                        Act::Theme,
+                        RowAction::Theme,
                     ),
                     group(t(Text::HighlightStyle), t(Text::OverAnyTheme)),
                     row(
                         "",
                         "",
                         Control::Cards(palettes, style.unwrap_or(0)),
-                        Act::Style,
+                        RowAction::Style,
                     ),
                     group(t(Text::Font), ""),
                     row(
                         t(Text::FontSize),
                         t(Text::FontSizeNote),
                         Control::Stepper(size.to_string(), at_ends(size)),
-                        Act::FontSize,
+                        RowAction::FontSize,
                     ),
                     row(
                         t(Text::CodeSize),
                         t(Text::CodeSizeNote),
                         Control::Stepper(now.code_size().to_string(), at_ends(now.code_size())),
-                        Act::CodeSize,
+                        RowAction::CodeSize,
                     ),
                     row(
                         t(Text::OwnColors),
                         t(Text::OwnColorsNote),
                         Control::Button(t(Text::OpenFile).into()),
-                        Act::OpenSettings,
+                        RowAction::OpenSettings,
                     ),
                     group(t(Text::EditorGroup), ""),
                     row(
                         t(Text::WrapLines),
                         t(Text::WrapNote),
                         Control::Toggle(now.wrap),
-                        Act::Wrap,
+                        RowAction::Wrap,
                     ),
                     row(
                         t(Text::InlayHints),
                         t(Text::InlayHintsNote),
                         Control::Toggle(now.inlays),
-                        Act::Inlays,
+                        RowAction::Inlays,
                     ),
                 ]
             }
@@ -122,7 +123,7 @@ impl App {
                     let state = self.lsp.language_state(module, on);
                     let name = Language::MODULES[module];
 
-                    row(name, state, Control::Tile(on), Act::Language(module))
+                    row(name, state, Control::Tile(on), RowAction::Language(module))
                 };
                 let (served, plain): (Vec<usize>, Vec<usize>) = (0..Language::MODULES.len())
                     .partition(|&module| crate::lsp::has_server(module));
@@ -140,7 +141,7 @@ impl App {
                 let editing = self
                     .find
                     .prompt()
-                    .filter(|prompt| prompt.ask == Ask::Gitlab);
+                    .filter(|prompt| prompt.ask == PromptKind::Gitlab);
                 let host = match editing {
                     Some(prompt) => prompt.field.text.clone(),
                     None if now.gitlab.is_empty() => t(Text::NotSet).to_owned(),
@@ -152,13 +153,13 @@ impl App {
                         t(Text::GitlabHost),
                         t(Text::GitlabHostNote),
                         Control::Value(host),
-                        Act::Gitlab,
+                        RowAction::Gitlab,
                     ),
                     row(
                         t(Text::SectionConnections),
                         t(Text::ConnectionsNote),
                         Control::Button(t(Text::Check).into()),
-                        Act::Connectors,
+                        RowAction::Connectors,
                     ),
                 ];
                 if !self.chrome.setup.report.is_empty() {
@@ -179,7 +180,7 @@ impl App {
                         t(Text::WhatToCheck),
                         t(Text::WhatToCheckNote),
                         Control::Segments(segments, usize::from(now.whole_project)),
-                        Act::Scope,
+                        RowAction::Scope,
                     ),
                     group(t(Text::SectionChecks), t(Text::ChecksNote)),
                 ];
@@ -198,20 +199,20 @@ impl App {
                         &check.name,
                         &format!("{files} · {code}"),
                         Control::Toggle(check.enabled),
-                        Act::CheckSwitch(number),
+                        RowAction::CheckSwitch(number),
                     ));
                     rows.push(row(
                         &Phrase::CheckCode(&check.name).to_string(),
                         &code,
                         Control::Button(t(Text::OpenButton).into()),
-                        Act::CheckCode(number),
+                        RowAction::CheckCode(number),
                     ));
                 }
                 rows.push(row(
                     t(Text::NewCheck),
                     t(Text::NewCheckNote),
                     Control::Button(t(Text::Add).into()),
-                    Act::AddCheck,
+                    RowAction::AddCheck,
                 ));
                 rows.push(note(t(Text::ChecksMarks)));
                 rows.push(note(t(Text::ChecksInSettings)));

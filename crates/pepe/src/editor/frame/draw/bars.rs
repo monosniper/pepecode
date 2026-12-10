@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{Parts, Scene, Sheet};
+use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
     editor::{frame::paint_views, pointer::Mouse},
     files::panel_view::paint_panel,
@@ -16,7 +16,7 @@ use crate::{
 pub(super) fn tabs(
     painter: &mut Painter,
     sheet: &mut Sheet,
-    (scene, parts): (&Scene, &Parts),
+    (scene, parts): (&Scene, &ReadOnlyOwners),
     (viewers, mouse): (&Viewers, &Mouse),
 ) {
     let (scale, tabs, files) = (sheet.scale, parts.tabs, parts.files);
@@ -32,15 +32,15 @@ pub(super) fn tabs(
     let mut strip = sheet.pixels.canvas(tabs_area);
     let places = (tabs.active.saturating_sub(own.start), tabs.top, own.start);
     let marked = parts.review.reviewed();
-    let ghost = tabs.glide.ghost.map(|(index, _)| index);
+    let ghost = tabs.tab_animation.ghost.map(|(index, _)| index);
     let moved = |span: &Range<usize>| {
-        let shifts = tabs.glide.shifts.get(span.clone()).unwrap_or(&[]);
+        let shifts = tabs.tab_animation.shifts.get(span.clone()).unwrap_or(&[]);
         let hidden = ghost.filter(|index| span.contains(index));
         (shifts, hidden.map(|index| index - span.start))
     };
     let focused = !files.browsing();
     // Подсказка вкладки под указателем - путь файла; на протяжке её нет.
-    let tab_tip = match mouse.hot() {
+    let tab_tip = match mouse.hovered_target() {
         paint::Target::Tab(index, false) if tabs.drag.is_none() => {
             let home = crate::platform::home().unwrap_or_default();
             (tabs.list.get(index)).map(|tab| {
@@ -67,7 +67,7 @@ pub(super) fn tabs(
         let path = editor.buffer().path();
         let mut pane = sheet.pixels.canvas(layout.pane);
         let room = (layout.pane.width, layout.pane.height);
-        let shot = viewers.picture(path).map(|view| paint::Shot {
+        let shot = viewers.picture(path).map(|view| paint::ImageView {
             picture: &view.picture,
             zoom: view.zoom_in(room),
             frame: 0,
@@ -108,7 +108,12 @@ pub(super) fn tabs(
 }
 
 /// Панель файлов и строка статуса.
-pub(super) fn panel(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene, parts: &Parts) {
+pub(super) fn panel(
+    painter: &mut Painter,
+    sheet: &mut Sheet,
+    scene: &Scene,
+    parts: &ReadOnlyOwners,
+) {
     let (scale, files) = (sheet.scale, parts.files);
     let editor = parts.tabs.list.get(parts.tabs.active);
     paint_panel(
@@ -166,27 +171,27 @@ pub(super) fn edges(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene) {
     if let Some((parts, other)) = other
         && let Some(crumbs) = &other.crumbs
     {
-        painter.mute(true);
+        painter.set_hits_muted(true);
         painter.crumbs(&mut sheet.pixels.canvas(parts.bar), scale, crumbs);
-        painter.mute(false);
+        painter.set_hits_muted(false);
     }
     if let (Some(bar), Some(crumbs)) = (own, &scene.crumbs) {
         painter.crumbs(&mut sheet.pixels.canvas(bar), scale, crumbs);
     }
     let mut whole = sheet.pixels.canvas(window);
-    painter.islands(&mut whole, scale, layout, other_layout);
+    painter.draw_island_frame(&mut whole, scale, layout, other_layout);
     painter.rail(&mut whole, scale, layout.rail);
     if let Some((parts, other)) = other
         && other.crumbs.is_none()
     {
-        painter.mute(true);
+        painter.set_hits_muted(true);
         view_bar(
             painter,
             &mut sheet.pixels.canvas(parts.bar),
             scale,
             &other.bar,
         );
-        painter.mute(false);
+        painter.set_hits_muted(false);
     }
     if let (Some(bar), None, Some(texts)) = (own, &scene.crumbs, &scene.bar_texts) {
         view_bar(painter, &mut sheet.pixels.canvas(bar), scale, texts);
@@ -194,10 +199,10 @@ pub(super) fn edges(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene) {
 }
 
 fn view_bar(painter: &mut Painter, strip: &mut paint::Canvas, scale: f32, texts: &BarTexts) {
-    let facts: Vec<&str> = texts.facts.iter().map(String::as_str).collect();
+    let facts: Vec<&str> = texts.details.iter().map(String::as_str).collect();
     let bar = paint::ViewBar {
         name: &texts.name,
-        facts: &facts,
+        details: &facts,
         aside: &texts.aside,
         actions: &texts.actions,
     };

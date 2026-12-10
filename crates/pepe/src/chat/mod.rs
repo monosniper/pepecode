@@ -32,14 +32,14 @@ const BRIEF: usize = 160;
 const LINE: u64 = 64 << 20;
 
 /// Что произошло в чате.
-pub enum Told {
+pub enum ChatUpdate {
     /// Текст, дописанный в стенограмму.
-    Wrote(String),
+    Appended(String),
     /// Claude изменил файл по этому пути.
-    Touched(PathBuf),
+    FileEdited(PathBuf),
     /// Claude просит разрешения на вызов инструмента: номер запроса, вопрос для строки статуса
     /// и входные данные вызова, которые возвращаются с согласием.
-    Asks(String, String, Value),
+    PermissionAsked(String, String, Value),
     /// Ход окончен.
     Done,
     /// Процесс завершился.
@@ -86,7 +86,7 @@ impl Chat {
         root: &Path,
         script: PathBuf,
         session: &str,
-        proxy: Proxy<(PathBuf, Told)>,
+        proxy: Proxy<(PathBuf, ChatUpdate)>,
     ) -> Result<Self, String> {
         let Launch {
             command,
@@ -151,8 +151,8 @@ impl Chat {
 
             // Файл открывается при первой удачной попытке и держится до конца потока.
             let mut file: Option<fs::File> = None;
-            move |told: Told| {
-                if let Told::Wrote(text) = &told {
+            move |told: ChatUpdate| {
+                if let ChatUpdate::Appended(text) = &told {
                     if file.is_none() {
                         file = OpenOptions::new().append(true).open(&script).ok();
                     }
@@ -175,7 +175,7 @@ impl Chat {
             let _ = std::io::copy(&mut errors, &mut std::io::sink());
             let said = String::from_utf8_lossy(&said);
             if !said.trim().is_empty() {
-                complain(Told::Wrote(format!("[claude] {}\n", said.trim())));
+                complain(ChatUpdate::Appended(format!("[claude] {}\n", said.trim())));
             }
         });
         let mut tell = scribe();
@@ -184,7 +184,7 @@ impl Chat {
             for (line, cut) in crate::infra::util::lines(BufReader::new(output), LINE) {
                 if cut {
                     let skipped = Phrase::LineSkipped(LINE >> 20);
-                    if !tell(Told::Wrote(format!("[pepe] {skipped}\n"))) {
+                    if !tell(ChatUpdate::Appended(format!("[pepe] {skipped}\n"))) {
                         return;
                     }
                     continue;
@@ -193,13 +193,13 @@ impl Chat {
                     continue;
                 };
                 let (text, told) = read(&mut open, &event);
-                if (!text.is_empty() && !tell(Told::Wrote(text)))
+                if (!text.is_empty() && !tell(ChatUpdate::Appended(text)))
                     || told.is_some_and(|told| !tell(told))
                 {
                     return;
                 }
             }
-            tell(Told::Ended);
+            tell(ChatUpdate::Ended);
         });
 
         Ok(Self {
@@ -209,7 +209,7 @@ impl Chat {
     }
 
     /// Отправляет сообщение пользователя.
-    pub fn say(&self, text: &str) {
+    pub fn send_user_message(&self, text: &str) {
         let message = json!({"role": "user", "content": text});
         self.send(json!({"type": "user", "message": message, "parent_tool_use_id": null, "session_id": ""}));
     }
@@ -270,7 +270,7 @@ pub fn home() -> Option<&'static Path> {
 
 /// Текст для стенограммы и событие для окна из события `claude`. `open` - набирается ли
 /// текст ответа: строка стенограммы тогда не закончена.
-fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
+fn read(open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     // Сообщения субагентов в стенограмму не идут: видны их вызов и итог.
     let nested = !event["parent_tool_use_id"].is_null();
@@ -291,12 +291,16 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
                 .flatten()
                 .filter(|block| block["type"] == "tool_use");
             for call in calls {
-                lines += &format!("[{}] {}\n", text(&call["name"]), brief(&call["input"]));
+                lines += &format!(
+                    "[{}] {}\n",
+                    text(&call["name"]),
+                    tool_summary(&call["input"])
+                );
             }
         }
         (Some("user"), _) => {
             if let Some(path) = event["tool_use_result"]["filePath"].as_str() {
-                told = Some(Told::Touched(path.into()));
+                told = Some(ChatUpdate::FileEdited(path.into()));
             }
             let content = &event["message"]["content"];
             // Реплика, которую написал не пользователь, в стенограмму не идёт.
@@ -306,11 +310,14 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
             }
             let failed = content.as_array().into_iter().flatten();
             for failure in failed.filter(|block| block["is_error"] == true && !nested) {
-                lines += &format!("{}\n", Phrase::ChatRefusal(&brief(&failure["content"])));
+                lines += &format!(
+                    "{}\n",
+                    Phrase::ChatRefusal(&tool_summary(&failure["content"]))
+                );
             }
         }
         (Some("system"), Some("hook_response")) => {
-            let said = [&event["stderr"], &event["stdout"]].map(brief);
+            let said = [&event["stderr"], &event["stdout"]].map(tool_summary);
             let said = said
                 .into_iter()
                 .find(|said| !said.is_empty())
@@ -335,10 +342,10 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
             let about = format!(
                 "{}: {}",
                 text(&request["tool_name"]),
-                brief(&request["input"])
+                tool_summary(&request["input"])
             );
             lines += &format!("{}\n", Phrase::ChatPermission(&about));
-            told = Some(Told::Asks(
+            told = Some(ChatUpdate::PermissionAsked(
                 text(&event["request_id"]),
                 about,
                 request["input"].clone(),
@@ -352,13 +359,13 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
                 // Текст отказа лежит в одном из трёх полей, смотря чем кончился ход.
                 let causes = [&event["result"], &event["errors"][0], &event["subtype"]];
                 let cause = causes
-                    .map(brief)
+                    .map(tool_summary)
                     .into_iter()
                     .find(|cause| !cause.is_empty());
                 lines += &format!("{}\n", Phrase::ChatError(&cause.unwrap_or_default()));
             }
             lines += "\n";
-            told = Some(Told::Done);
+            told = Some(ChatUpdate::Done);
         }
         _ => {}
     }
@@ -370,7 +377,7 @@ fn read(open: &mut bool, event: &Value) -> (String, Option<Told>) {
 }
 
 /// Короткое пояснение: главное поле входных данных инструмента либо сам текст, одной строкой.
-fn brief(value: &Value) -> String {
+fn tool_summary(value: &Value) -> String {
     let keys = [
         "file_path",
         "command",
@@ -403,7 +410,7 @@ impl crate::app::App {
     pub(crate) fn on_claude(&mut self, event: ClaudeEvent) {
         match event {
             ClaudeEvent::Chats(chats) => self.listed(chats),
-            ClaudeEvent::Chat(script, told) => self.chatted(&script, told),
+            ClaudeEvent::Chat(script, told) => self.on_chat_update(&script, told),
             ClaudeEvent::Launched(script, launch) => self.launched(script, launch),
         }
     }
@@ -457,18 +464,20 @@ mod tests {
             "\n> сделай\n> это\n\nПравлю файл.\n[Edit] /p/a.rs\n[нужно разрешение] Bash: ls\n\
              [хук PostToolUse:Edit, код 2] LINT: плохо\n[отказ] нельзя\n[ошибка] error_max_turns\n\n"
         );
-        assert!(matches!(&told[0], Told::Asks(id, about, input)
-            if id == "r1" && about == "Bash: ls" && input["command"] == "ls\n-la"));
-        assert!(matches!(&told[1], Told::Touched(path) if path == Path::new("/p/a.rs")));
-        assert!(matches!(told[2], Told::Done) && told.len() == 3);
+        assert!(
+            matches!(&told[0], ChatUpdate::PermissionAsked(id, about, input)
+            if id == "r1" && about == "Bash: ls" && input["command"] == "ls\n-la")
+        );
+        assert!(matches!(&told[1], ChatUpdate::FileEdited(path) if path == Path::new("/p/a.rs")));
+        assert!(matches!(told[2], ChatUpdate::Done) && told.len() == 3);
     }
 
     #[test]
     fn brief_is_one_short_line() {
-        assert_eq!(brief(&json!({"other": 1})), "{\"other\":1}");
-        assert_eq!(brief(&Value::Null), "");
+        assert_eq!(tool_summary(&json!({"other": 1})), "{\"other\":1}");
+        assert_eq!(tool_summary(&Value::Null), "");
         assert_eq!(
-            brief(&json!("я".repeat(BRIEF + 5))).chars().count(),
+            tool_summary(&json!("я".repeat(BRIEF + 5))).chars().count(),
             BRIEF + 1
         );
     }

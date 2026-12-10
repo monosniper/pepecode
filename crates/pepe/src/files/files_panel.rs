@@ -19,7 +19,7 @@ use crate::editor::scroll::wheel_of;
 use crate::paint;
 use crate::{
     app::{App, Event},
-    chrome::status::Work,
+    chrome::status::BackgroundWork,
     editor::{layout::layout, layout::scale},
 };
 
@@ -32,7 +32,7 @@ impl App {
     /// статуса; каталог, который не читается, считается пустым.
     pub(crate) fn list(&mut self, dir: PathBuf, quiet: bool) {
         if !quiet {
-            self.begin(Work::Listing);
+            self.begin(BackgroundWork::Listing);
         }
         let proxy = self.proxy.clone();
         proxy.spawn(move || {
@@ -70,7 +70,7 @@ impl App {
     /// и список, кнопки в ней открывают меню нового и прячут панель; кнопка подвала открывает
     /// настройки, кнопка на полоске спрятанной панели возвращает её.
     pub(crate) fn pick(&mut self) {
-        match self.mouse.hot() {
+        match self.mouse.hovered_target() {
             paint::Target::Footer => self.open_setup(0),
             paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
@@ -84,7 +84,7 @@ impl App {
                 let modifiers = self.mouse.modifiers();
                 match () {
                     _ if row >= self.files.tree.nodes().len() => {}
-                    _ if modifiers.control_key() => self.files.tree.flip(row),
+                    _ if modifiers.control_key() => self.files.tree.toggle_mark(row),
                     _ if modifiers.shift_key() => self.files.tree.extend(row),
                     _ => self.press_row(row),
                 }
@@ -113,7 +113,7 @@ impl App {
                 }
                 self.unwatch(&folded);
                 // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
-                self.files.glide.stop();
+                self.files.scroller.stop();
                 self.files.tree.scroll(0.0, self.tree_page());
             }
             Some(node) => self.open_file(node.path.clone()),
@@ -195,9 +195,9 @@ impl App {
             _ => return,
         }
         // Клавиши показывают выбранную строку: оставшийся доезд колеса её не уносит.
-        self.files.glide.stop();
+        self.files.scroller.stop();
         self.files.tree.reveal(self.tree_page(), 0.0);
-        self.blinked = Instant::now();
+        self.blink_start = Instant::now();
         self.redraw();
     }
 
@@ -205,8 +205,8 @@ impl App {
     /// в полоску у края окна, спрятанная возвращается прежней ширины и принимает клавиши.
     pub(crate) fn flip_panel(&mut self) {
         match self.split.panel == 0.0 {
-            true => self.split.panel = self.files.kept,
-            false => self.files.kept = std::mem::take(&mut self.split.panel),
+            true => self.split.panel = self.files.restore_width,
+            false => self.files.restore_width = std::mem::take(&mut self.split.panel),
         }
         self.focus(self.split.panel != 0.0);
         self.redraw();
@@ -284,7 +284,7 @@ impl App {
         self.files.watch(&dir);
         self.unfold();
         // Строк могло стать меньше, чем над областью просмотра дерева.
-        self.files.glide.stop();
+        self.files.scroller.stop();
         self.files.tree.scroll(0.0, self.tree_page());
         self.seek_in_tree();
     }
@@ -292,7 +292,7 @@ impl App {
     /// Спрятанная панель файлов показывается прежней ширины.
     pub(crate) fn show_panel(&mut self) {
         if self.split.panel == 0.0 {
-            self.split.panel = self.files.kept;
+            self.split.panel = self.files.restore_width;
         }
     }
 
@@ -303,7 +303,7 @@ impl App {
             return;
         }
         self.files.seek = None;
-        self.files.glide.stop();
+        self.files.scroller.stop();
         self.files.tree.reveal(self.tree_page(), SEEK_LEAD);
     }
 
@@ -325,13 +325,13 @@ impl App {
             self.files.found = None;
         }
         if std::mem::replace(&mut self.files.browsing, browsing) != browsing {
-            self.blinked = Instant::now();
+            self.blink_start = Instant::now();
             self.redraw();
         }
     }
 
     /// Колесо или тачпад над панелью файлов прокручивают дерево.
-    pub(crate) fn roll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+    pub(crate) fn scroll_tree(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let Some((_, scale)) = self.pane_frame() else {
             return;
         };
@@ -342,7 +342,7 @@ impl App {
             true => (self.find).wheel_hits(wheel, Instant::now(), page.floor().max(1.0) as usize),
             false => {
                 let tree = &mut self.files.tree;
-                (self.files.glide).feed(wheel, Instant::now(), |lines| tree.scroll(lines, page))
+                (self.files.scroller).feed(wheel, Instant::now(), |lines| tree.scroll(lines, page))
             }
         };
         if moved {

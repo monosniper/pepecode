@@ -18,7 +18,7 @@ use crate::infra::util::{STATE, read_regular};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
-    chrome::status::Work,
+    chrome::status::BackgroundWork,
 };
 
 /// Сколько недавних проектов помнит редактор.
@@ -45,9 +45,9 @@ impl App {
     /// закрываются.
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
         if self.tabs.any_dirty() {
-            return self.say(t(Text::SaveBeforeProject).into());
+            return self.show_notice(t(Text::SaveBeforeProject).into());
         }
-        self.keep(crate::project::session::Keep::Now);
+        self.keep(crate::project::session::SaveTiming::Now);
         let all: Vec<PathBuf> = (self.tabs.iter())
             .map(|editor| editor.buffer().path().to_owned())
             .collect();
@@ -87,7 +87,7 @@ impl App {
             surface.window().set_title(&self.files.title());
         }
         self.point();
-        self.aim();
+        self.update_cursor_icon();
         self.redraw();
     }
 
@@ -141,7 +141,7 @@ impl App {
         if std::mem::replace(&mut self.session.choosing, true) {
             return;
         }
-        self.begin(Work::Choosing);
+        self.begin(BackgroundWork::Choosing);
         let (chooser, proxy) = (self.session.chooser.clone(), self.proxy.clone());
         proxy.spawn(move || Event::Project(ProjectEvent::Chosen(chooser.ask())));
     }
@@ -288,8 +288,8 @@ impl App {
                 self.redraw();
             }
             ProjectEvent::Chosen(chosen) => self.chosen(chosen),
-            ProjectEvent::Resumed(resume) => self.resume(resume),
-            ProjectEvent::Rescued(root, found) => self.rescued_found(&root, found),
+            ProjectEvent::SessionRead(resume) => self.resume(resume),
+            ProjectEvent::RescueFound(root, found) => self.rescue_found(&root, found),
         }
     }
 }
@@ -356,7 +356,7 @@ mod tests {
             // Крестик строки.
             |app| {
                 app.mouse.set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
-                app.greet_click();
+                app.welcome_click();
             },
             // Delete на выбранной строке.
             super::App::forget_picked,

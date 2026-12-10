@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::chrome::menu::{Item, Kind as MenuKind, Menu};
-use crate::editor::commands::Follow;
+use crate::editor::commands::ScrollAfter;
 use crate::lsp::{
     self,
-    language_servers::{Asked, Kind, Question, send},
+    language_servers::{Kind, PendingRequest, Question, send},
 };
 use crate::text::{Text, t};
 
@@ -28,7 +28,7 @@ pub(crate) struct Import {
 }
 
 /// Файл, номер текста и место, о которых спросили действия.
-pub(crate) type Asking = (PathBuf, u64, Cursor);
+pub(crate) type ImportsQuery = (PathBuf, u64, Cursor);
 
 /// Действия импорта из ответа сервера: исправления замечания о неизвестном классе и "импортировать
 /// все"; остальные действия (рефакторинги, другие исправления) не показываются.
@@ -115,7 +115,7 @@ impl App {
         let Some((language, service)) = service else {
             return self.nav_tip(t(Text::NothingToImport));
         };
-        service.cancel(|asked| matches!(asked, Asked::Imports(..)));
+        service.cancel(|asked| matches!(asked, PendingRequest::Imports(..)));
         let mut question =
             Question::at(editor, language, Kind::Imports(Vec::new()), editor.cursor());
         let (line, column) = question.position;
@@ -127,7 +127,7 @@ impl App {
     /// Ответ о действиях у места `at` файла `file` с номером текста `revision`: одно действие
     /// импорта применяется, несколько - список выбора у курсора. Ответ о другом месте или тексте
     /// отбрасывается.
-    pub(crate) fn answered_imports(&mut self, (file, revision, at): Asking, result: &Value) {
+    pub(crate) fn answered_imports(&mut self, (file, revision, at): ImportsQuery, result: &Value) {
         if !self.still_at(&file, revision, Some(at)) {
             return;
         }
@@ -150,7 +150,7 @@ impl App {
 
     /// Применяет действие импорта `import`, спрошенное о месте `asking`; действие без правки
     /// сервер достраивает (`codeAction/resolve`).
-    pub(crate) fn import(&mut self, asking: Asking, import: Import) {
+    pub(crate) fn import(&mut self, asking: ImportsQuery, import: Import) {
         if let Some(edit) = import.action.get("edit") {
             return self.apply_edit(&asking.0, asking.1, edit);
         }
@@ -161,7 +161,7 @@ impl App {
         let id = service.server.request("codeAction/resolve", import.action);
         service
             .asked
-            .insert(id, Asked::Resolved(asking.0, asking.1));
+            .insert(id, PendingRequest::Resolved(asking.0, asking.1));
     }
 
     /// Достроенное сервером действие для файла `file` с номером текста `revision`.
@@ -200,7 +200,7 @@ impl App {
         // С конца к началу: правки на одном месте идут в порядке сервера.
         edits.sort_by_key(|(order, (start, ..))| std::cmp::Reverse((*start, *order)));
         let edits = edits.into_iter().map(|(_, edit)| edit).collect();
-        self.apply_silently(Command::Replace(edits), Follow::Stay);
+        self.apply_silently(Command::Replace(edits), ScrollAfter::Stay);
         self.redraw();
     }
 }
@@ -323,15 +323,15 @@ mod tests {
             maximized: false,
         });
         app.offer_imports();
-        assert!(app.lang.defs.told.is_some(), "без сервера - подсказка");
-        let abilities = crate::lsp::language_servers::Abilities {
+        assert!(app.lang.defs.nav_hint.is_some(), "без сервера - подсказка");
+        let abilities = crate::lsp::language_servers::ServerCapabilities {
             actions: true,
             ..Default::default()
         };
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
         app.offer_imports();
         let asked = (app.lsp.service(&command).unwrap().asked.values())
-            .any(|asked| matches!(asked, Asked::Imports(..)));
+            .any(|asked| matches!(asked, PendingRequest::Imports(..)));
         assert!(asked);
         let (file, revision) = (
             app.tabs[0].buffer().path().to_owned(),

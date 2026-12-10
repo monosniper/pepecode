@@ -9,7 +9,8 @@ use winit::{
 
 use crate::text::{Text, t};
 use crate::{
-    app::App, editor::commands::Follow, lsp::language_servers::Places, search::prompt::Ask,
+    app::App, editor::commands::ScrollAfter, lsp::language_servers::Places,
+    search::prompt::PromptKind,
 };
 
 mod carets;
@@ -28,7 +29,7 @@ const TO_EDGE: f64 = 1e9;
 
 /// Шаг клавиши в списке; знак - направление.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Shift {
+enum ListStep {
     Line(isize),
     Page(isize),
     Edge(isize),
@@ -36,14 +37,14 @@ enum Shift {
 
 /// Общая таблица шага всех списков: стрелки - строка, PgUp и PgDn - страница, Home и End -
 /// край.
-fn shift_of(key: &Key) -> Option<Shift> {
+fn shift_of(key: &Key) -> Option<ListStep> {
     match key {
-        Key::Named(NamedKey::ArrowUp) => Some(Shift::Line(-1)),
-        Key::Named(NamedKey::ArrowDown) => Some(Shift::Line(1)),
-        Key::Named(NamedKey::PageUp) => Some(Shift::Page(-1)),
-        Key::Named(NamedKey::PageDown) => Some(Shift::Page(1)),
-        Key::Named(NamedKey::Home) => Some(Shift::Edge(-1)),
-        Key::Named(NamedKey::End) => Some(Shift::Edge(1)),
+        Key::Named(NamedKey::ArrowUp) => Some(ListStep::Line(-1)),
+        Key::Named(NamedKey::ArrowDown) => Some(ListStep::Line(1)),
+        Key::Named(NamedKey::PageUp) => Some(ListStep::Page(-1)),
+        Key::Named(NamedKey::PageDown) => Some(ListStep::Page(1)),
+        Key::Named(NamedKey::Home) => Some(ListStep::Edge(-1)),
+        Key::Named(NamedKey::End) => Some(ListStep::Edge(1)),
         _ => None,
     }
 }
@@ -52,9 +53,9 @@ fn shift_of(key: &Key) -> Option<Shift> {
 /// Home и End - к краям. `None` - клавиша не листает.
 pub(crate) fn scroll_lines(key: &Key, step: f64, page: f64) -> Option<f64> {
     shift_of(key).map(|shift| match shift {
-        Shift::Line(sign) => sign as f64 * step,
-        Shift::Page(sign) => sign as f64 * page,
-        Shift::Edge(sign) => sign as f64 * TO_EDGE,
+        ListStep::Line(sign) => sign as f64 * step,
+        ListStep::Page(sign) => sign as f64 * page,
+        ListStep::Edge(sign) => sign as f64 * TO_EDGE,
     })
 }
 
@@ -70,24 +71,29 @@ pub(crate) fn pick(
     edges: bool,
     skip: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    let shift = shift_of(key).filter(|shift| edges || !matches!(shift, Shift::Edge(_)))?;
+    let shift = shift_of(key).filter(|shift| edges || !matches!(shift, ListStep::Edge(_)))?;
     let last = count.checked_sub(1)?;
     let (to, toward) = match shift {
-        Shift::Line(sign) => (picked.saturating_add_signed(sign), sign),
-        Shift::Page(sign) => (
+        ListStep::Line(sign) => (picked.saturating_add_signed(sign), sign),
+        ListStep::Page(sign) => (
             picked.saturating_add_signed(sign * page.max(1) as isize),
             sign,
         ),
-        Shift::Edge(sign) if sign < 0 => (0, 1),
-        Shift::Edge(_) => (last, -1),
+        ListStep::Edge(sign) if sign < 0 => (0, 1),
+        ListStep::Edge(_) => (last, -1),
     };
 
-    Some(settle(to.min(last), toward, last, skip))
+    Some(nearest_selectable(to.min(last), toward, last, skip))
 }
 
 /// Ближайшая к `at` строка списка до `last`, которую не нужно переступать: сначала в сторону
 /// `toward`, у края - в обратную; все переступаются - `at`.
-pub(crate) fn settle(at: usize, toward: isize, last: usize, skip: impl Fn(usize) -> bool) -> usize {
+pub(crate) fn nearest_selectable(
+    at: usize,
+    toward: isize,
+    last: usize,
+    skip: impl Fn(usize) -> bool,
+) -> usize {
     let free = |mut at: usize, toward: isize| loop {
         if !skip(at) {
             return Some(at);
@@ -102,7 +108,7 @@ impl App {
     /// Движение курсора с клавиатуры; с Shift тянет выделение.
     fn press(&mut self, motion: Motion) {
         let select = self.mouse.modifiers().shift_key();
-        self.apply_silently(Command::Move { motion, select }, Follow::Reveal);
+        self.apply_silently(Command::Move { motion, select }, ScrollAfter::Reveal);
     }
 
     /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
@@ -113,7 +119,7 @@ impl App {
             let motion = Motion::Lines(lines);
             self.apply_silently(
                 Command::Move { motion, select },
-                Follow::Glide(lines as f64),
+                ScrollAfter::Glide(lines as f64),
             );
         }
     }
@@ -142,15 +148,15 @@ impl App {
             return;
         }
         match self.route(&event.logical_key, event.physical_key) {
-            Route::Menu => {
+            KeyOwner::Menu => {
                 let text = event.text.as_deref();
 
                 return self.menu_key(&event.logical_key, text, (event.physical_key, event.repeat));
             }
-            Route::Modal => return self.modal_key(&event.logical_key, event_loop),
-            Route::Question => return self.question_key(&event.logical_key, event_loop),
-            Route::Panel => return self.toggle_panel(),
-            Route::Permit(allowed) => {
+            KeyOwner::Modal => return self.modal_key(&event.logical_key, event_loop),
+            KeyOwner::Question => return self.question_key(&event.logical_key, event_loop),
+            KeyOwner::Panel => return self.toggle_panel(),
+            KeyOwner::Permit(allowed) => {
                 // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
                 if !event.repeat {
                     self.talk.answer_permit(allowed);
@@ -159,9 +165,9 @@ impl App {
 
                 return;
             }
-            Route::Dismiss => return self.dismiss(),
-            Route::Prompt => return self.typed(&event),
-            Route::Rest => {}
+            KeyOwner::Dismiss => return self.dismiss(),
+            KeyOwner::Prompt => return self.typed(&event),
+            KeyOwner::Rest => {}
         }
         if self.caret_key(&event.logical_key, event.physical_key)
             || self.wrap_key(event.physical_key)
@@ -180,7 +186,7 @@ impl App {
                 let next = self.guard.save(None);
                 self.follow(next, event_loop);
             } else {
-                self.chord(letter, shift, event.repeat);
+                self.ctrl_letter(letter, shift, event.repeat);
             }
 
             return;
@@ -207,11 +213,11 @@ impl App {
             return self.setup_key(&event.logical_key);
         }
         if self.is_welcome() {
-            return self.greet(&event.logical_key, event.repeat);
+            return self.welcome_key(&event.logical_key, event.repeat);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
         if self.busy.opening() {
-            return self.say(OPENING.into());
+            return self.show_notice(OPENING.into());
         }
         if self.files.browsing() {
             return self.browse(&event.logical_key, event.repeat);
@@ -241,18 +247,18 @@ impl App {
                 self.define(Places::References, None)
             }
             // F7 без Alt - следующее изменённое место файла, с Shift - предыдущее.
-            Key::Named(NamedKey::F7) => self.hop(if shift { -1 } else { 1 }),
+            Key::Named(NamedKey::F7) => self.jump_to_change(if shift { -1 } else { 1 }),
             // Alt+Shift+стрелка - вкладка в левую или правую панель.
             Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight))
                 if shift && self.mouse.modifiers().alt_key() =>
             {
-                self.carry(self.tabs.active, Some(key == NamedKey::ArrowRight));
+                self.move_tab_to_other_pane(self.tabs.active, Some(key == NamedKey::ArrowRight));
             }
             Key::Named(NamedKey::ArrowLeft) if self.mouse.modifiers().alt_key() => {
-                self.travel(true)
+                self.go_back_or_forward(true)
             }
             Key::Named(NamedKey::ArrowRight) if self.mouse.modifiers().alt_key() => {
-                self.travel(false)
+                self.go_back_or_forward(false)
             }
             Key::Named(NamedKey::ArrowLeft) if ctrl => self.press(Motion::WordLeft),
             Key::Named(NamedKey::ArrowRight) if ctrl => self.press(Motion::WordRight),
@@ -272,14 +278,16 @@ impl App {
             Key::Named(NamedKey::PageDown) => self.turn_page(1),
             // Alt+Enter - недостающий `use`, как в IDEA.
             Key::Named(NamedKey::Enter) if self.mouse.modifiers().alt_key() => self.offer_imports(),
-            Key::Named(NamedKey::Enter) => self.apply_silently(Command::NewLine, Follow::Reveal),
+            Key::Named(NamedKey::Enter) => {
+                self.apply_silently(Command::NewLine, ScrollAfter::Reveal)
+            }
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}
-            Key::Named(NamedKey::Tab) => self.apply_silently(Command::Indent, Follow::Reveal),
+            Key::Named(NamedKey::Tab) => self.apply_silently(Command::Indent, ScrollAfter::Reveal),
             Key::Named(NamedKey::Backspace) => {
                 let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
                 // Открытый список дополнения сужается обратно по стёртому.
-                if self.apply(Command::Delete(motion), Follow::Reveal) && completing {
+                if self.apply(Command::Delete(motion), ScrollAfter::Reveal) && completing {
                     self.complete(None);
                 }
             }
@@ -289,13 +297,13 @@ impl App {
                 } else {
                     Motion::Right
                 };
-                self.apply_silently(Command::Delete(motion), Follow::Reveal);
+                self.apply_silently(Command::Delete(motion), ScrollAfter::Reveal);
             }
             _ => {
                 if let Some(text) = event.text
                     && plain
                     && !text.chars().any(char::is_control)
-                    && self.apply(Command::Type(text.as_str().into()), Follow::Reveal)
+                    && self.apply(Command::Type(text.as_str().into()), ScrollAfter::Reveal)
                 {
                     self.complete(Some(&text));
                     self.signature_typed(&text);
@@ -305,7 +313,7 @@ impl App {
     }
 
     /// Кто забирает клавишу `key` на месте `place` при нынешнем состоянии.
-    fn route(&self, key: &Key, place: PhysicalKey) -> Route {
+    fn route(&self, key: &Key, place: PhysicalKey) -> KeyOwner {
         route(Keys {
             modal: self.chrome.modal_shown(),
             menu: self.chrome.menu().is_some_and(|menu| !menu.completing()),
@@ -321,7 +329,7 @@ impl App {
     }
 
     /// Сочетание Ctrl с буквой `letter`, кроме записи по Ctrl+S.
-    fn chord(&mut self, letter: char, shift: bool, repeat: bool) {
+    fn ctrl_letter(&mut self, letter: char, shift: bool, repeat: bool) {
         match letter {
             // Предпросмотр Markdown справа от текста включается и выключается.
             'v' if shift => {
@@ -344,22 +352,22 @@ impl App {
             }
             'c' if !shift && self.preview_copy() => {}
             'z' | 'y' | 'a' | 'x' | 'v' | 'd' if let Some(refusal) = self.refusal(letter) => {
-                self.say(refusal.into());
+                self.show_notice(refusal.into());
             }
             // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
             // настроек.
             'w' | 'b' | 'f' | 'r' | 'c' if !shift && self.chrome.setup_shown() => {}
-            'd' => self.apply_silently(Command::Duplicate, Follow::Reveal),
-            'z' if shift => self.apply_silently(Command::Redo, Follow::Reveal),
-            'z' => self.apply_silently(Command::Undo, Follow::Reveal),
-            'y' => self.apply_silently(Command::Redo, Follow::Reveal),
-            'a' => self.apply_silently(Command::SelectAll, Follow::Stay),
+            'd' => self.apply_silently(Command::Duplicate, ScrollAfter::Reveal),
+            'z' if shift => self.apply_silently(Command::Redo, ScrollAfter::Reveal),
+            'z' => self.apply_silently(Command::Undo, ScrollAfter::Reveal),
+            'y' => self.apply_silently(Command::Redo, ScrollAfter::Reveal),
+            'a' => self.apply_silently(Command::SelectAll, ScrollAfter::Stay),
             'c' | 'x' | 'v' => self.exchange(letter),
             'o' if !repeat => self.choose(),
-            'f' if shift => self.ask(Ask::Grep),
-            'f' => self.ask(Ask::Find),
-            'r' if shift => self.ask_replace(Ask::Grep),
-            'r' => self.ask_replace(Ask::Find),
+            'f' if shift => self.ask(PromptKind::Grep),
+            'f' => self.ask(PromptKind::Find),
+            'r' if shift => self.ask_replace(PromptKind::Grep),
+            'r' => self.ask_replace(PromptKind::Find),
             // Ctrl+P - подсказка параметров, как в IDEA.
             'p' => self.ask_signature(crate::lang::signature::Call::Invoked),
             'l' if CHATS && shift => {
@@ -367,16 +375,16 @@ impl App {
                     self.list_chats();
                 }
             }
-            'l' if CHATS => self.ask(Ask::Chat),
-            'n' if shift => self.ask(Ask::File),
-            'b' if shift => self.ask(Ask::Branch),
-            'g' if shift => self.ask(Ask::Checkout),
+            'l' if CHATS => self.ask(PromptKind::Chat),
+            'n' if shift => self.ask(PromptKind::File),
+            'b' if shift => self.ask(PromptKind::Branch),
+            'g' if shift => self.ask(PromptKind::Checkout),
             'b' if repeat || self.busy.opening() => {}
             'b' if self.mouse.modifiers().alt_key() => self.define(Places::Implementation, None),
             'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
             'm' if shift && self.review.base().is_some() => self.review(true),
-            'm' if shift => self.ask(Ask::Review),
+            'm' if shift => self.ask(PromptKind::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.
             'w' if shift && !repeat => {
@@ -473,7 +481,7 @@ struct Keys<'a> {
 
 /// Кто забирает клавишу.
 #[derive(Debug, PartialEq)]
-enum Route {
+enum KeyOwner {
     Modal,
     Menu,
     Question,
@@ -490,7 +498,7 @@ enum Route {
 /// Порядок перехвата клавиши: модальное окошко (забирает все клавиши), открытый список, вопрос о файле (сочетания с Ctrl идут мимо
 /// него, а правку под вопросом не пускает `editable`), панель файлов, ответ на запрос разрешения,
 /// предпросмотр поиска, строка ввода; остальное - сочетаниям и редактору.
-fn route(keys: Keys) -> Route {
+fn route(keys: Keys) -> KeyOwner {
     let answer = match keys.key {
         Key::Named(NamedKey::Enter) => Some(true),
         Key::Named(NamedKey::Delete) => Some(false),
@@ -498,14 +506,14 @@ fn route(keys: Keys) -> Route {
     };
 
     match answer.filter(|_| keys.ctrl && keys.permits) {
-        _ if keys.modal => Route::Modal,
-        _ if keys.menu => Route::Menu,
-        _ if keys.asking && !keys.ctrl => Route::Question,
-        _ if keys.panel => Route::Panel,
-        Some(allowed) => Route::Permit(allowed),
-        None if keys.peeking && *keys.key == Key::Named(NamedKey::Escape) => Route::Dismiss,
-        None if keys.prompt => Route::Prompt,
-        None => Route::Rest,
+        _ if keys.modal => KeyOwner::Modal,
+        _ if keys.menu => KeyOwner::Menu,
+        _ if keys.asking && !keys.ctrl => KeyOwner::Question,
+        _ if keys.panel => KeyOwner::Panel,
+        Some(allowed) => KeyOwner::Permit(allowed),
+        None if keys.peeking && *keys.key == Key::Named(NamedKey::Escape) => KeyOwner::Dismiss,
+        None if keys.prompt => KeyOwner::Prompt,
+        None => KeyOwner::Rest,
     }
 }
 
@@ -529,26 +537,26 @@ mod tests {
     fn keys_go_to_the_text_under_an_open_search_and_ctrl_f_returns_them() {
         use winit::keyboard::ModifiersState;
         let (mut app, events) = with_tab("find.txt", "foo\nbar\nfoo\n");
-        let (clipboard, copied) = crate::infra::clipboard::Clipboard::fake();
+        let (clipboard, copied) = crate::infra::clipboard::Clipboard::headless();
         app.clipboard = Some(clipboard);
-        app.ask(Ask::Find);
+        app.ask(PromptKind::Find);
         app.find.prompt_mut().unwrap().field.set("foo".into());
         app.refresh();
         found(&mut app, &events);
         let at = |line, column| pepe_core::Cursor { line, column };
         let place = |app: &mut App, cursor| {
             let select = false;
-            app.apply_silently(Command::Place { cursor, select }, Follow::Stay);
+            app.apply_silently(Command::Place { cursor, select }, ScrollAfter::Stay);
         };
         let x = Key::Character("x".into());
         let x_place = PhysicalKey::Code(KeyCode::KeyX);
         app.mouse.modifiers_changed(ModifiersState::CONTROL);
-        assert_eq!(app.route(&x, x_place), Route::Prompt);
+        assert_eq!(app.route(&x, x_place), KeyOwner::Prompt);
         // Щелчок в текст: клавиши у редактора, строка поиска открыта.
         app.find_keys(true);
-        assert_eq!(app.route(&x, x_place), Route::Rest);
+        assert_eq!(app.route(&x, x_place), KeyOwner::Rest);
         place(&mut app, at(1, 0));
-        app.chord('x', false, false);
+        app.ctrl_letter('x', false, false);
         assert_eq!(text(&app), "foo\nfoo\n");
         assert!(matches!(
             copied.try_recv(),
@@ -560,10 +568,13 @@ mod tests {
         assert_eq!(app.tabs[0].cursor(), at(1, 0));
         app.mouse.modifiers_changed(ModifiersState::empty());
         let z = Key::Character("z".into());
-        assert_eq!(app.route(&z, PhysicalKey::Code(KeyCode::KeyZ)), Route::Rest);
-        app.apply_silently(Command::Type("z".into()), Follow::Reveal);
+        assert_eq!(
+            app.route(&z, PhysicalKey::Code(KeyCode::KeyZ)),
+            KeyOwner::Rest
+        );
+        app.apply_silently(Command::Type("z".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "foo\nzfoo\n");
-        assert!(app.find.asking(&[Ask::Find]));
+        assert!(app.find.asking(&[PromptKind::Find]));
         found(&mut app, &events);
         assert_eq!(*app.find.found(), [(0, 0, 3), (1, 1, 4)]);
         // F3 из текста - к следующему найденному.
@@ -572,11 +583,11 @@ mod tests {
         assert_eq!(app.tabs[0].selection(), Some((at(1, 1), at(1, 4))));
         // Ctrl+F возвращает клавиши в поле, выделенное - в поиск.
         place(&mut app, at(1, 0));
-        app.apply_silently(Command::SelectWord(at(1, 0)), Follow::Stay);
-        app.chord('f', false, false);
+        app.apply_silently(Command::SelectWord(at(1, 0)), ScrollAfter::Stay);
+        app.ctrl_letter('f', false, false);
         assert_eq!(
             app.route(&z, PhysicalKey::Code(KeyCode::KeyZ)),
-            Route::Prompt
+            KeyOwner::Prompt
         );
         assert_eq!(app.find.prompt().unwrap().field.text, "zfoo");
         // Esc из текста закрывает строку поиска.
@@ -617,7 +628,7 @@ mod tests {
         assert_eq!(pick(&up, 5, (10, 4), true, title), Some(3));
         assert_eq!(pick(&up, 1, (10, 4), true, title), Some(1));
         assert_eq!(pick(&home, 7, (10, 4), true, title), Some(1));
-        assert_eq!(settle(0, 1, 9, title), 1);
+        assert_eq!(nearest_selectable(0, 1, 9, title), 1);
         assert_eq!(scroll_lines(&end, 1.0, 5.0), Some(TO_EDGE));
         assert_eq!(scroll_lines(&named(NamedKey::PageUp), 1.0, 5.0), Some(-5.0));
     }
@@ -625,29 +636,29 @@ mod tests {
     #[test]
     fn hidden_tab_is_not_edited_under_setup() {
         let (mut app, _events) = with_tab("setup.txt", "abc");
-        assert!(app.apply(Command::Type("x".into()), Follow::Reveal));
+        assert!(app.apply(Command::Type("x".into()), ScrollAfter::Reveal));
         assert!(!app.apply(
             Command::Move {
                 motion: Motion::Right,
                 select: false
             },
-            Follow::Reveal
+            ScrollAfter::Reveal
         ));
         assert_eq!(text(&app), "xabc");
         assert!(app.editable());
         app.chrome.set_setup(Some((0, 0)));
         assert!(!app.editable());
-        assert!(!app.apply(Command::Type("y".into()), Follow::Reveal));
+        assert!(!app.apply(Command::Type("y".into()), ScrollAfter::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
-            app.chord(letter, false, false);
+            app.ctrl_letter(letter, false, false);
         }
-        app.apply_silently(Command::Type("y".into()), Follow::Reveal);
+        app.apply_silently(Command::Type("y".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "xabc");
         assert_eq!(app.tabs.list.len(), 1);
-        app.chord('w', false, false);
+        app.ctrl_letter('w', false, false);
         assert_eq!(app.tabs.list.len(), 1);
         app.chrome.set_setup(None);
-        app.chord('z', false, false);
+        app.ctrl_letter('z', false, false);
         assert_eq!(text(&app), "abc");
     }
 
@@ -659,20 +670,20 @@ mod tests {
                 motion: Motion::Lines(1),
                 select: false,
             },
-            Follow::Reveal,
+            ScrollAfter::Reveal,
         );
-        app.chord('d', false, false);
+        app.ctrl_letter('d', false, false);
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n");
-        app.chord('d', true, false);
+        app.ctrl_letter('d', true, false);
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
-        app.chord('z', false, false);
+        app.ctrl_letter('z', false, false);
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n");
-        app.chord('z', true, false);
+        app.ctrl_letter('z', true, false);
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
-        app.chord('z', false, false);
-        app.chord('y', false, false);
+        app.ctrl_letter('z', false, false);
+        app.ctrl_letter('y', false, false);
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
-        app.chord('a', false, false);
+        app.ctrl_letter('a', false, false);
         assert!(app.tabs.list[0].selection().is_some());
     }
 
@@ -680,16 +691,19 @@ mod tests {
     fn refused_ctrl_edit_says_why() {
         let (mut app, _events) = with_tab("refused.php", "<?php\n");
         app.focus(true);
-        app.chord('d', false, false);
+        app.ctrl_letter('d', false, false);
         assert_eq!(text(&app), "<?php\n");
         assert_eq!(app.notice.as_deref(), Some(BROWSING));
         app.focus(false);
-        app.begin(crate::chrome::status::Work::Opening);
-        app.chord('d', true, false);
+        app.begin(crate::chrome::status::BackgroundWork::Opening);
+        app.ctrl_letter('d', true, false);
         assert_eq!(app.notice.as_deref(), Some(OPENING));
         assert_eq!(text(&app), "<?php\n");
-        assert!(app.busy.finish(crate::chrome::status::Work::Opening));
-        app.chord('d', false, false);
+        assert!(
+            app.busy
+                .finish(crate::chrome::status::BackgroundWork::Opening)
+        );
+        app.ctrl_letter('d', false, false);
         assert_eq!(text(&app), "<?php\n<?php\n");
     }
 
@@ -711,7 +725,7 @@ mod tests {
             peeking: false,
             prompt: false,
         };
-        assert_eq!(route(Keys { ..idle }), Route::Rest);
+        assert_eq!(route(Keys { ..idle }), KeyOwner::Rest);
         // Список забирает всё, даже при вопросе и строке ввода.
         let all = Keys {
             menu: true,
@@ -719,7 +733,7 @@ mod tests {
             prompt: true,
             ..idle
         };
-        assert_eq!(route(all), Route::Menu);
+        assert_eq!(route(all), KeyOwner::Menu);
         // Окошко забирает всё, даже сочетания.
         let modal = Keys {
             modal: true,
@@ -727,14 +741,14 @@ mod tests {
             ctrl: true,
             ..idle
         };
-        assert_eq!(route(modal), Route::Modal);
+        assert_eq!(route(modal), KeyOwner::Modal);
         // Вопрос забирает клавиши без Ctrl, сочетания идут дальше.
         assert_eq!(
             route(Keys {
                 asking: true,
                 ..idle
             }),
-            Route::Question
+            KeyOwner::Question
         );
         assert_eq!(
             route(Keys {
@@ -742,7 +756,7 @@ mod tests {
                 ctrl: true,
                 ..idle
             }),
-            Route::Rest
+            KeyOwner::Rest
         );
         assert_eq!(
             route(Keys {
@@ -750,7 +764,7 @@ mod tests {
                 panel: true,
                 ..idle
             }),
-            Route::Question
+            KeyOwner::Question
         );
         // Ctrl+Enter отвечает на запрос разрешения, только если он есть.
         let answer = Keys {
@@ -760,14 +774,14 @@ mod tests {
             prompt: true,
             ..idle
         };
-        assert_eq!(route(answer), Route::Permit(true));
+        assert_eq!(route(answer), KeyOwner::Permit(true));
         let typed = Keys {
             ctrl: true,
             key: &enter,
             prompt: true,
             ..idle
         };
-        assert_eq!(route(typed), Route::Prompt);
+        assert_eq!(route(typed), KeyOwner::Prompt);
         // У предпросмотра поиска Esc закрывает окошко, остальное правит текст: клавиши не
         // у строки ввода.
         let peek = Keys {
@@ -779,15 +793,15 @@ mod tests {
                 key: &escape,
                 ..peek
             }),
-            Route::Dismiss
+            KeyOwner::Dismiss
         );
-        assert_eq!(route(peek), Route::Rest);
+        assert_eq!(route(peek), KeyOwner::Rest);
         assert_eq!(
             route(Keys {
                 prompt: true,
                 ..idle
             }),
-            Route::Prompt
+            KeyOwner::Prompt
         );
     }
 

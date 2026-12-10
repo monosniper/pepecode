@@ -11,11 +11,11 @@ use pepe_core::{Command, Cursor};
 use crate::paint::Target;
 use crate::{
     app::App,
-    editor::{commands::Follow, pointer::Clicks},
+    editor::{commands::ScrollAfter, pointer::Clicks},
 };
 
 /// Вкладка, показанная в предпросмотре, и что было до окошка.
-pub(crate) struct Peek {
+pub(crate) struct PreviewTab {
     /// Вкладка, показанная до открытия окошка: к ней редактор вернётся при закрытии.
     pub(crate) from: Option<PathBuf>,
     /// Временная вкладка предпросмотра: файл, который открыл предпросмотр.
@@ -33,7 +33,7 @@ impl App {
     pub(crate) fn start_peek(&mut self) {
         if self.find.grep.peek.is_none() {
             let from = self.tabs.shown_path().map(Path::to_owned);
-            self.find.grep.peek = Some(Peek {
+            self.find.grep.peek = Some(PreviewTab {
                 from,
                 temporary: None,
                 focused: false,
@@ -59,7 +59,7 @@ impl App {
         }
         match peek.from.as_ref().and_then(|path| self.tabs.index_of(path)) {
             Some(index) => self.show_tab(index),
-            None => self.settle(),
+            None => self.reset_for_shown_file(),
         }
     }
 
@@ -121,14 +121,14 @@ impl App {
                 cursor: start,
                 select: false,
             },
-            Follow::Stay,
+            ScrollAfter::Stay,
         );
         self.apply_silently(
             Command::Place {
                 cursor: end,
                 select: true,
             },
-            Follow::Stay,
+            ScrollAfter::Stay,
         );
         let rows = self.peek_rows() as f64;
         if let Some(editor) = self.tabs.shown_mut() {
@@ -141,7 +141,7 @@ impl App {
 
     /// Стоит ли указатель над предпросмотром.
     pub(crate) fn over_peek(&self) -> bool {
-        self.find.grepping() && self.mouse.hot() == Target::Peek
+        self.find.grepping() && self.mouse.hovered_target() == Target::Peek
     }
 
     /// Сколько строк видно в предпросмотре и ширина его области, пока окошко открыто.
@@ -234,7 +234,7 @@ impl App {
                     cursor,
                     select: true,
                 },
-                Follow::Stay,
+                ScrollAfter::Stay,
             );
         }
     }

@@ -7,14 +7,14 @@ use cosmic_text::{
     Wrap, fontdb,
 };
 
-use super::{Face, Laid, PARAGRAPH_BREAKS, Painter, TAB_WIDTH, kit};
+use super::{Face, LaidOutLines, PARAGRAPH_BREAKS, Painter, TAB_WIDTH, kit};
 use crate::{
     syntax::Span,
     theme::{BOLD, ITALIC, ROMAN, Theme},
 };
 use kit::{Canvas, blend};
 
-pub(super) fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> Laid {
+pub(super) fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> LaidOutLines {
     shape_with(fonts, text, scale, Face::Code)
 }
 
@@ -38,7 +38,12 @@ fn unbroken(text: &str) -> Cow<'_, str> {
 }
 
 /// Раскладывает строку начертанием `face`.
-pub(super) fn shape_with(fonts: &mut FontSystem, text: &str, scale: f32, face: Face) -> Laid {
+pub(super) fn shape_with(
+    fonts: &mut FontSystem,
+    text: &str,
+    scale: f32,
+    face: Face,
+) -> LaidOutLines {
     let (family, size, _, weight) = face.spec();
     let font = Font {
         family,
@@ -61,7 +66,7 @@ pub(crate) struct Font {
 
 /// Раскладывает строку шрифтом `font`. Onest - полным шейпингом (у вариативного шрифта Basic
 /// берёт ширины исходного начертания, без веса), моноширинные - простым.
-pub(super) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid {
+pub(super) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> LaidOutLines {
     let text = unbroken(text);
     let attrs = Attrs::new()
         .family(Family::Name(font.family))
@@ -79,7 +84,7 @@ pub(super) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid
     // У таба нет глифа в шрифте, вместо него рисовалась бы заглушка.
     glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
 
-    Laid {
+    LaidOutLines {
         glyphs,
         baseline: (font.line + line.max_ascent - line.max_descent) / 2.0,
         width: line.w,
@@ -118,7 +123,7 @@ pub(super) fn draw(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,
     glyphs: &mut SwashCache,
-    laid: &Laid,
+    laid: &LaidOutLines,
     left: f32,
     top: i32,
     color: u32,
@@ -135,7 +140,7 @@ pub(super) fn draw_tinted(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,
     glyphs: &mut SwashCache,
-    laid: &Laid,
+    laid: &LaidOutLines,
     (left, top): (f32, i32),
     color: u32,
     tint: Option<(&[Span], usize, &Theme)>,
@@ -154,7 +159,7 @@ pub(super) fn draw_tinted(
 pub(super) fn draw_slanted(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
-    laid: &Laid,
+    laid: &LaidOutLines,
     at: (f32, i32),
     (color, slant): (u32, u8),
 ) {
@@ -164,7 +169,7 @@ pub(super) fn draw_slanted(
 pub(super) fn draw_glyphs(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
-    laid: &Laid,
+    laid: &LaidOutLines,
     (left, top): (f32, i32),
     (color, plain): (u32, u8),
     tint: Option<(&[Span], usize, &Theme)>,

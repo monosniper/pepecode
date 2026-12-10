@@ -42,24 +42,24 @@ impl App {
 
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
     /// интерфейсу. Их хватает проверке попадания указателя.
-    pub(crate) fn signs(&self, editor: &Editor) -> paint::Decor {
-        let parsed = self.lang.known(editor.buffer().path());
+    pub(crate) fn signs(&self, editor: &Editor) -> paint::TextDecorations {
+        let parsed = self.lang.text_facts(editor.buffer().path());
 
-        parsed.map_or_else(Default::default, |parsed| paint::Decor {
+        parsed.map_or_else(Default::default, |parsed| paint::TextDecorations {
             foldable: Arc::clone(&parsed.foldable),
             contracts: Arc::clone(&parsed.contracts),
-            ups: Arc::clone(&parsed.up_lines),
+            interface_mark_lines: Arc::clone(&parsed.interface_mark_lines),
             docs: Arc::clone(&parsed.docs.blocks),
-            ..paint::Decor::default()
+            ..paint::TextDecorations::default()
         })
     }
 
     /// Оформление текста редактора `editor` по состоянию его файла. Вхождения поиска, подпись
     /// строки и изменённые строки есть только у показанной вкладки.
-    pub(crate) fn decor(&self, editor: &Editor) -> paint::Decor {
+    pub(crate) fn decor(&self, editor: &Editor) -> paint::TextDecorations {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        if let Some(parsed) = self.lang.known(path) {
+        if let Some(parsed) = self.lang.text_facts(path) {
             decor.tints = parsed.plain.clone();
             decor.tokens = (parsed.tokens.as_ref())
                 .filter(|known| known.fit(editor.buffer()))
@@ -100,25 +100,28 @@ impl App {
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        self.caret = self.caret_drawn() && caret(self.focused, now - self.blinked);
-        let spun = self.busy.spin().map(|(frame, _)| frame);
+        self.caret = self.caret_drawn() && caret(self.focused, now - self.blink_start);
+        let spun = self.busy.spinner_frame().map(|(frame, _)| frame);
         self.busy.spin_drawn(spun);
         self.derive();
-        let gliding = self.glide_lists(now)
+        let gliding = self.animate_lists(now)
             | self.pdf_step(now)
             | self.archive_step(now)
-            | self.glide_tabs(now);
+            | self.animate_tabs(now);
         // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
-        if self.tabs.rolled.is_some() && self.tabs.rolled != self.tabs.panes.shown_other() {
-            self.tabs.aim_glides(None);
+        if self.tabs.scroll_target.is_some()
+            && self.tabs.scroll_target != self.tabs.panes.shown_other()
+        {
+            self.tabs.set_scroll_target(None);
         }
-        let rolled = self.tabs.rolled.unwrap_or(self.tabs.active);
+        let rolled = self.tabs.scroll_target.unwrap_or(self.tabs.active);
         // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
-        let mut sideways = std::mem::replace(&mut self.tabs.sideways, Scroller::new(now));
-        sideways.glide(now, |columns| self.slide(rolled, columns));
-        self.tabs.sideways = sideways;
+        let mut sideways =
+            std::mem::replace(&mut self.tabs.horizontal_scroller, Scroller::new(now));
+        sideways.animate(now, |columns| self.slide(rolled, columns));
+        self.tabs.horizontal_scroller = sideways;
         let mut editor = self.tabs.list.get_mut(rolled);
-        (self.tabs.scroller).glide(now, |lines| {
+        (self.tabs.scroller).animate(now, |lines| {
             (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
         });
         if let Some(editor) = self.tabs.list.get(self.tabs.active)
@@ -159,7 +162,7 @@ impl App {
         if self.tabs.shown().is_none() {
             return 0;
         }
-        let held = self.mouse.hovered() || self.mouse.grabbed().is_some();
+        let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
 
         bar_alpha(held, self.tabs.scrolled.map(|at| now - at))
     }
@@ -172,22 +175,22 @@ impl App {
     }
 
     /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
-    pub(crate) fn glide_lists(&mut self, now: Instant) -> bool {
+    pub(crate) fn animate_lists(&mut self, now: Instant) -> bool {
         let page = self.finder_page();
         let tree_page = self.tree_page();
         let hits_page = self.hits_page();
-        let mut gliding = self.find.glide_lists(now, hits_page, page);
+        let mut gliding = self.find.animate_list_scroll(now, hits_page, page);
         if let Some(menu) = self.chrome.menu_mut() {
             gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
         }
-        gliding |= self.glide_setup(now);
-        gliding | self.files.glide(now, tree_page)
+        gliding |= self.animate_settings_scroll(now);
+        gliding | self.files.animate_scroll(now, tree_page)
     }
 }
 
 /// Что нужно для кадра другой панели, кроме её вкладок.
 struct OtherPane {
-    decor: paint::Decor,
+    decor: paint::TextDecorations,
     notice: Option<paint::Notice>,
     pill: Option<String>,
     bar: viewers::BarTexts,
@@ -268,9 +271,9 @@ pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::prompt::Ask;
+    use crate::search::prompt::PromptKind;
     use crate::{
-        app::{tests::with_tab, wake},
+        app::{next_wake, tests::with_tab},
         search::prompt::Prompt,
     };
 
@@ -281,13 +284,16 @@ mod tests {
         app.chrome.set_setup(Some((0, 0)));
         assert!(!app.caret_drawn());
         app.chrome.set_setup(None);
-        app.open_prompt(Prompt::new(Ask::Grep, String::new()));
+        app.open_prompt(Prompt::new(PromptKind::Grep, String::new()));
         assert!(app.find.grepping() && !app.caret_drawn());
         let now = Instant::now();
         let later = now + Duration::from_secs(5);
-        assert_eq!(wake(now, None, None, Some(later)), Some(later));
-        assert_eq!(wake(now, None, Some(now), None), None);
-        assert_eq!(wake(now, Some(now), None, Some(later)), Some(now + BLINK));
+        assert_eq!(next_wake(now, None, None, Some(later)), Some(later));
+        assert_eq!(next_wake(now, None, Some(now), None), None);
+        assert_eq!(
+            next_wake(now, Some(now), None, Some(later)),
+            Some(now + BLINK)
+        );
     }
 
     #[test]

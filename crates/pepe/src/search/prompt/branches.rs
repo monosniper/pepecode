@@ -1,6 +1,6 @@
 //! Окошко веток под кнопкой ветки: строки веток, страница, нажатие.
 
-use super::{Aim, Ask};
+use super::{PromptKind, RowTarget};
 use crate::app::App;
 use crate::paint;
 
@@ -17,10 +17,10 @@ impl App {
             checkout: true,
         };
         let left = self.painter.branch_left(scale, heading);
-        let checkout = self.find.asking(&[Ask::Checkout]);
+        let checkout = self.find.asking(&[PromptKind::Checkout]);
         let lines = (self.find.hits.iter())
             .map(|hit| match &hit.aim {
-                Aim::Branch { name, remote } => {
+                RowTarget::Branch { name, remote } => {
                     let current = checkout && !remote && *name == self.review.head();
                     (hit.label.clone(), Some(current))
                 }
@@ -57,7 +57,7 @@ impl App {
         if !self.find.branch_popup() {
             return false;
         }
-        match self.mouse.hot() {
+        match self.mouse.hovered_target() {
             paint::Target::Line(row) => self.open_hit(row, false),
             _ if self.mouse.zone() == paint::Zone::Float => {}
             _ => {

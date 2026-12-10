@@ -9,7 +9,7 @@ pub use event::{
     ChromeEvent, ClaudeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy,
     SearchEvent, VcsEvent, ViewEvent,
 };
-pub(crate) use state::{App, BLINK, EMPTY, Outcome, PANEL_WIDTH, Pasting, Place};
+pub(crate) use state::{App, BLINK, EMPTY, Outcome, PANEL_WIDTH, PasteTarget, Place};
 
 use std::{fs, path::PathBuf, time::Instant};
 
@@ -27,12 +27,12 @@ use crate::text::{Text, t};
 use crate::{
     chrome::{settings, status},
     editor::frame,
-    infra::{clipboard::Clipboard, proxy::Closed},
+    infra::{clipboard::Clipboard, proxy::EventLoopClosed},
     paint::Zone,
     project::{self, session},
 };
 use frame::{BAR_HOLD, caret};
-use status::Work;
+use status::BackgroundWork;
 
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
@@ -86,7 +86,7 @@ impl App {
             Clipboard::new(
                 display.display.as_ptr(),
                 self.proxy
-                    .map(|value| Event::Chrome(ChromeEvent::Pasted(value))),
+                    .map(|value| Event::Chrome(ChromeEvent::PasteReply(value))),
             )
         });
 
@@ -97,30 +97,30 @@ impl App {
     /// о слове, подсказка под указателем); возвращает ближайший оставшийся: к нему цикл событий проснётся.
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
-        if self.lang.linger_due(now) {
-            self.lingered();
+        if self.lang.hover_due(now) {
+            self.request_hover();
         }
-        let (ripe, check) = self.lang.ripe_checks(now);
-        if !ripe.is_empty() {
-            self.check_due(ripe);
+        let (due, check) = self.lang.take_due_checks(now);
+        if !due.is_empty() {
+            self.check_due(due);
         }
         if self.find.grep_due(now) {
             self.grep_due();
         }
         if self.talk.retext_at().is_some_and(|at| at <= now) {
-            self.retext();
+            self.rehighlight_transcripts();
         }
-        if self.mouse.tip_ripe(now) {
+        if self.mouse.take_due_tip(now) {
             self.redraw();
         }
-        let told = self.settle_servers(now);
+        let next_pause = self.flush_typing_pauses(now);
         let unfold = self.unfold_due(now);
         let hint = self.told_due(now);
 
-        (self.lang.linger_at().into_iter())
+        (self.lang.hover_deadline().into_iter())
             .chain(hint)
             .chain(check)
-            .chain(told)
+            .chain(next_pause)
             .chain(self.find.grep().due)
             .chain(self.talk.retext_at())
             .chain(unfold)
@@ -136,29 +136,29 @@ impl App {
     }
 }
 
-/// Каждая точка входа цикла событий - через границу паник `bounded`.
+/// Каждая точка входа цикла событий - через границу паник `handle_guarded`.
 impl ApplicationHandler<Event> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.bounded(event_loop, |app| {
+        self.handle_guarded(event_loop, |app| {
             let result = app.open(event_loop);
             app.fail_on(result, event_loop);
         });
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
-        self.bounded(event_loop, |app| app.on_user_event(event_loop, event));
+        self.handle_guarded(event_loop, |app| app.on_user_event(event_loop, event));
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
-        self.bounded(event_loop, |app| app.on_exiting());
+        self.handle_guarded(event_loop, |app| app.on_exiting());
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.bounded(event_loop, |app| app.on_about_to_wait(event_loop));
+        self.handle_guarded(event_loop, |app| app.on_about_to_wait(event_loop));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        self.bounded(event_loop, |app| app.on_window_event(event_loop, event));
+        self.handle_guarded(event_loop, |app| app.on_window_event(event_loop, event));
     }
 }
 
@@ -166,13 +166,13 @@ impl App {
     /// Граница паник цикла событий: `handle` - обработка события. Паника пропускает событие:
     /// контекст - в журнал, правки - в аварийное сохранение, в строку статуса - сообщение
     /// `guard::NOTICE`, работа идёт дальше; третья за 10 с - выход.
-    fn bounded(&mut self, event_loop: &ActiveEventLoop, handle: impl FnOnce(&mut App)) {
+    fn handle_guarded(&mut self, event_loop: &ActiveEventLoop, handle: impl FnOnce(&mut App)) {
         if !self.boundary(handle) {
             event_loop.exit();
         }
     }
 
-    /// См. `bounded`; `false` - сработал предохранитель, пора выходить.
+    /// См. `handle_guarded`; `false` - сработал предохранитель, пора выходить.
     pub(crate) fn boundary(&mut self, handle: impl FnOnce(&mut App)) -> bool {
         if crate::infra::guard::catch(|| handle(self)).is_some() {
             return true;
@@ -188,7 +188,7 @@ impl App {
         );
         // Паника внутри спасения не мешает остальному.
         crate::infra::guard::catch(|| self.rescue());
-        if self.fuse.trip(Instant::now()) {
+        if self.panic_counter.register_panic(Instant::now()) {
             log!("три паники за 10 с: выход");
             self.error
                 .get_or_insert_with(|| t(Text::PanicSeries).into());
@@ -205,7 +205,7 @@ impl App {
         if done.is_some_and(|done| self.busy.finish(done)) {
             self.redraw();
         }
-        if done == Some(Work::Saving) {
+        if done == Some(BackgroundWork::Saving) {
             self.store_pending();
         }
         match event {
@@ -226,7 +226,7 @@ impl App {
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }
-        self.chrome.finish_tuning();
+        self.chrome.finish_settings_write();
         if let Some(clipboard) = &mut self.clipboard
             && !clipboard.stop()
         {
@@ -242,15 +242,15 @@ impl App {
     }
 
     fn on_about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.keep(session::Keep::Later);
+        self.keep(session::SaveTiming::Later);
         // Отложенная проверка состояния будит цикл один раз, когда выйдет её срок.
         let due = self.session.keep_due();
         let due = due.into_iter().chain(self.timers()).min();
         // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
         self.busy.mark_start();
-        let spin = self.busy.spin();
+        let spin = self.busy.spinner_frame();
         if let (Some((frame, _)), Some(surface)) = (spin, &self.surface)
-            && self.busy.spun() != Some(frame)
+            && self.busy.drawn_spinner_frame() != Some(frame)
         {
             surface.window().request_redraw();
         }
@@ -272,17 +272,17 @@ impl App {
             .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         let fade = (self.tabs.scrolled().filter(|_| text))
-            .filter(|_| !self.mouse.hovered() && self.mouse.grabbed().is_none())
+            .filter(|_| !self.mouse.hovered() && self.mouse.thumb_grab_offset().is_none())
             .map(|at| at + BAR_HOLD);
         let drawn = self.caret_drawn();
-        let shown = drawn && caret(self.focused, now - self.blinked);
+        let shown = drawn && caret(self.focused, now - self.blink_start);
         if let Some(surface) = &self.surface
             && (shown != self.caret || fade.is_some_and(|at| at <= now))
         {
             surface.window().request_redraw();
         }
-        let blinked = (drawn && self.focused).then_some(self.blinked);
-        let wake = wake(now, blinked, fade, spin.into_iter().chain(due).min());
+        let blink_start = (drawn && self.focused).then_some(self.blink_start);
+        let wake = next_wake(now, blink_start, fade, spin.into_iter().chain(due).min());
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -298,7 +298,7 @@ impl App {
             _ => false,
         };
         if pressed {
-            self.hush();
+            self.hide_nav_hint();
         }
         match event {
             WindowEvent::CloseRequested => {
@@ -314,7 +314,7 @@ impl App {
                 // После кадра: элемент под указателем - по только что собранной карте, место
                 // в тексте - по нарисованным строкам, папка броска - по прокрученному дереву.
                 self.point();
-                self.aim();
+                self.update_cursor_icon();
                 self.drag();
                 if rolling {
                     self.pull_tree();
@@ -336,7 +336,7 @@ impl App {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
-                self.blinked = Instant::now();
+                self.blink_start = Instant::now();
                 if focused {
                     self.sync();
                 }
@@ -353,7 +353,7 @@ impl App {
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
                 if self.mouse.forget_hot() {
-                    self.painter.hover(self.mouse.hot());
+                    self.painter.hover(self.mouse.hovered_target());
                     self.redraw();
                 }
             }
@@ -361,7 +361,7 @@ impl App {
                 state: ElementState::Pressed,
                 button: button @ (MouseButton::Back | MouseButton::Forward),
                 ..
-            } => self.travel(button == MouseButton::Back),
+            } => self.go_back_or_forward(button == MouseButton::Back),
             // Правая кнопка в другой панели отдаёт ей клавиши; меню вкладки или текста - уже в ней.
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -393,19 +393,19 @@ impl App {
     }
 }
 
-/// Время пробуждения цикла: следующая смена фазы мигания курсора, мигающего с `blinked`,
+/// Время пробуждения цикла: следующая смена фазы мигания курсора, мигающего с `blink_start`,
 /// начало угасания полосы прокрутки `fade` и ближайший срок `other`. Наступившее время
 /// мигания и угасания не ставится: если кадры не идут, цикл крутился бы без остановки.
-pub(crate) fn wake(
+pub(crate) fn next_wake(
     now: Instant,
-    blinked: Option<Instant>,
+    blink_start: Option<Instant>,
     fade: Option<Instant>,
     other: Option<Instant>,
 ) -> Option<Instant> {
-    let blink = blinked.map(|blinked| {
-        let phases = (now - blinked).as_millis() / BLINK.as_millis() + 1;
+    let blink = blink_start.map(|blink_start| {
+        let phases = (now - blink_start).as_millis() / BLINK.as_millis() + 1;
 
-        blinked + BLINK * phases as u32
+        blink_start + BLINK * phases as u32
     });
 
     blink
@@ -440,7 +440,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let proxy = event_loop.create_proxy();
     let mut app = App::new(
         settings,
-        Proxy::new(move |event| proxy.send_event(event).map_err(|_| Closed)),
+        Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
     );
     app.review.start(base, label);
     app.notice = problems.into_iter().next();
@@ -450,7 +450,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     }
     crate::infra::guard::report_to(
         app.proxy
-            .map(|value| Event::Chrome(ChromeEvent::Fallen(value))),
+            .map(|value| Event::Chrome(ChromeEvent::ThreadPanicked(value))),
     );
     app.recall();
     if let Some(file) = file {
@@ -471,7 +471,7 @@ pub(crate) mod tests {
     /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
     pub(crate) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
         let (sender, events) = std::sync::mpsc::channel();
-        let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| Closed));
+        let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
 
         (App::new(settings::Settings::default(), proxy), events)
     }
@@ -499,12 +499,12 @@ pub(crate) mod tests {
     #[test]
     fn boundary_skips_a_panicking_event_and_the_third_in_a_row_exits() {
         let (mut app, _events) = headless();
-        assert!(app.boundary(|app| app.say("событие".into())));
+        assert!(app.boundary(|app| app.show_notice("событие".into())));
         assert_eq!(app.notice.as_deref(), Some("событие"));
         assert!(app.boundary(|_| panic!("первая")));
         assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
         // Редактор работает дальше: следующее событие обрабатывается.
-        assert!(app.boundary(|app| app.say("дальше".into())));
+        assert!(app.boundary(|app| app.show_notice("дальше".into())));
         assert_eq!(app.notice.as_deref(), Some("дальше"));
         assert!(app.boundary(|_| panic!("вторая")));
         assert!(app.error.is_none());
@@ -520,12 +520,15 @@ pub(crate) mod tests {
         app.text_changed(0);
         assert!(
             app.lang
-                .known(&path)
+                .text_facts(&path)
                 .is_none_or(|parsed| parsed.preview_asked.is_none())
         );
         app.viewers.set_preview(true);
         app.ask_preview();
         let revision = app.tabs[0].buffer().revision();
-        assert_eq!(app.lang.known(&path).unwrap().preview_asked, Some(revision));
+        assert_eq!(
+            app.lang.text_facts(&path).unwrap().preview_asked,
+            Some(revision)
+        );
     }
 }

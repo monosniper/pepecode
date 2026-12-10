@@ -8,7 +8,7 @@ use pepe_core::Cursor;
 use serde_json::{Value, json};
 
 use crate::app::App;
-use crate::lsp::language_servers::{Asked, Kind, Question, send};
+use crate::lsp::language_servers::{Kind, PendingRequest, Question, send};
 use crate::text::Phrase;
 
 /// Вид вопроса о параметрах: как он вызван.
@@ -58,7 +58,7 @@ pub(crate) struct Help {
 }
 
 /// Подсказка параметров у курсора: файл и место, о которых ответ.
-pub(crate) struct Shown {
+pub(crate) struct SignatureAnchor {
     pub(crate) file: PathBuf,
     at: Cursor,
     help: Help,
@@ -93,7 +93,7 @@ impl Help {
     }
 
     /// Выбирает перегрузку на `step` дальше по кругу.
-    pub(crate) fn turn(&mut self, step: isize) {
+    pub(crate) fn next_overload(&mut self, step: isize) {
         let count = self.list.len() as isize;
         self.chosen = (self.chosen as isize + step).rem_euclid(count) as usize;
     }
@@ -182,7 +182,7 @@ impl App {
         if service.abilities.signature.is_none() {
             return self.hide_signature();
         }
-        service.cancel(|asked| matches!(asked, Asked::Signature(..)));
+        service.cancel(|asked| matches!(asked, PendingRequest::Signature(..)));
         let question = Question::at(editor, language, Kind::Signature(call), editor.cursor());
         send(service, question, Some(editor.buffer()));
     }
@@ -201,7 +201,7 @@ impl App {
         if buffer.path() != file || buffer.revision() != revision || editor.cursor() != at {
             return;
         }
-        let shown = Help::of(result).map(|help| Shown { file, at, help });
+        let shown = Help::of(result).map(|help| SignatureAnchor { file, at, help });
         self.lang.signature = shown;
         self.redraw();
     }
@@ -245,7 +245,7 @@ impl App {
     /// Выбирает перегрузку видимой подсказки на `step` дальше по кругу.
     pub(crate) fn turn_signature(&mut self, step: isize) {
         if let Some(shown) = self.lang.signature.as_mut() {
-            shown.help.turn(step);
+            shown.help.next_overload(step);
             self.redraw();
         }
     }
@@ -275,11 +275,11 @@ mod tests {
                 .collect::<String>(),
             "int $б"
         );
-        help.turn(1);
+        help.next_overload(1);
         assert_eq!(help.shown(), ("g(int $x, int $y)", Some(2..8)));
-        help.turn(1);
+        help.next_overload(1);
         assert_eq!(help.chosen, 0);
-        help.turn(-1);
+        help.next_overload(-1);
         assert_eq!(help.chosen, 1);
         assert_eq!(Help::of(&json!({"signatures": []})), None);
         assert_eq!(Help::of(&Value::Null), None);
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn typed_call_sign_asks_and_only_the_answer_about_the_current_place_shows() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php f");
-        let abilities = crate::lsp::language_servers::Abilities {
+        let abilities = crate::lsp::language_servers::ServerCapabilities {
             signature: Some(vec!['(', ',']),
             ..Default::default()
         };
@@ -299,7 +299,7 @@ mod tests {
             let service = app.lsp.service(&command).unwrap();
 
             (service.asked.values())
-                .filter(|asked| matches!(asked, Asked::Signature(..)))
+                .filter(|asked| matches!(asked, PendingRequest::Signature(..)))
                 .count()
         };
         app.signature_typed("x");

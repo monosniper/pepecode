@@ -15,7 +15,7 @@ use crate::{
 
 /// Что делать с областью просмотра после команды.
 #[derive(Clone, Copy)]
-pub(crate) enum Follow {
+pub(crate) enum ScrollAfter {
     /// Не трогать.
     Stay,
     /// Сразу сдвинуть так, чтобы курсор был виден.
@@ -26,7 +26,7 @@ pub(crate) enum Follow {
 
 impl App {
     /// `apply` там, где итог не нужен: движения курсора и клавиши правки, отказ которых молчит.
-    pub(crate) fn apply_silently(&mut self, command: Command, follow: Follow) {
+    pub(crate) fn apply_silently(&mut self, command: Command, follow: ScrollAfter) {
         let _ = self.apply(command, follow);
     }
 
@@ -62,7 +62,7 @@ impl App {
     /// движение прерывается, предупреждение в строке статуса гаснет. Возвращает, изменился
     /// ли текст.
     #[must_use]
-    pub(crate) fn apply(&mut self, command: Command, follow: Follow) -> bool {
+    pub(crate) fn apply(&mut self, command: Command, follow: ScrollAfter) -> bool {
         // Под модалкой настроек текст не правится и не движется.
         if self.chrome.setup_shown() || (command.changes_text() && !self.editable()) {
             return false;
@@ -81,9 +81,9 @@ impl App {
         // выделила бы не то, что пользователь тянул.
         self.mouse.stop_dragging();
         self.tabs.scroller.stop();
-        self.tabs.sideways.stop();
-        self.tabs.rolled = None;
-        self.blinked = Instant::now();
+        self.tabs.horizontal_scroller.stop();
+        self.tabs.scroll_target = None;
+        self.blink_start = Instant::now();
         let (before, caret) = (editor.state(), editor.cursor());
         let changed = editor.apply(command);
         let moved = editor.cursor() != caret;
@@ -98,13 +98,13 @@ impl App {
             )
         };
         let scrolled = match (follow, window) {
-            (Follow::Stay, _) | (_, None) => false,
-            (Follow::Reveal, Some(_)) => {
+            (ScrollAfter::Stay, _) | (_, None) => false,
+            (ScrollAfter::Reveal, Some(_)) => {
                 let shift = shift(0.0);
 
                 editor.apply(Command::Scroll(shift))
             }
-            (Follow::Glide(lines), Some(_)) => {
+            (ScrollAfter::Glide(lines), Some(_)) => {
                 let shift = shift(lines);
                 self.tabs.scroller.push(shift, Instant::now());
 
@@ -113,7 +113,7 @@ impl App {
         };
         // По горизонтали область просмотра встаёт к курсору сразу.
         let slid = match window {
-            Some(window) if !matches!(follow, Follow::Stay) => {
+            Some(window) if !matches!(follow, ScrollAfter::Stay) => {
                 let scale = scale(window, self.split);
                 let width = view.map_or(pane(window, self.split).width, |view| view.1);
                 let columns = self.painter.text_columns(width, scale, editor);

@@ -1,12 +1,12 @@
 //! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
 //! поиска по проекту, подложка открытого окошка, место окошка у точки.
 
-use super::{Area, Canvas, Target, blend, canvas::Mask, hits::Role};
+use super::{Area, Canvas, Target, blend, canvas::ShadowMask, hits::Role};
 use crate::paint::{FILL_ACTIVE, FILL_HOVER, Painter, Rect, size};
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Lift {
+pub(crate) enum Elevation {
     /// Меню, списки у курсора, подсказка, поиск по файлу (`shadow-e1`, `radius-lg`).
     Low,
     /// Окна поиска (`shadow-e2`, `radius-xl`).
@@ -19,21 +19,21 @@ pub(crate) enum Lift {
     Sheet,
 }
 
-impl Lift {
+impl Elevation {
     /// Скругление при масштабе 1.
     pub(crate) fn radius(self) -> f32 {
         match self {
-            Lift::Low => 10.0,
-            Lift::High => 12.0,
-            Lift::Chip | Lift::Round => 6.0,
-            Lift::Sheet => 0.0,
+            Elevation::Low => 10.0,
+            Elevation::High => 12.0,
+            Elevation::Chip | Elevation::Round => 6.0,
+            Elevation::Sheet => 0.0,
         }
     }
 
     /// Скругление поверхности `rect` при масштабе `scale`.
     fn radius_of(self, rect: Rect, scale: f32) -> f32 {
         match self {
-            Lift::Round => rect.height as f32 / 2.0,
+            Elevation::Round => rect.height as f32 / 2.0,
             _ => self.radius() * scale,
         }
     }
@@ -41,10 +41,12 @@ impl Lift {
     /// Тени по токенам: сдвиг вниз, размытие, непрозрачность в тёмной и в светлой теме.
     fn shadows(self) -> [(f32, f32, u32, u32); 2] {
         match self {
-            Lift::Low | Lift::Chip | Lift::Sheet => {
+            Elevation::Low | Elevation::Chip | Elevation::Sheet => {
                 [(4.0, 16.0, 0x66, 0x1c), (1.0, 2.0, 0x59, 0x14)]
             }
-            Lift::High | Lift::Round => [(16.0, 40.0, 0x8c, 0x2e), (2.0, 6.0, 0x66, 0x1a)],
+            Elevation::High | Elevation::Round => {
+                [(16.0, 40.0, 0x8c, 0x2e), (2.0, 6.0, 0x66, 0x1a)]
+            }
         }
     }
 }
@@ -121,15 +123,15 @@ impl Painter {
 
     /// Рисует поднятую поверхность `rect` возвышения `lift`: тень, кольцо `strong`, заливка
     /// `raised` и верхний свет (в светлых темах - тёмная нижняя кромка). Поверхность, кроме
-    /// плашки (`Lift::Chip`), закрывает в карте кадра всё, что под ней.
+    /// плашки (`Elevation::Chip`), закрывает в карте кадра всё, что под ней.
     pub(in crate::paint) fn float(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
         rect: Rect,
-        lift: Lift,
+        lift: Elevation,
     ) {
-        if lift != Lift::Chip {
+        if lift != Elevation::Chip {
             self.surface(canvas, rect);
         }
         let theme = self.theme;
@@ -164,7 +166,7 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         rect: Rect,
-        lift: Lift,
+        lift: Elevation,
     ) {
         let dark = self.dark();
         let radius = lift.radius_of(rect, scale);
@@ -182,7 +184,7 @@ impl Painter {
                     (drop * scale, blur * scale, if dark { deep } else { light })
                 });
                 let shape = ((fraction, fraction + rect.width), 0, rect.height, radius);
-                let mask = Mask::new(shape, &shadows);
+                let mask = ShadowMask::new(shape, &shadows);
                 if self.shadows.len() >= SHADOWS {
                     self.shadows.remove(0);
                 }
@@ -206,7 +208,7 @@ impl Painter {
         outside: Target,
     ) {
         self.hit(canvas, canvas.whole(), outside, Role::Area);
-        self.scrim(canvas, scale, Some((rect, Lift::High)));
+        self.scrim(canvas, scale, Some((rect, Elevation::High)));
     }
 
     /// Затемняет область `canvas`, кроме окна `hole` возвышения `lift` (`bg-scrim`).
@@ -214,7 +216,7 @@ impl Painter {
         &self,
         canvas: &mut Canvas,
         scale: f32,
-        hole: Option<(Rect, Lift)>,
+        hole: Option<(Rect, Elevation)>,
     ) {
         let alpha = if self.dark() { SCRIM.0 } else { SCRIM.1 };
         let hole = hole.map(|(rect, lift)| {
@@ -241,7 +243,11 @@ mod tests {
             height,
         };
         let mut canvas = Canvas::new(&mut pixels, width, area);
-        Mask::new(((20.0, 40.0), 20, 20, 4.0), &[(4.0, 8.0, 0xff)]).apply(&mut canvas, 0, (0, 0));
+        ShadowMask::new(((20.0, 40.0), 20, 20, 4.0), &[(4.0, 8.0, 0xff)]).apply(
+            &mut canvas,
+            0,
+            (0, 0),
+        );
         let at = |pixels: &[u32], x: usize, y: usize| pixels[y * width + x];
         // Под самим прямоугольником пиксели нетронуты, ниже его края - темнее, вдали - нет.
         assert_eq!(at(&pixels, 30, 30), 0xffffff);
@@ -326,7 +332,7 @@ mod timing {
             &mut Canvas::new(&mut pixels, width, area),
             1.0,
             rect,
-            Lift::High,
+            Elevation::High,
         );
         println!(
             "первое окно с маской тени: {:.2} мс",
@@ -335,7 +341,7 @@ mod timing {
         let started = std::time::Instant::now();
         for _ in 0..20 {
             let mut canvas = Canvas::new(&mut pixels, width, area);
-            painter.float(&mut canvas, 1.0, rect, Lift::High);
+            painter.float(&mut canvas, 1.0, rect, Elevation::High);
         }
         println!(
             "окно 1160x740, тень из кэша: {:.2} мс",
@@ -344,7 +350,7 @@ mod timing {
         let started = std::time::Instant::now();
         for _ in 0..20 {
             let mut canvas = Canvas::new(&mut pixels, width, area);
-            painter.scrim(&mut canvas, 1.0, Some((rect, Lift::High)));
+            painter.scrim(&mut canvas, 1.0, Some((rect, Elevation::High)));
         }
         println!(
             "затемнение: {:.2} мс",

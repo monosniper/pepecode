@@ -10,11 +10,11 @@ use std::{
 
 use winit::keyboard::Key;
 
-use super::{Aim, Ask, Hit};
+use super::{Hit, PromptKind, RowTarget};
 use crate::text::Phrase;
 use crate::{
     app::{App, Event},
-    chrome::status::Work,
+    chrome::status::BackgroundWork,
 };
 use crate::{infra::process::LOCAL, paint, search::fuzzy, vcs::git};
 
@@ -52,7 +52,7 @@ impl App {
         if !self.find.listing_modal() {
             return false;
         }
-        match self.mouse.hot() {
+        match self.mouse.hovered_target() {
             paint::Target::Line(row) => self.open_hit(row, self.mouse.modifiers().shift_key()),
             _ if self.mouse.zone() == paint::Zone::Float => {}
             _ => {
@@ -68,7 +68,7 @@ impl App {
     /// Читает список файлов проекта в фоновом потоке; он приходит событием `Files`.
     pub(crate) fn index(&mut self) {
         let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
-        self.begin(Work::Searching);
+        self.begin(BackgroundWork::Searching);
         proxy.spawn(move || {
             let (files, cut) = files(&root);
             let files = (files.into_iter())
@@ -85,33 +85,33 @@ impl App {
             return;
         }
         if cut {
-            self.say(Phrase::WalkLimit(WALKED).to_string());
+            self.show_notice(Phrase::WalkLimit(WALKED).to_string());
         }
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
         let changed = *self.find.files != files;
         self.find.files = Arc::new(files);
-        if changed && self.find.asking(&[Ask::File]) {
+        if changed && self.find.asking(&[PromptKind::File]) {
             self.filter();
             self.redraw();
         }
     }
 
     /// Файлы проекта или ветки, подходящие под текст строки ввода, лучшие первыми. Файлы
-    /// проекта ранжируются в фоновом потоке и приходят событием `Ranked`: на 50 тыс. путей это
+    /// проекта ранжируются в фоновом потоке и приходят событием `FilesRanked`: на 50 тыс. путей это
     /// десятки миллисекунд (замер в `rank_time_on_a_project`); веток - сотни, они сразу.
     pub(super) fn filter(&mut self) {
         let Some(prompt) = &self.find.prompt else {
             return;
         };
         match prompt.ask {
-            Ask::Checkout => self.offer_branches(),
-            Ask::Branch => {
+            PromptKind::Checkout => self.offer_branches(),
+            PromptKind::Branch => {
                 let names = rank(self.review.branch_names(), &prompt.field.text, false, FILES);
                 let hits = (names.into_iter())
                     .map(|name| Hit {
                         label: name.clone(),
                         letters: Vec::new(),
-                        aim: Aim::Branch {
+                        aim: RowTarget::Branch {
                             name: name.clone(),
                             remote: false,
                         },
@@ -125,7 +125,7 @@ impl App {
                 let (typed, proxy) = (prompt.field.text.clone(), self.proxy.clone());
                 proxy.spawn(move || {
                     let found = rank(&files, &typed, true, FILES).into_iter().cloned();
-                    Event::Search(SearchEvent::Ranked(id, found.collect()))
+                    Event::Search(SearchEvent::FilesRanked(id, found.collect()))
                 });
             }
         }
@@ -134,7 +134,7 @@ impl App {
     /// Файлы проекта по запросу `id`, лучшие первыми. Ответ на устаревший запрос и ответ после
     /// закрытия строки ввода отбрасываются.
     pub(crate) fn ranked(&mut self, id: u64, files: Vec<String>) {
-        let asking = self.find.asking(&[Ask::File]);
+        let asking = self.find.asking(&[PromptKind::File]);
         if id != self.find.ranked || !asking {
             return;
         }
@@ -155,7 +155,7 @@ impl App {
     pub(crate) fn hit_key(&mut self, key: &Key, edges: bool) -> bool {
         let shape = (self.find.hits.len(), self.hits_page());
         let hits = &self.find.hits;
-        let title = |row: usize| matches!(hits[row].aim, Aim::Title);
+        let title = |row: usize| matches!(hits[row].aim, RowTarget::Title);
         let Some(hit) = crate::editor::keys::pick(key, self.find.hit, shape, edges, title) else {
             return false;
         };
@@ -173,11 +173,12 @@ impl App {
     }
 
     /// Выбор сходит с заголовка группы на ближайшую строку под ним.
-    pub(crate) fn settle_hit(&mut self) {
+    pub(crate) fn skip_group_header(&mut self) {
         let hits = &self.find.hits;
         let last = hits.len().saturating_sub(1);
-        let title = |row: usize| matches!(hits.get(row).map(|hit| &hit.aim), Some(Aim::Title));
-        let hit = crate::editor::keys::settle(self.find.hit.min(last), 1, last, title);
+        let title =
+            |row: usize| matches!(hits.get(row).map(|hit| &hit.aim), Some(RowTarget::Title));
+        let hit = crate::editor::keys::nearest_selectable(self.find.hit.min(last), 1, last, title);
         self.hit_to(hit);
     }
 
@@ -203,7 +204,7 @@ impl App {
     /// его, забывается.
     pub(crate) fn hide_listing(&mut self) {
         self.find.hide_listing();
-        (self.chrome).forget_opener(crate::chrome::toggle_buttons::Opened::Listing);
+        (self.chrome).forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Listing);
     }
 
     /// Убрать список найденного из панели (Esc в панели и в редакторе, сегмент шапки, повторное
@@ -222,14 +223,17 @@ impl App {
             return;
         };
         let file = match &hit.aim {
-            Aim::File { path, place } => Some((path.clone(), *place)),
+            RowTarget::File { path, place } => Some((path.clone(), *place)),
             _ => None,
         };
         self.find.hit = row;
-        if self.find.asking(&[Ask::Branch, Ask::Checkout]) {
+        if self
+            .find
+            .asking(&[PromptKind::Branch, PromptKind::Checkout])
+        {
             return self.submit(false);
         }
-        if self.find.asking(&[Ask::File]) {
+        if self.find.asking(&[PromptKind::File]) {
             self.dismiss();
         }
         match file {
@@ -257,7 +261,7 @@ pub(super) fn rank<'a>(
     if scored.is_empty() && typed.chars().count() >= 3 && typos {
         let close = names.iter().filter_map(|file| {
             let name = file.rsplit('/').next().unwrap_or(file);
-            let distance = fuzzy::typo(typed, name)?;
+            let distance = fuzzy::typo_distance(typed, name)?;
 
             Some((-(distance as i32), file))
         });
@@ -337,7 +341,7 @@ mod tests {
         app.tabs.push(pepe_core::Editor::new(
             pepe_core::Buffer::open(&other).unwrap(),
         ));
-        app.find.prompt = Some(Prompt::new(Ask::File, String::new()));
+        app.find.prompt = Some(Prompt::new(PromptKind::File, String::new()));
         app.find.hits = vec![Hit::file("a.txt".into(), path.clone(), None)];
         app.mouse
             .modifiers_changed(winit::keyboard::ModifiersState::SHIFT);

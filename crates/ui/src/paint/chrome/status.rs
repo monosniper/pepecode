@@ -215,7 +215,7 @@ impl Painter {
         }
         if let Some(input) = status.input {
             let spot = self.status_spot(width, scale, status);
-            let look = kit::Look {
+            let look = kit::FieldState {
                 id: 0,
                 focus: true,
                 error: false,

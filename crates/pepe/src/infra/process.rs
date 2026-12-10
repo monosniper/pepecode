@@ -31,9 +31,9 @@ pub fn end(mut process: Child) {
 }
 
 /// Что сказала завершившаяся программа: успешно ли, её stdout и stderr.
-pub struct Ran {
+pub struct ProcessOutput {
     pub success: bool,
-    pub said: String,
+    pub output: String,
     pub failed: String,
 }
 
@@ -49,14 +49,14 @@ pub fn run(
     directory: Option<&Path>,
     input: Option<&str>,
     limit: Duration,
-) -> Result<Ran, String> {
+) -> Result<ProcessOutput, String> {
     let launched = launch(program.as_ref(), arguments, directory, input, limit, OUTPUT);
     let (success, said, failed) = launched?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
 
-    Ok(Ran {
+    Ok(ProcessOutput {
         success,
-        said: text(said),
+        output: text(said),
         failed: text(failed),
     })
 }
@@ -214,10 +214,10 @@ pub fn call(
 ) -> Result<String, String> {
     let ran = run(program, arguments, directory, input, limit)?;
     if ran.success {
-        return Ok(ran.said);
+        return Ok(ran.output);
     }
     let failed = if ran.failed.trim().is_empty() {
-        ran.said
+        ran.output
     } else {
         ran.failed
     };

@@ -3,7 +3,7 @@
 
 use crate::paint::{
     Painter, Rect,
-    kit::{Canvas, Ghost, Icon, Role, Switch, Target, Tip},
+    kit::{Canvas, Ghost, Icon, Role, SearchToggle, Target, Tip},
     size,
 };
 use crate::text::{Text, t};
@@ -13,10 +13,20 @@ const SIDE: f32 = 24.0;
 const GAP: f32 = 2.0;
 
 /// Переключатели по порядку: значок, название и клавиша подсказки.
-const SWITCHES: [(Switch, Icon, Text, &str); 3] = [
-    (Switch::Case, Icon::MatchCase, Text::MatchCase, "Alt+C"),
-    (Switch::Word, Icon::WholeWord, Text::WholeWord, "Alt+W"),
-    (Switch::Regex, Icon::Regex, Text::RegexSwitch, "Alt+R"),
+const SWITCHES: [(SearchToggle, Icon, Text, &str); 3] = [
+    (
+        SearchToggle::Case,
+        Icon::MatchCase,
+        Text::MatchCase,
+        "Alt+C",
+    ),
+    (
+        SearchToggle::Word,
+        Icon::WholeWord,
+        Text::WholeWord,
+        "Alt+W",
+    ),
+    (SearchToggle::Regex, Icon::Regex, Text::RegexSwitch, "Alt+R"),
 ];
 
 /// Ширина ряда переключателей.

@@ -350,7 +350,7 @@ fn key(spot: Spot) -> (usize, usize) {
 
 /// Место `at` не раньше `from` после сдвига, переносящего `from` в `to`: строки ниже -
 /// на разницу строк, остаток строки `from` - вслед за ним.
-fn carry(at: Spot, from: Spot, to: Spot) -> Spot {
+fn shift_spot(at: Spot, from: Spot, to: Spot) -> Spot {
     match at.line == from.line {
         true => Spot {
             line: to.line,
@@ -375,10 +375,10 @@ fn join(joined: Change, next: &Change) -> Change {
     let (old_end, new_end) = match key(next.old_end) <= key(joined.new_end) {
         true => (
             joined.old_end,
-            carry(joined.new_end, next.old_end, next.new_end),
+            shift_spot(joined.new_end, next.old_end, next.new_end),
         ),
         false => (
-            carry(next.old_end, joined.new_end, joined.old_end),
+            shift_spot(next.old_end, joined.new_end, joined.old_end),
             next.new_end,
         ),
     };

@@ -5,7 +5,7 @@ use crate::paint::{
     Face, Painter, Rect,
     editor::text::{MARK, TEXT_PAD, digits, gutter_width, seek},
     kit::{Canvas, Icon, Role, Size, Target, blend},
-    lang::info::{Ink, Piece, Prose},
+    lang::info::{InfoColors, InfoStyle, Piece},
     line_height, size,
 };
 use crate::{markdown::Kind, syntax::Class};
@@ -46,7 +46,7 @@ const BOX_ARC: f32 = 10.0;
 const GUIDE_SHARE: u32 = 0x66;
 /// Начертания и отступы текста блока: `ul` 10, `ol` 20, код в строке `padding: 1px 4px`,
 /// блок кода `padding: 10px 13px`, название секции тегов `padding-right: 5px`.
-const RENDERED: Prose = Prose {
+const RENDERED: InfoStyle = InfoStyle {
     body: Face::Doc,
     strong: Face::DocStrong,
     code: Face::DocCode,
@@ -59,7 +59,7 @@ const RENDERED: Prose = Prose {
 
 /// Разложенный блок: строки (верх от начала текста, высота, куски), блоки кода (верх и низ)
 /// и высота текста.
-struct Laid {
+struct BlockLayout {
     rows: Vec<(f32, usize, Vec<Piece>)>,
     boxes: Vec<(f32, f32)>,
     height: f32,
@@ -100,10 +100,16 @@ impl Painter {
     }
 
     /// Строки разложенного блока `block` с их верхом и блоки кода.
-    fn doc_laid(&mut self, editor: &Editor, block: &DocBlock, width: usize, scale: f32) -> Laid {
+    fn doc_laid(
+        &mut self,
+        editor: &Editor,
+        block: &DocBlock,
+        width: usize,
+        scale: f32,
+    ) -> BlockLayout {
         let (_, room) = self.doc_span(editor, block.head, width, scale);
         let (text, code) = (Face::Doc.line(scale), Face::DocCode.line(scale));
-        let mut laid = Laid {
+        let mut laid = BlockLayout {
             rows: Vec::new(),
             boxes: Vec::new(),
             height: 0.0,
@@ -134,7 +140,7 @@ impl Painter {
     }
 
     /// Высота оформленного блока с полями в пикселях.
-    fn doc_height(laid: &Laid, scale: f32) -> f32 {
+    fn doc_height(laid: &BlockLayout, scale: f32) -> f32 {
         laid.height + (2.0 * (MARGIN + INSET) + HEAD + TAIL) * scale
     }
 
@@ -170,7 +176,7 @@ impl Painter {
         let width = canvas.area.width;
         let line = line_height(scale);
         let comment = theme.syntax[Class::Comment.index()];
-        let ink = Ink {
+        let ink = InfoColors {
             plain: comment,
             strong: comment,
             fill: theme.active,
@@ -281,7 +287,7 @@ mod tests {
     use pepe_core::Command;
 
     use super::*;
-    use crate::paint::{Decor, Link, lang::info::Look, tests};
+    use crate::paint::{Link, TextDecorations, lang::info::Look, tests};
 
     const SOURCE: &str =
         "<?php\nclass A {\n    /**\n     * x\n     * y\n     */\n    function a() {}\n}\n";
@@ -384,9 +390,9 @@ mod tests {
             last: 5,
             rows,
         });
-        let decor = Decor {
+        let decor = TextDecorations {
             docs: Arc::new(vec![doc]),
-            ..Decor::default()
+            ..TextDecorations::default()
         };
         let (width, height) = (600, 300);
         let mut pixels = vec![0; width * height];
@@ -430,9 +436,9 @@ mod tests {
             last: 5,
             rows,
         });
-        let decor = Decor {
+        let decor = TextDecorations {
             docs: Arc::new(vec![doc]),
-            ..Decor::default()
+            ..TextDecorations::default()
         };
         let (width, height) = (600, 300);
         let mut pixels = vec![0; width * height];

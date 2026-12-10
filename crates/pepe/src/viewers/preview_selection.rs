@@ -33,7 +33,7 @@ impl App {
         let known = self
             .tabs
             .shown_path()
-            .and_then(|path| self.lang.known(path));
+            .and_then(|path| self.lang.text_facts(path));
 
         matches!(
             known.and_then(|known| known.preview.as_ref()),
@@ -55,7 +55,7 @@ impl App {
         let Some(spot) = self.painter.markdown_spot(window) else {
             return false;
         };
-        let link = match self.mouse.hot() {
+        let link = match self.mouse.hovered_target() {
             crate::paint::Target::Link(index) => {
                 self.painter.link(index).map(|link| link.url.clone())
             }
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn drag_across_blocks_selects_and_ctrl_c_copies_the_visible_text() {
         let mut app = shown();
-        let (clipboard, copied) = Clipboard::fake();
+        let (clipboard, copied) = Clipboard::headless();
         app.clipboard = Some(clipboard);
         point(&mut app, "Заголовок", 0.01);
         assert!(app.preview_press());

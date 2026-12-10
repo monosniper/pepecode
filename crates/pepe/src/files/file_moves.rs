@@ -13,10 +13,10 @@ use crate::paint::{self, Target, Zone};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
-    chrome::status::Work,
+    chrome::status::BackgroundWork,
     editor::{layout::layout, layout::scale},
     files::{
-        file_ops::Filed,
+        file_ops::FileOpResult,
         file_undo::{Step, mark},
     },
 };
@@ -49,7 +49,7 @@ pub(crate) struct TreeDrag {
 
 /// Что делать с занятым или свободным местом назначения.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Take {
+pub(crate) enum CollisionPolicy {
     /// Место свободно (по проверке).
     Free,
     /// Место занято: спросить.
@@ -66,7 +66,7 @@ pub(crate) enum Take {
 pub(crate) struct Job {
     pub(crate) from: PathBuf,
     pub(crate) to: PathBuf,
-    pub(crate) take: Take,
+    pub(crate) take: CollisionPolicy,
 }
 
 /// Перенос или копирование путей.
@@ -79,20 +79,25 @@ pub struct Transfer {
 impl Transfer {
     /// Первый путь, о занятом месте которого надо спросить.
     pub(crate) fn taken(&self) -> Option<usize> {
-        self.jobs.iter().position(|job| job.take == Take::Taken)
+        self.jobs
+            .iter()
+            .position(|job| job.take == CollisionPolicy::Taken)
     }
 
     /// Сколько занятых мест ещё не решено.
     pub(crate) fn left(&self) -> usize {
         self.jobs
             .iter()
-            .filter(|job| job.take == Take::Taken)
+            .filter(|job| job.take == CollisionPolicy::Taken)
             .count()
     }
 
     /// Ответ `take` о первом занятом месте; с `all` - и обо всех остальных.
-    pub(crate) fn answer(&mut self, take: Take, all: bool) {
-        let taken = self.jobs.iter_mut().filter(|job| job.take == Take::Taken);
+    pub(crate) fn answer(&mut self, take: CollisionPolicy, all: bool) {
+        let taken = self
+            .jobs
+            .iter_mut()
+            .filter(|job| job.take == CollisionPolicy::Taken);
         for job in taken.take(if all { usize::MAX } else { 1 }) {
             job.take = take;
         }
@@ -122,8 +127,8 @@ pub(crate) fn plan(from: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<Job>,
         let to = dir.join(name);
         let take = match (to == *path, copy) {
             (true, false) => continue,
-            (true, true) => Take::Copy,
-            (false, _) => Take::Free,
+            (true, true) => CollisionPolicy::Copy,
+            (false, _) => CollisionPolicy::Free,
         };
         jobs.push(Job {
             from: path.clone(),
@@ -158,8 +163,8 @@ fn free_copy(to: &Path, dir: bool) -> PathBuf {
 /// Проверка мест назначения на диске: занятое помечается вопросом.
 fn check(mut jobs: Vec<Job>) -> Vec<Job> {
     for job in &mut jobs {
-        if job.take == Take::Free && job.to.symlink_metadata().is_ok() {
-            job.take = Take::Taken;
+        if job.take == CollisionPolicy::Free && job.to.symlink_metadata().is_ok() {
+            job.take = CollisionPolicy::Taken;
         }
     }
 
@@ -200,12 +205,12 @@ pub(crate) fn move_one(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Делает путь `job`; `Ok(None)` - пропущен, иначе - куда он лёг. Шаги отмены сделанного
 /// дописываются в `undo` в обратном порядке.
-fn carry_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathBuf>, String> {
+fn transfer_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathBuf>, String> {
     let dir = job.from.is_dir();
     let to = match job.take {
-        Take::Skip | Take::Taken => return Ok(None),
-        Take::Copy => free_copy(&job.to, dir),
-        Take::Replace => {
+        CollisionPolicy::Skip | CollisionPolicy::Taken => return Ok(None),
+        CollisionPolicy::Copy => free_copy(&job.to, dir),
+        CollisionPolicy::Replace => {
             if let Some(uri) = crate::platform::trash(&job.to)? {
                 undo.push(Step::Restore {
                     path: job.to.clone(),
@@ -214,7 +219,7 @@ fn carry_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathB
             }
             job.to.clone()
         }
-        Take::Free => job.to.clone(),
+        CollisionPolicy::Free => job.to.clone(),
     };
     // Место, занятое после проверки, не затирается.
     if to.symlink_metadata().is_ok() {
@@ -303,10 +308,14 @@ impl App {
         drag.moving |= (at.x - drag.from.0).hypot(at.y - drag.from.1) > far;
         if drag.moving {
             let copy = self.mouse.modifiers().control_key();
-            let dir = drop_dir(&self.files.tree, self.mouse.hot(), self.mouse.zone())
-                .filter(|_| !self.find.listing())
-                .filter(|dir| droppable(&drag.paths, dir, copy));
-            let folded = match self.mouse.hot() {
+            let dir = drop_dir(
+                &self.files.tree,
+                self.mouse.hovered_target(),
+                self.mouse.zone(),
+            )
+            .filter(|_| !self.find.listing())
+            .filter(|dir| droppable(&drag.paths, dir, copy));
+            let folded = match self.mouse.hovered_target() {
                 Target::Row(row) => (self.files.tree.nodes().get(row))
                     .filter(|node| node.dir && !node.open && Some(&node.path) == dir.as_ref()),
                 _ => None,
@@ -322,7 +331,7 @@ impl App {
         let begun = still && drag.moving;
         self.files.drag = Some(drag);
         if begun {
-            self.aim();
+            self.update_cursor_icon();
         }
     }
 
@@ -341,7 +350,7 @@ impl App {
             }
             return self.redraw();
         }
-        self.aim();
+        self.update_cursor_icon();
         self.redraw();
         if let Some(dir) = drag.target {
             self.transfer(drag.paths, dir, self.mouse.modifiers().control_key());
@@ -352,7 +361,7 @@ impl App {
     pub(crate) fn cancel_tree_drag(&mut self) -> bool {
         let moving = self.files.drag.take().is_some_and(|drag| drag.moving);
         if moving {
-            self.aim();
+            self.update_cursor_icon();
             self.redraw();
         }
 
@@ -416,7 +425,7 @@ impl App {
             return true;
         };
         let lines = speed * (now - before).as_secs_f64().min(SCROLL_STEP);
-        self.files.glide.stop();
+        self.files.scroller.stop();
         self.files.tree.scroll(lines, page);
 
         true
@@ -432,14 +441,14 @@ impl App {
         }
         let count = paths.len();
         self.file_ops.clip = Some((paths, cut));
-        self.say(Phrase::Clipped { cut, count }.to_string());
+        self.show_notice(Phrase::Clipped { cut, count }.to_string());
     }
 
     /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
     /// папку (папку выбранного файла, корень).
     pub(crate) fn paste_files(&mut self) {
         let Some((paths, cut)) = self.file_ops.clip.clone() else {
-            return self.say(t(Text::NothingToPaste).into());
+            return self.show_notice(t(Text::NothingToPaste).into());
         };
         if cut {
             self.file_ops.clip = None;
@@ -452,17 +461,17 @@ impl App {
     /// пункты меню.
     pub(crate) fn transfer(&mut self, from: Vec<PathBuf>, dir: PathBuf, copy: bool) {
         match plan(&from, &dir, copy) {
-            Err(refusal) => self.say(refusal.into()),
+            Err(refusal) => self.show_notice(refusal.into()),
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => self.relocate(Transfer { copy, jobs }),
         }
     }
 
-    /// Проверяет места назначения в фоне; итог приходит событием `Filed::Checked`.
+    /// Проверяет места назначения в фоне; итог приходит событием `FileOpResult::DestinationsChecked`.
     pub(crate) fn relocate(&mut self, transfer: Transfer) {
         let Transfer { copy, jobs } = transfer;
         self.file(move || {
-            Ok(Filed::Checked(Transfer {
+            Ok(FileOpResult::DestinationsChecked(Transfer {
                 copy,
                 jobs: check(jobs),
             }))
@@ -476,14 +485,14 @@ impl App {
             return self.ask_taken(transfer);
         }
         self.begin(match transfer.copy {
-            true => Work::Copying,
-            false => Work::Moving,
+            true => BackgroundWork::Copying,
+            false => BackgroundWork::Moving,
         });
         let Transfer { copy, jobs } = transfer;
         self.file(move || {
             let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
             for job in &jobs {
-                match carry_one(job, copy, &mut undo) {
+                match transfer_one(job, copy, &mut undo) {
                     Ok(Some(to)) => pairs.push((job.from.clone(), to)),
                     Ok(None) => {}
                     Err(error) => failed.push(error),
@@ -491,7 +500,7 @@ impl App {
             }
 
             undo.reverse();
-            Ok(Filed::Carried {
+            Ok(FileOpResult::Transferred {
                 copy,
                 pairs,
                 failed,
@@ -546,7 +555,7 @@ mod tests {
             Ok(vec![])
         );
         let copied = plan(&paths(&["/p/a.rs"]), Path::new("/p"), true).unwrap();
-        assert_eq!(copied[0].take, Take::Copy);
+        assert_eq!(copied[0].take, CollisionPolicy::Copy);
         // Путь внутри другого выделенного идёт вместе с ним; похожее имя - не внутри.
         let jobs = plan(
             &paths(&["/p/src", "/p/src/a.rs", "/p/srcx"]),
@@ -574,14 +583,18 @@ mod tests {
         };
         let mut transfer = Transfer {
             copy: false,
-            jobs: vec![job(Take::Free), job(Take::Taken), job(Take::Taken)],
+            jobs: vec![
+                job(CollisionPolicy::Free),
+                job(CollisionPolicy::Taken),
+                job(CollisionPolicy::Taken),
+            ],
         };
         assert_eq!((transfer.taken(), transfer.left()), (Some(1), 2));
-        transfer.answer(Take::Skip, false);
+        transfer.answer(CollisionPolicy::Skip, false);
         assert_eq!((transfer.taken(), transfer.left()), (Some(2), 1));
-        transfer.answer(Take::Replace, true);
+        transfer.answer(CollisionPolicy::Replace, true);
         assert_eq!(transfer.taken(), None);
-        assert_eq!(transfer.jobs[2].take, Take::Replace);
+        assert_eq!(transfer.jobs[2].take, CollisionPolicy::Replace);
     }
 
     #[test]
@@ -594,19 +607,19 @@ mod tests {
         fs::write(dst.join("a.rs"), "old").unwrap();
         // Копия папки со всем содержимым.
         let jobs = check(plan(std::slice::from_ref(&src), &dst, true).unwrap());
-        assert_eq!(jobs[0].take, Take::Free);
+        assert_eq!(jobs[0].take, CollisionPolicy::Free);
         assert_eq!(
-            carry_one(&jobs[0], true, &mut Vec::new()),
+            transfer_one(&jobs[0], true, &mut Vec::new()),
             Ok(Some(dst.join("src")))
         );
         assert_eq!(fs::read_to_string(dst.join("src/inner/a.rs")).unwrap(), "a");
         // Перенос на занятое место - вопрос; "оба оставить" - под именем копии.
         let from = src.join("inner/a.rs");
         let mut jobs = check(plan(std::slice::from_ref(&from), &dst, false).unwrap());
-        assert_eq!(jobs[0].take, Take::Taken);
-        jobs[0].take = Take::Copy;
+        assert_eq!(jobs[0].take, CollisionPolicy::Taken);
+        jobs[0].take = CollisionPolicy::Copy;
         assert_eq!(
-            carry_one(&jobs[0], false, &mut Vec::new()),
+            transfer_one(&jobs[0], false, &mut Vec::new()),
             Ok(Some(dst.join("a копия.rs")))
         );
         assert!(!from.exists());
@@ -614,16 +627,17 @@ mod tests {
         // Копия в ту же папку - следующее свободное имя копии.
         let jobs = check(plan(&[dst.join("a.rs")], &dst, true).unwrap());
         assert_eq!(
-            carry_one(&jobs[0], true, &mut Vec::new()),
+            transfer_one(&jobs[0], true, &mut Vec::new()),
             Ok(Some(dst.join("a копия 2.rs")))
         );
         // Пропущенное не трогается.
-        jobs.iter().for_each(|job| assert_ne!(job.take, Take::Skip));
+        jobs.iter()
+            .for_each(|job| assert_ne!(job.take, CollisionPolicy::Skip));
         let skipped = Job {
-            take: Take::Skip,
+            take: CollisionPolicy::Skip,
             ..jobs[0].clone()
         };
-        assert_eq!(carry_one(&skipped, true, &mut Vec::new()), Ok(None));
+        assert_eq!(transfer_one(&skipped, true, &mut Vec::new()), Ok(None));
     }
 
     /// Проект во временной папке: папка `box/` и файл `a.rs`, открытый во вкладке с правкой.
@@ -656,9 +670,9 @@ mod tests {
     fn settle(app: &mut App, events: &std::sync::mpsc::Receiver<crate::app::Event>) {
         let wait = std::time::Duration::from_secs(5);
         while let Ok(event) = events.recv_timeout(wait) {
-            if let crate::app::Event::File(FileEvent::Filed(Ok(filed))) = event {
-                let last = matches!(filed, Filed::Carried { .. });
-                app.filed(filed);
+            if let crate::app::Event::File(FileEvent::FileOp(Ok(result))) = event {
+                let last = matches!(result, FileOpResult::Transferred { .. });
+                app.file_op_done(result);
                 if last {
                     return;
                 }
@@ -769,7 +783,7 @@ mod tests {
         app.files.tree.toggle(0);
         app.files.tree.list(&dir.join("dest"), vec![folder("box")]);
         assert_eq!(app.files.tree.marked()[0].path, dir.join("dest/box"));
-        let crate::search::prompt::Aim::File { path, .. } = &app.find.hits()[0].aim else {
+        let crate::search::prompt::RowTarget::File { path, .. } = &app.find.hits()[0].aim else {
             panic!("строка не о файле");
         };
         assert_eq!(*path, moved);
@@ -780,7 +794,7 @@ mod tests {
         use crate::chrome::menu::{Kind, TreeAction};
         let (_dir, mut app, _events) = project();
         app.files.tree.select(0);
-        app.files.tree.flip(1);
+        app.files.tree.toggle_mark(1);
         app.mouse.set_hot(Target::Row(1));
         let actions = |app: &App| match app.chrome.menu().map(|menu| &menu.kind) {
             Some(Kind::Tree(actions)) => actions.clone(),

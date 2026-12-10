@@ -93,7 +93,7 @@ impl Default for Mouse {
 
 impl Mouse {
     /// Нажимаемое место под указателем.
-    pub(crate) fn hot(&self) -> paint::Target {
+    pub(crate) fn hovered_target(&self) -> paint::Target {
         self.hot
     }
 
@@ -132,7 +132,7 @@ impl Mouse {
     }
 
     /// Ползунок взят мышью на столько пикселей ниже своего верха.
-    pub(crate) fn grabbed(&self) -> Option<f64> {
+    pub(crate) fn thumb_grab_offset(&self) -> Option<f64> {
         self.grabbed
     }
 
@@ -182,7 +182,7 @@ impl Mouse {
     }
 
     /// Показан другой файл: протяжка выделения и ползунка кончаются, нажатия - с первого.
-    pub(crate) fn settle(&mut self) {
+    pub(crate) fn reset_for_shown_file(&mut self) {
         (self.dragging, self.grabbed) = (false, None);
         self.clicks.reset();
     }
@@ -235,7 +235,7 @@ impl Mouse {
     }
 
     /// Срок кадра с подсказкой наступил к `now`: он снимается.
-    pub(crate) fn tip_ripe(&mut self, now: Instant) -> bool {
+    pub(crate) fn take_due_tip(&mut self, now: Instant) -> bool {
         self.tip_due.take_if(|at| *at <= now).is_some()
     }
 
@@ -251,7 +251,7 @@ impl Mouse {
     /// Вкладка под указателем в полосе вкладок своей или другой панели: номер в общем ряду и
     /// стоит ли указатель на её знаке закрытия.
     pub(crate) fn tab_hit(&self) -> Option<(usize, bool)> {
-        match self.hot() {
+        match self.hovered_target() {
             paint::Target::Tab(index, close) => Some((index, close)),
             _ => None,
         }

@@ -8,13 +8,13 @@ use std::{
 
 use winit::keyboard::{Key, NamedKey};
 
-use crate::text::{Counted, Phrase, Text, t};
+use crate::text::{CountNoun, Phrase, Text, t};
 use crate::{
     app::{App, Event},
     editor::keys::scroll_lines,
 };
 use crate::{
-    editor::scroll::{List, Wheel},
+    editor::scroll::{List, WheelInput},
     paint,
     viewers::archive::{self, Format, Listing},
 };
@@ -58,7 +58,7 @@ impl ArchiveView {
         let mut facts = vec![self.format.name().to_owned()];
         facts.extend(bytes.map(crate::infra::util::size));
         if let Some(Ok(listing)) = &self.listing {
-            facts.push(Phrase::Count(Counted::Files, listing.count).to_string());
+            facts.push(Phrase::Count(CountNoun::Files, listing.count).to_string());
             let size = crate::infra::util::size(listing.size);
             facts.push(Phrase::AfterUnpack(&size).to_string());
         }
@@ -143,7 +143,7 @@ impl App {
         else {
             return false;
         };
-        if self.archive_wheel(self.tabs.active(), Wheel::Push(lines)) {
+        if self.archive_wheel(self.tabs.active(), WheelInput::Push(lines)) {
             self.redraw();
         }
 
@@ -151,7 +151,7 @@ impl App {
     }
 
     /// Колесо или тачпад над архивом показанной вкладки `tab`; `true` - нужен кадр.
-    pub(crate) fn archive_wheel(&mut self, tab: usize, wheel: Wheel) -> bool {
+    pub(crate) fn archive_wheel(&mut self, tab: usize, wheel: WheelInput) -> bool {
         let page = self.archive_page(tab);
         let Some(view) = self
             .view_mut(tab)
@@ -187,7 +187,7 @@ impl App {
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.
     pub(crate) fn archive_click(&mut self) -> bool {
-        if self.mouse.hot() != paint::Target::Unpack {
+        if self.mouse.hovered_target() != paint::Target::Unpack {
             return false;
         }
         self.unpack();

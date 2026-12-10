@@ -22,7 +22,7 @@ const REST_END: f64 = 0.02;
 
 /// Что сделали колесо или тачпад, в строках.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Wheel {
+pub enum WheelInput {
     /// Щелчок колеса: путь доезда.
     Push(f64),
     /// Движение пальцев: путь сразу.
@@ -31,13 +31,13 @@ pub enum Wheel {
     Release,
 }
 
-impl Wheel {
+impl WheelInput {
     /// Путь в `unit` раз длиннее: строки в пиксели у списка строк разной высоты.
     pub fn times(self, unit: f64) -> Self {
         match self {
-            Wheel::Push(path) => Wheel::Push(path * unit),
-            Wheel::Drag(path) => Wheel::Drag(path * unit),
-            Wheel::Release => Wheel::Release,
+            WheelInput::Push(path) => WheelInput::Push(path * unit),
+            WheelInput::Drag(path) => WheelInput::Drag(path * unit),
+            WheelInput::Release => WheelInput::Release,
         }
     }
 }
@@ -66,12 +66,12 @@ impl List {
 
     /// Колесо или тачпад в момент `now` над списком из `count` строк, `page` видимых; `true` -
     /// нужен кадр.
-    pub fn wheel(&mut self, wheel: Wheel, now: Instant, count: usize, page: usize) -> bool {
+    pub fn wheel(&mut self, wheel: WheelInput, now: Instant, count: usize, page: usize) -> bool {
         self.wheel_to(wheel, now, last(count, page))
     }
 
     /// Колесо или тачпад над списком с наибольшим верхом `last`, путь - в единицах верха.
-    pub fn wheel_to(&mut self, wheel: Wheel, now: Instant, last: f64) -> bool {
+    pub fn wheel_to(&mut self, wheel: WheelInput, now: Instant, last: f64) -> bool {
         let top = &mut self.top;
 
         self.scroller
@@ -87,7 +87,7 @@ impl List {
     pub fn step_to(&mut self, last: f64, now: Instant) -> bool {
         let top = &mut self.top;
 
-        self.scroller.glide(now, |moved| shift(top, moved, last))
+        self.scroller.animate(now, |moved| shift(top, moved, last))
     }
 
     /// Строка `row` видна целиком среди `page` видимых; доезд прерывается.
@@ -209,32 +209,37 @@ impl Scroller {
         self.impulse = 0.0;
     }
 
-    pub fn is_gliding(&self) -> bool {
+    pub fn is_animating(&self) -> bool {
         self.rest != 0.0
     }
 
     /// Колесо или тачпад: щелчок - доезд, пальцы - сразу сдвиг через `shift`, отрыв - инерция.
     /// `true` - нужен кадр.
-    pub fn feed(&mut self, wheel: Wheel, now: Instant, mut shift: impl FnMut(f64) -> bool) -> bool {
+    pub fn feed(
+        &mut self,
+        wheel: WheelInput,
+        now: Instant,
+        mut shift: impl FnMut(f64) -> bool,
+    ) -> bool {
         match wheel {
-            Wheel::Push(lines) => {
+            WheelInput::Push(lines) => {
                 self.push(lines, now);
                 lines != 0.0
             }
-            Wheel::Drag(lines) => {
+            WheelInput::Drag(lines) => {
                 self.drag(lines, now);
                 shift(lines)
             }
-            Wheel::Release => {
+            WheelInput::Release => {
                 self.release(now);
-                self.is_gliding()
+                self.is_animating()
             }
         }
     }
 
     /// Шаг доезда в кадре через `shift`; упёрлось в край - доезд прерван. `true` - ещё едет.
-    pub fn glide(&mut self, now: Instant, mut shift: impl FnMut(f64) -> bool) -> bool {
-        if !self.is_gliding() {
+    pub fn animate(&mut self, now: Instant, mut shift: impl FnMut(f64) -> bool) -> bool {
+        if !self.is_animating() {
             return false;
         }
         let lines = self.step(now);
@@ -242,7 +247,7 @@ impl Scroller {
             self.stop();
         }
 
-        self.is_gliding()
+        self.is_animating()
     }
 
     fn impulse(&self, now: Instant) -> f64 {
@@ -257,17 +262,17 @@ fn fade(elapsed: Duration, decay: f64) -> f64 {
 
 impl App {
     /// Событие колеса или тачпада в строках при нынешнем масштабе.
-    pub(crate) fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> Wheel {
+    pub(crate) fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> WheelInput {
         wheel_of(delta, phase, self.line_px())
     }
 }
 
 /// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
-pub(crate) fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> Wheel {
+pub(crate) fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> WheelInput {
     match delta {
-        MouseScrollDelta::LineDelta(_, along) => Wheel::Push(-f64::from(along) * WHEEL_LINES),
-        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => Wheel::Release,
-        MouseScrollDelta::PixelDelta(pixels) => Wheel::Drag(-pixels.y * TOUCHPAD_SPEED / line),
+        MouseScrollDelta::LineDelta(_, along) => WheelInput::Push(-f64::from(along) * WHEEL_LINES),
+        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => WheelInput::Release,
+        MouseScrollDelta::PixelDelta(pixels) => WheelInput::Drag(-pixels.y * TOUCHPAD_SPEED / line),
     }
 }
 
@@ -279,16 +284,16 @@ mod tests {
     fn list_glides_within_its_edges() {
         let mut list = List::default();
         let now = Instant::now();
-        assert!(list.wheel(Wheel::Push(3.0), now, 10, 4));
+        assert!(list.wheel(WheelInput::Push(3.0), now, 10, 4));
         let later = now + Duration::from_secs(5);
         list.step(10, 4, later);
         assert_eq!(list.top(), 3.0);
         // Доезд за край упирается и гаснет.
-        list.wheel(Wheel::Push(30.0), later, 10, 4);
+        list.wheel(WheelInput::Push(30.0), later, 10, 4);
         assert!(!list.step(10, 4, later + Duration::from_secs(5)));
         assert_eq!(list.top(), 6.0);
         // Пальцы двигают сразу и дробно.
-        list.wheel(Wheel::Drag(-0.25), later, 10, 4);
+        list.wheel(WheelInput::Drag(-0.25), later, 10, 4);
         assert_eq!(list.top(), 5.75);
         list.show(0, 4);
         assert_eq!(list.top(), 0.0);
@@ -300,7 +305,7 @@ mod tests {
         let now = Instant::now();
         // Строки 10, 30 и 20 пикселей при окне 40: наибольший верх 20.
         let (offsets, last) = ([0.0, 10.0, 40.0, 60.0], 20.0);
-        assert!(list.wheel_to(Wheel::Push(3.0).times(20.0), now, last));
+        assert!(list.wheel_to(WheelInput::Push(3.0).times(20.0), now, last));
         assert!(!list.step_to(last, now + Duration::from_secs(5)));
         assert_eq!(list.top(), last);
         list.reveal(offsets[0], offsets[1], 40.0);
@@ -310,7 +315,7 @@ mod tests {
         // Строка выше окна видна с начала.
         list.reveal(5.0, 100.0, 40.0);
         assert_eq!(list.top(), 5.0);
-        assert_eq!(Wheel::Drag(-0.5).times(20.0), Wheel::Drag(-10.0));
+        assert_eq!(WheelInput::Drag(-0.5).times(20.0), WheelInput::Drag(-10.0));
     }
 
     const FRAME: Duration = Duration::from_micros(8333);
@@ -318,7 +323,7 @@ mod tests {
     /// Суммарный путь доезда и число кадров до остановки.
     fn glide(scroller: &mut Scroller, mut now: Instant) -> (f64, u32) {
         let (mut path, mut frames) = (0.0, 0);
-        while scroller.is_gliding() {
+        while scroller.is_animating() {
             now += FRAME;
             path += scroller.step(now);
             frames += 1;
@@ -371,7 +376,7 @@ mod tests {
 
         assert_eq!(scroller.step(now), 0.0);
         assert!((scroller.step(now + Duration::from_secs(5)) - 3.0).abs() < 1e-9);
-        assert!(!scroller.is_gliding());
+        assert!(!scroller.is_animating());
     }
 
     #[test]
@@ -402,7 +407,7 @@ mod tests {
         scroller.release(now);
         scroller.release(now);
 
-        assert!(!scroller.is_gliding());
+        assert!(!scroller.is_animating());
     }
 
     #[test]
@@ -411,10 +416,10 @@ mod tests {
         let mut scroller = Scroller::new(now);
         scroller.push(3.0, now);
         scroller.drag(0.5, now);
-        assert!(!scroller.is_gliding());
+        assert!(!scroller.is_animating());
 
         scroller.release(now);
-        assert!(scroller.is_gliding());
+        assert!(scroller.is_animating());
         scroller.push(-3.0, now);
         assert!((glide(&mut scroller, now).0 - -3.0).abs() < 1e-9);
     }

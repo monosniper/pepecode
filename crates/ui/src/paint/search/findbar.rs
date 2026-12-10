@@ -6,8 +6,8 @@ use super::switches::switches_width;
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
-        Area, Canvas, FieldSpot, Fill, FindButton, Ghost, Icon, Layer, Lift, Look, Role, Solid,
-        Target,
+        Area, Canvas, Elevation, FieldSpot, FieldState, Fill, FindButton, Ghost, Icon, Layer, Role,
+        Solid, Target,
     },
     size,
 };
@@ -53,7 +53,7 @@ pub struct FindView<'a> {
 /// Части окошка: оно само, кнопка строки замены, строка ввода (левый край и ширина),
 /// переключатели (левый край), счётчик, кнопки и строка замены: поле, кнопки "заменить"
 /// и "заменить все".
-struct Parts {
+struct FindbarLayout {
     frame: Rect,
     expand: Rect,
     field: (f32, f32),
@@ -71,7 +71,7 @@ impl Painter {
         scale: f32,
         area: Area,
         (counter, replacing): (&str, bool),
-    ) -> Parts {
+    ) -> FindbarLayout {
         let width = (WIDTH * scale).min(area.width as f32);
         let row = size(HEIGHT, scale);
         let left = (area.width as f32 - width - AWAY * scale).max(0.0);
@@ -122,7 +122,7 @@ impl Painter {
             (field, solid)
         });
 
-        Parts {
+        FindbarLayout {
             frame,
             expand,
             field,
@@ -135,7 +135,12 @@ impl Painter {
 
     /// Поле поиска (`replace` - поле замены) окошка: от кнопки строки замены до переключателей
     /// (у поля замены - до кнопок) по всей высоте своей строки, без своей рамки.
-    fn findbar_field(&mut self, parts: &Parts, scale: f32, replace: bool) -> Option<FieldSpot> {
+    fn findbar_field(
+        &mut self,
+        parts: &FindbarLayout,
+        scale: f32,
+        replace: bool,
+    ) -> Option<FieldSpot> {
         let row = size(HEIGHT, scale);
         let ((left, width), top) = match (replace, parts.replace) {
             (false, _) => (parts.field, parts.frame.top),
@@ -180,7 +185,7 @@ impl Painter {
         let frame = parts.frame;
         let row = size(HEIGHT, scale);
         let canvas = &mut canvas.above(Layer::Over);
-        self.float(canvas, scale, frame, Lift::Low);
+        self.float(canvas, scale, frame, Elevation::Low);
         let ghost = |target, rect| Ghost {
             rect,
             radius: 4.0,
@@ -208,7 +213,7 @@ impl Painter {
             else {
                 continue;
             };
-            let look = Look {
+            let look = FieldState {
                 id,
                 focus: view.focus && view.on_replace == (id == 1),
                 error: false,
@@ -375,7 +380,7 @@ mod tests {
         assert_eq!(hit(solid[1].left).target, Target::Find(FindButton::Replace));
         assert!(!hit(solid[0].left).disabled);
         let switch = (painter.hits())
-            .find(Target::Switch(crate::paint::Switch::Word))
+            .find(Target::Switch(crate::paint::SearchToggle::Word))
             .unwrap();
         assert_eq!(switch.role, Role::Toggle);
         assert!(

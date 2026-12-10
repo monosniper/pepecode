@@ -33,7 +33,7 @@ impl App {
         let mut now = self.tabs[index].buffer().encoding();
         let list: Vec<Encoding> = match reread {
             true => {
-                now = now.bare();
+                now = now.without_bom();
                 Encoding::readable().collect()
             }
             false => Encoding::writable().collect(),
@@ -89,7 +89,7 @@ impl App {
             let read = crate::infra::util::regular(&path, crate::infra::util::WHOLE)
                 .and_then(|()| Buffer::open_in(&path, Some(encoding)))
                 .map_err(|error| format!("{}: {error}", path.display()))
-                .and_then(|buffer| match buffer.encoding().bare() == encoding {
+                .and_then(|buffer| match buffer.encoding().without_bom() == encoding {
                     true => Ok(buffer),
                     false => Err(Phrase::NotReadIn {
                         path: &path.display(),
@@ -167,7 +167,9 @@ pub(crate) mod tests {
                     app.guard.saved(failure, app.tabs.any_dirty());
                     return;
                 }
-                Event::File(FileEvent::Stamped(path, stamp)) => app.file_ops.stamped(path, stamp),
+                Event::File(FileEvent::StampRead(path, stamp)) => {
+                    app.file_ops.stamp_read(path, stamp)
+                }
                 _ => {}
             }
         }

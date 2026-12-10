@@ -5,7 +5,7 @@ mod phrase;
 mod ru;
 use ru as lang;
 
-pub use phrase::{Counted, Phrase};
+pub use phrase::{CountNoun, Phrase};
 
 /// Текст интерфейса без подстановок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +107,7 @@ pub enum Text {
     WorkChoosing,
     WorkSearching,
     WorkReplacing,
-    WorkTuning,
+    WorkSavingSettings,
     WorkBranching,
     WorkViewing,
     WorkSwitching,
@@ -116,7 +116,7 @@ pub enum Text {
     WorkProviding,
     WorkIndexing,
     WorkReferencing,
-    WorkFraming,
+    WorkReadingVideoFrame,
     WorkMoving,
     WorkCopying,
     Changes,
@@ -135,7 +135,7 @@ pub enum Text {
     Grammars,
     GrammarsNote,
     EnvironmentNote,
-    WorkSurveying,
+    WorkCheckingEnvironment,
     UseFolders,
     UseOutside,
     UseTrash,

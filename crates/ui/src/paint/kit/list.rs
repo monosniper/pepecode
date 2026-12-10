@@ -26,7 +26,7 @@ pub(in crate::paint) const NOTHING: &str = t(Text::NothingFound);
 
 /// Поверхность под списком: от неё считаются подложки строк.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::paint) enum Under {
+pub(in crate::paint) enum ListSurface {
     /// Окошко, меню (`raised`).
     Raised,
     /// Панель файлов на раме: выбранная и показанная строки - цвета темы `picked`, `shown`.
@@ -57,12 +57,12 @@ pub(in crate::paint) struct ListRow {
     pub(crate) target: Target,
     pub(crate) role: Role,
     pub(crate) mark: Mark,
-    pub(crate) under: Under,
+    pub(crate) under: ListSurface,
 }
 
 /// Цвета строки после подложки: второстепенный текст и цвет под содержимым строки.
 #[derive(Clone, Copy)]
-pub(in crate::paint) struct RowInk {
+pub(in crate::paint) struct RowColors {
     pub(crate) faint: u32,
     pub(crate) fill: u32,
 }
@@ -125,25 +125,25 @@ impl Painter {
         self.write(canvas, scale, Face::Caption, aside, (right, top), theme.dim);
     }
 
-    fn under_color(&self, under: Under) -> u32 {
+    fn under_color(&self, under: ListSurface) -> u32 {
         match under {
-            Under::Raised => self.theme.raised,
-            Under::Frame => self.theme.chrome,
-            Under::Ground => self.theme.background,
-            Under::Inset => self.theme.inset,
+            ListSurface::Raised => self.theme.raised,
+            ListSurface::Frame => self.theme.chrome,
+            ListSurface::Ground => self.theme.background,
+            ListSurface::Inset => self.theme.inset,
         }
     }
 
     /// Подложка выбранной строки на поверхности `under`.
-    pub(in crate::paint) fn picked_fill(&self, under: Under) -> u32 {
+    pub(in crate::paint) fn picked_fill(&self, under: ListSurface) -> u32 {
         match under {
-            Under::Frame => self.theme.picked,
+            ListSurface::Frame => self.theme.picked,
             _ => blend(self.under_color(under), self.theme.accent, PICKED),
         }
     }
 
     /// Подложка строки под указателем на поверхности `under` (`fill-hover`).
-    pub(in crate::paint) fn hover_fill(&self, under: Under) -> u32 {
+    pub(in crate::paint) fn hover_fill(&self, under: ListSurface) -> u32 {
         blend(self.under_color(under), self.theme.text, FILL_HOVER)
     }
 
@@ -154,11 +154,11 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         row: ListRow,
-    ) -> RowInk {
+    ) -> RowColors {
         self.hit(canvas, row.hit, row.target, row.role);
         let fill = match row.mark {
             Mark::Picked | Mark::Drop => Some(self.picked_fill(row.under)),
-            Mark::Shown if row.under == Under::Frame => Some(self.theme.shown),
+            Mark::Shown if row.under == ListSurface::Frame => Some(self.theme.shown),
             _ if self.hover == row.target => Some(self.hover_fill(row.under)),
             _ => None,
         };
@@ -184,7 +184,7 @@ impl Painter {
             _ => self.theme.dim,
         };
 
-        RowInk {
+        RowColors {
             faint,
             fill: fill.unwrap_or_else(|| self.under_color(row.under)),
         }
@@ -394,7 +394,7 @@ mod tests {
                 target: Target::Line(index),
                 role: Role::Item,
                 mark: Mark::Plain,
-                under: Under::Raised,
+                under: ListSurface::Raised,
             };
             painter.list_row(list, 1.0, row);
         }
@@ -428,12 +428,12 @@ mod tests {
             mark,
             under,
         };
-        let ink = painter.list_row(&mut canvas, 1.0, row(0, Mark::Picked, Under::Raised));
+        let ink = painter.list_row(&mut canvas, 1.0, row(0, Mark::Picked, ListSurface::Raised));
         assert_eq!(ink.faint, theme.muted);
         assert_eq!(ink.fill, blend(theme.raised, theme.accent, PICKED));
-        let ink = painter.list_row(&mut canvas, 1.0, row(20, Mark::Shown, Under::Frame));
+        let ink = painter.list_row(&mut canvas, 1.0, row(20, Mark::Shown, ListSurface::Frame));
         assert_eq!((ink.faint, ink.fill), (theme.dim, theme.shown));
-        let ink = painter.list_row(&mut canvas, 1.0, row(40, Mark::Plain, Under::Inset));
+        let ink = painter.list_row(&mut canvas, 1.0, row(40, Mark::Plain, ListSurface::Inset));
         assert_eq!(ink.fill, theme.inset);
         assert_eq!(pixels[50 * width + 50], 0);
         let hit = painter.hits().at((50.0, 45.0)).map(|hit| hit.target);
@@ -441,9 +441,9 @@ mod tests {
         // Под указателем - подложка наведения, выбор при этом не двигается.
         painter.hover = Target::Line(40);
         let mut canvas = crate::paint::tests::whole(&mut pixels, width);
-        let ink = painter.list_row(&mut canvas, 1.0, row(40, Mark::Plain, Under::Inset));
+        let ink = painter.list_row(&mut canvas, 1.0, row(40, Mark::Plain, ListSurface::Inset));
         assert_eq!(ink.fill, blend(theme.inset, theme.text, FILL_HOVER));
         assert_eq!(pixels[50 * width + 50], ink.fill);
-        assert_eq!(painter.picked_fill(Under::Frame), theme.picked);
+        assert_eq!(painter.picked_fill(ListSurface::Frame), theme.picked);
     }
 }

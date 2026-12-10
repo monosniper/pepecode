@@ -3,19 +3,19 @@
 
 use pepe_core::{Command, Cursor};
 
-use super::Ask;
-use crate::editor::{commands::Follow, input_field::Field};
+use super::PromptKind;
+use crate::editor::{commands::ScrollAfter, input_field::Field};
 use crate::{app::App, paint, text::Phrase};
 
 impl App {
     /// Переключатель поиска `switch` меняет своё состояние; поиск в файле или по проекту идёт
     /// заново.
-    pub(crate) fn switch(&mut self, switch: paint::Switch) {
+    pub(crate) fn switch(&mut self, switch: paint::SearchToggle) {
         let flags = &mut self.find.flags;
         let flag = match switch {
-            paint::Switch::Case => &mut flags.case,
-            paint::Switch::Word => &mut flags.word,
-            paint::Switch::Regex => &mut flags.regex,
+            paint::SearchToggle::Case => &mut flags.case,
+            paint::SearchToggle::Word => &mut flags.word,
+            paint::SearchToggle::Regex => &mut flags.regex,
         };
         *flag = !*flag;
         self.refresh();
@@ -25,7 +25,7 @@ impl App {
     /// закрывается (клавиши - полю поиска).
     pub(crate) fn toggle_replace(&mut self) {
         let Some(prompt) = (self.find.prompt.as_mut())
-            .filter(|prompt| matches!(prompt.ask, Ask::Find | Ask::Grep))
+            .filter(|prompt| matches!(prompt.ask, PromptKind::Find | PromptKind::Grep))
         else {
             return;
         };
@@ -38,7 +38,7 @@ impl App {
     }
 
     /// Открывает поиск `ask` (в файле или по проекту) сразу со строкой замены.
-    pub(crate) fn ask_replace(&mut self, ask: Ask) {
+    pub(crate) fn ask_replace(&mut self, ask: PromptKind) {
         self.ask(ask);
         let bare = (self.find.prompt.as_ref()).is_some_and(|prompt| prompt.replace.is_none());
         if self.find.asking(&[ask]) && bare {
@@ -96,7 +96,7 @@ impl App {
         let (line, start, end) = self.find.found[at];
         let mut swaps = self.swaps_in_line((&query, &with), line);
         swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
-        if self.apply(Command::Replace(swaps), Follow::Reveal) {
+        if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.seek();
         }
     }
@@ -113,7 +113,7 @@ impl App {
             .collect();
         swaps.reverse();
         let count = swaps.len();
-        if self.apply(Command::Replace(swaps), Follow::Reveal) {
+        if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.done(Phrase::Replaced { count, files: 1 }.to_string());
             self.seek();
         }
@@ -128,7 +128,7 @@ mod tests {
     /// Вкладка с текстом `text`, открытый поиск с заменой `with` и найденное в нынешнем тексте.
     fn replacing(text: &str, find: &str, with: &str) -> crate::app::App {
         let (mut app, _events) = crate::app::tests::with_tab("swap.txt", text);
-        app.ask_replace(Ask::Find);
+        app.ask_replace(PromptKind::Find);
         let prompt = app.find.prompt_mut().unwrap();
         prompt.field.set(find.into());
         prompt.replace.as_mut().unwrap().set(with.into());
@@ -143,14 +143,14 @@ mod tests {
     #[test]
     fn replace_all_in_a_file_is_one_undo_step_and_uses_groups() {
         let mut app = replacing("a1 a2\nb\na3\n", r"a(\d)", "<$1>");
-        app.switch(paint::Switch::Regex);
+        app.switch(paint::SearchToggle::Regex);
         assert!(app.find.flags.regex);
         let query = app.query().unwrap();
         let snapshot = app.tabs[0].buffer().snapshot();
         app.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
         app.replace_all();
         assert_eq!(crate::app::tests::text(&app), "<1> <2>\nb\n<3>\n");
-        assert!(app.apply(Command::Undo, Follow::Stay));
+        assert!(app.apply(Command::Undo, ScrollAfter::Stay));
         assert_eq!(crate::app::tests::text(&app), "a1 a2\nb\na3\n");
     }
 
@@ -169,12 +169,12 @@ mod tests {
     #[test]
     fn regex_switch_with_a_bad_pattern_stops_the_search() {
         let (mut app, _events) = crate::app::tests::with_tab("bad.txt", "a(b\n");
-        app.ask(Ask::Find);
-        app.switch(paint::Switch::Regex);
+        app.ask(PromptKind::Find);
+        app.switch(paint::SearchToggle::Regex);
         app.find.prompt_mut().unwrap().field.set("a(b".into());
         assert!(app.query().is_none());
         assert_eq!(app.find.bad().as_deref(), Some("знак 2: не закрыта ("));
-        app.switch(paint::Switch::Regex);
+        app.switch(paint::SearchToggle::Regex);
         assert!(app.query().is_some() && app.find.bad().is_none());
     }
 }

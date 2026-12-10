@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use pepe_core::{Command, Cursor};
 
 use crate::app::{App, Event};
-use crate::project::rescue_files::{self, Rescued};
+use crate::project::rescue_files::{self, RescuedFile};
 
 impl App {
     /// Каталог восстановления открытого проекта.
@@ -43,19 +43,19 @@ impl App {
     }
 
     /// Ищет в фоне сохранённое после сбоя для открытого проекта; оно приходит событием
-    /// `Rescued`.
+    /// `RescueFound`.
     pub(crate) fn recall_rescued(&self) {
         let Some(dir) = self.rescue_dir() else {
             return;
         };
         let root = self.files.tree().root().to_owned();
-        self.proxy
-            .clone()
-            .spawn(move || Event::Project(ProjectEvent::Rescued(root, rescue_files::read(&dir))));
+        self.proxy.clone().spawn(move || {
+            Event::Project(ProjectEvent::RescueFound(root, rescue_files::read(&dir)))
+        });
     }
 
     /// Найдено сохранённое после сбоя: вопрос, восстановить или отбросить.
-    pub(crate) fn rescued_found(&mut self, root: &Path, found: Vec<Rescued>) {
+    pub(crate) fn rescue_found(&mut self, root: &Path, found: Vec<RescuedFile>) {
         if root == self.files.tree().root() && !found.is_empty() {
             self.ask_rescued(found);
         }
@@ -63,8 +63,8 @@ impl App {
 
     /// Открывает сохранённое вкладками с несохранённым текстом. Файлы восстановления остаются
     /// до записи файла.
-    pub(crate) fn restore(&mut self, found: Vec<Rescued>) {
-        for Rescued { path, text } in found {
+    pub(crate) fn restore(&mut self, found: Vec<RescuedFile>) {
+        for RescuedFile { path, text } in found {
             self.session.rescued.insert(path.clone(), text);
             match self.tabs.index_of(&path) {
                 Some(index) => self.put_rescued(index),

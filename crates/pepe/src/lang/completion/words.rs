@@ -33,7 +33,7 @@ type NearKey = (PathBuf, usize, usize);
 
 /// Кэш фраз дополнения.
 #[derive(Default)]
-pub(crate) struct Phrasing {
+pub(crate) struct PhraseCache {
     /// Последние найденные фразы и то, для чего они найдены.
     pub(super) last: Option<(PhraseKey, Vec<Item>)>,
     /// Фразы показанных не активными вкладок по пути: для ревизии текста.
@@ -54,7 +54,7 @@ pub(crate) struct Phrasing {
 pub(super) fn phrases(
     tabs: &[Editor],
     active: usize,
-    phrasing: &mut Phrasing,
+    phrasing: &mut PhraseCache,
     before: &str,
     prefix: &str,
 ) -> Vec<Item> {
@@ -290,17 +290,17 @@ mod tests {
             let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
             println!("{name}: медиана {median:.3} мс, p99 {p99:.3} мс");
         };
-        let phrase = |phrasing: &mut Phrasing, prefix: &str| {
+        let phrase = |phrasing: &mut PhraseCache, prefix: &str| {
             let before = format!("    {prefix}");
             std::hint::black_box(phrases(&tabs, 0, phrasing, &before, prefix));
         };
         measure(
             "фразы, первая буква в строке",
             &|prefix| {
-                phrase(&mut Phrasing::default(), prefix);
+                phrase(&mut PhraseCache::default(), prefix);
             },
         );
-        let warm = std::cell::RefCell::new(Phrasing::default());
+        let warm = std::cell::RefCell::new(PhraseCache::default());
         phrase(&mut warm.borrow_mut(), "pu");
         measure("фразы, следующие буквы", &|prefix| {
             phrase(&mut warm.borrow_mut(), prefix);
@@ -330,7 +330,7 @@ mod tests {
         .unwrap();
         let open = |path| Editor::new(pepe_core::Buffer::open(path).unwrap());
         let tabs = [open(&one), open(&two)];
-        let mut phrasing = Phrasing::default();
+        let mut phrasing = PhraseCache::default();
         let labels = |phrasing: &mut _| {
             let found = phrases(&tabs, 0, phrasing, "    pf", "pf");
             found.into_iter().map(|item| item.label).collect::<Vec<_>>()

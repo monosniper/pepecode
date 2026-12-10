@@ -80,7 +80,7 @@ impl Encoding {
     }
 
     /// Та же кодировка без метки порядка байтов.
-    pub fn bare(self) -> Self {
+    pub fn without_bom(self) -> Self {
         Self { bom: false, ..self }
     }
 
@@ -211,7 +211,7 @@ pub fn decode(bytes: &[u8], wanted: Option<Encoding>) -> Option<(String, Encodin
     }
     let utf8 = std::str::from_utf8(bytes).ok();
     let wanted = wanted
-        .map(Encoding::bare)
+        .map(Encoding::without_bom)
         .filter(|_| utf8.is_none() || bytes.is_ascii());
     if let Some(found) = wanted.and_then(|wanted| read(bytes, wanted).map(|text| (text, wanted))) {
         return Some(found);

@@ -83,7 +83,7 @@ mod tests {
     use winit::keyboard::ModifiersState;
 
     use super::*;
-    use crate::{app::tests::with_tab, editor::commands::Follow};
+    use crate::{app::tests::with_tab, editor::commands::ScrollAfter};
 
     #[test]
     fn alt_z_toggles_the_wrap_of_the_shown_tab_by_the_key_place() {
@@ -107,7 +107,7 @@ mod tests {
                 motion,
                 select: false,
             },
-            Follow::Stay,
+            ScrollAfter::Stay,
         );
         assert_eq!(app.tabs[0].cursor().line, 0);
         assert!(app.tabs[0].cursor() > Cursor { line: 0, column: 0 });

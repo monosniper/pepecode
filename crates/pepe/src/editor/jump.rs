@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::{Command, Cursor};
 
-use crate::{app::App, editor::commands::Follow, search::prompt::Ask};
+use crate::{app::App, editor::commands::ScrollAfter, search::prompt::PromptKind};
 
 /// Сколько мест помнит история переходов.
 const HISTORY: usize = 100;
@@ -20,13 +20,13 @@ pub(crate) struct History {
     pub(super) forward: Vec<(PathBuf, Cursor)>,
     /// Файлы, которые открываются переходом по истории или из сеанса: их показ в историю
     /// не записывается.
-    pub(super) untraced: HashSet<PathBuf>,
+    pub(super) skip_history: HashSet<PathBuf>,
     /// Место, на которое курсор встанет после открытия файла.
-    pub(super) landing: Option<Landing>,
+    pub(super) jump_target: Option<JumpTarget>,
 }
 
 /// Файл и место в нём; позиция в строке от языкового сервера - в единицах UTF-16.
-pub(crate) struct Landing {
+pub(crate) struct JumpTarget {
     path: PathBuf,
     cursor: Cursor,
     utf16: bool,
@@ -81,43 +81,43 @@ impl History {
     pub(crate) fn clear(&mut self) {
         self.back.clear();
         self.forward.clear();
-        self.untraced.clear();
+        self.skip_history.clear();
     }
 }
 
 /// Как идти к месту.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct How {
+pub(crate) struct JumpOptions {
     /// Позиция в строке от языкового сервера - в единицах UTF-16.
     pub(crate) utf16: bool,
     /// Файл показывается в соседней панели.
     pub(crate) aside: bool,
     /// Уход с показанного места в историю не пишется: переход по истории, вкладки сеанса.
-    pub(crate) untraced: bool,
+    pub(crate) skip_history: bool,
 }
 
 impl App {
     /// Показывает файл `path`, а в нём ставит курсор на место `place`.
     pub(crate) fn go(&mut self, path: PathBuf, place: Option<Cursor>) {
-        self.go_to(path, place, How::default());
+        self.go_to(path, place, JumpOptions::default());
     }
 
     /// Показывает файл `path` с курсором на месте `place` из ответа языкового сервера.
     pub(crate) fn go_served(&mut self, path: PathBuf, place: Cursor) {
-        let how = How {
+        let how = JumpOptions {
             utf16: true,
-            ..How::default()
+            ..JumpOptions::default()
         };
         self.go_to(path, Some(place), how);
     }
 
     /// Открыть файл и перейти к месту - единственная точка: история, место курсора, соседняя
     /// панель, клавиши редактору. Недоделанный прежний переход (файл ещё читается) забывается.
-    pub(crate) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, how: How) {
-        if !how.untraced {
+    pub(crate) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, how: JumpOptions) {
+        if !how.skip_history {
             self.trace();
         }
-        self.history.landing = place.map(|cursor| Landing {
+        self.history.jump_target = place.map(|cursor| JumpTarget {
             path: path.clone(),
             cursor,
             utf16: how.utf16,
@@ -127,15 +127,15 @@ impl App {
         match self.tabs.index_of(&path) {
             Some(index) => {
                 let index = self.aside_open(index);
-                match how.untraced {
+                match how.skip_history {
                     true => self.show_tab(index),
                     false => self.switch_tab(index),
                 }
-                self.land();
+                self.place_caret_at_target();
             }
             None => {
-                if how.untraced {
-                    self.history.untraced.insert(path.clone());
+                if how.skip_history {
+                    self.history.skip_history.insert(path.clone());
                 }
                 self.load(path, None);
             }
@@ -143,12 +143,13 @@ impl App {
     }
 
     /// Ставит курсор на место, ради которого открывали показанный файл.
-    pub(crate) fn land(&mut self) {
+    pub(crate) fn place_caret_at_target(&mut self) {
         let Some(editor) = self.tabs.list.get(self.tabs.active) else {
             return;
         };
         let shown = editor.buffer().path();
-        let Some(landing) = (self.history.landing).take_if(|landing| landing.path == shown) else {
+        let Some(landing) = (self.history.jump_target).take_if(|landing| landing.path == shown)
+        else {
             return;
         };
         let cursor = match landing.utf16 {
@@ -169,10 +170,10 @@ impl App {
         let place = |cursor, select| Command::Place { cursor, select };
         match end {
             Some(end) => {
-                self.apply_silently(place(start, false), Follow::Stay);
-                self.apply_silently(place(end, true), Follow::Reveal);
+                self.apply_silently(place(start, false), ScrollAfter::Stay);
+                self.apply_silently(place(end, true), ScrollAfter::Reveal);
             }
-            None => self.apply_silently(place(start, false), Follow::Reveal),
+            None => self.apply_silently(place(start, false), ScrollAfter::Reveal),
         }
         // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:
         // у самого края его не видно в окружении.
@@ -193,7 +194,7 @@ impl App {
     pub(crate) fn trace(&mut self) {
         // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
         // попадают: поиск в файле записывает место, с которого начался.
-        if self.find.grepping() || self.find.asking(&[Ask::Find]) {
+        if self.find.grepping() || self.find.asking(&[PromptKind::Find]) {
             return;
         }
         if let Some(editor) = self.tabs.shown() {
@@ -204,7 +205,7 @@ impl App {
 
     /// Кнопки мыши "назад" и "вперёд", Alt+влево и Alt+вправо: возвращает к прошлому месту
     /// (`backward`) или к тому, с которого вернулись.
-    pub(crate) fn travel(&mut self, backward: bool) {
+    pub(crate) fn go_back_or_forward(&mut self, backward: bool) {
         let here = self
             .tabs
             .get(self.tabs.active)
@@ -212,9 +213,9 @@ impl App {
         let Some((path, cursor)) = self.history.step(backward, here) else {
             return;
         };
-        let how = How {
-            untraced: true,
-            ..How::default()
+        let how = JumpOptions {
+            skip_history: true,
+            ..JumpOptions::default()
         };
         self.go_to(path, Some(cursor), how);
     }
@@ -286,11 +287,11 @@ mod tests {
         let far = read("far.txt");
         let there = (far.path().to_owned(), Cursor { line: 1, column: 0 });
         app.history.back.push(there.clone());
-        app.travel(true);
+        app.go_back_or_forward(true);
         app.show(far);
         assert_eq!(app.history.forward, vec![here.clone()]);
         assert!(app.history.back.is_empty());
-        app.travel(false);
+        app.go_back_or_forward(false);
         assert_eq!(app.tabs.active, 0);
         assert_eq!(app.history.back, vec![there]);
         assert!(app.history.forward.is_empty());
@@ -302,10 +303,10 @@ mod tests {
         let far = read("far.txt");
         let path = far.path().to_owned();
         app.go_aside(path.clone(), Some(Cursor { line: 2, column: 0 }), false);
-        assert!(app.tabs.panes.aside.is_some() && app.history.landing.is_some());
+        assert!(app.tabs.panes.aside.is_some() && app.history.jump_target.is_some());
         // Тот же файл открыт из дерева, пока прежний переход ещё читается.
         app.open_file(path.clone());
-        assert!(app.tabs.panes.aside.is_none() && app.history.landing.is_none());
+        assert!(app.tabs.panes.aside.is_none() && app.history.jump_target.is_none());
         app.show(far);
         assert_eq!(app.tabs.list[app.tabs.active].cursor().line, 0);
         assert!(!app.files.browsing());
@@ -315,12 +316,12 @@ mod tests {
     fn changed_line_hop_is_a_jump_back_and_forth() {
         let (mut app, _events) = with_tab("hop.txt", "a\nb\nc\nd\n");
         let path = app.tabs.list[0].buffer().path().to_owned();
-        app.lang.known_entry(path).changes = std::sync::Arc::new(vec![2]);
-        app.hop(1);
+        app.lang.text_facts_entry(path).changes = std::sync::Arc::new(vec![2]);
+        app.jump_to_change(1);
         assert_eq!(app.tabs.list[0].cursor().line, 2);
-        app.travel(true);
+        app.go_back_or_forward(true);
         assert_eq!(app.tabs.list[0].cursor().line, 0);
-        app.travel(false);
+        app.go_back_or_forward(false);
         assert_eq!(app.tabs.list[0].cursor().line, 2);
     }
 

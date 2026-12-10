@@ -18,7 +18,7 @@
 //! - готовая сборка языкового сервера PHP под x86_64-linux и сверка архива `sha256sum`
 //!   (`PHPANTOM`, `sha256`).
 //!
-//! Что из этого есть на машине и как поставить недостающее - `environment::survey`.
+//! Что из этого есть на машине и как поставить недостающее - `environment::check_environment`.
 //!
 //! Вне модуля, но тоже только Linux: окно и буфер обмена - Wayland (`winit` с
 //! `WindowAttributesExtWayland` в `app.rs`, `smithay-clipboard`, `softbuffer` с фичей

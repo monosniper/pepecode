@@ -26,13 +26,17 @@ impl App {
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
-            LangEvent::Informed(id, info) => {
-                if self.lang.informed(id, info) {
+            LangEvent::HoverReady(id, info) => {
+                if self.lang.hover_ready(id, info) {
                     self.redraw();
                 }
             }
-            LangEvent::Colored(path, revision, colored) => self.colored(path, revision, colored),
-            LangEvent::Parented(file, interface, parent) => self.parented(file, interface, parent),
+            LangEvent::Highlighted(path, revision, colored) => {
+                self.colored(path, revision, colored)
+            }
+            LangEvent::InterfaceFound(file, interface, parent) => {
+                self.interface_found(file, interface, parent)
+            }
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
     }

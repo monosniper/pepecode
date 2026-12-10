@@ -37,7 +37,7 @@ pub(crate) struct Split {
     /// Предпросмотр - таблица: он стоит отдельным островом.
     pub(crate) island: bool,
     /// Две панели редактора: доля левой и раскладывается ли правая; `None` - панель одна.
-    pub(crate) halves: Option<paint::Halves>,
+    pub(crate) halves: Option<paint::PaneSplit>,
     /// Число рядов вкладок другой панели на экране и показан ли в ней файл не с текстом.
     pub(crate) other_rows: usize,
     pub(crate) other_viewer: bool,
@@ -187,7 +187,7 @@ pub(crate) fn other_layout(window: impl Into<Screen>, split: Split) -> Option<pa
         split.other_rows,
         0.0,
         0.0,
-        Some(paint::Halves {
+        Some(paint::PaneSplit {
             right: !halves.right,
             ..halves
         }),

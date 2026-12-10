@@ -88,14 +88,14 @@ impl App {
         }
         .map(|editor| editor.buffer().path().to_owned());
         let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));
-        let pill = behind_path.as_deref().and_then(|path| self.pill_of(path));
+        let pill = behind_path.as_deref().and_then(|path| self.info_pill(path));
         let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
         let chosen = self.preview_chosen();
         let crumbs = (self.split.crumbs)
             .then(|| self.crumbs(self.tabs.active))
             .flatten();
         Scene {
-            gliding,
+            animating: gliding,
             bar,
             drop_zone,
             branch_view,
@@ -118,7 +118,7 @@ impl App {
             animated,
             heading,
             info_at,
-            told,
+            nav_hint: told,
             signature,
             question,
             window_modal,
@@ -127,7 +127,7 @@ impl App {
             from,
             counter,
             shown_decor,
-            behind_decor,
+            other_pane_decor: behind_decor,
             notice,
             pill,
             bar_texts,
@@ -170,7 +170,7 @@ impl App {
             OtherPane {
                 decor: self.decor(&self.tabs.list[*index]),
                 notice: self.notice_of(&path),
-                pill: self.pill_of(&path),
+                pill: self.info_pill(&path),
                 bar: self.bar_texts(&path),
                 crumbs: self
                     .split
@@ -186,19 +186,19 @@ impl App {
     }
 
     /// Граница под указателем или та, что тянут, и подпись ширины рядом с ней.
-    fn grip(&self) -> (Option<(bool, paint::Grip)>, Option<GripTip>) {
+    fn grip(&self) -> (Option<(bool, paint::BorderDrag)>, Option<GripTip>) {
         let grip = match self.mouse.zone() {
-            _ if self.mouse.pane_sizing() => Some((true, paint::Grip::Drag)),
-            _ if self.mouse.resizing() => Some((false, paint::Grip::Drag)),
-            Zone::PaneGrip => Some((true, paint::Grip::Lit)),
-            Zone::Grip => Some((false, paint::Grip::Lit)),
+            _ if self.mouse.pane_sizing() => Some((true, paint::BorderDrag::Drag)),
+            _ if self.mouse.resizing() => Some((false, paint::BorderDrag::Drag)),
+            Zone::PaneGrip => Some((true, paint::BorderDrag::Lit)),
+            Zone::Grip => Some((false, paint::BorderDrag::Lit)),
             _ => None,
         };
         let tip = match grip {
-            Some((true, paint::Grip::Drag)) => self
+            Some((true, paint::BorderDrag::Drag)) => self
                 .left_pane_width()
                 .map(|width| (format!("{width} px"), t(Text::SplitEven).to_owned())),
-            Some((false, paint::Grip::Drag)) => Some((
+            Some((false, paint::BorderDrag::Drag)) => Some((
                 format!("{} px", self.split.panel.round()),
                 Phrase::SplitTo(PANEL_WIDTH).to_string(),
             )),

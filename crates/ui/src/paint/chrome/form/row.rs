@@ -1,11 +1,11 @@
 //! Строка раздела: подпись, пояснение и контрол, выбор клавишами и часть под указателем.
 
 use super::control::{control_edges, segment_edges, value_spot};
-use super::layout::{Frame, Placed, grid};
+use super::layout::{Frame, RowPlacement, grid};
 use super::{CARD_GAP, CONTROL, Control, Field, HAIR, Part, ROW_PAD, Spot};
 use crate::paint::{
     Face, Painter, Rect,
-    kit::{Canvas, Input, Look, Role, Target, blend},
+    kit::{Canvas, FieldState, Input, Role, Target, blend},
     size,
 };
 
@@ -17,7 +17,7 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         frame: Frame,
-        (index, row, top, place): (usize, &Field<A>, f32, &Placed),
+        (index, row, top, place): (usize, &Field<A>, f32, &RowPlacement),
         (picked, part, editing): (bool, Option<Option<Part>>, Option<Input>),
     ) {
         let theme = self.theme;
@@ -147,7 +147,7 @@ impl Painter {
                         caret: None,
                         selection: None,
                     });
-                    let look = Look {
+                    let look = FieldState {
                         id: index,
                         focus: picked,
                         error: false,

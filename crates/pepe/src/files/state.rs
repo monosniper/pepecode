@@ -29,7 +29,7 @@ pub(crate) struct FileOps {
     /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
     pub(super) writing: HashMap<PathBuf, std::time::Instant>,
     /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
-    pub(super) disk: HashMap<PathBuf, crate::files::disk_changes::Disk>,
+    pub(super) disk: HashMap<PathBuf, crate::files::disk_changes::DiskChange>,
     /// Выбранная кнопка вопроса о файле; `None` - основная.
     pub(super) answer_at: Option<usize>,
     /// Скопированное или вырезанное (`true`) в дереве до вставки.
@@ -80,9 +80,9 @@ pub(crate) struct Files {
     /// Клавиши принимает панель файлов, а не редактор.
     pub(super) browsing: bool,
     /// Доезд и инерция прокрутки дерева.
-    pub(super) glide: Scroller,
+    pub(super) scroller: Scroller,
     /// Ширина, с которой спрятанная панель покажется снова.
-    pub(super) kept: f32,
+    pub(super) restore_width: f32,
     /// Строки дерева, нажатые мышью.
     pub(super) drag: Option<TreeDrag>,
     /// Каталоги, которые раскроются, как только появятся в дереве.
@@ -100,8 +100,8 @@ impl Default for Files {
         Self {
             tree: Tree::new(PathBuf::new()),
             browsing: false,
-            glide: Scroller::new(Instant::now()),
-            kept: PANEL_WIDTH,
+            scroller: Scroller::new(Instant::now()),
+            restore_width: PANEL_WIDTH,
             drag: None,
             unfold: HashSet::new(),
             seek: None,
@@ -134,7 +134,7 @@ impl Files {
             watcher.watch(&root);
         }
         self.tree = Tree::new(root);
-        self.glide.stop();
+        self.scroller.stop();
     }
 
     /// Слежка за диском запущена: первым она следит за корнем проекта.
@@ -151,13 +151,13 @@ impl Files {
     /// Ширина, с которой спрятанная панель покажется снова.
     #[cfg(test)]
     pub(crate) fn hidden_width(&self) -> f32 {
-        self.kept
+        self.restore_width
     }
 
     /// Шаг доезда прокрутки дерева в момент `now`; `true` - доезд ещё идёт.
-    pub(crate) fn glide(&mut self, now: Instant, page: f64) -> bool {
+    pub(crate) fn animate_scroll(&mut self, now: Instant, page: f64) -> bool {
         let tree = &mut self.tree;
-        self.glide.glide(now, |lines| tree.scroll(lines, page))
+        self.scroller.animate(now, |lines| tree.scroll(lines, page))
     }
 
     /// Ждущие раскрытия каталоги и путь, к которому прокрутится дерево.
@@ -172,7 +172,7 @@ impl Files {
     }
 
     /// Строка `row` выбирается одна, если она не среди выделенных.
-    pub(crate) fn aim(&mut self, row: usize) {
+    pub(crate) fn select_for_action(&mut self, row: usize) {
         if !self.tree.is_marked(row) {
             self.tree.select(row);
         }

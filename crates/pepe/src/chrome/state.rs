@@ -5,10 +5,10 @@ use winit::dpi::PhysicalPosition;
 
 use crate::chrome::{
     menu::Menu,
-    modal::{Modal, Moving},
+    modal::{Modal, ModalDrag},
     settings::Settings,
     settings_dialog::Setup,
-    toggle_buttons::{Opened, Source},
+    toggle_buttons::{OpenOverlay, Source},
 };
 use crate::editor::pointer::Clicks;
 
@@ -24,13 +24,13 @@ pub(crate) struct Chrome {
     /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
     pub(super) dialog_shift: (f32, f32),
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
-    pub(super) opener: Option<(Source, Opened)>,
+    pub(super) opener: Option<(Source, OpenOverlay)>,
     /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
     pub(super) usages_hidden: u8,
     /// Окошко, которое тянут за шапку, и прошлая точка указателя.
-    pub(super) moving: Option<(Moving, PhysicalPosition<f64>)>,
+    pub(super) moving: Option<(ModalDrag, PhysicalPosition<f64>)>,
     /// Нажатия по шапке окошка: двойное возвращает его на место.
-    pub(super) head_clicks: Clicks<Moving>,
+    pub(super) head_clicks: Clicks<ModalDrag>,
 }
 
 impl Chrome {
@@ -88,7 +88,7 @@ impl Chrome {
     }
 
     /// Запись вкладок ждёт конца записи настроек: обе пишут файл настроек.
-    pub(crate) fn save_after_tuning(&mut self, only: crate::files::save_and_close::Scope) {
+    pub(crate) fn save_after_settings_write(&mut self, only: crate::files::save_and_close::Scope) {
         self.setup.save_after = Some(only);
     }
 
@@ -103,17 +103,17 @@ impl Chrome {
     }
 
     /// Закрылось открытое `closed`: открывшее его место забывается.
-    pub(crate) fn forget_opener(&mut self, closed: Opened) {
+    pub(crate) fn forget_opener(&mut self, closed: OpenOverlay) {
         self.opener.take_if(|(_, opened)| *opened == closed);
     }
 
     #[cfg(test)]
-    pub(crate) fn opener(&self) -> Option<(Source, Opened)> {
+    pub(crate) fn opener(&self) -> Option<(Source, OpenOverlay)> {
         self.opener
     }
 
     #[cfg(test)]
-    pub(crate) fn set_opener(&mut self, source: Source, opened: Opened) {
+    pub(crate) fn set_opener(&mut self, source: Source, opened: OpenOverlay) {
         self.opener = Some((source, opened));
     }
 

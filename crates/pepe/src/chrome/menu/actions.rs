@@ -11,7 +11,7 @@ use crate::paint;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
-    editor::{commands::Follow, layout::layout},
+    editor::{commands::ScrollAfter, layout::layout},
 };
 
 /// Действие меню по правой кнопке.
@@ -207,7 +207,7 @@ impl App {
                     cursor,
                     select: false,
                 },
-                Follow::Stay,
+                ScrollAfter::Stay,
             );
         }
         self.focus(false);
@@ -304,7 +304,7 @@ impl App {
     /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню
     /// у указателя.
     pub(crate) fn recent_menu(&mut self) {
-        let index = match self.mouse.hot() {
+        let index = match self.mouse.hovered_target() {
             paint::Target::Welcome(
                 paint::WelcomeSpot::Recent(index) | paint::WelcomeSpot::Forget(index),
             ) => index,
@@ -354,7 +354,7 @@ impl App {
 
     /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
     pub(crate) fn tree_menu(&mut self) {
-        let paint::Target::Row(row) = self.mouse.hot() else {
+        let paint::Target::Row(row) = self.mouse.hovered_target() else {
             return;
         };
         let Some(node) = self
@@ -368,7 +368,7 @@ impl App {
         };
         let file = !node.dir;
         // Строка среди выделенных оставляет выделение: пункты - о нём.
-        self.files.aim(row);
+        self.files.select_for_action(row);
         self.focus(true);
         let clip = self.file_ops.clipped();
         let actions: Vec<TreeAction> = [
@@ -452,7 +452,7 @@ impl App {
             }
             Kind::Places { .. } => {}
             Kind::Tab(index) => match TabAction::ALL.get(item) {
-                Some(TabAction::Carry) => self.carry(index, None),
+                Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
                 Some(&TabAction::Path(form)) => {
                     let path = self
                         .tabs
@@ -501,13 +501,13 @@ impl App {
                 Some(Action::DocsRaw) => self.show_docs_raw(true),
                 Some(Action::DocsRendered) => self.show_docs_raw(false),
                 Some(Action::SelectNext) => {
-                    self.apply_silently(Command::SelectNext, Follow::Reveal);
+                    self.apply_silently(Command::SelectNext, ScrollAfter::Reveal);
                 }
                 Some(Action::SelectEvery) => {
-                    self.apply_silently(Command::SelectEvery, Follow::Reveal);
+                    self.apply_silently(Command::SelectEvery, ScrollAfter::Reveal);
                 }
                 Some(Action::SingleCaret) => {
-                    self.apply_silently(Command::SingleCaret, Follow::Reveal);
+                    self.apply_silently(Command::SingleCaret, ScrollAfter::Reveal);
                 }
                 Some(Action::Wrap | Action::NoWrap) => self.toggle_wrap(),
                 None => {}
@@ -538,7 +538,7 @@ mod tests {
         action: A,
         of: fn(&Kind) -> Vec<A>,
     ) -> String {
-        let (clipboard, queue) = crate::infra::clipboard::Clipboard::fake();
+        let (clipboard, queue) = crate::infra::clipboard::Clipboard::headless();
         app.clipboard = Some(clipboard);
         open(app);
         let kind = &app.chrome.menu().unwrap().kind;

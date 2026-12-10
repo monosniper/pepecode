@@ -20,9 +20,9 @@ fn quiet<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
 
 /// Вывод `git` с аргументами `arguments` в каталоге `directory` текстом, со сроком `limit`.
 pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
-    let said = process::call("git", &quiet(arguments), Some(directory), None, limit);
+    let output = process::call("git", &quiet(arguments), Some(directory), None, limit);
 
-    said.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
+    output.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
 }
 
 /// Вывод `git` байтами, как `run`.
@@ -286,7 +286,7 @@ impl crate::app::App {
             VcsEvent::Branches(names) => self.branched(names),
             VcsEvent::Heads(head, locals) => self.headed(head, locals),
             VcsEvent::Switched(switched) => self.switched(switched),
-            VcsEvent::Viewed(viewed) => {
+            VcsEvent::ReviewReady(viewed) => {
                 self.review.viewed();
                 match viewed {
                     Ok((root, base, label)) => {
@@ -296,13 +296,13 @@ impl crate::app::App {
                     Err(error) => self.fail(error),
                 }
             }
-            VcsEvent::Step(step) => {
+            VcsEvent::ReviewStep(step) => {
                 self.review.step(step);
                 self.redraw();
             }
-            VcsEvent::Blamed(path, asked, lines) => self.blamed(path, asked, lines),
-            VcsEvent::Changed(path, lines) => self.marked(path, lines),
-            VcsEvent::Reviewed(hits) => self.reviewed(hits),
+            VcsEvent::BlameReady(path, asked, lines) => self.blame_ready(path, asked, lines),
+            VcsEvent::ReviewChangedLines(path, lines) => self.marked(path, lines),
+            VcsEvent::ReviewFiles(hits) => self.reviewed(hits),
         }
     }
 }

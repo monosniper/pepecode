@@ -8,7 +8,7 @@ use crate::paint::kit::Area;
 
 /// Место части экрана: где строка раздела и что в ней.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Placed {
+pub(super) struct RowPlacement {
     /// Сдвиг от левого края содержимого.
     pub(super) left: f32,
     pub(super) width: f32,
@@ -85,7 +85,7 @@ pub(super) fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32
 }
 
 /// Места строк `rows` в содержимом шириной `column` от его верха и высота всего содержимого.
-pub(super) fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<Placed>, f32) {
+pub(super) fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<RowPlacement>, f32) {
     let mut top = BODY_TOP * scale;
     let mut placed = Vec::with_capacity(rows.len());
     let (per, tile) = tiles(column, scale);
@@ -99,7 +99,7 @@ pub(super) fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<Placed
             }
             let at = index - run.0;
             let line = (at / per) as f32;
-            let place = Placed {
+            let place = RowPlacement {
                 left: (at % per) as f32 * (tile + TILE_GAP.0 * scale),
                 width: tile,
                 top: run.1 + line * (TILE + TILE_GAP.1) * scale,
@@ -135,7 +135,7 @@ pub(super) fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<Placed
             true => column.min(COLUMN * scale),
             false => column,
         };
-        placed.push(Placed {
+        placed.push(RowPlacement {
             left: 0.0,
             width,
             top,

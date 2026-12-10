@@ -24,11 +24,11 @@ fn icons_in(list: &[Drawn], place: &Place) -> Vec<Icon> {
 #[test]
 fn search_switches_show_their_state_and_the_replace_row_holds_its_field_and_buttons() {
     let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "foo foo\n");
-    app.ask_replace(crate::search::prompt::Ask::Find);
-    app.switch(paint::Switch::Case);
+    app.ask_replace(crate::search::prompt::PromptKind::Find);
+    app.switch(paint::SearchToggle::Case);
     let (_, list) = frame(&mut app);
-    let case = hit(&app, Target::Switch(paint::Switch::Case));
-    let word = hit(&app, Target::Switch(paint::Switch::Word));
+    let case = hit(&app, Target::Switch(paint::SearchToggle::Case));
+    let word = hit(&app, Target::Switch(paint::SearchToggle::Word));
     assert_eq!(icons_in(&list, &case), [Icon::MatchCase]);
     assert_eq!(icons_in(&list, &word), [Icon::WholeWord]);
     // Включённый переключатель - на подложке, выключенный - без неё.
@@ -50,7 +50,7 @@ fn search_switches_show_their_state_and_the_replace_row_holds_its_field_and_butt
 #[test]
 fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     let (_dir, mut app, events) = project(1400, &["a.rs"], &[], "let x = run(1);\n");
-    app.ask_replace(crate::search::prompt::Ask::Grep);
+    app.ask_replace(crate::search::prompt::PromptKind::Grep);
     let prompt = app.find.prompt_mut().unwrap();
     prompt.field.set("run".into());
     prompt.replace.as_mut().unwrap().set("go".into());
@@ -58,11 +58,11 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     app.grep_due();
     let (id, found) = loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Search(SearchEvent::Grepped(id, found)) => break (id, found),
+            Event::Search(SearchEvent::ProjectSearchDone(id, found)) => break (id, found),
             _ => continue,
         }
     };
-    app.grepped(id, found);
+    app.search_done(id, found);
     let (_, list) = frame(&mut app);
     let check = hit(&app, Target::Check(0));
     assert_eq!(icons_in(&list, &check), [Icon::Check]);
@@ -77,7 +77,7 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
 #[test]
 fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_back() {
     let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "foo\nbar\n");
-    app.ask(crate::search::prompt::Ask::Find);
+    app.ask(crate::search::prompt::PromptKind::Find);
     let ringed = |app: &mut App| {
         let (_, list) = frame(app);
         let (field, accent) = (hit(app, Target::Field(0)), color(app, "accent"));
@@ -92,7 +92,7 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
     app.click();
     assert!(app.find.prompt().is_some() && !app.find.typing());
     assert!(!ringed(&mut app));
-    app.ask(crate::search::prompt::Ask::Find);
+    app.ask(crate::search::prompt::PromptKind::Find);
     assert!(app.find.typing());
     assert!(ringed(&mut app));
 }

@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use crate::text::{self, Phrase, t};
 use crate::{
     infra::{
-        answers::{Answers, Asking},
+        answers::{Answers, PendingQuestion},
         process::{call, tool},
         proxy::Proxy,
     },
@@ -68,7 +68,7 @@ pub struct Server {
     /// Ответы на прошлые вопросы, вопросы в ожидании свежего ответа и файлы, правленные
     /// с открытия: их закрытие возвращает серверу текст с диска.
     answers: Answers<Value>,
-    asking: HashMap<u64, Asking>,
+    asking: HashMap<u64, PendingQuestion>,
     edited: HashSet<PathBuf>,
     /// Отправитель ответов из кэша: они идут тем же путём, что и ответы сервера.
     proxy: Proxy<(u64, Option<Value>)>,
@@ -190,7 +190,7 @@ impl Server {
 
     /// Отправляет уведомление: ответа на него нет.
     pub fn notify(&mut self, method: &str, params: Value, text: Text) {
-        self.told(method, &params);
+        self.notification_sent(method, &params);
         self.send(
             json!({"jsonrpc": "2.0", "method": method, "params": params}),
             text,
@@ -336,8 +336,8 @@ fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
         ];
         let packages = ["typescript-language-server", "typescript"].map(OsStr::new);
         let install: Vec<&OsStr> = install.into_iter().chain(packages).collect();
-        call("env", &install, None, None, INSTALL).map_err(|said| {
-            let last = said
+        call("env", &install, None, None, INSTALL).map_err(|output| {
+            let last = output
                 .trim()
                 .lines()
                 .last()

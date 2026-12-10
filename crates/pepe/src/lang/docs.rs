@@ -1,4 +1,4 @@
-//! Докблоки в файлах чужих библиотек (`pepe_core::foreign`) PHP, JavaScript и TypeScript
+//! Докблоки в файлах чужих библиотек (`pepe_core::is_outside_project`) PHP, JavaScript и TypeScript
 //! показываются оформленными: блок - высокая строка свёртки (`Command::Tall`) в столько рядов,
 //! сколько занимает его отрисовка при ширине области. Щелчок по блоку или его знаку
 //! переключает вид блока, пункт меню - всего файла; правка и курсор внутри блока
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pepe_core::{Buffer, Command, Editor};
 
-use crate::{app::App, editor::commands::Follow};
+use crate::{app::App, editor::commands::ScrollAfter};
 use crate::{
     lang::{docblock, syntax::Language},
     paint,
@@ -65,8 +65,10 @@ impl App {
             Language::TypeScript,
             Language::Tsx,
         ];
-        let library =
-            pepe_core::foreign(self.tabs[index].buffer().path(), self.files.tree().root());
+        let library = pepe_core::is_outside_project(
+            self.tabs[index].buffer().path(),
+            self.files.tree().root(),
+        );
 
         library && (self.language(index)).is_some_and(|language| languages.contains(&language))
     }
@@ -81,7 +83,10 @@ impl App {
         let zoom = self.chrome.settings().code_zoom().to_bits();
         let editor = &mut self.tabs[index];
         let revision = editor.buffer().revision();
-        let known = self.lang.known.entry(editor.buffer().path().to_owned());
+        let known = self
+            .lang
+            .text_facts
+            .entry(editor.buffer().path().to_owned());
         let docs = &mut known.or_default().docs;
         if docs.revision != Some(revision) {
             docs.blocks = Arc::new(blocks(editor.buffer()));
@@ -112,7 +117,7 @@ impl App {
             return;
         };
         let Some(docs) =
-            (self.lang.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+            (self.lang.text_facts.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
         else {
             return;
         };
@@ -132,13 +137,13 @@ impl App {
                 rows: self.painter.doc_rows(editor, &block, width, scale),
             },
         };
-        self.apply_silently(command, Follow::Stay);
+        self.apply_silently(command, ScrollAfter::Stay);
     }
 
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
     pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
         let editor = self.tabs.shown()?;
-        let docs = &self.lang.known.get(editor.buffer().path())?.docs;
+        let docs = &self.lang.text_facts.get(editor.buffer().path())?.docs;
 
         (self.documented(self.tabs.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
     }
@@ -149,7 +154,7 @@ impl App {
             return;
         };
         let Some(docs) =
-            (self.lang.known.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
+            (self.lang.text_facts.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
         else {
             return;
         };
@@ -174,7 +179,7 @@ mod tests {
     use super::*;
     use crate::{
         app::tests::{text, with_tab},
-        lang::code_nav::Goal,
+        lang::code_nav::LinkTarget,
     };
 
     const SOURCE: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
@@ -200,7 +205,7 @@ mod tests {
         assert!(rendered(&app));
         assert_eq!(app.docs_shown_raw(), Some(false));
         assert!(
-            app.lang.known[app.tabs[0].buffer().path()].docs.blocks[0]
+            app.lang.text_facts[app.tabs[0].buffer().path()].docs.blocks[0]
                 .text
                 .contains("| Параметры: | `int $a` \u{2013} первый |")
         );
@@ -235,7 +240,7 @@ mod tests {
                 cursor: inside,
                 select: false,
             },
-            Follow::Reveal,
+            ScrollAfter::Reveal,
         );
         assert!(!rendered(&app));
         app.lay_docs(0, 600, 1.0);
@@ -248,14 +253,14 @@ mod tests {
                 cursor: head,
                 select: false,
             },
-            Follow::Reveal,
+            ScrollAfter::Reveal,
         );
         assert!(rendered(&app));
-        app.apply_silently(Command::Type("x".into()), Follow::Reveal);
+        app.apply_silently(Command::Type("x".into()), ScrollAfter::Reveal);
         assert!(!rendered(&app));
         assert!(text(&app).contains("x    /**"));
         // Курсор проходит оформленный блок одним шагом.
-        app.apply_silently(Command::Undo, Follow::Reveal);
+        app.apply_silently(Command::Undo, ScrollAfter::Reveal);
         app.toggle_doc(3);
         let above = Cursor { line: 2, column: 0 };
         app.apply_silently(
@@ -263,14 +268,14 @@ mod tests {
                 cursor: above,
                 select: false,
             },
-            Follow::Reveal,
+            ScrollAfter::Reveal,
         );
         let step = || Command::Move {
             motion: Motion::Lines(1),
             select: false,
         };
-        app.apply_silently(step(), Follow::Reveal);
-        app.apply_silently(step(), Follow::Reveal);
+        app.apply_silently(step(), ScrollAfter::Reveal);
+        app.apply_silently(step(), ScrollAfter::Reveal);
         assert_eq!(app.tabs[0].cursor().line, 8);
         assert!(rendered(&app));
     }
@@ -283,11 +288,11 @@ mod tests {
         app.files
             .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         app.lay_docs(0, 600, 1.0);
-        let block = app.lang.known[app.tabs[0].buffer().path()].docs.blocks[0].clone();
+        let block = app.lang.text_facts[app.tabs[0].buffer().path()].docs.blocks[0].clone();
         let editor = &app.tabs[0];
-        let decor = paint::Decor {
+        let decor = paint::TextDecorations {
             docs: Arc::new(vec![block]),
-            ..paint::Decor::default()
+            ..paint::TextDecorations::default()
         };
         let (width, height) = (600, 400);
         let mut pixels = vec![0u32; width * height];
@@ -300,13 +305,16 @@ mod tests {
         app.painter.begin();
         let canvas = &mut paint::Canvas::new(&mut pixels, width, area);
         (app.painter).pane(canvas, 1.0, (Some(editor), &decor, None, None), false);
-        assert_eq!(app.link_goal(0), Some(Goal::Page("https://x.y".into())));
+        assert_eq!(
+            app.link_goal(0),
+            Some(LinkTarget::Page("https://x.y".into()))
+        );
         // Имя кода - вопрос об определении в месте имени в тексте блока, курсор и блок на месте.
         let make = Cursor {
             line: 6,
             column: 21,
         };
-        assert_eq!(app.link_goal(1), Some(Goal::Code(make)));
+        assert_eq!(app.link_goal(1), Some(LinkTarget::Code(make)));
         let php = Language::Php.module();
         let command: crate::lsp::Program = vec!["cat".into()];
         app.lsp.provide(php, command.clone());
@@ -356,10 +364,10 @@ mod tests {
             let body = text.split_once('\n').map_or("", |(_, body)| body);
             let mut colors = crate::lang::syntax::snippet_colors(Language::Php, body);
             colors.insert(0, Default::default());
-            let decor = paint::Decor {
+            let decor = paint::TextDecorations {
                 docs: Arc::new(found),
                 tints: Some(Arc::new(colors)),
-                ..paint::Decor::default()
+                ..paint::TextDecorations::default()
             };
             let mut part = vec![0u32; width * height];
             let area = paint::Area {

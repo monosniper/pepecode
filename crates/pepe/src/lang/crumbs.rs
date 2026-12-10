@@ -69,7 +69,7 @@ pub(crate) fn path(symbols: &[Symbol], cursor: Cursor) -> Vec<&Symbol> {
 }
 
 /// Структура файлов от серверов: номер текста, о котором ответ, и части.
-pub(crate) type Known = (u64, Arc<Vec<Symbol>>);
+pub(crate) type FileSymbols = (u64, Arc<Vec<Symbol>>);
 
 impl App {
     /// Ответ сервера о структуре файла `file` с номером текста `revision`; ответ о тексте,
@@ -95,7 +95,7 @@ impl App {
         let language = self.language(index);
 
         editor.buffer().is_supported()
-            && language.is_some_and(|language| self.lsp.gives_symbols(language))
+            && language.is_some_and(|language| self.lsp.provides_symbols(language))
     }
 
     /// Крошки вкладки `index`: имена частей у её курсора от внешней; `None` - крошек нет.

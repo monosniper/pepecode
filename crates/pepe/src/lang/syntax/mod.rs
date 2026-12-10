@@ -20,7 +20,7 @@ mod structure;
 use own::{po, twig};
 pub use pepe_ui::syntax::{Class, Colors, Contracts, Place, Span};
 pub use structure::{Folds, declared};
-use structure::{Starts, contracts, folds, heirs, parts};
+use structure::{LineStarts, contracts, folds, implemented_methods, parts};
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
@@ -381,29 +381,29 @@ type Grammars = HashMap<Language, Result<Grammar, String>>;
 
 /// Место в тексте: строка и символ в ней.
 /// Итог разбора текста для окна.
-pub struct Parsed {
+pub struct ParseResult {
     pub colors: Colors,
     pub folds: Folds,
     pub contracts: Contracts,
-    pub heirs: Heirs,
+    pub implemented_methods: ImplementedMethods,
 }
 
 /// Метод класса, объявившего, что реализует интерфейс (трейт): место и имя метода, место и
 /// имя интерфейса. Какой метод интерфейса реализован, выясняет окно: по одной записи на каждую
 /// пару метода и интерфейса класса.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Heir {
+pub struct ImplementedMethod {
     pub method: Place,
     pub method_name: String,
     pub interface: Place,
     pub interface_name: String,
 }
 
-pub type Heirs = Vec<Heir>;
+pub type ImplementedMethods = Vec<ImplementedMethod>;
 
 /// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
 /// JavaScript в `<script>` и CSS в `<style>`.
-fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Parsed, String> {
+fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<ParseResult, String> {
     // Markdown размечается своим разборщиком: у его грамматики tree-sitter два вложенных
     // разбора, а подсветке хватает разметки CommonMark.
     let own = match language {
@@ -412,16 +412,16 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
         _ => None,
     };
     if let Some(classes) = own {
-        return Ok(Parsed {
+        return Ok(ParseResult {
             colors: lines(text)
                 .map(|line| spans(&classes[line]).into())
                 .collect(),
             folds: Vec::new(),
             contracts: Vec::new(),
-            heirs: Vec::new(),
+            implemented_methods: Vec::new(),
         });
     }
-    let starts = Starts::new(text);
+    let starts = LineStarts::new(text);
     let mut classes = vec![None; text.len()];
     // Грамматика, которая не готовится, - ошибка только в первый раз: дальше текст без цветов.
     let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
@@ -454,7 +454,7 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
     let heirs = tree
         .as_ref()
         .filter(|_| interfaces)
-        .map_or(Vec::new(), |tree| heirs(tree, text, &starts));
+        .map_or(Vec::new(), |tree| implemented_methods(tree, text, &starts));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
     let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
         let tree = match ranges.is_empty() {
@@ -492,13 +492,13 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
         twig(text, &mut classes);
     }
 
-    Ok(Parsed {
+    Ok(ParseResult {
         colors: lines(text)
             .map(|line| spans(&classes[line]).into())
             .collect(),
         folds: found,
         contracts: declared,
-        heirs,
+        implemented_methods: heirs,
     })
 }
 
@@ -538,7 +538,7 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
 
 /// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
 /// путём, номером разобранного текста и цветами; грамматика языка готовится при первом его файле.
-pub fn start(proxy: Proxy<(PathBuf, u64, Result<Parsed, String>)>) -> Sender<Request> {
+pub fn start(proxy: Proxy<(PathBuf, u64, Result<ParseResult, String>)>) -> Sender<Request> {
     let mut grammars = HashMap::new();
     let same = |one: &Request, other: &Request| one.text.path() == other.text.path();
 
@@ -844,8 +844,8 @@ mod tests {
         let php = "<?php\nclass A extends B implements Ns\\\\One, Two\n{\n    public function go(): void {}\n}\n";
         let heirs = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
             .unwrap()
-            .heirs;
-        let flat = |heir: &Heir| {
+            .implemented_methods;
+        let flat = |heir: &ImplementedMethod| {
             (
                 heir.method.line,
                 heir.method.column,
@@ -867,7 +867,7 @@ mod tests {
         let rust = "impl Tr for S {\n    fn a(&self) {}\n}\nimpl S {\n    fn b() {}\n}\n";
         let heirs = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes())
             .unwrap()
-            .heirs;
+            .implemented_methods;
         let names: Vec<_> = heirs.iter().map(flat).collect();
         assert_eq!(names, [(1, 7, "a".to_owned(), 0, 5, "Tr".to_owned())]);
     }

@@ -4,7 +4,7 @@
 use super::grep::{GrepFrame, GrepView, HEAD};
 use crate::paint::{
     Face, Painter, Rect,
-    kit::{Canvas, Fill, FindButton, Icon, Look, Size, Solid, Target},
+    kit::{Canvas, FieldState, Fill, FindButton, Icon, Size, Solid, Target},
     size,
 };
 use crate::text::{Text, t};
@@ -41,7 +41,7 @@ impl Painter {
             spot.rect.width -= cut;
             spot.text.1 = (spot.text.1 - cut).max(0.0);
         }
-        let look = Look {
+        let look = FieldState {
             id: 0,
             focus: view.focus && !view.on_replace,
             error: false,
@@ -82,7 +82,7 @@ impl Painter {
             ),
             ..spot
         };
-        let look = Look {
+        let look = FieldState {
             id: 1,
             focus: view.focus && view.on_replace,
             error: false,

@@ -29,7 +29,7 @@ use crate::{
 /// Начало имени копии правленого текста рядом с файлом: слежка за диском её пропускает.
 pub const COPY: &str = ".pepe-check-";
 /// Пауза после правки, после которой показанный файл проверяется.
-const SETTLE: Duration = Duration::from_millis(800);
+const EDIT_PAUSE: Duration = Duration::from_millis(800);
 /// Срок одной команды проверки.
 const LIMIT: Duration = Duration::from_secs(120);
 /// Сколько файлов уходит одной команде проверки.
@@ -55,7 +55,7 @@ pub(crate) struct Job {
 
 /// Итог проверки: замечания файлов, у которых они есть, множество всех проверенных файлов,
 /// проверка ли это всей области и номер поколения.
-pub struct Checked {
+pub struct CheckResults {
     pub found: Vec<(PathBuf, Vec<Problem>)>,
     pub checked: HashSet<PathBuf>,
     pub whole: bool,
@@ -126,8 +126,8 @@ impl App {
     /// Замечания проверок пришли: у каждого проверенного файла они заменяют прежние, если
     /// этот итог не старше уже показанного для файла. Итог проверки всей области снимает
     /// замечания с файлов, которые из неё выпали, кроме открытых во вкладках.
-    pub(crate) fn checked(&mut self, checked: Checked) {
-        let Checked {
+    pub(crate) fn checked(&mut self, checked: CheckResults) {
+        let CheckResults {
             found,
             checked,
             whole,
@@ -231,7 +231,7 @@ fn worker(proxy: Proxy) -> Sender<Job> {
 }
 
 /// Прогоняет задание: файлы области (у проверки всей области) и файлы задания.
-fn inspect_job(job: Job) -> Checked {
+fn inspect_job(job: Job) -> CheckResults {
     let Job {
         root,
         checks,
@@ -249,7 +249,7 @@ fn inspect_job(job: Job) -> Checked {
     }
     let (found, checked) = inspect(&root, &checks, targets, lines_only);
 
-    Checked {
+    CheckResults {
         found,
         checked,
         whole,
@@ -420,7 +420,7 @@ fn changed_lines(root: &Path, file: &Path, text: &str) -> Option<HashSet<usize>>
     // Различия - код выхода 1, вывод тот же.
     let diff = process::run("git", &diff, None, None, LOCAL);
     let _ = fs::remove_dir_all(&place);
-    let diff = diff.ok()?.said;
+    let diff = diff.ok()?.output;
 
     let count = crate::lang::syntax::lines(text.as_bytes()).count();
 
@@ -447,7 +447,7 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
         return Vec::new();
     };
 
-    (ran.said.lines().chain(ran.failed.lines()))
+    (ran.output.lines().chain(ran.failed.lines()))
         .filter_map(|line| parse(root, line))
         .take(crate::lang::problems::PROBLEMS)
         .collect()
@@ -491,15 +491,15 @@ pub(crate) struct Checks {
 
 impl Checks {
     /// Отодвигает срок проверки файла `path` с каждой правкой, если его берёт хоть одна
-    /// проверка; наступивший срок заберёт `ripe`.
+    /// проверка; наступивший срок заберёт `take_due`.
     pub(crate) fn soon(&mut self, checks: &[Check], path: &Path, now: Instant) {
         if checks.iter().any(|check| fits(check, path)) {
-            self.due.insert(path.to_owned(), now + SETTLE);
+            self.due.insert(path.to_owned(), now + EDIT_PAUSE);
         }
     }
 
     /// Забирает файлы с наступившим сроком; возвращает их и ближайший оставшийся срок.
-    pub(crate) fn ripe(&mut self, now: Instant) -> (Vec<PathBuf>, Option<Instant>) {
+    pub(crate) fn take_due(&mut self, now: Instant) -> (Vec<PathBuf>, Option<Instant>) {
         let ripe: Vec<PathBuf> = (self.due.iter())
             .filter(|&(_, &at)| at <= now)
             .map(|(path, _)| path.clone())
@@ -529,7 +529,7 @@ mod tests {
             .checks
             .seen
             .extend([(gone.clone(), 1), (later.clone(), 5)]);
-        app.checked(Checked {
+        app.checked(CheckResults {
             found: Vec::new(),
             checked: HashSet::from([kept.clone()]),
             whole: true,
@@ -549,13 +549,13 @@ mod tests {
         let mut checks = Checks::default();
         let start = Instant::now();
         checks.soon(std::slice::from_ref(&check), Path::new("/p/a.yml"), start);
-        checks.soon(&[check], Path::new("/p/b.yml"), start + SETTLE / 2);
+        checks.soon(&[check], Path::new("/p/b.yml"), start + EDIT_PAUSE / 2);
         checks.soon(&[], Path::new("/p/c.yml"), start);
         assert_eq!(checks.due.len(), 2);
-        let (ripe, next) = checks.ripe(start + SETTLE);
+        let (ripe, next) = checks.take_due(start + EDIT_PAUSE);
         assert_eq!(ripe, [PathBuf::from("/p/a.yml")]);
-        assert_eq!(next, Some(start + SETTLE + SETTLE / 2));
-        let (ripe, next) = checks.ripe(start + SETTLE * 2);
+        assert_eq!(next, Some(start + EDIT_PAUSE + EDIT_PAUSE / 2));
+        let (ripe, next) = checks.take_due(start + EDIT_PAUSE * 2);
         assert_eq!((ripe.len(), next), (1, None));
     }
 

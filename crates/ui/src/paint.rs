@@ -34,8 +34,8 @@ pub(crate) use chrome::title::title_height;
 pub use chrome::title::{Button, Heading};
 pub use chrome::welcome::welcome_fit;
 pub(crate) use editor::crumbs::CRUMBS;
-pub use editor::layout::{Grip, Halves, Layout, layout, pane_gap, panel_gap, panel_width};
-pub use editor::popup::{Look, POPUP_ROWS, PopRow, PopupSpot, PopupView, Sign};
+pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_gap, panel_width};
+pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};
 pub use editor::tabs::{TAB_ROWS, tab_row_top};
 pub use editor::text::cursor_column;
@@ -44,17 +44,17 @@ pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_he
 pub(crate) use glyphs::Font;
 use glyphs::{draw, draw_slanted, draw_tinted, shape, shape_font, shape_with};
 pub use kit::{
-    Aim, Area, BarButton, Canvas, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input, Size,
-    Switch, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
+    Area, BarButton, Canvas, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input, PointerHit,
+    SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
-pub(crate) use kit::{Layer, blend, wave};
+pub(crate) use kit::{Layer, blend, squiggle};
 pub use lang::doc::DocBlock;
 pub use lang::info::{InfoRow, Link};
 pub use search::findbar::FindView;
 pub use search::finder::{FileRow, FilesView, GrepRow, GrepView};
 pub use vcs::branches::{BranchLine, BranchesView};
 pub use viewers::archive::{ArchiveSheet, archive_rows};
-pub use viewers::image::{Shot, Zoom, fit_zoom};
+pub use viewers::image::{ImageView, Zoom, fit_zoom};
 pub use viewers::markdown::MarkdownSpot;
 pub use viewers::pdf::{PdfPages, PdfStrip};
 pub(crate) use viewers::viewer::VIEW_BAR;
@@ -237,7 +237,7 @@ const NOTE_MIN: f32 = 12.0;
 /// Оформление текста файла по его состоянию: цвета подсветки, вхождения поиска, знаки свёртки
 /// и интерфейсов, ссылка, замечания, подпись строки и изменённые строки.
 #[derive(Clone, Default)]
-pub struct Decor {
+pub struct TextDecorations {
     pub tints: Option<Arc<Colors>>,
     /// Семантические токены сервера поверх `tints`: накладываются на рисуемые строки.
     pub tokens: Option<Arc<[crate::semantic::Token]>>,
@@ -248,7 +248,7 @@ pub struct Decor {
     /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
     pub contracts: Arc<crate::syntax::Contracts>,
     /// Строки методов, реализующих метод интерфейса: у них знак перехода к нему.
-    pub ups: Arc<Vec<usize>>,
+    pub interface_mark_lines: Arc<Vec<usize>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     pub link: Option<(usize, usize, usize)>,
     /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
@@ -281,13 +281,13 @@ pub struct Painter {
     /// Видимые строки файла по индексу строки.
     rows: HashMap<(usize, usize), Row>,
     /// Для чего разложены `rows`.
-    rows_for: LaidFor,
+    rows_for: LayoutKey,
     /// Свои разложенные строки и их ключ у редактора предпросмотра поиска по проекту: он
     /// рисуется в том же кадре, что редактор под окошком.
-    peek_rows: (HashMap<(usize, usize), Row>, LaidFor),
+    peek_rows: (HashMap<(usize, usize), Row>, LayoutKey),
     /// Разложенные строки и их ключ у другой панели редактора: попадание указателя считается
     /// по `rows` панели с клавишами.
-    other_rows: (HashMap<(usize, usize), Row>, LaidFor),
+    other_rows: (HashMap<(usize, usize), Row>, LayoutKey),
     /// `rows` разложены для правой панели.
     rows_right: bool,
     /// Масштаб и ширина символа при нём.
@@ -320,7 +320,7 @@ pub struct Painter {
     /// Нарисованная область картинки.
     scaled: viewers::image::Scaled,
     /// Маски теней по их ключу.
-    shadows: Vec<(ShadowKey, kit::Mask)>,
+    shadows: Vec<(ShadowKey, kit::ShadowMask)>,
     /// Нажимаемые ссылки кадра по порядку (`Target::Link`): описания подсказки о слове и
     /// оформленных докблоков.
     links: Vec<Link>,
@@ -328,13 +328,13 @@ pub struct Painter {
 
 /// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
 /// ли тема.
-type ShadowKey = ((u32, usize, u32), kit::Lift, f32, bool);
+type ShadowKey = ((u32, usize, u32), kit::Elevation, f32, bool);
 
 /// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
 /// строки. По ширине символа из ключа поиск места под точкой сходится с разложенным.
-type LaidFor = (usize, f32, usize, f32);
+type LayoutKey = (usize, f32, usize, f32);
 
-struct Laid {
+struct LaidOutLines {
     glyphs: Vec<LayoutGlyph>,
     /// Расстояние от верха строки до базовой линии.
     baseline: f32,
@@ -388,7 +388,12 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        (editor, decor, shot, notice): (Option<&Editor>, &Decor, Option<Shot>, Option<&Notice>),
+        (editor, decor, shot, notice): (
+            Option<&Editor>,
+            &TextDecorations,
+            Option<ImageView>,
+            Option<&Notice>,
+        ),
         caret: bool,
     ) {
         self.labels.next_frame();
@@ -424,7 +429,12 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        parts: (Option<&Editor>, &Decor, Option<Shot>, Option<&Notice>),
+        parts: (
+            Option<&Editor>,
+            &TextDecorations,
+            Option<ImageView>,
+            Option<&Notice>,
+        ),
     ) {
         let hover = std::mem::replace(&mut self.hover, Target::Nothing);
         self.swap_other();
@@ -441,7 +451,7 @@ impl Painter {
     }
 
     /// Рисуемое дальше не оставляет мест в карте кадра (`true`): оно о другой панели.
-    pub fn mute(&mut self, mute: bool) {
+    pub fn set_hits_muted(&mut self, mute: bool) {
         self.mute = mute;
     }
 
@@ -462,7 +472,7 @@ impl Painter {
 
     /// Цвет волны под именем `path` по худшему замечанию: ошибка - красный, одни
     /// предупреждения - жёлтый; у каталога (`dir`) - по файлам внутри. Без замечаний - `None`.
-    fn wave_color(&self, path: &std::path::Path, dir: bool) -> Option<u32> {
+    fn squiggle_color(&self, path: &std::path::Path, dir: bool) -> Option<u32> {
         // Пути по порядку: файлы каталога идут подряд сразу за ним.
         let first = self
             .flagged
@@ -611,7 +621,7 @@ pub(super) mod tests {
             (path("/p/a/y.php"), true),
             (path("/p/b/z.php"), false),
         ]));
-        let color = |file: &str, dir| painter.wave_color(std::path::Path::new(file), dir);
+        let color = |file: &str, dir| painter.squiggle_color(std::path::Path::new(file), dir);
         let theme = painter.theme;
         assert_eq!(color("/p/a/x.php", false), Some(theme.warning));
         assert_eq!(color("/p/a/y.php", false), Some(theme.error));
@@ -643,7 +653,12 @@ pub(super) mod tests {
             detail: "1 Б".into(),
         };
         let mut painter = Painter::new();
-        let parts = (Some(&editor), &Decor::default(), None, Some(&notice));
+        let parts = (
+            Some(&editor),
+            &TextDecorations::default(),
+            None,
+            Some(&notice),
+        );
         painter.pane(&mut canvas, 1.0, parts, true);
 
         // Номеров строк и курсора нет: верх и левый край пусты, надпись - посередине.

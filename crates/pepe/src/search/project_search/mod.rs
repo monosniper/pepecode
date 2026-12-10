@@ -21,21 +21,21 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
     editor::pointer::Clicks,
-    search::prompt::Ask,
+    search::prompt::PromptKind,
 };
 
 mod peek;
 mod replace;
 mod scan;
 
-pub(crate) use peek::Peek;
-pub use replace::Replaced;
+pub(crate) use peek::PreviewTab;
+pub use replace::ReplaceResult;
 use scan::{guess, search, tint};
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
 /// Пауза после набранной буквы: поиск начинается, когда набор затих.
-const SETTLE: Duration = Duration::from_millis(120);
+const TYPING_PAUSE: Duration = Duration::from_millis(120);
 /// Сколько знаков строки вокруг найденного остаётся в списке.
 const AROUND: usize = 200;
 /// Файл крупнее этого не просматривается.
@@ -60,7 +60,7 @@ pub struct Line {
 /// Найденное поиском: искомое с переключателями, строки, было ли их больше и близкое имя из
 /// проекта, если не нашлось ничего.
 #[derive(Clone, PartialEq)]
-pub struct Searched {
+pub struct SearchResults {
     pub(crate) query: String,
     pub(crate) flags: Flags,
     pub(crate) lines: Arc<[Line]>,
@@ -90,7 +90,7 @@ pub(crate) struct Grep {
     /// Список мог устареть: диск менялся после поиска.
     stale: bool,
     /// Найденное прошлыми поисками (общий кэш ответов): сбрасывается изменениями на диске.
-    searches: crate::infra::answers::Shared<Searched>,
+    searches: crate::infra::answers::Shared<SearchResults>,
     /// Нажатия на строку списка: второе на ту же строку подряд открывает её.
     clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
@@ -98,7 +98,7 @@ pub(crate) struct Grep {
     /// Срок, когда затих набор и поиск искомого `pending` начинается.
     pub(crate) due: Option<Instant>,
     /// Предпросмотр, пока окошко открыто.
-    pub(crate) peek: Option<Peek>,
+    pub(crate) peek: Option<PreviewTab>,
     /// Файлы, открытые предпросмотром и ещё читающиеся: вкладкой встанет только тот, что к
     /// приходу ещё показан предпросмотром.
     pub(crate) loading: HashSet<PathBuf>,
@@ -227,7 +227,7 @@ impl App {
     /// досталось окошку.
     pub(crate) fn grep_click(&mut self) -> bool {
         let entries = self.find.grep.entries();
-        let at = match self.mouse.hot() {
+        let at = match self.mouse.hovered_target() {
             Target::Line(row) => Some(Some(row)),
             _ if self.mouse.zone() == Zone::Float => Some(None),
             _ => None,
@@ -240,7 +240,7 @@ impl App {
             })
         });
         match at {
-            _ if self.mouse.hot() == Target::Peek => return self.peek_click(),
+            _ if self.mouse.hovered_target() == Target::Peek => return self.peek_click(),
             // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
             Some(Some(_)) if self.find.grep.lines.is_empty() && self.find.grep.guess.is_some() => {
                 self.take_guess();
@@ -276,7 +276,7 @@ impl App {
     /// Текст окошка или переключатели изменились: после паузы набора ищется заново.
     pub(crate) fn grep(&mut self) {
         let Some(text) = (self.find.prompt.as_ref())
-            .filter(|prompt| prompt.ask == Ask::Grep)
+            .filter(|prompt| prompt.ask == PromptKind::Grep)
             .map(|prompt| prompt.field.text.clone())
         else {
             return;
@@ -305,7 +305,7 @@ impl App {
         grep.scroll.reset();
         grep.busy = true;
         grep.pending = (text, flags);
-        grep.due = Some(Instant::now() + SETTLE);
+        grep.due = Some(Instant::now() + TYPING_PAUSE);
         self.redraw();
     }
 
@@ -351,7 +351,7 @@ impl App {
                 }
                 tint(&mut lines, &enabled);
 
-                Some(Searched {
+                Some(SearchResults {
                     query: text.clone(),
                     flags,
                     lines: lines.into(),
@@ -361,20 +361,20 @@ impl App {
             };
             searches.answer(key, fetch, |found| {
                 // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Search(SearchEvent::Grepped(id, found)));
+                let _ = proxy.send_event(Event::Search(SearchEvent::ProjectSearchDone(id, found)));
             });
         });
     }
 
     /// Ответ поиска номер `id`; устаревший отбрасывается. Обновлённый ответ на то же
     /// искомое оставляет выбранную строку на месте.
-    pub(crate) fn grepped(&mut self, id: u64, found: Searched) {
+    pub(crate) fn search_done(&mut self, id: u64, found: SearchResults) {
         let grep = &mut self.find.grep;
         if !grep.latest.is_current(id) {
             return;
         }
         let again = !grep.busy && (&found.query, found.flags) == (&grep.query, grep.flags);
-        let Searched {
+        let SearchResults {
             query,
             flags,
             lines,
@@ -527,7 +527,7 @@ mod tests {
             found: (0, 0),
             colors: Vec::new(),
         };
-        let found = |numbers: &[usize]| Searched {
+        let found = |numbers: &[usize]| SearchResults {
             query: "a".into(),
             flags: Flags::default(),
             lines: numbers.iter().map(|&number| line(number)).collect(),
@@ -536,16 +536,16 @@ mod tests {
         };
         let id = app.find.grep.latest.current();
         app.find.grep.busy = true;
-        app.grepped(id, found(&[1, 2]));
+        app.search_done(id, found(&[1, 2]));
         app.find.grep.picked = 1;
-        app.grepped(id, found(&[1, 2, 3]));
+        app.search_done(id, found(&[1, 2, 3]));
         assert_eq!(app.find.grep.lines.len(), 3);
         assert_eq!(app.find.grep.picked, 1);
         // Другое искомое - список сначала.
         app.find.grep.busy = true;
-        app.grepped(
+        app.search_done(
             id,
-            Searched {
+            SearchResults {
                 query: "b".into(),
                 ..found(&[5])
             },

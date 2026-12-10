@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 
 use crate::paint::{
     Face, Notice, Painter, Rect,
-    kit::{Canvas, Ghost, Icon, Layer, Lift, Role, Size, Target, ZoomButton, blend},
+    kit::{Canvas, Elevation, Ghost, Icon, Layer, Role, Size, Target, ZoomButton, blend},
     size,
 };
 use crate::picture::Picture;
@@ -81,7 +81,7 @@ pub fn fit_zoom(size: (usize, usize), room: (usize, usize)) -> f32 {
 
 /// Какая картинка и как рисуется в этом кадре.
 #[derive(Clone, Copy)]
-pub struct Shot<'a> {
+pub struct ImageView<'a> {
     pub picture: &'a Arc<Picture>,
     pub zoom: Zoom,
     /// Кадр анимации.
@@ -145,7 +145,7 @@ impl Painter {
         let theme = self.theme;
         let (frame, places) = self.zoom_places(scale, room);
         let canvas = &mut canvas.above(Layer::Over);
-        self.float(canvas, scale, frame, Lift::Low);
+        self.float(canvas, scale, frame, Elevation::Low);
         // Мельче и крупнее отключены на пределе масштаба.
         let ghost = |rect, radius, button| Ghost {
             rect,
@@ -216,7 +216,7 @@ impl Painter {
             height: (2.0 * radius) as usize,
         };
         let canvas = &mut canvas.above(Layer::Over);
-        self.float(canvas, scale, rect, Lift::Round);
+        self.float(canvas, scale, rect, Elevation::Round);
         let ghost = Ghost {
             rect,
             radius: radius / scale,
@@ -239,7 +239,7 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         height: usize,
-        shot: Shot,
+        shot: ImageView,
     ) {
         if !self.picture(canvas, scale, height, shot) {
             return;
@@ -258,7 +258,7 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        shot: Option<Shot>,
+        shot: Option<ImageView>,
         error: Option<&str>,
     ) {
         let theme = self.theme;
@@ -285,7 +285,7 @@ impl Painter {
 
     /// Картинка по `shot` в области высотой `height` с тенью и чертой вокруг; `false` -
     /// рисовать некуда или нечего.
-    fn picture(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: Shot) -> bool {
+    fn picture(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: ImageView) -> bool {
         let picture = shot.picture;
         let drawn = Arc::downgrade(picture);
         if !self.scaled.of.ptr_eq(&drawn) {
@@ -373,7 +373,7 @@ impl Painter {
                 width: (to - from) as f32,
                 height: (low - high).round() as usize,
             };
-            self.shadow(canvas, scale, rect, Lift::Sheet);
+            self.shadow(canvas, scale, rect, Elevation::Sheet);
         }
         let hair = theme.hair;
         let (l, r) = ((left - 1.0) as f32, (right + 1.0) as f32);
@@ -411,7 +411,7 @@ mod tests {
             height,
         };
         let mut paint = |painter: &mut Painter, video| {
-            let shot = Shot {
+            let shot = ImageView {
                 picture: &picture,
                 zoom: crate::paint::Zoom {
                     scale: 1.0,
@@ -468,7 +468,7 @@ mod tests {
         };
         let picture = Arc::new(picture);
         // Масштаб 100: в области 400x200 картинка 200x100 по центру, панель - внизу.
-        let shot = Shot {
+        let shot = ImageView {
             picture: &picture,
             zoom: Zoom {
                 scale: 100.0,
@@ -496,7 +496,7 @@ mod tests {
             &mut canvas,
             1.0,
             200,
-            Shot {
+            ImageView {
                 picture: &green,
                 ..shot
             },

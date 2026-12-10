@@ -3,8 +3,8 @@
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
-        Canvas, FOOT, FieldSpot, Icon, Input, Layer, Lift, ListRow, Mark, NOTHING, Role, Target,
-        Under, list_part, visible_rows,
+        Canvas, Elevation, FOOT, FieldSpot, Icon, Input, Layer, ListRow, ListSurface, Mark,
+        NOTHING, Role, Target, list_part, visible_rows,
     },
     size,
 };
@@ -110,7 +110,7 @@ impl Painter {
         let frame = self.branches_frame(scale, area, (view.left, view.lines.len()));
         let rect = frame.rect;
         let canvas = &mut canvas.above(Layer::Popup);
-        self.float(canvas, scale, rect, Lift::High);
+        self.float(canvas, scale, rect, Elevation::High);
         let spot = self.branches_field(scale, area, (view.left, view.lines.len()));
         self.query_bar(
             canvas,
@@ -161,7 +161,7 @@ impl Painter {
                             target: Target::Line(index),
                             role: Role::Item,
                             mark,
-                            under: Under::Raised,
+                            under: ListSurface::Raised,
                         },
                     );
                     let color = if current { theme.accent } else { ink.faint };

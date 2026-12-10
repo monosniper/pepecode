@@ -97,14 +97,14 @@ pub fn format(path: &Path) -> Option<Format> {
 }
 
 /// Счёт файлов и байт архива против пределов.
-struct Tally {
+struct ArchiveCounts {
     /// Сколько байт архив может дать при распаковке.
     budget: u64,
     files: usize,
     size: u64,
 }
 
-impl Tally {
+impl ArchiveCounts {
     fn of(path: &Path) -> Result<Self, String> {
         let packed = fs::metadata(path).map_err(|error| error.to_string())?.len();
 
@@ -203,8 +203,8 @@ fn walk_tar(
 
 /// Проверка tar до чтения списка и распаковки: служебные записи не длиннее `HEADER`, а
 /// файлов и байт - не больше пределов.
-fn vet_tar(path: &Path, format: Format) -> Result<(), String> {
-    let (mut tally, mut headers) = (Tally::of(path)?, 0);
+fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
+    let (mut tally, mut headers) = (ArchiveCounts::of(path)?, 0);
     walk_tar(path, format, true, |entry| {
         let header = entry.header();
         let kind = header.entry_type();
@@ -226,7 +226,7 @@ fn vet_tar(path: &Path, format: Format) -> Result<(), String> {
 
 /// Список содержимого: вызывать не из UI-потока. `Err` - текст, почему предпросмотра нет.
 pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
-    let mut tally = Tally::of(path)?;
+    let mut tally = ArchiveCounts::of(path)?;
     let mut entries = Vec::new();
     let mut add = |name: String, size: u64, dir: bool| {
         tally.add(size)?;
@@ -250,7 +250,7 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
             }
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
-            vet_tar(path, format)?;
+            check_tar_limits(path, format)?;
             walk_tar(path, format, false, |entry| {
                 let name = entry.path().map_err(|error| error.to_string())?;
                 let dir = entry.header().entry_type().is_dir();
@@ -347,11 +347,11 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
     let run = |program: &str, args: &[&std::ffi::OsStr]| {
         let done = process::run(program, args, None, None, UNPACK)?;
         match done.success {
-            true => Ok(done.said),
+            true => Ok(done.output),
             false => Err(done.failed.lines().next().unwrap_or(program).to_owned()),
         }
     };
-    let mut tally = Tally::of(path)?;
+    let mut tally = ArchiveCounts::of(path)?;
     match format {
         Format::Zip => {
             let file = BufReader::new(File::open(path).map_err(text)?);
@@ -365,7 +365,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
             zip.extract(target).map_err(|error| error.to_string())
         }
         Format::Tar | Format::TarGz | Format::TarOther => {
-            vet_tar(path, format)?;
+            check_tar_limits(path, format)?;
             let target = target.canonicalize().map_err(text)?;
             walk_tar(path, format, false, |mut entry| {
                 tally.add(entry.size())?;
@@ -399,7 +399,7 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
 }
 
 /// Разжимает `.gz` в файл `target`, не дальше предела `tally`.
-fn gunzip(path: &Path, target: &Path, tally: &mut Tally) -> Result<(), String> {
+fn gunzip(path: &Path, target: &Path, tally: &mut ArchiveCounts) -> Result<(), String> {
     let text = |error: std::io::Error| error.to_string();
     let file = BufReader::new(File::open(path).map_err(text)?);
     let mut out = File::create(target).map_err(text)?;
@@ -457,13 +457,13 @@ mod tests {
         assert_eq!(budget(1), FREE);
         assert_eq!(budget(10 << 20), 2000 << 20);
         assert_eq!(budget(1 << 30), SIZE);
-        let mut tally = Tally::within(10);
+        let mut tally = ArchiveCounts::within(10);
         assert!(tally.add(10).is_ok());
         assert_eq!(
             tally.add(1).unwrap_err(),
             "после распаковки больше 10 Б: похоже на архив-бомбу"
         );
-        let mut tally = Tally::within(u64::MAX);
+        let mut tally = ArchiveCounts::within(u64::MAX);
         let counted = (0..=FILES).try_for_each(|_| tally.add(0));
         assert_eq!(counted.unwrap_err(), "в архиве больше 200000 файлов");
     }
@@ -512,11 +512,11 @@ mod tests {
         std::io::Write::write_all(&mut gz, &[0; 4096]).unwrap();
         gz.finish().unwrap();
         let target = place.join("zeros");
-        let cut = gunzip(&packed, &target, &mut Tally::within(1000));
+        let cut = gunzip(&packed, &target, &mut ArchiveCounts::within(1000));
 
         assert!(cut.is_err());
         assert_eq!(fs::metadata(&target).unwrap().len(), 1001);
-        assert!(gunzip(&packed, &target, &mut Tally::within(4096)).is_ok());
+        assert!(gunzip(&packed, &target, &mut ArchiveCounts::within(4096)).is_ok());
     }
 
     #[test]

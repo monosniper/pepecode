@@ -16,9 +16,9 @@ use crate::{
     vcs::git::Blames,
     viewers::picture::Picture,
 };
-use file_ops::Filed;
+use file_ops::FileOpResult;
 use prompt::Hit;
-use status::Work;
+use status::BackgroundWork;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
 pub type Proxy = crate::infra::proxy::Proxy<Event>;
@@ -55,15 +55,15 @@ pub enum FileEvent {
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<crate::platform::Change>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
-    Rechecked(PathBuf, u64, disk_changes::Recheck),
+    Rechecked(PathBuf, u64, disk_changes::DiskCheck),
     /// Текст файла прочитан с диска по выбору стереть правки вкладки.
     Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
-    Stamped(PathBuf, Option<Stamp>),
+    StampRead(PathBuf, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
-    Filed(Result<Filed, String>),
+    FileOp(Result<FileOpResult, String>),
     /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
-    Saved(Vec<(PathBuf, Result<u64, save::Refused>)>),
+    Saved(Vec<(PathBuf, Result<u64, save::SaveError>)>),
 }
 
 /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
@@ -73,9 +73,9 @@ pub enum ProjectEvent {
     /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
     Chosen(Result<Option<PathBuf>, String>),
     /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки панелей, показанные вкладки.
-    Resumed(session::Resume),
+    SessionRead(session::Resume),
     /// Сохранённое после сбоя для проекта с этим корнем.
-    Rescued(PathBuf, Vec<crate::project::rescue_files::Rescued>),
+    RescueFound(PathBuf, Vec<crate::project::rescue_files::RescuedFile>),
 }
 
 /// Поиск: в файле, файлы проекта, по проекту.
@@ -84,12 +84,12 @@ pub enum SearchEvent {
     /// начала и конца.
     Found(u64, u64, Vec<(usize, usize, usize)>),
     /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
-    Ranked(u64, Vec<String>),
+    FilesRanked(u64, Vec<String>),
     /// Найденное поиском по проекту: номер запроса, искомое, строки, есть ли их больше и
     /// близкое имя из проекта, если не нашлось ничего.
-    Grepped(u64, project_search::Searched),
+    ProjectSearchDone(u64, project_search::SearchResults),
     /// Итог замены по проекту.
-    Replaced(project_search::Replaced),
+    Replaced(project_search::ReplaceResult),
     /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
     /// обхода без git.
     Files(PathBuf, Vec<String>, bool),
@@ -98,16 +98,16 @@ pub enum SearchEvent {
 /// Язык текста: подсветка, проверки, подсказки, интерфейсы, предпросмотр.
 pub enum LangEvent {
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
-    Checked(checks::Checked),
+    Checked(checks::CheckResults),
     /// Строки подсказки о слове готовы: номер ожидания и подсказка.
-    Informed(u64, hover::Info),
+    HoverReady(u64, hover::Info),
     /// Цвета подсветки синтаксиса файла с номером его разобранного текста либо текст ошибки.
-    Colored(PathBuf, u64, Result<syntax::Parsed, String>),
+    Highlighted(PathBuf, u64, Result<syntax::ParseResult, String>),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
     Preview(PathBuf, crate::viewers::preview::Preview),
     /// Найден интерфейс, названный в файле: файл, имя интерфейса и что в нём объявлено.
-    Parented(PathBuf, String, code_nav::Parent),
+    InterfaceFound(PathBuf, String, code_nav::InterfaceMethods),
 }
 
 /// Git: ветки, просмотр ветки, авторы и изменённые строки.
@@ -120,22 +120,22 @@ pub enum VcsEvent {
     Switched(Result<String, String>),
     /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
     /// считать изменения, либо текст ошибки.
-    Viewed(Result<(PathBuf, Option<String>, String), String>),
+    ReviewReady(Result<(PathBuf, Option<String>, String), String>),
     /// Подготовка просмотра дошла до шага с этим номером.
-    Step(usize),
+    ReviewStep(usize),
     /// Файлы, изменённые от ревизии просмотра.
-    Reviewed(Vec<Hit>),
+    ReviewFiles(Vec<Hit>),
     /// Строки файла, изменённые от ревизии просмотра.
-    Changed(PathBuf, Vec<usize>),
+    ReviewChangedLines(PathBuf, Vec<usize>),
     /// Кто менял строки файла, по записи на строку (у файла вне репозитория список пуст), и
     /// номер вопроса.
-    Blamed(PathBuf, u64, Blames),
+    BlameReady(PathBuf, u64, Blames),
 }
 
 /// Просмотрщики: картинки, видео, PDF, архивы.
 pub enum ViewEvent {
     /// Картинка из файла декодирована, либо текст ошибки.
-    Pictured(PathBuf, Result<Picture, String>),
+    PictureDecoded(PathBuf, Result<Picture, String>),
     /// PDF разобран, либо текст ошибки.
     PdfOpened(PathBuf, Result<crate::viewers::pdf::Document, String>),
     /// Страница или миниатюра PDF нарисована: файл, что просили нарисовать, и картинка.
@@ -158,9 +158,9 @@ pub enum ViewEvent {
 /// Языковые серверы.
 pub enum LspEvent {
     /// Команда языкового сервера модуля языка с этим номером готова; `None` - сервера нет.
-    Provided(usize, Result<Option<crate::lsp::Program>, String>),
+    CommandReady(usize, Result<Option<crate::lsp::Program>, String>),
     /// Ответ языкового сервера с этим номером запуска.
-    Served(u64, serde_json::Value),
+    Reply(u64, serde_json::Value),
     /// Языковой сервер с этим номером запуска завершился.
     Stopped(u64),
 }
@@ -170,7 +170,7 @@ pub enum ClaudeEvent {
     /// Сохранённые чаты Claude для списка в панели файлов.
     Chats(Vec<Hit>),
     /// Событие чата Claude со стенограммой по этому пути.
-    Chat(PathBuf, crate::chat::Told),
+    Chat(PathBuf, crate::chat::ChatUpdate),
     /// Запуск чата Claude со стенограммой по этому пути готов либо текст ошибки.
     Launched(PathBuf, Result<crate::chat::Launch, String>),
 }
@@ -178,47 +178,51 @@ pub enum ClaudeEvent {
 /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
 pub enum ChromeEvent {
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
-    Pasted(Result<Option<String>, String>),
+    PasteReply(Result<Option<String>, String>),
     /// Строки кода мест всплывающего списка: номер списка и строки.
     PlaceLines(u64, Vec<menu::PlaceLine>),
     /// Текст отчёта о подключениях.
-    Connected(String),
+    ConnectionsReport(String),
     /// Итог проверки окружения.
-    Surveyed(Vec<crate::platform::environment::Need>),
+    EnvironmentChecked(Vec<crate::platform::environment::Requirement>),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Файл настроек записан с экрана настроек: его новый текст.
-    Tuned(Result<String, String>),
+    SettingsWritten(Result<String, String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// Фоновый поток с этим именем запаниковал.
-    Fallen(String),
+    ThreadPanicked(String),
 }
 
 /// Работа, которую закрывает событие `event`. У поиска одна подпись на три вида запросов,
 /// и каждый начатый получает ровно один ответ: число идущих поисков сходится.
-pub(crate) fn finished(event: &Event) -> Option<Work> {
+pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
-        Event::File(FileEvent::Loaded(_)) => Some(Work::Opening),
-        Event::Chrome(ChromeEvent::Tuned(_)) => Some(Work::Tuning),
-        Event::File(FileEvent::Listed(.., true)) => Some(Work::Listing),
-        Event::File(FileEvent::Saved(_)) => Some(Work::Saving),
-        Event::Project(ProjectEvent::Chosen(_)) => Some(Work::Choosing),
-        Event::Vcs(VcsEvent::Viewed(_)) => Some(Work::Viewing),
-        Event::Vcs(VcsEvent::Switched(_)) => Some(Work::Switching),
-        Event::Chrome(ChromeEvent::Connected(_)) => Some(Work::Connecting),
-        Event::Chrome(ChromeEvent::Surveyed(_)) => Some(Work::Surveying),
-        Event::View(ViewEvent::Video(..)) => Some(Work::Framing),
+        Event::File(FileEvent::Loaded(_)) => Some(BackgroundWork::Opening),
+        Event::Chrome(ChromeEvent::SettingsWritten(_)) => Some(BackgroundWork::SavingSettings),
+        Event::File(FileEvent::Listed(.., true)) => Some(BackgroundWork::Listing),
+        Event::File(FileEvent::Saved(_)) => Some(BackgroundWork::Saving),
+        Event::Project(ProjectEvent::Chosen(_)) => Some(BackgroundWork::Choosing),
+        Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),
+        Event::Vcs(VcsEvent::Switched(_)) => Some(BackgroundWork::Switching),
+        Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
+        Event::Chrome(ChromeEvent::EnvironmentChecked(_)) => {
+            Some(BackgroundWork::CheckingEnvironment)
+        }
+        Event::View(ViewEvent::Video(..)) => Some(BackgroundWork::ReadingVideoFrame),
         Event::Search(SearchEvent::Found(..))
         | Event::Search(SearchEvent::Files(..))
-        | Event::Claude(ClaudeEvent::Chats(_)) => Some(Work::Searching),
-        Event::Search(SearchEvent::Replaced(_)) => Some(Work::Replacing),
-        Event::File(FileEvent::Filed(Ok(file_ops::Filed::Carried { copy: true, .. }))) => {
-            Some(Work::Copying)
-        }
-        Event::File(FileEvent::Filed(Ok(file_ops::Filed::Carried { copy: false, .. }))) => {
-            Some(Work::Moving)
-        }
+        | Event::Claude(ClaudeEvent::Chats(_)) => Some(BackgroundWork::Searching),
+        Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
+        Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
+            copy: true,
+            ..
+        }))) => Some(BackgroundWork::Copying),
+        Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
+            copy: false,
+            ..
+        }))) => Some(BackgroundWork::Moving),
         _ => None,
     }
 }
@@ -231,14 +235,14 @@ mod tests {
     #[test]
     fn quiet_listing_leaves_started_listing_alone() {
         let mut busy = busy::Busy::default();
-        busy.start(Work::Listing);
+        busy.start(BackgroundWork::Listing);
         let quiet = Event::File(FileEvent::Listed(
             PathBuf::from("/a"),
             Ok(Vec::new()),
             false,
         ));
         assert!(finished(&quiet).is_none_or(|work| !busy.finish(work)));
-        assert!(busy.has(Work::Listing));
+        assert!(busy.has(BackgroundWork::Listing));
         let loud = Event::File(FileEvent::Listed(PathBuf::from("/a"), Ok(Vec::new()), true));
         assert!(finished(&loud).is_some_and(|work| busy.finish(work)));
         assert!(busy.is_empty());

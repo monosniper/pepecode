@@ -23,11 +23,11 @@ mod answers;
 mod lifecycle;
 mod sync;
 
-use sync::tell;
+use sync::send_text;
 
 /// Чего редактор ждёт в ответ на запрос.
 #[derive(Clone)]
-pub(crate) enum Asked {
+pub(crate) enum PendingRequest {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
     /// Мест определения, реализации или использования для файла с этим номером текста,
@@ -41,7 +41,7 @@ pub(crate) enum Asked {
     /// Вариантов дополнения для файла с этим номером текста.
     Complete(PathBuf, u64),
     /// Подсказки о слове под указателем: файл, номер его текста и слово.
-    Info(PathBuf, u64, crate::lang::hover::Word),
+    Info(PathBuf, u64, crate::lang::hover::WordSpan),
     /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
     /// Параметров вызова у места курсора файла с этим номером текста.
@@ -97,7 +97,7 @@ pub(crate) struct Service {
     pub(crate) server: Server,
     /// Сервер ответил на `initialize`.
     pub(crate) ready: bool,
-    pub(crate) asked: HashMap<u64, Asked>,
+    pub(crate) asked: HashMap<u64, PendingRequest>,
     /// Файлы, открытые у сервера: номер текста, который он знает, и номер версии.
     pub(crate) opened: HashMap<PathBuf, (u64, i64)>,
     /// Вопрос, заданный до готовности сервера.
@@ -105,15 +105,15 @@ pub(crate) struct Service {
     pub(crate) indexing: Indexing,
     /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
     pub(crate) legend: Vec<Option<crate::lang::syntax::Class>>,
-    pub(crate) abilities: Abilities,
+    pub(crate) abilities: ServerCapabilities,
     pub(crate) started: Instant,
 }
 
 /// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
 #[derive(Default)]
-pub(crate) struct Abilities {
+pub(crate) struct ServerCapabilities {
     /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
-    pub(crate) sync: Option<sync::Units>,
+    pub(crate) sync: Option<sync::PositionEncoding>,
     /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
     pub(crate) signature: Option<Vec<char>>,
     /// Сервер отдаёт структуру файла (`documentSymbol`).
@@ -124,7 +124,7 @@ pub(crate) struct Abilities {
     pub(crate) inlays: bool,
 }
 
-impl Abilities {
+impl ServerCapabilities {
     /// Возможности сервера из ответа `message` на `initialize`.
     pub(crate) fn of(message: &serde_json::Value) -> Self {
         let capabilities = message.pointer("/result/capabilities");
@@ -173,7 +173,7 @@ pub(crate) struct Indexing {
 
 /// Что уведомление сделало с работами сервера.
 #[derive(Debug, PartialEq)]
-enum Note {
+enum ProgressUpdate {
     /// Работа началась или закончилась.
     Changed,
     /// Ход работы: меняется только доля сделанного.
@@ -189,18 +189,18 @@ impl Indexing {
     }
 
     /// Уведомление о ходе работы `progress`; `None` - уведомление не о работе.
-    fn note(&mut self, progress: Option<lsp::Progress>) -> Note {
+    fn note(&mut self, progress: Option<lsp::Progress>) -> ProgressUpdate {
         match progress {
             Some(lsp::Progress::Begin) => self.working += 1,
             Some(lsp::Progress::End) => {
                 self.working = self.working.saturating_sub(1);
                 self.scanned = true;
             }
-            Some(lsp::Progress::Report) => return Note::Report,
-            None => return Note::Other,
+            Some(lsp::Progress::Report) => return ProgressUpdate::Report,
+            None => return ProgressUpdate::Other,
         }
 
-        Note::Changed
+        ProgressUpdate::Changed
     }
 }
 
@@ -211,7 +211,7 @@ impl Service {
     }
 
     /// Забывает ожидаемые ответы, для которых `stale` верно, и просит сервер не отвечать на них.
-    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+    pub(crate) fn cancel(&mut self, stale: impl Fn(&PendingRequest) -> bool) {
         let ids: Vec<u64> = (self.asked.iter())
             .filter(|(_, asked)| stale(asked))
             .map(|(id, _)| *id)
@@ -257,7 +257,7 @@ pub(crate) enum Kind {
     /// Вариантов дополнения.
     Complete,
     /// Подсказки о слове под указателем.
-    Info(crate::lang::hover::Word),
+    Info(crate::lang::hover::WordSpan),
     /// Параметров вызова у курсора.
     Signature(crate::lang::signature::Call),
     /// Действий импорта у курсора; замечания сервера у курсора - контекст вопроса.
@@ -281,7 +281,7 @@ impl App {
     /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
     /// сервер присылает ошибки файла. Новый файл уходит сразу, правка открытого - после паузы
     /// набора (`Servers::due`), вместе с вопросом о семантических токенах.
-    pub(crate) fn tell_server(&mut self, index: usize) {
+    pub(crate) fn sync_server(&mut self, index: usize) {
         let Some(language) = self.language(index) else {
             return;
         };
@@ -300,7 +300,7 @@ impl App {
                 self.lsp.due.insert(file, Instant::now() + TYPING);
             }
             None => {
-                tell(
+                send_text(
                     service,
                     file.to_owned(),
                     language,
@@ -316,7 +316,7 @@ impl App {
 
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
     /// и вопросы о семантических токенах и подсказках в коде.
-    fn tell_settled(&mut self, path: &Path) {
+    fn send_after_pause(&mut self, path: &Path) {
         let Some(index) = self.tabs.index_of(path) else {
             return;
         };
@@ -329,7 +329,7 @@ impl App {
         };
         let revision = editor.buffer().revision();
         if service.opened.get(path).map(|&(known, _)| known) != Some(revision) {
-            tell(
+            send_text(
                 service,
                 path.to_owned(),
                 language,
@@ -343,14 +343,14 @@ impl App {
     }
 
     /// Срабатывают наступившие паузы набора; возвращает ближайший оставшийся срок.
-    pub(crate) fn settle_servers(&mut self, now: Instant) -> Option<Instant> {
+    pub(crate) fn flush_typing_pauses(&mut self, now: Instant) -> Option<Instant> {
         let ripe: Vec<PathBuf> = (self.lsp.due.iter())
             .filter(|&(_, &at)| at <= now)
             .map(|(path, _)| path.clone())
             .collect();
         for path in ripe {
             self.lsp.due.remove(&path);
-            self.tell_settled(&path);
+            self.send_after_pause(&path);
         }
 
         self.lsp.due.values().min().copied()
@@ -373,12 +373,12 @@ fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
     if service.legend.is_empty() {
         return;
     }
-    service.cancel(|asked| matches!(asked, Asked::Tokens(known, _) if known == file));
+    service.cancel(|asked| matches!(asked, PendingRequest::Tokens(known, _) if known == file));
     let document = json!({"textDocument": {"uri": lsp::uri(file)}});
     let id = (service.server).request("textDocument/semanticTokens/full", document);
     service
         .asked
-        .insert(id, Asked::Tokens(file.to_owned(), revision));
+        .insert(id, PendingRequest::Tokens(file.to_owned(), revision));
 }
 
 /// Спрашивает структуру текста `revision` файла `file` (хлебные крошки); прежний вопрос о ней
@@ -387,12 +387,12 @@ fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
     if !service.abilities.symbols {
         return;
     }
-    service.cancel(|asked| matches!(asked, Asked::Symbols(known, _) if known == file));
+    service.cancel(|asked| matches!(asked, PendingRequest::Symbols(known, _) if known == file));
     let document = json!({"textDocument": {"uri": lsp::uri(file)}});
     let id = (service.server).request("textDocument/documentSymbol", document);
     service
         .asked
-        .insert(id, Asked::Symbols(file.to_owned(), revision));
+        .insert(id, PendingRequest::Symbols(file.to_owned(), revision));
 }
 
 /// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой;
@@ -401,7 +401,7 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
     let (address, revision) = (lsp::uri(&question.file), question.revision);
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
     if known != Some(revision) {
-        tell(
+        send_text(
             service,
             question.file.clone(),
             question.language,
@@ -428,13 +428,13 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
     let id = service.server.request(question.kind.method(), params);
     let file = question.file;
     let asked = match question.kind {
-        Kind::Places(method, at, from) => Asked::Places(file, revision, method, at, from),
-        Kind::Target(word) => Asked::Target(file, revision, word),
-        Kind::Parent(interface) => Asked::Parent(file, interface),
-        Kind::Complete => Asked::Complete(file, revision),
-        Kind::Info(word) => Asked::Info(file, revision, word),
-        Kind::Signature(_) => Asked::Signature(file, revision, question.at),
-        Kind::Imports(_) => Asked::Imports(file, revision, question.at),
+        Kind::Places(method, at, from) => PendingRequest::Places(file, revision, method, at, from),
+        Kind::Target(word) => PendingRequest::Target(file, revision, word),
+        Kind::Parent(interface) => PendingRequest::Parent(file, interface),
+        Kind::Complete => PendingRequest::Complete(file, revision),
+        Kind::Info(word) => PendingRequest::Info(file, revision, word),
+        Kind::Signature(_) => PendingRequest::Signature(file, revision, question.at),
+        Kind::Imports(_) => PendingRequest::Imports(file, revision, question.at),
     };
     service.asked.insert(id, asked);
 }
@@ -450,12 +450,12 @@ pub(crate) struct Servers {
     providing: HashSet<usize>,
     /// Модули, сервер которых упал сразу после запуска или не подготовился: открытие файла
     /// его не запускает, запускают Ctrl+B, смена команды в настройках и смена проекта.
-    held: HashSet<usize>,
+    deferred_start: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     indexed: Option<u64>,
     /// Вопрос о местах, заданный, пока сервер языка готовился: точка списка, место вопроса,
     /// файл и номер его текста.
-    wish: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
+    deferred_places: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
     /// Файлы с правкой, которая уйдёт серверу после паузы набора, и срок паузы.
     due: HashMap<PathBuf, Instant>,
 }
@@ -475,12 +475,12 @@ impl Servers {
     }
 
     /// Команда сервера модуля `module`, найденная или поставленная; пустая - сервера нет.
-    pub(crate) fn provided(&self, module: usize) -> Option<&lsp::Program> {
+    pub(crate) fn server_command(&self, module: usize) -> Option<&lsp::Program> {
         self.provided.get(&module)
     }
 
     /// Готовый сервер языка `language` отдаёт структуру файла: у его вкладок хлебные крошки.
-    pub(crate) fn gives_symbols(&self, language: Language) -> bool {
+    pub(crate) fn provides_symbols(&self, language: Language) -> bool {
         let command = self.provided.get(&language.module());
         let service = command.and_then(|command| self.services.get(command));
 
@@ -499,13 +499,13 @@ impl Servers {
     }
 
     /// Сервер модуля `module` больше не придержан: его можно готовить и запускать.
-    pub(crate) fn unhold(&mut self, module: usize) {
-        self.held.remove(&module);
+    pub(crate) fn allow_start(&mut self, module: usize) {
+        self.deferred_start.remove(&module);
     }
 
     /// Вопрос о местах ждёт, пока сервер найдётся или поставится.
-    pub(crate) fn wish(&mut self, wish: (Places, Spot, Cursor, (PathBuf, u64))) {
-        self.wish = Some(wish);
+    pub(crate) fn defer_places(&mut self, wish: (Places, Spot, Cursor, (PathBuf, u64))) {
+        self.deferred_places = Some(wish);
     }
 
     /// Вопрос о местах `question` - серверу `command`, прежние такие вопросы всех серверов
@@ -527,7 +527,7 @@ impl Servers {
     /// командой готовят её заново.
     pub(crate) fn commands_changed(&mut self, before: &[String], after: &[String]) {
         (self.provided).retain(|&module, _| before[module] == after[module]);
-        (self.held).retain(|&module| before[module] == after[module]);
+        (self.deferred_start).retain(|&module| before[module] == after[module]);
     }
 
     /// Подпись состояния языка `module` на экране настроек; `on` - язык включён.
@@ -571,7 +571,7 @@ impl Servers {
 impl crate::lsp::language_servers::Servers {
     /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
     /// не отвечать на них.
-    pub(crate) fn cancel(&mut self, stale: impl Fn(&Asked) -> bool) {
+    pub(crate) fn cancel(&mut self, stale: impl Fn(&PendingRequest) -> bool) {
         for service in self.services.values_mut() {
             service.cancel(&stale);
         }
@@ -582,8 +582,8 @@ impl App {
     /// Событие языковых серверов: команда готова, ответ, сервер завершился.
     pub(crate) fn on_lsp(&mut self, event: LspEvent) {
         match event {
-            LspEvent::Provided(module, command) => self.provided(module, command),
-            LspEvent::Served(id, message) => self.served(id, message),
+            LspEvent::CommandReady(module, command) => self.provided(module, command),
+            LspEvent::Reply(id, message) => self.server_replied(id, message),
             LspEvent::Stopped(id) => self.stopped(id),
         }
     }
@@ -595,10 +595,10 @@ pub(crate) mod tests {
 
     /// Готовый сервер PHP-заглушка (`sleep`) с возможностями `abilities`: вопросы к нему
     /// остаются ждущими. Возвращает его команду.
-    pub(crate) fn serving(app: &mut App, abilities: Abilities) -> lsp::Program {
+    pub(crate) fn serving(app: &mut App, abilities: ServerCapabilities) -> lsp::Program {
         let dir = crate::infra::util::TempDir::new("serving");
         let proxy = (app.proxy).map(|(id, message)| match message {
-            Some(message) => crate::app::Event::Lsp(LspEvent::Served(id, message)),
+            Some(message) => crate::app::Event::Lsp(LspEvent::Reply(id, message)),
             None => crate::app::Event::Lsp(LspEvent::Stopped(id)),
         });
         let command: lsp::Program = vec!["sleep".into(), "30".into()];
@@ -641,10 +641,10 @@ pub(crate) mod tests {
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "documentSymbolProvider": {"label": "x"},
         }}});
-        let abilities = Abilities::of(&answer);
+        let abilities = ServerCapabilities::of(&answer);
         assert_eq!(abilities.signature, Some(vec!['(', ',']));
         assert!(abilities.symbols && abilities.sync.is_none());
-        let bare = Abilities::of(&json!({"result": {"capabilities": {
+        let bare = ServerCapabilities::of(&json!({"result": {"capabilities": {
             "documentSymbolProvider": false,
         }}}));
         assert!(bare.signature.is_none() && !bare.symbols);
@@ -657,9 +657,9 @@ pub(crate) mod tests {
         let now = Instant::now();
         app.lsp.due.insert(typed.clone(), now);
         app.lsp.due.insert(other.clone(), now + TYPING);
-        assert_eq!(app.settle_servers(now), Some(now + TYPING));
+        assert_eq!(app.flush_typing_pauses(now), Some(now + TYPING));
         assert!(!app.lsp.due.contains_key(&typed) && app.lsp.due.contains_key(&other));
-        assert_eq!(app.settle_servers(now + TYPING), None);
+        assert_eq!(app.flush_typing_pauses(now + TYPING), None);
         assert!(app.lsp.due.is_empty());
     }
 }

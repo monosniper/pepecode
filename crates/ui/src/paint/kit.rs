@@ -29,21 +29,22 @@ mod labels;
 mod list;
 
 pub(in crate::paint) use button::{CHECK, Fill, Ghost, Solid};
-pub(in crate::paint) use canvas::Mask;
+pub(in crate::paint) use canvas::ShadowMask;
 pub use canvas::{Area, Canvas};
-pub(crate) use canvas::{blend, wave};
+pub(crate) use canvas::{blend, squiggle};
 pub(in crate::paint) use chip::CHIP;
 pub use field::{FieldSpot, Input};
-pub(in crate::paint) use field::{Frame, Look};
-pub(in crate::paint) use float::{Lift, anchor};
+pub(in crate::paint) use field::{FieldState, Frame};
+pub(in crate::paint) use float::{Elevation, anchor};
 pub(in crate::paint) use hits::Role;
 pub use hits::{
-    Aim, BarButton, EmptyItem, FindButton, Hits, Switch, Target, Tip, WelcomeSpot, Zone, ZoomButton,
+    BarButton, EmptyItem, FindButton, Hits, PointerHit, SearchToggle, Target, Tip, WelcomeSpot,
+    Zone, ZoomButton,
 };
 pub(crate) use hits::{Layer, TipWait};
 pub(in crate::paint) use icons::{BADGE, Rasters};
 pub use icons::{Icon, Size, file as file_icon};
 pub(in crate::paint) use labels::{Labels, label};
 pub(in crate::paint) use list::{
-    FOOT, ListRow, Mark, NOTHING, ROW_BUTTON_ROOM, Under, list_part, visible_rows,
+    FOOT, ListRow, ListSurface, Mark, NOTHING, ROW_BUTTON_ROOM, list_part, visible_rows,
 };

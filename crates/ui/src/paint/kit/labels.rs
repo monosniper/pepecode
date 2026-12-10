@@ -4,7 +4,7 @@ use std::{borrow::Cow, collections::HashMap};
 
 use cosmic_text::FontSystem;
 
-use crate::paint::{Face, Laid, Painter, shape_with};
+use crate::paint::{Face, LaidOutLines, Painter, shape_with};
 
 /// Число подписей, после которого кэш подписей сбрасывается.
 const LABELS: usize = 2048;
@@ -17,9 +17,9 @@ pub(crate) struct Labels {
     scale: f32,
     frame: u64,
     /// Кадр последней чистки: чистка - не чаще раза в кадр.
-    swept: u64,
+    last_cleanup: u64,
     /// Подписи по начертаниям, в порядке `Face::ALL`.
-    laid: [HashMap<String, (Laid, u64)>; Face::ALL.len()],
+    laid: [HashMap<String, (LaidOutLines, u64)>; Face::ALL.len()],
 }
 
 impl Labels {
@@ -42,15 +42,15 @@ pub(in crate::paint) fn label<'a>(
     face: Face,
     text: impl AsRef<str>,
     scale: f32,
-) -> &'a Laid {
+) -> &'a LaidOutLines {
     let text = text.as_ref();
     if labels.scale != scale {
         labels.scale = scale;
         labels.laid.iter_mut().for_each(HashMap::clear);
     }
     let count: usize = labels.laid.iter().map(HashMap::len).sum();
-    if count > LABELS && labels.swept != labels.frame {
-        labels.swept = labels.frame;
+    if count > LABELS && labels.last_cleanup != labels.frame {
+        labels.last_cleanup = labels.frame;
         let recent = labels.frame.saturating_sub(1);
         for laid in &mut labels.laid {
             laid.retain(|_, (_, used)| *used >= recent);

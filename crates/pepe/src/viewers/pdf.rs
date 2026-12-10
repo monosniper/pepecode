@@ -119,7 +119,7 @@ fn render<'a>(
     job: Job,
     path: &Path,
     proxy: &Proxy<Page>,
-) -> Result<(), crate::infra::proxy::Closed> {
+) -> Result<(), crate::infra::proxy::EventLoopClosed> {
     let Some(picture) = draw(pdf, cache, job.page, job.width) else {
         return Ok(());
     };
