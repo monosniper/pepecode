@@ -54,9 +54,25 @@ static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolve
 /// "строка:столбец: что не так".
 pub fn svg(text: &str) -> Result<Picture, String> {
     crate::infra::guard::guarded(t(Text::SvgFailed), || render_svg(text))
+        .map(|(picture, _)| picture)
 }
 
-fn render_svg(text: &str) -> Result<Picture, String> {
+/// Картинка из файла и её натуральный размер: PNG, JPEG, первый кадр GIF или SVG (растр крупнее
+/// натурального). Вызывать не из UI-потока.
+pub fn open_sized(path: &Path) -> Result<(Picture, (usize, usize)), String> {
+    if crate::viewers::preview::is_svg(path) {
+        let text = crate::infra::util::read_text(path).map_err(|error| error.to_string())?;
+
+        return crate::infra::guard::guarded(t(Text::SvgFailed), || render_svg(&text));
+    }
+    let mut picture = open(path)?;
+    picture.frames.clear();
+    let natural = (picture.width, picture.height);
+
+    Ok((picture, natural))
+}
+
+fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), String> {
     let resolvers = usvg::Resolvers {
         font: &*FONTS,
         ..Default::default()
@@ -91,12 +107,15 @@ fn render_svg(text: &str) -> Result<Picture, String> {
         u32::from_be_bytes([color.alpha(), color.red(), color.green(), color.blue()])
     });
 
-    Ok(Picture {
+    let picture = Picture {
         width,
         height,
         pixels: pixels.collect(),
         frames: Vec::new(),
-    })
+    };
+    let natural = |side: f32| (side.round() as usize).max(1);
+
+    Ok((picture, (natural(size.width()), natural(size.height()))))
 }
 
 /// Проверяет размеры из заголовка до выделения памяти под пиксели.

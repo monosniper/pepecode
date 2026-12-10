@@ -1,9 +1,11 @@
 //! Markdown: подсветка исходного текста и блоки для предпросмотра. Разбор - pulldown-cmark
 //! (CommonMark с таблицами, зачёркиванием и списками задач).
 
+use std::sync::Arc;
+
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::syntax::Class;
+use crate::{picture::Picture, syntax::Class};
 
 fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
@@ -69,6 +71,44 @@ pub(crate) enum Kind {
     Rule,
     /// Строка таблицы: ячейки через `CELL`; `true` - строка заголовка.
     Row(bool),
+    /// Картинка; текст блока - её подпись (`alt`).
+    Image(Box<Image>),
+}
+
+/// Картинка блока: адрес из разметки, ссылка вокруг неё и растр, если файл прочитан.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Image {
+    pub(crate) src: String,
+    pub(crate) link: Option<String>,
+    pub(crate) shown: Option<Shown>,
+}
+
+impl Image {
+    /// Адрес в сети: по нему не ходим, щелчок по заглушке открывает его браузером.
+    pub(crate) fn remote(&self) -> bool {
+        ["http://", "https://"]
+            .iter()
+            .any(|web| self.src.starts_with(web))
+    }
+}
+
+/// Растр картинки и её натуральный размер в точках; равны, только если растр тот же.
+#[derive(Clone)]
+pub struct Shown {
+    pub picture: Arc<Picture>,
+    pub natural: (usize, usize),
+}
+
+impl PartialEq for Shown {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.picture, &other.picture) && self.natural == other.natural
+    }
+}
+
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(formatter, "Shown{:?}", self.natural)
+    }
 }
 
 /// Граница ячеек в тексте строки таблицы.
@@ -82,8 +122,14 @@ pub struct Block {
     pub(crate) runs: Vec<Run>,
 }
 
-/// Блоки предпросмотра текста `source` по порядку.
+/// Блоки текста `source` без растров картинок: описания кода в подсказках.
 pub fn blocks(source: &str) -> Vec<Block> {
+    blocks_with(source, &mut |_| None)
+}
+
+/// Блоки предпросмотра текста `source` по порядку; растр картинки по её адресу даёт `load`.
+/// Картинка - отдельный блок: текст абзаца после неё идёт новым абзацем.
+pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<Shown>) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut style = Style::default();
     let (mut quoted, mut lists): (usize, Vec<Option<u64>>) = (0, Vec::new());
@@ -115,8 +161,30 @@ pub fn blocks(source: &str) -> Vec<Block> {
             }),
         }
     };
+    let image = |current: &mut Option<Block>,
+                 blocks: &mut Vec<Block>,
+                 (src, link): (String, &Option<String>),
+                 quoted,
+                 load: &mut dyn FnMut(&str) -> Option<Shown>| {
+        let shown = load(&src);
+        let link = link.clone();
+        start(
+            current,
+            blocks,
+            Kind::Image(Box::new(Image { src, link, shown })),
+            quoted,
+        );
+        push(current, "", Style::default(), &None);
+    };
     for event in Parser::new_ext(source, options()) {
         match event {
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                let src = dest_url.into_string();
+                image(&mut current, &mut blocks, (src, &url), quoted, load);
+            }
+            Event::End(TagEnd::Image) => {
+                start(&mut current, &mut blocks, Kind::Paragraph, quoted);
+            }
             Event::Start(Tag::Heading { level, .. }) => {
                 let level = match level {
                     HeadingLevel::H1 => 1,
@@ -205,7 +273,17 @@ pub fn blocks(source: &str) -> Vec<Block> {
             }
             Event::SoftBreak => push(&mut current, " ", style, &url),
             Event::HardBreak => push(&mut current, "\n", style, &url),
-            Event::Html(text) | Event::InlineHtml(text) => push(&mut current, &text, style, &url),
+            Event::Html(text) | Event::InlineHtml(text) => {
+                let found = html_images(&text);
+                if found.is_empty() {
+                    push(&mut current, &text, style, &url);
+                }
+                for (src, alt) in found {
+                    image(&mut current, &mut blocks, (src, &url), quoted, load);
+                    push(&mut current, &alt, Style::default(), &None);
+                    start(&mut current, &mut blocks, Kind::Paragraph, quoted);
+                }
+            }
             _ => {}
         }
     }
@@ -214,6 +292,51 @@ pub fn blocks(source: &str) -> Vec<Block> {
     }
 
     blocks
+}
+
+/// Адрес и подпись каждого `<img>` в куске HTML `html`.
+fn html_images(html: &str) -> Vec<(String, String)> {
+    let lower = html.to_ascii_lowercase();
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("<img") {
+        let start = from + at + "<img".len();
+        let end = lower[start..]
+            .find('>')
+            .map_or(lower.len(), |end| start + end);
+        let tag = &html[start..end];
+        if let Some(src) = attribute(tag, "src") {
+            found.push((src, attribute(tag, "alt").unwrap_or_default()));
+        }
+        from = end;
+    }
+
+    found
+}
+
+/// Значение атрибута `name` в тексте тега `tag`: в двойных, одинарных кавычках или без них.
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(name) {
+        let at = from + at;
+        from = at + name.len();
+        let alone = at == 0 || lower.as_bytes()[at - 1].is_ascii_whitespace();
+        let rest = lower[from..].trim_start();
+        if !alone || !rest.starts_with('=') {
+            continue;
+        }
+        let value = tag[tag.len() - rest.len() + 1..].trim_start();
+        let quote = (value.chars().next()).filter(|sign| matches!(sign, '"' | '\''));
+        let value = &value[quote.map_or(0, char::len_utf8)..];
+        let end = value
+            .find(|sign: char| quote.map_or(sign.is_whitespace(), |quote| sign == quote))
+            .unwrap_or(value.len());
+
+        return Some(value[..end].to_owned());
+    }
+
+    None
 }
 
 #[cfg(test)]
@@ -256,5 +379,48 @@ mod tests {
         assert_eq!(blocks[6].quoted, 1);
         let row: String = blocks[8].runs.iter().map(|run| run.text.as_str()).collect();
         assert_eq!(row, format!("1{CELL}2"));
+    }
+
+    #[test]
+    fn pictures_are_blocks_with_their_alt_link_and_raster() {
+        let text = "до ![Схема](img/a.png) после\n\n[![b](i.svg)](https://x.org)\n\n\
+                    <p><img width=\"20\" src='h.png' alt=\"Логотип\"></p>\n";
+        let mut asked = Vec::new();
+        let blocks = blocks_with(text, &mut |src| {
+            asked.push(src.to_owned());
+            None
+        });
+        assert_eq!(asked, ["img/a.png", "i.svg", "h.png"]);
+        let alt = |block: &Block| {
+            block
+                .runs
+                .iter()
+                .map(|run| run.text.as_str())
+                .collect::<String>()
+        };
+        let images: Vec<(&Image, String)> = (blocks.iter())
+            .filter_map(|block| match &block.kind {
+                Kind::Image(image) => Some((&**image, alt(block))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images.len(), 3);
+        assert_eq!(
+            (images[0].0.link.as_deref(), images[0].1.as_str()),
+            (None, "Схема")
+        );
+        assert_eq!(images[1].0.link.as_deref(), Some("https://x.org"));
+        assert_eq!(
+            (images[2].0.src.as_str(), images[2].1.as_str()),
+            ("h.png", "Логотип")
+        );
+        // Текст абзаца вокруг картинки - отдельными абзацами.
+        assert_eq!(alt(&blocks[0]), "до ");
+        assert_eq!(alt(&blocks[2]), " после");
+        assert_eq!(
+            attribute("src=a.png alt=x", "src").as_deref(),
+            Some("a.png")
+        );
+        assert_eq!(attribute(" data-src=\"b\"", "src"), None);
     }
 }

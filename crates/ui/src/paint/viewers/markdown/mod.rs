@@ -80,6 +80,7 @@ impl Type {
     }
 }
 
+mod image;
 mod select;
 mod table;
 
@@ -124,6 +125,9 @@ enum Plate {
         head: bool,
     },
     Rule,
+    /// Картинка блока с этим номером: растр или заглушка.
+    Picture(usize),
+    Stand(usize),
 }
 
 /// Разложенный документ.
@@ -142,6 +146,7 @@ pub(crate) struct Document {
     /// документа меряет только новые слова.
     widths: HashMap<(Type, String), f32>,
     widths_scale: u32,
+    pictures: image::Scaled,
     /// Прокрутка документа и левый верхний угол области в окне на последнем кадре.
     shift: f32,
     origin: (f64, f64),
@@ -198,12 +203,14 @@ impl Painter {
             lay(&mut document, &mut self.fonts, found, width as f32, scale);
             document.key = Some((Arc::clone(found), width, scale.to_bits()));
             document.shaped = (0..document.lines.len()).map(|_| None).collect();
+            document.pictures.keep(found);
             self.document = document;
         }
         let Self {
             document,
             fonts,
             glyphs,
+            icons,
             ..
         } = self;
         let view = height as f32;
@@ -214,7 +221,8 @@ impl Painter {
         document.origin = (canvas.area.left as f64, canvas.area.top as f64);
         let at = |top: f32| (top - shift).round() as i32;
         let (mut texts, mut links) = (Vec::new(), Vec::new());
-        for &(plate, left, right, top, tall) in &document.plates {
+        for index in 0..document.plates.len() {
+            let (plate, left, right, top, tall) = document.plates[index];
             let (y, tall_px) = (at(top), tall.round() as usize);
             if y + tall_px as i32 <= 0 || y >= height as i32 {
                 continue;
@@ -241,6 +249,24 @@ impl Painter {
                         hair as usize,
                         theme.hair,
                     );
+                }
+                Plate::Picture(block) | Plate::Stand(block) => {
+                    let rect = Rect {
+                        left,
+                        top: y,
+                        width: right - left,
+                        height: tall_px,
+                    };
+                    let tools = (
+                        &mut *fonts,
+                        &mut *glyphs,
+                        &mut *icons,
+                        &mut document.pictures,
+                    );
+                    let goal = image::draw(canvas, tools, (&theme, scale), &found[block], rect);
+                    if let Some(url) = goal {
+                        links.push((left, right - left, y, tall, url));
+                    }
                 }
             }
         }
@@ -429,6 +455,10 @@ fn lay(
                 document
                     .plates
                     .push((Plate::Pre, start, right, first, top - first));
+            }
+            Kind::Image(image) => {
+                let place = (block, index, &**image);
+                top += image::lay(document, fonts, place, (start, right), top, scale);
             }
             Kind::Rule => {
                 let tall = RULE * scale;

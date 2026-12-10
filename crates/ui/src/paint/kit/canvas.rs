@@ -62,14 +62,27 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Запись в список нарисованного; в обычной сборке её нет.
+    /// Запись в список нарисованного: заливка или растр (`picture`); в обычной сборке её нет.
     #[cfg_attr(not(any(test, feature = "drawn")), allow(unused_variables))]
-    fn note(&self, (left, right): (f32, f32), top: i32, height: usize, color: u32) {
+    fn note_as(
+        &self,
+        picture: bool,
+        (left, right): (f32, f32),
+        top: i32,
+        height: usize,
+        color: u32,
+    ) {
         #[cfg(any(test, feature = "drawn"))]
         {
+            use crate::paint::drawn::{Kind, note};
             let place = (left, top as f32, right, top as f32 + height as f32);
-            crate::paint::drawn::note(crate::paint::drawn::Kind::Rect, self.area, place, color);
+            let kind = if picture { Kind::Picture } else { Kind::Rect };
+            note(kind, self.area, place, color);
         }
+    }
+
+    fn note(&self, edges: (f32, f32), top: i32, height: usize, color: u32) {
+        self.note_as(false, edges, top, height, color);
     }
 
     /// Пиксели строки `y` области; ниже её края - пустой срез.
@@ -131,6 +144,8 @@ impl<'a> Canvas<'a> {
         left: usize,
         top: i64,
     ) {
+        let edges = (left as f32, (left + width) as f32);
+        self.note_as(true, edges, top as i32, rows, 0);
         let columns = width.min(self.area.width.saturating_sub(left));
         for (row, source) in pixels.chunks_exact(width).take(rows).enumerate() {
             let Ok(y) = usize::try_from(top + row as i64) else {

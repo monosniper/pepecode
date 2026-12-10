@@ -10,6 +10,7 @@ pub(crate) mod pdf_viewer;
 pub(crate) mod picture;
 pub(crate) mod picture_viewer;
 pub(crate) mod preview;
+pub(crate) mod preview_images;
 pub(crate) mod preview_selection;
 mod state;
 pub(crate) mod video;

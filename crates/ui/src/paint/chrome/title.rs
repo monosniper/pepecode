@@ -5,7 +5,6 @@ use crate::paint::{
     Face, Painter, Rect,
     kit::{Canvas, Ghost, Icon, Role, Size, Target, blend},
 };
-use crate::picture::Picture;
 
 /// Высота заголовка (`size-titlebar`).
 const HEIGHT: f32 = 38.0;
@@ -92,7 +91,7 @@ impl Painter {
         let side = (ICON * scale).round() as usize;
         let stale = (self.favicon_scaled.as_ref()).is_none_or(|(size, _)| *size != side);
         if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
-            self.favicon_scaled = Some((side, shrink(picture, side)));
+            self.favicon_scaled = Some((side, crate::picture::shrink(picture, (side, side))));
         }
         let [project, branch] = self.heading_places(scale, heading);
         let button = crate::paint::size(BUTTON, scale);
@@ -211,53 +210,10 @@ fn window_center(index: usize, width: usize, scale: f32) -> f32 {
     width as f32 - (RIGHT + ROUND / 2.0 + (2 - index) as f32 * STEP) * scale
 }
 
-/// Картинка, уменьшенная до квадрата `side`: каждый пиксель - среднее по своему участку
-/// исходной картинки с учётом прозрачности. Пиксели 0xAARRGGBB.
-pub(in crate::paint) fn shrink(picture: &Picture, side: usize) -> Vec<u32> {
-    let mut pixels = Vec::with_capacity(side * side);
-    for y in 0..side {
-        let rows = y * picture.height / side
-            ..((y + 1) * picture.height / side).max(y * picture.height / side + 1);
-        for x in 0..side {
-            let columns = x * picture.width / side
-                ..((x + 1) * picture.width / side).max(x * picture.width / side + 1);
-            let (mut sum, mut count) = ([0u64; 4], 0u64);
-            for row in rows.clone() {
-                for column in columns.clone() {
-                    let pixel = picture.pixels[row * picture.width + column];
-                    let alpha = u64::from(pixel >> 24);
-                    sum[0] += alpha;
-                    for (channel, shift) in [(1, 16), (2, 8), (3, 0)] {
-                        sum[channel] += u64::from((pixel >> shift) & 0xff) * alpha;
-                    }
-                    count += 1;
-                }
-            }
-            let alpha = sum[0] / count.max(1);
-            let channel = |index: usize| (sum[index] / sum[0].max(1)) as u32;
-            pixels.push((alpha as u32) << 24 | channel(1) << 16 | channel(2) << 8 | channel(3));
-        }
-    }
-
-    pixels
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use winit::window::CursorIcon;
-
-    #[test]
-    fn shrinking_averages_and_keeps_transparency() {
-        // 2x2: два белых непрозрачных пикселя и два прозрачных.
-        let picture = Picture {
-            width: 2,
-            height: 2,
-            pixels: vec![0xffff_ffff, 0, 0, 0xffff_ffff],
-            frames: Vec::new(),
-        };
-        assert_eq!(shrink(&picture, 1), vec![0x7fff_ffff]);
-    }
 
     #[test]
     fn buttons_leave_their_places_in_the_map() {
