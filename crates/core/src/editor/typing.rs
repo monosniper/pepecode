@@ -177,6 +177,40 @@ impl Editor {
         changed
     }
 
+    /// Правки `edits` в стороне от курсора, см. `Command::Amend`.
+    pub(super) fn amend(&mut self, edits: Vec<(Cursor, Cursor, String)>) -> bool {
+        let at = |editor: &Self, cursor| editor.buffer.index(editor.clamp(cursor));
+        let (mut cursor, mut anchor) = (at(self, self.cursor), at(self, self.anchor));
+        // Область просмотра тоже остаётся на своём тексте.
+        let (place, part) = self.top_place();
+        let mut top = at(self, place);
+        // Места идут с конца к началу: сдвиг от правки касается только того, что за ней.
+        let shifts: Vec<_> = (edits.iter())
+            .map(|(start, end, text)| {
+                let (start, end) = (at(self, *start), at(self, *end));
+                let end = end.max(start);
+
+                (start, end, self.fit(text, start..end).chars().count())
+            })
+            .collect();
+        if !self.replace(edits) {
+            return false;
+        }
+        for (start, end, inserted) in shifts {
+            for spot in [&mut cursor, &mut anchor, &mut top] {
+                if *spot >= end {
+                    *spot = *spot - (end - start) + inserted;
+                } else if *spot > start {
+                    *spot = start;
+                }
+            }
+        }
+        (self.cursor, self.anchor) = (self.buffer.cursor(cursor), self.buffer.cursor(anchor));
+        self.top = self.row_at(self.buffer.cursor(top)) as f64 + part;
+
+        true
+    }
+
     /// Текст для вставки на место `range`: переводы строк приведены к переводу файла, а на краях
     /// дополнены так, чтобы не слиться с одиночным соседним `\r` или `\n` в один перевод.
     pub(super) fn fit(&self, text: &str, range: Range<usize>) -> String {
@@ -318,6 +352,59 @@ const QUOTES: [char; 3] = ['"', '\'', '`'];
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn amend_keeps_the_cursor_selection_and_view_on_their_text() {
+        let mut editor = Editor::new(buffer("amend", "<?php\n\nclass A {}\n$b = new B();\n"));
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 3, column: 9 },
+            select: false,
+        });
+        editor.apply(Command::Place {
+            cursor: Cursor {
+                line: 3,
+                column: 12,
+            },
+            select: true,
+        });
+        editor.apply(Command::Scroll(2.0));
+        let edits = vec![(
+            Cursor { line: 1, column: 0 },
+            Cursor { line: 1, column: 0 },
+            "use X\\B;\n".into(),
+        )];
+        assert!(editor.apply(Command::Amend(edits)));
+        assert_eq!(
+            text(&editor),
+            "<?php\nuse X\\B;\n\nclass A {}\n$b = new B();\n"
+        );
+        assert_eq!(
+            editor.cursor(),
+            Cursor {
+                line: 4,
+                column: 12
+            }
+        );
+        assert_eq!(
+            editor.selection(),
+            Some((
+                Cursor { line: 4, column: 9 },
+                Cursor {
+                    line: 4,
+                    column: 12
+                }
+            ))
+        );
+        assert_eq!(
+            editor.top(),
+            3.0,
+            "область просмотра сдвинулась вместе с текстом"
+        );
+        // Отмена - одним шагом.
+        editor.apply(Command::Undo);
+        assert_eq!(text(&editor), "<?php\n\nclass A {}\n$b = new B();\n");
+    }
+
     use super::super::Command;
     use super::super::tests::{place, text};
     use super::*;

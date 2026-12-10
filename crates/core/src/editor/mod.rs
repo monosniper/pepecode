@@ -101,6 +101,9 @@ pub enum Command {
     /// не пересекаются и идут с конца текста к началу: правка не сдвигает места следующих.
     /// Один курсор - в конце последней правки.
     Replace(Vec<(Cursor, Cursor, String)>),
+    /// Правки как у `Replace`, сделанные в стороне от курсора (исправление сервера: импорт и
+    /// т.п.): курсор и выделение остаются на своём тексте и сдвигаются вместе с ним.
+    Amend(Vec<(Cursor, Cursor, String)>),
     /// Перевод строки вместо выделения, с отступом текущей строки.
     NewLine,
     /// Шаг отступа файла вместо выделения: таб, если в отступе строки курсора таб, иначе
@@ -145,6 +148,7 @@ impl Command {
             Command::Type(_)
                 | Command::Insert(_)
                 | Command::Replace(_)
+                | Command::Amend(_)
                 | Command::NewLine
                 | Command::Indent
                 | Command::Delete(_)
@@ -340,10 +344,14 @@ impl Editor {
             } | Command::CaretLine(_)
                 | Command::CutLine
                 | Command::InsertLine(_)
+                | Command::Amend(_)
         );
         let mut paired = false;
         // Шаг отмены и набор правок могут править где угодно.
-        let stepped = matches!(command, Command::Undo | Command::Redo | Command::Replace(_));
+        let stepped = matches!(
+            command,
+            Command::Undo | Command::Redo | Command::Replace(_) | Command::Amend(_)
+        );
         let (lines, state) = (self.buffer.line_count(), self.state());
         let (touched, many) = (self.span(), self.others.len());
         let (first, typing) = (self.undo.len(), self.typing);
@@ -354,6 +362,7 @@ impl Editor {
                 | Command::SelectWord(_)
                 | Command::SelectAll
                 | Command::Replace(_)
+                | Command::Amend(_)
         ) {
             self.others.clear();
         }
@@ -434,6 +443,7 @@ impl Editor {
                 })
             }
             Command::Replace(edits) => self.replace(edits),
+            Command::Amend(edits) => self.amend(edits),
             Command::NewLine => self.each(|editor, _| editor.new_line()),
             Command::Indent => self.each(|editor, _| {
                 let (_, step) = editor.indent(editor.cursor.line, editor.cursor.column);

@@ -124,21 +124,22 @@ impl App {
         if !self.still_at(&file, revision, Some(at)) {
             return;
         }
-        let mut list = fixes(result);
-        match list.len() {
-            0 => self.nav_tip(t(Text::NothingToFix)),
-            1 => self.fix((file, revision, at), list.remove(0)),
-            _ => {
-                let Some(spot) = self.spot(at) else {
-                    return;
-                };
-                let rows = (list.iter())
-                    .map(|fix| Item::plain(fix.title.clone(), ""))
-                    .collect();
-                let kind = MenuKind::Fixes((file, revision, at), list);
-                self.show_menu(Menu::new(spot, rows, kind));
-            }
+        let list = fixes(result);
+        if list.is_empty() {
+            return self.nav_tip(t(Text::NothingToFix));
         }
+        // Даже одно исправление - пунктом списка: применяет его Enter, а не само нажатие.
+        let Some(spot) = self.spot(at) else {
+            return;
+        };
+        let rows = (list.iter())
+            .map(|fix| Item {
+                sign: Some(crate::paint::Sign::Warm(crate::paint::Icon::Bulb)),
+                ..Item::plain(fix.title.clone(), "")
+            })
+            .collect();
+        let kind = MenuKind::Fixes((file, revision, at), list);
+        self.show_menu(Menu::new(spot, rows, kind));
     }
 
     /// Применяет исправление `fix`, спрошенное о месте `asking`; действие без правки сервер
@@ -193,7 +194,7 @@ impl App {
         // С конца к началу: правки на одном месте идут в порядке сервера.
         edits.sort_by_key(|(order, (start, ..))| std::cmp::Reverse((*start, *order)));
         let edits = edits.into_iter().map(|(_, edit)| edit).collect();
-        self.apply_silently(Command::Replace(edits), ScrollAfter::Stay);
+        self.apply_silently(Command::Amend(edits), ScrollAfter::Stay);
         self.redraw();
     }
 }
@@ -405,5 +406,52 @@ mod tests {
         assert!(listed, "несколько вариантов - список");
         app.choose_menu(Some(1), false);
         assert_eq!(crate::app::tests::text(&app), "<?php\nuse Y\\B;\nnew B;\n");
+    }
+
+    #[test]
+    fn single_fix_is_a_list_too_and_enter_keeps_the_cursor_on_its_text() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nnew B;\n");
+        app.split.screen = Some(crate::editor::layout::Screen {
+            width: 1000,
+            height: 700,
+            factor: 1.0,
+            maximized: false,
+        });
+        app.apply_silently(
+            Command::Place {
+                cursor: Cursor { line: 1, column: 4 },
+                select: false,
+            },
+            ScrollAfter::Stay,
+        );
+        let (file, revision) = (
+            app.tabs[0].buffer().path().to_owned(),
+            app.tabs[0].buffer().revision(),
+        );
+        let at = app.tabs[0].cursor();
+        let uri = lsp::uri(&file);
+        let answer = lsp::parse::<lsp_types::request::CodeActionRequest>(json!([{
+            "title": "X\\B", "kind": "quickfix", "diagnostics": [problem("c")],
+            "edit": {"changes": {uri.as_str(): [insert(1, "use X\\B;\n")]}}
+        }]));
+        app.answered_fixes((file, revision, at), answer.flatten().unwrap());
+        assert_eq!(
+            crate::app::tests::text(&app),
+            "<?php\nnew B;\n",
+            "само не применяется"
+        );
+        let menu = app.chrome.menu().expect("одно исправление - тоже список");
+        assert_eq!(menu.picked, 0);
+        assert!(matches!(
+            menu.all[0].sign,
+            Some(crate::paint::Sign::Warm(crate::paint::Icon::Bulb))
+        ));
+        app.choose_menu(None, false);
+        assert_eq!(crate::app::tests::text(&app), "<?php\nuse X\\B;\nnew B;\n");
+        assert_eq!(
+            app.tabs[0].cursor(),
+            Cursor { line: 2, column: 4 },
+            "курсор на своём тексте"
+        );
     }
 }

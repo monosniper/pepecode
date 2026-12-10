@@ -40,6 +40,8 @@ pub enum Sign<'a> {
     None,
     /// Значок набора.
     Icon(Icon),
+    /// Значок набора цветом предупреждения (лампочка исправлений).
+    Warm(Icon),
     /// Значок типа файла с этим именем.
     File(&'a str),
     /// Буква вида варианта дополнения в рамке своего цвета.
@@ -368,6 +370,10 @@ impl Painter {
         match row.sign {
             Sign::None => {}
             Sign::Icon(sign) => x = self.row_icon(canvas, scale, sign, (x, y, height), faint),
+            Sign::Warm(sign) => {
+                let warm = self.theme.warning;
+                x = self.row_icon(canvas, scale, sign, (x, y, height), warm);
+            }
             Sign::File(name) => {
                 let (sign, color) = self.file_sign(name, faint);
                 x = self.row_icon(canvas, scale, sign, (x, y, height), color);
