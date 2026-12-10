@@ -1,9 +1,11 @@
 //! Языковой сервер (LSP): дочерний процесс, с которым редактор обменивается сообщениями JSON
 //! через его ввод и вывод. Сервер запускается, когда его впервые о чём-то спрашивают.
 
+pub mod cached;
 pub(crate) mod language_servers;
 
 use std::{
+    collections::{HashMap, HashSet},
     env,
     ffi::{OsStr, OsString},
     fmt::Write as _,
@@ -25,6 +27,7 @@ use serde_json::{Value, json};
 use crate::text::{self, Phrase, t};
 use crate::{
     infra::{
+        answers::{Answers, Asking},
         process::{call, tool},
         proxy::Proxy,
     },
@@ -44,6 +47,8 @@ const LIMIT: usize = 64 << 20;
 /// Строка заголовка длиннее этого - не сообщение: поток чтения на ней останавливается.
 const HEADER: u64 = 8 << 10;
 static SERVERS: AtomicU64 = AtomicU64::new(1);
+/// Номер следующего запроса, общий для всех серверов: номер называет вопрос однозначно.
+static REQUESTS: AtomicU64 = AtomicU64::new(1);
 
 /// Текст файла и указатель JSON на место в сообщении, куда его подставляет поток записи:
 /// текст собирается в строку вне UI-потока.
@@ -60,8 +65,13 @@ pub struct Server {
     pub id: u64,
     /// Сообщения серверу: их пишет в его ввод отдельный поток.
     input: Sender<(Value, Text)>,
-    /// Номер следующего запроса.
-    next: u64,
+    /// Ответы на прошлые вопросы, вопросы в ожидании свежего ответа и файлы, правленные
+    /// с открытия: их закрытие возвращает серверу текст с диска.
+    answers: Answers<Value>,
+    asking: HashMap<u64, Asking>,
+    edited: HashSet<PathBuf>,
+    /// Отправитель ответов из кэша: они идут тем же путём, что и ответы сервера.
+    proxy: Proxy<(u64, Option<Value>)>,
 }
 
 impl Server {
@@ -101,6 +111,7 @@ impl Server {
             return Err(t(text::Text::ServerNoPipes).into());
         };
         let id = SERVERS.fetch_add(1, Ordering::Relaxed);
+        let answering = proxy.clone();
         let (input, letters) = mpsc::channel::<(Value, Text)>();
         crate::infra::guard::spawn("ввод сервера", move || {
             for (mut message, text) in letters {
@@ -149,14 +160,26 @@ impl Server {
             process: Some(process),
             id,
             input,
-            next: 1,
+            answers: Answers::new(cached::LIMIT),
+            asking: HashMap::new(),
+            edited: HashSet::new(),
+            proxy: answering,
         })
     }
 
-    /// Отправляет запрос и возвращает его номер: с ним придёт ответ.
+    /// Отправляет запрос и возвращает его номер: с ним придёт ответ. Известный ответ на тот же
+    /// вопрос приходит раньше ответа сервера тем же событием, с полем `cached::MARK`.
     pub fn request(&mut self, method: &str, params: Value) -> u64 {
-        let id = self.next;
-        self.next += 1;
+        let id = REQUESTS.fetch_add(1, Ordering::Relaxed);
+        if let Some(key) = cached::key(method, &params) {
+            let (known, asking) = self.answers.ask(key);
+            if let Some(result) = known {
+                let message = json!({"id": id, "result": result, cached::MARK: true});
+                // Ошибка означает, что цикл событий уже завершён.
+                let _ = self.proxy.send_event((self.id, Some(message)));
+            }
+            self.asking.insert(id, asking);
+        }
         self.send(
             json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
             None,
@@ -166,7 +189,8 @@ impl Server {
     }
 
     /// Отправляет уведомление: ответа на него нет.
-    pub fn notify(&self, method: &str, params: Value, text: Text) {
+    pub fn notify(&mut self, method: &str, params: Value, text: Text) {
+        self.told(method, &params);
         self.send(
             json!({"jsonrpc": "2.0", "method": method, "params": params}),
             text,

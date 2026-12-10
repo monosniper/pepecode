@@ -1,7 +1,10 @@
 //! Список мест с их строками кода: чтение строк в фоне, виды мест использования и их скрытие.
 
 use crate::app::ChromeEvent;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use pepe_core::Cursor;
 
@@ -13,6 +16,9 @@ use crate::{
     editor::layout::scale,
     lsp::language_servers::{Places, Spot},
 };
+
+/// Номер следующего списка мест: по нему приходят прочитанные строки кода.
+static PLACE_LISTS: AtomicU64 = AtomicU64::new(0);
 
 /// Виды мест списка использований по тексту строки, переключатели в шапке по порядку (цифра -
 /// номер + 1): значок кнопки и её подсказка - что она скрывает.
@@ -113,13 +119,13 @@ impl Menu {
 }
 
 impl App {
-    /// Несколько мест - ответ на вопрос `method` об имени `name`: список у точки `at`, без
-    /// неё - под курсором; выбранное открывается. Строки кода мест читаются в фоне и
-    /// дорисовываются по приходу.
+    /// Несколько мест - ответ на вопрос `question` вида `method` об имени `name`: список у
+    /// точки `at`, без неё - под курсором; выбранное открывается. Строки кода мест читаются
+    /// в фоне и дорисовываются по приходу.
     pub(crate) fn choose_place(
         &mut self,
         places: Vec<(PathBuf, Cursor)>,
-        (method, name): (Places, String),
+        (method, name, question): (Places, String, u64),
         at: Spot,
     ) {
         let Some(cursor) = self.tabs.shown().map(pepe_core::Editor::cursor) else {
@@ -128,12 +134,76 @@ impl App {
         let Some((x, y)) = self.spot(cursor) else {
             return;
         };
-        let root = self.files.tree().root().to_owned();
-        let rows = (places.iter())
+        let rows = self.place_rows(&places);
+        let id = PLACE_LISTS.fetch_add(1, Ordering::Relaxed);
+        let (x, y) = at.unwrap_or((x, y));
+        self.read_places(id, &places, &name);
+        let kind = Kind::Places {
+            places,
+            method,
+            name,
+            id,
+            question,
+        };
+        let mut menu = Menu::new((x.max(0.0), y.max(0.0)), rows, kind);
+        menu.hidden = self.chrome.usages_hidden;
+        self.show_menu(menu);
+    }
+
+    /// Свежий ответ `places` на вопрос `question`: открытый им список получает новые места,
+    /// набранное и выбранное место остаются. Закрытый список не открывается снова.
+    pub(crate) fn refresh_places(&mut self, places: Vec<(PathBuf, Cursor)>, question: u64) {
+        let Some(Menu {
+            kind:
+                Kind::Places {
+                    places: before,
+                    method,
+                    name,
+                    question: open,
+                    ..
+                },
+            ..
+        }) = &self.chrome.menu
+        else {
+            return;
+        };
+        if *open != question {
+            return;
+        }
+        let (method, name) = (*method, name.clone());
+        let menu = self.chrome.menu.as_ref();
+        let picked = menu.and_then(|menu| menu.original(menu.picked));
+        let picked = picked.and_then(|row| before.get(row).cloned());
+        let rows = self.place_rows(&places);
+        let id = PLACE_LISTS.fetch_add(1, Ordering::Relaxed);
+        self.read_places(id, &places, &name);
+        let row = picked.and_then(|picked| places.iter().position(|place| *place == picked));
+        let kind = Kind::Places {
+            places,
+            method,
+            name,
+            id,
+            question,
+        };
+        if let Some(menu) = &mut self.chrome.menu {
+            menu.reload(rows, kind);
+            if let Some(row) = row.and_then(|row| menu.origin.iter().position(|&at| at == row)) {
+                menu.picked = row;
+                menu.scroll.show(row, super::FEW);
+            }
+        }
+        self.redraw();
+    }
+
+    /// Строки списка мест: имя файла и папка от корня с номером строки.
+    fn place_rows(&self, places: &[(PathBuf, Cursor)]) -> Vec<Item> {
+        let root = self.files.tree().root();
+
+        (places.iter())
             .map(|(file, place)| {
                 let (name, dir) = (
                     crate::infra::util::name(file),
-                    crate::infra::util::folder(file, &root),
+                    crate::infra::util::folder(file, root),
                 );
                 let sub = match dir.is_empty() {
                     true => format!(":{}", place.line + 1),
@@ -145,20 +215,7 @@ impl App {
                     ..Item::default()
                 }
             })
-            .collect();
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (x, y) = at.unwrap_or((x, y));
-        self.read_places(id, &places, &name);
-        let kind = Kind::Places {
-            places,
-            method,
-            name,
-            id,
-        };
-        let mut menu = Menu::new((x.max(0.0), y.max(0.0)), rows, kind);
-        menu.hidden = self.chrome.usages_hidden;
-        self.show_menu(menu);
+            .collect()
     }
 
     /// Читает в фоне строки кода мест `places` списка `id` (открытые во вкладках - из их

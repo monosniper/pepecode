@@ -207,12 +207,13 @@ impl App {
         self.redraw();
     }
 
-    /// Ответ о местах определения, реализации или использования места `from` файла `file`
-    /// с номером текста `revision`, список - у точки `at`. Ответ о файле, с которого ушли или
-    /// который правили, отбрасывается.
+    /// Ответ на вопрос `question` о местах определения, реализации или использования места
+    /// `from` файла `file` с номером текста `revision`, список - у точки `at`. Ответ о файле,
+    /// с которого ушли или который правили, отбрасывается; второй ответ на тот же вопрос
+    /// только обновляет открытый им список.
     pub(crate) fn answered_places(
         &mut self,
-        (file, revision): (PathBuf, u64),
+        (file, revision, question): (PathBuf, u64, u64),
         (method, at, from): (Places, Spot, Cursor),
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
@@ -223,32 +224,11 @@ impl App {
         }) {
             return;
         }
-        let places = match answer {
+        let again = std::mem::replace(&mut self.lang.defs.answered, question) == question;
+        let mut places = match answer {
             Ok(places) => places,
             Err(failure) => return self.fail(failure),
         };
-        let (places, hidden) = match method {
-            Places::Implementation => own_places(places, &file, self.files.tree().root()),
-            _ => (places, 0),
-        };
-        if places.is_empty() && hidden > 0 {
-            return self.nav_tip(Phrase::OnlyInLibraries(hidden).to_string());
-        }
-        match is_own_definition(&places, (&file, from.line), method) {
-            true => self.define_at(Places::References, at, from),
-            false => self.arrive(places, (method, at, from)),
-        }
-    }
-
-    /// Места из ответа сервера: к единственному курсор переходит сразу, из нескольких выбирают
-    /// во всплывающем списке у точки `at`; длинный список листается. `from` - место, о котором
-    /// спрашивали.
-    fn arrive(
-        &mut self,
-        mut places: Vec<(PathBuf, usize, usize)>,
-        (method, at, from): (Places, Spot, Cursor),
-    ) {
-        let cursor = |line, column| Cursor { line, column };
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
         if self
@@ -258,18 +238,38 @@ impl App {
         {
             places.truncate(1);
         }
-        match places.as_slice() {
-            [] => self.nav_tip(NOTHING),
-            [(file, line, column)] => self.go_served(file.clone(), cursor(*line, *column)),
-            _ => {
-                let places = (places.into_iter())
-                    .map(|(file, line, column)| (file, cursor(line, column)))
-                    .collect();
-                let name = self.word_at(from);
-                self.choose_place(places, (method, name), at);
+        let (places, hidden) = match method {
+            Places::Implementation => own_places(places, &file, self.files.tree().root()),
+            _ => (places, 0),
+        };
+        let cursor = |(file, line, column)| (file, Cursor { line, column });
+        if again {
+            return self.refresh_places(places.into_iter().map(cursor).collect(), question);
+        }
+        if places.is_empty() && hidden > 0 {
+            return self.nav_tip(Phrase::OnlyInLibraries(hidden).to_string());
+        }
+        match is_own_definition(&places, (&file, from.line), method) {
+            true => self.define_at(Places::References, at, from),
+            false => {
+                match places.as_slice() {
+                    [] => self.nav_tip(NOTHING),
+                    [(file, line, column)] => {
+                        let place = Cursor {
+                            line: *line,
+                            column: *column,
+                        };
+                        self.go_served(file.clone(), place);
+                    }
+                    _ => {
+                        let places = places.into_iter().map(cursor).collect();
+                        let name = self.word_at(from);
+                        self.choose_place(places, (method, name, question), at);
+                    }
+                }
+                self.redraw();
             }
         }
-        self.redraw();
     }
 }
 
@@ -442,6 +442,8 @@ pub(crate) struct Defs {
     /// Адрес ссылки под указателем при зажатом Ctrl: `link` - её место.
     pub(crate) url: Option<String>,
     pub(crate) told: Option<Told>,
+    /// Последний вопрос о местах, ответ на который показан.
+    pub(crate) answered: u64,
 }
 
 #[cfg(test)]

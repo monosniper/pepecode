@@ -62,9 +62,19 @@ impl App {
             return;
         }
         let number = message.get("id").and_then(Value::as_u64);
-        let Some(asked) = number.and_then(|number| service.asked.remove(&number)) else {
+        // Ответ из кэша оставляет вопрос ждать свежего ответа сервера; свежий, совпавший
+        // с показанным из кэша, не показывается снова.
+        let show = service.server.arrived(&message);
+        let asked = match message.get(lsp::cached::MARK).is_some() {
+            true => number.and_then(|number| service.asked.get(&number).cloned()),
+            false => number.and_then(|number| service.asked.remove(&number)),
+        };
+        let Some(asked) = asked else {
             return;
         };
+        if !show {
+            return self.rest();
+        }
         let failure = message.get("error").map(|error| {
             let reason = error
                 .get("message")
@@ -155,7 +165,8 @@ impl App {
                     Some(failure) => Err(failure),
                     None => Ok(places),
                 };
-                self.answered_places((file, revision), (method, at, from), answer);
+                let question = number.unwrap_or_default();
+                self.answered_places((file, revision, question), (method, at, from), answer);
             }
         }
     }

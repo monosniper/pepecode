@@ -56,15 +56,13 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     prompt.replace.as_mut().unwrap().set("go".into());
     app.grep();
     app.grep_due();
-    let (id, lines, more, guess) = loop {
+    let (id, found) = loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Search(SearchEvent::Grepped(id, lines, more, guess)) => {
-                break (id, lines, more, guess);
-            }
+            Event::Search(SearchEvent::Grepped(id, found)) => break (id, found),
             _ => continue,
         }
     };
-    app.grepped(id, lines, more, guess);
+    app.grepped(id, found);
     let (_, list) = frame(&mut app);
     let check = hit(&app, Target::Check(0));
     assert_eq!(icons_in(&list, &check), [Icon::Check]);

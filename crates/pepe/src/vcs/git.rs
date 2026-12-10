@@ -1,6 +1,6 @@
 //! Git: запуск служебных команд без хуков репозитория и разбор их вывода - чья строка
-//! (blame), ссылки на merge request и pull request, изменённые строки. Команды запускают
-//! фоновые потоки окна.
+//! (blame), ссылки на merge request и pull request, изменённые строки и переход между ними,
+//! сброс ответов git в общем кэше. Команды запускают фоновые потоки окна.
 
 use crate::app::VcsEvent;
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
@@ -230,6 +230,53 @@ fn hunks(diff: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
 
         Some((start.parse::<usize>().ok()?, count.parse::<usize>().ok()?))
     })
+}
+
+/// Запускает `git` с аргументами `arguments` и именем файла `path` в каталоге этого файла,
+/// со сроком `limit`.
+pub fn about(path: &Path, arguments: &[&str], limit: Duration) -> Option<String> {
+    let (directory, name) = (path.parent()?, path.file_name()?.to_str()?);
+    let arguments: Vec<&str> = arguments.iter().copied().chain([name]).collect();
+
+    run(directory, &arguments, limit).ok()
+}
+
+/// Начало следующего (`step > 0`) или предыдущего изменённого места от строки `line`, по
+/// кругу. Место - подряд идущие строки из отсортированного списка `changed`; переход ведёт
+/// к его первой строке.
+pub fn next_change(changed: &[usize], line: usize, step: isize) -> Option<usize> {
+    let starts = changed
+        .iter()
+        .enumerate()
+        .filter(|&(index, &start)| index == 0 || changed[index - 1] + 1 != start)
+        .map(|(_, &start)| start);
+    let mut starts = starts.peekable();
+    let first = *starts.peek()?;
+    match step > 0 {
+        true => Some(starts.find(|&start| start > line).unwrap_or(first)),
+        false => {
+            let (mut before, mut last) = (None, first);
+            for start in starts {
+                if start < line {
+                    before = Some(start);
+                }
+                last = start;
+            }
+
+            Some(before.unwrap_or(last))
+        }
+    }
+}
+
+impl super::Vcs {
+    /// Изменились файлы `files` (`None` - что угодно, и сам git): ответы о них устаревают.
+    pub(crate) fn stale(&self, files: Option<&[std::path::PathBuf]>) {
+        let mut answers = self.answers.lock();
+        match files {
+            Some(files) => files.iter().for_each(|file| answers.changed(file)),
+            None => answers.clear(),
+        }
+    }
 }
 
 impl crate::app::App {

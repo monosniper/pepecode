@@ -27,6 +27,8 @@ pub(crate) enum Kind {
         method: Places,
         name: String,
         id: u64,
+        /// Номер вопроса серверу, на который это ответ: свежий ответ на него обновляет список.
+        question: u64,
     },
     /// Недавние проекты; строка за ними - выбор папки.
     Projects(Vec<PathBuf>),
