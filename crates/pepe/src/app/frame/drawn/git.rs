@@ -109,7 +109,7 @@ fn names_in_tabs_and_tree_take_the_git_status_color_and_folders_with_changes_are
         "чистая папка"
     );
 
-    app.chrome.settings_mut().changed_folders = false;
+    app.chrome.tune(|settings| settings.changed_folders = false);
     let (_, list) = frame(&mut app);
     let tree = in_panel(&app, &list);
     assert_eq!(
@@ -130,7 +130,7 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
     let text = color(&app, "text");
     assert_eq!(drawn::text_color(&in_tabs(&app, &list), "a.rs"), Some(text));
 
-    app.tabs[0].apply(Command::Type("y".into()));
+    app.tabs.apply(0, Command::Type("y".into()));
     app.save_files(vec![dir.join("a.rs")]);
     loop {
         match events.recv_timeout(Duration::from_secs(5)).unwrap() {

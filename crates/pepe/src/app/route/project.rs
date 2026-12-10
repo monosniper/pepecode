@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::{
     app::{App, Event, ProjectEvent},
     project::{
-        session::{Resume, SaveTiming, encodings, entry, session_name, wraps},
+        session::{Resume, SaveTiming, encodings, session_name, wraps},
         welcome,
     },
     text::Phrase,
@@ -83,47 +83,8 @@ impl App {
         let ready =
             self.files.has_project() && self.review.base().is_none() && self.session.is_read();
         let session = self.session().filter(|_| ready)?;
-        let dirs = self
-            .files
-            .tree()
-            .nodes()
-            .iter()
-            .filter(|node| node.dir && node.open);
-        let dirs = dirs
-            .map(|node| node.path.as_path())
-            .chain(self.files.tree().open_inside_collapsed());
-        let mut text: Vec<u8> = dirs.flat_map(|dir| entry("dir", dir)).collect();
-        let len = self.tabs.len();
-        for (kind, right) in [("tab", false), ("side", true)] {
-            let span = self.tabs.panes().span(right, len);
-            let paths = self.tabs[span].iter().map(|editor| editor.buffer().path());
-            text.extend(paths.flat_map(|path| entry(kind, path)));
-        }
-        let encoded = (self.tabs.iter())
-            .map(|editor| (editor.buffer().encoding(), editor.buffer().path()))
-            .filter(|(encoding, _)| *encoding != pepe_core::Encoding::UTF8);
-        for (encoding, path) in encoded {
-            let kind = format!("encoding {}", encoding.name().replace(' ', "_"));
-            text.extend(entry(&kind, path));
-        }
-        for (path, on) in self.tabs.wrap_states() {
-            text.extend(entry(if on { "wrap on" } else { "wrap off" }, path));
-        }
-        let shown = [
-            ("shown", Some(self.tabs.active())),
-            ("other", self.tabs.panes().shown_other()),
-        ];
-        for (kind, index) in shown {
-            let editor = index.and_then(|index| self.tabs.get(index));
-            text.extend(
-                editor
-                    .into_iter()
-                    .flat_map(|editor| entry(kind, editor.buffer().path())),
-            );
-        }
-        if self.tabs.panes().cut.is_some() {
-            text.extend(format!("share {}\n", self.tabs.panes().share).into_bytes());
-        }
+        let mut text = self.files.session_text();
+        text.extend(self.tabs.session_text());
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
         }

@@ -178,7 +178,7 @@ mod tests {
         let (server, message) = cached(&events).expect("ответ из кэша сразу");
         app.server_replied(server, message);
         assert_eq!(lines(&app), [2, 3]);
-        app.chrome.menu_mut().unwrap().picked = 1;
+        app.chrome.pick_menu_row(1);
         // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert_eq!(lines(&app), [4, 2, 3]);
@@ -192,7 +192,7 @@ mod tests {
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert!(app.chrome.menu().is_none());
         // Правка файла: ответы о проекте устарели.
-        app.tabs[0].apply(pepe_core::Command::Type(" ".into()));
+        app.tabs.apply(0, pepe_core::Command::Type(" ".into()));
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_none(), "после правки - вопрос серверу");
     }

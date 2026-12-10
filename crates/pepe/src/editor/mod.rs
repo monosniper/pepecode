@@ -1,6 +1,7 @@
 //! Редактор: панели, вкладки, клавиши, мышь и прокрутка, команды, поле ввода, раскладка и кадр, переходы.
 
 pub(crate) mod blink;
+pub(crate) mod board;
 pub(crate) mod commands;
 pub(crate) mod input_field;
 pub(crate) mod jump;
@@ -11,6 +12,7 @@ pub(crate) mod pointer;
 pub(crate) mod scroll;
 mod state;
 pub(crate) mod tab_commands;
+pub(crate) mod tab_edit;
 pub(crate) mod tabs;
 pub(crate) mod wrap;
 

@@ -23,7 +23,7 @@ pub(crate) fn pulled(
 }
 
 impl crate::chrome::Chrome {
-    pub(crate) fn shift_of(&mut self, which: ModalDrag) -> &mut (f32, f32) {
+    pub(in crate::chrome) fn shift_of(&mut self, which: ModalDrag) -> &mut (f32, f32) {
         match which {
             ModalDrag::Dialog => &mut self.dialog_shift,
             ModalDrag::Setup => &mut self.setup.shift,

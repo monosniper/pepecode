@@ -84,7 +84,7 @@ mod tests {
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.file_ops.stamps.insert(path.clone(), (None, 7));
-        app.lang.text_facts_entry(path.clone());
+        app.lang.know(path.clone());
         app.file_op_done(FileOpResult::Transferred {
             copy: false,
             pairs: vec![(old, new.clone())],

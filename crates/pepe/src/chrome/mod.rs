@@ -2,11 +2,15 @@
 
 pub(crate) mod busy;
 mod commands;
+pub(crate) mod keys_commands;
 pub(crate) mod menu;
 pub(crate) mod modal;
 pub(crate) mod need;
+pub(crate) mod notice;
+pub(crate) mod setting_change;
 pub(crate) mod settings;
 pub(crate) mod settings_dialog;
+mod setup_commands;
 mod state;
 pub(crate) mod status;
 pub(crate) mod toggle_buttons;

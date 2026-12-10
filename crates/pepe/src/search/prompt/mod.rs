@@ -15,6 +15,7 @@ use crate::text::{Text, t};
 pub(crate) mod branches;
 pub(crate) mod files;
 pub(crate) mod find_in_file;
+pub(crate) mod keys;
 pub(crate) mod replace;
 
 pub(crate) use files::walk;
@@ -100,7 +101,7 @@ impl Prompt {
         }
     }
 
-    pub(crate) fn field_mut(&mut self, id: usize) -> &mut Field {
+    pub(in crate::search) fn field_mut(&mut self, id: usize) -> &mut Field {
         match (id, &mut self.replace) {
             (1, Some(replace)) => replace,
             _ => &mut self.field,
@@ -108,7 +109,7 @@ impl Prompt {
     }
 
     /// Поле, у которого клавиши.
-    pub(crate) fn typing(&mut self) -> &mut Field {
+    pub(in crate::search) fn typing(&mut self) -> &mut Field {
         match (self.on_replace, &mut self.replace) {
             (true, Some(replace)) => replace,
             _ => &mut self.field,
@@ -194,7 +195,7 @@ mod tests {
     #[test]
     fn undo_in_the_prompt_leaves_the_tab_alone() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
+        app.tabs.apply(0, pepe_core::Command::Type("b".into()));
         app.ask(PromptKind::Find);
         let letter = |text: &str| Key::Character(text.into());
         app.prompt_key(

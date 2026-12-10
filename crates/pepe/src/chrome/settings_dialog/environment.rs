@@ -117,8 +117,12 @@ mod tests {
         };
         app.copy_need(index);
         assert_eq!(
-            app.notice,
-            Some(Phrase::CopiedText(&"tools/grammars.py").to_string())
+            app.notice.text(),
+            Some(
+                Phrase::CopiedText(&"tools/grammars.py")
+                    .to_string()
+                    .as_str()
+            )
         );
     }
 }

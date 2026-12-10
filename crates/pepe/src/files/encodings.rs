@@ -76,7 +76,7 @@ pub(crate) mod tests {
         let (dir, mut app, events) = with_file("a.txt", &bytes);
         let path = dir.join("a.txt");
         assert_eq!(app.tabs[0].buffer().encoding(), cp1251());
-        app.tabs[0].apply(Command::Type("✓".into()));
+        app.tabs.apply(0, Command::Type("✓".into()));
         app.save_files(vec![path.clone()]);
         take_saved(&mut app, &events);
         assert_eq!(fs::read(&path).unwrap(), bytes, "файл не тронут");
@@ -110,7 +110,7 @@ pub(crate) mod tests {
         let (dir, mut app, events) = with_file("a.txt", &bytes);
         let path = dir.join("a.txt");
         let koi8 = Encoding::named("KOI8-R").unwrap();
-        app.tabs[0].apply(Command::Type("!".into()));
+        app.tabs.apply(0, Command::Type("!".into()));
         app.reread_in(path.clone(), koi8);
         let title = app.modal_view().map(|view| view.title);
         assert_eq!(title.as_deref(), Some("Перечитать в KOI8-R?"));

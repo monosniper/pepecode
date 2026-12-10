@@ -7,8 +7,8 @@ use pepe_core::Cursor;
 use crate::{
     app::{App, ChromeEvent},
     chrome::menu::{
-        Item, Kind, Menu,
-        places::{PLACE_LISTS, place_line},
+        Kind, Menu,
+        places::{PLACE_LISTS, place_rows, read_lines},
     },
     editor::layout::scale,
     lsp::language_servers::{Places, Spot},
@@ -31,7 +31,7 @@ impl App {
         let Some((x, y)) = self.spot(cursor) else {
             return;
         };
-        let rows = self.place_rows(&places);
+        let rows = place_rows(&places, self.files.tree().root());
         let id = PLACE_LISTS.fetch_add(1, Ordering::Relaxed);
         let (x, y) = at.unwrap_or((x, y));
         self.read_places(id, &places, &name);
@@ -71,7 +71,7 @@ impl App {
         let menu = self.chrome.menu();
         let picked = menu.and_then(|menu| menu.original(menu.picked));
         let picked = picked.and_then(|row| before.get(row).cloned());
-        let rows = self.place_rows(&places);
+        let rows = place_rows(&places, self.files.tree().root());
         let id = PLACE_LISTS.fetch_add(1, Ordering::Relaxed);
         self.read_places(id, &places, &name);
         let row = picked.and_then(|picked| places.iter().position(|place| *place == picked));
@@ -82,70 +82,20 @@ impl App {
             id,
             question,
         };
-        if let Some(menu) = self.chrome.menu_mut() {
-            menu.reload(rows, kind);
-            if let Some(row) = row.and_then(|row| menu.origin.iter().position(|&at| at == row)) {
-                menu.picked = row;
-                menu.scroll.show(row, crate::chrome::menu::FEW);
-            }
-        }
+        self.chrome.reload_menu(rows, kind, row);
         self.redraw();
-    }
-
-    /// Строки списка мест: имя файла и путь файла от корня с номером строки.
-    pub(crate) fn place_rows(&self, places: &[(PathBuf, Cursor)]) -> Vec<Item> {
-        let root = self.files.tree().root();
-
-        (places.iter())
-            .map(|(file, place)| {
-                let name = crate::infra::util::name(file);
-                let path = crate::infra::util::relative(file, root)
-                    .display()
-                    .to_string();
-                let sub = format!("{path}:{}", place.line + 1);
-                Item {
-                    text: name,
-                    sub,
-                    ..Item::default()
-                }
-            })
-            .collect()
     }
 
     /// Читает в фоне строки кода мест `places` списка `id` (открытые во вкладках - из их
     /// текста): они приходят событием `PlaceLines`.
     pub(crate) fn read_places(&mut self, id: u64, places: &[(PathBuf, Cursor)], name: &str) {
-        let known: Vec<Option<String>> = (places.iter())
-            .map(|(file, place)| {
-                let editor = &self.tabs[self.tabs.index_of(file)?];
-                let buffer = editor.buffer();
-                (place.line < buffer.line_count()).then(|| {
-                    buffer
-                        .line(place.line, 0..buffer.line_len(place.line))
-                        .into_owned()
-                })
-            })
-            .collect();
+        let known = self.tabs.known_lines(places);
         let (places, name) = (places.to_vec(), name.chars().count());
         self.proxy.clone().spawn(move || {
-            let mut files: std::collections::HashMap<PathBuf, Option<String>> = Default::default();
-            let lines = (places.iter().zip(known).enumerate())
-                .filter_map(|(row, ((file, place), known))| {
-                    let line = match known {
-                        Some(line) => line,
-                        None => {
-                            let text = files
-                                .entry(file.clone())
-                                .or_insert_with(|| crate::infra::util::read_text(file).ok());
-                            text.as_deref()?.lines().nth(place.line)?.to_owned()
-                        }
-                    };
-
-                    Some(place_line(row, &line, place.column, name))
-                })
-                .collect();
-
-            crate::app::Event::Chrome(ChromeEvent::PlaceLines(id, lines))
+            crate::app::Event::Chrome(ChromeEvent::PlaceLines(
+                id,
+                read_lines(&places, known, name),
+            ))
         });
     }
 
@@ -165,13 +115,8 @@ impl App {
     /// Скрывает или возвращает в списке использований места вида `bit` (`USAGES`); выбор
     /// помнится до закрытия редактора.
     pub(crate) fn toggle_usage(&mut self, bit: usize) {
-        let Some(menu) = self.chrome.menu_mut() else {
-            return;
-        };
-        menu.hidden ^= 1 << bit;
-        menu.refilter();
-        let hidden = menu.hidden;
-        self.chrome.hide_usages(hidden);
-        self.redraw();
+        if self.chrome.toggle_usage(bit) {
+            self.redraw();
+        }
     }
 }

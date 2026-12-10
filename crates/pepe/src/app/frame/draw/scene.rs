@@ -55,7 +55,7 @@ impl App {
             self.status_line(),
             crate::project::welcome::is_welcome(&self.files, &self.tabs),
         );
-        let status_input = self.status_prompt().is_some();
+        let status_input = self.find.status_prompt(self.chrome.setup_shown()).is_some();
         let setup = self.setup_scene();
         let steps = (self.review.viewing()).map(|step| (step, self.busy.steps(step)));
         let (head, authors, pdf_frame) = (

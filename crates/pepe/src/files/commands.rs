@@ -431,6 +431,27 @@ impl FileOps {
     }
 }
 
+impl Files {
+    /// Показанные каталоги дерева (корень и раскрытые), в которых лежат пути `paths`.
+    pub(crate) fn shown_parents(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        let tree = self.tree();
+        let shown: std::collections::HashSet<&Path> = std::iter::once(tree.root())
+            .chain(
+                (tree.nodes().iter())
+                    .filter(|node| node.open)
+                    .map(|node| node.path.as_path()),
+            )
+            .collect();
+        let dirs: std::collections::BTreeSet<PathBuf> = (paths.iter())
+            .filter_map(|path| path.parent())
+            .filter(|dir| shown.contains(dir))
+            .map(Path::to_owned)
+            .collect();
+
+        dirs.into_iter().collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

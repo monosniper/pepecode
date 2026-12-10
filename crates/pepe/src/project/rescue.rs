@@ -100,9 +100,9 @@ mod tests {
         app.session.rescue_home = Some(home.join("recovery"));
         app.files.open_project(home.to_path_buf());
         app.project(crate::project::welcome::Project::Opened(home.to_path_buf()));
-        app.tabs[0].apply(Command::Insert("правка ".into()));
+        app.tabs.apply(0, Command::Insert("правка ".into()));
         assert!(app.boundary(|_| panic!("обработчик упал")));
-        assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
+        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
         let dir = app.session.rescue_dir().unwrap();
         let found = rescue_files::read(&dir);
         assert_eq!(found.len(), 1);
@@ -112,7 +112,8 @@ mod tests {
 
         // Вкладка с прочитанным с диска текстом получает восстановленный и остаётся
         // несохранённой.
-        app.tabs[0] = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
+        let fresh = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
+        app.tabs.put(0, fresh);
         app.project(crate::project::welcome::Project::Rescue(Rescue::Restore(
             found,
         )));

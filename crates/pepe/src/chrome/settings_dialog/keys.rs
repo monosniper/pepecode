@@ -279,7 +279,7 @@ impl KeysTab {
         &self.field
     }
 
-    pub(crate) fn field_mut(&mut self) -> &mut Field {
+    pub(in crate::chrome) fn field_mut(&mut self) -> &mut Field {
         &mut self.field
     }
 

@@ -247,7 +247,7 @@ mod tests {
         settle(&mut app, &events);
         assert!(home.exists() && !moved.exists());
         assert_eq!(app.tabs[0].buffer().path(), home);
-        assert_eq!(app.notice.as_deref(), Some("отменено: перенос a.rs"));
+        assert_eq!(app.notice.text(), Some("отменено: перенос a.rs"));
         app.undo_files(false);
         settle(&mut app, &events);
         assert!(moved.exists());
@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&home).unwrap(), "new");
         assert_eq!(app.file_ops.history.undo.len(), 1);
         app.undo_files(false);
-        assert_eq!(app.notice.as_deref(), Some("в дереве повторять нечего"));
+        assert_eq!(app.notice.text(), Some("в дереве повторять нечего"));
     }
 
     #[test]
@@ -294,7 +294,7 @@ mod tests {
         settle(&mut app, &events);
         assert!(copy.exists());
         assert_eq!(
-            app.notice.as_deref(),
+            app.notice.text(),
             Some("не отменено: копирование a.rs: a.rs изменён с тех пор")
         );
     }
@@ -327,7 +327,7 @@ mod tests {
         }
         let (dir, mut app, events) = project();
         app.ask_create(false);
-        app.find.prompt_mut().unwrap().field.set("new/b.rs".into());
+        app.find.type_in("new/b.rs");
         app.create();
         settle(&mut app, &events);
         assert!(dir.join("new/b.rs").exists());

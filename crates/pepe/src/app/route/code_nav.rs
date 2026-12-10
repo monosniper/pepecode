@@ -21,7 +21,7 @@ use crate::{
         syntax::Language,
         text_analysis::MethodMark,
     },
-    lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot, send},
+    lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot},
     text::{Phrase, Text, t},
 };
 
@@ -127,16 +127,12 @@ impl App {
         else {
             return;
         };
-        let Some(service) = self.lsp.ready(language, true) else {
-            return;
-        };
-        service.cancel(|asked| matches!(asked, PendingRequest::Info(..)));
         let cursor = Cursor {
             line: word.0,
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Info(word), cursor);
-        send(service, question, Some(editor.buffer()));
+        self.lsp.put(question, editor.buffer(), true);
     }
 
     /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
@@ -150,14 +146,9 @@ impl App {
         let Some(language) = self.language(self.tabs.active()) else {
             return false;
         };
-        let Some(service) = self.lsp.ready(language, false) else {
-            return false;
-        };
-        service.cancel(|asked| matches!(asked, PendingRequest::Complete(..)));
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
-        send(service, question, Some(editor.buffer()));
 
-        true
+        self.lsp.put(question, editor.buffer(), false)
     }
 
     /// Ответ о слове под указателем при зажатом Ctrl: `found` - определение есть. Слово
@@ -224,25 +215,35 @@ impl App {
         }
         match is_own_definition(&places, (&file, from.line), method) {
             true => self.define_at(Places::References, at, from),
-            false => {
-                match places.as_slice() {
-                    [] => self.nav_tip(NOTHING),
-                    [(file, line, column)] => {
-                        let place = Cursor {
-                            line: *line,
-                            column: *column,
-                        };
-                        self.go_served(file.clone(), place);
-                    }
-                    _ => {
-                        let places = places.into_iter().map(cursor).collect();
-                        let name = self.word_at(from);
-                        self.choose_place(places, (method, name, question), at);
-                    }
-                }
-                self.redraw();
+            false => self.show_places(places, (method, at, from), question),
+        }
+    }
+
+    /// Места `places` ответа на вопрос `question`: ни одного - подсказка, одно - переход,
+    /// несколько - список у точки `at`.
+    fn show_places(
+        &mut self,
+        places: Vec<(PathBuf, usize, usize)>,
+        (method, at, from): (Places, Spot, Cursor),
+        question: u64,
+    ) {
+        match places.as_slice() {
+            [] => self.nav_tip(NOTHING),
+            [(file, line, column)] => {
+                let place = Cursor {
+                    line: *line,
+                    column: *column,
+                };
+                self.go_served(file.clone(), place);
+            }
+            _ => {
+                let cursor = |(file, line, column)| (file, Cursor { line, column });
+                let places = places.into_iter().map(cursor).collect();
+                let name = self.word_at(from);
+                self.choose_place(places, (method, name, question), at);
             }
         }
+        self.redraw();
     }
 }
 
@@ -316,11 +317,16 @@ impl App {
             && self.mouse.hovered_target() == crate::paint::Target::Text
             && !self.mouse.dragging()
             && !self.find.grepping();
-        let editor = self
-            .tabs
-            .get(self.tabs.active())
-            .filter(|_| held && !self.chrome.setup_shown());
+        let held = held && !self.chrome.setup_shown();
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
+        if !self.point_url(held) {
+            self.point_word(held);
+        }
+    }
+
+    /// Ссылка под указателем с Ctrl (`held`) подчёркивается; `true` - ссылка есть.
+    fn point_url(&mut self, held: bool) -> bool {
+        let editor = self.tabs.get(self.tabs.active()).filter(|_| held);
         let url = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at().y)?;
             let ((start, end), address) = link_at(editor, cursor)?;
@@ -337,16 +343,19 @@ impl App {
                 self.update_cursor_icon();
                 self.redraw();
             }
-            return;
+            return true;
         }
         if self.lang.drop_url() {
             self.update_cursor_icon();
             self.redraw();
         }
-        let editor = self
-            .tabs
-            .shown()
-            .filter(|_| held && !self.chrome.setup_shown());
+
+        false
+    }
+
+    /// Слово под указателем с Ctrl (`held`) проверяется у сервера: есть определение - ссылка.
+    fn point_word(&mut self, held: bool) {
+        let editor = self.tabs.shown().filter(|_| held);
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.mouse.at().y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
@@ -377,9 +386,7 @@ impl App {
         self.lsp
             .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
-        if let Some(service) = self.lsp.ready(language, true) {
-            send(service, question, Some(editor.buffer()));
-        }
+        self.lsp.put(question, editor.buffer(), true);
     }
 
     /// Щелчок по ссылке кадра с номером `index` (описания подсказки о слове или оформленного
@@ -465,9 +472,9 @@ impl App {
         if !self.tabs[index].buffer().is_supported() {
             return;
         }
-        let service = self.lsp.ready(language, true);
-        if let Some(service) = service.filter(|service| service.abilities.hierarchy) {
-            self.lang.ask_hierarchy(service, steps);
+        if self.lsp.hierarchy_ready(language) {
+            let asks = self.lang.ask_hierarchy(steps);
+            self.lsp.ask_hierarchy(language, asks);
         }
     }
 

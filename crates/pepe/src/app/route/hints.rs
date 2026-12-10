@@ -3,10 +3,7 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc, time::Instant};
 
-use lsp_types::{
-    DocumentSymbolResponse, Hover, InlayHint, InlayHintParams, Position, SignatureHelp,
-    TextDocumentIdentifier, WorkDoneProgressParams, request::InlayHintRequest,
-};
+use lsp_types::{DocumentSymbolResponse, Hover, InlayHint, SignatureHelp};
 use pepe_core::{Command, Cursor};
 
 use crate::{
@@ -14,14 +11,13 @@ use crate::{
     editor::commands::ScrollAfter,
     lang::{
         crumbs::{path, symbols},
-        docs::{blocks, rendered},
+        docs::rendered,
         hover::{Info, WordSpan, lines, markdown},
         inlays::{PAGE, inlay},
         signature::{Call, Tip},
         syntax::Language,
     },
-    lsp,
-    lsp::language_servers::{Kind, PendingRequest, Question, send},
+    lsp::language_servers::{Kind, Question},
     paint,
 };
 
@@ -106,9 +102,8 @@ impl App {
             return;
         };
         let language = self.language(self.tabs.active());
-        let triggered = (language.and_then(|language| self.lsp.ready(language, false)))
-            .and_then(|service| service.abilities.signature.as_ref())
-            .is_some_and(|triggers| triggers.contains(&last));
+        let triggered =
+            language.is_some_and(|language| self.lsp.triggers_signature(language, last));
         if triggered {
             self.ask_signature(Call::Typed(last));
         }
@@ -136,15 +131,10 @@ impl App {
         let Some(language) = self.language(index) else {
             return self.hide_signature();
         };
-        let Some(service) = self.lsp.ready(language, false) else {
-            return self.hide_signature();
-        };
-        if service.abilities.signature.is_none() {
-            return self.hide_signature();
-        }
-        service.cancel(|asked| matches!(asked, PendingRequest::Signature(..)));
         let question = Question::at(editor, language, Kind::Signature(call), editor.cursor());
-        send(service, question, Some(editor.buffer()));
+        if !self.lsp.put(question, editor.buffer(), false) {
+            self.hide_signature();
+        }
     }
 
     /// Ответ о параметрах у места `at` файла `file` с номером текста `revision`: о нынешнем
@@ -218,28 +208,15 @@ impl App {
         let (file, revision) = (buffer.path(), buffer.revision());
         let top = editor.top() as usize;
         let seen = editor.line_at(top)..editor.line_at((top + page).min(editor.rows() - 1)) + 1;
-        let known = self.lang.text_facts_entry(file.to_owned());
-        let covered = (known.inlays.asked.as_ref()).is_some_and(|(at, lines)| {
-            *at == revision && lines.start <= seen.start && seen.end <= lines.end
-        });
-        let service = self.lsp.ready(language, false);
-        let Some(service) = service.filter(|service| service.abilities.inlays && !covered) else {
-            return;
-        };
-        if service.opened.get(file).map(|&(known, _)| known) != Some(revision) {
+        if self.lang.inlays_covered(file, revision, &seen)
+            || !self.lsp.inlays_ready(language, file, revision)
+        {
             return;
         }
         let lines = seen.start.saturating_sub(page)..(seen.end + page).min(buffer.line_count());
-        known.inlays.asked = Some((revision, lines.clone()));
-        service.cancel(|asked| matches!(asked, PendingRequest::Inlays(known, ..) if known == file));
-        let edge = |line: usize| Position::new(line as u32, 0);
-        let params = InlayHintParams {
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            text_document: TextDocumentIdentifier::new(lsp::uri(file)),
-            range: lsp_types::Range::new(edge(lines.start), edge(lines.end)),
-        };
-        let id = service.server.request::<InlayHintRequest>(params);
-        (service.asked).insert(id, PendingRequest::Inlays(file.to_owned(), revision, lines));
+        self.lang
+            .inlays_asked(file.to_owned(), revision, lines.clone());
+        self.lsp.ask_inlays(language, (file, revision), lines);
     }
 
     /// Подсказки `result` строк `lines` текста `revision` файла `file` от сервера; ответ
@@ -258,11 +235,10 @@ impl App {
         // Отметки строк догоняют нынешний текст: новые подсказки - о нём.
         self.follow_text(index);
         let buffer = self.tabs[index].buffer();
-        let fresh = (hints.into_iter()).filter_map(|hint| inlay(buffer, hint));
-        let list = &mut self.lang.text_facts_entry(file).inlays.list;
-        list.retain(|inlay| !lines.contains(&inlay.at.line));
-        list.extend(fresh.filter(|inlay| lines.contains(&inlay.at.line)));
-        list.sort_by_key(|inlay| inlay.at);
+        let fresh = (hints.into_iter())
+            .filter_map(|hint| inlay(buffer, hint))
+            .collect();
+        self.lang.inlays_arrived(file, &lines, fresh);
         if self.show_inlays(index) {
             self.redraw();
         }
@@ -275,7 +251,8 @@ impl App {
         let known = (self.lang.text_facts(path)).filter(|_| self.chrome.settings().inlays);
         let list = known.map(|known| known.inlays.list.clone());
 
-        self.tabs[index].apply(Command::Inlays(list.unwrap_or_default()))
+        self.tabs
+            .apply(index, Command::Inlays(list.unwrap_or_default()))
     }
 
     /// Подсказки включены или выключены в настройках: известные забываются, видимые строки
@@ -314,31 +291,23 @@ impl App {
             return;
         }
         let zoom = self.chrome.settings().code_zoom().to_bits();
-        let editor = &mut self.tabs[index];
-        let revision = editor.buffer().revision();
-        let docs = &mut self
-            .lang
-            .text_facts_entry(editor.buffer().path().to_owned())
-            .docs;
-        if docs.revision != Some(revision) {
-            docs.blocks = Arc::new(blocks(editor.buffer()));
-            docs.revision = Some(revision);
-        }
-        docs.room = Some((width, scale));
-        let key = (width, scale.to_bits(), zoom, revision);
-        if docs.raw || (docs.started && docs.laid == Some(key)) {
+        let editor = &self.tabs[index];
+        let Some((start, blocks)) = self.lang.lay_docs(editor.buffer(), (width, scale), zoom)
+        else {
             return;
-        }
-        let start = !std::mem::replace(&mut docs.started, true);
-        docs.laid = Some(key);
+        };
         let cursor = editor.cursor().line;
-        for block in docs.blocks.iter() {
+        let mut talls = Vec::new();
+        for block in blocks.iter() {
             let open = (block.head + 1..=block.last).contains(&cursor);
             if (start && !open) || rendered(editor, block) {
                 let rows = self.painter.doc_rows(editor, block, width, scale);
                 let (head, last) = (block.head, block.last);
-                editor.apply(Command::Tall { head, last, rows });
+                talls.push(Command::Tall { head, last, rows });
             }
+        }
+        for tall in talls {
+            self.tabs.apply(index, tall);
         }
     }
 
@@ -348,18 +317,10 @@ impl App {
         let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
-        let Some(docs) = (self.lang.known_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        let Some((block, (width, scale))) = self.lang.toggle_doc(editor.buffer().path(), line)
         else {
             return;
         };
-        let Some(block) = docs.blocks.iter().find(|block| block.head == line).cloned() else {
-            return;
-        };
-        let Some((width, scale)) = docs.room else {
-            return;
-        };
-        // Один блок оформленным - файл больше не весь текстом; высоты остальных не пересчитаны.
-        (docs.raw, docs.started, docs.laid) = (false, true, None);
         let command = match rendered(editor, &block) {
             true => Command::Fold(block.head, block.last),
             false => Command::Tall {
@@ -381,20 +342,18 @@ impl App {
 
     /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
     pub(crate) fn show_docs_raw(&mut self, raw: bool) {
-        let Some(editor) = self.tabs.shown_mut() else {
+        let Some(editor) = self.tabs.shown() else {
             return;
         };
-        let Some(docs) = (self.lang.known_mut(editor.buffer().path())).map(|known| &mut known.docs)
-        else {
+        let Some(blocks) = self.lang.docs_raw(editor.buffer().path(), raw) else {
             return;
         };
-        (docs.raw, docs.started, docs.laid) = (raw, false, None);
-        if raw {
-            for block in docs.blocks.iter() {
-                if rendered(editor, block) {
-                    editor.apply(Command::Fold(block.head, block.last));
-                }
-            }
+        let folds: Vec<Command> = (blocks.iter())
+            .filter(|block| raw && rendered(editor, block))
+            .map(|block| Command::Fold(block.head, block.last))
+            .collect();
+        for fold in folds {
+            self.tabs.apply_shown(fold);
         }
         self.redraw();
     }

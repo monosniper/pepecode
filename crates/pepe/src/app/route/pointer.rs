@@ -46,83 +46,8 @@ impl App {
         {
             self.dismiss();
         }
-        // Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
-        // список закрываются нажатием мимо, и оно срабатывает как обычное.
-        if self.input_click()
-            || self.branch_click()
-            || self.findbar_click()
-            || (self.find.grepping() && self.grep_click())
-            || self.list_click()
-            || self.bar_click()
-            || self.archive_click()
-            || self.thumb_click()
-            || self.picture_press()
-            || (self.chrome.menu().is_some() && self.menu_click())
-        {
+        if self.overlay_press() || self.target_press(event_loop) || self.zone_press(event_loop) {
             return;
-        }
-        if self.mouse.zone() == Zone::Aside && self.preview_press() {
-            return;
-        }
-        self.preview_leave();
-        match self.mouse.hovered_target() {
-            paint::Target::Link(index) => return self.open_link(index),
-            paint::Target::Modal(spot) => return self.modal_click(spot, event_loop),
-            paint::Target::Notice => return self.open_log(),
-            paint::Target::Encoding => return self.encoding_menu(),
-            paint::Target::Crumb(part) => return self.crumb_clicked(part),
-            _ => {}
-        }
-        match self.mouse.zone() {
-            Zone::Edge(direction) => return self.resize_window(direction),
-            // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
-            Zone::Float if self.chrome.setup_shown() => return self.setup_click(),
-            // Таблицу и картинку справа правят в тексте слева.
-            Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => return,
-            Zone::AsideGrip => return self.mouse.start_sizing(Sizing::Aside),
-            Zone::BlameGrip => return self.mouse.start_sizing(Sizing::Blame),
-            Zone::Title => {
-                let button = match self.mouse.hovered_target() {
-                    paint::Target::Title(button) => Some(button),
-                    _ => None,
-                };
-                return self.title_press(button, event_loop);
-            }
-            // Двойное нажатие на границе возвращает панели ширину по умолчанию.
-            Zone::Grip if self.mouse.grip_press(Zone::Grip, Instant::now()) => {
-                self.split.panel = crate::app::PANEL_WIDTH;
-                return self.redraw();
-            }
-            Zone::Grip => return self.mouse.start_sizing(Sizing::Panel),
-            // Двойное нажатие на границе между панелями делит место поровну.
-            Zone::PaneGrip if self.mouse.grip_press(Zone::PaneGrip, Instant::now()) => {
-                self.tabs.panes_mut().share = 0.5;
-                return self.redraw();
-            }
-            Zone::PaneGrip => {
-                self.mouse.start_sizing(Sizing::Panes);
-                return self.redraw();
-            }
-            // Нажатие в другой панели отдаёт ей клавиши и срабатывает уже в ней.
-            Zone::Other => {
-                self.refocus(event_loop);
-                if self.mouse.zone() == Zone::Other {
-                    return;
-                }
-                return self.left_press(event_loop);
-            }
-            Zone::Panel | Zone::Rail => return self.pick(),
-            Zone::Tabs => return self.tab(),
-            Zone::Pane if self.chrome.setup_shown() => return self.setup_click(),
-            Zone::Pane if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
-                return self.project(crate::project::welcome::Project::WelcomeClick(
-                    self.mouse.hovered_target(),
-                ));
-            }
-            Zone::Pane if let paint::Target::Empty(item) = self.mouse.hovered_target() => {
-                return self.empty_click(item);
-            }
-            Zone::Pane => self.focus(false),
         }
         if self.mark_click() {
             return;
@@ -135,6 +60,111 @@ impl App {
             let dragging = self.click();
             self.mouse.set_dragging(dragging);
         }
+    }
+
+    /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
+    /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
+    fn overlay_press(&mut self) -> bool {
+        if self.input_click()
+            || self.branch_click()
+            || self.findbar_click()
+            || (self.find.grepping() && self.grep_click())
+            || self.list_click()
+            || self.bar_click()
+            || self.archive_click()
+            || self.thumb_click()
+            || self.picture_press()
+            || (self.chrome.menu().is_some() && self.menu_click())
+        {
+            return true;
+        }
+        if self.mouse.zone() == Zone::Aside && self.preview_press() {
+            return true;
+        }
+        self.preview_leave();
+
+        false
+    }
+
+    /// Нажатие на элемент окна вне зон: ссылка, окошко, сообщение, кодировка, крошка.
+    fn target_press(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        match self.mouse.hovered_target() {
+            paint::Target::Link(index) => self.open_link(index),
+            paint::Target::Modal(spot) => self.modal_click(spot, event_loop),
+            paint::Target::Notice => self.open_log(),
+            paint::Target::Encoding => self.encoding_menu(),
+            paint::Target::Crumb(part) => self.crumb_clicked(part),
+            _ => return false,
+        }
+
+        true
+    }
+
+    /// Нажатие по зоне окна; `false` - нажатие в тексте редактора.
+    fn zone_press(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let now = Instant::now();
+        match self.mouse.zone() {
+            Zone::Edge(direction) => self.resize_window(direction),
+            // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
+            Zone::Float if self.chrome.setup_shown() => self.setup_click(),
+            // Таблицу и картинку справа правят в тексте слева.
+            Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => {}
+            Zone::AsideGrip => self.mouse.start_sizing(Sizing::Aside),
+            Zone::BlameGrip => self.mouse.start_sizing(Sizing::Blame),
+            Zone::Title => {
+                let button = match self.mouse.hovered_target() {
+                    paint::Target::Title(button) => Some(button),
+                    _ => None,
+                };
+                self.title_press(button, event_loop);
+            }
+            // Двойное нажатие на границе возвращает панели ширину по умолчанию.
+            Zone::Grip if self.mouse.grip_press(Zone::Grip, now) => {
+                self.split.panel = crate::app::PANEL_WIDTH;
+                self.redraw();
+            }
+            Zone::Grip => self.mouse.start_sizing(Sizing::Panel),
+            // Двойное нажатие на границе между панелями делит место поровну.
+            Zone::PaneGrip if self.mouse.grip_press(Zone::PaneGrip, now) => {
+                self.tabs.set_share(0.5);
+                self.redraw();
+            }
+            Zone::PaneGrip => {
+                self.mouse.start_sizing(Sizing::Panes);
+                self.redraw();
+            }
+            // Нажатие в другой панели отдаёт ей клавиши и срабатывает уже в ней.
+            Zone::Other => {
+                self.refocus(event_loop);
+                if self.mouse.zone() != Zone::Other {
+                    self.left_press(event_loop);
+                }
+            }
+            Zone::Panel | Zone::Rail => self.pick(),
+            Zone::Tabs => self.tab(),
+            Zone::Pane => return self.pane_press(),
+        }
+
+        true
+    }
+
+    /// Нажатие в области редактора: экран настроек, стартовый экран, пустой редактор;
+    /// `false` - нажатие в тексте.
+    fn pane_press(&mut self) -> bool {
+        let target = self.mouse.hovered_target();
+        match target {
+            _ if self.chrome.setup_shown() => self.setup_click(),
+            _ if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
+                self.project(crate::project::welcome::Project::WelcomeClick(target));
+            }
+            paint::Target::Empty(item) => self.empty_click(item),
+            _ => {
+                self.focus(false);
+                return false;
+            }
+        }
+
+        true
     }
 
     /// Клавиши переходят к другой панели; кадр рисуется сразу, чтобы карта попаданий и место
@@ -350,7 +380,7 @@ impl App {
         if self.surface.is_some() && active < self.tabs.len() {
             self.tabs.stop_glide();
         }
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(active)) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(active)) else {
             return;
         };
         let window = surface.window();
@@ -360,7 +390,7 @@ impl App {
             scale(window, self.split),
             editor,
         );
-        if editor.apply(Command::Scroll(lines)) {
+        if self.tabs.apply(active, Command::Scroll(lines)) {
             window.request_redraw();
         }
     }
@@ -379,9 +409,9 @@ impl App {
             .at()
             .y
             .clamp(0.0, text_height(surface.window(), self.split) - 1.0);
-        if let (Some(cursor), Some(editor)) = (self.pointed(y), self.tabs.get_mut(active)) {
+        if let Some(cursor) = self.pointed(y) {
             let select = true;
-            if editor.apply(Command::Place { cursor, select }) {
+            if self.tabs.apply(active, Command::Place { cursor, select }) {
                 self.blink.restart();
                 surface.window().request_redraw();
             }
@@ -417,7 +447,7 @@ impl App {
     pub(crate) fn drag_scroll(&mut self, now: Instant) -> bool {
         let active = self.tabs.active();
         let (down, right) = self.drag_speed();
-        let (Some(editor), true) = (self.tabs.get_mut(active), (down, right) != (0.0, 0.0)) else {
+        let (true, true) = (active < self.tabs.len(), (down, right) != (0.0, 0.0)) else {
             self.mouse.drag_rest();
 
             return false;
@@ -427,7 +457,7 @@ impl App {
             return true;
         };
         let elapsed = (now - before).as_secs_f64().min(DRAG_STEP);
-        let scrolled = editor.apply(Command::Scroll(down * elapsed));
+        let scrolled = self.tabs.apply(active, Command::Scroll(down * elapsed));
 
         self.slide(self.tabs.active(), right * elapsed) | scrolled
     }

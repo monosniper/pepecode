@@ -216,14 +216,13 @@ mod tests {
     /// Вкладка из сорока строк с двумя курсорами (у главного - выделение), свёрткой,
     /// прокруткой вниз и вправо.
     fn placed(app: &mut App) {
-        let editor = &mut app.tabs[0];
-        editor.apply(Command::Fold(2, 4));
-        editor.apply(Command::Carets(vec![
-            (at(1, 1), at(1, 1)),
-            (at(20, 2), at(22, 5)),
-        ]));
-        editor.apply(Command::Scroll(10.5));
-        editor.apply(Command::Shift(3.0));
+        app.tabs.apply(0, Command::Fold(2, 4));
+        app.tabs.apply(
+            0,
+            Command::Carets(vec![(at(1, 1), at(1, 1)), (at(20, 2), at(22, 5))]),
+        );
+        app.tabs.apply(0, Command::Scroll(10.5));
+        app.tabs.apply(0, Command::Shift(3.0));
     }
 
     /// Окно без дисплея с вкладкой файла `name` из сорока строк; файл живёт, пока жив каталог.
@@ -285,10 +284,13 @@ mod tests {
     #[test]
     fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
         let (mut app, _dir, path) = tab("closed.txt");
-        app.tabs[0].apply(Command::Place {
-            cursor: at(30, 4),
-            select: false,
-        });
+        app.tabs.apply(
+            0,
+            Command::Place {
+                cursor: at(30, 4),
+                select: false,
+            },
+        );
         app.remove_tab(0);
         app.show(Buffer::open(&path).unwrap());
         assert_eq!(app.tabs[0].cursor(), at(30, 4));
@@ -298,10 +300,13 @@ mod tests {
         app.show(Buffer::open(&path).unwrap());
         assert_eq!(app.tabs[0].cursor(), at(1, 3));
         // Курсор в начале файла не помнится: место забыто.
-        app.tabs[0].apply(Command::Place {
-            cursor: at(0, 0),
-            select: false,
-        });
+        app.tabs.apply(
+            0,
+            Command::Place {
+                cursor: at(0, 0),
+                select: false,
+            },
+        );
         app.remove_tab(0);
         assert!(app.session.places.is_empty());
     }

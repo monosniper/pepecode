@@ -55,10 +55,6 @@ impl Chrome {
         &self.settings
     }
 
-    pub(crate) fn settings_mut(&mut self) -> &mut Settings {
-        &mut self.settings
-    }
-
     /// Открыт экран настроек.
     pub(crate) fn setup_shown(&self) -> bool {
         self.setup.shown.is_some()
@@ -120,10 +116,6 @@ impl Chrome {
 
     pub(crate) fn menu(&self) -> Option<&Menu> {
         self.menu.as_ref()
-    }
-
-    pub(crate) fn menu_mut(&mut self) -> Option<&mut Menu> {
-        self.menu.as_mut()
     }
 
     pub(crate) fn modal_shown(&self) -> bool {

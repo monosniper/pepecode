@@ -4,6 +4,7 @@
 
 use std::{ops::Range, path::PathBuf};
 
+mod glide;
 pub(crate) mod tab_drag;
 
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};

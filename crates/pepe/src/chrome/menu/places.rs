@@ -5,6 +5,8 @@ use std::{
     sync::atomic::AtomicU64,
 };
 
+use pepe_core::Cursor;
+
 use super::{Kind, Menu};
 use crate::lang::syntax::{Colors, pieces};
 use crate::paint;
@@ -186,6 +188,50 @@ pub(crate) fn place_line(row: usize, line: &str, units: usize, name: usize) -> P
         kinds: usage_kinds(&before, &after),
         text,
     }
+}
+
+/// Строки списка мест: имя файла и путь файла от корня `root` с номером строки.
+pub(crate) fn place_rows(places: &[(PathBuf, Cursor)], root: &Path) -> Vec<super::Item> {
+    (places.iter())
+        .map(|(file, place)| {
+            let name = crate::infra::util::name(file);
+            let path = crate::infra::util::relative(file, root)
+                .display()
+                .to_string();
+            let sub = format!("{path}:{}", place.line + 1);
+            super::Item {
+                text: name,
+                sub,
+                ..super::Item::default()
+            }
+        })
+        .collect()
+}
+
+/// Строки кода мест `places` для имени длиной `name` символов: известные `known` (из текста
+/// вкладок) как есть, прочие - из файлов. Для фонового потока.
+pub(crate) fn read_lines(
+    places: &[(PathBuf, Cursor)],
+    known: Vec<Option<String>>,
+    name: usize,
+) -> Vec<PlaceLine> {
+    let mut files: std::collections::HashMap<PathBuf, Option<String>> = Default::default();
+
+    (places.iter().zip(known).enumerate())
+        .filter_map(|(row, ((file, place), known))| {
+            let line = match known {
+                Some(line) => line,
+                None => {
+                    let text = files
+                        .entry(file.clone())
+                        .or_insert_with(|| crate::infra::util::read_text(file).ok());
+                    text.as_deref()?.lines().nth(place.line)?.to_owned()
+                }
+            };
+
+            Some(place_line(row, &line, place.column, name))
+        })
+        .collect()
 }
 
 /// Сколько символов строки кода места остаётся в списке.

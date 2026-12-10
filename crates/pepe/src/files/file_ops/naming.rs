@@ -115,8 +115,8 @@ mod tests {
         let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
         // Каталог выбранного файла - корень: поле в первой строке, папка.
         assert_eq!((edit.at, edit.new, edit.depth), (0, Some(true), 0));
-        assert!(app.status_prompt().is_none());
-        app.find.prompt_mut().unwrap().field.set("a.rs".into());
+        assert!(app.find.status_prompt(app.chrome.setup_shown()).is_none());
+        app.find.type_in("a.rs");
         app.create();
         assert_eq!(
             app.file_ops.error.as_deref(),
@@ -128,7 +128,7 @@ mod tests {
         // Правка имени снимает ошибку.
         app.refresh();
         assert!(app.file_ops.error.is_none());
-        app.find.prompt_mut().unwrap().field.set("../x".into());
+        app.find.type_in("../x");
         app.create();
         assert_eq!(
             app.file_ops.error.as_deref(),
@@ -157,7 +157,7 @@ mod tests {
         app.rename();
         assert!(app.find.prompt().is_none());
         app.ask_rename();
-        app.find.prompt_mut().unwrap().field.set("src".into());
+        app.find.type_in("src");
         app.rename();
         assert_eq!(
             app.file_ops.error.as_deref(),

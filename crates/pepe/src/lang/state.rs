@@ -62,14 +62,8 @@ impl Lang {
         self.text_facts.get(path)
     }
 
-    /// Запись о тексте файла `path` для правки своей части (авторы строк, изменённые строки,
-    /// масштаб картинки предпросмотра); записи нет - `None`.
-    pub(crate) fn known_mut(&mut self, path: &Path) -> Option<&mut TextFacts> {
-        self.text_facts.get_mut(path)
-    }
-
     /// Запись о тексте файла `path` для правки своей части; записи нет - она заводится.
-    pub(crate) fn text_facts_entry(&mut self, path: PathBuf) -> &mut TextFacts {
+    pub(super) fn text_facts_entry(&mut self, path: PathBuf) -> &mut TextFacts {
         self.text_facts.entry(path).or_default()
     }
 

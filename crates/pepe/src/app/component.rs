@@ -74,9 +74,17 @@ pub(super) fn isolated<C: Component + ?Sized>(
     component: &mut C,
     work: impl FnOnce(&mut C, &mut Effects),
 ) -> Result<Effects, (&'static str, Effects)> {
+    attempt(component, work).map(|((), fx)| fx)
+}
+
+/// То же, что `isolated`, с итогом работы `R`.
+pub(super) fn attempt<C: Component + ?Sized, R>(
+    component: &mut C,
+    work: impl FnOnce(&mut C, &mut Effects) -> R,
+) -> Result<(R, Effects), (&'static str, Effects)> {
     let mut fx = Effects::default();
-    if crate::infra::guard::catch(|| work(component, &mut fx)).is_some() {
-        return Ok(fx);
+    if let Some(done) = crate::infra::guard::catch(|| work(component, &mut fx)) {
+        return Ok((done, fx));
     }
     let mut reset = Effects::default();
     // Паника внутри сброса не мешает остальному.
@@ -84,6 +92,17 @@ pub(super) fn isolated<C: Component + ?Sized>(
 
     Err((component.name(), reset))
 }
+
+/// Команда маршрутизатора компоненту `app.field` под его границей паник: замыкание `work`
+/// получает компонент и эффекты, чужие поля `App` берёт только чтением; эффекты исполняются
+/// следом. Итог - `Some` итога команды, `None` - она запаниковала и компонент сброшен.
+macro_rules! command {
+    ($app:ident . $field:ident, $work:expr) => {{
+        let done = $crate::app::component::attempt(&mut $app.$field, $work);
+        $app.conclude(done)
+    }};
+}
+pub(crate) use command;
 
 impl App {
     /// Сообщение `message` компоненту, которого выбирает `pick`, и эффекты, которые оно
@@ -139,6 +158,24 @@ impl App {
             .min()
     }
 
+    /// Итог команды компонента: эффекты исполняются, итог возвращается; после паники -
+    /// эффекты сброса и `None`.
+    pub(super) fn conclude<R>(
+        &mut self,
+        done: Result<(R, Effects), (&'static str, Effects)>,
+    ) -> Option<R> {
+        let (result, fx) = match done {
+            Ok((result, fx)) => (Some(result), fx),
+            Err((name, reset)) => {
+                self.component_panicked(name);
+                (None, reset)
+            }
+        };
+        self.run_effects(fx);
+
+        result
+    }
+
     /// Итог обработчика компонента: его эффекты либо, после паники, эффекты сброса.
     pub(super) fn settle(&mut self, done: Result<Effects, (&'static str, Effects)>) -> Effects {
         match done {
@@ -164,9 +201,10 @@ impl App {
         let Some(dir) = self.session.rescue_dir() else {
             return;
         };
-        let dirty = self.tabs.iter_mut().filter(|editor| editor.is_dirty());
-        for editor in dirty.filter(|editor| editor.buffer().is_supported()) {
-            let snapshot = editor.snapshot();
+        let dirty = self
+            .tabs
+            .dirty_snapshots(|editor| editor.buffer().is_supported());
+        for (snapshot, _) in dirty {
             let path = snapshot.path().display();
             match crate::project::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
                 Ok(()) => log!("правки сохранены для восстановления: {path}"),
@@ -180,11 +218,8 @@ impl App {
     fn component_panicked(&mut self, name: &str) {
         log!("компонент {name} запаниковал и сброшен");
         crate::infra::guard::catch(|| self.rescue());
-        if self.panic_counter.register_panic(Instant::now()) {
-            log!("три паники за 10 с: выход");
-            // Ошибка завершает цикл событий на выходе из его точки входа.
-            self.error
-                .get_or_insert_with(|| crate::text::t(crate::text::Text::PanicSeries).into());
+        // Ошибка череды завершает цикл событий на выходе из его точки входа.
+        if self.fuse.panicked(Instant::now()) {
             return;
         }
         self.fail(crate::infra::guard::NOTICE.into());
@@ -218,11 +253,30 @@ mod tests {
         // Остальные не тронуты.
         assert!(app.busy.has(BackgroundWork::Saving));
         assert_eq!(text(&app), "fn main() {}");
-        assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
-        assert!(app.error.is_none());
+        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
+        assert!(!app.fuse.tripped());
         // Работа идёт дальше: следующее сообщение обрабатывается.
         app.begin(BackgroundWork::Opening);
         assert!(app.busy.has(BackgroundWork::Opening));
+    }
+
+    #[test]
+    fn panicking_router_command_resets_only_its_component() {
+        let (mut app, _events) = with_tab("a.rs", "fn main() {}");
+        app.begin(BackgroundWork::Saving);
+        let shown = app.tabs.len();
+        let done: Option<()> = command!(app.mouse, |mouse, fx| {
+            mouse.start_panning();
+            fx.redraw();
+            assert!(shown == usize::MAX, "сбой в команде");
+        });
+        assert_eq!(done, None);
+        assert!(app.mouse.pan().is_none());
+        assert!(app.busy.has(BackgroundWork::Saving));
+        assert_eq!(text(&app), "fn main() {}");
+        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
+        // Команда без паники отдаёт свой итог.
+        assert_eq!(command!(app.mouse, |mouse, _| mouse.pan()), Some(None));
     }
 
     #[test]
@@ -231,7 +285,7 @@ mod tests {
         for _ in 0..3 {
             app.send(|app| &mut app.mouse, Boom);
         }
-        assert!(app.error.is_some());
+        assert!(app.fuse.tripped());
     }
 
     #[test]

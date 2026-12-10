@@ -6,22 +6,21 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::{
     app::{App, ChromeEvent, Event},
+    chrome::setting_change::Change,
     chrome::{
         settings,
         settings_dialog::{
             CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, code_size,
-            form_frame, rows::script,
+            form_frame,
         },
         status::BackgroundWork,
     },
     editor::scroll::WheelInput,
-    lang::syntax::Language,
     paint,
     paint::{Part, Spot},
     platform::{environment, environment::Requirement},
     search::prompt::{Prompt, PromptKind},
     text::Phrase,
-    theme,
 };
 
 impl App {
@@ -40,8 +39,7 @@ impl App {
         if self.find.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
-        self.chrome.setup_mut().keys.leave();
-        if self.chrome.setup_mut().shown.take().is_some() {
+        if self.chrome.close_setup() {
             self.chrome
                 .forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Setup);
             self.redraw();
@@ -57,10 +55,7 @@ impl App {
         let first = crate::editor::keys::nearest_selectable(0, 1, last, |row| {
             acts.get(row) == Some(&RowAction::Nothing)
         });
-        self.chrome.setup_mut().shown = Some((section, first));
-        self.chrome.setup_mut().scroll.reset();
-        self.chrome.setup_mut().keys.leave();
-        self.chrome.card_styles();
+        self.chrome.open_setup(section, first);
         self.focus(false);
         if section == CONNECTIONS && self.chrome.setup().report.is_empty() {
             self.connectors();
@@ -85,7 +80,7 @@ impl App {
             crate::editor::keys::pick(key, row, shape, true, |at| acts[at] == RowAction::Nothing);
         match key {
             Key::Named(NamedKey::Escape) => return self.close_setup(),
-            _ if let Some(row) = moved => self.chrome.setup_mut().shown = Some((section, row)),
+            _ if let Some(row) = moved => self.chrome.pick_setup_row(section, row),
             Key::Named(NamedKey::Tab) => {
                 let step = if self.mouse.modifiers().shift_key() {
                     SECTIONS.len() - 1
@@ -113,20 +108,14 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (_, view) = match self.keys_view() {
-            Some(keys) => self.painter.keys_extent(scale, &keys, area),
-            None => self.painter.form_extent(scale, (&rows, 0), area),
-        };
+        let (_, view) = self.setup_extent(scale, &rows, area);
         let span = match section {
-            KEYS => self.keys_reveal(scale),
+            KEYS => (self.keys_view())
+                .and_then(|view| self.painter.keys_span(scale, &view, view.picked?)),
             _ => self.painter.form_span(scale, (&rows, 0, picked), area),
         };
         if let Some((from, to)) = span {
-            let span = (f64::from(from), f64::from(to));
-            self.chrome
-                .setup_mut()
-                .scroll
-                .reveal(span.0, span.1, f64::from(view));
+            (self.chrome).reveal_setup(f64::from(from), f64::from(to), f64::from(view));
         }
     }
 
@@ -137,12 +126,22 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (total, view) = match self.keys_view() {
-            Some(keys) => self.painter.keys_extent(scale, &keys, area),
-            None => self.painter.form_extent(scale, (&rows, 0), area),
-        };
+        let (total, view) = self.setup_extent(scale, &rows, area);
 
         Some(f64::from(total - view))
+    }
+
+    /// Высота колонки раздела со строками `rows` (или вкладки "Клавиши") и её видимой части.
+    fn setup_extent(
+        &mut self,
+        scale: f32,
+        rows: &[paint::Field<RowAction>],
+        area: paint::Area,
+    ) -> (f32, f32) {
+        match self.keys_view() {
+            Some(keys) => self.painter.keys_extent(scale, &keys, area),
+            None => self.painter.form_extent(scale, (rows, 0), area),
+        }
     }
 
     /// Сколько строк 32 входит в видимую часть колонки: страница PgUp и PgDn.
@@ -160,11 +159,7 @@ impl App {
     /// с доездом.
     pub(crate) fn setup_wheel(&mut self, wheel: WheelInput) {
         if let Some(last) = self.setup_last()
-            && self
-                .chrome
-                .setup_mut()
-                .scroll
-                .wheel_to(wheel, Instant::now(), last)
+            && self.chrome.wheel_setup(wheel, Instant::now(), last)
         {
             self.redraw();
         }
@@ -173,7 +168,7 @@ impl App {
     /// Шаг доезда колонки настроек в кадре; `true` - ещё едет.
     pub(crate) fn animate_settings_scroll(&mut self, now: Instant) -> bool {
         self.setup_last()
-            .is_some_and(|last| self.chrome.setup_mut().scroll.step_to(last, now))
+            .is_some_and(|last| self.chrome.step_setup(last, now))
     }
 
     /// Что на экране настроек под указателем; поле значения - часть своей строки.
@@ -197,18 +192,15 @@ impl App {
         }
         // Щелчок мимо всплывающей поверхности вкладки "Клавиши" закрывает её.
         let spot = self.setup_spot();
-        if section == KEYS
-            && !matches!(spot, Some(Spot::Keys(_)))
-            && self.mouse.zone() != crate::paint::Zone::Float
-        {
-            self.chrome.setup_mut().keys.close_popup();
+        let float = self.mouse.zone() == paint::Zone::Float;
+        if !float && !matches!(spot, Some(Spot::Keys(_))) && self.chrome.keys_miss() {
             self.redraw();
         }
         match spot {
             Some(Spot::Keys(spot)) => self.keys_click(spot),
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
-                self.chrome.setup_mut().shown = Some((section, row));
+                self.chrome.pick_setup_row(section, row);
                 let (step, card) = match part {
                     Some(Part::Less) => (-1, None),
                     Some(Part::More) | None => (1, None),
@@ -238,78 +230,25 @@ impl App {
         let Some(act) = self.setup_rows(section).get(row).map(|field| field.act) else {
             return;
         };
-        let now = self.chrome.settings();
-        let switch = |on: bool| if on { "off" } else { "on" }.to_owned();
-        // Следующее (или выбранное карточкой) имя из списка `names` после нынешнего `now`.
-        let next = |names: &[&str], now: &str| {
-            let at = names.iter().position(|name| *name == now).unwrap_or(0);
-            let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
-
-            names[card.unwrap_or(next)].to_owned()
-        };
-        let (key, value) = match act {
-            RowAction::Theme => ("theme".to_owned(), next(&theme::NAMES, &now.theme_name)),
-            RowAction::Style => {
-                let names: Vec<&str> = theme::STYLES.iter().map(|(name, _)| *name).collect();
-
-                ("syntax".to_owned(), next(&names, &now.syntax_name))
-            }
-            RowAction::FontSize | RowAction::CodeSize => {
-                let (key, now) = match act {
-                    RowAction::FontSize => ("font_size", (now.zoom * paint::FONT_SIZE).round()),
-                    _ => ("code_size", now.code_size()),
-                };
-                let size = now + step as f32;
-                let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
-
-                (key.into(), size.to_string())
-            }
-            RowAction::OpenSettings => return self.open_settings(),
-            RowAction::Wrap => ("wrap".into(), switch(now.wrap)),
-            RowAction::Inlays => ("inlay_hints".into(), switch(now.inlays)),
-            RowAction::ChangedFolders => ("changed_folders".into(), switch(now.changed_folders)),
-            RowAction::Language(module) => (
-                format!("language.{}", Language::MODULES[module]),
-                switch(now.languages[module]),
-            ),
-            RowAction::Gitlab => return self.edit(PromptKind::Gitlab, now.gitlab.clone()),
-            RowAction::Connectors => return self.connectors(),
-            RowAction::Scope => {
-                let whole = card.map_or(!now.whole_project, |segment| segment == 1);
-                let scope = if whole { "project" } else { "changed" };
-
-                ("checks.scope".into(), scope.into())
-            }
-            RowAction::CheckSwitch(number) => {
-                let check = &now.checks[number];
-
-                (
-                    format!("check.{}.enabled", check.name),
-                    switch(check.enabled),
-                )
-            }
-            RowAction::CheckCode(number) => {
+        match self.chrome.setting_change(act, step, card) {
+            Change::Store(key, value) => self.store(key, value),
+            Change::OpenSettings => self.open_settings(),
+            Change::Edit(ask, text) => self.edit(ask, text),
+            Change::Connectors => self.connectors(),
+            Change::CheckCode(Some(path)) => {
+                // Проверка запускается в каталоге проекта: относительный путь - от него.
                 let home = crate::platform::home().unwrap_or_default();
-                return match script(&now.checks[number].command) {
-                    Some(path) => {
-                        // Проверка запускается в каталоге проекта: относительный путь - от него.
-                        let path = self
-                            .files
-                            .tree()
-                            .root()
-                            .join(crate::infra::dirs::expand_home(&path, &home));
-                        self.close_setup();
-                        self.load(path, None);
-                    }
-                    None => self.open_settings(),
-                };
+                let root = self.files.tree().root();
+                let path = root.join(crate::infra::dirs::expand_home(&path, &home));
+                self.close_setup();
+                self.load(path, None);
             }
-            RowAction::AddCheck => return self.add_check(),
-            RowAction::Survey => return self.check_environment(),
-            RowAction::Copy(index) => return self.copy_need(index),
-            RowAction::Nothing => return,
-        };
-        self.store(key, value);
+            Change::CheckCode(None) => self.open_settings(),
+            Change::AddCheck => self.add_check(),
+            Change::Survey => self.check_environment(),
+            Change::Copy(index) => self.copy_need(index),
+            Change::Nothing => {}
+        }
     }
 
     /// Новая своя проверка: образец её кода во вкладке и строки в настройках.
@@ -356,7 +295,7 @@ impl App {
         };
         self.store("gitlab".into(), prompt.field.text.trim().to_owned());
         // Отчёт о подключениях относился к прежнему узлу.
-        self.chrome.setup_mut().report.clear();
+        self.chrome.forget_report();
         self.redraw();
     }
 
@@ -369,7 +308,7 @@ impl App {
         if size == now.round() && step.is_some() {
             return;
         }
-        self.chrome.settings_mut().code_size = Some(size);
+        self.chrome.set_code_size(size);
         self.painter
             .set_code_zoom(self.chrome.settings().code_zoom());
         self.show_notice(Phrase::CodeSizeIs(&size).to_string());
@@ -403,7 +342,7 @@ impl App {
         }
         let (settings, problems) = settings::parse(&text);
         self.apply_settings(settings, problems);
-        self.chrome.setup_mut().applied = text;
+        self.chrome.applied(text);
     }
 }
 
@@ -437,7 +376,7 @@ impl App {
 
     /// Пришёл итог проверки окружения.
     pub(crate) fn environment_checked(&mut self, needs: Vec<Requirement>) {
-        self.chrome.setup_mut().needs = Some(needs);
+        self.chrome.environment_checked(needs);
         self.needs_surveyed();
         self.redraw();
     }
@@ -453,9 +392,7 @@ impl App {
             Some(path) => path.display().to_string(),
             None => need.install.clone(),
         };
-        if let Some(clipboard) = &self.clipboard {
-            clipboard.copy(text.clone());
-        }
+        self.board.copy(text.clone());
         self.done(Phrase::CopiedText(&text).to_string());
     }
 }

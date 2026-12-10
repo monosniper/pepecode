@@ -8,7 +8,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
-    editor::{commands::ScrollAfter, input_field::Field},
+    editor::commands::ScrollAfter,
     paint,
     search::prompt::{PromptKind, find_in_file::next},
     text::Phrase,
@@ -60,15 +60,7 @@ impl App {
     /// Клавиши при открытой строке поиска в файле: у текста редактора (`text`) или у её поля.
     /// Строка и подсветка найденного остаются.
     pub(crate) fn find_keys(&mut self, text: bool) {
-        let Some(prompt) = self
-            .find
-            .prompt_mut()
-            .filter(|prompt| prompt.ask == PromptKind::Find)
-        else {
-            return;
-        };
-        if prompt.in_text != text {
-            prompt.in_text = text;
+        if self.find.keys_in_text(text) {
             self.redraw();
         }
     }
@@ -196,19 +188,9 @@ impl App {
     /// Строка замены поиска в файле или по проекту открывается (клавиши - полю замены) или
     /// закрывается (клавиши - полю поиска).
     pub(crate) fn toggle_replace(&mut self) {
-        let Some(prompt) = self
-            .find
-            .prompt_mut()
-            .filter(|prompt| matches!(prompt.ask, PromptKind::Find | PromptKind::Grep))
-        else {
-            return;
-        };
-        prompt.replace = match prompt.replace.take() {
-            Some(_) => None,
-            None => Some(Field::new(String::new())),
-        };
-        prompt.on_replace = prompt.replace.is_some();
-        self.redraw();
+        if self.find.toggle_replace() {
+            self.redraw();
+        }
     }
 
     /// Открывает поиск `ask` (в файле или по проекту) сразу со строкой замены.
@@ -243,24 +225,6 @@ impl App {
         Some((self.query()?, with))
     }
 
-    /// Замены вхождений строки `line` показанного файла: места и тексты.
-    pub(crate) fn swaps_in_line(
-        &self,
-        (query, with): (&pepe_core::Query, &str),
-        line: usize,
-    ) -> Vec<(Cursor, Cursor, String)> {
-        let Some(editor) = self.tabs.shown() else {
-            return Vec::new();
-        };
-        let buffer = editor.buffer();
-        let text = buffer.line(line, 0..buffer.line_len(line));
-        let at = |column| Cursor { line, column };
-
-        (query.swaps(&text, with).into_iter())
-            .map(|(start, end, swap)| (at(start), at(end), swap))
-            .collect()
-    }
-
     /// Заменяет выделенное вхождение и ищет заново: выделится следующее. Без выделенного
     /// вхождения выделяет ближайшее.
     pub(crate) fn replace_one(&mut self) {
@@ -271,7 +235,7 @@ impl App {
             return;
         };
         let (line, start, end) = self.find.found()[at];
-        let mut swaps = self.swaps_in_line((&query, &with), line);
+        let mut swaps = self.tabs.swaps_in_line((&query, &with), line);
         swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
         if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.seek();
@@ -286,7 +250,7 @@ impl App {
         let mut lines: Vec<usize> = self.find.found().iter().map(|&(line, ..)| line).collect();
         lines.dedup();
         let mut swaps: Vec<_> = (lines.into_iter())
-            .flat_map(|line| self.swaps_in_line((&query, &with), line))
+            .flat_map(|line| self.tabs.swaps_in_line((&query, &with), line))
             .collect();
         swaps.reverse();
         let count = swaps.len();

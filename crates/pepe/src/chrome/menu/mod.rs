@@ -9,6 +9,7 @@ use crate::text::{Phrase, Text, t};
 use crate::{lang::completion::Completing, lsp::language_servers::Places, paint};
 
 pub(crate) mod actions;
+pub(crate) mod keys;
 pub(crate) mod places;
 
 pub(crate) use actions::{Action, TreeAction};

@@ -103,7 +103,7 @@ impl App {
             if letter == 's' && !event.repeat && !self.tabs.is_empty() {
                 // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
                 // начинается с него заново, а ошибка записи видна в строке статуса.
-                self.notice = None;
+                self.notice.clear();
                 let next = self.guard.save(None);
                 self.follow(next, event_loop);
             } else {
@@ -338,24 +338,22 @@ impl App {
 impl App {
     /// Ctrl+C, Ctrl+X и Ctrl+V.
     pub(crate) fn exchange(&mut self, letter: char) {
-        let (Some(clipboard), Some(editor)) = (&self.clipboard, self.tabs.shown()) else {
+        let (true, Some(editor)) = (self.board.ready(), self.tabs.shown()) else {
             return;
         };
-        match exchange(letter, self.pasting.is_some(), editor.has_selection()) {
+        match exchange(letter, self.board.busy(), editor.has_selection()) {
             Exchange::Paste if !self.editable() => {
                 self.show_notice(t(Text::PasteNotEditable).into());
             }
             Exchange::Paste => {
-                self.pasting = Some(PasteTarget::Editor(place(editor)));
-                clipboard.paste();
+                self.board.ask_paste(PasteTarget::Editor(place(editor)));
             }
             Exchange::Copy { cut: true } if !self.editable() => {
                 self.show_notice(t(Text::CutNotEditable).into());
             }
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
-                    clipboard.copy(text);
-                    self.line_copy = None;
+                    self.board.copy_selected(text);
                 }
                 // Курсоры без выделения ничего не стирают.
                 if cut {
@@ -366,18 +364,16 @@ impl App {
                 self.show_notice(t(Text::CutNotEditable).into());
             }
             Exchange::Line { cut } => {
-                let text = editor.line_text();
-                clipboard.copy(text.clone());
-                self.copy_line(text, cut);
+                self.copy_line(editor.line_text(), cut);
             }
             Exchange::Busy => self.show_notice(CLIPBOARD_BUSY.into()),
         }
     }
 
-    /// Строки курсоров `text` уже в буфере обмена: они помечаются строчной копией и при `cut`
-    /// удаляются, иначе строка единственного курсора выделяется.
+    /// Строки курсоров `text` - в буфер обмена строчной копией; при `cut` они удаляются, иначе
+    /// строка единственного курсора выделяется.
     pub(crate) fn copy_line(&mut self, text: String, cut: bool) {
-        self.line_copy = Some(text);
+        self.board.copy_lines(text);
         match (cut, self.tabs.shown()) {
             (true, _) => self.apply_silently(Command::CutLine, ScrollAfter::Reveal),
             (false, Some(editor)) if editor.caret_count() == 1 => {
@@ -391,26 +387,18 @@ impl App {
     /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
     /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
     pub(crate) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
-        let asked = match self.pasting.take() {
+        let asked = match self.board.answered() {
             // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
             // открыта.
             Some(PasteTarget::Prompt(id)) => {
-                if let (Some(prompt), Ok(Some(text))) = (self.find.prompt_mut(), &pasted)
-                    && prompt.id == id
+                if let Ok(Some(text)) = &pasted
+                    && self.find.paste_typed(id, text)
                 {
-                    prompt
-                        .typing()
-                        .insert(text.lines().next().unwrap_or_default().trim());
                     self.refresh();
                 }
                 return;
             }
-            Some(PasteTarget::Keys) => {
-                if let Ok(Some(text)) = &pasted {
-                    self.keys_pasted(text);
-                }
-                return;
-            }
+            Some(PasteTarget::Keys) => return self.keys_pasted(pasted.ok().flatten()),
             Some(PasteTarget::Editor(place)) => place,
             // Ответ, которого никто не ждёт.
             None => return,
@@ -425,7 +413,7 @@ impl App {
                     && !self.find.typing() =>
             {
                 let command = match asked.3 {
-                    None if self.line_copy.as_ref() == Some(&text) => Command::InsertLine(text),
+                    None if self.board.is_line_copy(&text) => Command::InsertLine(text),
                     _ => Command::Insert(text),
                 };
                 self.apply_silently(command, ScrollAfter::Reveal);

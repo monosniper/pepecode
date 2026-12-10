@@ -12,13 +12,14 @@ use winit::{
 };
 
 use crate::{
-    app::{App, Event, FileEvent},
+    app::{App, Event, FileEvent, command},
     chrome::status::BackgroundWork,
     editor::{
         layout::{layout, scale},
         scroll::wheel_of,
     },
     files::files_panel::{SEEK_LEAD, read},
+    files::tree_keys::TreeStep,
     paint,
 };
 
@@ -156,45 +157,17 @@ impl App {
             NamedKey::Delete => return self.trash(),
             _ => {}
         }
-        let row = self.files.tree().selected();
-        let node = row.and_then(|row| self.files.tree().nodes().get(row));
-        let folder = node.map(|node| (node.dir, node.open));
         let page = self.tree_page().floor().max(1.0) as usize;
-        let shape = (self.files.tree().nodes().len(), page);
-        let moved = match row {
-            Some(row) => crate::editor::keys::pick(&Key::Named(*key), row, shape, true, |_| false),
-            // Без выбранной строки любая клавиша списка выбирает первую.
-            None => {
-                crate::editor::keys::pick(&Key::Named(*key), 0, shape, true, |_| false).map(|_| 0)
-            }
-        };
-        match (key, row) {
-            _ if let Some(moved) = moved
-                && self.mouse.modifiers().shift_key() =>
-            {
-                self.files.extend(moved)
-            }
-            _ if let Some(moved) = moved => self.files.select(moved),
-            (NamedKey::Escape, _) => self.focus(false),
-            (NamedKey::Enter, Some(_)) if self.mouse.modifiers().shift_key() => {
-                return self.open_aside_picked();
-            }
-            (NamedKey::Enter, Some(row)) => self.enter(row),
-            // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
-            (NamedKey::ArrowRight, Some(row)) if folder == Some((true, false)) => self.enter(row),
-            (NamedKey::ArrowRight, Some(row)) if self.files.tree().parent(row + 1) == Some(row) => {
-                self.files.step(1);
-            }
-            // Влево: раскрытый каталог сворачивается, с остальных строк выбор идёт на их каталог.
-            (NamedKey::ArrowLeft, Some(row)) if folder == Some((true, true)) => self.enter(row),
-            (NamedKey::ArrowLeft, Some(row)) => {
-                if let Some(parent) = self.files.tree().parent(row) {
-                    self.files.select(parent);
-                }
-            }
-            _ => return,
+        let shift = self.mouse.modifiers().shift_key();
+        let step = command!(self.files, |files, _| files.tree_key(*key, shift, page));
+        match step.unwrap_or(TreeStep::Nothing) {
+            TreeStep::Moved => {}
+            TreeStep::Enter(row) => self.enter(row),
+            TreeStep::Aside => return self.open_aside_picked(),
+            TreeStep::Escape => self.focus(false),
+            TreeStep::Nothing => return,
         }
-        // Клавиши показывают выбранную строку: оставшийся доезд колеса её не уносит.
+        // Выбранная строка видна.
         self.files.stop_scroll();
         let page = self.tree_page();
         self.files.reveal(page, 0.0);

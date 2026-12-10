@@ -14,10 +14,9 @@ use crate::{
     paint::{BarButton, Icon, Notice, Target, Zoom, ZoomButton},
     text::{CountNoun, Phrase, Text, t},
     viewers::{
-        BarTexts, View, ViewKind, format_of,
+        BarTexts, ViewKind, format_of,
         pdf_viewer::{
             ARROW, Frame, PAGE_GAP, PdfPart, PdfView, STRIP, THUMB, THUMB_GAP, WIDEST, part_at,
-            pdf_size, strip_size,
         },
         picture::Picture,
         picture_viewer::{PER_LINE, STEP, Spot, clamp, zoomed},
@@ -156,25 +155,14 @@ impl App {
 
         true
     }
-
-    /// Вид показанной вкладки для правки.
-    pub(crate) fn shown_view_mut(&mut self) -> Option<&mut View> {
-        self.view_mut(self.tabs.active())
-    }
-
-    /// Вид вкладки `tab` для правки.
-    pub(crate) fn view_mut(&mut self, tab: usize) -> Option<&mut View> {
-        let path = self.tabs.get(tab)?.buffer().path();
-
-        self.viewers.view_mut(path)
-    }
-
-    pub(crate) fn shown_pdf_mut(&mut self) -> Option<&mut PdfView> {
-        self.shown_view_mut()?.as_pdf_mut()
-    }
 }
 
 impl App {
+    /// Путь файла вкладки `tab`.
+    pub(crate) fn tab_path(&self, tab: usize) -> Option<PathBuf> {
+        Some(self.tabs.get(tab)?.buffer().path().to_owned())
+    }
+
     /// Картинка показанной вкладки и её размер.
     pub(crate) fn shown_picture(&self) -> Option<(&Path, (usize, usize))> {
         let path = self.tabs.shown_path()?;
@@ -217,14 +205,25 @@ impl App {
         })
     }
 
-    /// Заданный масштаб масштабируемой картинки для правки.
-    pub(crate) fn zoom_slot(&mut self) -> Option<&mut Option<Zoom>> {
-        let path = self.tabs.shown_path()?.to_owned();
-        if self.viewers.picture(&path).is_some() {
-            return (self.shown_view_mut()?.as_picture_mut()).map(|view| &mut view.zoom);
+    /// Заданный масштаб масштабируемой картинки показанной вкладки; `None` - вписана целиком.
+    fn zoom_set(&self) -> Option<Zoom> {
+        let path = self.tabs.shown_path()?;
+        match self.viewers.picture(path) {
+            Some(view) => view.zoom,
+            None => self.lang.text_facts(path)?.zoom,
         }
+    }
 
-        Some(&mut self.lang.known_mut(&path)?.zoom)
+    /// Заданный масштаб масштабируемой картинки показанной вкладки: у картинки во вкладке -
+    /// в её виде, у картинки предпросмотра - в известном о тексте.
+    pub(crate) fn set_zoom(&mut self, zoom: Option<Zoom>) {
+        let Some(path) = self.tabs.shown_path().map(Path::to_owned) else {
+            return;
+        };
+        match self.viewers.picture(&path).is_some() {
+            true => self.viewers.set_picture_zoom(&path, zoom),
+            false => self.lang.set_zoom(&path, zoom),
+        }
     }
 
     /// Масштаб масштабируемой картинки: заданный или вписанный целиком.
@@ -237,9 +236,9 @@ impl App {
         let Some(spot) = self.zoom_spot() else {
             return;
         };
-        if let Some(zoom) = self.zoom_slot() {
-            *zoom = Some(zoomed(spot.zoom, factor, anchor, spot.room, spot.size));
-        }
+        self.set_zoom(Some(zoomed(
+            spot.zoom, factor, anchor, spot.room, spot.size,
+        )));
         self.redraw();
     }
 
@@ -255,20 +254,15 @@ impl App {
         let Some(spot) = self.zoom_spot() else {
             return;
         };
-        if let Some(zoom) = self.zoom_slot()
-            && zoom.take().is_none()
-        {
-            let center = (spot.size.0 as f64 / 2.0, spot.size.1 as f64 / 2.0);
-            *zoom = Some(Zoom { scale: 1.0, center });
-        }
+        let center = (spot.size.0 as f64 / 2.0, spot.size.1 as f64 / 2.0);
+        let fit = self.zoom_set().is_none();
+        self.set_zoom(fit.then_some(Zoom { scale: 1.0, center }));
         self.redraw();
     }
 
     /// Кнопка "Вписать": картинка вписана целиком.
     pub(crate) fn zoom_fit(&mut self) {
-        if let Some(zoom) = self.zoom_slot() {
-            *zoom = None;
-        }
+        self.set_zoom(None);
         self.redraw();
     }
 
@@ -337,12 +331,10 @@ impl App {
             zoom.center.0 - (now.0 - last.0) / shift,
             zoom.center.1 - (now.1 - last.1) / shift,
         );
-        if let Some(slot) = self.zoom_slot() {
-            *slot = Some(Zoom {
-                center: clamp(center, size),
-                ..zoom
-            });
-        }
+        self.set_zoom(Some(Zoom {
+            center: clamp(center, size),
+            ..zoom
+        }));
         self.redraw();
     }
 }
@@ -421,27 +413,11 @@ impl App {
 
     /// Листает часть `part` PDF показанной вкладки `tab`; `true` - нужен кадр.
     pub(crate) fn pdf_scroll(&mut self, tab: usize, part: PdfPart, wheel: WheelInput) -> bool {
-        let Some(frame) = self.pdf_frame_at(tab) else {
+        let (Some(frame), Some(path)) = (self.pdf_frame_at(tab), self.tab_path(tab)) else {
             return false;
         };
-        let Some(view) = self
-            .view_mut(tab)
-            .and_then(crate::viewers::View::as_pdf_mut)
-        else {
-            return false;
-        };
-        match part {
-            PdfPart::Strip => {
-                let (count, page) = strip_size(view, frame);
 
-                view.strip.wheel(wheel, Instant::now(), count, page)
-            }
-            PdfPart::Pages => {
-                let (count, page) = pdf_size(view, frame);
-
-                view.scroll.wheel(wheel, Instant::now(), count, page)
-            }
-        }
+        self.viewers.pdf_wheel(&path, part, wheel, frame)
     }
 
     /// Нажатие на миниатюру: документ встаёт на начало её страницы. `true` - нажатие ей.
@@ -449,16 +425,13 @@ impl App {
         let crate::paint::Target::Thumb(page) = self.mouse.hovered_target() else {
             return false;
         };
-        let Some(frame) = self.pdf_frame() else {
+        let (Some(frame), Some(path)) = (self.pdf_frame(), self.tab_path(self.tabs.active()))
+        else {
             return false;
         };
-        let Some(view) = self.shown_pdf_mut() else {
+        if !self.viewers.pdf_to_page(&path, page, frame) {
             return false;
-        };
-        let placed = view.pages(frame);
-        let (count, rows) = pdf_size(view, frame);
-        let top = placed[page].0.saturating_sub(frame.gap) as f64 / frame.line as f64;
-        view.scroll.jump(top, count, rows);
+        }
         self.redraw();
 
         true
@@ -474,21 +447,10 @@ impl App {
     }
 
     pub(crate) fn pdf_step_at(&mut self, tab: usize, now: Instant) -> bool {
-        let Some(frame) = self.pdf_frame_at(tab) else {
+        let (Some(frame), Some(path)) = (self.pdf_frame_at(tab), self.tab_path(tab)) else {
             return false;
         };
-        let Some(view) = self
-            .view_mut(tab)
-            .and_then(crate::viewers::View::as_pdf_mut)
-        else {
-            return false;
-        };
-        view.lay_out_pages(frame);
-        let (gliding, mut wanted) = view.step_pages(frame, now);
-        let (strip_gliding, thumbs) = view.step_strip(frame, now);
-        wanted.extend(thumbs);
-        view.request(wanted);
 
-        gliding | strip_gliding
+        self.viewers.pdf_step(&path, frame, now)
     }
 }

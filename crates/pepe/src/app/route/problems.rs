@@ -5,10 +5,7 @@ use std::{
     time::Instant,
 };
 
-use lsp_types::{
-    CodeAction, CodeActionOrCommand, PublishDiagnosticsParams, WorkspaceEdit,
-    request::CodeActionResolveRequest,
-};
+use lsp_types::{CodeAction, CodeActionOrCommand, PublishDiagnosticsParams, WorkspaceEdit};
 use pepe_core::{Command, Cursor};
 
 use crate::{
@@ -22,7 +19,7 @@ use crate::{
         problems::problems,
     },
     lsp,
-    lsp::language_servers::{Kind, PendingRequest, Question, send},
+    lsp::language_servers::{Kind, Question},
     paint::Target,
     text::{Text, t},
 };
@@ -179,18 +176,15 @@ impl App {
         else {
             return;
         };
-        let service = (self.language(index))
-            .and_then(|language| Some((language, self.lsp.ready(language, false)?)))
-            .filter(|(_, service)| service.abilities.actions);
-        let Some((language, service)) = service else {
+        let language = (self.language(index)).filter(|&language| self.lsp.fixes_offered(language));
+        let Some(language) = language else {
             return self.nav_tip(t(Text::NothingToFix));
         };
-        service.cancel(|asked| matches!(asked, PendingRequest::Fixes(..)));
         let mut question = Question::at(editor, language, Kind::Fixes(Vec::new()), editor.cursor());
         let (line, column) = question.position;
         let problems = self.lang.served_at(&question.file, Cursor { line, column });
         question.kind = Kind::Fixes(problems);
-        send(service, question, Some(editor.buffer()));
+        self.lsp.put(question, editor.buffer(), false);
     }
 
     /// Ответ об исправлениях у места `at` файла `file` с номером текста `revision`: список
@@ -227,14 +221,10 @@ impl App {
         if let Some(edit) = &fix.action.edit {
             return self.apply_edit(&asking.0, asking.1, edit);
         }
-        let language = self.language(self.tabs.active());
-        let Some(service) = language.and_then(|language| self.lsp.ready(language, false)) else {
-            return;
-        };
-        let id = (service.server).request::<CodeActionResolveRequest>(fix.action);
-        service
-            .asked
-            .insert(id, PendingRequest::Resolved(asking.0, asking.1));
+        if let Some(language) = self.language(self.tabs.active()) {
+            self.lsp
+                .resolve_fix(language, fix.action, (asking.0, asking.1));
+        }
     }
 
     /// Достроенное сервером действие для файла `file` с номером текста `revision`.

@@ -7,8 +7,8 @@ use winit::{dpi::PhysicalPosition, event_loop::ActiveEventLoop, keyboard::Key};
 use crate::{
     app::App,
     chrome::modal::{
-        BOTH, DROP_RESCUED, Decision, GO, Kind, Modal, ModalAction, ModalDrag, REPLACE, RESET_KEYS,
-        RESTORE, SAVE, SKIP, Unencodable, View, drag::pulled, key, modal_decision,
+        BOTH, DROP_RESCUED, Decision, GO, Kind, Modal, ModalAction, ModalDrag, REPLACE, RESTORE,
+        SAVE, SKIP, Unencodable, View, key, modal_decision,
     },
     files::{
         file_moves::{CollisionPolicy, Transfer},
@@ -97,9 +97,7 @@ impl App {
         match key(modal.focus, pressed, shift, modal.shape()) {
             ModalAction::Stay => {}
             ModalAction::Moved(focus) => {
-                if let Some(modal) = self.chrome.modal_mut() {
-                    modal.focus = focus;
-                }
+                self.chrome.focus_modal(focus);
                 self.redraw();
             }
             ModalAction::Press(button) => self.modal_press(button, event_loop),
@@ -131,21 +129,7 @@ impl App {
     }
 
     pub(crate) fn modal_toggle(&mut self, row: usize) {
-        match self.chrome.modal_mut() {
-            Some(Modal {
-                kind: Kind::Unsaved { files, .. },
-                ..
-            }) => {
-                if let Some((_, on)) = files.get_mut(row) {
-                    *on = !*on;
-                }
-            }
-            Some(Modal {
-                kind: Kind::Taken(_, all),
-                ..
-            }) => *all = !*all,
-            _ => {}
-        }
+        self.chrome.toggle_modal(row);
         self.redraw();
     }
 
@@ -155,22 +139,19 @@ impl App {
         };
         match modal.kind {
             Kind::Trash(path, _) if button == 1 => self.trash_now(path),
-            Kind::Trash(..) => {}
             Kind::Rescued(found) if button == RESTORE => {
                 self.project(Project::Rescue(Rescue::Restore(found)));
             }
             Kind::Rescued(_) if button == DROP_RESCUED => {
                 self.project(Project::Rescue(Rescue::Discard));
             }
-            Kind::Rescued(_) => {}
             Kind::Reread(path, encoding) if button == GO => self.reread(path, encoding),
             Kind::Unencodable(asked) if button == GO => {
                 self.save_in(asked.path, pepe_core::Encoding::UTF8);
             }
-            Kind::Reread(..) | Kind::Unencodable(_) => {}
+            Kind::Trash(..) | Kind::Rescued(_) | Kind::Reread(..) | Kind::Unencodable(_) => {}
             Kind::Need(asked) => self.need_press(asked, button),
-            Kind::ResetKeys(_) if button == RESET_KEYS => self.keys_reset_all(),
-            Kind::ResetKeys(_) => {}
+            Kind::ResetKeys(_) => self.keys_reset_all(button),
             Kind::Taken(mut transfer, all) => {
                 let take = match button {
                     REPLACE => CollisionPolicy::Replace,
@@ -210,7 +191,6 @@ impl App {
             .chrome
             .head_press(which, Instant::now(), self.mouse.window())
         {
-            *self.chrome.shift_of(which) = (0.0, 0.0);
             return self.redraw();
         }
         self.update_cursor_icon();
@@ -218,10 +198,8 @@ impl App {
 
     /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
     pub(crate) fn head_pull(&mut self, to: PhysicalPosition<f64>) {
-        let Some((shift, from)) = self.chrome.head_pull(to) else {
-            return;
-        };
-        *shift = pulled(*shift, from, to);
-        self.redraw();
+        if self.chrome.head_pull(to) {
+            self.redraw();
+        }
     }
 }

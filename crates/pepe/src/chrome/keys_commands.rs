@@ -1,0 +1,405 @@
+//! Команды вкладки "Клавиши" экрана настроек: нажатия (запись, поиск по нажатию, поверхность,
+//! список и поле поиска), щелчки по её местам, поле поиска мышью и вставкой, вид. Чужое (запись
+//! файла настроек, окошко, буфер обмена, прокрутка к строке) - шагом `KeysStep` маршрутизатору.
+
+use pepe_ui::keys::{KeyName, Mods, Stroke};
+use winit::keyboard::ModifiersState;
+
+use crate::{
+    chrome::{
+        Chrome,
+        settings_dialog::{
+            KEYS, SECTIONS,
+            keys::{self, ENTER, ESC, Facts, Heard, Line, Values},
+            keys_view::slot,
+        },
+    },
+    editor::{input_field::Field, input_field::KeyOutcome, keys::shortcut},
+    keymap::pressed::Pressed,
+    paint::{KeySpot, KeysView},
+};
+
+/// Что маршрутизатор делает после команды вкладки.
+#[derive(Debug, PartialEq)]
+pub(crate) enum KeysStep {
+    /// Нажатие не вкладки: идёт обычным путём.
+    Passed,
+    /// Взято, на экране ничего не меняется.
+    Taken,
+    Redraw,
+    /// Выбранная строка - в видимую часть списка.
+    Reveal,
+    /// Строки `key.*` - в файл настроек; сообщение строки статуса об итоге.
+    Store(Values, Option<String>),
+    /// Окошко "Сбросить все сочетания?" с числом изменённых действий.
+    AskResetAll(usize),
+    /// Раздел с этим номером.
+    Section(usize),
+    Close,
+    /// Ctrl+C или Ctrl+X (`true`) в поле поиска: выделенное поля.
+    Copy(bool, Option<String>),
+    Paste,
+}
+
+impl Chrome {
+    /// Показана вкладка "Клавиши".
+    pub(crate) fn keys_shown(&self) -> bool {
+        self.setup.shown.is_some_and(|(section, _)| section == KEYS)
+    }
+
+    fn key_facts(&self) -> Facts<'_> {
+        Facts {
+            keymap: &self.settings.keymap,
+            problems: &self.settings.key_problems,
+        }
+    }
+
+    /// Вид вкладки при зажатых `held`, если она показана.
+    pub(crate) fn keys_view(&self, held: Mods) -> Option<KeysView> {
+        let shown = self.keys_shown();
+
+        shown.then(|| self.setup.keys.view(self.key_facts(), held))
+    }
+
+    /// Строки списка вкладки.
+    pub(crate) fn key_lines(&self) -> Vec<Line> {
+        self.setup.keys.lines(self.key_facts())
+    }
+
+    /// Поле поиска вкладки, если она показана.
+    pub(crate) fn keys_field(&self) -> Option<&Field> {
+        self.keys_shown().then(|| self.setup.keys.field())
+    }
+
+    /// Нажатие `pressed` во вкладке при модификаторах окна `modifiers`; `page` - строк
+    /// в странице списка. Пока идёт запись или поиск по нажатию, раскладка не работает:
+    /// вкладка берёт всё. Не взятое идёт обычным путём (сочетания окна).
+    pub(crate) fn keys_press(
+        &mut self,
+        pressed: &Pressed,
+        modifiers: ModifiersState,
+        page: usize,
+    ) -> KeysStep {
+        if !self.keys_shown() || self.modal.is_some() {
+            return KeysStep::Passed;
+        }
+        let stroke = pressed.stroke();
+        // Tab и Shift+Tab - разделы, и запись они прерывают.
+        if let Some(stroke) = stroke
+            && stroke.key == KeyName::Tab
+            && Mods::SHIFT.has(stroke.mods)
+        {
+            let step = if stroke.mods.has(Mods::SHIFT) {
+                SECTIONS.len() - 1
+            } else {
+                1
+            };
+
+            return KeysStep::Section((KEYS + step) % SECTIONS.len());
+        }
+        if self.setup.keys.recording() {
+            return self.keys_record(pressed, stroke);
+        }
+        if self.setup.keys.by_press().is_some() {
+            let tab = &mut self.setup.keys;
+            match stroke {
+                _ if pressed.is_modifier() => {}
+                Some(ESC) => tab.toggle_press(),
+                stroke => tab.press_heard(stroke),
+            }
+            self.setup.scroll.reset();
+
+            return KeysStep::Redraw;
+        }
+        if self.setup.keys.popup().is_some() {
+            return self.keys_popup_key(stroke);
+        }
+        self.keys_list_key(pressed, stroke, modifiers, page)
+    }
+
+    /// Нажатие во время записи сочетания.
+    fn keys_record(&mut self, pressed: &Pressed, stroke: Option<Stroke>) -> KeysStep {
+        if pressed.is_modifier() {
+            return KeysStep::Redraw;
+        }
+        let tab = &mut self.setup.keys;
+        let keymap = &self.settings.keymap;
+        match stroke {
+            Some(ESC) => tab.stop_recording(),
+            Some(ENTER) if tab.verdict(keymap).is_some_and(|verdict| verdict.decided()) => {
+                return self.keys_confirm();
+            }
+            Some(stroke) => tab.hear(Heard::Stroke(stroke)),
+            None => tab.hear(Heard::Unknown),
+        }
+
+        KeysStep::Redraw
+    }
+
+    /// Нажатие при открытой поверхности без записи: стрелки - плашки, Enter - запись на
+    /// выбранной, Delete - снять её сочетание, Esc - закрыть.
+    fn keys_popup_key(&mut self, stroke: Option<Stroke>) -> KeysStep {
+        let tab = &mut self.setup.keys;
+        let keymap = &self.settings.keymap;
+        let Some(popup) = tab.popup().copied() else {
+            return KeysStep::Taken;
+        };
+        let count = keymap.strokes(popup.act).len();
+        match stroke {
+            Some(ESC) => tab.close_popup(),
+            Some(ENTER) => tab.record_focused(),
+            Some(stroke) if stroke.mods == Mods::NONE => match stroke.key {
+                KeyName::Left => tab.focus_step(-1, count),
+                KeyName::Right => tab.focus_step(1, count),
+                KeyName::Delete if popup.focus < count => {
+                    tab.close_popup();
+                    let values = keys::without(keymap, popup.act, popup.focus);
+
+                    return KeysStep::Store(values, None);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+
+        KeysStep::Redraw
+    }
+
+    /// Нажатие у списка и поля поиска: стрелки и страницы - строки, Enter - поверхность записи,
+    /// Esc - очистить поиск, а пустой - закрыть настройки; остальное - полю.
+    fn keys_list_key(
+        &mut self,
+        pressed: &Pressed,
+        stroke: Option<Stroke>,
+        modifiers: ModifiersState,
+        page: usize,
+    ) -> KeysStep {
+        let lines = self.key_lines();
+        let picked = self.setup.keys.picked(&lines).unwrap_or(0);
+        let skip = |at: usize| lines[at].act().is_none();
+        let shape = (lines.len(), page);
+        if let Some(line) = crate::editor::keys::pick(&pressed.logical, picked, shape, false, skip)
+        {
+            self.setup.keys.pick(&lines, line);
+            return KeysStep::Reveal;
+        }
+        match stroke {
+            Some(ENTER) => {
+                let Some(act) = lines.get(picked).and_then(Line::act) else {
+                    return KeysStep::Taken;
+                };
+                let empty = self.settings.keymap.strokes(act).is_empty();
+                (self.setup.keys).open(act, (!empty).then_some(0), empty.then_some(0));
+
+                return KeysStep::Reveal;
+            }
+            Some(ESC) if self.setup.keys.field().text.is_empty() => return KeysStep::Close,
+            Some(ESC) => {
+                self.setup.keys.field_mut().set(String::new());
+                return self.keys_searched();
+            }
+            _ => {}
+        }
+        let letter = shortcut(&pressed.logical, pressed.physical);
+        let text = pressed.text.as_deref();
+        let field = self.setup.keys.field_mut();
+        match field.key(&pressed.logical, text, letter, modifiers) {
+            KeyOutcome::Passed => KeysStep::Passed,
+            KeyOutcome::Moved => KeysStep::Redraw,
+            KeyOutcome::Edited => self.keys_searched(),
+            KeyOutcome::Copy(cut) => KeysStep::Copy(cut, field.selected_text()),
+            KeyOutcome::Paste => KeysStep::Paste,
+        }
+    }
+
+    /// Поиск изменился: выбрано первое найденное, список - сверху.
+    fn keys_searched(&mut self) -> KeysStep {
+        self.setup.keys.searched();
+        self.setup.scroll.reset();
+
+        KeysStep::Redraw
+    }
+
+    /// Выделенное в поле поиска вырезано.
+    pub(crate) fn keys_cut(&mut self) {
+        self.setup.keys.field_mut().erase(true, false);
+        self.keys_searched();
+    }
+
+    /// Ответ буфера обмена на вставку в поле поиска: первая строка текста; `false` - вкладка
+    /// не показана.
+    pub(crate) fn keys_paste(&mut self, text: &str) -> bool {
+        if !self.keys_shown() {
+            return false;
+        }
+        let line = text.lines().next().unwrap_or_default().trim();
+        self.setup.keys.field_mut().insert(line);
+        self.keys_searched();
+
+        true
+    }
+
+    /// Нажатие в поле поиска (символ `at`, `count`-е подряд, `extend` - с Shift) закрывает
+    /// поверхность записи; `false` - вкладка не показана.
+    pub(crate) fn keys_field_press(&mut self, at: usize, count: usize, extend: bool) -> bool {
+        if !self.keys_shown() {
+            return false;
+        }
+        self.setup.keys.close_popup();
+        self.setup.keys.field_mut().press(at, count, extend);
+
+        true
+    }
+
+    /// Выделение в поле поиска тянется к символу `at`; `false` - вкладка не показана.
+    pub(crate) fn keys_field_pull(&mut self, at: usize) -> bool {
+        if self.keys_shown() {
+            self.setup.keys.field_mut().place(at, true);
+        }
+
+        self.keys_shown()
+    }
+
+    /// Основная кнопка поверхности: записанное назначается (или запись начинается заново).
+    fn keys_confirm(&mut self) -> KeysStep {
+        match self.setup.keys.confirm(&self.settings.keymap) {
+            Some((values, notice)) => KeysStep::Store(values, notice),
+            None => KeysStep::Redraw,
+        }
+    }
+
+    /// Щелчок по месту `spot` вкладки. Щелчок мимо поверхности записи закрывает её.
+    pub(crate) fn keys_click(&mut self, spot: KeySpot) -> KeysStep {
+        let inside = matches!(
+            spot,
+            KeySpot::PopupChip(_)
+                | KeySpot::PopupRemove(_)
+                | KeySpot::PopupAdd
+                | KeySpot::Cancel
+                | KeySpot::Confirm
+                | KeySpot::Chip(..)
+                | KeySpot::Add(_)
+        );
+        if !inside {
+            self.setup.keys.close_popup();
+        }
+        match spot {
+            KeySpot::ByPress => self.setup.keys.toggle_press(),
+            KeySpot::Segment(segment) => {
+                self.setup.keys.set_segment(segment);
+                self.setup.scroll.reset();
+            }
+            KeySpot::ResetAll => {
+                let count = keys::changed(&self.settings.keymap);
+                if count > 0 || !self.settings.key_problems.is_empty() {
+                    return KeysStep::AskResetAll(count);
+                }
+            }
+            KeySpot::Confirm => return self.keys_confirm(),
+            KeySpot::Row(line) | KeySpot::Problem(line) => {
+                let lines = self.key_lines();
+                self.setup.keys.pick(&lines, line);
+            }
+            spot => return self.keys_chip_click(spot),
+        }
+
+        KeysStep::Redraw
+    }
+
+    /// Щелчок по плашке, "+", крестику или сбросу строки и по местам поверхности.
+    fn keys_chip_click(&mut self, spot: KeySpot) -> KeysStep {
+        let lines = self.key_lines();
+        let act = |line: usize| lines.get(line).and_then(Line::act);
+        let keymap = &self.settings.keymap;
+        let tab = &mut self.setup.keys;
+        let popup = tab.popup().copied();
+        let values = match spot {
+            KeySpot::Chip(line, chip) => {
+                if let Some(act) = act(line) {
+                    tab.open(act, Some(chip), Some(slot(keymap, act, chip)));
+                }
+                None
+            }
+            KeySpot::Add(line) => {
+                if let Some(act) = act(line) {
+                    tab.open(act, None, Some(keymap.strokes(act).len()));
+                }
+                None
+            }
+            KeySpot::Remove(line, chip) => {
+                act(line).map(|act| keys::without(keymap, act, slot(keymap, act, chip)))
+            }
+            KeySpot::Reset(line) => match act(line).map(|act| (act, keys::reset(keymap, act))) {
+                Some((_, Ok(values))) => Some(values),
+                Some((act, Err(stroke))) => {
+                    tab.reset_collides(act, keymap.strokes(act).len(), stroke);
+                    None
+                }
+                None => None,
+            },
+            KeySpot::PopupChip(chip) => {
+                tab.record_at(chip);
+                None
+            }
+            KeySpot::PopupAdd => {
+                if let Some(popup) = popup {
+                    tab.record_at(keymap.strokes(popup.act).len());
+                }
+                None
+            }
+            KeySpot::PopupRemove(chip) => {
+                tab.close_popup();
+                popup.map(|popup| keys::without(keymap, popup.act, chip))
+            }
+            KeySpot::Cancel => {
+                tab.close_popup();
+                None
+            }
+            _ => None,
+        };
+
+        values.map_or(KeysStep::Redraw, |values| KeysStep::Store(values, None))
+    }
+
+    /// Щелчок на экране настроек мимо вкладки и её поверхности: поверхность закрывается;
+    /// `false` - вкладка не показана.
+    pub(crate) fn keys_miss(&mut self) -> bool {
+        if self.keys_shown() {
+            self.setup.keys.close_popup();
+        }
+
+        self.keys_shown()
+    }
+
+    /// Ответ окошка "Сбросить все сочетания?": удаляемые строки `key.*`.
+    pub(crate) fn keys_reset_all(&mut self) -> Values {
+        self.setup.keys.close_popup();
+
+        keys::reset_all(self.key_facts())
+    }
+
+    /// Окно потеряло фокус: запись прерывается, плашки без изменений; `true` - она шла.
+    pub(crate) fn keys_unfocused(&mut self) -> bool {
+        let recording = self.setup.keys.recording();
+        if recording {
+            self.setup.keys.stop_recording();
+        }
+
+        recording
+    }
+
+    /// Идёт запись или поиск по нажатию во вкладке: зажатые модификаторы на экране.
+    pub(crate) fn keys_capturing(&self) -> bool {
+        self.keys_shown() && self.setup.keys.capturing()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keys_search(&mut self, text: String) {
+        self.setup.keys.field_mut().set(text);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tune_keys(&mut self, change: impl FnOnce(&mut keys::KeysTab)) {
+        change(&mut self.setup.keys);
+    }
+}

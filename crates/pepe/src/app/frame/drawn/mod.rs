@@ -347,10 +347,13 @@ fn rendered_docblock_has_no_darker_backing_a_left_guide_and_a_capped_width() {
 fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
     let names = ["a.rs"];
     let (_dir, mut app, events) = project(1400, &names, &names, "0\n1\n2\n3\n4\n5\n");
-    app.tabs[0].apply(Command::Place {
-        cursor: Cursor { line: 1, column: 0 },
-        select: false,
-    });
+    app.tabs.apply(
+        0,
+        Command::Place {
+            cursor: Cursor { line: 1, column: 0 },
+            select: false,
+        },
+    );
     app.git(crate::vcs::Git::ToggleBlame);
     let (path, asked) = loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
@@ -529,10 +532,10 @@ fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
     let names = ["carets.txt"];
     let (_dir, mut app, _events) = project(1400, &names, &names, "one two\nthree\nfour\n");
     let at = |line, column| Cursor { line, column };
-    app.tabs[0].apply(Command::Carets(vec![
-        (at(0, 0), at(0, 3)),
-        (at(2, 1), at(2, 4)),
-    ]));
+    app.tabs.apply(
+        0,
+        Command::Carets(vec![(at(0, 0), at(0, 3)), (at(2, 1), at(2, 4))]),
+    );
     app.blink.set_focused(true);
     let (_, list) = frame(&mut app);
     let text = Place::from(layout(screen(&app), app.split).pane);

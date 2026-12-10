@@ -56,6 +56,25 @@ impl Finder {
         (self.prompt.as_ref()).is_some_and(|prompt| asks.contains(&prompt.ask))
     }
 
+    /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
+    /// файлов и символов и поля имени в дереве; `setup_shown` - открыт экран настроек.
+    pub(crate) fn status_prompt(&self, setup_shown: bool) -> Option<&Prompt> {
+        let modal = self.asking(&[
+            PromptKind::Grep,
+            PromptKind::Find,
+            PromptKind::File,
+            PromptKind::Checkout,
+            PromptKind::Branch,
+        ]);
+        // Имя нового и новое имя правятся в строке дерева.
+        let tree = self.asking(&[PromptKind::Create, PromptKind::Rename]);
+
+        // Значение настройки правится в поле на экране настроек.
+        let inline = setup_shown && self.asking(&[PromptKind::Gitlab]);
+
+        self.prompt().filter(|_| !modal && !inline && !tree)
+    }
+
     /// Клавиши у открытой строки ввода, а не у текста редактора или предпросмотра поиска по
     /// проекту.
     pub(crate) fn typing(&self) -> bool {
@@ -132,7 +151,7 @@ impl Finder {
     }
 
     /// Открытая строка ввода для правки её поля.
-    pub(crate) fn prompt_mut(&mut self) -> Option<&mut Prompt> {
+    pub(super) fn prompt_mut(&mut self) -> Option<&mut Prompt> {
         self.prompt.as_mut()
     }
 

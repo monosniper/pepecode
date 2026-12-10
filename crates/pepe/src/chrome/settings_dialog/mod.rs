@@ -41,6 +41,7 @@ pub(crate) mod environment;
 pub(crate) mod keys;
 pub(crate) mod keys_view;
 pub(crate) mod rows;
+pub(crate) mod sections;
 pub(crate) mod store;
 
 /// Что делает строка настроек.

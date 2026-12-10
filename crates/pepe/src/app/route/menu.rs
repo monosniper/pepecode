@@ -4,17 +4,18 @@ use std::path::PathBuf;
 
 use pepe_core::Command;
 use pepe_ui::keys::Act;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 
 use crate::{
-    app::App,
+    app::{App, command},
     chrome::menu::{
-        DIGITS, FEW, Item, Kind, Menu,
-        actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction},
+        Item, Kind, Menu,
+        actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction, project_rows},
+        keys::{MenuKey, MenuStep},
     },
     editor::{commands::ScrollAfter, layout::layout},
     paint,
-    text::{Phrase, Text, t},
+    text::Phrase,
 };
 
 impl App {
@@ -49,67 +50,23 @@ impl App {
         text: Option<&str>,
         (physical, repeat): (winit::keyboard::PhysicalKey, bool),
     ) {
-        let held = self.mouse.modifiers().control_key() || self.mouse.modifiers().alt_key();
-        let Some(menu) = self.chrome.menu_mut() else {
-            return;
+        let modifiers = self.mouse.modifiers();
+        let pressed = MenuKey {
+            key,
+            text,
+            physical,
+            repeat,
+            held: modifiers.control_key() || modifiers.alt_key(),
+            shift: modifiers.shift_key(),
         };
-        // Цифра в списке использований переключает вид мест, а не набирается.
-        let digit = match physical {
-            winit::keyboard::PhysicalKey::Code(code) => {
-                DIGITS.iter().position(|&place| place == code)
-            }
-            _ => None,
-        };
-        if menu.usages()
-            && !held
-            && let Some(bit) = digit
-        {
-            return self.toggle_usage(bit);
+        match command!(self.chrome, |chrome, _| chrome.menu_key(pressed)) {
+            Some(MenuStep::Redraw) => self.redraw(),
+            Some(MenuStep::ToggleUsage(bit)) => self.toggle_usage(bit),
+            Some(MenuStep::Forget(row)) => self.forget_menu_row(row),
+            Some(MenuStep::Choose(aside)) => self.choose_menu(None, aside),
+            Some(MenuStep::Close) => self.close_menu(),
+            Some(MenuStep::Nothing) | None => {}
         }
-        // Delete в меню проекта и в меню недавнего проекта убирает проект из недавних.
-        if *key == Key::Named(NamedKey::Delete)
-            && matches!(menu.kind, Kind::Projects(_) | Kind::Recent(_))
-        {
-            let picked = menu.picked;
-            match &menu.kind {
-                _ if repeat => {}
-                Kind::Projects(_) => self.forget_menu_row(picked),
-                _ => self.choose_menu(None, false),
-            }
-            return;
-        }
-        // Набранное, пока список открыт, - быстрый поиск по его строкам.
-        match (key, text) {
-            (Key::Named(NamedKey::Backspace), _) if !menu.filter.is_empty() => {
-                menu.filter.pop();
-                menu.refilter();
-                return self.redraw();
-            }
-            (Key::Named(NamedKey::Escape), _) => return self.close_menu(),
-            (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
-                menu.filter.push_str(text);
-                menu.refilter();
-                return self.redraw();
-            }
-            _ => {}
-        }
-        let count = menu.count();
-        let enter = matches!(key, Key::Named(NamedKey::Enter));
-        let moved = crate::editor::keys::pick(key, menu.picked, (count, FEW), true, |_| false);
-        match key {
-            // Пустой после фильтра список остальные клавиши не трогают: правят набранное или Esc.
-            _ if count == 0 => return self.redraw(),
-            _ if let Some(picked) = moved => menu.picked = picked,
-            _ if enter => {
-                let aside = self.mouse.modifiers().shift_key();
-                self.choose_menu(None, aside);
-                return;
-            }
-            _ => return self.close_menu(),
-        }
-        // Выбранная строка остаётся видимой.
-        menu.scroll.show(menu.picked, FEW);
-        self.redraw();
     }
 
     /// Нажатие левой кнопки при открытом списке: строка под указателем выполняется, список
@@ -178,12 +135,7 @@ impl App {
     /// Убирает открытый список и отдаёт его; место, открывшее его, забывается. `cancel` - ответ
     /// сервера на прежний вопрос о вариантах список уже не откроет.
     pub(crate) fn drop_menu(&mut self, cancel: bool) -> Option<Menu> {
-        let menu = self.chrome.take_menu()?;
-        let opened = match menu.completing() {
-            true => crate::chrome::toggle_buttons::OpenOverlay::Completion,
-            false => crate::chrome::toggle_buttons::OpenOverlay::Menu,
-        };
-        self.chrome.forget_opener(opened);
+        let menu = self.chrome.drop_menu()?;
         if cancel && menu.completing() {
             self.lsp.cancel(|asked| {
                 matches!(
@@ -267,36 +219,9 @@ impl App {
 
     /// Строки меню проекта: недавние проекты, кроме текущего, и выбор папки.
     pub(crate) fn project_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
-        let root = self.files.tree().root();
-        let recent = self
-            .session
-            .recent()
-            .iter()
-            .filter(|(path, _)| path != root)
-            .take(FEW);
-        let (mut rows, projects): (Vec<_>, Vec<_>) = recent
-            .map(|(path, label)| {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
-                let item = Item {
-                    text: name.unwrap_or_else(|| label.clone()),
-                    sub: label.clone(),
-                    sign: Some(paint::Sign::Icon(paint::Icon::Folder)),
-                    forget: true,
-                    ..Item::default()
-                };
+        let (recent, root) = (self.session.recent(), self.files.tree().root());
 
-                (item, path.clone())
-            })
-            .unzip();
-        rows.push(Item {
-            sub: t(Text::InNewWindow).into(),
-            sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
-            ..Item::plain(t(Text::OpenFolderDots), self.painter.key(Act::ProjectOpen))
-        });
-
-        (rows, projects)
+        project_rows(recent, root, self.painter.key(Act::ProjectOpen))
     }
 
     /// Открытое меню проекта вслед за списком недавних.
@@ -305,9 +230,8 @@ impl App {
             return;
         }
         let (rows, projects) = self.project_rows();
-        if let Some(menu) = self.chrome.menu_mut() {
-            menu.reload(rows, Kind::Projects(projects));
-        }
+        self.chrome
+            .reload_menu(rows, Kind::Projects(projects), None);
     }
 
     /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню
@@ -429,12 +353,12 @@ impl App {
 
     /// Пути `paths` в виде `form` - в буфер обмена, по строке на путь.
     pub(crate) fn copy_paths(&mut self, paths: &[PathBuf], form: PathForm) {
-        let (Some(clipboard), false) = (&self.clipboard, paths.is_empty()) else {
+        let (true, false) = (self.board.ready(), paths.is_empty()) else {
             return;
         };
         let root = self.files.tree().root();
         let lines: Vec<String> = paths.iter().map(|path| form.of(path, root)).collect();
-        clipboard.copy(lines.join("\n"));
+        self.board.copy(lines.join("\n"));
         self.done(Phrase::CopiedText(&lines.join(", ")).to_string());
     }
 
@@ -460,38 +384,8 @@ impl App {
                 }
             }
             Kind::Places { .. } => {}
-            Kind::Tab(index) => match TabAction::ALL.get(item) {
-                Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
-                Some(&TabAction::Path(form)) => {
-                    let path = self
-                        .tabs
-                        .get(index)
-                        .map(|tab| tab.buffer().path().to_owned());
-                    self.copy_paths(path.as_slice(), form);
-                }
-                // Вкладки закрываются в панели той, что под меню.
-                Some(&action) => {
-                    let pane = self.tabs.panes().own(index, self.tabs.len());
-                    self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
-                }
-                None => {}
-            },
-            Kind::Tree(actions) => match actions.get(item) {
-                Some(TreeAction::Aside) => self.open_aside_picked(),
-                Some(TreeAction::Create) => self.ask_create(false),
-                Some(TreeAction::Folder) => self.ask_create(true),
-                Some(TreeAction::Rename) => self.ask_rename(),
-                Some(TreeAction::Cut) => self.clip_files(true),
-                Some(TreeAction::Copy) => self.clip_files(false),
-                Some(TreeAction::Paste) => self.paste_files(),
-                Some(TreeAction::Delete) => self.trash(),
-                Some(&TreeAction::Path(form)) => {
-                    let marked = self.files.tree().marked();
-                    let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
-                    self.copy_paths(&paths, form);
-                }
-                None => {}
-            },
+            Kind::Tab(index) => self.tab_action(index, TabAction::ALL.get(item).copied()),
+            Kind::Tree(actions) => self.tree_action(actions.get(item).copied()),
             Kind::Encoding(path) => self.encodings_menu(path, item == 0),
             Kind::Encodings { path, reread, list } => match (list.get(item), reread) {
                 (Some(&encoding), true) => self.reread_in(path, encoding),
@@ -502,25 +396,62 @@ impl App {
                 self.fix(asking, list.swap_remove(item));
             }
             Kind::Fixes(..) => {}
-            Kind::Actions(actions) => match actions.get(item) {
-                Some(Action::Blame) => self.git(crate::vcs::Git::ToggleBlame),
-                Some(Action::Cut) => self.exchange('x'),
-                Some(Action::Copy) => self.exchange('c'),
-                Some(Action::Paste) => self.exchange('v'),
-                Some(Action::DocsRaw) => self.show_docs_raw(true),
-                Some(Action::DocsRendered) => self.show_docs_raw(false),
-                Some(Action::SelectNext) => {
-                    self.apply_silently(Command::SelectNext, ScrollAfter::Reveal);
-                }
-                Some(Action::SelectEvery) => {
-                    self.apply_silently(Command::SelectEvery, ScrollAfter::Reveal);
-                }
-                Some(Action::SingleCaret) => {
-                    self.apply_silently(Command::SingleCaret, ScrollAfter::Reveal);
-                }
-                Some(Action::Wrap | Action::NoWrap) => self.toggle_wrap(),
-                None => {}
-            },
+            Kind::Actions(actions) => self.text_action(actions.get(item).copied()),
         }
+    }
+
+    /// Пункт меню вкладки `index`.
+    fn tab_action(&mut self, index: usize, action: Option<TabAction>) {
+        match action {
+            Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
+            Some(TabAction::Path(form)) => {
+                let path = (self.tabs.get(index)).map(|tab| tab.buffer().path().to_owned());
+                self.copy_paths(path.as_slice(), form);
+            }
+            // Вкладки закрываются в панели той, что под меню.
+            Some(action) => {
+                let pane = self.tabs.panes().own(index, self.tabs.len());
+                self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
+            }
+            None => {}
+        }
+    }
+
+    /// Пункт меню строки дерева.
+    fn tree_action(&mut self, action: Option<TreeAction>) {
+        match action {
+            Some(TreeAction::Aside) => self.open_aside_picked(),
+            Some(TreeAction::Create) => self.ask_create(false),
+            Some(TreeAction::Folder) => self.ask_create(true),
+            Some(TreeAction::Rename) => self.ask_rename(),
+            Some(TreeAction::Cut) => self.clip_files(true),
+            Some(TreeAction::Copy) => self.clip_files(false),
+            Some(TreeAction::Paste) => self.paste_files(),
+            Some(TreeAction::Delete) => self.trash(),
+            Some(TreeAction::Path(form)) => {
+                let marked = self.files.tree().marked();
+                let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
+                self.copy_paths(&paths, form);
+            }
+            None => {}
+        }
+    }
+
+    /// Пункт меню текста по правой кнопке.
+    fn text_action(&mut self, action: Option<Action>) {
+        let command = match action {
+            Some(Action::Blame) => return self.git(crate::vcs::Git::ToggleBlame),
+            Some(Action::Cut) => return self.exchange('x'),
+            Some(Action::Copy) => return self.exchange('c'),
+            Some(Action::Paste) => return self.exchange('v'),
+            Some(Action::DocsRaw) => return self.show_docs_raw(true),
+            Some(Action::DocsRendered) => return self.show_docs_raw(false),
+            Some(Action::Wrap | Action::NoWrap) => return self.toggle_wrap(),
+            Some(Action::SelectNext) => Command::SelectNext,
+            Some(Action::SelectEvery) => Command::SelectEvery,
+            Some(Action::SingleCaret) => Command::SingleCaret,
+            None => return,
+        };
+        self.apply_silently(command, ScrollAfter::Reveal);
     }
 }

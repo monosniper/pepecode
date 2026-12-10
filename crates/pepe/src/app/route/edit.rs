@@ -1,9 +1,6 @@
 //! Маршрутизация команд редактору: правка, прокрутка, переходы, перенос строк, раскладка, поле ввода.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor};
 use softbuffer::Surface;
@@ -16,7 +13,7 @@ use winit::{
 use crate::{
     app::App,
     editor::{
-        commands::{ScrollAfter, follow_cursor, reveal, slide},
+        commands::{ScrollAfter, slide},
         jump::{JumpOptions, JumpTarget, landing_top},
         layout::{
             BLAME_MAX, BLAME_MIN, PANEL_MIN, Screen, layout, other_layout, pane, rows, scale,
@@ -80,73 +77,32 @@ impl App {
         if self.tabs.shown().is_none() {
             return false;
         }
-        let noticed = self.guard.acted() | self.notice.take().is_some();
+        let noticed = self.guard.acted() | self.notice.clear();
         self.tabs.clear_closing();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
         self.mouse.stop_dragging();
         self.tabs.stop_scrolling();
         self.blink.restart();
-        let active = self.tabs.active();
-        let editor = &mut self.tabs[active];
-        let mut glide = None;
-        let (before, caret) = (editor.state(), editor.cursor());
-        let changed = editor.apply(command);
-        let moved = editor.cursor() != caret;
-        let edited = editor.state() != before;
-        let shift = |glide| {
-            follow_cursor(
-                editor.row_at(editor.cursor()) as f64,
-                editor.top(),
-                (editor.rows() - 1) as f64,
-                page as f64,
-                glide,
-            )
-        };
-        let scrolled = match (follow, window) {
-            (ScrollAfter::Stay, _) | (_, None) => false,
-            (ScrollAfter::Reveal, Some(_)) => {
-                let shift = shift(0.0);
-
-                editor.apply(Command::Scroll(shift))
-            }
-            (ScrollAfter::Glide(lines), Some(_)) => {
-                let shift = shift(lines);
-                glide = Some(shift);
-
-                shift != 0.0
-            }
-        };
-        // По горизонтали область просмотра встаёт к курсору сразу.
-        let slid = match window {
-            Some(window) if !matches!(follow, ScrollAfter::Stay) => {
-                let scale = scale(window, self.split);
-                let width = view.map_or(pane(window, self.split).width, |view| view.1);
-                let columns = self.painter.text_columns(width, scale, editor);
-                let column = paint::cursor_column(editor);
-                let shift = reveal(column, column + 1.0, editor.left(), columns);
-
-                editor.apply(Command::Shift(shift))
-            }
-            _ => false,
-        };
-        if let Some(shift) = glide {
-            self.tabs.glide_by(shift, Instant::now());
-        }
+        let room = window.map(|window| {
+            let width = view.map_or(pane(window, self.split).width, |view| view.1);
+            (scale(window, self.split), width, page)
+        });
+        let applied = self.tabs.run(command, follow, room, &mut self.painter);
         if let Some(window) = window
-            && (changed || scrolled || slid || noticed)
+            && (applied.changed || noticed)
         {
             window.request_redraw();
         }
-        if edited {
+        if applied.edited {
             self.text_changed(self.tabs.active());
             self.find_edited();
         }
-        if edited || moved {
+        if applied.edited || applied.moved {
             self.signature_moved();
         }
 
-        edited
+        applied.edited
     }
 
     /// Сдвигает область просмотра вкладки `tab` по горизонтали на `columns` символов: не левее
@@ -155,14 +111,14 @@ impl App {
         let Some((area, scale)) = self.sheet(tab) else {
             return false;
         };
-        let Some(editor) = self.tabs.get_mut(tab) else {
+        let Some(editor) = self.tabs.get(tab) else {
             return false;
         };
         let longest = editor.buffer().longest_line();
         let visible = self.painter.text_columns(area.width, scale, editor);
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
-        editor.apply(Command::Shift(shift))
+        self.tabs.apply(tab, Command::Shift(shift))
     }
 }
 
@@ -192,7 +148,7 @@ impl App {
             cursor,
             utf16: how.utf16,
         }));
-        self.tabs.panes_mut().aside = how.aside.then(|| path.clone());
+        self.tabs.ask_aside(how.aside.then(|| path.clone()));
         self.focus(false);
         match self.tabs.index_of(&path) {
             Some(index) => {
@@ -246,11 +202,12 @@ impl App {
             None => self.apply_silently(place(start, false), ScrollAfter::Reveal),
         }
         let active = self.tabs.active();
-        if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(active)) {
+        if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(active)) {
             let page = crate::editor::layout::rows(surface.window(), self.split);
             let row = editor.row_at(editor.cursor());
             if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
-                editor.apply(Command::Scroll(top - editor.top()));
+                let shift = top - editor.top();
+                self.tabs.apply(active, Command::Scroll(shift));
                 self.redraw();
             }
         }
@@ -301,7 +258,7 @@ impl App {
             false => 0,
         };
         if editor.wrap_width() != columns {
-            self.tabs[index].apply(Command::Wrap(columns));
+            self.tabs.apply(index, Command::Wrap(columns));
         }
     }
 
@@ -414,10 +371,8 @@ impl App {
     pub(crate) fn field_point(&mut self, id: usize) -> Option<usize> {
         let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
-        let input = match self.keys_shown() {
-            true => self.chrome.setup().keys.field().input(),
-            false => self.find.prompt()?.field(id).input(),
-        };
+        let field = (self.chrome.keys_field()).or_else(|| Some(self.find.prompt()?.field(id)))?;
+        let input = field.input();
         let point = (self.mouse.window().x, self.mouse.window().y);
 
         self.painter.field_hit(scale, spot, input, point)
@@ -434,14 +389,8 @@ impl App {
         };
         let count = self.mouse.input_press(id, at);
         let extend = self.mouse.modifiers().shift_key();
-        if self.keys_shown() {
-            // Нажатие в поле поиска - мимо поверхности записи: она закрывается.
-            let keys = &mut self.chrome.setup_mut().keys;
-            keys.close_popup();
-            keys.field_mut().press(at, count, extend);
-        } else if let Some(prompt) = self.find.prompt_mut() {
-            prompt.field_mut(id).press(at, count, extend);
-            prompt.on_replace = id == 1 && prompt.replace.is_some();
+        if !self.chrome.keys_field_press(at, count, extend) {
+            self.find.press_field(id, at, count, extend);
         }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
         self.find.unfocus_peek();
@@ -456,14 +405,9 @@ impl App {
         let Some(id) = self.mouse.input_drag() else {
             return;
         };
-        let Some(at) = self.field_point(id) else {
-            return;
-        };
-        if self.keys_shown() {
-            self.chrome.setup_mut().keys.field_mut().place(at, true);
-            self.redraw();
-        } else if let Some(prompt) = self.find.prompt_mut() {
-            prompt.field_mut(id).place(at, true);
+        if let Some(at) = self.field_point(id)
+            && (self.chrome.keys_field_pull(at) || self.find.pull_field(id, at))
+        {
             self.redraw();
         }
     }

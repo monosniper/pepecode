@@ -76,16 +76,11 @@ impl App {
 
     /// Колесо или тачпад над архивом показанной вкладки `tab`; `true` - нужен кадр.
     pub(crate) fn archive_wheel(&mut self, tab: usize, wheel: WheelInput) -> bool {
-        let page = self.archive_page(tab);
-        let Some(view) = self
-            .view_mut(tab)
-            .and_then(crate::viewers::View::as_archive_mut)
-        else {
+        let (page, Some(path)) = (self.archive_page(tab), self.tab_path(tab)) else {
             return false;
         };
-        let count = view.entries().len();
 
-        view.scroll.wheel(wheel, Instant::now(), count, page)
+        self.viewers.archive_wheel(&path, wheel, page)
     }
 
     /// Шаг доезда списков архивов обеих панелей в кадре; `true` - ещё едет.
@@ -97,16 +92,11 @@ impl App {
     }
 
     pub(crate) fn archive_step_at(&mut self, tab: usize, now: Instant) -> bool {
-        let page = self.archive_page(tab);
-        let Some(view) = self
-            .view_mut(tab)
-            .and_then(crate::viewers::View::as_archive_mut)
-        else {
+        let (page, Some(path)) = (self.archive_page(tab), self.tab_path(tab)) else {
             return false;
         };
-        let count = view.entries().len();
 
-        view.scroll.step(count, page, now)
+        self.viewers.archive_step(&path, page, now)
     }
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.
@@ -137,15 +127,10 @@ impl App {
                 return;
             }
         }
-        let Some(view) = self
-            .viewers
-            .archive_mut(&path)
-            .filter(|view| !view.unpacking)
-        else {
+        let Some(format) = self.viewers.start_unpacking(&path) else {
             return;
         };
-        view.unpacking = true;
-        let (format, proxy) = (view.format, self.proxy.clone());
+        let proxy = self.proxy.clone();
         proxy.spawn(move || {
             let target = archive::target(&path);
             let done = archive::extract(&path, format, &target).map(|()| target);
@@ -157,9 +142,7 @@ impl App {
 
     /// Распаковка закончилась: итог в строке статуса.
     pub(crate) fn unpacked(&mut self, path: PathBuf, done: Result<PathBuf, String>, next: String) {
-        if let Some(view) = self.viewers.archive_mut(&path) {
-            (view.unpacking, view.target) = (false, Some(next));
-        }
+        self.viewers.unpacked(&path, next);
         let root = self.files.tree().root().to_owned();
         let shown = |target: &Path| {
             crate::infra::util::relative(target, &root)
@@ -262,10 +245,8 @@ impl App {
             return false;
         }
         let text = (self.preview_chosen()).map(|(from, to)| self.painter.markdown_text(from, to));
-        if let (Some(clipboard), Some(text)) =
-            (&self.clipboard, text.filter(|text| !text.is_empty()))
-        {
-            clipboard.copy(text);
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            self.board.copy(text);
         }
 
         true

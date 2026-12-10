@@ -5,6 +5,7 @@ pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
 pub(crate) mod session;
+mod session_text;
 pub(crate) mod welcome;
 
 use crate::app::ChromeEvent;
@@ -173,7 +174,7 @@ mod tests {
     #[test]
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
-        app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
+        app.tabs.apply(0, pepe_core::Command::Insert("b".into()));
         let chosen = Some(PathBuf::from("/pepe-chosen"));
         app.project(welcome::Project::Chosen {
             chosen,
@@ -265,7 +266,7 @@ mod tests {
             let menu = app.chrome.menu().unwrap();
             assert_eq!((menu.count(), menu.picked), (3, 1));
             // Delete на строке "Открыть папку…" ничего не убирает.
-            app.chrome.menu_mut().unwrap().picked = 2;
+            app.chrome.pick_menu_row(2);
             key(&mut app, NamedKey::Delete);
             assert_eq!(listed(&app).len(), 2);
         }

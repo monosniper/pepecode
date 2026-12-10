@@ -343,7 +343,7 @@ mod tests {
         let marked = pepe_core::Encoding::named("UTF-8 BOM").unwrap();
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
         let (mut app, _events) = crate::app::tests::with_tab("a b.txt", text);
-        app.tabs[0].apply(pepe_core::Command::Encode(marked));
+        app.tabs.apply(0, pepe_core::Command::Encode(marked));
         let other = crate::files::encodings::tests::encoded(text, cp1251);
         let dir = crate::infra::util::TempDir::new("session-encodings");
         std::fs::write(dir.join("d.txt"), other).unwrap();
@@ -375,7 +375,7 @@ mod tests {
         assert!(app.shown_wraps());
         // Выключенный у вкладки перенос не включает и настройка.
         app.toggle_wrap();
-        app.chrome.settings_mut().wrap = true;
+        app.chrome.tune(|settings| settings.wrap = true);
         assert!(!app.shown_wraps());
         let (_, kept) = app.session_state().expect("сеанс проекта");
         assert_eq!(wraps(&kept), [(path, false)]);
