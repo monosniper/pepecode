@@ -13,4 +13,4 @@ mod state;
 pub(crate) mod tabs;
 mod wrap;
 
-pub(crate) use state::{Resumed, Tabs};
+pub(crate) use state::{SavedTabLayout, Tabs};

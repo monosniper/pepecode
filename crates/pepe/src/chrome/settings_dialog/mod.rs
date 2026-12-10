@@ -12,13 +12,13 @@ use winit::{
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
-    chrome::status::Work,
+    chrome::status::BackgroundWork,
     editor::layout::{Split, scale},
-    search::prompt::{Ask, Prompt},
+    search::prompt::{Prompt, PromptKind},
 };
 use crate::{
     chrome::settings,
-    editor::scroll::Wheel,
+    editor::scroll::WheelInput,
     lang::syntax::Language,
     paint::{self, Part, Spot},
     theme::{self},
@@ -56,7 +56,7 @@ mod store;
 
 /// Что делает строка настроек.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Act {
+pub(crate) enum RowAction {
     Theme,
     Style,
     FontSize,
@@ -97,13 +97,13 @@ pub(crate) struct Setup {
     /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
     pub(crate) save_after: Option<crate::files::save_and_close::Scope>,
     /// Итог проверки окружения: помнится до конца работы редактора.
-    pub(crate) needs: Option<Vec<crate::platform::environment::Need>>,
+    pub(crate) needs: Option<Vec<crate::platform::environment::Requirement>>,
     /// Уведомление о нехватке окружения, сказанное для открытого проекта.
-    pub(crate) told: Option<String>,
+    pub(crate) environment_notice: Option<String>,
     /// Строки последнего отчёта о подключениях.
     pub(crate) report: Vec<String>,
     /// Поток, пишущий файл настроек.
-    pub(crate) tuner: Option<JoinHandle<()>>,
+    pub(crate) settings_writer: Option<JoinHandle<()>>,
     /// Текст файла настроек, применённый последним: тот же текст второй раз не применяется.
     pub(crate) applied: String,
 }
@@ -129,23 +129,25 @@ impl App {
     /// Закрывает настройки любым путём: набранное в поле значения записывается, строка ввода
     /// закрывается вместе с ними.
     pub(crate) fn close_setup(&mut self) {
-        if self.find.asking(&[Ask::Gitlab]) {
+        if self.find.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
         if self.chrome.setup.shown.take().is_some() {
             self.chrome
-                .forget_opener(crate::chrome::toggle_buttons::Opened::Setup);
+                .forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Setup);
             self.redraw();
         }
     }
 
     /// Показывает модалку настроек на разделе `section`.
     pub(crate) fn open_setup(&mut self, section: usize) {
-        let acts: Vec<Act> = (self.setup_rows(section).iter())
+        let acts: Vec<RowAction> = (self.setup_rows(section).iter())
             .map(|field| field.act)
             .collect();
         let last = acts.len().saturating_sub(1);
-        let first = crate::editor::keys::settle(0, 1, last, |row| acts[row] == Act::Nothing);
+        let first = crate::editor::keys::nearest_selectable(0, 1, last, |row| {
+            acts[row] == RowAction::Nothing
+        });
         self.chrome.setup.shown = Some((section, first));
         self.chrome.setup.scroll.reset();
         self.chrome.card_styles();
@@ -154,7 +156,7 @@ impl App {
             self.connectors();
         }
         if section == ENVIRONMENT && self.chrome.setup.needs.is_none() {
-            self.survey();
+            self.check_environment();
         }
         self.redraw();
     }
@@ -165,11 +167,12 @@ impl App {
         let Some((section, row)) = self.chrome.setup.shown else {
             return;
         };
-        let acts: Vec<Act> = (self.setup_rows(section).iter())
+        let acts: Vec<RowAction> = (self.setup_rows(section).iter())
             .map(|field| field.act)
             .collect();
         let shape = (acts.len(), self.setup_page());
-        let moved = crate::editor::keys::pick(key, row, shape, true, |at| acts[at] == Act::Nothing);
+        let moved =
+            crate::editor::keys::pick(key, row, shape, true, |at| acts[at] == RowAction::Nothing);
         match key {
             Key::Named(NamedKey::Escape) => return self.close_setup(),
             _ if let Some(row) = moved => self.chrome.setup.shown = Some((section, row)),
@@ -182,9 +185,9 @@ impl App {
 
                 return self.open_setup((section + step) % SECTIONS.len());
             }
-            Key::Named(NamedKey::ArrowLeft) => self.tune(section, row, -1, None),
+            Key::Named(NamedKey::ArrowLeft) => self.change_setting(section, row, -1, None),
             Key::Named(NamedKey::ArrowRight | NamedKey::Enter | NamedKey::Space) => {
-                self.tune(section, row, 1, None);
+                self.change_setting(section, row, 1, None);
             }
             _ => return,
         }
@@ -235,7 +238,7 @@ impl App {
 
     /// Колесо или тачпад над экраном настроек (путь в пикселях) сдвигают колонку раздела
     /// с доездом.
-    pub(crate) fn setup_wheel(&mut self, wheel: Wheel) {
+    pub(crate) fn setup_wheel(&mut self, wheel: WheelInput) {
         if let Some(last) = self.setup_last()
             && self
                 .chrome
@@ -248,14 +251,14 @@ impl App {
     }
 
     /// Шаг доезда колонки настроек в кадре; `true` - ещё едет.
-    pub(crate) fn glide_setup(&mut self, now: Instant) -> bool {
+    pub(crate) fn animate_settings_scroll(&mut self, now: Instant) -> bool {
         self.setup_last()
             .is_some_and(|last| self.chrome.setup.scroll.step_to(last, now))
     }
 
     /// Что на экране настроек под указателем; поле значения - часть своей строки.
     pub(crate) fn setup_spot(&self) -> Option<Spot> {
-        match self.mouse.hot() {
+        match self.mouse.hovered_target() {
             _ if self.chrome.setup.shown.is_none() => None,
             paint::Target::Form(spot) => Some(spot),
             paint::Target::Field(row) => Some(Spot::Row(row, None)),
@@ -269,7 +272,7 @@ impl App {
             return;
         };
         // Нажатие мимо правящегося поля значения записывает набранное.
-        if self.find.asking(&[Ask::Gitlab]) {
+        if self.find.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
         match self.setup_spot() {
@@ -281,21 +284,21 @@ impl App {
                     Some(Part::More) | None => (1, None),
                     Some(Part::Pick(card)) => (1, Some(card)),
                 };
-                self.tune(section, row, step, card);
+                self.change_setting(section, row, step, card);
                 // Нажатие в поле значения ставит курсор под указатель.
                 self.input_click();
                 self.redraw();
             }
             Some(Spot::Close | Spot::Outside) => self.close_setup(),
             Some(Spot::File) => self.open_settings(),
-            Some(Spot::Head) => self.head_press(crate::chrome::modal::Moving::Setup),
+            Some(Spot::Head) => self.head_press(crate::chrome::modal::ModalDrag::Setup),
             None => {}
         }
     }
 
     /// Меняет значение строки `row` раздела `section` на шаг `step` (или на карточку `card`)
     /// либо выполняет её действие.
-    fn tune(&mut self, section: usize, row: usize, step: isize, card: Option<usize>) {
+    fn change_setting(&mut self, section: usize, row: usize, step: isize, card: Option<usize>) {
         let Some(act) = self.setup_rows(section).get(row).map(|field| field.act) else {
             return;
         };
@@ -309,15 +312,15 @@ impl App {
             names[card.unwrap_or(next)].to_owned()
         };
         let (key, value) = match act {
-            Act::Theme => ("theme".to_owned(), next(&theme::NAMES, &now.theme_name)),
-            Act::Style => {
+            RowAction::Theme => ("theme".to_owned(), next(&theme::NAMES, &now.theme_name)),
+            RowAction::Style => {
                 let names: Vec<&str> = theme::STYLES.iter().map(|(name, _)| *name).collect();
 
                 ("syntax".to_owned(), next(&names, &now.syntax_name))
             }
-            Act::FontSize | Act::CodeSize => {
+            RowAction::FontSize | RowAction::CodeSize => {
                 let (key, now) = match act {
-                    Act::FontSize => ("font_size", (now.zoom * paint::FONT_SIZE).round()),
+                    RowAction::FontSize => ("font_size", (now.zoom * paint::FONT_SIZE).round()),
                     _ => ("code_size", now.code_size()),
                 };
                 let size = now + step as f32;
@@ -325,22 +328,22 @@ impl App {
 
                 (key.into(), size.to_string())
             }
-            Act::OpenSettings => return self.open_settings(),
-            Act::Wrap => ("wrap".into(), switch(now.wrap)),
-            Act::Inlays => ("inlay_hints".into(), switch(now.inlays)),
-            Act::Language(module) => (
+            RowAction::OpenSettings => return self.open_settings(),
+            RowAction::Wrap => ("wrap".into(), switch(now.wrap)),
+            RowAction::Inlays => ("inlay_hints".into(), switch(now.inlays)),
+            RowAction::Language(module) => (
                 format!("language.{}", Language::MODULES[module]),
                 switch(now.languages[module]),
             ),
-            Act::Gitlab => return self.edit(Ask::Gitlab, now.gitlab.clone()),
-            Act::Connectors => return self.connectors(),
-            Act::Scope => {
+            RowAction::Gitlab => return self.edit(PromptKind::Gitlab, now.gitlab.clone()),
+            RowAction::Connectors => return self.connectors(),
+            RowAction::Scope => {
                 let whole = card.map_or(!now.whole_project, |segment| segment == 1);
                 let scope = if whole { "project" } else { "changed" };
 
                 ("checks.scope".into(), scope.into())
             }
-            Act::CheckSwitch(number) => {
+            RowAction::CheckSwitch(number) => {
                 let check = &now.checks[number];
 
                 (
@@ -348,7 +351,7 @@ impl App {
                     switch(check.enabled),
                 )
             }
-            Act::CheckCode(number) => {
+            RowAction::CheckCode(number) => {
                 let home = crate::platform::home().unwrap_or_default();
                 return match script(&now.checks[number].command) {
                     Some(path) => {
@@ -364,10 +367,10 @@ impl App {
                     None => self.open_settings(),
                 };
             }
-            Act::AddCheck => return self.add_check(),
-            Act::Survey => return self.survey(),
-            Act::Copy(index) => return self.copy_need(index),
-            Act::Nothing => return,
+            RowAction::AddCheck => return self.add_check(),
+            RowAction::Survey => return self.check_environment(),
+            RowAction::Copy(index) => return self.copy_need(index),
+            RowAction::Nothing => return,
         };
         self.store(key, value);
     }
@@ -401,7 +404,7 @@ impl App {
     }
 
     /// Открывает строку ввода значения настройки с нынешним значением.
-    fn edit(&mut self, ask: Ask, text: String) {
+    fn edit(&mut self, ask: PromptKind, text: String) {
         self.open_prompt(Prompt::new(ask, text));
         self.redraw();
     }
@@ -428,15 +431,15 @@ impl App {
         }
         self.chrome.settings.code_size = Some(size);
         self.painter.set_code_zoom(self.chrome.settings.code_zoom());
-        self.say(Phrase::CodeSizeIs(&size).to_string());
+        self.show_notice(Phrase::CodeSizeIs(&size).to_string());
         self.store("code_size".into(), size.to_string());
         self.redraw();
     }
 
     /// Собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для
-    /// раздела подключений; он приходит событием `Connected`.
+    /// раздела подключений; он приходит событием `ConnectionsReport`.
     pub(crate) fn connectors(&mut self) {
-        if self.busy.has(Work::Connecting) {
+        if self.busy.has(BackgroundWork::Connecting) {
             return;
         }
         let root = self
@@ -444,10 +447,10 @@ impl App {
             .has_project()
             .then(|| self.files.tree().root().to_owned());
         let (gitlab, proxy) = (self.chrome.settings.gitlab.clone(), self.proxy.clone());
-        self.begin(Work::Connecting);
+        self.begin(BackgroundWork::Connecting);
         proxy.spawn(move || {
             let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
-            Event::Chrome(ChromeEvent::Connected(report))
+            Event::Chrome(ChromeEvent::ConnectionsReport(report))
         });
     }
 
@@ -458,7 +461,7 @@ impl App {
             return;
         }
         let (settings, problems) = settings::parse(&text);
-        self.adopt(settings, problems);
+        self.apply_settings(settings, problems);
         self.chrome.setup.applied = text;
     }
 }
@@ -527,7 +530,7 @@ mod tests {
         use crate::paint::Target;
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         // Запись в файл настроек ждёт идущей: значения остаются в очереди теста.
-        app.begin(Work::Tuning);
+        app.begin(BackgroundWork::SavingSettings);
         let closes: [fn(&mut App); 4] = [
             |app| app.show_tab(0),
             |app| app.setup_shortcut(false),
@@ -539,7 +542,7 @@ mod tests {
         ];
         for (number, close) in closes.into_iter().enumerate() {
             app.open_setup(0);
-            app.edit(Ask::Gitlab, format!("git{number}.example"));
+            app.edit(PromptKind::Gitlab, format!("git{number}.example"));
             close(&mut app);
             assert!(
                 app.chrome.setup.shown.is_none() && app.find.prompt().is_none(),

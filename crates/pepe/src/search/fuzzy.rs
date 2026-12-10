@@ -88,7 +88,7 @@ fn find_prepared(query: &Query, text: &str) -> Option<Match> {
         return found(4000, vec![(at, at + wanted.len())]);
     }
     let raw: Vec<char> = text.chars().collect();
-    if let Some(pieces) = humps(wanted, &raw, &letters) {
+    if let Some(pieces) = camel_case_parts(wanted, &raw, &letters) {
         return found(3500 - 10 * pieces.len() as i32, pieces);
     }
     let (letters_score, marks) = in_order(wanted, &letters)?;
@@ -111,7 +111,7 @@ fn lowercase(sign: char) -> char {
 /// Сколько правок (вставка, удаление, замена, перестановка соседних знаков) отделяет `typed`
 /// от начала `name`; `None` - больше допустимого: одна правка на каждые четыре знака, не
 /// меньше одной.
-pub fn typo(typed: &str, name: &str) -> Option<usize> {
+pub fn typo_distance(typed: &str, name: &str) -> Option<usize> {
     let (typed, name) = (lower(typed), lower(name));
     let limit = (typed.len() / 4).max(1);
     // Начало имени длиной с набранное плюс-минус допуск: набранное - начало имени.
@@ -156,7 +156,7 @@ pub fn lower(text: &str) -> Vec<char> {
 /// Куски `wanted` (строчными) в строке `raw` (`text` - она же строчными), каждый новый - с начала
 /// слова: горб CamelCase, после разделителя или на границе цифр. Кусков как можно меньше;
 /// `None` - так не складывается.
-fn humps(wanted: &[char], raw: &[char], text: &[char]) -> Option<Vec<(usize, usize)>> {
+fn camel_case_parts(wanted: &[char], raw: &[char], text: &[char]) -> Option<Vec<(usize, usize)>> {
     let start = |at: usize| {
         let Some(&before) = at.checked_sub(1).and_then(|at| raw.get(at)) else {
             return true;
@@ -292,9 +292,12 @@ mod tests {
 
     #[test]
     fn name_with_a_typo_is_still_found() {
-        assert_eq!(typo("Brodcast", "BroadcastingService.php"), Some(1));
-        assert_eq!(typo("servcie", "ServiceProvider.php"), Some(1));
-        assert_eq!(typo("bcast", "BroadcastingService.php"), None);
-        assert_eq!(typo("xyzzy", "BroadcastingService.php"), None);
+        assert_eq!(
+            typo_distance("Brodcast", "BroadcastingService.php"),
+            Some(1)
+        );
+        assert_eq!(typo_distance("servcie", "ServiceProvider.php"), Some(1));
+        assert_eq!(typo_distance("bcast", "BroadcastingService.php"), None);
+        assert_eq!(typo_distance("xyzzy", "BroadcastingService.php"), None);
     }
 }

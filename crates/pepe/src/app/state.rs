@@ -47,7 +47,7 @@ pub(crate) type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
 
 /// Кто просил вставку из буфера обмена.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Pasting {
+pub(crate) enum PasteTarget {
     /// Редактор: место, куда легла бы вставка.
     Editor(Place),
     /// Строка ввода с этим номером.
@@ -79,7 +79,7 @@ pub(crate) struct App {
     /// Стоит раньше окна: поток буфера обмена останавливается до закрытия дисплея и при панике.
     pub(crate) clipboard: Option<Clipboard>,
     /// Кто ждёт ответа на запрос вставки: запросы идут по одному.
-    pub(crate) pasting: Option<Pasting>,
+    pub(crate) pasting: Option<PasteTarget>,
     /// Строка, скопированная Ctrl+C или вырезанная Ctrl+X без выделения: такой же текст
     /// вставляется целой строкой над строкой курсора.
     pub(crate) line_copy: Option<String>,
@@ -101,7 +101,7 @@ pub(crate) struct App {
     pub(crate) split: Split,
     pub(crate) focused: bool,
     /// Время последнего действия с курсором: от него отсчитывается мигание.
-    pub(crate) blinked: Instant,
+    pub(crate) blink_start: Instant,
     /// Виден ли курсор по расчёту последнего кадра.
     pub(crate) caret: bool,
     pub(crate) guard: Guard,
@@ -110,7 +110,7 @@ pub(crate) struct App {
     pub(crate) proxy: Proxy,
     pub(crate) error: Option<Box<dyn Error>>,
     /// Паники обработчиков событий подряд.
-    pub(crate) fuse: crate::infra::guard::Fuse,
+    pub(crate) panic_counter: crate::infra::guard::PanicCounter,
 }
 
 impl App {
@@ -132,7 +132,7 @@ impl App {
             notice: None,
             tone: paint::Tone::Plain,
             lang: crate::lang::Lang::new(syntax::start(proxy.map(|(path, revision, colored)| {
-                Event::Lang(LangEvent::Colored(path, revision, colored))
+                Event::Lang(LangEvent::Highlighted(path, revision, colored))
             }))),
             chrome: crate::chrome::Chrome::new(settings.clone()),
             viewers: Default::default(),
@@ -159,13 +159,13 @@ impl App {
                 other_crumbs: false,
             },
             focused: false,
-            blinked: Instant::now(),
+            blink_start: Instant::now(),
             caret: true,
             guard: Guard::default(),
             saver: None,
             proxy,
             error: None,
-            fuse: Default::default(),
+            panic_counter: Default::default(),
         };
         app.painter.set_theme(app.chrome.settings().theme);
         app.painter.set_code_zoom(app.chrome.settings().code_zoom());

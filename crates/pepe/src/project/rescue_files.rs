@@ -11,7 +11,7 @@ use std::{
 
 /// Несохранённый текст файла, найденный после сбоя.
 #[derive(Debug, PartialEq)]
-pub struct Rescued {
+pub struct RescuedFile {
     pub path: PathBuf,
     pub text: String,
 }
@@ -41,18 +41,18 @@ pub fn write(dir: &Path, path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Всё сохранённое в каталоге `dir`; нечитаемые файлы пропускаются.
-pub fn read(dir: &Path) -> Vec<Rescued> {
+pub fn read(dir: &Path) -> Vec<RescuedFile> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut found: Vec<Rescued> = entries
+    let mut found: Vec<RescuedFile> = entries
         .flatten()
         .filter_map(|entry| {
             let saved = crate::infra::util::read_text(&entry.path()).ok()?;
             let (path, rest) = saved.split_once('\n')?;
             let (_, text) = rest.split_once('\n')?;
 
-            Some(Rescued {
+            Some(RescuedFile {
                 path: PathBuf::from(path),
                 text: text.to_owned(),
             })
@@ -90,7 +90,7 @@ mod tests {
         write(&dir, &b, "").unwrap();
         // Повторная запись того же файла заменяет прежнюю.
         write(&dir, &a, "новое\n").unwrap();
-        let rescued = |path: &PathBuf, text: &str| Rescued {
+        let rescued = |path: &PathBuf, text: &str| RescuedFile {
             path: path.clone(),
             text: text.into(),
         };

@@ -1,6 +1,6 @@
 //! Колонка номеров строк и её знаки: реализации, git-полоса, свёртка.
 
-use super::OnScreen;
+use super::VisibleRow;
 use crate::paint::{
     kit::{Icon, Size},
     *,
@@ -37,8 +37,8 @@ pub(in crate::paint) fn digits(editor: &Editor) -> usize {
 pub(in crate::paint) fn margin(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
-    at: &OnScreen,
-    (editor, decor): (&Editor, &Decor),
+    at: &VisibleRow,
+    (editor, decor): (&Editor, &TextDecorations),
     (theme, icons, lit): (&Theme, &mut crate::paint::kit::Rasters, bool),
     scale: f32,
 ) {
@@ -105,7 +105,7 @@ pub(in crate::paint) fn margin(
         .contracts
         .get(decor.contracts.partition_point(|mark| mark.line < index)))
     .is_some_and(|mark| mark.line == index);
-    if down || decor.ups.binary_search(&index).is_ok() {
+    if down || decor.interface_mark_lines.binary_search(&index).is_ok() {
         let icon = if down { Icon::ImplDown } else { Icon::ImplUp };
         sign(canvas, (icon, Size::S16), column, MARK, theme.success);
     }

@@ -6,8 +6,8 @@
 use crate::paint::{
     FILL_HOVER, Face, Painter, Rect,
     kit::{
-        self, Area, Canvas, Fill, Ghost, Icon, Layer, Lift, ListRow, Mark, Size, Solid, Target,
-        Under, blend,
+        self, Area, Canvas, Elevation, Fill, Ghost, Icon, Layer, ListRow, ListSurface, Mark, Size,
+        Solid, Target, blend,
     },
     size,
 };
@@ -249,7 +249,7 @@ impl Painter {
             place.rect,
             Target::Zone(crate::paint::Zone::Float),
         );
-        self.float(canvas, scale, place.rect, Lift::High);
+        self.float(canvas, scale, place.rect, Elevation::High);
         let Rect {
             left, top, width, ..
         } = place.rect;
@@ -420,7 +420,7 @@ impl Painter {
                 target,
                 role: kit::Role::Toggle,
                 mark,
-                under: Under::Inset,
+                under: ListSurface::Inset,
             };
             let ink = self.list_row(canvas, scale, line);
             let hovered = self.hover == target;

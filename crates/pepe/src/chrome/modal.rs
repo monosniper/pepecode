@@ -18,8 +18,8 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
     files::{
-        file_moves::{Take, Transfer},
-        save_and_close::Next,
+        file_moves::{CollisionPolicy, Transfer},
+        save_and_close::AfterSave,
     },
 };
 
@@ -33,7 +33,7 @@ const LIST_NOTE: &str = t(Text::EnterNotButton);
 
 /// Модалка, которую тянут за шапку.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Moving {
+pub(crate) enum ModalDrag {
     /// Окошко окна или вопрос о файле.
     Dialog,
     Setup,
@@ -60,7 +60,7 @@ pub(crate) enum Kind {
     /// ответ для всех занятых.
     Taken(Transfer, bool),
     /// Несохранённые правки, найденные после сбоя: восстановить или отбросить.
-    Rescued(Vec<crate::project::rescue_files::Rescued>),
+    Rescued(Vec<crate::project::rescue_files::RescuedFile>),
     /// Перечитать файл с несохранёнными правками в кодировке.
     Reread(PathBuf, pepe_core::Encoding),
     /// Знака нет в кодировке файла: сохранить в UTF-8 или вернуться к правке.
@@ -146,7 +146,7 @@ impl View {
 
 /// Что сделать по клавише в окошке.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Act {
+pub(crate) enum ModalAction {
     Stay,
     /// Выбор сдвинулся.
     Moved(Focus),
@@ -162,7 +162,7 @@ pub(crate) fn key(
     key: &Key,
     shift: bool,
     (rows, buttons, cancel): (usize, usize, Option<usize>),
-) -> Act {
+) -> ModalAction {
     let list = usize::from(rows > 0);
     let stops = buttons + list;
     let stop = match focus {
@@ -176,28 +176,28 @@ pub(crate) fn key(
     if let Focus::Row(row) = focus
         && let Some(row) = crate::editor::keys::pick(key, row, (rows, rows), true, |_| false)
     {
-        return Act::Moved(Focus::Row(row));
+        return ModalAction::Moved(Focus::Row(row));
     }
     let named = match key {
         Key::Named(named) => *named,
         Key::Character(text) if text == " " => NamedKey::Space,
-        _ => return Act::Stay,
+        _ => return ModalAction::Stay,
     };
     match (named, focus) {
-        (NamedKey::Escape, _) => cancel.map_or(Act::Stay, Act::Press),
+        (NamedKey::Escape, _) => cancel.map_or(ModalAction::Stay, ModalAction::Press),
         (NamedKey::Tab, _) if stops > 0 => {
             let step = if shift { stops - 1 } else { 1 };
-            Act::Moved(to_stop((stop + step) % stops))
+            ModalAction::Moved(to_stop((stop + step) % stops))
         }
         (NamedKey::ArrowLeft, Focus::Button(index)) if buttons > 0 => {
-            Act::Moved(Focus::Button((index + buttons - 1) % buttons))
+            ModalAction::Moved(Focus::Button((index + buttons - 1) % buttons))
         }
         (NamedKey::ArrowRight, Focus::Button(index)) if buttons > 0 => {
-            Act::Moved(Focus::Button((index + 1) % buttons))
+            ModalAction::Moved(Focus::Button((index + 1) % buttons))
         }
-        (NamedKey::Space, Focus::Row(row)) => Act::Toggle(row),
-        (NamedKey::Space | NamedKey::Enter, Focus::Button(index)) => Act::Press(index),
-        _ => Act::Stay,
+        (NamedKey::Space, Focus::Row(row)) => ModalAction::Toggle(row),
+        (NamedKey::Space | NamedKey::Enter, Focus::Button(index)) => ModalAction::Press(index),
+        _ => ModalAction::Stay,
     }
 }
 
@@ -211,7 +211,7 @@ enum Decision {
     Save(Vec<PathBuf>, Vec<PathBuf>),
 }
 
-fn decide(files: &[(PathBuf, bool)], button: usize) -> Decision {
+fn modal_decision(files: &[(PathBuf, bool)], button: usize) -> Decision {
     let (on, off): (Vec<_>, Vec<_>) = files.iter().partition(|(_, on)| *on);
     let paths =
         |files: Vec<&(PathBuf, bool)>| files.into_iter().map(|(path, _)| path.clone()).collect();
@@ -426,7 +426,7 @@ impl App {
     }
 
     /// Окошко правок, найденных после сбоя.
-    pub(crate) fn ask_rescued(&mut self, found: Vec<crate::project::rescue_files::Rescued>) {
+    pub(crate) fn ask_rescued(&mut self, found: Vec<crate::project::rescue_files::RescuedFile>) {
         self.open_modal(Kind::Rescued(found), Focus::Button(RESTORE));
     }
 
@@ -459,27 +459,27 @@ impl App {
         };
         let shift = self.mouse.modifiers().shift_key();
         match key(modal.focus, pressed, shift, modal.shape()) {
-            Act::Stay => {}
-            Act::Moved(focus) => {
+            ModalAction::Stay => {}
+            ModalAction::Moved(focus) => {
                 if let Some(modal) = &mut self.chrome.modal {
                     modal.focus = focus;
                 }
                 self.redraw();
             }
-            Act::Press(button) => self.modal_press(button, event_loop),
-            Act::Toggle(row) => self.modal_toggle(row),
+            ModalAction::Press(button) => self.modal_press(button, event_loop),
+            ModalAction::Toggle(row) => self.modal_toggle(row),
         }
     }
 
     /// Нажатие в шапке модалки `which`: начало протяжки; двойное возвращает её посреди окна.
-    pub(crate) fn head_press(&mut self, which: Moving) {
+    pub(crate) fn head_press(&mut self, which: ModalDrag) {
         if self.chrome.head_clicks.press(Instant::now(), which) > 1 {
             self.chrome.head_clicks.reset();
             *self.chrome.shift_of(which) = (0.0, 0.0);
             return self.redraw();
         }
         self.chrome.moving = Some((which, self.mouse.window()));
-        self.aim();
+        self.update_cursor_icon();
     }
 
     /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
@@ -496,7 +496,7 @@ impl App {
     /// Нажатие в окошке: окна, если оно открыто, иначе вопроса о файле.
     pub(crate) fn modal_click(&mut self, spot: ModalSpot, event_loop: &ActiveEventLoop) {
         if spot == ModalSpot::Head {
-            return self.head_press(Moving::Dialog);
+            return self.head_press(ModalDrag::Dialog);
         }
         if self.chrome.modal.is_none() {
             if let ModalSpot::Button(button) = spot {
@@ -550,17 +550,17 @@ impl App {
             Kind::Reread(..) | Kind::Unencodable(_) => {}
             Kind::Taken(mut transfer, all) => {
                 let take = match button {
-                    REPLACE => Take::Replace,
-                    SKIP => Take::Skip,
-                    BOTH => Take::Copy,
+                    REPLACE => CollisionPolicy::Replace,
+                    SKIP => CollisionPolicy::Skip,
+                    BOTH => CollisionPolicy::Copy,
                     _ => return,
                 };
                 transfer.answer(take, all);
                 self.proceed(transfer);
             }
-            Kind::Unsaved { exit, files } => match (decide(&files, button), exit) {
+            Kind::Unsaved { exit, files } => match (modal_decision(&files, button), exit) {
                 (Decision::Cancel, _) => {}
-                (Decision::Discard, true) => self.follow(Next::Exit, event_loop),
+                (Decision::Discard, true) => self.follow(AfterSave::Exit, event_loop),
                 (Decision::Discard, false) => {
                     let paths: Vec<PathBuf> = files.into_iter().map(|(path, _)| path).collect();
                     self.drop_tabs(&paths);
@@ -581,10 +581,10 @@ impl App {
 }
 
 impl crate::chrome::Chrome {
-    pub(crate) fn shift_of(&mut self, which: Moving) -> &mut (f32, f32) {
+    pub(crate) fn shift_of(&mut self, which: ModalDrag) -> &mut (f32, f32) {
         match which {
-            Moving::Dialog => &mut self.dialog_shift,
-            Moving::Setup => &mut self.setup.shift,
+            ModalDrag::Dialog => &mut self.dialog_shift,
+            ModalDrag::Setup => &mut self.setup.shift,
         }
     }
 }
@@ -603,20 +603,23 @@ mod tests {
     #[test]
     fn unsaved_buttons_follow_the_checks() {
         let all = files(&[true, true, true]);
-        assert_eq!(decide(&all, CANCEL), Decision::Cancel);
-        assert_eq!(decide(&all, DISCARD), Decision::Discard);
+        assert_eq!(modal_decision(&all, CANCEL), Decision::Cancel);
+        assert_eq!(modal_decision(&all, DISCARD), Decision::Discard);
         let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
         assert_eq!(
-            decide(&all, SAVE),
+            modal_decision(&all, SAVE),
             Decision::Save(paths(&["a.php", "b.php", "sessions.md"]), vec![])
         );
         let some = files(&[true, false, true]);
         assert_eq!(
-            decide(&some, SAVE),
+            modal_decision(&some, SAVE),
             Decision::Save(paths(&["a.php", "sessions.md"]), paths(&["b.php"]))
         );
         // Без флажков основная кнопка - то же, что "Не сохранять".
-        assert_eq!(decide(&files(&[false, false]), SAVE), Decision::Discard);
+        assert_eq!(
+            modal_decision(&files(&[false, false]), SAVE),
+            Decision::Discard
+        );
     }
 
     #[test]
@@ -654,39 +657,45 @@ mod tests {
         // Enter нажимает выбранную кнопку, Esc - отмену.
         assert_eq!(
             key(Focus::Button(SAVE), &enter, false, shape),
-            Act::Press(SAVE)
+            ModalAction::Press(SAVE)
         );
         assert_eq!(
             key(Focus::Row(1), &escape, false, shape),
-            Act::Press(CANCEL)
+            ModalAction::Press(CANCEL)
         );
         // Tab: последняя кнопка - к списку, список - к первой кнопке; Shift+Tab - обратно.
         assert_eq!(
             key(Focus::Button(SAVE), &tab, false, shape),
-            Act::Moved(Focus::Row(0))
+            ModalAction::Moved(Focus::Row(0))
         );
         assert_eq!(
             key(Focus::Row(2), &tab, false, shape),
-            Act::Moved(Focus::Button(0))
+            ModalAction::Moved(Focus::Button(0))
         );
         assert_eq!(
             key(Focus::Row(0), &tab, true, shape),
-            Act::Moved(Focus::Button(SAVE))
+            ModalAction::Moved(Focus::Button(SAVE))
         );
         // В списке Enter кнопку не нажимает, пробел переключает флажок.
-        assert_eq!(key(Focus::Row(1), &enter, false, shape), Act::Stay);
-        assert_eq!(key(Focus::Row(1), &space, false, shape), Act::Toggle(1));
+        assert_eq!(key(Focus::Row(1), &enter, false, shape), ModalAction::Stay);
+        assert_eq!(
+            key(Focus::Row(1), &space, false, shape),
+            ModalAction::Toggle(1)
+        );
         // Без списка Tab ходит по кнопкам по кругу, без кнопки отмены Esc ничего не делает.
         let shape = (0, 2, None);
         assert_eq!(
             key(Focus::Button(1), &tab, false, shape),
-            Act::Moved(Focus::Button(0))
+            ModalAction::Moved(Focus::Button(0))
         );
-        assert_eq!(key(Focus::Button(1), &escape, false, shape), Act::Stay);
+        assert_eq!(
+            key(Focus::Button(1), &escape, false, shape),
+            ModalAction::Stay
+        );
         let left = Key::Named(NamedKey::ArrowLeft);
         assert_eq!(
             key(Focus::Button(0), &left, false, shape),
-            Act::Moved(Focus::Button(1))
+            ModalAction::Moved(Focus::Button(1))
         );
     }
 
@@ -695,7 +704,7 @@ mod tests {
         let (mut app, _events) = crate::app::tests::headless();
         let at = |x, y| PhysicalPosition::new(x, y);
         app.mouse.moved_to(at(100.0, 50.0));
-        app.head_press(Moving::Setup);
+        app.head_press(ModalDrag::Setup);
         app.head_pull(at(130.0, 40.0));
         app.head_pull(at(160.0, 45.0));
         assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
@@ -705,9 +714,9 @@ mod tests {
         // После отпускания указатель модалку не тянет.
         app.head_pull(at(400.0, 400.0));
         assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
-        app.head_press(Moving::Setup);
+        app.head_press(ModalDrag::Setup);
         app.left_release();
-        app.head_press(Moving::Setup);
+        app.head_press(ModalDrag::Setup);
         assert_eq!(app.chrome.setup.shift, (0.0, 0.0));
     }
 }

@@ -15,17 +15,17 @@ const PROBE: Duration = Duration::from_secs(8);
 /// вызывается из фонового потока. Значения токенов и пароль из адреса origin в отчёт не попадают;
 /// токен GitLab уходит только на узел `gitlab` из настроек.
 pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
-    let told = |program: &str, arguments: &[&str]| call(program, arguments, None, None, PROBE).ok();
+    let run = |program: &str, arguments: &[&str]| call(program, arguments, None, None, PROBE).ok();
     let or = |answer: Option<String>, none: &str| {
-        let answer = answer.map(|said| said.trim().to_owned());
+        let answer = answer.map(|output| output.trim().to_owned());
 
         answer
-            .filter(|said| !said.is_empty())
+            .filter(|output| !output.is_empty())
             .unwrap_or(none.into())
     };
     let ssh = |host: &str| {
         let target = format!("git@{host}");
-        let said = call(
+        let output = call(
             "ssh",
             &[
                 "-T",
@@ -40,10 +40,10 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             PROBE,
         );
         // Узел отвечает приветствием и кодом отказа: оболочки он не даёт.
-        let said = said.unwrap_or_else(|error| error);
+        let output = output.unwrap_or_else(|error| error);
 
         or(
-            said.lines().last().map(str::to_owned),
+            output.lines().last().map(str::to_owned),
             t(Text::NotResponding),
         )
     };
@@ -58,20 +58,20 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         let header = format!("PRIVATE-TOKEN: {}", token.as_ref()?);
         let address = format!("https://{gitlab}/api/v4/user");
         let asked = ["-s", "--max-time", "5", "--header", "@-", &address];
-        let said = call("curl", &asked, None, Some(&header), PROBE).ok()?;
-        let said: serde_json::Value = serde_json::from_str(&said).ok()?;
-        let name = said.get("username")?.as_str()?;
+        let output = call("curl", &asked, None, Some(&header), PROBE).ok()?;
+        let output: serde_json::Value = serde_json::from_str(&output).ok()?;
+        let name = output.get("username")?.as_str()?;
 
         Some(Phrase::GitUser(&name).to_string())
     };
     // Узлы спрашиваются одновременно: без сети отчёт ждёт один срок, а не сумму.
     let (version, name, email, gh, github, lab) = thread::scope(|scope| {
-        let gh = scope.spawn(|| told("gh", &["api", "user", "--jq", ".login"]));
+        let gh = scope.spawn(|| run("gh", &["api", "user", "--jq", ".login"]));
         let github = scope.spawn(|| ssh("github.com"));
         let lab = (!gitlab.is_empty()).then(|| (scope.spawn(user), scope.spawn(|| ssh(gitlab))));
-        let version = told("git", &["--version"]);
-        let name = told("git", &["config", "--global", "user.name"]);
-        let email = told("git", &["config", "--global", "user.email"]);
+        let version = run("git", &["--version"]);
+        let name = run("git", &["config", "--global", "user.name"]);
+        let email = run("git", &["config", "--global", "user.email"]);
         let lab =
             lab.map(|(user, ssh)| (user.join().ok().flatten(), ssh.join().unwrap_or_default()));
 

@@ -14,8 +14,8 @@ impl App {
     pub(crate) fn on_search(&mut self, event: SearchEvent) {
         match event {
             SearchEvent::Found(id, revision, found) => self.found(id, revision, found),
-            SearchEvent::Ranked(id, files) => self.ranked(id, files),
-            SearchEvent::Grepped(id, found) => self.grepped(id, found),
+            SearchEvent::FilesRanked(id, files) => self.ranked(id, files),
+            SearchEvent::ProjectSearchDone(id, found) => self.search_done(id, found),
             SearchEvent::Replaced(replaced) => self.replaced(replaced),
             SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
         }

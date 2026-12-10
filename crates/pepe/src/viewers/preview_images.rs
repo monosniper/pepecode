@@ -9,7 +9,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::markdown::Shown;
+use crate::markdown::ImageRaster;
 
 /// Пикселей в кэше, после которых он сбрасывается: 128 МБ.
 const CACHED: usize = 32_000_000;
@@ -17,14 +17,14 @@ const CACHED: usize = 32_000_000;
 /// Прочитанные картинки по пути: время изменения файла и растр (`None` - не декодируется).
 #[derive(Default)]
 pub struct Images {
-    known: HashMap<PathBuf, (SystemTime, Option<Shown>)>,
+    known: HashMap<PathBuf, (SystemTime, Option<ImageRaster>)>,
     pixels: usize,
 }
 
 impl Images {
     /// Растр картинки `src` из разметки файла `file`; нет файла, не декодируется или адрес в
     /// сети - `None`. Вызывать не из UI-потока.
-    pub fn load(&mut self, file: &Path, src: &str) -> Option<Shown> {
+    pub fn load(&mut self, file: &Path, src: &str) -> Option<ImageRaster> {
         let path = local(file, src)?;
         let changed = std::fs::metadata(&path)
             .and_then(|meta| meta.modified())
@@ -35,7 +35,7 @@ impl Images {
             return shown.clone();
         }
         let opened = crate::viewers::picture::open_sized(&path).ok();
-        let shown = opened.map(|(picture, natural)| Shown {
+        let shown = opened.map(|(picture, natural)| ImageRaster {
             picture: Arc::new(picture),
             natural,
         });

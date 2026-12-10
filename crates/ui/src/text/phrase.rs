@@ -20,7 +20,7 @@ pub enum Phrase<'a> {
     },
     Page(usize),
     FoldedLines(usize),
-    Count(Counted, usize),
+    Count(CountNoun, usize),
     OfTotalHidden {
         at: usize,
         total: usize,
@@ -241,7 +241,7 @@ pub enum Phrase<'a> {
 
 /// Что считает `Phrase::Count`: число и слово в форме для него.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Counted {
+pub enum CountNoun {
     Files,
     Frames,
     Pages,

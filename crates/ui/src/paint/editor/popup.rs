@@ -4,8 +4,8 @@ use crate::paint::{
     Face, Painter, Rect,
     chrome::welcome::FORGET_TIP,
     kit::{
-        self, Area, Canvas, FOOT, Ghost, Icon, Layer, Lift, ListRow, Mark, NOTHING,
-        ROW_BUTTON_ROOM, Role, Target, Tip, Under, list_part, visible_rows,
+        self, Area, Canvas, Elevation, FOOT, Ghost, Icon, Layer, ListRow, ListSurface, Mark,
+        NOTHING, ROW_BUTTON_ROOM, Role, Target, Tip, list_part, visible_rows,
     },
     size,
 };
@@ -66,7 +66,7 @@ pub struct PopRow<'a> {
 
 /// Вид всплывающего списка.
 #[derive(Clone, Copy)]
-pub enum Look<'a> {
+pub enum PopupKind<'a> {
     /// Меню; `tall` - пункты с подписью под текстом.
     Menu { tall: bool },
     /// Места в файлах: шапка с заголовком и именем, внизу набранное и счётчик; `filters` -
@@ -93,7 +93,7 @@ pub struct PopupView<'a> {
     pub scrolled: f64,
     pub rows: &'a [PopRow<'a>],
     pub picked: usize,
-    pub look: Look<'a>,
+    pub look: PopupKind<'a>,
 }
 
 /// Что под указателем во всплывающем списке.
@@ -127,7 +127,7 @@ impl Painter {
         let shown = count.clamp(1, POPUP_ROWS);
         let (inset, pad) = (INSET * scale, PAD * scale);
         let (row, width, above, below, sides) = match view.look {
-            Look::Menu { tall } => {
+            PopupKind::Menu { tall } => {
                 let widest = (view.rows.iter())
                     .map(|row| {
                         let text = self.measure(Face::Body, row.text, scale);
@@ -150,7 +150,7 @@ impl Painter {
 
                 (row, width, inset, inset, inset)
             }
-            Look::Places { wide, filters, .. } => {
+            PopupKind::Places { wide, filters, .. } => {
                 let width = if wide || !filters.is_empty() {
                     USAGES
                 } else {
@@ -160,7 +160,7 @@ impl Painter {
 
                 (size(ROW, scale), width, head, head + inset, inset)
             }
-            Look::Completion { .. } => {
+            PopupKind::Completion { .. } => {
                 let foot = FOOT * scale;
 
                 (
@@ -178,7 +178,7 @@ impl Painter {
         let Rect { left, top, .. } = rect;
         // Переключатели - справа в шапке, по порядку слева направо.
         let mut filters = Vec::new();
-        if let Look::Places { filters: all, .. } = view.look {
+        if let PopupKind::Places { filters: all, .. } = view.look {
             let side = size(FILTER, scale);
             let top = top + (size(HEAD, scale) as i32 - side as i32) / 2;
             let mut right = rect.right() - inset;
@@ -215,9 +215,9 @@ impl Painter {
         let frame = self.popup_frame(scale, &view, canvas.area);
         let rect = frame.rect;
         let canvas = &mut canvas.above(Layer::Popup);
-        self.float(canvas, scale, rect, Lift::Low);
+        self.float(canvas, scale, rect, Elevation::Low);
         match view.look {
-            Look::Places {
+            PopupKind::Places {
                 title,
                 name,
                 typed,
@@ -287,7 +287,7 @@ impl Painter {
                     theme.dim,
                 );
             }
-            Look::Completion { summary } => {
+            PopupKind::Completion { summary } => {
                 let foot = size(FOOT, scale);
                 let bottom = Rect {
                     top: rect.top + (rect.height - foot) as i32,
@@ -302,7 +302,7 @@ impl Painter {
                     summary,
                 );
             }
-            Look::Menu { .. } => {}
+            PopupKind::Menu { .. } => {}
         }
         // Строки - в части под шапкой.
         let height = frame.shown * frame.row;
@@ -352,7 +352,7 @@ impl Painter {
             target: Target::Popup(PopupSpot::Row(index)),
             role: Role::Item,
             mark,
-            under: Under::Raised,
+            under: ListSurface::Raised,
         };
         let ink = self.list_row(canvas, scale, list_row);
         let mut right = right;
@@ -394,7 +394,7 @@ impl Painter {
             }
         }
         match view.look {
-            Look::Menu { tall } => {
+            PopupKind::Menu { tall } => {
                 let key = (Face::Small, row.key);
                 let key_at = self.row_aside(canvas, scale, key, (right - pad, y, height), faint);
                 let room = key_at - x - if row.key.is_empty() { 0.0 } else { pad };
@@ -420,8 +420,8 @@ impl Painter {
                     self.write(canvas, scale, Face::Caption, &*sub, (x, top), faint);
                 }
             }
-            Look::Places { .. } | Look::Completion { .. } => {
-                let completion = matches!(view.look, Look::Completion { .. });
+            PopupKind::Places { .. } | PopupKind::Completion { .. } => {
+                let completion = matches!(view.look, PopupKind::Completion { .. });
                 let (face, sub_face) = match (completion, row.code.is_some()) {
                     (true, _) => (Face::Mono, Face::Small),
                     (false, true) => (Face::Mono, Face::Small),
@@ -533,7 +533,7 @@ mod tests {
             scrolled: 0.0,
             rows: &rows,
             picked: 0,
-            look: Look::Menu { tall: false },
+            look: PopupKind::Menu { tall: false },
         };
         let (inset, line) = (f64::from(INSET), f64::from(ROW));
         let list = 50.0 + inset;
@@ -579,7 +579,7 @@ mod tests {
             scrolled: 0.0,
             rows: &rows,
             picked: 0,
-            look: Look::Menu { tall: false },
+            look: PopupKind::Menu { tall: false },
         };
         assert_eq!(painter.popup_frame(1.0, &view, area).rect.width, MENU_MIN);
     }
@@ -611,7 +611,7 @@ mod tests {
             scrolled: 0.0,
             rows,
             picked: 0,
-            look: Look::Places {
+            look: PopupKind::Places {
                 title: "Uses · 12",
                 name,
                 typed: "",

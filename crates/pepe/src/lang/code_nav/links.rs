@@ -2,17 +2,17 @@
 
 use pepe_core::Cursor;
 
-use super::{Goal, NOTHING, namespace_at, namespace_dir};
+use super::{LinkTarget, NOTHING, namespace_at, namespace_dir};
 use crate::lang::syntax::Language;
 use crate::text::Phrase;
 use crate::{
     app::App,
-    lsp::language_servers::{Asked, Kind, Places, Question, send},
+    lsp::language_servers::{Kind, PendingRequest, Places, Question, send},
 };
 
 impl App {
     /// Спрашивает у языкового сервера место определения, реализации или использования того,
-    /// что стоит под курсором; ответ приходит событием `Served`. Новый вопрос отменяет прежний,
+    /// что стоит под курсором; ответ приходит событием `Reply`. Новый вопрос отменяет прежний,
     /// на который ответа ещё нет. Список нескольких мест встаёт у точки `at`, без неё - у курсора.
     /// Ctrl+B и Ctrl+щелчок: ссылка под курсором открывается браузером, иначе - переход
     /// к определению.
@@ -42,7 +42,7 @@ impl App {
     /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
     pub(crate) fn point_link(&mut self) {
         let held = self.mouse.modifiers().control_key()
-            && self.mouse.hot() == crate::paint::Target::Text
+            && self.mouse.hovered_target() == crate::paint::Target::Text
             && !self.mouse.dragging()
             && !self.find.grepping();
         let editor = self
@@ -61,17 +61,18 @@ impl App {
         });
         if let Some((place, address)) = url {
             self.lang.defs.hovering = None;
-            self.lsp.cancel(|asked| matches!(asked, Asked::Target(..)));
+            self.lsp
+                .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
             if self.lang.defs.link.as_ref() != Some(&place) {
                 (self.lang.defs.link, self.lang.defs.url) = (Some(place), Some(address));
-                self.aim();
+                self.update_cursor_icon();
                 self.redraw();
             }
             return;
         }
         if self.lang.defs.url.take().is_some() {
             self.lang.defs.link = None;
-            self.aim();
+            self.update_cursor_icon();
             self.redraw();
         }
         let editor = self
@@ -89,7 +90,7 @@ impl App {
         }
         self.lang.defs.hovering = word.map(|word| (word.0, word.1));
         if self.lang.defs.link.take().is_some() {
-            self.aim();
+            self.update_cursor_icon();
             self.redraw();
         }
         let (Some(word), Some(editor)) = (word, self.tabs.shown()) else {
@@ -106,7 +107,8 @@ impl App {
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Target(word), at);
-        self.lsp.cancel(|asked| matches!(asked, Asked::Target(..)));
+        self.lsp
+            .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
         if let Some(service) = self.lsp.ready(language, true) {
             send(service, question, Some(editor.buffer()));
@@ -118,8 +120,8 @@ impl App {
     /// переходом; блок остаётся оформленным.
     pub(crate) fn open_link(&mut self, index: usize) {
         match self.link_goal(index) {
-            Some(Goal::Page(url)) => self.open_url(&url),
-            Some(Goal::Code(from)) => {
+            Some(LinkTarget::Page(url)) => self.open_url(&url),
+            Some(LinkTarget::Code(from)) => {
                 let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
                 let spot = (
                     self.mouse.at().x,
@@ -127,23 +129,23 @@ impl App {
                 );
                 self.define_at(Places::Definition, Some(spot), from);
             }
-            Some(Goal::Lost) => self.nav_tip(NOTHING),
+            Some(LinkTarget::Lost) => self.nav_tip(NOTHING),
             None => {}
         }
     }
 
     /// Куда ведёт ссылка кадра с номером `index`: у имени кода из докблока - место имени в
     /// тексте блока показанной вкладки.
-    pub(crate) fn link_goal(&self, index: usize) -> Option<Goal> {
+    pub(crate) fn link_goal(&self, index: usize) -> Option<LinkTarget> {
         let link = self.painter.link(index)?;
         let web = ["http://", "https://", "file://"];
         let Some(head) = (link.doc).filter(|_| !web.iter().any(|web| link.url.starts_with(web)))
         else {
-            return Some(Goal::Page(link.url.clone()));
+            return Some(LinkTarget::Page(link.url.clone()));
         };
         let from = self.tabs.shown().and_then(|editor| {
             let buffer = editor.buffer();
-            let docs = &self.lang.known.get(buffer.path())?.docs;
+            let docs = &self.lang.text_facts.get(buffer.path())?.docs;
             let block = docs.blocks.iter().find(|block| block.head == head)?;
             let lines = (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
             let (line, column) = crate::lang::docblock::reference_at(lines, &link.url)?;
@@ -154,13 +156,13 @@ impl App {
             })
         });
 
-        Some(from.map_or(Goal::Lost, Goal::Code))
+        Some(from.map_or(LinkTarget::Lost, LinkTarget::Code))
     }
 
     /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
     pub(crate) fn open_url(&mut self, url: &str) {
         match crate::platform::open(std::ffi::OsStr::new(url)) {
-            Ok(()) => self.say(Phrase::Opening(&url).to_string()),
+            Ok(()) => self.show_notice(Phrase::Opening(&url).to_string()),
             Err(error) => self.fail(error),
         }
     }

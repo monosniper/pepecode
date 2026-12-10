@@ -34,16 +34,16 @@ pub struct Job {
 }
 
 /// Что присылает поток записи.
-pub enum Written {
+pub enum SaveEvent {
     /// Отметка записанного или отвергнутого файла.
     Stamped(PathBuf, Option<Stamp>),
     /// По каждому файлу: состояние редактора, попавшее на диск, либо отказ.
-    Saved(Vec<(PathBuf, Result<u64, Refused>)>),
+    Saved(Vec<(PathBuf, Result<u64, SaveError>)>),
 }
 
 /// Почему файл не записан.
 #[derive(Debug, PartialEq)]
-pub enum Refused {
+pub enum SaveError {
     /// Файл на диске изменён вне редактора: запись затёрла бы чужое.
     Changed,
     /// Знака нет в кодировке файла: запись потеряла бы его.
@@ -52,38 +52,38 @@ pub enum Refused {
 }
 
 /// Пишет файлы `jobs` в фоновом потоке: отметку каждого записанного или отвергнутого файла
-/// присылает `Stamped`, итог всех - `Saved`.
-pub fn spawn(jobs: Vec<Job>, proxy: Proxy<Written>) -> JoinHandle<()> {
+/// присылает `StampRead`, итог всех - `Saved`.
+pub fn spawn(jobs: Vec<Job>, proxy: Proxy<SaveEvent>) -> JoinHandle<()> {
     crate::infra::guard::spawn("запись файлов", move || {
         let saved = (jobs.into_iter())
             .map(|job| {
                 let path = job.snapshot.path().to_owned();
                 let saved = save(&job);
-                let _ = proxy.send_event(Written::Stamped(path.clone(), stamp(&path)));
+                let _ = proxy.send_event(SaveEvent::Stamped(path.clone(), stamp(&path)));
 
                 (path, saved)
             })
             .collect();
         // Ошибка отправки означает, что цикл событий уже завершён.
-        let _ = proxy.send_event(Written::Saved(saved));
+        let _ = proxy.send_event(SaveEvent::Saved(saved));
     })
 }
 
 /// Пишет файл задания и возвращает записанное состояние текста. Файл на диске не тот, что
 /// редактор читал или писал, или в кодировке файла нет знака текста - отказ: запись затёрла
 /// бы чужие изменения или потеряла бы знак; что делать, спрашивает вызывающий.
-fn save(job: &Job) -> Result<u64, Refused> {
+fn save(job: &Job) -> Result<u64, SaveError> {
     let path = job.snapshot.path();
     let now = stamp(path);
     if now.is_some() && job.known.is_some() && now != job.known {
-        return Err(Refused::Changed);
+        return Err(SaveError::Changed);
     }
     if let Some(sign) = job.snapshot.unencodable() {
-        return Err(Refused::Unencodable(sign));
+        return Err(SaveError::Unencodable(sign));
     }
 
     write(&job.snapshot).map(|()| job.state).map_err(|error| {
-        Refused::Failed(
+        SaveError::Failed(
             Phrase::NotSaved {
                 path: &path.display(),
                 error: &error,
@@ -201,7 +201,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
 
         assert_eq!(unchanged, Ok(7));
-        assert_eq!(refused, Err(Refused::Changed));
+        assert_eq!(refused, Err(SaveError::Changed));
         assert_eq!(text, "чужое, длиннее");
     }
 

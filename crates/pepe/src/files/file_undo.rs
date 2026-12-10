@@ -1,6 +1,6 @@
 //! Отмена и повтор действий с файлами в дереве: перенос, копирование, переименование, создание,
 //! удаление в корзину. История - на сеанс; шаги идут на диске в фоне, вкладки и дерево следуют
-//! за ними тем же путём, что и за самим действием (`App::filed`).
+//! за ними тем же путём, что и за самим действием (`App::file_op_done`).
 
 use std::{
     fs,
@@ -10,7 +10,7 @@ use std::{
 
 use crate::infra::util::name;
 use crate::text::{Phrase, Text, t};
-use crate::{app::App, files::file_ops::Filed};
+use crate::{app::App, files::file_ops::FileOpResult};
 
 /// Отпечаток файла или папки со всем содержимым: последняя правка, число путей, байты.
 pub type Mark = (SystemTime, u64, u64);
@@ -62,10 +62,10 @@ impl History {
 
 /// Итог отмены (`back`) или повтора: сделанное для дерева и вкладок, обратные шаги, несделанные
 /// шаги и отказ.
-pub struct Ran {
+pub struct UndoOutcome {
     what: String,
     back: bool,
-    effects: Vec<Filed>,
+    effects: Vec<FileOpResult>,
     inverse: Vec<Step>,
     left: Vec<Step>,
     failed: Option<String>,
@@ -76,14 +76,14 @@ impl App {
     pub(crate) fn undo_files(&mut self, back: bool) {
         let history = &mut self.file_ops.history;
         if history.busy {
-            return self.say(t(Text::UndoBusy).into());
+            return self.show_notice(t(Text::UndoBusy).into());
         }
         let stack = match back {
             true => &mut history.undo,
             false => &mut history.redo,
         };
         let Some(record) = stack.pop() else {
-            return self.say(match back {
+            return self.show_notice(match back {
                 true => t(Text::NothingToUndo).into(),
                 false => t(Text::NothingToRedo).into(),
             });
@@ -96,17 +96,17 @@ impl App {
         });
         if let Some(dirty) = dirty {
             stack.push(record);
-            return self.say(Phrase::UnsavedIn(&dirty).to_string());
+            return self.show_notice(Phrase::UnsavedIn(&dirty).to_string());
         }
         history.busy = true;
-        self.file(move || Ok(Filed::Undone(run(record, back))));
+        self.file(move || Ok(FileOpResult::Undone(run(record, back))));
     }
 
     /// Отмена или повтор сделаны на диске: дерево и вкладки следуют за каждым шагом, обратные
     /// шаги ложатся в другую историю, несделанные остаются.
-    pub(crate) fn undone(&mut self, ran: Ran) {
+    pub(crate) fn undone(&mut self, ran: UndoOutcome) {
         for effect in ran.effects {
-            self.filed(effect);
+            self.file_op_done(effect);
         }
         let history = &mut self.file_ops.history;
         history.busy = false;
@@ -137,14 +137,14 @@ impl App {
                 }
                 .to_string(),
             ),
-            None => self.say(Phrase::Done { back, what: &what }.to_string()),
+            None => self.show_notice(Phrase::Done { back, what: &what }.to_string()),
         }
     }
 }
 
 /// Делает шаги записи по порядку до первого отказа.
-fn run(record: Record, back: bool) -> Ran {
-    let mut ran = Ran {
+fn run(record: Record, back: bool) -> UndoOutcome {
+    let mut ran = UndoOutcome {
         what: record.what,
         back,
         effects: Vec::new(),
@@ -173,7 +173,7 @@ fn run(record: Record, back: bool) -> Ran {
 
 /// Делает шаг: что сделано для дерева и вкладок и обратный шаг. Путь, изменённый или занятый
 /// с тех пор, не трогается.
-fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
+fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
     match step {
         Step::Move { from, to } => {
@@ -185,7 +185,7 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
             }
             crate::files::file_moves::move_one(from, to)
                 .map_err(|error| format!("{}: {error}", name(from)))?;
-            let effect = Filed::Carried {
+            let effect = FileOpResult::Transferred {
                 copy: false,
                 pairs: vec![(from.clone(), to.clone())],
                 failed: Vec::new(),
@@ -211,7 +211,7 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
                 uri,
             });
 
-            Ok((Filed::Gone(path.clone(), Vec::new()), inverse))
+            Ok((FileOpResult::Trashed(path.clone(), Vec::new()), inverse))
         }
         Step::Restore { path, uri } => {
             if exists(path) {
@@ -225,7 +225,7 @@ fn take(step: &Step) -> Result<(Filed, Option<Step>), String> {
             };
 
             Ok((
-                Filed::Made(path.clone(), path.is_dir(), Vec::new()),
+                FileOpResult::Created(path.clone(), path.is_dir(), Vec::new()),
                 Some(inverse),
             ))
         }
@@ -306,9 +306,9 @@ mod tests {
     fn settle(app: &mut App, events: &Receiver<Event>) {
         let wait = std::time::Duration::from_secs(20);
         while let Ok(event) = events.recv_timeout(wait) {
-            if let Event::File(FileEvent::Filed(Ok(filed))) = event {
-                let last = !matches!(filed, Filed::Checked(_));
-                app.filed(filed);
+            if let Event::File(FileEvent::FileOp(Ok(result))) = event {
+                let last = !matches!(result, FileOpResult::DestinationsChecked(_));
+                app.file_op_done(result);
                 if last {
                     return;
                 }

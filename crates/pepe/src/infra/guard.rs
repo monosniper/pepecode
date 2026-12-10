@@ -17,7 +17,7 @@ pub const NOTICE: &str = t(Text::InternalError);
 /// Имя потока журнала: его паника не ждёт записи журнала.
 pub const LOG_THREAD: &str = "журнал";
 /// Предохранитель: столько паник за `SPAN` - выход.
-const FUSE_COUNT: usize = 3;
+const PANIC_LIMIT: usize = 3;
 const SPAN: Duration = Duration::from_secs(10);
 
 /// Куда фоновый поток сообщает о своей панике: имя потока.
@@ -68,7 +68,7 @@ pub fn spawn<T: Send + 'static>(
     let thread = builder.spawn(move || match panic::catch_unwind(AssertUnwindSafe(work)) {
         Ok(done) => done,
         Err(panic) => {
-            fallen(&name);
+            report_thread_panic(&name);
             panic::resume_unwind(panic)
         }
     });
@@ -82,13 +82,13 @@ pub fn spawn_lasting(name: &str, mut work: impl FnMut() + Send + 'static) -> Joi
     let own = name.to_owned();
     spawn(name, move || {
         while catch(&mut work).is_none() {
-            fallen(&own);
+            report_thread_panic(&own);
             log!("поток {own} начат заново");
         }
     })
 }
 
-fn fallen(name: &str) {
+fn report_thread_panic(name: &str) {
     if let Some(report) = REPORT.get() {
         // Ошибка отправки означает, что цикл событий уже завершён.
         let _ = report.send_event(name.to_owned());
@@ -97,15 +97,15 @@ fn fallen(name: &str) {
 
 /// Предохранитель границы событий: череда паник подряд - выход, а не бесконечные сбои.
 #[derive(Default)]
-pub struct Fuse(Vec<Instant>);
+pub struct PanicCounter(Vec<Instant>);
 
-impl Fuse {
+impl PanicCounter {
     /// Отмечает панику в `now`; `true` - третья за 10 с.
-    pub fn trip(&mut self, now: Instant) -> bool {
+    pub fn register_panic(&mut self, now: Instant) -> bool {
         self.0.retain(|&at| now.duration_since(at) < SPAN);
         self.0.push(now);
 
-        self.0.len() >= FUSE_COUNT
+        self.0.len() >= PANIC_LIMIT
     }
 }
 
@@ -122,14 +122,14 @@ mod tests {
     }
 
     #[test]
-    fn fuse_trips_on_the_third_panic_within_ten_seconds() {
+    fn panic_counter_trips_on_the_third_panic_within_ten_seconds() {
         let start = Instant::now();
-        let mut fuse = Fuse::default();
-        assert!(!fuse.trip(start));
-        assert!(!fuse.trip(start + Duration::from_secs(5)));
+        let mut counter = PanicCounter::default();
+        assert!(!counter.register_panic(start));
+        assert!(!counter.register_panic(start + Duration::from_secs(5)));
         // Первая паника вышла из окна в 10 с.
-        assert!(!fuse.trip(start + Duration::from_secs(12)));
-        assert!(fuse.trip(start + Duration::from_secs(13)));
+        assert!(!counter.register_panic(start + Duration::from_secs(12)));
+        assert!(counter.register_panic(start + Duration::from_secs(13)));
     }
 
     #[test]

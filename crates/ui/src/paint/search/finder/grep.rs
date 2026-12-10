@@ -9,8 +9,8 @@ use crate::paint::search::switches::switches_width;
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
-        Area, CHECK, Canvas, FOOT, Icon, Layer, Lift, ListRow, Mark, Role, Size, Target, Under,
-        Zone, list_part, visible_rows,
+        Area, CHECK, Canvas, Elevation, FOOT, Icon, Layer, ListRow, ListSurface, Mark, Role, Size,
+        Target, Zone, list_part, visible_rows,
     },
     size,
 };
@@ -190,7 +190,7 @@ impl Painter {
         let mut rect = self.grep_frame(scale, pane).rect;
         rect.left += pane.left as f32 - whole.area.left as f32;
         rect.top += pane.top as i32 - whole.area.top as i32;
-        self.scrim(whole, scale, Some((rect, Lift::High)));
+        self.scrim(whole, scale, Some((rect, Elevation::High)));
     }
 
     /// Рисует окно поиска по проекту `view`; предпросмотр рисует `peek`, затемнение -
@@ -206,7 +206,7 @@ impl Painter {
         // срабатывает как обычное.
         let whole = canvas.whole();
         self.hit(canvas, whole, Target::Nothing, Role::Area);
-        self.float(canvas, scale, rect, Lift::High);
+        self.float(canvas, scale, rect, Elevation::High);
         self.grep_head(canvas, scale, &frame, &view);
         let ring = size(1.0, scale);
         // Тело: черта сверху, список слева, предпросмотр справа.
@@ -287,7 +287,7 @@ impl Painter {
                     target: Target::Line(index),
                     role: Role::Item,
                     mark,
-                    under: Under::Raised,
+                    under: ListSurface::Raised,
                 },
             );
             let faint = ink.faint;
@@ -444,7 +444,7 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        (editor, decor): (&pepe_core::Editor, &crate::paint::Decor),
+        (editor, decor): (&pepe_core::Editor, &crate::paint::TextDecorations),
         caret: bool,
     ) {
         let Some(Area {

@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::paint::{
     Face, Painter, Rect,
-    kit::{Canvas, Lift, Role, Target},
+    kit::{Canvas, Elevation, Role, Target},
     size,
 };
 use crate::picture::Picture;
@@ -68,7 +68,7 @@ impl Painter {
                 width: width as f32,
                 height: tall,
             };
-            self.shadow(&mut part, scale, sheet, Lift::Sheet);
+            self.shadow(&mut part, scale, sheet, Elevation::Sheet);
             let ring = (left - hair) as f32;
             let outer = (ring, (left + width + hair) as f32);
             part.fill(

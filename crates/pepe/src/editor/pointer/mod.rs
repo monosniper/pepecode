@@ -76,8 +76,8 @@ impl App {
     pub(crate) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
         // Поле имени в дереве закрывается нажатием мимо, и оно срабатывает как обычное.
         if self.find.asking(&[
-            crate::search::prompt::Ask::Create,
-            crate::search::prompt::Ask::Rename,
+            crate::search::prompt::PromptKind::Create,
+            crate::search::prompt::PromptKind::Rename,
         ]) && !matches!(self.mouse.hot, paint::Target::Field(_))
         {
             self.dismiss();
@@ -148,7 +148,7 @@ impl App {
             Zone::Panel | Zone::Rail => return self.pick(),
             Zone::Tabs => return self.tab(),
             Zone::Pane if self.chrome.setup_shown() => return self.setup_click(),
-            Zone::Pane if self.is_welcome() => return self.greet_click(),
+            Zone::Pane if self.is_welcome() => return self.welcome_click(),
             Zone::Pane if let paint::Target::Empty(item) = self.mouse.hot => {
                 return self.empty_click(item);
             }
@@ -160,7 +160,7 @@ impl App {
         if self.mouse.over_bar() {
             self.hover(true);
             self.mouse.clicks.reset();
-            self.grab();
+            self.grab_thumb();
         } else {
             self.mouse.dragging = self.click();
         }
@@ -179,7 +179,7 @@ impl App {
     /// заканчивает протяжку выделения и ползунка.
     pub(crate) fn left_release(&mut self) {
         if self.mouse.panning.take().is_some() | self.chrome.stop_moving() {
-            self.aim();
+            self.update_cursor_icon();
         }
         self.mouse.input_drag = None;
         self.find.peek_release();
@@ -193,7 +193,7 @@ impl App {
         }
         if self.mouse.grabbed.take().is_some() {
             self.hover(self.mouse.over_bar());
-            self.aim();
+            self.update_cursor_icon();
         }
     }
 
@@ -221,7 +221,9 @@ impl App {
         let double = self.mouse.title_clicks.press(now, ()) > 1;
         match button {
             Some(paint::Button::Project) => return self.project_menu(),
-            Some(paint::Button::Branch) => return self.ask(crate::search::prompt::Ask::Checkout),
+            Some(paint::Button::Branch) => {
+                return self.ask(crate::search::prompt::PromptKind::Checkout);
+            }
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
             Some(paint::Button::Close) => {
@@ -263,18 +265,18 @@ impl App {
         self.pull_borders(position);
         self.head_pull(position);
         self.mouse.moved_to(position);
-        self.hush_moved();
+        self.hide_nav_hint_if_moved();
         self.point();
         self.pull_tab();
         self.pull_tree();
-        if let Some(grip) = self.mouse.grabbed() {
-            self.pull(grip);
+        if let Some(grip) = self.mouse.thumb_grab_offset() {
+            self.drag_thumb(grip);
         } else if !self.mouse.dragging() {
             self.hover(self.mouse.over_bar());
-            self.aim();
+            self.update_cursor_icon();
             self.point_link();
             self.point_problem();
-            self.linger();
+            self.pointer_moved();
         }
         self.peek_drag();
         self.preview_drag();
@@ -297,12 +299,12 @@ impl App {
         let at = (self.mouse.window.x, self.mouse.window.y);
         let hits = self.painter.hits();
         let zone = hits.zone(at).unwrap_or(Zone::Pane);
-        let paint::Aim {
+        let paint::PointerHit {
             hot,
             lit,
             icon,
             tip,
-        } = hits.aim(at);
+        } = hits.pointer_hit(at);
         // Подсветка границ панелей следует за указателем.
         let grip = |zone| matches!(zone, Zone::Grip | Zone::PaneGrip);
         let old = std::mem::replace(&mut self.mouse.zone, zone);
@@ -322,7 +324,7 @@ impl App {
     }
 
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
-    pub(crate) fn aim(&mut self) {
+    pub(crate) fn update_cursor_icon(&mut self) {
         let grabbing = self.tabs.drag.is_some_and(|drag| drag.moving)
             || self.chrome.moving()
             || self.files.tree_dragging();
@@ -358,7 +360,7 @@ impl App {
 
     /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
     /// ставит ползунок серединой под указатель.
-    pub(crate) fn grab(&mut self) {
+    pub(crate) fn grab_thumb(&mut self) {
         let (Some((area, scale)), Some(editor)) = (self.pane_frame(), self.tabs.shown()) else {
             return;
         };
@@ -370,12 +372,12 @@ impl App {
                 length / 2.0
             };
             self.mouse.grabbed = Some(grip);
-            self.pull(grip);
+            self.drag_thumb(grip);
         }
     }
 
     /// Ведёт за указателем ползунок, взятый на `grip` пикселей ниже своего верха.
-    pub(crate) fn pull(&mut self, grip: f64) {
+    pub(crate) fn drag_thumb(&mut self, grip: f64) {
         let (Some(surface), Some(editor)) =
             (&self.surface, self.tabs.list.get_mut(self.tabs.active))
         else {
@@ -399,11 +401,11 @@ impl App {
 impl crate::editor::Tabs {
     /// Доезды прокрутки листают вкладку другой панели `rolled` (`None` - вкладку с клавишами);
     /// доезд, начатый в другой вкладке, прерывается.
-    pub(crate) fn aim_glides(&mut self, rolled: Option<usize>) {
-        if self.rolled != rolled {
+    pub(crate) fn set_scroll_target(&mut self, rolled: Option<usize>) {
+        if self.scroll_target != rolled {
             self.scroller.stop();
-            self.sideways.stop();
-            self.rolled = rolled;
+            self.horizontal_scroller.stop();
+            self.scroll_target = rolled;
         }
     }
 }

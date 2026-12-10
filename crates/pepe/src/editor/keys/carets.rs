@@ -3,7 +3,7 @@
 use pepe_core::Command;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-use crate::{app::App, editor::commands::Follow};
+use crate::{app::App, editor::commands::ScrollAfter};
 
 impl App {
     /// Клавиша `key` на месте `place` для нескольких курсоров в показанном тексте; `true` -
@@ -33,7 +33,7 @@ impl App {
             Key::Named(NamedKey::Escape) if editor.caret_count() > 1 => Command::SingleCaret,
             _ => return false,
         };
-        self.apply_silently(command, Follow::Reveal);
+        self.apply_silently(command, ScrollAfter::Reveal);
 
         true
     }
@@ -89,7 +89,7 @@ mod tests {
         assert!(press(&mut app, ctrl | alt, down(), KeyCode::ArrowDown));
         assert_eq!(app.tabs[0].cursor(), Cursor { line: 1, column: 3 });
         assert!(!press(&mut app, alt, down(), KeyCode::ArrowDown));
-        app.apply_silently(Command::Type("!".into()), Follow::Reveal);
+        app.apply_silently(Command::Type("!".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "! x foo\nfoo!");
     }
 }

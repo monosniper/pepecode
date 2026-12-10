@@ -14,7 +14,7 @@ use crate::paint::{
     self, Icon, Target,
     drawn::{self, Drawn, Kind, Place},
 };
-use crate::text::{Counted, Phrase};
+use crate::text::{CountNoun, Phrase};
 
 mod search;
 
@@ -32,7 +32,7 @@ fn frame(app: &mut App) -> (Vec<u32>, Vec<Drawn>) {
         app.arrange();
         app.draw_to(&mut pixels).unwrap();
         app.point();
-        app.aim();
+        app.update_cursor_icon();
     }
 
     (pixels, drawn::list())
@@ -245,7 +245,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
         let names = ["a.rs", "b.rs"];
         let (_dir, mut app, _events) = project(1400, &names, &names, "x\n");
         if split {
-            app.carry(1, Some(true));
+            app.move_tab_to_other_pane(1, Some(true));
         }
         frame(&mut app);
         let parts = layout(screen(&app), app.split);
@@ -348,7 +348,7 @@ fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
     app.toggle_blame();
     let (path, asked) = loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Vcs(VcsEvent::Blamed(path, asked, _)) => break (path, asked),
+            Event::Vcs(VcsEvent::BlameReady(path, asked, _)) => break (path, asked),
             _ => continue,
         }
     };
@@ -365,7 +365,7 @@ fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
         commit("B. Second", 1_700_000_000),
     );
     let lines = vec![a.clone(), a.clone(), a, None, b.clone(), b, None];
-    app.blamed(path, asked, lines.clone());
+    app.blame_ready(path, asked, lines.clone());
     let (_, list) = frame(&mut app);
     let column = Place::from(layout(screen(&app), app.split).blame);
     assert!(column.width() > 0.0, "колонка показана");
@@ -451,7 +451,7 @@ fn glyph_icon(text: &str) -> bool {
 fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
     let names = ["a.php", "b.rs", "dir/c.ts"];
     let (_dir, mut app, _events) = project(1400, &names, &["a.php", "b.rs"], "x\n");
-    app.carry(1, Some(true));
+    app.move_tab_to_other_pane(1, Some(true));
     app.toggle_blame();
     let (_, busy) = frame(&mut app);
     let (_dir, mut app, _events) = project(1400, &names, &[], "x\n");
@@ -545,7 +545,7 @@ fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
     for (caret, selection) in carets.iter().zip(&selections) {
         assert_eq!((caret.top, caret.left), (selection.top, selection.right));
     }
-    let count = Phrase::Count(Counted::Carets, 2).to_string();
+    let count = Phrase::Count(CountNoun::Carets, 2).to_string();
     let counted =
         (list.iter()).any(|drawn| matches!(&drawn.kind, Kind::Text { text, .. } if *text == count));
     assert!(counted, "в строке статуса - число курсоров");

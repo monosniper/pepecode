@@ -3,13 +3,13 @@
 
 use std::time::Instant;
 
-use super::{Parts, Scene, Sheet};
+use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
     chrome::{Chrome, menu, settings_dialog},
     editor::pointer::Mouse,
     files::file_moves,
     paint::{self, Painter},
-    search::{finders::paint_branches, prompt::Ask},
+    search::{finders::paint_branches, prompt::PromptKind},
 };
 
 /// Затемнение под окошком поиска по проекту, граница под указателем и подсказка кнопки;
@@ -41,7 +41,7 @@ pub(super) fn hints(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene) -> 
 pub(super) fn modals(
     painter: &mut Painter,
     sheet: &mut Sheet,
-    (scene, parts): (&Scene, &Parts),
+    (scene, parts): (&Scene, &ReadOnlyOwners),
     (chrome, mouse): (&mut Chrome, &Mouse),
 ) {
     let (scale, window, stride) = (sheet.scale, sheet.window, sheet.pixels.stride);
@@ -56,7 +56,7 @@ pub(super) fn modals(
             scroll: chrome.setup_top() as f32,
             file,
             editing: (parts.find.prompt())
-                .filter(|prompt| prompt.ask == Ask::Gitlab)
+                .filter(|prompt| prompt.ask == PromptKind::Gitlab)
                 .map(|prompt| prompt.field.input()),
             shift: chrome.setup_shift(),
         };
@@ -75,7 +75,7 @@ pub(super) fn modals(
         menu::paint_menu(painter, &mut whole, scale, menu);
     }
     let tabs = parts.tabs;
-    if let Some((index, at)) = tabs.glide.ghost
+    if let Some((index, at)) = tabs.tab_animation.ghost
         && let Some(editor) = tabs.list.get(index)
     {
         painter.tab_ghost(&mut whole, scale, editor, at);

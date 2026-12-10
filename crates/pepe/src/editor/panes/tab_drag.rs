@@ -42,7 +42,7 @@ type Strip = (paint::Area, bool, Range<usize>, usize);
 
 /// Вкладки во время протяжки и после неё.
 #[derive(Default)]
-pub(crate) struct TabGlide {
+pub(crate) struct TabDragAnimation {
     /// Сдвиг каждой вкладки общего ряда по горизонтали и вертикали, в пикселях.
     pub(crate) shifts: Vec<(f32, f32)>,
     /// Призрак протягиваемой вкладки: её номер и левый верх в окне. После броска или отмены
@@ -95,7 +95,7 @@ impl App {
         drag.target = target;
         self.tabs.drag = Some(drag);
         if changed {
-            self.aim();
+            self.update_cursor_icon();
         }
         // Призрак вкладки идёт за указателем.
         self.redraw();
@@ -167,9 +167,9 @@ impl App {
     }
 
     /// Шаг сдвигов вкладок и призрака к их цели в кадре; `true` - ещё едут.
-    pub(crate) fn glide_tabs(&mut self, now: Instant) -> bool {
+    pub(crate) fn animate_tabs(&mut self, now: Instant) -> bool {
         let len = self.tabs.list.len();
-        let glide = &mut self.tabs.glide;
+        let glide = &mut self.tabs.tab_animation;
         glide.shifts.resize(len, (0.0, 0.0));
         let drag = (self.tabs.drag).filter(|drag| drag.moving && drag.index < len);
         glide.ghost = glide.ghost.filter(|(index, _)| *index < len);
@@ -220,7 +220,7 @@ impl App {
                 targets[span].copy_from_slice(&shifts);
             }
         }
-        let glide = &mut self.tabs.glide;
+        let glide = &mut self.tabs.tab_animation;
         let step = step.as_secs_f32();
         let mut done = true;
         for (shift, target) in glide.shifts.iter_mut().zip(targets) {

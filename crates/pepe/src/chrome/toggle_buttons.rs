@@ -1,7 +1,7 @@
 //! Кнопки, которые что-то открывают: повторное нажатие на ту же кнопку закрывает открытое ею.
 
 use crate::paint::{Button, EmptyItem, HeadSpot, Target, Zone};
-use crate::{app::App, search::prompt::Ask};
+use crate::{app::App, search::prompt::PromptKind};
 
 /// Нажимаемое место, открывшее окошко, меню, список или экран.
 #[derive(Clone, Copy, PartialEq)]
@@ -25,11 +25,11 @@ pub(crate) enum Source {
 
 /// Что открыто поверх редактора.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Opened {
+pub(crate) enum OpenOverlay {
     Menu,
     /// Список дополнения: его открывает набор, а не нажатие.
     Completion,
-    Prompt(Ask),
+    Prompt(PromptKind),
     Setup,
     Listing,
 }
@@ -37,9 +37,9 @@ pub(crate) enum Opened {
 /// Закрывает ли нажатие на `source` открытое: открыто то же (`now`), что открыло прошлое
 /// нажатие на то же место (`opener`).
 pub(crate) fn closes(
-    opener: Option<(Source, Opened)>,
+    opener: Option<(Source, OpenOverlay)>,
     source: Option<Source>,
-    now: Option<Opened>,
+    now: Option<OpenOverlay>,
 ) -> bool {
     match (opener, source, now) {
         (Some((by, what)), Some(source), Some(now)) => by == source && what == now,
@@ -49,15 +49,15 @@ pub(crate) fn closes(
 
 impl App {
     /// Что открыто сейчас: меню, строка ввода или окошко, экран настроек, список в панели.
-    pub(crate) fn opened_now(&self) -> Option<Opened> {
+    pub(crate) fn opened_now(&self) -> Option<OpenOverlay> {
         match () {
             _ if let Some(menu) = &self.chrome.menu => match menu.completing() {
-                true => Some(Opened::Completion),
-                false => Some(Opened::Menu),
+                true => Some(OpenOverlay::Completion),
+                false => Some(OpenOverlay::Menu),
             },
-            _ if let Some(prompt) = self.find.prompt() => Some(Opened::Prompt(prompt.ask)),
-            _ if self.chrome.setup.shown.is_some() => Some(Opened::Setup),
-            _ if self.find.listing() => Some(Opened::Listing),
+            _ if let Some(prompt) = self.find.prompt() => Some(OpenOverlay::Prompt(prompt.ask)),
+            _ if self.chrome.setup.shown.is_some() => Some(OpenOverlay::Setup),
+            _ if self.find.listing() => Some(OpenOverlay::Listing),
             _ => None,
         }
     }
@@ -65,7 +65,7 @@ impl App {
     /// Нажатие `act` по месту под указателем: если это место открыло то, что открыто сейчас,
     /// оно закрывается вместо нажатия; если нажатие что-то открыло - место запоминается.
     pub(crate) fn toggling(&mut self, act: impl FnOnce(&mut Self)) {
-        self.toggling_from(source_under(self.mouse.hot()), act);
+        self.toggling_from(source_under(self.mouse.hovered_target()), act);
     }
 
     /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
@@ -77,7 +77,7 @@ impl App {
             Zone::Pane if self.is_welcome() => self.recent_menu(),
             Zone::Pane if self.chrome.setup.shown.is_none() => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
-                let source = (self.mouse.hot() == Target::Text).then_some(Source::Text);
+                let source = (self.mouse.hovered_target() == Target::Text).then_some(Source::Text);
                 self.toggling_from(source, Self::open_menu);
             }
             _ => {}
@@ -109,12 +109,12 @@ impl App {
     }
 
     /// Закрывает открытое `opened`.
-    fn close_opened(&mut self, opened: Opened) {
+    fn close_opened(&mut self, opened: OpenOverlay) {
         match opened {
-            Opened::Menu | Opened::Completion => self.close_menu(),
-            Opened::Prompt(_) => self.dismiss(),
-            Opened::Setup => self.close_setup(),
-            Opened::Listing => self.close_listing(),
+            OpenOverlay::Menu | OpenOverlay::Completion => self.close_menu(),
+            OpenOverlay::Prompt(_) => self.dismiss(),
+            OpenOverlay::Setup => self.close_setup(),
+            OpenOverlay::Listing => self.close_listing(),
         }
         self.redraw();
     }
@@ -143,14 +143,14 @@ mod tests {
     fn the_same_button_closes_what_it_opened() {
         let project = Some(Source::Title(Button::Project));
         let branch = Some(Source::Title(Button::Branch));
-        let opener = Some((Source::Title(Button::Project), Opened::Menu));
-        assert!(closes(opener, project, Some(Opened::Menu)));
+        let opener = Some((Source::Title(Button::Project), OpenOverlay::Menu));
+        assert!(closes(opener, project, Some(OpenOverlay::Menu)));
         // Другая кнопка, другое открытое или ничего не открыто - нажатие срабатывает как обычно.
-        assert!(!closes(opener, branch, Some(Opened::Menu)));
-        assert!(!closes(opener, project, Some(Opened::Setup)));
+        assert!(!closes(opener, branch, Some(OpenOverlay::Menu)));
+        assert!(!closes(opener, project, Some(OpenOverlay::Setup)));
         assert!(!closes(opener, project, None));
-        assert!(!closes(None, project, Some(Opened::Menu)));
-        assert!(!closes(opener, None, Some(Opened::Menu)));
+        assert!(!closes(None, project, Some(OpenOverlay::Menu)));
+        assert!(!closes(opener, None, Some(OpenOverlay::Menu)));
     }
 
     #[test]
@@ -177,7 +177,7 @@ mod tests {
         let (mut app, _events) = crate::app::tests::headless();
         app.mouse.set_hot(Target::Footer);
         app.toggling(|app| app.chrome.setup.shown = Some((0, 0)));
-        assert!(app.chrome.opener == Some((Source::Footer, Opened::Setup)));
+        assert!(app.chrome.opener == Some((Source::Footer, OpenOverlay::Setup)));
         // Повторное нажатие на ту же кнопку закрывает экран настроек.
         app.toggling(|_| panic!("нажатие не должно сработать"));
         assert!(app.chrome.setup.shown.is_none() && app.chrome.opener.is_none());

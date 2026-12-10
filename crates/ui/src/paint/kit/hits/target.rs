@@ -37,7 +37,7 @@ pub enum Target {
     /// Кнопка окошка поиска по файлу или замены окна поиска по проекту.
     Find(FindButton),
     /// Переключатель поиска в файле и по проекту.
-    Switch(Switch),
+    Switch(SearchToggle),
     /// Флажок замены у строки файла в списке поиска по проекту: номер строки списка.
     Check(usize),
     /// Кнопка распаковки во вкладке архива.
@@ -128,7 +128,7 @@ pub enum FindButton {
 
 /// Переключатель поиска.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Switch {
+pub enum SearchToggle {
     /// Учитывать регистр.
     Case,
     /// Только целое слово.

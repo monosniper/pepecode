@@ -39,13 +39,13 @@ impl Key {
 
 /// Заданный вопрос: его ключ, состояние кэша на момент вопроса и показан ли ответ из кэша.
 #[derive(Debug)]
-pub(crate) struct Asking {
+pub(crate) struct PendingQuestion {
     key: Key,
     epoch: u64,
     shown: bool,
 }
 
-impl Asking {
+impl PendingQuestion {
     /// Ответ на вопрос уже показан из кэша.
     pub(crate) fn shown(&self) -> bool {
         self.shown
@@ -73,13 +73,13 @@ impl<V: Clone + PartialEq> Answers<V> {
     }
 
     /// Задаёт вопрос `key`: известный ответ (его надо показать сразу) и заданный вопрос.
-    pub(crate) fn ask(&mut self, key: Key) -> (Option<V>, Asking) {
+    pub(crate) fn ask(&mut self, key: Key) -> (Option<V>, PendingQuestion) {
         self.tick += 1;
         let known = (self.entries.get_mut(&key)).map(|(value, used)| {
             *used = self.tick;
             value.clone()
         });
-        let asking = Asking {
+        let asking = PendingQuestion {
             key,
             epoch: self.epoch,
             shown: known.is_some(),
@@ -90,7 +90,7 @@ impl<V: Clone + PartialEq> Answers<V> {
 
     /// Пришёл свежий ответ `fresh` на вопрос `asking`: запоминается, если с вопроса ничего
     /// не сбрасывалось. `true` - его надо показать: он отличается от показанного из кэша.
-    pub(crate) fn answered(&mut self, asking: Asking, fresh: V) -> bool {
+    pub(crate) fn answered(&mut self, asking: PendingQuestion, fresh: V) -> bool {
         if asking.epoch != self.epoch {
             return true;
         }

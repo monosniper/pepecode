@@ -3,7 +3,7 @@
 use std::fmt::{self, Formatter};
 
 use super::text;
-use crate::text::{Counted, Phrase, Text};
+use crate::text::{CountNoun, Phrase, Text};
 use crate::util::plural;
 use pepe_core::Problem;
 
@@ -46,7 +46,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::RescueFound(count) => write!(
             f,
             "Найдены несохранённые правки после сбоя: {count} {}",
-            plural(count, forms(Counted::Files))
+            plural(count, forms(CountNoun::Files))
         ),
         Phrase::SettingsUnreadable(error) => write!(f, "настройки: {error}"),
         Phrase::NoColor(name) => write!(f, "нет цвета \"{name}\""),
@@ -258,19 +258,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
 }
 
 /// Формы слова для 1, для 2-4 и для 5.
-const fn forms(counted: Counted) -> [&'static str; 3] {
+const fn forms(counted: CountNoun) -> [&'static str; 3] {
     match counted {
-        Counted::Files => ["файл", "файла", "файлов"],
-        Counted::Frames => ["кадр", "кадра", "кадров"],
-        Counted::Pages => ["страница", "страницы", "страниц"],
-        Counted::Phrases => ["фраза", "фразы", "фраз"],
-        Counted::Methods => ["метод", "метода", "методов"],
-        Counted::Properties => ["свойство", "свойства", "свойств"],
-        Counted::Classes => ["класс", "класса", "классов"],
-        Counted::Constants => ["константа", "константы", "констант"],
-        Counted::Keywords => ["слово языка", "слова языка", "слов языка"],
-        Counted::Variables => ["переменная", "переменные", "переменных"],
-        Counted::Words => ["слово", "слова", "слов"],
-        Counted::Carets => ["курсор", "курсора", "курсоров"],
+        CountNoun::Files => ["файл", "файла", "файлов"],
+        CountNoun::Frames => ["кадр", "кадра", "кадров"],
+        CountNoun::Pages => ["страница", "страницы", "страниц"],
+        CountNoun::Phrases => ["фраза", "фразы", "фраз"],
+        CountNoun::Methods => ["метод", "метода", "методов"],
+        CountNoun::Properties => ["свойство", "свойства", "свойств"],
+        CountNoun::Classes => ["класс", "класса", "классов"],
+        CountNoun::Constants => ["константа", "константы", "констант"],
+        CountNoun::Keywords => ["слово языка", "слова языка", "слов языка"],
+        CountNoun::Variables => ["переменная", "переменные", "переменных"],
+        CountNoun::Words => ["слово", "слова", "слов"],
+        CountNoun::Carets => ["курсор", "курсора", "курсоров"],
     }
 }

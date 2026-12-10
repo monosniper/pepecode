@@ -7,16 +7,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::Filed;
+use super::FileOpResult;
 use crate::files::FileOps;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
     files::{
-        file_moves::{Job, Take, Transfer},
+        file_moves::{CollisionPolicy, Job, Transfer},
         file_undo::{Step, mark},
     },
-    search::prompt::{Ask, Prompt},
+    search::prompt::{Prompt, PromptKind},
 };
 
 impl App {
@@ -54,7 +54,7 @@ impl App {
         (self.file_ops.target, self.file_ops.folder) = (base, folder);
         self.file_ops.error = None;
         self.hide_listing();
-        self.open_prompt(Prompt::new(Ask::Create, String::new()));
+        self.open_prompt(Prompt::new(PromptKind::Create, String::new()));
         self.redraw();
     }
 
@@ -74,7 +74,7 @@ impl App {
         self.dismiss();
         self.file_ops.target = path;
         self.file_ops.error = None;
-        let mut prompt = Prompt::new(Ask::Rename, name);
+        let mut prompt = Prompt::new(PromptKind::Rename, name);
         prompt.field.anchor = Some(0);
         prompt.field.caret = stem(&prompt.field.text, dir);
         self.open_prompt(prompt);
@@ -113,7 +113,7 @@ impl App {
 
             made.map(|()| {
                 let mark = mark(&top);
-                Filed::Made(path.clone(), dir, vec![Step::Trash { path: top, mark }])
+                FileOpResult::Created(path.clone(), dir, vec![Step::Trash { path: top, mark }])
             })
             .map_err(|error| refusal(&path, &error))
         });
@@ -138,14 +138,14 @@ impl App {
         let jobs = vec![Job {
             from: old,
             to: new,
-            take: Take::Free,
+            take: CollisionPolicy::Free,
         }];
         self.relocate(Transfer { copy: false, jobs });
     }
 
     /// Сделанное полем имени готово: поле закрывается, если оно ещё открыто.
     pub(super) fn close_name(&mut self) {
-        if self.find.asking(&[Ask::Create, Ask::Rename]) {
+        if self.find.asking(&[PromptKind::Create, PromptKind::Rename]) {
             self.dismiss();
         }
     }
@@ -168,7 +168,7 @@ impl App {
     /// Отказ создать или переименовать: под полем имени, если оно ещё открыто, иначе - в
     /// строке статуса.
     pub(crate) fn refused(&mut self, error: String) {
-        if !self.find.asking(&[Ask::Create, Ask::Rename]) {
+        if !self.find.asking(&[PromptKind::Create, PromptKind::Rename]) {
             return self.fail(error);
         }
         self.file_ops.error = Some(error);
@@ -201,10 +201,11 @@ pub(crate) fn tree_edit<'a>(
     ops: &'a FileOps,
     tree: &pepe_core::Tree,
 ) -> Option<crate::paint::TreeEdit<'a>> {
-    let prompt = prompt.filter(|prompt| matches!(prompt.ask, Ask::Create | Ask::Rename))?;
+    let prompt =
+        prompt.filter(|prompt| matches!(prompt.ask, PromptKind::Create | PromptKind::Rename))?;
     let row = tree.nodes().iter().position(|node| node.path == ops.target);
     let (at, new, depth) = match prompt.ask {
-        Ask::Rename => (row?, None, tree.nodes()[row?].depth),
+        PromptKind::Rename => (row?, None, tree.nodes()[row?].depth),
         _ => match row {
             Some(row) => (row + 1, Some(ops.folder), tree.nodes()[row].depth + 1),
             None => (0, Some(ops.folder), 0),
@@ -287,7 +288,7 @@ mod tests {
             app.file_ops.error.as_deref(),
             Some("a.rs уже есть в этой папке")
         );
-        assert!(app.find.asking(&[Ask::Create]));
+        assert!(app.find.asking(&[PromptKind::Create]));
         let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
         assert_eq!(edit.error, Some("a.rs уже есть в этой папке"));
         // Правка имени снимает ошибку.

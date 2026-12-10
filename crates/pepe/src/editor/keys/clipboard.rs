@@ -4,8 +4,8 @@ use pepe_core::{Command, Editor};
 
 use crate::text::{Phrase, Text, t};
 use crate::{
-    app::{App, Pasting, Place},
-    editor::commands::Follow,
+    app::{App, PasteTarget, Place},
+    editor::commands::ScrollAfter,
 };
 
 pub(crate) const CLIPBOARD_BUSY: &str = t(Text::ClipboardBusy);
@@ -20,14 +20,14 @@ impl App {
         };
         match exchange(letter, self.pasting.is_some(), editor.has_selection()) {
             Exchange::Paste if !self.editable() => {
-                self.say(t(Text::PasteNotEditable).into());
+                self.show_notice(t(Text::PasteNotEditable).into());
             }
             Exchange::Paste => {
-                self.pasting = Some(Pasting::Editor(place(editor)));
+                self.pasting = Some(PasteTarget::Editor(place(editor)));
                 clipboard.paste();
             }
             Exchange::Copy { cut: true } if !self.editable() => {
-                self.say(t(Text::CutNotEditable).into());
+                self.show_notice(t(Text::CutNotEditable).into());
             }
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
@@ -36,18 +36,18 @@ impl App {
                 }
                 // Курсоры без выделения ничего не стирают.
                 if cut {
-                    self.apply_silently(Command::Insert(String::new()), Follow::Reveal);
+                    self.apply_silently(Command::Insert(String::new()), ScrollAfter::Reveal);
                 }
             }
             Exchange::Line { cut: true } if !self.editable() => {
-                self.say(t(Text::CutNotEditable).into());
+                self.show_notice(t(Text::CutNotEditable).into());
             }
             Exchange::Line { cut } => {
                 let text = editor.line_text();
                 clipboard.copy(text.clone());
                 self.copy_line(text, cut);
             }
-            Exchange::Busy => self.say(CLIPBOARD_BUSY.into()),
+            Exchange::Busy => self.show_notice(CLIPBOARD_BUSY.into()),
         }
     }
 
@@ -56,7 +56,7 @@ impl App {
     pub(super) fn copy_line(&mut self, text: String, cut: bool) {
         self.line_copy = Some(text);
         match (cut, self.tabs.shown()) {
-            (true, _) => self.apply_silently(Command::CutLine, Follow::Reveal),
+            (true, _) => self.apply_silently(Command::CutLine, ScrollAfter::Reveal),
             (false, Some(editor)) if editor.caret_count() == 1 => {
                 self.select_line(editor.cursor().line)
             }
@@ -71,7 +71,7 @@ impl App {
         let asked = match self.pasting.take() {
             // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
             // открыта.
-            Some(Pasting::Prompt(id)) => {
+            Some(PasteTarget::Prompt(id)) => {
                 if let (Some(prompt), Ok(Some(text))) = (self.find.prompt_mut(), &pasted)
                     && prompt.id == id
                 {
@@ -82,7 +82,7 @@ impl App {
                 }
                 return;
             }
-            Some(Pasting::Editor(place)) => place,
+            Some(PasteTarget::Editor(place)) => place,
             // Ответ, которого никто не ждёт.
             None => return,
         };
@@ -99,9 +99,9 @@ impl App {
                     None if self.line_copy.as_ref() == Some(&text) => Command::InsertLine(text),
                     _ => Command::Insert(text),
                 };
-                self.apply_silently(command, Follow::Reveal);
+                self.apply_silently(command, ScrollAfter::Reveal);
             }
-            Ok(Some(_)) => self.say(PASTE_DROPPED.into()),
+            Ok(Some(_)) => self.show_notice(PASTE_DROPPED.into()),
             Ok(None) => {}
             Err(error) => self.fail(Phrase::Clipboard(&error).to_string()),
         }
@@ -157,11 +157,11 @@ mod tests {
         let at = |line| pepe_core::Cursor { line, column: 0 };
         app.apply_silently(
             Command::Carets(vec![(at(0), at(0)), (at(2), at(2))]),
-            Follow::Stay,
+            ScrollAfter::Stay,
         );
         app.copy_line(app.tabs.list[0].line_text(), true);
         assert_eq!(text(&app), "2\n4");
-        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
+        app.pasting = Some(PasteTarget::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("1\n3\n".into())));
         assert_eq!(text(&app), "1\n2\n3\n4");
     }
@@ -169,11 +169,11 @@ mod tests {
     #[test]
     fn paste_after_edit_is_dropped() {
         let (mut app, _events) = with_tab("paste.txt", "abc");
-        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
+        app.pasting = Some(PasteTarget::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("P".into())));
         assert_eq!(text(&app), "Pabc");
-        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
-        app.apply_silently(Command::Type("x".into()), Follow::Reveal);
+        app.pasting = Some(PasteTarget::Editor(place(&app.tabs.list[0])));
+        app.apply_silently(Command::Type("x".into()), ScrollAfter::Reveal);
         app.pasted(Ok(Some("Q".into())));
         assert_eq!(text(&app), "Pxabc");
         assert_eq!(app.notice.as_deref(), Some(PASTE_DROPPED));
@@ -184,15 +184,15 @@ mod tests {
         let (mut app, _events) = with_tab("line.txt", "раз\nдва\n");
         app.copy_line(app.tabs.list[0].line_text(), true);
         assert_eq!(text(&app), "два\n");
-        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
+        app.pasting = Some(PasteTarget::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\nдва\n");
         // Другой текст и вставка вместо выделения ложатся на место курсора.
-        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
+        app.pasting = Some(PasteTarget::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("x".into())));
         assert_eq!(text(&app), "раз\nxдва\n");
-        app.apply_silently(Command::SelectAll, Follow::Reveal);
-        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
+        app.apply_silently(Command::SelectAll, ScrollAfter::Reveal);
+        app.pasting = Some(PasteTarget::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\n");
     }
@@ -205,7 +205,7 @@ mod tests {
                 cursor: pepe_core::Cursor { line: 0, column: 1 },
                 select: false,
             },
-            Follow::Reveal,
+            ScrollAfter::Reveal,
         );
         app.copy_line(app.tabs.list[0].line_text(), false);
         assert_eq!(text(&app), "раз\nдва\n");
@@ -215,9 +215,9 @@ mod tests {
                 motion: Motion::Lines(1),
                 select: false,
             },
-            Follow::Reveal,
+            ScrollAfter::Reveal,
         );
-        app.pasting = Some(Pasting::Editor(place(&app.tabs.list[0])));
+        app.pasting = Some(PasteTarget::Editor(place(&app.tabs.list[0])));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\nраз\nдва\n");
     }

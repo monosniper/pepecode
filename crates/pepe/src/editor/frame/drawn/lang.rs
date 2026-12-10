@@ -12,7 +12,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         cursor: at,
         select: false,
     };
-    app.apply_silently(place, crate::editor::commands::Follow::Stay);
+    app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
     let buffer = app.tabs[0].buffer();
     let asked = (buffer.path().to_owned(), buffer.revision(), at);
     let answer = serde_json::json!({
@@ -54,7 +54,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         drawn::text(&list, "A").is_none(),
         "сервер без структуры - крошек нет"
     );
-    let abilities = crate::lsp::language_servers::Abilities {
+    let abilities = crate::lsp::language_servers::ServerCapabilities {
         symbols: true,
         ..Default::default()
     };
@@ -73,7 +73,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         cursor: inside,
         select: false,
     };
-    app.apply_silently(place, crate::editor::commands::Follow::Stay);
+    app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
     let (_, list) = frame(&mut app);
     let parts = layout(screen(&app), app.split);
     let (strip, pane) = (Place::from(parts.bar), Place::from(parts.pane));

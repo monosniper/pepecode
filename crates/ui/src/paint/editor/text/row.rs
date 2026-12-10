@@ -1,6 +1,6 @@
 //! Раскладка строки текста: токены, фон выделения и найденного, подчёркивания, плашка свёрнутого.
 
-use super::{OnScreen, Painted, inlay};
+use super::{MergedColors, VisibleRow, inlay};
 use crate::paint::*;
 use crate::text::Phrase;
 
@@ -115,7 +115,7 @@ pub(super) fn paint_tokens(
     let base = buffer.line_byte(index, row.from) as u32;
     let column = buffer.line_utf16(index, row.from);
     let spans = crate::semantic::overlay(tints, run, &row.source, base, column);
-    row.painted = Some(Painted {
+    row.painted = Some(MergedColors {
         revision,
         tints: Arc::clone(tints),
         tokens: Arc::clone(tokens),
@@ -127,8 +127,8 @@ pub(super) fn paint_tokens(
 /// ярче), вхождения поиска, слово-ссылка, выделения курсоров `selected` (начало и конец).
 pub(in crate::paint) fn backgrounds(
     canvas: &mut Canvas,
-    at: &OnScreen,
-    (editor, decor, selected): (&Editor, &Decor, &[(Cursor, Cursor)]),
+    at: &VisibleRow,
+    (editor, decor, selected): (&Editor, &TextDecorations, &[(Cursor, Cursor)]),
     (theme, lit): (&Theme, bool),
     scale: f32,
 ) {
@@ -142,7 +142,7 @@ pub(in crate::paint) fn backgrounds(
     }
     // Свёрнутая строка - на плашке от начала текста до подписи о скрытых строках.
     if let Some(more) = folded_more(editor, index).filter(|_| at.last) {
-        let (left, right) = plate_span(at, &more, scale);
+        let (left, right) = fold_badge_span(at, &more, scale);
         let fill = if lit { FILL_ACTIVE } else { FILL_SELECTED };
         let plate = blend(theme.background, theme.text, fill);
         let inset = crate::paint::size(1.0, scale);
@@ -201,7 +201,7 @@ pub(in crate::paint) fn backgrounds(
 /// Волны замечаний под строкой; конец за пределом строки - до её конца.
 pub(in crate::paint) fn underlines(
     canvas: &mut Canvas,
-    at: &OnScreen,
+    at: &VisibleRow,
     problems: &[(usize, usize, usize, bool)],
     theme: &Theme,
     scale: f32,
@@ -215,7 +215,7 @@ pub(in crate::paint) fn underlines(
             .min(at.stop(usize::MAX))
             .max(at.stop(from) + at.cell);
         let bottom = at.top + at.height as i32;
-        wave(canvas, at.stop(from), right, bottom, scale, color);
+        squiggle(canvas, at.stop(from), right, bottom, scale, color);
     }
 }
 
@@ -225,25 +225,28 @@ const PLATE_PAD: f32 = 4.0;
 
 /// Левый и правый край плашки свёрнутой строки `at` с подписью `more`: от начала текста
 /// строки до конца подписи. По ним и рисуется плашка, и ищется щелчок по ней.
-pub(in crate::paint) fn plate_span(at: &OnScreen, more: &str, scale: f32) -> (f32, f32) {
+pub(in crate::paint) fn fold_badge_span(at: &VisibleRow, more: &str, scale: f32) -> (f32, f32) {
     let indent = (at.row.source.chars())
         .take_while(|sign| sign.is_whitespace())
         .count();
     let left = at.stop(at.row.from + indent) - PLATE_PAD * scale;
 
-    (left, plate_right(at.stop(usize::MAX), at.cell, more, scale))
+    (
+        left,
+        fold_badge_right(at.stop(usize::MAX), at.cell, more, scale),
+    )
 }
 
 /// Правый край плашки свёрнутой строки, текст которой кончается в `end`, с подписью `more`
 /// через ячейку `cell` после него.
-pub(super) fn plate_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
+pub(super) fn fold_badge_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
     end + cell * (1 + more.chars().count()) as f32 + PLATE_PAD * scale
 }
 
 /// Левый край подписи строки, текст которой кончается в `end`: после плашки свёрнутого с
 /// подписью `folded`, если строка свёрнута.
 pub(super) fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
-    let end = folded.map_or(end, |more| plate_right(end, cell, more, scale));
+    let end = folded.map_or(end, |more| fold_badge_right(end, cell, more, scale));
 
     end + NOTE_GAP * cell
 }
@@ -294,7 +297,7 @@ mod tests {
     #[test]
     fn note_of_a_folded_line_stands_after_its_plate() {
         let (end, cell) = (100.0, 8.0);
-        let plate = super::plate_right(end, cell, "… 28 строк", 1.0);
+        let plate = super::fold_badge_right(end, cell, "… 28 строк", 1.0);
         assert!(super::note_left(end, cell, Some("… 28 строк"), 1.0) > plate);
         assert_eq!(
             super::note_left(end, cell, None, 1.0),

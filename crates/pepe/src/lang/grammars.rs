@@ -5,11 +5,11 @@
 use crate::text::Phrase;
 use std::{collections::HashMap, path::Path, sync::Mutex};
 
-type Loaded = Result<(tree_sitter::Language, String), String>;
+type GrammarLoad = Result<(tree_sitter::Language, String), String>;
 
 /// Грамматика `name` и её собственные правила подсветки; грузится один раз за запуск.
-pub fn load(name: &str) -> Loaded {
-    static LOADED: Mutex<Option<HashMap<String, Loaded>>> = Mutex::new(None);
+pub fn load(name: &str) -> GrammarLoad {
+    static LOADED: Mutex<Option<HashMap<String, GrammarLoad>>> = Mutex::new(None);
     let mut loaded = LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
     let loaded = loaded.get_or_insert_with(HashMap::new);
     let found = loaded.entry(name.to_owned()).or_insert_with(|| {
@@ -26,7 +26,7 @@ pub fn load(name: &str) -> Loaded {
 }
 
 /// Грамматика `name` из каталога `dir`. Библиотека не выгружается: язык ссылается на её данные.
-pub fn installed(dir: &Path, name: &str) -> Loaded {
+pub fn installed(dir: &Path, name: &str) -> GrammarLoad {
     let path = dir.join(format!("{name}.so"));
     let shown = crate::platform::home().map_or_else(
         || path.display().to_string(),

@@ -3,7 +3,7 @@
 
 use crate::paint::{
     Face, Painter, Rect, draw_slanted, draw_tinted,
-    kit::{Canvas, Icon, Layer, Lift, Role, Size, Target},
+    kit::{Canvas, Elevation, Icon, Layer, Role, Size, Target},
     size,
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
 mod flow;
 
 use flow::CodeLine;
-pub(in crate::paint) use flow::{Ink, Piece};
+pub(in crate::paint) use flow::{InfoColors, Piece};
 
 /// Строка подсказки: текст, цвета подсветки и код ли это. Текст описания - разметка Markdown.
 pub struct InfoRow<'a> {
@@ -53,7 +53,7 @@ pub(in crate::paint) enum Look {
 
 /// Начертания и отступы описания при масштабе 1.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::paint) struct Prose {
+pub(in crate::paint) struct InfoStyle {
     pub(in crate::paint) body: Face,
     pub(in crate::paint) strong: Face,
     pub(in crate::paint) code: Face,
@@ -68,7 +68,7 @@ pub(in crate::paint) struct Prose {
     pub(in crate::paint) cell: f32,
 }
 
-impl Prose {
+impl InfoStyle {
     pub(in crate::paint) fn face(&self, look: &Look) -> Face {
         match look {
             Look::Strong => self.strong,
@@ -79,7 +79,7 @@ impl Prose {
 }
 
 /// Описание подсказки.
-const CARD: Prose = Prose {
+const CARD: InfoStyle = InfoStyle {
     body: Face::Body,
     strong: Face::Strong,
     code: Face::Mono,
@@ -214,7 +214,7 @@ impl Painter {
         let away = ((AWAY * scale) as i32, MARGIN * scale);
         let rect = crate::paint::kit::anchor(scale, at, (width, height), canvas.area, away);
         let Rect { left, top, .. } = rect;
-        self.float(canvas, scale, rect, Lift::Low);
+        self.float(canvas, scale, rect, Elevation::Low);
         self.hit(canvas, rect, Target::Info, Role::Area);
         let mut y = top;
         let x = left + pad_x;
@@ -247,7 +247,7 @@ impl Painter {
                 Part::Code(code) => {
                     // Код - во всю ширину карточки (`pc-hovercard-code`), у края карточки
                     // скруглён по ней.
-                    let radius = Lift::Low.radius() * scale;
+                    let radius = Elevation::Low.radius() * scale;
                     let edges = (left, rect.right());
                     canvas.round(edges, part_top, part_height, radius, theme.inset);
                     let corner = (radius.ceil() as usize).min(part_height / 2);
@@ -275,7 +275,7 @@ impl Painter {
                     }
                 }
                 Part::Doc(lines) => {
-                    let ink = Ink {
+                    let ink = InfoColors {
                         plain: theme.muted,
                         strong: theme.text,
                         fill: self.on_raised(crate::paint::FILL_ACTIVE),
@@ -301,7 +301,7 @@ impl Painter {
         scale: f32,
         piece: &Piece,
         at: (f32, i32, usize),
-        (prose, ink): (Prose, Ink),
+        (prose, ink): (InfoStyle, InfoColors),
         doc: Option<usize>,
     ) {
         let theme = self.theme;

@@ -42,7 +42,7 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
             .filter(|&index| app.language(index).is_some())
             .all(|index| {
                 let path = app.tabs[index].buffer().path();
-                (app.lang.known(path)).is_some_and(|known| known.plain.is_some())
+                (app.lang.text_facts(path)).is_some_and(|known| known.plain.is_some())
             })
     };
     while !tree_ready(app) || !colored(app) {
@@ -95,7 +95,7 @@ fn screenshot() {
             .push(Editor::new(Buffer::open(&root.join(name)).unwrap()));
         app.text_changed(app.tabs.len() - 1);
     }
-    app.carry(TABS.len() - 1, Some(true));
+    app.move_tab_to_other_pane(TABS.len() - 1, Some(true));
     let shown = app.tabs.index_of(&root.join(TABS[0])).unwrap();
     app.switch_tab(shown);
     let buffer = app.tabs[shown].buffer();
@@ -108,7 +108,7 @@ fn screenshot() {
         .unwrap();
     app.apply_silently(
         Command::Scroll(load as f64 - 6.0),
-        crate::editor::commands::Follow::Stay,
+        crate::editor::commands::ScrollAfter::Stay,
     );
     let place = Command::Place {
         cursor: Cursor {
@@ -117,7 +117,7 @@ fn screenshot() {
         },
         select: false,
     };
-    app.apply_silently(place, crate::editor::commands::Follow::Stay);
+    app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
     settle(&mut app, &events, &dirs);
     let (pixels, _) = frame(&mut app);
     let out = root.join("docs/screenshot.png");

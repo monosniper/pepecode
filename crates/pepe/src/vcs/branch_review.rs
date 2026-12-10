@@ -13,7 +13,7 @@ use crate::{
     vcs::git::{self, Review},
 };
 
-/// Шаги подготовки просмотра, по порядку: их номера приходят событием `Step`.
+/// Шаги подготовки просмотра, по порядку: их номера приходят событием `ReviewStep`.
 pub const STEPS: [&str; 5] = [
     t(Text::StepRepository),
     t(Text::StepMainBranch),
@@ -87,8 +87,8 @@ pub fn prepare(
     // Головы и основная ветка кладутся в ссылки просмотра: общие FETCH_HEAD и ссылка основной
     // ветки перезаписывались бы соседним просмотром между `fetch` и `merge-base`.
     let (head, base) = (
-        format!("refs/pepe/{}", slug(&name)),
-        format!("refs/pepe-base/{}", slug(&name)),
+        format!("refs/pepe/{}", safe_name(&name)),
+        format!("refs/pepe-base/{}", safe_name(&name)),
     );
     let mut fetch = vec![
         "fetch".to_owned(),
@@ -105,9 +105,9 @@ pub fn prepare(
     step(3);
     let place = cache
         .join("worktrees")
-        .join(slug(&repository.to_string_lossy()))
-        .join(slug(&name));
-    prune(&repository, &place);
+        .join(safe_name(&repository.to_string_lossy()))
+        .join(safe_name(&name));
+    prune_stale_reviews(&repository, &place);
     if place.join(".git").exists() {
         git::run(&place, &["checkout", "--detach", &head], NETWORK)?;
     } else {
@@ -129,7 +129,7 @@ pub fn prepare(
     if !repository.starts_with(&cache) {
         link_dependencies(&repository, &place);
     }
-    // Время обращения - время каталога: по нему `prune` находит забытые.
+    // Время обращения - время каталога: по нему `prune_stale_reviews` находит забытые.
     if let Ok(folder) = fs::File::open(&place) {
         let _ = folder.set_modified(SystemTime::now());
     }
@@ -186,7 +186,7 @@ fn find_dependencies(root: &Path, relative: &Path, depth: usize, found: &mut Vec
 
 /// Удаляет рабочие каталоги просмотра репозитория `repository` рядом с `place`, к которым не
 /// обращались дольше `STALE_VIEW`, вместе с их ссылками `refs/pepe/*` и `refs/pepe-base/*`.
-fn prune(repository: &Path, place: &Path) {
+fn prune_stale_reviews(repository: &Path, place: &Path) {
     let Some(folder) = place.parent() else {
         return;
     };
@@ -247,7 +247,7 @@ fn repository(root: Option<&Path>, review: &Review, cache: &Path) -> Result<Path
 
 /// Имя каталога или ссылки git из произвольной строки: всё, кроме латинских букв, цифр и
 /// дефиса, становится `_`; хвост из хеша строки отличает строки, давшие одно имя.
-fn slug(name: &str) -> String {
+fn safe_name(name: &str) -> String {
     let keep = |sign: char| sign.is_ascii_alphanumeric() || sign == '-';
     let plain: String = name
         .chars()
@@ -290,11 +290,13 @@ mod tests {
 
     #[test]
     fn slug_is_a_single_name_and_differs_for_different_sources() {
-        assert!(slug("/home/u/code/pepe").starts_with("home_u_code_pepe-"));
-        assert!(slug("../../etc").starts_with("etc-") && !slug("../../etc").contains('/'));
+        assert!(safe_name("/home/u/code/pepe").starts_with("home_u_code_pepe-"));
+        assert!(
+            safe_name("../../etc").starts_with("etc-") && !safe_name("../../etc").contains('/')
+        );
         // Строки, дающие одно имя, различает хвост.
-        assert_ne!(slug("feature/x"), slug("feature_x"));
-        assert_eq!(slug("feature/x"), slug("feature/x"));
-        assert!(!slug("ветка").contains('в'));
+        assert_ne!(safe_name("feature/x"), safe_name("feature_x"));
+        assert_eq!(safe_name("feature/x"), safe_name("feature/x"));
+        assert!(!safe_name("ветка").contains('в'));
     }
 }

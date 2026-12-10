@@ -278,7 +278,7 @@ mod tests {
             at(&mut painter, fixed, middle_x),
             Some(Target::Title(Button::Branch))
         );
-        let aim = painter.hits().aim((middle_x, middle));
+        let aim = painter.hits().pointer_hit((middle_x, middle));
         assert_eq!((aim.hot, aim.icon), (Target::Nothing, CursorIcon::Default));
         // Без ветки её кнопки нет.
         let alone = Heading {

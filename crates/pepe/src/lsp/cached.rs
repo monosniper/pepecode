@@ -51,7 +51,7 @@ pub fn document(params: &Value) -> Option<PathBuf> {
 impl Server {
     /// Ответ `message` на запрос: `true` - его показать. Ответ из кэша показывается всегда,
     /// свежий - если он отличается от показанного из кэша; ошибка после ответа из кэша - нет.
-    pub fn arrived(&mut self, message: &Value) -> bool {
+    pub fn should_show(&mut self, message: &Value) -> bool {
         if message.get(MARK).is_some() {
             return true;
         }
@@ -84,7 +84,7 @@ impl Server {
 
     /// Серверу уходит уведомление `method`: правка файла делает устаревшими ответы о нём и
     /// о проекте, как и закрытие правленного - сервер возвращается к тексту с диска.
-    pub(super) fn told(&mut self, method: &str, params: &Value) {
+    pub(super) fn notification_sent(&mut self, method: &str, params: &Value) {
         match (method, document(params)) {
             ("textDocument/didChange", Some(file)) => {
                 self.answers.changed(&file);
@@ -120,12 +120,12 @@ mod tests {
 
     /// Вопрос об использованиях места `from` показанного файла; номер вопроса и номер сервера.
     fn ask_usages(app: &mut crate::app::App, command: &crate::lsp::Program) -> (u64, u64) {
-        use crate::lsp::language_servers::{Asked, Places};
+        use crate::lsp::language_servers::{PendingRequest, Places};
         let from = pepe_core::Cursor { line: 1, column: 9 };
         app.define_at(Places::References, None, from);
         let service = app.lsp.service(command).unwrap();
         let mut asked = service.asked.iter();
-        let id = asked.find(|(_, asked)| matches!(asked, Asked::Places(..)));
+        let id = asked.find(|(_, asked)| matches!(asked, PendingRequest::Places(..)));
 
         (*id.unwrap().0, service.server.id)
     }
@@ -134,7 +134,7 @@ mod tests {
     fn cached(events: &std::sync::mpsc::Receiver<crate::app::Event>) -> Option<(u64, Value)> {
         use crate::app::{Event, LspEvent};
         events.try_iter().find_map(|event| match event {
-            Event::Lsp(LspEvent::Served(id, message)) if message.get(MARK).is_some() => {
+            Event::Lsp(LspEvent::Reply(id, message)) if message.get(MARK).is_some() => {
                 Some((id, message))
             }
             _ => None,
@@ -151,7 +151,7 @@ mod tests {
             factor: 1.0,
             maximized: false,
         });
-        let abilities = crate::lsp::language_servers::Abilities::default();
+        let abilities = crate::lsp::language_servers::ServerCapabilities::default();
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
         let file = app.tabs[0].buffer().path().to_owned();
         let at = |line: usize| {
@@ -167,26 +167,26 @@ mod tests {
         };
         let (id, server) = ask_usages(&mut app, &command);
         assert!(cached(&events).is_none(), "первый вопрос ждёт сервер");
-        app.served(server, json!({"id": id, "result": [at(2), at(3)]}));
+        app.server_replied(server, json!({"id": id, "result": [at(2), at(3)]}));
         assert_eq!(lines(&app), [2, 3]);
         app.close_menu();
         // Тот же вопрос: список из кэша сразу, без ответа сервера.
         let (id, _) = ask_usages(&mut app, &command);
         let (server, message) = cached(&events).expect("ответ из кэша сразу");
-        app.served(server, message);
+        app.server_replied(server, message);
         assert_eq!(lines(&app), [2, 3]);
         app.chrome.menu_mut().unwrap().picked = 1;
         // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
-        app.served(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
+        app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert_eq!(lines(&app), [4, 2, 3]);
         assert_eq!(app.chrome.menu().unwrap().picked, 2);
         // Тот же свежий ответ ещё раз - список не трогается, закрытый не открывается.
         app.close_menu();
         let (id, _) = ask_usages(&mut app, &command);
         let (server, message) = cached(&events).unwrap();
-        app.served(server, message);
+        app.server_replied(server, message);
         app.close_menu();
-        app.served(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
+        app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert!(app.chrome.menu().is_none());
         // Правка файла: ответы о проекте устарели.
         app.tabs[0].apply(pepe_core::Command::Type(" ".into()));
@@ -197,10 +197,10 @@ mod tests {
     #[test]
     fn change_on_disk_drops_the_answers_about_the_project() {
         let (mut app, events) = crate::app::tests::with_tab("a.php", "<?php\nfunction f() {}\n");
-        let abilities = crate::lsp::language_servers::Abilities::default();
+        let abilities = crate::lsp::language_servers::ServerCapabilities::default();
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
         let (id, server) = ask_usages(&mut app, &command);
-        app.served(server, json!({"id": id, "result": []}));
+        app.server_replied(server, json!({"id": id, "result": []}));
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_some());
         let other = app.tabs[0].buffer().path().with_file_name("b.php");

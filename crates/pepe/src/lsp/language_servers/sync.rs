@@ -11,7 +11,7 @@ use crate::{lang::syntax::Language, lsp};
 
 /// Единицы позиции в строке, которыми считает сервер (`positionEncoding`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Units {
+pub(crate) enum PositionEncoding {
     Utf8,
     Utf16,
     Utf32,
@@ -24,23 +24,23 @@ const MOST_INSERTED: usize = 64 << 10;
 
 /// Единицы позиций, если сервер из ответа на `initialize` с возможностями `capabilities`
 /// принимает правки диапазонами (`textDocumentSync.change` = 2); `None` - только весь текст.
-pub(crate) fn incremental(capabilities: &Value) -> Option<Units> {
+pub(crate) fn incremental(capabilities: &Value) -> Option<PositionEncoding> {
     let sync = capabilities.get("textDocumentSync")?;
     let change = sync.as_u64().or_else(|| sync.get("change")?.as_u64())?;
     let encoding = capabilities.get("positionEncoding").and_then(Value::as_str);
     match (change, encoding.unwrap_or("utf-16")) {
-        (2, "utf-8") => Some(Units::Utf8),
-        (2, "utf-16") => Some(Units::Utf16),
-        (2, "utf-32") => Some(Units::Utf32),
+        (2, "utf-8") => Some(PositionEncoding::Utf8),
+        (2, "utf-16") => Some(PositionEncoding::Utf16),
+        (2, "utf-32") => Some(PositionEncoding::Utf32),
         _ => None,
     }
 }
 
-fn position(spot: Spot, units: Units) -> Value {
+fn position(spot: Spot, units: PositionEncoding) -> Value {
     let character = match units {
-        Units::Utf8 => spot.byte,
-        Units::Utf16 => spot.utf16,
-        Units::Utf32 => spot.chars,
+        PositionEncoding::Utf8 => spot.byte,
+        PositionEncoding::Utf16 => spot.utf16,
+        PositionEncoding::Utf32 => spot.chars,
     };
 
     json!({"line": spot.line, "character": character})
@@ -50,7 +50,7 @@ fn position(spot: Spot, units: Units) -> Value {
 /// в единицах `units`; `None` - при любом сомнении: сервер не принимает диапазоны, снимок не
 /// нынешний текст буфера, буфер не помнит правок (перечитан с диска) или их слишком много.
 fn ranged(
-    units: Option<Units>,
+    units: Option<PositionEncoding>,
     known: u64,
     text: &Snapshot,
     buffer: Option<&Buffer>,
@@ -72,7 +72,7 @@ fn ranged(
 
 /// Отправляет серверу текст файла `file` из снимка `text`: открывает файл у сервера или сообщает
 /// правку - диапазоном по правкам буфера `buffer`, если можно, иначе всем текстом.
-pub(crate) fn tell(
+pub(crate) fn send_text(
     service: &mut Service,
     file: PathBuf,
     language: Language,
@@ -118,7 +118,7 @@ mod tests {
     use pepe_core::{Command, Cursor, Editor};
 
     /// Текст `text` после правки `change` с позициями в единицах `units`.
-    fn applied(text: &str, change: &Value, units: Units) -> String {
+    fn applied(text: &str, change: &Value, units: PositionEncoding) -> String {
         let offset = |position: &Value| {
             let line = position["line"].as_u64().unwrap() as usize;
             let mut units_left = position["character"].as_u64().unwrap() as usize;
@@ -129,9 +129,9 @@ mod tests {
                     break;
                 }
                 units_left -= match units {
-                    Units::Utf8 => char.len_utf8(),
-                    Units::Utf16 => char.len_utf16(),
-                    Units::Utf32 => 1,
+                    PositionEncoding::Utf8 => char.len_utf8(),
+                    PositionEncoding::Utf16 => char.len_utf16(),
+                    PositionEncoding::Utf32 => 1,
                 };
                 at += char.len_utf8();
             }
@@ -162,7 +162,11 @@ mod tests {
             (at(3, 6), at(4, 0), "конец"),
             (at(0, 5), at(1, 3), "😀"),
         ];
-        for units in [Units::Utf8, Units::Utf16, Units::Utf32] {
+        for units in [
+            PositionEncoding::Utf8,
+            PositionEncoding::Utf16,
+            PositionEncoding::Utf32,
+        ] {
             for count in 1..=edits.len() {
                 let dir = crate::infra::util::TempDir::new("sync");
                 let path = dir.join("a.txt");
@@ -195,7 +199,7 @@ mod tests {
         editor.apply(Command::Type("б".into()));
         let buffer = editor.buffer();
         let now = buffer.snapshot();
-        let units = Some(Units::Utf16);
+        let units = Some(PositionEncoding::Utf16);
         assert!(ranged(units, known, &now, Some(buffer)).is_some());
         assert_eq!(ranged(None, known, &now, Some(buffer)), None);
         assert_eq!(ranged(units, known, &now, None), None);
@@ -217,11 +221,11 @@ mod tests {
         let caps = |sync: Value, encoding: Value| json!({"textDocumentSync": sync, "positionEncoding": encoding});
         assert_eq!(
             incremental(&caps(json!(2), Value::Null)),
-            Some(Units::Utf16)
+            Some(PositionEncoding::Utf16)
         );
         assert_eq!(
             incremental(&caps(json!({"change": 2}), json!("utf-8"))),
-            Some(Units::Utf8)
+            Some(PositionEncoding::Utf8)
         );
         assert_eq!(incremental(&caps(json!({"change": 1}), Value::Null)), None);
         assert_eq!(incremental(&caps(json!(2), json!("utf-7"))), None);

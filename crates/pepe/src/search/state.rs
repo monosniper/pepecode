@@ -9,9 +9,9 @@ use std::{
 
 use pepe_core::Cursor;
 
-use crate::editor::scroll::{List, Wheel};
+use crate::editor::scroll::{List, WheelInput};
 use crate::paint;
-use crate::search::prompt::{Aim, Ask, Hit, Prompt};
+use crate::search::prompt::{Hit, Prompt, PromptKind, RowTarget};
 use crate::text::{Phrase, Text, t};
 
 /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
@@ -51,7 +51,7 @@ pub(crate) struct Finder {
 
 impl Finder {
     /// Открыта строка ввода одного из видов `asks`.
-    pub(crate) fn asking(&self, asks: &[Ask]) -> bool {
+    pub(crate) fn asking(&self, asks: &[PromptKind]) -> bool {
         (self.prompt.as_ref()).is_some_and(|prompt| asks.contains(&prompt.ask))
     }
 
@@ -106,15 +106,15 @@ impl Finder {
 
     /// Открыто окошко поиска по проекту.
     pub(crate) fn grepping(&self) -> bool {
-        self.asking(&[Ask::Grep])
+        self.asking(&[PromptKind::Grep])
     }
     /// Открыт выбор ветки: список - в окошке под кнопкой ветки.
     pub(crate) fn branch_popup(&self) -> bool {
-        self.asking(&[Ask::Checkout, Ask::Branch])
+        self.asking(&[PromptKind::Checkout, PromptKind::Branch])
     }
     /// Открыт поиск файла по имени: его список - в окошке посреди редактора.
     pub(crate) fn listing_modal(&self) -> bool {
-        self.asking(&[Ask::File])
+        self.asking(&[PromptKind::File])
     }
 }
 
@@ -165,7 +165,9 @@ impl Finder {
         counter: (Option<usize>, usize),
         bad: Option<&'a str>,
     ) -> Option<paint::FindView<'a>> {
-        let prompt = self.prompt().filter(|prompt| prompt.ask == Ask::Find)?;
+        let prompt = self
+            .prompt()
+            .filter(|prompt| prompt.ask == PromptKind::Find)?;
         let counter =
             Some(counter).filter(|&(_, count)| count > 0 || !prompt.field.text.is_empty());
 
@@ -210,7 +212,12 @@ impl Finder {
     }
 
     /// Шаг доезда прокрутки списков найденного и поиска по проекту; `true` - доезд идёт.
-    pub(crate) fn glide_lists(&mut self, now: Instant, hits_page: usize, grep_page: usize) -> bool {
+    pub(crate) fn animate_list_scroll(
+        &mut self,
+        now: Instant,
+        hits_page: usize,
+        grep_page: usize,
+    ) -> bool {
         let hits = self.hits_scroll.step(self.hits.len(), hits_page, now);
         let entries = self.grep.entries().len();
 
@@ -218,12 +225,12 @@ impl Finder {
     }
 
     /// Колесо над списком найденного; `true` - список сдвинулся.
-    pub(crate) fn wheel_hits(&mut self, wheel: Wheel, now: Instant, page: usize) -> bool {
+    pub(crate) fn wheel_hits(&mut self, wheel: WheelInput, now: Instant, page: usize) -> bool {
         self.hits_scroll.wheel(wheel, now, self.hits.len(), page)
     }
 
     /// Колесо над окошком поиска по проекту; `true` - список сдвинулся.
-    pub(crate) fn wheel_grep(&mut self, wheel: Wheel, now: Instant, page: usize) -> bool {
+    pub(crate) fn wheel_grep(&mut self, wheel: WheelInput, now: Instant, page: usize) -> bool {
         let count = self.grep.entries().len();
         self.grep.scroll.wheel(wheel, now, count, page)
     }
@@ -253,7 +260,7 @@ impl Finder {
     /// Файлы переехали: строки найденного ведут к новым путям; `moved` - новый путь старого.
     pub(crate) fn hits_moved(&mut self, moved: impl Fn(&Path) -> Option<PathBuf>) {
         for hit in &mut self.hits {
-            if let Aim::File { path, .. } = &mut hit.aim
+            if let RowTarget::File { path, .. } = &mut hit.aim
                 && let Some(new) = moved(path)
             {
                 *path = new;

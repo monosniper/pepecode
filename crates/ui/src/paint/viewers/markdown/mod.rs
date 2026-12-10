@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc};
 use pepe_core::Editor;
 
 use crate::paint::{
-    Font, Laid, Link, Painter, Rect, Target, Zone, draw_slanted,
+    Font, LaidOutLines, Link, Painter, Rect, Target, Zone, draw_slanted,
     kit::{Area, Canvas, Role},
     shape_font,
 };
@@ -87,7 +87,7 @@ mod table;
 pub use select::MarkdownSpot;
 
 /// Кусок строки одного шрифта и вида с левым краем от начала строки.
-struct Piece {
+struct TextRun {
     text: String,
     kind: Type,
     style: Style,
@@ -101,7 +101,7 @@ struct Piece {
 
 /// Строка документа: куски, левый край, верх от начала документа и высота в пикселях.
 struct Line {
-    pieces: Vec<Piece>,
+    pieces: Vec<TextRun>,
     left: f32,
     top: f32,
     height: f32,
@@ -112,12 +112,12 @@ struct Line {
     start: usize,
     /// Что стоит в скопированном тексте перед строкой: пусто у переноса по ширине, `\n` у
     /// жёсткого переноса и следующего пункта, строки кода или таблицы, `\n\n` у нового блока.
-    joint: &'static str,
+    separator: &'static str,
 }
 
 /// Подложка под строками: блок кода, черта под строкой таблицы или линейка.
 #[derive(Clone, Copy, PartialEq)]
-enum Plate {
+enum BlockBackground {
     /// Блок кода на `inset` с кольцом.
     Pre,
     /// Строка таблицы: черта снизу, у шапки - заметнее.
@@ -138,15 +138,15 @@ pub(crate) struct Document {
     key: Option<(Arc<Vec<Block>>, usize, u32)>,
     lines: Vec<Line>,
     /// Подложки: вид, левый и правый край, верх и высота от начала документа.
-    plates: Vec<(Plate, f32, f32, f32, f32)>,
+    backgrounds: Vec<(BlockBackground, f32, f32, f32, f32)>,
     /// Куски строк, разложенные шейпером, когда строка впервые попала в окно.
-    shaped: Vec<Option<Vec<Laid>>>,
+    shaped: Vec<Option<Vec<LaidOutLines>>>,
     height: f32,
     /// Ширины слов по шрифту при масштабе `widths_scale`: живут между раскладками, правка
     /// документа меряет только новые слова.
     widths: HashMap<(Type, String), f32>,
     widths_scale: u32,
-    pictures: image::Scaled,
+    pictures: image::ScaledImages,
     /// Прокрутка документа и левый верхний угол области в окне на последнем кадре.
     shift: f32,
     origin: (f64, f64),
@@ -200,7 +200,7 @@ impl Painter {
         });
         if !same {
             let mut document = std::mem::take(&mut self.document);
-            lay(&mut document, &mut self.fonts, found, width as f32, scale);
+            lay_out_blocks(&mut document, &mut self.fonts, found, width as f32, scale);
             document.key = Some((Arc::clone(found), width, scale.to_bits()));
             document.shaped = (0..document.lines.len()).map(|_| None).collect();
             document.pictures.keep(found);
@@ -221,14 +221,14 @@ impl Painter {
         document.origin = (canvas.area.left as f64, canvas.area.top as f64);
         let at = |top: f32| (top - shift).round() as i32;
         let (mut texts, mut links) = (Vec::new(), Vec::new());
-        for index in 0..document.plates.len() {
-            let (plate, left, right, top, tall) = document.plates[index];
+        for index in 0..document.backgrounds.len() {
+            let (plate, left, right, top, tall) = document.backgrounds[index];
             let (y, tall_px) = (at(top), tall.round() as usize);
             if y + tall_px as i32 <= 0 || y >= height as i32 {
                 continue;
             }
             match plate {
-                Plate::Pre => {
+                BlockBackground::Pre => {
                     let radius = PRE_RADIUS * scale;
                     canvas.round((left, right), y, tall_px, radius, theme.hair);
                     let inner = (left + hair, right - hair);
@@ -236,12 +236,12 @@ impl Painter {
                     let rest = tall_px.saturating_sub(2 * ring);
                     canvas.round(inner, y + ring as i32, rest, radius - hair, theme.inset);
                 }
-                Plate::Row { head } => {
+                BlockBackground::Row { head } => {
                     let color = if head { theme.strong } else { theme.hair };
                     let below = y + tall_px as i32 - hair as i32;
                     canvas.fill(left, right, below, hair as usize, color);
                 }
-                Plate::Rule => {
+                BlockBackground::Rule => {
                     canvas.fill(
                         left,
                         right,
@@ -250,7 +250,7 @@ impl Painter {
                         theme.hair,
                     );
                 }
-                Plate::Picture(block) | Plate::Stand(block) => {
+                BlockBackground::Picture(block) | BlockBackground::Stand(block) => {
                     let rect = Rect {
                         left,
                         top: y,
@@ -387,7 +387,7 @@ fn type_of(kind: &Kind, style: Style) -> Type {
 }
 
 /// Раскладывает блоки по строкам документа шириной `width` пикселей.
-fn lay(
+fn lay_out_blocks(
     document: &mut Document,
     fonts: &mut cosmic_text::FontSystem,
     blocks: &[Block],
@@ -395,7 +395,7 @@ fn lay(
     scale: f32,
 ) {
     document.lines.clear();
-    document.plates.clear();
+    document.backgrounds.clear();
     let (left, right) = (PAD_LEFT * scale, width - PAD_RIGHT * scale);
     let mut top = PAD_TOP * scale;
     let mut index = 0;
@@ -432,7 +432,7 @@ fn lay(
                 top += above;
                 for code in text.trim_end_matches('\n').split('\n') {
                     document.lines.push(Line {
-                        pieces: vec![Piece {
+                        pieces: vec![TextRun {
                             text: code.to_owned(),
                             kind: Type::Pre,
                             style: Style::default(),
@@ -447,22 +447,24 @@ fn lay(
                         quoted: block.quoted,
                         block: index,
                         start: 0,
-                        joint: "\n",
+                        separator: "\n",
                     });
                     top += font.line;
                 }
                 top += above;
                 document
-                    .plates
-                    .push((Plate::Pre, start, right, first, top - first));
+                    .backgrounds
+                    .push((BlockBackground::Pre, start, right, first, top - first));
             }
             Kind::Image(image) => {
                 let place = (block, index, &**image);
-                top += image::lay(document, fonts, place, (start, right), top, scale);
+                top += image::lay_out_image(document, fonts, place, (start, right), top, scale);
             }
             Kind::Rule => {
                 let tall = RULE * scale;
-                document.plates.push((Plate::Rule, start, right, top, tall));
+                document
+                    .backgrounds
+                    .push((BlockBackground::Rule, start, right, top, tall));
                 top += tall;
             }
             kind => {
@@ -480,7 +482,7 @@ fn lay(
                         let size = document.width(fonts, Type::Prose, mark, scale);
                         pieces.insert(
                             0,
-                            Piece {
+                            TextRun {
                                 text: mark.clone(),
                                 kind: Type::Prose,
                                 style: Style::default(),
@@ -499,7 +501,7 @@ fn lay(
                         quoted: block.quoted,
                         block: index,
                         start: 0,
-                        joint,
+                        separator: joint,
                     });
                     top += height;
                 }
@@ -532,9 +534,9 @@ fn wrap(
     block: &Block,
     room: f32,
     scale: f32,
-) -> Vec<(Vec<Piece>, &'static str)> {
+) -> Vec<(Vec<TextRun>, &'static str)> {
     let pad = 2.0 * CODE_PAD * scale;
-    let mut lines: Vec<(Vec<Piece>, &'static str)> = vec![(Vec::new(), "")];
+    let mut lines: Vec<(Vec<TextRun>, &'static str)> = vec![(Vec::new(), "")];
     let mut x = 0.0;
     for run in &block.runs {
         let kind = type_of(&block.kind, run.style);
@@ -564,7 +566,7 @@ fn wrap(
                     {
                         last.text.push_str(word);
                     }
-                    _ => line.push(Piece {
+                    _ => line.push(TextRun {
                         text: word.to_owned(),
                         kind,
                         style: run.style,
@@ -622,9 +624,9 @@ mod tests {
         assert_eq!(
             painter
                 .document
-                .plates
+                .backgrounds
                 .iter()
-                .filter(|plate| plate.0 == Plate::Pre)
+                .filter(|plate| plate.0 == BlockBackground::Pre)
                 .count(),
             1
         );

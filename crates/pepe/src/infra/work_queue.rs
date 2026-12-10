@@ -7,14 +7,14 @@ use std::sync::{
     mpsc::{self, Receiver, Sender},
 };
 
-use crate::infra::proxy::Closed;
+use crate::infra::proxy::EventLoopClosed;
 
 /// Запускает рабочий поток `name` и отдаёт его очередь, см. `serve`. Паника дела начинает
 /// поток заново со следующей просьбы.
 pub fn worker<T: Send + 'static, J>(
     name: &str,
     mut merge: impl FnMut(Vec<T>) -> Vec<J> + Send + 'static,
-    mut work: impl FnMut(J) -> Result<(), Closed> + Send + 'static,
+    mut work: impl FnMut(J) -> Result<(), EventLoopClosed> + Send + 'static,
 ) -> Sender<T> {
     let (sender, queue) = mpsc::channel();
     crate::infra::guard::spawn_lasting(name, move || serve(&queue, &mut merge, &mut work));
@@ -23,11 +23,11 @@ pub fn worker<T: Send + 'static, J>(
 }
 
 /// Цикл рабочего потока: пачку накопившихся просьб сводит `merge`, дела делает `work`. Конец -
-/// очередь закрыта или `work` отдал `Closed` (итог некому принять).
+/// очередь закрыта или `work` отдал `EventLoopClosed` (итог некому принять).
 pub fn serve<T, J>(
     queue: &Receiver<T>,
     mut merge: impl FnMut(Vec<T>) -> Vec<J>,
-    mut work: impl FnMut(J) -> Result<(), Closed>,
+    mut work: impl FnMut(J) -> Result<(), EventLoopClosed>,
 ) {
     while let Ok(first) = queue.recv() {
         let all = std::iter::once(first).chain(queue.try_iter()).collect();
@@ -111,7 +111,7 @@ mod tests {
             |all| all,
             |ask| {
                 done.push(ask);
-                Err(Closed)
+                Err(EventLoopClosed)
             },
         );
         assert_eq!(done, [1]);

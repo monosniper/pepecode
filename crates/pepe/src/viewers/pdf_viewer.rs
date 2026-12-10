@@ -11,7 +11,7 @@ use winit::keyboard::Key;
 
 use crate::{app::App, editor::keys::scroll_lines};
 use crate::{
-    editor::scroll::{List, Wheel},
+    editor::scroll::{List, WheelInput},
     paint,
     viewers::{
         pdf::{self, Document, Job},
@@ -49,19 +49,23 @@ pub(crate) struct PdfView {
     /// Страница, за которой полоса последней подъехала.
     followed: Option<usize>,
     /// Раскладка страниц документа и миниатюр при последнем кадре.
-    pages_laid: Laid,
-    thumbs_laid: Laid,
+    pages_laid: PageLayout,
+    thumbs_laid: PageLayout,
 }
 
 /// Раскладка страниц для ширины и промежутка `key` (`pdf::layout`).
 #[derive(Default)]
-struct Laid {
+struct PageLayout {
     key: (usize, usize),
     placed: Arc<Vec<(usize, usize)>>,
 }
 
 /// Раскладка из `laid`, если она для `key`, иначе посчитанная заново.
-fn placed(laid: &Laid, pages: &[(f32, f32)], key: (usize, usize)) -> Arc<Vec<(usize, usize)>> {
+fn placed(
+    laid: &PageLayout,
+    pages: &[(f32, f32)],
+    key: (usize, usize),
+) -> Arc<Vec<(usize, usize)>> {
     match laid.key == key && !laid.placed.is_empty() {
         true => Arc::clone(&laid.placed),
         false => Arc::new(pdf::layout(pages, key.0, key.1)),
@@ -80,8 +84,8 @@ impl PdfView {
             thumb_width: 0,
             strip: List::default(),
             followed: None,
-            pages_laid: Laid::default(),
-            thumbs_laid: Laid::default(),
+            pages_laid: PageLayout::default(),
+            thumbs_laid: PageLayout::default(),
         }
     }
 
@@ -184,13 +188,13 @@ impl PdfView {
     }
 
     /// Запоминает раскладки для `frame`: следующие вызовы до смены размера их не считают.
-    fn lay(&mut self, frame: Frame) {
+    fn lay_out_pages(&mut self, frame: Frame) {
         let (pages, thumbs) = (self.pages(frame), self.thumbs_placed(frame));
-        self.pages_laid = Laid {
+        self.pages_laid = PageLayout {
             key: (frame.width, frame.gap),
             placed: pages,
         };
-        self.thumbs_laid = Laid {
+        self.thumbs_laid = PageLayout {
             key: (frame.thumb, frame.thumb_gap()),
             placed: thumbs,
         };
@@ -337,7 +341,7 @@ impl App {
         let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
             return false;
         };
-        if self.pdf_scroll(self.tabs.active(), PdfPart::Pages, Wheel::Push(lines)) {
+        if self.pdf_scroll(self.tabs.active(), PdfPart::Pages, WheelInput::Push(lines)) {
             self.redraw();
         }
 
@@ -354,7 +358,7 @@ impl App {
     }
 
     /// Листает часть `part` PDF показанной вкладки `tab`; `true` - нужен кадр.
-    pub(crate) fn pdf_scroll(&mut self, tab: usize, part: PdfPart, wheel: Wheel) -> bool {
+    pub(crate) fn pdf_scroll(&mut self, tab: usize, part: PdfPart, wheel: WheelInput) -> bool {
         let Some(frame) = self.pdf_frame_at(tab) else {
             return false;
         };
@@ -380,7 +384,7 @@ impl App {
 
     /// Нажатие на миниатюру: документ встаёт на начало её страницы. `true` - нажатие ей.
     pub(crate) fn thumb_click(&mut self) -> bool {
-        let crate::paint::Target::Thumb(page) = self.mouse.hot() else {
+        let crate::paint::Target::Thumb(page) = self.mouse.hovered_target() else {
             return false;
         };
         let Some(frame) = self.pdf_frame() else {
@@ -417,7 +421,7 @@ impl App {
         else {
             return false;
         };
-        view.lay(frame);
+        view.lay_out_pages(frame);
         let (gliding, mut wanted) = view.step_pages(frame, now);
         let (strip_gliding, thumbs) = view.step_strip(frame, now);
         wanted.extend(thumbs);

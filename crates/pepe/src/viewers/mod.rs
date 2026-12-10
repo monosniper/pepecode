@@ -23,7 +23,7 @@ use std::{
     time::Instant,
 };
 
-use crate::text::{Counted, Phrase, Text, t};
+use crate::text::{CountNoun, Phrase, Text, t};
 use crate::{
     app::App,
     viewers::{archive_viewer::ArchiveView, pdf_viewer::PdfView},
@@ -84,7 +84,7 @@ pub(crate) fn zoom_in(picture: &Picture, zoom: Option<Zoom>, room: (usize, usize
 /// Подписи полосы над просмотром.
 pub(crate) struct BarTexts {
     pub(crate) name: String,
-    pub(crate) facts: Vec<String>,
+    pub(crate) details: Vec<String>,
     pub(crate) aside: String,
     pub(crate) actions: Vec<(BarButton, Icon, &'static str)>,
 }
@@ -187,7 +187,7 @@ impl Viewers {
     /// Картинка файла `path` декодирована. Она приходит раньше вкладки и лежит в `views`
     /// по пути; отрисовка находит её по пути показанной вкладки. Ошибка - текст для строки
     /// статуса.
-    pub(crate) fn pictured(
+    pub(crate) fn picture_decoded(
         &mut self,
         path: PathBuf,
         pictured: Result<Picture, String>,
@@ -278,7 +278,7 @@ impl App {
     }
 
     /// Пилюля сведений о картинке или кадре видео `path`: размер, формат, кадры, объём.
-    pub(crate) fn pill_of(&self, path: &Path) -> Option<String> {
+    pub(crate) fn info_pill(&self, path: &Path) -> Option<String> {
         let view = self.viewers.picture(path)?;
         let picture = &view.picture;
         let mut facts = vec![format!("{} × {}", picture.width, picture.height)];
@@ -288,7 +288,7 @@ impl App {
         }
         let frames = picture.frames.len();
         if frames > 1 {
-            facts.push(Phrase::Count(Counted::Frames, frames).to_string());
+            facts.push(Phrase::Count(CountNoun::Frames, frames).to_string());
         }
         facts.extend(self.bytes_of(path));
         facts.retain(|fact| !fact.is_empty());
@@ -305,7 +305,7 @@ impl App {
         let mut aside = String::new();
         if let Some(view) = self.viewers.pdf(path) {
             let count = view.document.pages.len();
-            facts.push(Phrase::Count(Counted::Pages, count).to_string());
+            facts.push(Phrase::Count(CountNoun::Pages, count).to_string());
             facts.extend(self.bytes_of(path));
             aside = Phrase::PageOf {
                 page: view.current + 1,
@@ -320,7 +320,7 @@ impl App {
 
         BarTexts {
             name,
-            facts,
+            details: facts,
             aside,
             actions,
         }
@@ -329,7 +329,7 @@ impl App {
     /// Нажатие на кнопку полосы над просмотром: у видео - внешний плеер. `true` - нажатие
     /// досталось кнопке.
     pub(crate) fn bar_click(&mut self) -> bool {
-        self.mouse.hot() == paint::Target::Bar(BarButton::Player) && self.play_shown()
+        self.mouse.hovered_target() == paint::Target::Bar(BarButton::Player) && self.play_shown()
     }
 
     /// Открывает видео показанной вкладки внешним плеером: кнопка на кадре и кнопка полосы.
@@ -373,8 +373,8 @@ impl App {
     /// Событие просмотрщиков: картинки, видео, PDF, архивы.
     pub(crate) fn on_view(&mut self, event: ViewEvent) {
         match event {
-            ViewEvent::Pictured(path, pictured) => {
-                let failure = self.viewers.pictured(path, pictured);
+            ViewEvent::PictureDecoded(path, pictured) => {
+                let failure = self.viewers.picture_decoded(path, pictured);
                 self.report(failure);
             }
             ViewEvent::PdfOpened(path, opened) => {
@@ -461,7 +461,7 @@ mod tests {
         assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
         // Нетекстовый файл без вида - формат и размер по отметке диска.
         let font = PathBuf::from("/fonts/a.woff2");
-        app.file_ops.stamped(font.clone(), Some((None, 15_872)));
+        app.file_ops.stamp_read(font.clone(), Some((None, 15_872)));
         let binary = app.notice_of(&font).unwrap();
         assert_eq!(
             (binary.title.as_str(), binary.detail.as_str()),

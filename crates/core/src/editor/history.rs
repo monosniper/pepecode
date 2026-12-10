@@ -68,7 +68,7 @@ impl Editor {
         while let Some(edit) = self.redo.pop_if(|edit| !redone || edit.joined) {
             let end = edit.at + edit.removed.chars().count();
             self.buffer.replace(edit.at..end, &edit.inserted);
-            self.settle(edit.at + edit.inserted.chars().count());
+            self.collapse_to(edit.at + edit.inserted.chars().count());
             self.others.clear();
             self.undo.push(edit);
             redone = true;
@@ -93,7 +93,7 @@ impl Editor {
     }
 
     /// Было ли у этого текста состояние `state`: исходное или после одной из правок в стопках.
-    pub(super) fn knows(&self, state: u64) -> bool {
+    pub(super) fn has_state(&self, state: u64) -> bool {
         state == 0 || (self.undo.iter().chain(&self.redo)).any(|edit| edit.id == state)
     }
 }

@@ -12,7 +12,7 @@ use crate::paint::{
     Face, Painter, Rect,
     editor::layout::SPACE,
     files::tree::GAP,
-    kit::{Area, Canvas, Icon, Lift, Role, Size, Target, Tip},
+    kit::{Area, Canvas, Elevation, Icon, Role, Size, Target, Tip},
 };
 
 /// Отступ над верхним рядом вкладок.
@@ -180,9 +180,9 @@ impl Painter {
             width,
             height: tab,
         };
-        self.shadow(canvas, scale, place, Lift::Low);
+        self.shadow(canvas, scale, place, Elevation::Low);
         let span = (place.left, place.right());
-        let radius = Lift::Low.radius() * scale;
+        let radius = Elevation::Low.radius() * scale;
         canvas.round(span, place.top, tab, radius, theme.background);
         let line = (place.left, place.right(), place.top);
         self.tab_label(
@@ -260,9 +260,9 @@ impl Painter {
             color,
         );
         // Имя файла с замечаниями подчёркнуто волной.
-        if let Some(color) = self.wave_color(editor.buffer().path(), false) {
+        if let Some(color) = self.squiggle_color(editor.buffer().path(), false) {
             let bottom = text_top + Face::Body.line(scale) as i32;
-            crate::paint::wave(canvas, text_left, text_left + named, bottom, scale, color);
+            crate::paint::squiggle(canvas, text_left, text_left + named, bottom, scale, color);
         }
     }
 
@@ -357,7 +357,7 @@ impl Painter {
             let path = editor.buffer().path();
             let color = if marked.contains(path) {
                 theme.modified
-            } else if pepe_core::foreign(path, root) {
+            } else if pepe_core::is_outside_project(path, root) {
                 crate::paint::blend(color, theme.foreign, 170)
             } else {
                 color

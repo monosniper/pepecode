@@ -43,7 +43,7 @@ impl App {
                 origin: (0.0, 0.0),
             });
         }
-        let known = self.lang.known(path)?;
+        let known = self.lang.text_facts(path)?;
         let Some(Preview::Svg(svg)) = &known.preview else {
             return None;
         };
@@ -154,7 +154,7 @@ impl App {
     /// `true` - нажатие досталось картинке.
     pub(crate) fn picture_press(&mut self) -> bool {
         let middle = self.middle();
-        match self.mouse.hot() {
+        match self.mouse.hovered_target() {
             Target::Play => return self.play_shown(),
             Target::Zoom(ZoomButton::Out) => self.zoom_by(1.0 / STEP, middle),
             Target::Zoom(ZoomButton::Toggle) => self.zoom_toggle(),
@@ -162,7 +162,7 @@ impl App {
             Target::Zoom(ZoomButton::Fit) => self.zoom_fit(),
             Target::Picture => {
                 self.mouse.start_panning();
-                self.aim();
+                self.update_cursor_icon();
             }
             _ => return false,
         }

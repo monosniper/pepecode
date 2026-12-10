@@ -52,7 +52,13 @@ impl Painter {
     /// когда полоса прокрутки скрыта.
     /// В карте попаданий: отметки - `Target::Mark` (роль `Marker`, подсказка - замечание), полоса -
     /// `Target::Scrollbar` (`Scrollbar`).
-    pub fn marks(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, decor: &Decor) {
+    pub fn marks(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        editor: &Editor,
+        decor: &TextDecorations,
+    ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
         let right = width as f32;

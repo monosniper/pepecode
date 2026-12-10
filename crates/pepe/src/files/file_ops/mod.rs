@@ -11,10 +11,10 @@ use crate::{
     app::{App, Event},
     files::{
         file_moves::Transfer,
-        file_undo::{Ran, Step, about},
+        file_undo::{Step, UndoOutcome, about},
         save::Stamp,
     },
-    search::prompt::Ask,
+    search::prompt::PromptKind,
 };
 use crate::{
     chrome::settings,
@@ -26,27 +26,27 @@ mod naming;
 pub(crate) use naming::tree_edit;
 
 /// Что сделано с файлом или каталогом на диске.
-pub enum Filed {
+pub enum FileOpResult {
     /// Создан файл или каталог (`true`); шаги отмены.
-    Made(PathBuf, bool, Vec<Step>),
+    Created(PathBuf, bool, Vec<Step>),
     /// Места назначения переноса или копирования проверены.
-    Checked(Transfer),
+    DestinationsChecked(Transfer),
     /// Перенесено или скопировано (`copy`): пары прежнего и нового пути, отказы.
-    Carried {
+    Transferred {
         copy: bool,
         pairs: Vec<(PathBuf, PathBuf)>,
         failed: Vec<String>,
         undo: Vec<Step>,
     },
     /// Убран в корзину; шаги отмены.
-    Gone(PathBuf, Vec<Step>),
+    Trashed(PathBuf, Vec<Step>),
     /// Отмена или повтор сделаны.
-    Undone(Ran),
+    Undone(UndoOutcome),
 }
 
 impl App {
     /// Окно получило фокус: каталоги дерева и открытые файлы сверяются с диском. Так в редактор
-    /// попадает сделанное вне его: в терминале, другой программой, агентом.
+    /// попадает сделанное вне его: в терминале или другой программой.
     pub(crate) fn sync(&mut self) {
         if self.files.has_project() {
             let open = self.files.tree.nodes().iter().filter(|node| node.open);
@@ -94,7 +94,7 @@ impl App {
         if !buffer.is_supported() {
             let name = buffer.path().display();
 
-            return self.say(Phrase::NoLongerText(&name).to_string());
+            return self.show_notice(Phrase::NoLongerText(&name).to_string());
         }
         log!("перечитан с диска {}", buffer.path().display());
         self.tabs[index].apply(Command::Reload(buffer));
@@ -105,7 +105,7 @@ impl App {
         }
         if index == self.tabs.active() {
             // Вхождения поиска относились к прежнему тексту.
-            if self.find.asking(&[Ask::Find]) {
+            if self.find.asking(&[PromptKind::Find]) {
                 self.dismiss();
             }
             self.painter.forget_rows();
@@ -131,7 +131,7 @@ impl App {
             .iter()
             .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(&path));
         if dirty {
-            return self.say(Phrase::UnsavedIn(&name).to_string());
+            return self.show_notice(Phrase::UnsavedIn(&name).to_string());
         }
         self.ask_trash(path, dir);
     }
@@ -144,20 +144,23 @@ impl App {
                 path: path.clone(),
                 uri,
             });
-            Ok(Filed::Gone(path, undo.into_iter().collect()))
+            Ok(FileOpResult::Trashed(path, undo.into_iter().collect()))
         });
     }
 
-    /// Выполняет работу с диском в фоновом потоке; итог приходит событием `Filed`.
-    pub(crate) fn file(&mut self, work: impl FnOnce() -> Result<Filed, String> + Send + 'static) {
+    /// Выполняет работу с диском в фоновом потоке; итог приходит событием `FileOp`.
+    pub(crate) fn file(
+        &mut self,
+        work: impl FnOnce() -> Result<FileOpResult, String> + Send + 'static,
+    ) {
         let proxy = self.proxy.clone();
-        proxy.spawn(move || Event::File(FileEvent::Filed(work())));
+        proxy.spawn(move || Event::File(FileEvent::FileOp(work())));
         self.redraw();
     }
 
     /// Читает заново ближайший показанный в дереве каталог над `path`: после создания,
     /// переименования или удаления. Новые промежуточные каталоги лежат под ним.
-    fn relist(&mut self, path: &Path) {
+    fn reread_parent_dir(&mut self, path: &Path) {
         let root = self.files.tree.root();
         let shown = |dir: &Path| {
             dir == root
@@ -172,9 +175,9 @@ impl App {
     }
 
     /// Работа с диском завершена: дерево и вкладки приводятся к новому состоянию диска.
-    pub(crate) fn filed(&mut self, filed: Filed) {
+    pub(crate) fn file_op_done(&mut self, filed: FileOpResult) {
         match filed {
-            Filed::Made(path, dir, undo) => {
+            FileOpResult::Created(path, dir, undo) => {
                 log!("создан {}", path.display());
                 let what = Phrase::Act {
                     act: Text::ActCreating,
@@ -183,14 +186,14 @@ impl App {
                 .to_string();
                 self.file_ops.history.record(what, undo);
                 self.close_name();
-                self.relist(&path);
+                self.reread_parent_dir(&path);
                 self.files.tree.choose(path.clone());
                 if !dir {
                     self.go(path, None);
                 }
             }
-            Filed::Checked(transfer) => self.proceed(transfer),
-            Filed::Carried {
+            FileOpResult::DestinationsChecked(transfer) => self.proceed(transfer),
+            FileOpResult::Transferred {
                 copy,
                 pairs,
                 failed,
@@ -210,13 +213,13 @@ impl App {
                         false => {
                             log!("перенесён {} в {}", old.display(), new.display());
                             self.follow_move(old, new);
-                            self.relist(old);
+                            self.reread_parent_dir(old);
                         }
                     }
-                    self.relist(new);
+                    self.reread_parent_dir(new);
                 }
                 // Открытый поиск файла по имени ищет уже среди новых путей.
-                if !pairs.is_empty() && self.find.asking(&[Ask::File]) {
+                if !pairs.is_empty() && self.find.asking(&[PromptKind::File]) {
                     self.index();
                 }
                 self.files
@@ -227,8 +230,8 @@ impl App {
                     false => self.refused(failed.join("; ")),
                 }
             }
-            Filed::Undone(ran) => self.undone(ran),
-            Filed::Gone(path, undo) => {
+            FileOpResult::Undone(ran) => self.undone(ran),
+            FileOpResult::Trashed(path, undo) => {
                 log!("убран в корзину {}", path.display());
                 let what = Phrase::Act {
                     act: Text::ActDeleting,
@@ -248,7 +251,7 @@ impl App {
                 if !doomed.is_empty() {
                     self.drop_tabs(&doomed);
                 }
-                self.relist(&path);
+                self.reread_parent_dir(&path);
             }
         }
         self.redraw();
@@ -284,7 +287,7 @@ impl App {
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
             // заново из `text_changed`.
             self.lang.forget_checked_file(&path);
-            self.remerge(&path);
+            self.remap_problems(&path);
             self.tabs[index].apply(Command::Retarget(moved));
             self.text_changed(index);
             self.blame(index);
@@ -295,16 +298,16 @@ impl App {
     /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
     pub(crate) fn saved(
         &mut self,
-        saved: Vec<(PathBuf, Result<u64, crate::files::save::Refused>)>,
+        saved: Vec<(PathBuf, Result<u64, crate::files::save::SaveError>)>,
     ) -> Option<String> {
         let (written, asked, failure) = crate::chrome::status::tally(saved);
         // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх;
         // знака нет в кодировке файла: вопрос, сохранить ли в UTF-8.
         for (path, refused) in asked {
             match refused {
-                crate::files::save::Refused::Unencodable(sign) => self.unencodable(path, sign),
+                crate::files::save::SaveError::Unencodable(sign) => self.unencodable(path, sign),
                 _ => {
-                    let changed = crate::files::disk_changes::Disk::Changed;
+                    let changed = crate::files::disk_changes::DiskChange::Changed;
                     self.file_ops.disk.insert(path, changed);
                 }
             }
@@ -340,7 +343,7 @@ impl App {
 
 impl crate::files::FileOps {
     /// Отметка диска файла `path` прочитана; `None` - файла нет.
-    pub(crate) fn stamped(&mut self, path: PathBuf, stamp: Option<Stamp>) {
+    pub(crate) fn stamp_read(&mut self, path: PathBuf, stamp: Option<Stamp>) {
         match stamp {
             Some(stamp) => self.stamps.insert(path, stamp),
             None => self.stamps.remove(&path),
@@ -370,7 +373,11 @@ mod tests {
     fn made_file_opens_and_takes_the_keys_from_the_tree() {
         let mut app = project();
         app.files.browsing = true;
-        app.filed(Filed::Made(PathBuf::from("/p/new.rs"), false, Vec::new()));
+        app.file_op_done(FileOpResult::Created(
+            PathBuf::from("/p/new.rs"),
+            false,
+            Vec::new(),
+        ));
         assert!(!app.files.browsing);
     }
 
@@ -381,8 +388,8 @@ mod tests {
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.file_ops.stamps.insert(path.clone(), (None, 7));
-        app.lang.known_entry(path.clone());
-        app.filed(Filed::Carried {
+        app.lang.text_facts_entry(path.clone());
+        app.file_op_done(FileOpResult::Transferred {
             copy: false,
             pairs: vec![(old, new.clone())],
             failed: Vec::new(),
@@ -392,7 +399,7 @@ mod tests {
         assert_eq!(app.tabs[0].buffer().path(), moved);
         assert_eq!(app.file_ops.stamps.get(&moved), Some(&(None, 7)));
         assert!(!app.file_ops.stamps.contains_key(&path));
-        assert!(app.lang.known(&path).is_none());
+        assert!(app.lang.text_facts(&path).is_none());
     }
 
     #[test]
@@ -407,7 +414,7 @@ mod tests {
         edited.apply(Command::Insert("b".into()));
         assert!(edited.is_dirty());
         app.tabs.push(edited);
-        app.filed(Filed::Gone(dir.to_path_buf(), Vec::new()));
+        app.file_op_done(FileOpResult::Trashed(dir.to_path_buf(), Vec::new()));
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.tabs[0].buffer().path(), other);
     }

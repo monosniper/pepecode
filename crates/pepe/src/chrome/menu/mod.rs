@@ -51,7 +51,7 @@ pub(crate) enum Kind {
     },
     /// Действия импорта на выбор и место, о котором их спросили.
     Imports(
-        crate::lang::imports::Asking,
+        crate::lang::imports::ImportsQuery,
         Vec<crate::lang::imports::Import>,
     ),
 }
@@ -258,7 +258,7 @@ impl Menu {
                     }
                     .to_string(),
                 };
-                paint::Look::Places {
+                paint::PopupKind::Places {
                     title: &title,
                     name,
                     typed: &self.filter,
@@ -269,9 +269,9 @@ impl Menu {
             }
             Kind::Completion(completing) => {
                 summary = completing.summary();
-                paint::Look::Completion { summary: &summary }
+                paint::PopupKind::Completion { summary: &summary }
             }
-            _ => paint::Look::Menu { tall: self.tall },
+            _ => paint::PopupKind::Menu { tall: self.tall },
         };
         let view = paint::PopupView {
             at: self.at,
@@ -288,7 +288,7 @@ impl Menu {
 impl App {
     /// Место открытого списка под указателем.
     pub(crate) fn menu_spot(&self) -> Option<paint::PopupSpot> {
-        match self.mouse.hot() {
+        match self.mouse.hovered_target() {
             paint::Target::Popup(spot) if self.chrome.menu.is_some() => Some(spot),
             _ => None,
         }
@@ -448,13 +448,17 @@ impl App {
     fn drop_menu(&mut self, cancel: bool) -> Option<Menu> {
         let menu = self.chrome.menu.take()?;
         let opened = match menu.completing() {
-            true => crate::chrome::toggle_buttons::Opened::Completion,
-            false => crate::chrome::toggle_buttons::Opened::Menu,
+            true => crate::chrome::toggle_buttons::OpenOverlay::Completion,
+            false => crate::chrome::toggle_buttons::OpenOverlay::Menu,
         };
         self.chrome.forget_opener(opened);
         if cancel && menu.completing() {
-            self.lsp
-                .cancel(|asked| matches!(asked, crate::lsp::language_servers::Asked::Complete(..)));
+            self.lsp.cancel(|asked| {
+                matches!(
+                    asked,
+                    crate::lsp::language_servers::PendingRequest::Complete(..)
+                )
+            });
         }
 
         Some(menu)

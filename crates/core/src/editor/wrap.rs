@@ -15,7 +15,7 @@ const EXTRA: usize = 2;
 /// и начала её рядов продолжения, по порядку строк; `before` - число рядов продолжения строк
 /// до каждой из них, с итогом в конце.
 #[derive(Default)]
-pub(super) struct Wraps {
+pub(super) struct LineWraps {
     pub(super) width: usize,
     /// Номер текста, по которому посчитаны разрывы.
     revision: u64,
@@ -23,7 +23,7 @@ pub(super) struct Wraps {
     before: Vec<usize>,
 }
 
-impl Wraps {
+impl LineWraps {
     /// Начала рядов продолжения строки `line`.
     pub(super) fn breaks(&self, line: usize) -> &[usize] {
         (self.lines.binary_search_by_key(&line, |entry| entry.0))
@@ -61,7 +61,7 @@ fn blank(sign: char) -> bool {
 }
 
 /// Строка без завершающего перевода строки.
-fn bare(line: RopeSlice) -> RopeSlice {
+fn without_newline(line: RopeSlice) -> RopeSlice {
     let mut len = line.len_chars();
     while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
         len -= 1;
@@ -72,7 +72,7 @@ fn bare(line: RopeSlice) -> RopeSlice {
 
 /// Отступ рядов продолжения строки `line` в ячейках при ширине `width`: отступ строки и ещё
 /// `EXTRA`, но не больше половины ширины.
-fn lead(line: RopeSlice, width: usize) -> usize {
+fn continuation_indent(line: RopeSlice, width: usize) -> usize {
     let own = (line.chars())
         .take_while(|&sign| blank(sign))
         .fold(0, |cell, sign| step(sign, cell));
@@ -85,7 +85,7 @@ fn lead(line: RopeSlice, width: usize) -> usize {
 /// на символе, который не поместился. Пробел, не поместившийся в ряд, остаётся в его конце.
 fn breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<usize>) {
     if !inlays.is_empty() {
-        return cell_breaks(line, (width, lead(line, width)), inlays, out);
+        return cell_breaks(line, (width, continuation_indent(line, width)), inlays, out);
     }
     let len = line.len_chars();
     // Короткая строка без табов не переносится: её не нужно проходить по символам.
@@ -104,7 +104,7 @@ fn breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<usize>)
             }
         };
     }
-    cell_breaks(line, (width, lead(line, width)), &[], out);
+    cell_breaks(line, (width, continuation_indent(line, width)), &[], out);
 }
 
 /// Ячеек от символа `range.start` строки `line` до символа `range.end` с подсказками `inlays`.
@@ -225,8 +225,8 @@ impl Editor {
     }
 
     /// Отступ рядов продолжения строки `line` в ячейках.
-    pub fn lead(&self, line: usize) -> usize {
-        lead(self.buffer.content(line), self.wraps.width)
+    pub fn continuation_indent(&self, line: usize) -> usize {
+        continuation_indent(self.buffer.content(line), self.wraps.width)
     }
 
     /// Верх области просмотра местом текста: начало первого видимого ряда и доля ряда,
@@ -261,7 +261,7 @@ impl Editor {
             piece => {
                 let start = self.breaks(cursor.line)[piece - 1];
 
-                cursor.column - start + self.lead(cursor.line)
+                cursor.column - start + self.continuation_indent(cursor.line)
             }
         }
     }
@@ -274,7 +274,7 @@ impl Editor {
         let piece = piece.min(breaks.len());
         let (start, lead) = match piece {
             0 => (0, 0),
-            piece => (breaks[piece - 1], self.lead(line)),
+            piece => (breaks[piece - 1], self.continuation_indent(line)),
         };
         let end = breaks.get(piece).map_or(self.len(line), |&at| at - 1);
 
@@ -331,7 +331,12 @@ impl Editor {
             let mut finish = |line: usize, begin: usize, len: usize, tab: bool| {
                 let own = on_line(inlays, line);
                 if len > width || (tab && len * TAB_WIDTH > width) || !own.is_empty() {
-                    breaks(bare(text.slice(begin..begin + len)), width, own, &mut found);
+                    breaks(
+                        without_newline(text.slice(begin..begin + len)),
+                        width,
+                        own,
+                        &mut found,
+                    );
                 }
                 if !found.is_empty() {
                     let breaks = std::mem::take(&mut found).into_boxed_slice();
@@ -481,7 +486,7 @@ mod tests {
             }
             let width = 3 + (seed >> 40) % 12;
             let rope = ropey::Rope::from_str(&text);
-            let lead = (width, lead(rope.slice(..), width));
+            let lead = (width, continuation_indent(rope.slice(..), width));
             let (mut plain, mut cells) = (Vec::new(), Vec::new());
             plain_breaks(text.as_bytes(), |&byte| byte == b' ', lead, &mut plain);
             cell_breaks(rope.slice(..), lead, &[], &mut cells);
@@ -492,8 +497,8 @@ mod tests {
     #[test]
     fn continuation_is_indented_by_the_line_and_a_little_more() {
         let rope = ropey::Rope::from_str("\t  x");
-        assert_eq!(lead(rope.slice(..), 40), 8);
-        assert_eq!(lead(rope.slice(..), 10), 5);
+        assert_eq!(continuation_indent(rope.slice(..), 40), 8);
+        assert_eq!(continuation_indent(rope.slice(..), 10), 5);
     }
 
     fn wrapped(text: &str, width: usize) -> Editor {

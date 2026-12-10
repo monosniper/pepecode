@@ -1,6 +1,6 @@
 //! Таблица в предпросмотре Markdown: колонки по самой широкой ячейке, строка на строку таблицы.
 
-use super::{CELL_PAD, Document, Line, Piece, Plate, ROW, type_of};
+use super::{BlockBackground, CELL_PAD, Document, Line, ROW, TextRun, type_of};
 use crate::markdown::{Block, CELL, Kind, Run};
 
 /// Раскладывает строки таблицы `rows` (первая - блок `first`) между краями `edges` с верха `top`: колонки по самой
@@ -55,7 +55,7 @@ pub(super) fn table(
             let mut at = x;
             for (part, (text, run)) in cell.iter().enumerate() {
                 let kind = type_of(&block.kind, run.style);
-                pieces.push(Piece {
+                pieces.push(TextRun {
                     text: (*text).to_owned(),
                     kind,
                     style: run.style,
@@ -69,9 +69,13 @@ pub(super) fn table(
             x += widths.get(column).copied().unwrap_or_default();
         }
         let head = block.kind == Kind::Row(true);
-        document
-            .plates
-            .push((Plate::Row { head }, left, left + width, top, height));
+        document.backgrounds.push((
+            BlockBackground::Row { head },
+            left,
+            left + width,
+            top,
+            height,
+        ));
         document.lines.push(Line {
             pieces,
             left,
@@ -80,7 +84,7 @@ pub(super) fn table(
             quoted: block.quoted,
             block: first + number,
             start: 0,
-            joint: "\n",
+            separator: "\n",
         });
         top += height;
     }

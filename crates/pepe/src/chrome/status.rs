@@ -6,23 +6,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::text::{Counted, Phrase, Text, t};
+use crate::text::{CountNoun, Phrase, Text, t};
 use crate::{
     app::App,
-    search::prompt::{Ask, Prompt},
+    search::prompt::{Prompt, PromptKind},
 };
-use crate::{files::save::Refused, paint::Tone};
+use crate::{files::save::SaveError, paint::Tone};
 
 /// Фоновая работа: пока она идёт, её подпись - в строке статуса.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Work {
+pub(crate) enum BackgroundWork {
     Opening,
     Listing,
     Saving,
     Choosing,
     Searching,
     Replacing,
-    Tuning,
+    SavingSettings,
     Chatting,
     Branching,
     Viewing,
@@ -32,36 +32,36 @@ pub(crate) enum Work {
     Providing,
     Indexing,
     Referencing,
-    Framing,
+    ReadingVideoFrame,
     Moving,
     Copying,
-    Surveying,
+    CheckingEnvironment,
 }
 
-impl Work {
+impl BackgroundWork {
     /// Короткая подпись работы в строке статуса.
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Work::Opening => t(Text::WorkOpening),
-            Work::Listing => t(Text::WorkListing),
-            Work::Saving => t(Text::WorkSaving),
-            Work::Choosing => t(Text::WorkChoosing),
-            Work::Searching => t(Text::WorkSearching),
-            Work::Replacing => t(Text::WorkReplacing),
-            Work::Tuning => t(Text::WorkTuning),
-            Work::Chatting => "Claude",
-            Work::Branching => t(Text::WorkBranching),
-            Work::Viewing => t(Text::WorkViewing),
-            Work::Switching => t(Text::WorkSwitching),
-            Work::Connecting => t(Text::WorkConnecting),
-            Work::Defining => t(Text::WorkDefining),
-            Work::Providing => t(Text::WorkProviding),
-            Work::Indexing => t(Text::WorkIndexing),
-            Work::Referencing => t(Text::WorkReferencing),
-            Work::Framing => t(Text::WorkFraming),
-            Work::Moving => t(Text::WorkMoving),
-            Work::Copying => t(Text::WorkCopying),
-            Work::Surveying => t(Text::WorkSurveying),
+            BackgroundWork::Opening => t(Text::WorkOpening),
+            BackgroundWork::Listing => t(Text::WorkListing),
+            BackgroundWork::Saving => t(Text::WorkSaving),
+            BackgroundWork::Choosing => t(Text::WorkChoosing),
+            BackgroundWork::Searching => t(Text::WorkSearching),
+            BackgroundWork::Replacing => t(Text::WorkReplacing),
+            BackgroundWork::SavingSettings => t(Text::WorkSavingSettings),
+            BackgroundWork::Chatting => "Claude",
+            BackgroundWork::Branching => t(Text::WorkBranching),
+            BackgroundWork::Viewing => t(Text::WorkViewing),
+            BackgroundWork::Switching => t(Text::WorkSwitching),
+            BackgroundWork::Connecting => t(Text::WorkConnecting),
+            BackgroundWork::Defining => t(Text::WorkDefining),
+            BackgroundWork::Providing => t(Text::WorkProviding),
+            BackgroundWork::Indexing => t(Text::WorkIndexing),
+            BackgroundWork::Referencing => t(Text::WorkReferencing),
+            BackgroundWork::ReadingVideoFrame => t(Text::WorkReadingVideoFrame),
+            BackgroundWork::Moving => t(Text::WorkMoving),
+            BackgroundWork::Copying => t(Text::WorkCopying),
+            BackgroundWork::CheckingEnvironment => t(Text::WorkCheckingEnvironment),
         }
     }
 }
@@ -110,14 +110,18 @@ impl App {
     /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
     /// файлов и символов и поля имени в дереве.
     pub(crate) fn status_prompt(&self) -> Option<&Prompt> {
-        let modal =
-            self.find
-                .asking(&[Ask::Grep, Ask::Find, Ask::File, Ask::Checkout, Ask::Branch]);
+        let modal = self.find.asking(&[
+            PromptKind::Grep,
+            PromptKind::Find,
+            PromptKind::File,
+            PromptKind::Checkout,
+            PromptKind::Branch,
+        ]);
         // Имя нового и новое имя правятся в строке дерева.
-        let tree = self.find.asking(&[Ask::Create, Ask::Rename]);
+        let tree = self.find.asking(&[PromptKind::Create, PromptKind::Rename]);
 
         // Значение настройки правится в поле на экране настроек.
-        let inline = self.chrome.setup.shown.is_some() && self.find.asking(&[Ask::Gitlab]);
+        let inline = self.chrome.setup.shown.is_some() && self.find.asking(&[PromptKind::Gitlab]);
 
         self.find.prompt().filter(|_| !modal && !inline && !tree)
     }
@@ -125,9 +129,9 @@ impl App {
     /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.
     fn job(&self) -> Option<(String, Option<u64>, usize)> {
         let (work, _) = self.busy.shown()?;
-        let indexing = matches!(work, Work::Indexing | Work::Referencing);
+        let indexing = matches!(work, BackgroundWork::Indexing | BackgroundWork::Referencing);
         let percent = self.lsp.indexed().filter(|_| indexing);
-        let turn = self.busy.spin().map_or(0, |(frame, _)| frame);
+        let turn = self.busy.spinner_frame().map_or(0, |(frame, _)| frame);
 
         Some((work.label().to_owned(), percent, turn))
     }
@@ -185,7 +189,7 @@ impl App {
             return line;
         }
         if editor.caret_count() > 1 {
-            let carets = Phrase::Count(Counted::Carets, editor.caret_count());
+            let carets = Phrase::Count(CountNoun::Carets, editor.caret_count());
             line.items.push(carets.to_string());
         } else if let Some((start, end)) =
             editor.selection().filter(|_| self.find.prompt().is_none())
@@ -272,25 +276,29 @@ fn server_name(command: &[std::ffi::OsString]) -> Option<String> {
 }
 
 /// Записанные файлы, отказы с вопросом и отказ.
-type Tally = (Vec<(PathBuf, u64)>, Vec<(PathBuf, Refused)>, Option<String>);
+type SaveSummary = (
+    Vec<(PathBuf, u64)>,
+    Vec<(PathBuf, SaveError)>,
+    Option<String>,
+);
 
 /// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск), отказы
 /// с вопросом (файл изменён на диске, знака нет в кодировке) и отказ. Отказ назван по первому
 /// файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло их молча.
-pub(crate) fn tally(saved: Vec<(PathBuf, Result<u64, Refused>)>) -> Tally {
+pub(crate) fn tally(saved: Vec<(PathBuf, Result<u64, SaveError>)>) -> SaveSummary {
     let (mut written, mut asked, mut failures) = (Vec::new(), Vec::new(), Vec::new());
     for (path, result) in saved {
         match result {
             Ok(state) => written.push((path, state)),
-            Err(Refused::Changed) => {
+            Err(SaveError::Changed) => {
                 failures.push(Phrase::ChangedOutside(&path.display()).to_string());
-                asked.push((path, Refused::Changed));
+                asked.push((path, SaveError::Changed));
             }
-            Err(Refused::Unencodable(sign)) => {
+            Err(SaveError::Unencodable(sign)) => {
                 failures.push(Phrase::Unencodable(&path.display(), sign).to_string());
-                asked.push((path, Refused::Unencodable(sign)));
+                asked.push((path, SaveError::Unencodable(sign)));
             }
-            Err(Refused::Failed(error)) => {
+            Err(SaveError::Failed(error)) => {
                 log!("{error}");
                 failures.push(error);
             }
@@ -313,13 +321,13 @@ pub(crate) fn tally(saved: Vec<(PathBuf, Result<u64, Refused>)>) -> Tally {
 
 impl App {
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
-    pub(crate) fn begin(&mut self, work: Work) {
+    pub(crate) fn begin(&mut self, work: BackgroundWork) {
         self.busy.start(work);
         self.redraw();
     }
 
     /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
-    pub(crate) fn say(&mut self, notice: String) {
+    pub(crate) fn show_notice(&mut self, notice: String) {
         self.notify(notice, Tone::Plain);
     }
 
@@ -350,7 +358,7 @@ impl App {
 
 impl crate::chrome::busy::Busy {
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
-    pub(crate) fn spin(&self) -> Option<(usize, Instant)> {
+    pub(crate) fn spinner_frame(&self) -> Option<(usize, Instant)> {
         let since = self.since().filter(|_| !self.is_empty())?;
         let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
 
@@ -358,8 +366,8 @@ impl crate::chrome::busy::Busy {
     }
     /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
     pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
-        let spent = self.spent(Work::Viewing);
-        let sign = SPINNER[self.spin().map_or(0, |(frame, _)| frame) % SPINNER.len()];
+        let spent = self.spent(BackgroundWork::Viewing);
+        let sign = SPINNER[self.spinner_frame().map_or(0, |(frame, _)| frame) % SPINNER.len()];
         let rows = crate::vcs::branch_review::STEPS
             .iter()
             .enumerate()
@@ -401,12 +409,12 @@ mod tests {
             app.status_line().notice,
             Some(("нет прав".into(), Tone::Error))
         );
-        app.busy.start(Work::Indexing);
+        app.busy.start(BackgroundWork::Indexing);
         app.lsp.set_indexed(Some(72));
         let (label, percent, _) = app.status_line().job.unwrap();
         assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
-        app.busy.start(Work::Saving);
-        assert!(app.busy.finish(Work::Indexing));
+        app.busy.start(BackgroundWork::Saving);
+        assert!(app.busy.finish(BackgroundWork::Indexing));
         assert_eq!(
             app.status_line().job.map(|job| (job.0, job.1)),
             Some(("Запись".into(), None))
@@ -416,8 +424,12 @@ mod tests {
     #[test]
     fn saving_results_name_the_first_failure_and_count_the_rest() {
         let ok = |name: &str, state| (PathBuf::from(name), Ok(state));
-        let bad =
-            |name: &str, error: &str| (PathBuf::from(name), Err(Refused::Failed(error.to_owned())));
+        let bad = |name: &str, error: &str| {
+            (
+                PathBuf::from(name),
+                Err(SaveError::Failed(error.to_owned())),
+            )
+        };
         assert_eq!(
             tally(vec![ok("a", 1), ok("b", 2)]),
             (
@@ -438,17 +450,20 @@ mod tests {
         assert!(written.is_empty());
         assert_eq!(failure.as_deref(), Some("нет прав; не записано файлов: 2"));
         // Изменённый на диске файл - отказ и вопрос о нём.
-        let changed = (PathBuf::from("c"), Err(Refused::Changed));
+        let changed = (PathBuf::from("c"), Err(SaveError::Changed));
         let (_, asked, failure) = tally(vec![changed]);
-        assert_eq!(asked, vec![(PathBuf::from("c"), Refused::Changed)]);
+        assert_eq!(asked, vec![(PathBuf::from("c"), SaveError::Changed)]);
         assert_eq!(
             failure.as_deref(),
             Some("c изменён на диске вне редактора: не записан")
         );
         // Знака нет в кодировке файла - отказ и вопрос о кодировке.
-        let unencodable = (PathBuf::from("d"), Err(Refused::Unencodable('✓')));
+        let unencodable = (PathBuf::from("d"), Err(SaveError::Unencodable('✓')));
         let (_, asked, failure) = tally(vec![unencodable]);
-        assert_eq!(asked, vec![(PathBuf::from("d"), Refused::Unencodable('✓'))]);
+        assert_eq!(
+            asked,
+            vec![(PathBuf::from("d"), SaveError::Unencodable('✓'))]
+        );
         assert_eq!(
             failure.as_deref(),
             Some("d: знака \"✓\" нет в кодировке файла: не записан")

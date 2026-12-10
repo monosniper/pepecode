@@ -10,17 +10,17 @@ use std::{
 
 use crate::lang::{
     checks::Checks,
-    code_nav::Defs,
-    completion::Phrasing,
-    hover::{Hint, Info, Word},
-    problems::{Problem, Problems, Starts, Tip, Underlines},
+    code_nav::Definitions,
+    completion::PhraseCache,
+    hover::{HoverState, Info, WordSpan},
+    problems::{Problem, ProblemLines, Problems, Tip, Underlines},
     syntax::Request,
-    text_analysis::Known,
+    text_analysis::TextFacts,
 };
 
 pub(crate) struct Lang {
     /// Что известно о тексте открытых файлов из подсветки и сервера.
-    pub(super) known: HashMap<PathBuf, Known>,
+    pub(super) text_facts: HashMap<PathBuf, TextFacts>,
     /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
     pub(super) syntax: Option<Sender<Request>>,
     /// Замечания своих проверок и очередь проверок.
@@ -28,50 +28,50 @@ pub(crate) struct Lang {
     /// Замечания от серверов и своих проверок, сведённые и подчёркнутые.
     pub(super) problems: Problems,
     /// Подсказка у слова под указателем: когда показать и что показано.
-    pub(super) hint: Hint,
+    pub(super) hint: HoverState,
     /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
-    pub(super) defs: Defs,
+    pub(super) defs: Definitions,
     /// Кэш фраз дополнения.
-    pub(super) phrasing: Phrasing,
+    pub(super) phrasing: PhraseCache,
     /// Подсказка параметров у курсора.
-    pub(super) signature: Option<crate::lang::signature::Shown>,
+    pub(super) signature: Option<crate::lang::signature::SignatureAnchor>,
     /// Структура открытых файлов от серверов: хлебные крошки.
-    pub(super) symbols: HashMap<PathBuf, crate::lang::crumbs::Known>,
+    pub(super) symbols: HashMap<PathBuf, crate::lang::crumbs::FileSymbols>,
 }
 
 impl Lang {
     pub(crate) fn new(syntax: Sender<Request>) -> Self {
         Self {
-            known: HashMap::new(),
+            text_facts: HashMap::new(),
             syntax: Some(syntax),
             checks: Checks::default(),
             problems: Problems::default(),
-            hint: Hint::default(),
-            defs: Defs::default(),
-            phrasing: Phrasing::default(),
+            hint: HoverState::default(),
+            defs: Definitions::default(),
+            phrasing: PhraseCache::default(),
             signature: None,
             symbols: HashMap::new(),
         }
     }
 
     /// Что известно о тексте файла `path`.
-    pub(crate) fn known(&self, path: &Path) -> Option<&Known> {
-        self.known.get(path)
+    pub(crate) fn text_facts(&self, path: &Path) -> Option<&TextFacts> {
+        self.text_facts.get(path)
     }
 
     /// Запись о тексте файла `path` для правки своей части (авторы строк, изменённые строки,
     /// масштаб картинки предпросмотра); записи нет - `None`.
-    pub(crate) fn known_mut(&mut self, path: &Path) -> Option<&mut Known> {
-        self.known.get_mut(path)
+    pub(crate) fn known_mut(&mut self, path: &Path) -> Option<&mut TextFacts> {
+        self.text_facts.get_mut(path)
     }
 
     /// Запись о тексте файла `path` для правки своей части; записи нет - она заводится.
-    pub(crate) fn known_entry(&mut self, path: PathBuf) -> &mut Known {
-        self.known.entry(path).or_default()
+    pub(crate) fn text_facts_entry(&mut self, path: PathBuf) -> &mut TextFacts {
+        self.text_facts.entry(path).or_default()
     }
 
     /// Подчёркивания замечаний и их начала в тексте файла `path`.
-    pub(crate) fn underlined(&self, path: &Path) -> Option<&(Underlines, Starts)> {
+    pub(crate) fn underlined(&self, path: &Path) -> Option<&(Underlines, ProblemLines)> {
         self.problems.underlined.get(path)
     }
 
@@ -90,7 +90,7 @@ impl Lang {
     }
 
     /// Ссылка под указателем с Ctrl: файл и слово.
-    pub(crate) fn link(&self) -> Option<(&PathBuf, Word)> {
+    pub(crate) fn link(&self) -> Option<(&PathBuf, WordSpan)> {
         self.defs.link.as_ref().map(|(file, word)| (file, *word))
     }
 
@@ -100,25 +100,25 @@ impl Lang {
     }
 
     /// Слово подсказки: показанной или ещё ждущей своей задержки.
-    pub(crate) fn hint_word(&self) -> Option<Word> {
+    pub(crate) fn hint_word(&self) -> Option<WordSpan> {
         (self.hint.info.as_ref())
             .map(|info| info.word)
-            .or(self.hint.lingering)
+            .or(self.hint.hovered_word)
     }
 
     /// Срок подсказки о слове.
-    pub(crate) fn linger_at(&self) -> Option<Instant> {
-        self.hint.linger_at
+    pub(crate) fn hover_deadline(&self) -> Option<Instant> {
+        self.hint.hover_deadline
     }
 
     /// Срок подсказки о слове наступил к `now`: он снимается.
-    pub(crate) fn linger_due(&mut self, now: Instant) -> bool {
-        self.hint.linger_at.take_if(|at| *at <= now).is_some()
+    pub(crate) fn hover_due(&mut self, now: Instant) -> bool {
+        self.hint.hover_deadline.take_if(|at| *at <= now).is_some()
     }
 
     /// Файлы, проверки которых созрели к `now`, и ближайший оставшийся срок.
-    pub(crate) fn ripe_checks(&mut self, now: Instant) -> (Vec<PathBuf>, Option<Instant>) {
-        self.checks.ripe(now)
+    pub(crate) fn take_due_checks(&mut self, now: Instant) -> (Vec<PathBuf>, Option<Instant>) {
+        self.checks.take_due(now)
     }
 
     /// Проект сменился: замечания своих проверок и отметки проверенного забываются.
@@ -144,14 +144,14 @@ impl Lang {
 
     /// Сервер с номером запуска `id` остановлен: вопросы об интерфейсах без ответа забываются,
     /// отдаются файлы его замечаний.
-    pub(crate) fn unserve(&mut self, id: u64) -> HashMap<PathBuf, Vec<Problem>> {
-        self.defs.parents.retain(|_, parent| parent.is_some());
+    pub(crate) fn forget_server(&mut self, id: u64) -> HashMap<PathBuf, Vec<Problem>> {
+        self.defs.interfaces.retain(|_, parent| parent.is_some());
         self.problems.served.remove(&id).unwrap_or_default()
     }
 
     /// Все серверы остановлены: их замечания и сведения о методах забываются.
     pub(crate) fn unserve_all(&mut self) {
-        self.defs.parents.retain(|_, parent| parent.is_some());
+        self.defs.interfaces.retain(|_, parent| parent.is_some());
         self.defs.declared.clear();
         self.problems.served.clear();
     }
@@ -166,8 +166,8 @@ impl Lang {
     /// Вкладки файла `path` больше нет: всё известное о его тексте забывается. Замечания своих
     /// проверок остаются: они о файле на диске.
     pub(crate) fn forget_file(&mut self, path: &Path) {
-        self.known.remove(path);
-        self.defs.parents.retain(|(file, _), _| file != path);
+        self.text_facts.remove(path);
+        self.defs.interfaces.retain(|(file, _), _| file != path);
         self.problems.underlined.remove(path);
         self.signature.take_if(|shown| shown.file == path);
         self.symbols.remove(path);

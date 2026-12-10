@@ -11,7 +11,7 @@ use std::{
 use pepe_core::{Editor, Encoding};
 
 use crate::editor::{
-    panes::{Panes, SHARE_MIN, TabDrag, TabGlide},
+    panes::{Panes, SHARE_MIN, TabDrag, TabDragAnimation},
     scroll::Scroller,
 };
 
@@ -27,18 +27,18 @@ pub(crate) struct Tabs {
     /// Верхний видимый ряд вкладок.
     pub(super) top: usize,
     /// Путь пальцев над вкладками, ещё не набравший на ряд.
-    pub(super) swipe: f64,
+    pub(super) pending_swipe: f64,
     /// Вкладки во время протяжки: сдвиги соседей и призрак.
-    pub(super) glide: TabGlide,
+    pub(super) tab_animation: TabDragAnimation,
     /// Нажатая мышью вкладка: её можно протянуть.
     pub(super) drag: Option<TabDrag>,
     /// Доезд вертикальной прокрутки текста.
     pub(super) scroller: Scroller,
     /// Доезд горизонтальной прокрутки колесом, в символах.
-    pub(super) sideways: Scroller,
-    /// Показанная вкладка другой панели, которую листают доезды `scroller` и `sideways`;
+    pub(super) horizontal_scroller: Scroller,
+    /// Показанная вкладка другой панели, которую листают доезды `scroller` и `horizontal_scroller`;
     /// `None` - вкладка с клавишами.
-    pub(super) rolled: Option<usize>,
+    pub(super) scroll_target: Option<usize>,
     /// Верх области просмотра в прошлом кадре: по его смене замечается прокрутка.
     pub(super) shown: f64,
     /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
@@ -66,12 +66,12 @@ impl Default for Tabs {
             active: 0,
             panes: Panes::default(),
             top: 0,
-            swipe: 0.0,
-            glide: TabGlide::default(),
+            pending_swipe: 0.0,
+            tab_animation: TabDragAnimation::default(),
             drag: None,
             scroller: Scroller::new(Instant::now()),
-            sideways: Scroller::new(Instant::now()),
-            rolled: None,
+            horizontal_scroller: Scroller::new(Instant::now()),
+            scroll_target: None,
             shown: 0.0,
             scrolled: None,
             resumed: None,
@@ -100,7 +100,7 @@ impl DerefMut for Tabs {
 }
 
 /// Раскладка вкладок прошлого сеанса.
-pub(crate) struct Resumed {
+pub(crate) struct SavedTabLayout {
     /// Вкладка, которая станет показанной, когда вкладки откроются.
     pub(crate) shown: Option<PathBuf>,
     /// Сколько первых вкладок - в левой панели; `None` - панель была одна.
@@ -115,7 +115,7 @@ pub(crate) struct Resumed {
 
 impl Tabs {
     /// Вкладки `order` прошлого сеанса откроются по порядку и встанут в раскладку `layout`.
-    pub(crate) fn resume(&mut self, order: Vec<PathBuf>, layout: Resumed) {
+    pub(crate) fn resume(&mut self, order: Vec<PathBuf>, layout: SavedTabLayout) {
         self.resumed = layout.shown;
         self.order_cut = layout.cut;
         self.order_other = layout.other;

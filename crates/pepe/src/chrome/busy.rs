@@ -2,16 +2,16 @@
 
 use std::time::Instant;
 
-use crate::chrome::status::Work;
+use crate::chrome::status::BackgroundWork;
 
 #[derive(Default)]
 pub(crate) struct Busy {
     /// Работа, которая идёт сейчас, и время её начала: первая показана в строке статуса.
-    work: Vec<(Work, Instant)>,
+    work: Vec<(BackgroundWork, Instant)>,
     /// С какого времени идёт хоть какая-то работа: по нему вращается знак.
     pub(super) since: Option<Instant>,
     /// Нарисованный кадр знака работы.
-    pub(super) spun: Option<usize>,
+    pub(super) drawn_spinner_frame: Option<usize>,
 }
 
 impl Busy {
@@ -24,12 +24,12 @@ impl Busy {
     }
 
     /// Кадр знака работы, нарисованный последним.
-    pub(crate) fn spun(&self) -> Option<usize> {
-        self.spun
+    pub(crate) fn drawn_spinner_frame(&self) -> Option<usize> {
+        self.drawn_spinner_frame
     }
 
     pub(crate) fn spin_drawn(&mut self, frame: Option<usize>) {
-        self.spun = frame;
+        self.drawn_spinner_frame = frame;
     }
 
     /// Время, с которого идёт работа.
@@ -37,18 +37,18 @@ impl Busy {
         self.since
     }
 
-    pub(crate) fn start(&mut self, work: Work) {
+    pub(crate) fn start(&mut self, work: BackgroundWork) {
         self.work.push((work, Instant::now()));
     }
 
     /// Закончилась одна работа `work`; `false` - такой не шло.
-    pub(crate) fn finish(&mut self, work: Work) -> bool {
+    pub(crate) fn finish(&mut self, work: BackgroundWork) -> bool {
         let at = self.work.iter().position(|&(known, _)| known == work);
         at.map(|at| self.work.remove(at)).is_some()
     }
 
     /// Работа `work` идёт (`on`) или нет; идущая сохраняет время начала.
-    pub(crate) fn set(&mut self, work: Work, on: bool) {
+    pub(crate) fn set(&mut self, work: BackgroundWork, on: bool) {
         match on {
             true if !self.has(work) => self.start(work),
             true => {}
@@ -56,7 +56,7 @@ impl Busy {
         }
     }
 
-    pub(crate) fn has(&self, work: Work) -> bool {
+    pub(crate) fn has(&self, work: BackgroundWork) -> bool {
         self.work.iter().any(|&(known, _)| known == work)
     }
 
@@ -65,14 +65,14 @@ impl Busy {
     }
 
     /// Работа для строки статуса и сколько секунд она идёт.
-    pub(crate) fn shown(&self) -> Option<(Work, u64)> {
+    pub(crate) fn shown(&self) -> Option<(BackgroundWork, u64)> {
         let &(work, since) = self.work.first()?;
 
         Some((work, since.elapsed().as_secs()))
     }
 
     /// Сколько секунд идёт работа `work`.
-    pub(crate) fn spent(&self, work: Work) -> u64 {
+    pub(crate) fn spent(&self, work: BackgroundWork) -> u64 {
         let since = self.work.iter().find(|&&(known, _)| known == work);
 
         since.map_or(0, |(_, since)| since.elapsed().as_secs())
@@ -80,7 +80,7 @@ impl Busy {
 
     /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
     pub(crate) fn opening(&self) -> bool {
-        self.has(Work::Opening)
+        self.has(BackgroundWork::Opening)
     }
 }
 
@@ -91,17 +91,17 @@ mod tests {
     #[test]
     fn shown_work_keeps_its_own_start() {
         let mut busy = Busy::default();
-        busy.start(Work::Indexing);
+        busy.start(BackgroundWork::Indexing);
         busy.work[0].1 -= std::time::Duration::from_secs(300);
-        busy.set(Work::Indexing, true);
-        busy.start(Work::Saving);
-        assert_eq!(busy.spent(Work::Indexing), 300);
+        busy.set(BackgroundWork::Indexing, true);
+        busy.start(BackgroundWork::Saving);
+        assert_eq!(busy.spent(BackgroundWork::Indexing), 300);
         // Снятая и начатая заново индексация встаёт в конец с новым временем начала.
-        busy.set(Work::Indexing, false);
-        busy.start(Work::Indexing);
-        assert_eq!(busy.shown(), Some((Work::Saving, 0)));
-        assert!(busy.finish(Work::Saving));
-        assert!(!busy.finish(Work::Saving));
-        assert_eq!(busy.shown(), Some((Work::Indexing, 0)));
+        busy.set(BackgroundWork::Indexing, false);
+        busy.start(BackgroundWork::Indexing);
+        assert_eq!(busy.shown(), Some((BackgroundWork::Saving, 0)));
+        assert!(busy.finish(BackgroundWork::Saving));
+        assert!(!busy.finish(BackgroundWork::Saving));
+        assert_eq!(busy.shown(), Some((BackgroundWork::Indexing, 0)));
     }
 }

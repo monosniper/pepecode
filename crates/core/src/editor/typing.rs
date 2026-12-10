@@ -228,7 +228,7 @@ impl Editor {
             }),
         }
         self.redo.clear();
-        self.settle(range.start + text.chars().count());
+        self.collapse_to(range.start + text.chars().count());
 
         true
     }
@@ -290,7 +290,7 @@ impl Editor {
             _ => return None,
         };
         self.edit(at..at, &format!("{sign}{close}"), false);
-        self.settle(at + 1);
+        self.collapse_to(at + 1);
 
         Some(true)
     }

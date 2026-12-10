@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::{Document, Plate, Type};
+use super::{BlockBackground, Document, Type};
 use crate::markdown::{Block, Image};
 use crate::paint::{
     Rect, draw_slanted,
@@ -25,12 +25,12 @@ const STAND_RADIUS: f32 = 6.0;
 /// Растры картинок, уменьшенные до их места в документе на фоне: картинка, ширина, высота и
 /// цвет фона. Живут между раскладками: правка текста не уменьшает картинки заново.
 #[derive(Default)]
-pub(super) struct Scaled(Vec<(Arc<Picture>, Key, Vec<u32>)>);
+pub(super) struct ScaledImages(Vec<(Arc<Picture>, Key, Vec<u32>)>);
 
 /// Ширина, высота и цвет фона уменьшенного растра.
 type Key = (usize, usize, u32);
 
-impl Scaled {
+impl ScaledImages {
     fn get(&mut self, picture: &Arc<Picture>, key: Key) -> &[u32] {
         let same = |(known, ..): &(Arc<Picture>, _, _)| Arc::ptr_eq(known, picture);
         if let Some(at) = (self.0.iter()).position(|entry| same(entry) && entry.1 == key) {
@@ -76,7 +76,7 @@ fn caption(block: &Block, image: &Image) -> String {
 
 /// Кладёт место картинки блока номер `index` между `left` и `right` с верхом `top`; отдаёт
 /// его высоту.
-pub(super) fn lay(
+pub(super) fn lay_out_image(
     document: &mut Document,
     fonts: &mut cosmic_text::FontSystem,
     (block, index, image): (&Block, usize, &Image),
@@ -93,15 +93,21 @@ pub(super) fn lay(
             );
             let width = natural.0.min(room).round().max(1.0);
             let tall = (natural.1 * width / natural.0.max(1.0)).round().max(1.0);
-            (Plate::Picture(index), width, tall)
+            (BlockBackground::Picture(index), width, tall)
         }
         None => {
             let text = document.width(fonts, Type::Prose, &caption(block, image), scale);
             let inner = Size::S16.width(scale) + (2.0 * STAND_PAD + STAND_GAP) * scale;
-            (Plate::Stand(index), (inner + text).min(room), STAND * scale)
+            (
+                BlockBackground::Stand(index),
+                (inner + text).min(room),
+                STAND * scale,
+            )
         }
     };
-    document.plates.push((plate, left, left + width, top, tall));
+    document
+        .backgrounds
+        .push((plate, left, left + width, top, tall));
 
     tall
 }
@@ -111,7 +117,7 @@ pub(super) type Tools<'a> = (
     &'a mut cosmic_text::FontSystem,
     &'a mut cosmic_text::SwashCache,
     &'a mut Rasters,
-    &'a mut Scaled,
+    &'a mut ScaledImages,
 );
 
 /// Рисует картинку блока `block` в месте `rect` холста; отдаёт адрес, куда ведёт щелчок по
@@ -174,14 +180,14 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::markdown::Shown;
+    use crate::markdown::ImageRaster;
     use crate::paint::{
         Painter,
         drawn::{self, Kind},
     };
 
     /// Растр `width` x `height` с натуральным размером тем же.
-    fn shown(width: usize, height: usize) -> Shown {
+    fn shown(width: usize, height: usize) -> ImageRaster {
         let picture = Picture {
             width,
             height,
@@ -189,7 +195,7 @@ mod tests {
             frames: Vec::new(),
         };
 
-        Shown {
+        ImageRaster {
             picture: Arc::new(picture),
             natural: (width, height),
         }
@@ -198,7 +204,7 @@ mod tests {
     /// Кадр предпросмотра шириной 600 по тексту `text`; растры картинок по адресу - `load`.
     fn paint(
         text: &str,
-        load: &mut dyn FnMut(&str) -> Option<Shown>,
+        load: &mut dyn FnMut(&str) -> Option<ImageRaster>,
     ) -> (Painter, Vec<drawn::Drawn>) {
         let editor = crate::paint::tests::editor("pictures.md", text);
         let found = Arc::new(crate::markdown::blocks_with(text, load));

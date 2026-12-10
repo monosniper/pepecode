@@ -263,21 +263,22 @@ pub(in crate::paint) type Shape = ((f32, f32), i32, usize, f32);
 /// Маска тени: по строкам холста - куски с первым столбцом и долями затемнения от 0 до 255.
 /// Считается раз на место и вид окошка и накладывается каждый кадр.
 #[derive(Default)]
-pub(in crate::paint) struct Mask {
+pub(in crate::paint) struct ShadowMask {
     pieces: Vec<(i32, i32, Vec<u8>)>,
 }
 
-impl Mask {
+impl ShadowMask {
     /// Тени под скруглённым прямоугольником `shape`: у каждой сдвиг вниз, размытие в обе
     /// стороны края и непрозрачность у края. Под самим прямоугольником маска пуста: его
     /// закроет то, что отбрасывает тень.
     pub(in crate::paint) fn new(shape: Shape, shadows: &[(f32, f32, u32)]) -> Self {
         let ((left, right), top, height, radius) = shape;
         let bottom = top as f32 + height as f32;
-        let own = Rounded::new((left, right), (top as f32, bottom), radius);
-        let casts: Vec<(Rounded, f32, f32)> = (shadows.iter())
+        let own = RoundedRect::new((left, right), (top as f32, bottom), radius);
+        let casts: Vec<(RoundedRect, f32, f32)> = (shadows.iter())
             .map(|&(drop, blur, alpha)| {
-                let cast = Rounded::new((left, right), (top as f32 + drop, bottom + drop), radius);
+                let cast =
+                    RoundedRect::new((left, right), (top as f32 + drop, bottom + drop), radius);
                 (cast, blur.max(1.0), alpha as f32 / 255.0)
             })
             .collect();
@@ -385,7 +386,7 @@ impl Canvas<'_> {
     /// прямоугольника `hole`: его край сглажен.
     pub(in crate::paint) fn scrim(&mut self, (color, alpha): (u32, u32), hole: Option<Shape>) {
         let hole = hole.map(|((left, right), top, height, radius)| {
-            Rounded::new(
+            RoundedRect::new(
                 (left, right),
                 (top as f32, top as f32 + height as f32),
                 radius,
@@ -426,13 +427,13 @@ impl Canvas<'_> {
 
 /// Скруглённый прямоугольник: расстояние от точки до его края, отрицательное внутри.
 #[derive(Clone, Copy)]
-struct Rounded {
+struct RoundedRect {
     center: (f32, f32),
     half: (f32, f32),
     radius: f32,
 }
 
-impl Rounded {
+impl RoundedRect {
     fn new((left, right): (f32, f32), (top, bottom): (f32, f32), radius: f32) -> Self {
         let half = ((right - left) / 2.0, (bottom - top) / 2.0);
 
@@ -479,7 +480,7 @@ pub(crate) fn blend(under: u32, over: u32, alpha: u32) -> u32 {
 
 /// Волнистая черта от `left` до `right` над нижним краем строки `bottom`.
 /// Зигзаг: по пикселю в столбце, вверх и вниз на `height` за полпериода.
-pub(crate) fn wave(
+pub(crate) fn squiggle(
     canvas: &mut Canvas,
     left: f32,
     right: f32,

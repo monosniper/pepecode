@@ -9,7 +9,7 @@ use crate::{paint::Target, search::fuzzy::byte};
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Step {
+pub(crate) enum CursorMove {
     Left,
     Right,
     WordLeft,
@@ -20,7 +20,7 @@ pub(crate) enum Step {
 
 /// Что клавиша сделала с полем.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Keyed {
+pub(crate) enum KeyOutcome {
     /// Клавиша не поля.
     Passed,
     /// Сдвинулись курсор или выделение.
@@ -48,7 +48,7 @@ impl crate::app::App {
     /// Нажатие в поле ввода: курсор под указатель (с Shift - выделение до него), второе
     /// нажатие подряд выделяет слово, третье - всё. `true` - нажатие досталось полю.
     pub(crate) fn input_click(&mut self) -> bool {
-        let Target::Field(id) = self.mouse.hot() else {
+        let Target::Field(id) = self.mouse.hovered_target() else {
             return false;
         };
         let Some(at) = self.field_point(id) else {
@@ -87,14 +87,14 @@ pub(crate) struct Field {
     pub(crate) text: String,
     pub(crate) caret: usize,
     pub(crate) anchor: Option<usize>,
-    undo: Vec<Shot>,
-    redo: Vec<Shot>,
+    undo: Vec<FieldSnapshot>,
+    redo: Vec<FieldSnapshot>,
     /// Серия правок, к которой присоединяется следующая такая же: её вид и курсор после неё.
     run: Option<(Run, usize)>,
 }
 
 /// Состояние поля до правки или после неё: для отмены и возврата.
-struct Shot {
+struct FieldSnapshot {
     text: String,
     caret: usize,
     anchor: Option<usize>,
@@ -160,12 +160,12 @@ impl Field {
 
     /// Стирает выделение, а без него - символ (или слово, `word`) слева (`back`) или справа.
     pub(crate) fn erase(&mut self, back: bool, word: bool) {
-        self.edit(None, |field| field.rub(back, word));
+        self.edit(None, |field| field.delete_chars(back, word));
     }
 
     /// Ctrl+Z (`back`), Ctrl+Shift+Z и Ctrl+Y: текст, курсор и выделение - как до отменённой
     /// правки или после возвращённой. `false` - отменять или возвращать нечего.
-    pub(crate) fn travel(&mut self, back: bool) -> bool {
+    pub(crate) fn undo_or_redo(&mut self, back: bool) -> bool {
         let Some(shot) = (if back { &mut self.undo } else { &mut self.redo }).pop() else {
             return false;
         };
@@ -194,8 +194,8 @@ impl Field {
         self.run = run.map(|run| (run, self.caret));
     }
 
-    fn shot(&self) -> Shot {
-        Shot {
+    fn shot(&self) -> FieldSnapshot {
+        FieldSnapshot {
             text: self.text.clone(),
             caret: self.caret,
             anchor: self.anchor,
@@ -209,7 +209,7 @@ impl Field {
         self.caret += text.chars().count();
     }
 
-    fn rub(&mut self, back: bool, word: bool) {
+    fn delete_chars(&mut self, back: bool, word: bool) {
         if self.erase_selection() {
             return;
         }
@@ -227,12 +227,12 @@ impl Field {
 
     /// Двигает курсор; с `select` выделение тянется за ним, без - снимается (а шаг влево или
     /// вправо при выделении встаёт на его край).
-    pub(crate) fn go(&mut self, step: Step, select: bool) {
+    pub(crate) fn go(&mut self, step: CursorMove, select: bool) {
         if !select && let Some((from, to)) = self.selection() {
             self.anchor = None;
             match step {
-                Step::Left => return self.caret = from,
-                Step::Right => return self.caret = to,
+                CursorMove::Left => return self.caret = from,
+                CursorMove::Right => return self.caret = to,
                 _ => {}
             }
         }
@@ -242,12 +242,12 @@ impl Field {
             self.anchor = None;
         }
         self.caret = match step {
-            Step::Left => self.caret.saturating_sub(1),
-            Step::Right => (self.caret + 1).min(self.len()),
-            Step::WordLeft => self.word(self.caret, false),
-            Step::WordRight => self.word(self.caret, true),
-            Step::Home => 0,
-            Step::End => self.len(),
+            CursorMove::Left => self.caret.saturating_sub(1),
+            CursorMove::Right => (self.caret + 1).min(self.len()),
+            CursorMove::WordLeft => self.word(self.caret, false),
+            CursorMove::WordRight => self.word(self.caret, true),
+            CursorMove::Home => 0,
+            CursorMove::End => self.len(),
         };
     }
 
@@ -281,43 +281,43 @@ impl Field {
         text: Option<&str>,
         letter: Option<char>,
         modifiers: ModifiersState,
-    ) -> Keyed {
+    ) -> KeyOutcome {
         let ctrl = modifiers.control_key();
         let step = match key {
-            Key::Named(NamedKey::ArrowLeft) if ctrl => Some(Step::WordLeft),
-            Key::Named(NamedKey::ArrowLeft) => Some(Step::Left),
-            Key::Named(NamedKey::ArrowRight) if ctrl => Some(Step::WordRight),
-            Key::Named(NamedKey::ArrowRight) => Some(Step::Right),
-            Key::Named(NamedKey::Home) => Some(Step::Home),
-            Key::Named(NamedKey::End) => Some(Step::End),
+            Key::Named(NamedKey::ArrowLeft) if ctrl => Some(CursorMove::WordLeft),
+            Key::Named(NamedKey::ArrowLeft) => Some(CursorMove::Left),
+            Key::Named(NamedKey::ArrowRight) if ctrl => Some(CursorMove::WordRight),
+            Key::Named(NamedKey::ArrowRight) => Some(CursorMove::Right),
+            Key::Named(NamedKey::Home) => Some(CursorMove::Home),
+            Key::Named(NamedKey::End) => Some(CursorMove::End),
             _ => None,
         };
         if let Some(step) = step {
             self.go(step, modifiers.shift_key());
-            return Keyed::Moved;
+            return KeyOutcome::Moved;
         }
         match (key, text) {
-            (Key::Named(NamedKey::Backspace), _) => {
-                self.edit(Some(Run::Erase(true)), |field| field.rub(true, ctrl))
-            }
-            (Key::Named(NamedKey::Delete), _) => {
-                self.edit(Some(Run::Erase(false)), |field| field.rub(false, ctrl))
-            }
+            (Key::Named(NamedKey::Backspace), _) => self.edit(Some(Run::Erase(true)), |field| {
+                field.delete_chars(true, ctrl)
+            }),
+            (Key::Named(NamedKey::Delete), _) => self.edit(Some(Run::Erase(false)), |field| {
+                field.delete_chars(false, ctrl)
+            }),
             _ if ctrl => {
                 return match letter {
                     Some('a') => {
                         self.select_all();
-                        Keyed::Moved
+                        KeyOutcome::Moved
                     }
                     Some(letter @ ('z' | 'y')) => {
-                        match self.travel(letter == 'z' && !modifiers.shift_key()) {
-                            true => Keyed::Edited,
-                            false => Keyed::Moved,
+                        match self.undo_or_redo(letter == 'z' && !modifiers.shift_key()) {
+                            true => KeyOutcome::Edited,
+                            false => KeyOutcome::Moved,
                         }
                     }
-                    Some(letter @ ('c' | 'x')) => Keyed::Copy(letter == 'x'),
-                    Some('v') => Keyed::Paste,
-                    _ => Keyed::Passed,
+                    Some(letter @ ('c' | 'x')) => KeyOutcome::Copy(letter == 'x'),
+                    Some('v') => KeyOutcome::Paste,
+                    _ => KeyOutcome::Passed,
                 };
             }
             (_, Some(text))
@@ -327,10 +327,10 @@ impl Field {
             {
                 self.edit(Some(Run::Type), |field| field.put(text))
             }
-            _ => return Keyed::Passed,
+            _ => return KeyOutcome::Passed,
         }
 
-        Keyed::Edited
+        KeyOutcome::Edited
     }
 
     pub(crate) fn select_all(&mut self) {
@@ -384,25 +384,25 @@ mod tests {
         let mut field = Field::new("абвгд".into());
         field.place(1, false);
         field.place(3, true);
-        field.go(Step::Left, false);
+        field.go(CursorMove::Left, false);
         assert_eq!((field.caret, field.selection()), (1, None));
         field.place(3, true);
-        field.go(Step::Right, false);
+        field.go(CursorMove::Right, false);
         assert_eq!((field.caret, field.selection()), (3, None));
     }
 
     #[test]
     fn steps_stop_at_the_edges() {
         let mut field = Field::new("аб".into());
-        field.go(Step::Right, false);
+        field.go(CursorMove::Right, false);
         assert_eq!(field.caret, 2);
-        field.go(Step::Home, false);
-        field.go(Step::Left, false);
+        field.go(CursorMove::Home, false);
+        field.go(CursorMove::Left, false);
         assert_eq!(field.caret, 0);
-        field.go(Step::WordLeft, false);
+        field.go(CursorMove::WordLeft, false);
         assert_eq!(field.caret, 0);
-        field.go(Step::End, true);
-        field.go(Step::WordRight, true);
+        field.go(CursorMove::End, true);
+        field.go(CursorMove::WordRight, true);
         assert_eq!(field.selection(), Some((0, 2)));
     }
 
@@ -413,7 +413,7 @@ mod tests {
         assert_eq!(field.text, "раз два ");
         field.erase(true, false);
         assert_eq!(field.text, "раз два");
-        field.go(Step::Home, false);
+        field.go(CursorMove::Home, false);
         field.erase(false, true);
         assert_eq!(field.text, " два");
         field.select_all();
@@ -466,28 +466,31 @@ mod tests {
         let named = Key::Named;
         let mut field = Field::new("раз два".into());
         let key = |field: &mut Field, key: Key, modifiers| field.key(&key, None, None, modifiers);
-        assert_eq!(key(&mut field, named(NamedKey::Home), none), Keyed::Moved);
+        assert_eq!(
+            key(&mut field, named(NamedKey::Home), none),
+            KeyOutcome::Moved
+        );
         assert_eq!(
             key(&mut field, named(NamedKey::ArrowRight), ctrl | shift),
-            Keyed::Moved
+            KeyOutcome::Moved
         );
         assert_eq!(field.selected_text().as_deref(), Some("раз"));
         assert_eq!(
             key(&mut field, named(NamedKey::Delete), none),
-            Keyed::Edited
+            KeyOutcome::Edited
         );
         assert_eq!(field.text, " два");
         key(&mut field, named(NamedKey::End), none);
         assert_eq!(
             key(&mut field, named(NamedKey::Backspace), ctrl),
-            Keyed::Edited
+            KeyOutcome::Edited
         );
         assert_eq!(field.text, " ");
         key(&mut field, named(NamedKey::ArrowLeft), shift);
         assert_eq!(field.selection(), Some((0, 1)));
         assert_eq!(
             field.key(&Key::Character("ж".into()), Some("ж"), None, none),
-            Keyed::Edited
+            KeyOutcome::Edited
         );
         assert_eq!((field.text.as_str(), field.caret), ("ж", 1));
         let letter = |field: &mut Field, letter: char| {
@@ -498,20 +501,20 @@ mod tests {
                 ctrl,
             )
         };
-        assert_eq!(letter(&mut field, 'a'), Keyed::Moved);
+        assert_eq!(letter(&mut field, 'a'), KeyOutcome::Moved);
         assert_eq!(field.selection(), Some((0, 1)));
-        assert_eq!(letter(&mut field, 'c'), Keyed::Copy(false));
-        assert_eq!(letter(&mut field, 'x'), Keyed::Copy(true));
-        assert_eq!(letter(&mut field, 'v'), Keyed::Paste);
-        assert_eq!(letter(&mut field, 'q'), Keyed::Passed);
+        assert_eq!(letter(&mut field, 'c'), KeyOutcome::Copy(false));
+        assert_eq!(letter(&mut field, 'x'), KeyOutcome::Copy(true));
+        assert_eq!(letter(&mut field, 'v'), KeyOutcome::Paste);
+        assert_eq!(letter(&mut field, 'q'), KeyOutcome::Passed);
         // Сочетание с Ctrl текст не набирает, Escape - не клавиша поля.
         assert_eq!(
             field.key(&Key::Character("q".into()), Some("q"), None, ctrl),
-            Keyed::Passed
+            KeyOutcome::Passed
         );
         assert_eq!(
             key(&mut field, named(NamedKey::Escape), none),
-            Keyed::Passed
+            KeyOutcome::Passed
         );
         assert_eq!(field.text, "ж");
     }
@@ -540,15 +543,15 @@ mod tests {
     fn typing_in_a_row_is_undone_at_once_and_a_step_aside_breaks_the_run() {
         let mut field = Field::new("раз".into());
         typed(&mut field, " два");
-        field.go(Step::Left, false);
+        field.go(CursorMove::Left, false);
         typed(&mut field, "!");
         assert_eq!(field.text, "раз дв!а");
-        assert!(field.travel(true));
+        assert!(field.undo_or_redo(true));
         assert_eq!((field.text.as_str(), field.caret), ("раз два", 6));
-        assert!(field.travel(true));
+        assert!(field.undo_or_redo(true));
         assert_eq!((field.text.as_str(), field.caret), ("раз", 3));
-        assert!(!field.travel(true));
-        assert!(field.travel(false));
+        assert!(!field.undo_or_redo(true));
+        assert!(field.undo_or_redo(false));
         assert_eq!(field.text, "раз два");
     }
 
@@ -563,12 +566,12 @@ mod tests {
         field.place(2, true);
         field.key(&backspace, None, None, ModifiersState::empty());
         assert_eq!(field.text, "з д");
-        field.travel(true);
+        field.undo_or_redo(true);
         assert_eq!(
             (field.text.as_str(), field.selection()),
             ("раз д", Some((0, 2)))
         );
-        field.travel(true);
+        field.undo_or_redo(true);
         assert_eq!((field.text.as_str(), field.caret), ("раз два", 7));
     }
 
@@ -579,7 +582,7 @@ mod tests {
         field.place(1, true);
         field.erase(true, false);
         assert_eq!(field.text, "рдва");
-        field.travel(true);
+        field.undo_or_redo(true);
         assert_eq!(field.text, "раз два");
         assert_eq!((field.caret, field.anchor), (1, Some(4)));
     }
@@ -594,22 +597,22 @@ mod tests {
         let mut field = Field::new("ab".into());
         typed(&mut field, "c");
         field.insert("де");
-        assert_eq!(letter(&mut field, 'z', ctrl), Keyed::Edited);
+        assert_eq!(letter(&mut field, 'z', ctrl), KeyOutcome::Edited);
         assert_eq!((field.text.as_str(), field.caret), ("abc", 3));
         assert_eq!(
             letter(&mut field, 'z', ctrl | ModifiersState::SHIFT),
-            Keyed::Edited
+            KeyOutcome::Edited
         );
         assert_eq!((field.text.as_str(), field.caret), ("abcде", 5));
-        field.travel(true);
-        assert_eq!(letter(&mut field, 'y', ctrl), Keyed::Edited);
-        assert_eq!(letter(&mut field, 'y', ctrl), Keyed::Moved);
+        field.undo_or_redo(true);
+        assert_eq!(letter(&mut field, 'y', ctrl), KeyOutcome::Edited);
+        assert_eq!(letter(&mut field, 'y', ctrl), KeyOutcome::Moved);
         // Набор после вставки - своя запись; новая правка стирает возвраты.
         typed(&mut field, "ж");
-        field.travel(true);
+        field.undo_or_redo(true);
         assert_eq!(field.text, "abcде");
         typed(&mut field, "ё");
-        assert!(!field.travel(false));
+        assert!(!field.undo_or_redo(false));
     }
 
     #[test]
@@ -618,9 +621,9 @@ mod tests {
         typed(&mut field, "fo");
         field.set("foo".into());
         typed(&mut field, "d");
-        field.travel(true);
+        field.undo_or_redo(true);
         assert_eq!(field.text, "foo");
-        field.travel(true);
+        field.undo_or_redo(true);
         assert_eq!(field.text, "fo");
     }
 }

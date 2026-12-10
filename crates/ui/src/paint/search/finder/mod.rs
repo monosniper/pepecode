@@ -4,8 +4,8 @@
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
-        Area, Canvas, FOOT, FieldSpot, Frame, Icon, Layer, Lift, ListRow, Mark, Role, Target,
-        Under, list_part, visible_rows,
+        Area, Canvas, Elevation, FOOT, FieldSpot, Frame, Icon, Layer, ListRow, ListSurface, Mark,
+        Role, Target, list_part, visible_rows,
     },
     size,
 };
@@ -154,7 +154,7 @@ impl Painter {
         let frame = self.files_frame(scale, canvas.area, view.count);
         let rect = frame.rect;
         let canvas = &mut canvas.above(Layer::Modal);
-        self.float(canvas, scale, rect, Lift::High);
+        self.float(canvas, scale, rect, Elevation::High);
         // Верхняя строка: название окна и его клавиша.
         let pad = 6.0 * scale;
         let name_top = rect.top + pad as i32;
@@ -218,7 +218,7 @@ impl Painter {
                     target: Target::Line(index),
                     role: Role::Item,
                     mark,
-                    under: Under::Raised,
+                    under: ListSurface::Raised,
                 },
             );
             let faint = ink.faint;

@@ -2,7 +2,7 @@
 
 use pepe_core::Inlay;
 
-use super::{OnScreen, Row, seek};
+use super::{Row, VisibleRow, seek};
 use crate::paint::*;
 
 /// Поле подписи подсказки внутри плашки.
@@ -18,7 +18,13 @@ pub(super) fn within(editor: &Editor, index: usize, from: usize, to: usize) -> &
 
 /// Раздвигает окно `laid` строки с символа `from` (текст окна - `source`) под подсказки
 /// `inlays`: символ после подсказки и всё правее встают дальше на её ширину.
-pub(super) fn place(laid: &mut Laid, source: &str, from: usize, inlays: &[Inlay], cell: f32) {
+pub(super) fn place(
+    laid: &mut LaidOutLines,
+    source: &str,
+    from: usize,
+    inlays: &[Inlay],
+    cell: f32,
+) {
     for inlay in inlays {
         let column = inlay.at.column - from;
         let gap = inlay.cells() as f32 * cell;
@@ -84,7 +90,7 @@ pub(super) fn under(row: &Row, x: f32, cell: f32) -> Option<usize> {
 pub(super) fn draw_inlays(
     canvas: &mut Canvas,
     (fonts, glyphs, labels): (&mut FontSystem, &mut SwashCache, &mut kit::Labels),
-    at: &OnScreen,
+    at: &VisibleRow,
     theme: &Theme,
     scale: f32,
 ) {
@@ -132,7 +138,7 @@ mod tests {
     fn frame(painter: &mut Painter, editor: &Editor) -> Vec<drawn::Drawn> {
         let mut pixels = vec![0; WIDTH * ROW * 5];
         painter.begin();
-        let decor = Decor::default();
+        let decor = TextDecorations::default();
         let canvas = &mut whole(&mut pixels, WIDTH);
         painter.pane(canvas, 1.0, (Some(editor), &decor, None, None), true);
 
@@ -216,7 +222,7 @@ mod tests {
         });
         let list = frame(&mut painter, &editor);
         let (cell, gutter) = (painter.cell_width(1.0), painter.gutter(&editor, 1.0));
-        let lead = gutter + editor.lead(0) as f32 * cell;
+        let lead = gutter + editor.continuation_indent(0) as f32 * cell;
         let label = drawn::text(&list, "word:").expect("подсказка");
         assert_eq!(label.place.top as usize / ROW, 1, "во втором ряду");
         assert!(label.place.left >= lead);

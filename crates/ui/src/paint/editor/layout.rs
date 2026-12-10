@@ -49,7 +49,7 @@ pub struct Layout {
 
 /// Состояние границы, которую тянут мышью.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Grip {
+pub enum BorderDrag {
     /// Под указателем.
     Lit,
     /// Её тянут.
@@ -58,7 +58,7 @@ pub enum Grip {
 
 /// Две панели редактора: доля левой в месте под редактор и раскладывается ли правая.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Halves {
+pub struct PaneSplit {
     pub share: f32,
     pub right: bool,
 }
@@ -138,7 +138,7 @@ pub fn layout(
     tab_rows: usize,
     blame: f32,
     preview: f32,
-    halves: Option<Halves>,
+    halves: Option<PaneSplit>,
 ) -> Layout {
     let title = crate::paint::title_height(scale).min(height);
     let status = crate::paint::size(crate::paint::STATUS, scale).min(height - title);
@@ -156,7 +156,7 @@ pub fn layout(
     };
     let room = width.saturating_sub(island + gap);
     let (island, room, other) = match halves {
-        Some(Halves { share, right }) => {
+        Some(PaneSplit { share, right }) => {
             let rest = room.saturating_sub(gap);
             let left = ((rest as f32 * share).round() as usize).min(rest);
             let (first, second) = ((island, left), (island + left + gap, rest - left));
@@ -248,7 +248,7 @@ impl Painter {
     /// Рисует раму вокруг островов: зазоры у панели, островов редактора и предпросмотра, отступ
     /// над текстом на листе и скругление нижних углов листа; у второй панели (`other`) - её лист.
     /// Холст - всё окно.
-    pub fn islands(
+    pub fn draw_island_frame(
         &self,
         canvas: &mut Canvas,
         scale: f32,
@@ -299,13 +299,13 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         (left, gap, top, height): (usize, usize, usize, usize),
-        grip: Grip,
+        grip: BorderDrag,
         tip: Option<(&str, &str)>,
     ) {
         let theme = self.theme;
         let color = match grip {
-            Grip::Lit => theme.strong,
-            Grip::Drag => theme.dim,
+            BorderDrag::Lit => theme.strong,
+            BorderDrag::Drag => theme.dim,
         };
         let (line, inset) = (
             crate::paint::size(2.0, scale),
@@ -453,7 +453,7 @@ mod tests {
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
         let canvas = &mut Canvas::new(&mut pixels, WIDTH, area);
-        painter.splitter(canvas, 1.0, (100, 6, 0, HEIGHT), Grip::Lit, None);
+        painter.splitter(canvas, 1.0, (100, 6, 0, HEIGHT), BorderDrag::Lit, None);
         // Черта 2 посередине зазора, с отступом 12 сверху; подписи нет.
         assert_eq!(pixels[50 * WIDTH + 102], Theme::DARK.strong);
         assert_eq!(pixels[50 * WIDTH + 103], Theme::DARK.strong);
@@ -466,7 +466,7 @@ mod tests {
         );
         let canvas = &mut Canvas::new(&mut pixels, WIDTH, area);
         let tip = Some(("312 px", "· двойной щелчок - 272"));
-        painter.splitter(canvas, 1.0, (100, 6, 0, HEIGHT), Grip::Drag, tip);
+        painter.splitter(canvas, 1.0, (100, 6, 0, HEIGHT), BorderDrag::Drag, tip);
         assert_eq!(pixels[50 * WIDTH + 102], Theme::DARK.dim);
         // Подпись - справа от черты на 12, посередине высоты.
         assert!(pixels[100 * WIDTH + 120..100 * WIDTH + 200].contains(&Theme::DARK.raised));
@@ -475,7 +475,7 @@ mod tests {
     #[test]
     fn two_panes_share_the_editor_room_across_a_gap() {
         // Место под редактор 722, за вычетом зазора 716: левой - доля 0.5.
-        let halves = |right| Some(Halves { share: 0.5, right });
+        let halves = |right| Some(PaneSplit { share: 0.5, right });
         let left = layout(1000, 562, 1.0, 260.0, false, 1, 0.0, 0.0, halves(false));
         let right = layout(1000, 562, 1.0, 260.0, false, 2, 0.0, 0.0, halves(true));
         assert_eq!((left.tabs.left, left.tabs.width), (272, 358));

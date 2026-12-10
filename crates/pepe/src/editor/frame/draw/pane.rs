@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{Parts, Scene, Sheet};
+use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
     chrome::{Chrome, menu},
     editor::frame::paint_views,
@@ -17,7 +17,7 @@ use crate::{
 pub(super) fn editor(
     painter: &mut Painter,
     sheet: &mut Sheet,
-    (scene, parts): (&Scene, &Parts),
+    (scene, parts): (&Scene, &ReadOnlyOwners),
     (viewers, chrome): (&mut Viewers, &Chrome),
 ) {
     let (scale, area) = (sheet.scale, sheet.layout.pane);
@@ -35,7 +35,7 @@ pub(super) fn editor(
     viewers.frame_drawn(animation);
     let shown_picture = behind.and_then(|editor| viewers.picture(editor.buffer().path()));
     let room = (area.width, area.height);
-    let shot = shown_picture.map(|view| paint::Shot {
+    let shot = shown_picture.map(|view| paint::ImageView {
         picture: &view.picture,
         zoom: view.zoom_in(room),
         frame: animation.unwrap_or(0),
@@ -44,7 +44,7 @@ pub(super) fn editor(
     painter.pane(
         &mut pane,
         scale,
-        (behind, &scene.behind_decor, shot, scene.notice.as_ref()),
+        (behind, &scene.other_pane_decor, shot, scene.notice.as_ref()),
         parts.caret && !grepping,
     );
     if let Some(editor) = behind {
@@ -92,7 +92,7 @@ pub(super) fn editor(
     if let Some((label, active, hint, at)) = &scene.signature {
         painter.signature_tip(&mut pane, scale, *at, (label, active.clone()), hint);
     }
-    if let Some((text, at)) = &scene.told {
+    if let Some((text, at)) = &scene.nav_hint {
         painter.point_tip(&mut pane, scale, *at, text);
     }
     paint_finders(
@@ -133,15 +133,20 @@ fn steps(
         scrolled: 0.0,
         rows: &rows,
         picked: step,
-        look: paint::Look::Menu { tall: false },
+        look: paint::PopupKind::Menu { tall: false },
     };
-    painter.mute(true);
+    painter.set_hits_muted(true);
     painter.popup(pane, scale, view);
-    painter.mute(false);
+    painter.set_hits_muted(false);
 }
 
 /// Предпросмотр справа показанной вкладки: таблица, Markdown или SVG.
-pub(super) fn preview(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene, parts: &Parts) {
+pub(super) fn preview(
+    painter: &mut Painter,
+    sheet: &mut Sheet,
+    scene: &Scene,
+    parts: &ReadOnlyOwners,
+) {
     let tabs = parts.tabs;
     let area = sheet.layout.preview;
     let Some(editor) = tabs.list.get(tabs.active).filter(|_| area.width > 0) else {
@@ -149,7 +154,7 @@ pub(super) fn preview(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene, p
     };
     let scale = sheet.scale;
     let mut aside = sheet.pixels.canvas(area);
-    let ready = parts.lang.known(editor.buffer().path());
+    let ready = parts.lang.text_facts(editor.buffer().path());
     match ready.and_then(|parsed| parsed.preview.clone()) {
         Some(Preview::Table(shape)) => painter.table(&mut aside, scale, editor, &shape),
         Some(Preview::Markdown(blocks)) => {
@@ -158,7 +163,7 @@ pub(super) fn preview(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene, p
         Some(Preview::Svg(svg)) => {
             let room = (area.width, area.height);
             let zoom = ready.and_then(|parsed| parsed.zoom);
-            let shot = svg.picture.as_ref().map(|picture| paint::Shot {
+            let shot = svg.picture.as_ref().map(|picture| paint::ImageView {
                 picture,
                 zoom: viewers::zoom_in(picture, zoom, room),
                 frame: 0,

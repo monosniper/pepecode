@@ -12,7 +12,7 @@ use std::{
 const LIBRARIES: [&str; 2] = ["vendor", "node_modules"];
 
 /// Чужой ли файл `path` проекту с корнем `root`: вне каталога проекта или в чужой библиотеке.
-pub fn foreign(path: &Path, root: &Path) -> bool {
+pub fn is_outside_project(path: &Path, root: &Path) -> bool {
     path.strip_prefix(root).map_or(true, |inner| {
         inner
             .components()
@@ -61,7 +61,7 @@ pub struct Tree {
     /// Начало диапазона Shift: строка последнего выбора без Shift.
     anchor: Option<PathBuf>,
     /// Раскрытые каталоги внутри свёрнутых: раскрываются снова, когда их строка появится.
-    kept: HashSet<PathBuf>,
+    open_inside_collapsed: HashSet<PathBuf>,
 }
 
 impl Tree {
@@ -74,7 +74,7 @@ impl Tree {
             row: None,
             marked: HashSet::new(),
             anchor: None,
-            kept: HashSet::new(),
+            open_inside_collapsed: HashSet::new(),
         }
     }
 
@@ -91,13 +91,13 @@ impl Tree {
     }
 
     /// Раскрытые каталоги внутри свёрнутых.
-    pub fn kept(&self) -> impl Iterator<Item = &Path> {
-        self.kept.iter().map(PathBuf::as_path)
+    pub fn open_inside_collapsed(&self) -> impl Iterator<Item = &Path> {
+        self.open_inside_collapsed.iter().map(PathBuf::as_path)
     }
 
     /// Путь `old` переехал в `new`: раскрытые внутри свёрнутых едут за ним.
     pub fn moved(&mut self, old: &Path, new: &Path) {
-        self.kept = std::mem::take(&mut self.kept)
+        self.open_inside_collapsed = std::mem::take(&mut self.open_inside_collapsed)
             .into_iter()
             .map(|path| match path.strip_prefix(old) {
                 Ok(rest) => new.join(rest),
@@ -151,7 +151,7 @@ impl Tree {
 
     /// Ctrl+щелчок: строка `index` добавляется к выделенным или убирается из них и становится
     /// выбранной и началом диапазона.
-    pub fn flip(&mut self, index: usize) {
+    pub fn toggle_mark(&mut self, index: usize) {
         let Some(path) = self.nodes.get(index).map(|node| node.path.clone()) else {
             return;
         };
@@ -269,7 +269,7 @@ impl Tree {
             .filter(|entry| entry.dir)
             .map(|entry| entry.name.as_os_str())
             .collect();
-        self.kept.retain(|path| {
+        self.open_inside_collapsed.retain(|path| {
             let mut rest = path.strip_prefix(dir).map(Path::components);
             let name = rest.as_mut().ok().and_then(Iterator::next);
             name.is_none_or(|name| dirs.contains(name.as_os_str()))
@@ -280,7 +280,7 @@ impl Tree {
             let path = dir.join(entry.name);
             let kept = opened.get(&*path).copied().filter(|_| entry.dir);
             let under = kept.map_or(&[][..], |at| &old[at + 1..]);
-            let reopened = kept.is_none() && entry.dir && self.kept.remove(&path);
+            let reopened = kept.is_none() && entry.dir && self.open_inside_collapsed.remove(&path);
             if reopened {
                 unread.push(path.clone());
             }
@@ -306,7 +306,8 @@ impl Tree {
         if !node.open {
             let end = self.end(index + 1, self.nodes[index].depth + 1);
             let opened = self.nodes[index + 1..end].iter().filter(|node| node.open);
-            self.kept.extend(opened.map(|node| node.path.clone()));
+            self.open_inside_collapsed
+                .extend(opened.map(|node| node.path.clone()));
             // Выбранная строка внутри свёрнутого каталога: выбор переходит на сам каталог.
             if self
                 .selected()
@@ -350,13 +351,19 @@ mod tests {
     #[test]
     fn foreign_files_are_outside_the_project_or_in_libraries() {
         let root = Path::new("/w/vendor/app");
-        assert!(!foreign(Path::new("/w/vendor/app/src/a.php"), root));
-        assert!(foreign(Path::new("/w/vendor/app/vendor/x/b.php"), root));
-        assert!(foreign(
+        assert!(!is_outside_project(
+            Path::new("/w/vendor/app/src/a.php"),
+            root
+        ));
+        assert!(is_outside_project(
+            Path::new("/w/vendor/app/vendor/x/b.php"),
+            root
+        ));
+        assert!(is_outside_project(
             Path::new("/w/vendor/app/web/node_modules/c.js"),
             root
         ));
-        assert!(foreign(Path::new("/w/other/d.php"), root));
+        assert!(is_outside_project(Path::new("/w/other/d.php"), root));
     }
 
     fn entries(names: &[&str]) -> Vec<Entry> {
@@ -548,15 +555,15 @@ mod tests {
     fn ctrl_adds_shift_spans_and_plain_choice_drops_the_rest() {
         let mut tree = tree();
         tree.select(0);
-        tree.flip(2);
+        tree.toggle_mark(2);
         assert_eq!(marked(&tree), [".git", "A.md"]);
         assert_eq!(tree.selected(), Some(2));
         // Ctrl по выделенной убирает её.
-        tree.flip(0);
+        tree.toggle_mark(0);
         assert_eq!(marked(&tree), ["A.md"]);
         // Shift - от последней строки Ctrl до указанной, в любую сторону.
-        tree.flip(2);
-        tree.flip(2);
+        tree.toggle_mark(2);
+        tree.toggle_mark(2);
         tree.extend(0);
         assert_eq!(marked(&tree), [".git", "src", "A.md"]);
         tree.extend(3);
@@ -627,7 +634,7 @@ mod tests {
         tree.list(Path::new("/p/src/app/deep"), entries(&["x.rs"]));
         tree.toggle(1);
         assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
-        let mut kept: Vec<&Path> = tree.kept().collect();
+        let mut kept: Vec<&Path> = tree.open_inside_collapsed().collect();
         kept.sort();
         assert_eq!(
             kept,
@@ -655,7 +662,7 @@ mod tests {
                 "b.rs"
             ]
         );
-        assert_eq!(tree.kept().count(), 0);
+        assert_eq!(tree.open_inside_collapsed().count(), 0);
         // Раскрытое едет с путём при переезде.
         tree.toggle(1);
         tree.moved(Path::new("/p/src"), Path::new("/p/code"));
@@ -666,6 +673,6 @@ mod tests {
         // Каталог пропал с диска: раскрытое внутри него забыто.
         tree.toggle(0);
         tree.list(Path::new("/p"), entries(&["A.md"]));
-        assert_eq!(tree.kept().count(), 0);
+        assert_eq!(tree.open_inside_collapsed().count(), 0);
     }
 }

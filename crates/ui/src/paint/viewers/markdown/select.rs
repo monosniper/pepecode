@@ -1,7 +1,7 @@
 //! Выделение в предпросмотре Markdown: место под точкой, слово и абзац под ним, текст между
 //! двумя местами.
 
-use super::{CODE_PAD, Line, Piece, Type, shape_font};
+use super::{CODE_PAD, Line, TextRun, Type, shape_font};
 use crate::markdown::{Block, Kind};
 use crate::paint::Painter;
 
@@ -14,7 +14,7 @@ pub struct MarkdownSpot {
 }
 
 impl Line {
-    fn texts(&self) -> impl Iterator<Item = &Piece> {
+    fn texts(&self) -> impl Iterator<Item = &TextRun> {
         self.pieces.iter().filter(|piece| !piece.mark)
     }
 
@@ -95,7 +95,7 @@ pub(super) fn join(lines: &mut [Line], blocks: &[Block]) {
                         (Kind::Item(..), Kind::Item(..)) | (Kind::Row(_), Kind::Row(_))
                     )
                 });
-            lines[index].joint = if tight { "\n" } else { "\n\n" };
+            lines[index].separator = if tight { "\n" } else { "\n\n" };
         }
         lines[index].start = chars;
         chars += lines[index].chars();
@@ -184,10 +184,10 @@ impl Painter {
         };
         let first = (0..=here)
             .rev()
-            .find(|&index| index == 0 || !lines[index].joint.is_empty())
+            .find(|&index| index == 0 || !lines[index].separator.is_empty())
             .unwrap_or_default();
         let last = (here + 1..lines.len())
-            .find(|&index| !lines[index].joint.is_empty())
+            .find(|&index| !lines[index].separator.is_empty())
             .map_or(lines.len() - 1, |next| next - 1);
         let end = lines[last].spot(lines[last].chars());
 
@@ -201,7 +201,7 @@ impl Painter {
         let mut started = false;
         for line in (self.document.lines.iter()).filter(|line| line.within(chosen)) {
             if started {
-                text.push_str(line.joint);
+                text.push_str(line.separator);
             }
             started = true;
             if let Some(part) = line.part(chosen) {

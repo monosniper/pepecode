@@ -205,7 +205,7 @@ pub struct Editor {
     typing: bool,
     /// Свёрнутое по порядку, без пересечений.
     folds: Vec<Fold>,
-    wraps: wrap::Wraps,
+    wraps: wrap::LineWraps,
     /// Подсказки в тексте по порядку мест.
     inlays: Vec<Inlay>,
 }
@@ -230,7 +230,7 @@ impl Editor {
             compared: Cell::new(None),
             typing: false,
             folds: Vec::new(),
-            wraps: wrap::Wraps::default(),
+            wraps: wrap::LineWraps::default(),
             inlays: Vec::new(),
             buffer,
         }
@@ -361,7 +361,7 @@ impl Editor {
             Command::Shift(columns) => return self.shift(columns),
             Command::Wrap(width) => {
                 let changed = self.wrap(width);
-                self.regoal();
+                self.refresh_goal_columns();
 
                 return changed;
             }
@@ -370,7 +370,7 @@ impl Editor {
             Command::Reload(buffer) => {
                 self.reload(buffer);
                 self.rewrap();
-                self.regoal();
+                self.refresh_goal_columns();
 
                 return true;
             }
@@ -390,7 +390,7 @@ impl Editor {
 
                 return changed;
             }
-            Command::Saved(state) if !self.knows(state) => return false,
+            Command::Saved(state) if !self.has_state(state) => return false,
             Command::Saved(state) => return self.saved(state),
             // Дальше - всё, что меняет курсор или текст: оно проходит общий хвост ниже.
             Command::Fold(head, last) => self.fold(head, last),
@@ -494,7 +494,7 @@ impl Editor {
         });
         self.rewrap();
         if !keeps_goal {
-            self.regoal();
+            self.refresh_goal_columns();
         }
         // После удаления строк область просмотра не остаётся за концом файла.
         self.top = self.top.min((self.rows() - 1) as f64);
@@ -503,7 +503,7 @@ impl Editor {
     }
 
     /// При переносе строк каждый курсор стремится к своей колонке на экране.
-    fn regoal(&mut self) {
+    fn refresh_goal_columns(&mut self) {
         if self.wraps.width == 0 {
             return;
         }
@@ -536,7 +536,7 @@ impl Editor {
     }
 
     /// Курсор без выделения на символ с номером `index`.
-    fn settle(&mut self, index: usize) {
+    fn collapse_to(&mut self, index: usize) {
         let cursor = self.buffer.cursor(index);
         (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
     }

@@ -80,7 +80,7 @@ pub(crate) enum Kind {
 pub(crate) struct Image {
     pub(crate) src: String,
     pub(crate) link: Option<String>,
-    pub(crate) shown: Option<Shown>,
+    pub(crate) shown: Option<ImageRaster>,
 }
 
 impl Image {
@@ -94,18 +94,18 @@ impl Image {
 
 /// Растр картинки и её натуральный размер в точках; равны, только если растр тот же.
 #[derive(Clone)]
-pub struct Shown {
+pub struct ImageRaster {
     pub picture: Arc<Picture>,
     pub natural: (usize, usize),
 }
 
-impl PartialEq for Shown {
+impl PartialEq for ImageRaster {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.picture, &other.picture) && self.natural == other.natural
     }
 }
 
-impl std::fmt::Debug for Shown {
+impl std::fmt::Debug for ImageRaster {
     fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(formatter, "Shown{:?}", self.natural)
     }
@@ -129,7 +129,7 @@ pub fn blocks(source: &str) -> Vec<Block> {
 
 /// Блоки предпросмотра текста `source` по порядку; растр картинки по её адресу даёт `load`.
 /// Картинка - отдельный блок: текст абзаца после неё идёт новым абзацем.
-pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<Shown>) -> Vec<Block> {
+pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaster>) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut style = Style::default();
     let (mut quoted, mut lists): (usize, Vec<Option<u64>>) = (0, Vec::new());
@@ -165,7 +165,7 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<Shown>) ->
                  blocks: &mut Vec<Block>,
                  (src, link): (String, &Option<String>),
                  quoted,
-                 load: &mut dyn FnMut(&str) -> Option<Shown>| {
+                 load: &mut dyn FnMut(&str) -> Option<ImageRaster>| {
         let shown = load(&src);
         let link = link.clone();
         start(

@@ -6,7 +6,7 @@ use std::{ops::Range, path::PathBuf};
 use pepe_core::{Command, Cursor, Inlay};
 use serde_json::{Value, json};
 
-use crate::{app::App, lsp, lsp::language_servers::Asked, paint};
+use crate::{app::App, lsp, lsp::language_servers::PendingRequest, paint};
 
 /// Строк на страницу без окна.
 const PAGE: usize = 50;
@@ -39,7 +39,7 @@ impl App {
         let (file, revision) = (buffer.path(), buffer.revision());
         let top = editor.top() as usize;
         let seen = editor.line_at(top)..editor.line_at((top + page).min(editor.rows() - 1)) + 1;
-        let known = self.lang.known.entry(file.to_owned()).or_default();
+        let known = self.lang.text_facts.entry(file.to_owned()).or_default();
         let covered = (known.inlays.asked.as_ref()).is_some_and(|(at, lines)| {
             *at == revision && lines.start <= seen.start && seen.end <= lines.end
         });
@@ -52,14 +52,14 @@ impl App {
         }
         let lines = seen.start.saturating_sub(page)..(seen.end + page).min(buffer.line_count());
         known.inlays.asked = Some((revision, lines.clone()));
-        service.cancel(|asked| matches!(asked, Asked::Inlays(known, ..) if known == file));
+        service.cancel(|asked| matches!(asked, PendingRequest::Inlays(known, ..) if known == file));
         let edge = |line: usize| json!({"line": line, "character": 0});
         let params = json!({
             "textDocument": {"uri": lsp::uri(file)},
             "range": {"start": edge(lines.start), "end": edge(lines.end)},
         });
         let id = service.server.request("textDocument/inlayHint", params);
-        (service.asked).insert(id, Asked::Inlays(file.to_owned(), revision, lines));
+        (service.asked).insert(id, PendingRequest::Inlays(file.to_owned(), revision, lines));
     }
 
     /// Подсказки `result` строк `lines` текста `revision` файла `file` от сервера; ответ
@@ -80,7 +80,7 @@ impl App {
         let buffer = self.tabs[index].buffer();
         let fresh =
             (result.as_array().into_iter().flatten()).filter_map(|hint| inlay(buffer, hint));
-        let list = &mut self.lang.known.entry(file).or_default().inlays.list;
+        let list = &mut self.lang.text_facts.entry(file).or_default().inlays.list;
         list.retain(|inlay| !lines.contains(&inlay.at.line));
         list.extend(fresh.filter(|inlay| lines.contains(&inlay.at.line)));
         list.sort_by_key(|inlay| inlay.at);
@@ -93,7 +93,7 @@ impl App {
     /// Возвращает, сменились ли они у редактора.
     pub(crate) fn show_inlays(&mut self, index: usize) -> bool {
         let path = self.tabs[index].buffer().path();
-        let known = (self.lang.known(path)).filter(|_| self.chrome.settings().inlays);
+        let known = (self.lang.text_facts(path)).filter(|_| self.chrome.settings().inlays);
         let list = known.map(|known| known.inlays.list.clone());
 
         self.tabs[index].apply(Command::Inlays(list.unwrap_or_default()))
@@ -102,7 +102,7 @@ impl App {
     /// Подсказки включены или выключены в настройках: известные забываются, видимые строки
     /// спрашиваются заново.
     pub(crate) fn inlays_switched(&mut self) {
-        for known in self.lang.known.values_mut() {
+        for known in self.lang.text_facts.values_mut() {
             known.inlays = Inlays::default();
         }
         for index in 0..self.tabs.len() {
@@ -150,7 +150,7 @@ mod tests {
     use pepe_core::{Command, Motion};
 
     use super::*;
-    use crate::{app::tests::with_tab, editor::commands::Follow};
+    use crate::{app::tests::with_tab, editor::commands::ScrollAfter};
 
     fn columns(app: &App) -> Vec<usize> {
         let inlays = app.tabs[0].inlays(1);
@@ -180,16 +180,16 @@ mod tests {
             cursor: Cursor { line: 1, column },
             select: false,
         };
-        app.apply_silently(place(0), Follow::Stay);
-        app.apply_silently(Command::Type("g(".into()), Follow::Stay);
+        app.apply_silently(place(0), ScrollAfter::Stay);
+        app.apply_silently(Command::Type("g(".into()), ScrollAfter::Stay);
         assert_eq!(columns(&app), [4, 8, 13]);
-        app.apply_silently(place(8), Follow::Stay);
-        app.apply_silently(Command::Delete(Motion::Right), Follow::Stay);
+        app.apply_silently(place(8), ScrollAfter::Stay);
+        app.apply_silently(Command::Delete(Motion::Right), ScrollAfter::Stay);
         assert_eq!(columns(&app), [4, 12]);
         // Выключены в настройках - у редактора их нет, и ответы не принимаются.
         let mut settings = app.chrome.settings().clone();
         settings.inlays = false;
-        app.adopt(settings, Vec::new());
+        app.apply_settings(settings, Vec::new());
         assert!(columns(&app).is_empty());
         let revision = app.tabs[0].buffer().revision();
         app.inlays_arrived((file, revision, 0..3), &answer);

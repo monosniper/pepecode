@@ -21,7 +21,7 @@ use crate::{
 const REST: Duration = Duration::from_millis(500);
 
 /// Слово показанного файла: строка, начало и конец в символах.
-pub(crate) type Word = (usize, usize, usize);
+pub(crate) type WordSpan = (usize, usize, usize);
 
 /// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.
 #[derive(Clone)]
@@ -34,13 +34,13 @@ pub struct InfoLine {
 /// Показанная подсказка: о каком слове какого файла и её строки.
 pub struct Info {
     pub(crate) file: PathBuf,
-    pub(crate) word: Word,
+    pub(crate) word: WordSpan,
     pub(crate) lines: Arc<[InfoLine]>,
 }
 
 impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
-    pub(crate) fn word_under(&self) -> Option<Word> {
+    pub(crate) fn word_under(&self) -> Option<WordSpan> {
         let editor = self.tabs.shown()?;
         let cursor = self.pointed(self.mouse.at().y)?;
         let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
@@ -50,9 +50,9 @@ impl App {
 
     /// Указатель двинулся: если он встал на другое слово, прежняя подсказка гаснет, а о новом
     /// слове спросят, когда указатель на нём постоит.
-    pub(crate) fn linger(&mut self) {
+    pub(crate) fn pointer_moved(&mut self) {
         // Указатель на карточке подсказки: она остаётся, по её ссылкам можно щёлкнуть.
-        let over = match self.mouse.hot() {
+        let over = match self.mouse.hovered_target() {
             paint::Target::Info => true,
             paint::Target::Link(index) => {
                 (self.painter.link(index)).is_some_and(|link| link.doc.is_none())
@@ -71,23 +71,24 @@ impl App {
             .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
-        if word == self.lang.hint.lingering {
+        if word == self.lang.hint.hovered_word {
             return;
         }
-        self.lang.hint.lingering = word;
-        (self.lang.hint.linger_id, self.lang.hint.linger_at) = (self.lang.hint.linger_id + 1, None);
+        self.lang.hint.hovered_word = word;
+        (self.lang.hint.hover_request, self.lang.hint.hover_deadline) =
+            (self.lang.hint.hover_request + 1, None);
         if self.lang.hint.info.take().is_some() {
             self.redraw();
         }
         // Наступит срок - о слове спросит цикл событий.
         if word.is_some() {
-            self.lang.hint.linger_at = Some(Instant::now() + REST);
+            self.lang.hint.hover_deadline = Some(Instant::now() + REST);
         }
     }
 
     /// Указатель простоял на слове: о нём спрашивается языковой сервер.
-    pub(crate) fn lingered(&mut self) {
-        if let Some(word) = self.lang.hint.lingering {
+    pub(crate) fn request_hover(&mut self) {
+        if let Some(word) = self.lang.hint.hovered_word {
             self.ask_info(word);
         }
     }
@@ -96,7 +97,7 @@ impl App {
     /// подсказки готовятся в фоновом потоке. Ответ о другом тексте отбрасывается.
     pub(crate) fn answered_info(
         &mut self,
-        (file, revision, word): (PathBuf, u64, Word),
+        (file, revision, word): (PathBuf, u64, WordSpan),
         result: &Value,
     ) {
         let shown = (self.tabs.get(self.tabs.active())).map(|editor| editor.buffer());
@@ -107,22 +108,22 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
-        let (proxy, id) = (self.proxy.clone(), self.lang.hint.linger_id);
+        let (proxy, id) = (self.proxy.clone(), self.lang.hint.hover_request);
         let language = Language::of(&file);
         proxy.spawn(move || {
             let lines = lines(&text, language).into();
             let info = Info { file, word, lines };
-            Event::Lang(LangEvent::Informed(id, info))
+            Event::Lang(LangEvent::HoverReady(id, info))
         });
     }
 
     /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
     pub(crate) fn hide_info(&mut self) {
         (
-            self.lang.hint.lingering,
-            self.lang.hint.linger_id,
-            self.lang.hint.linger_at,
-        ) = (None, self.lang.hint.linger_id + 1, None);
+            self.lang.hint.hovered_word,
+            self.lang.hint.hover_request,
+            self.lang.hint.hover_deadline,
+        ) = (None, self.lang.hint.hover_request + 1, None);
         if self.lang.hint.info.take().is_some() {
             self.redraw();
         }
@@ -132,8 +133,8 @@ impl App {
 impl crate::lang::Lang {
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     /// `true` - показывается.
-    pub(crate) fn informed(&mut self, id: u64, info: Info) -> bool {
-        let shown = id == self.hint.linger_id && self.hint.lingering == Some(info.word);
+    pub(crate) fn hover_ready(&mut self, id: u64, info: Info) -> bool {
+        let shown = id == self.hint.hover_request && self.hint.hovered_word == Some(info.word);
         if shown {
             self.hint.info = Some(info);
         }
@@ -308,12 +309,12 @@ fn is_emoji(sign: char) -> bool {
 
 /// Подсказка у слова под указателем: когда показать и что показано.
 #[derive(Default)]
-pub(crate) struct Hint {
+pub(crate) struct HoverState {
     /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
-    pub(crate) lingering: Option<Word>,
-    pub(crate) linger_id: u64,
+    pub(crate) hovered_word: Option<WordSpan>,
+    pub(crate) hover_request: u64,
     /// Срок, когда спросить о слове под указателем.
-    pub(crate) linger_at: Option<Instant>,
+    pub(crate) hover_deadline: Option<Instant>,
     pub(crate) info: Option<Info>,
 }
 

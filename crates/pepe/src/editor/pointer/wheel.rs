@@ -8,7 +8,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::app::App;
 use crate::editor::scroll::wheel_of;
 use crate::{
-    editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, Wheel},
+    editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput},
     paint::{self, Zone},
 };
 
@@ -99,9 +99,9 @@ impl App {
         // Ctrl+колесо над текстом - размер кода, как в IDEA; над картинкой и PDF - их масштаб.
         if self.mouse.modifiers.control_key() && target == WheelTarget::Text {
             let lines = match self.wheel(delta, phase) {
-                Wheel::Push(lines) => lines.signum() * ZOOM_LINES,
-                Wheel::Drag(lines) => lines,
-                Wheel::Release => {
+                WheelInput::Push(lines) => lines.signum() * ZOOM_LINES,
+                WheelInput::Drag(lines) => lines,
+                WheelInput::Release => {
                     self.mouse.zoom_drag = 0.0;
                     return;
                 }
@@ -143,10 +143,11 @@ impl App {
                     self.redraw();
                 }
             }
-            WheelTarget::Panel => self.roll(delta, phase),
-            WheelTarget::Tabs => self.roll_tabs(delta, phase),
+            WheelTarget::Panel => self.scroll_tree(delta, phase),
+            WheelTarget::Tabs => self.scroll_tabs(delta, phase),
             WheelTarget::Picture => {
-                if let Wheel::Push(lines) | Wheel::Drag(lines) = self.wheel(delta, phase) {
+                if let WheelInput::Push(lines) | WheelInput::Drag(lines) = self.wheel(delta, phase)
+                {
                     self.zoom_wheel(lines);
                 }
             }
@@ -181,7 +182,7 @@ impl App {
             return;
         }
         self.tabs
-            .aim_glides(Some(tab).filter(|&tab| tab != self.tabs.active));
+            .set_scroll_target(Some(tab).filter(|&tab| tab != self.tabs.active));
         let now = Instant::now();
         let sideways = self.mouse.modifiers.shift_key();
         match delta {
@@ -200,7 +201,7 @@ impl App {
                 }
                 if across != 0.0 {
                     self.tabs
-                        .sideways
+                        .horizontal_scroller
                         .push(-f64::from(across) * WHEEL_LINES, now);
                     self.redraw();
                 }
@@ -213,7 +214,7 @@ impl App {
                     return;
                 };
                 let cell = f64::from(self.painter.cell_width(scale));
-                self.tabs.sideways.stop();
+                self.tabs.horizontal_scroller.stop();
                 if self.slide(tab, -pixels.x * TOUCHPAD_SPEED / cell) {
                     self.redraw();
                 }
@@ -266,7 +267,7 @@ mod tests {
             let buffer = pepe_core::Buffer::open(&path).unwrap();
             app.tabs.list.push(pepe_core::Editor::new(buffer));
         }
-        app.carry(1, Some(true));
+        app.move_tab_to_other_pane(1, Some(true));
         let (active, other) = (app.tabs.active, app.tabs.panes.other);
         assert_ne!(active, other);
         let cursor = app.tabs.list[active].cursor();

@@ -23,7 +23,7 @@ pub(crate) const KEEP: Duration = Duration::from_secs(2);
 
 /// Когда записать окно и сеанс.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Keep {
+pub(crate) enum SaveTiming {
     /// Не чаще раза в `KEEP`.
     Later,
     /// Сразу: сменился проект.
@@ -60,7 +60,7 @@ impl App {
             .filter(|node| node.dir && node.open);
         let dirs = dirs
             .map(|node| node.path.as_path())
-            .chain(self.files.tree().kept());
+            .chain(self.files.tree().open_inside_collapsed());
         let mut text: Vec<u8> = dirs.flat_map(|dir| entry("dir", dir)).collect();
         let len = self.tabs.len();
         for (kind, right) in [("tab", false), ("side", true)] {
@@ -106,14 +106,14 @@ impl App {
     /// секунды, при смене проекта - сразу, при выходе - сразу и с ожиданием записи: иначе
     /// процесс завершился бы раньше потока. Без событий с прошлой проверки (мигание курсора)
     /// отложенная проверка не ставится.
-    pub(crate) fn keep(&mut self, when: Keep) {
-        let now = when != Keep::Later;
+    pub(crate) fn keep(&mut self, when: SaveTiming) {
+        let now = when != SaveTiming::Later;
         self.session.keep_due =
-            !now && self.session.touched && self.session.kept_at.elapsed() < KEEP;
+            !now && self.session.touched && self.session.checked_at.elapsed() < KEEP;
         if self.session.keep_due || (!now && !self.session.touched) {
             return;
         }
-        (self.session.kept_at, self.session.touched) = (Instant::now(), false);
+        (self.session.checked_at, self.session.touched) = (Instant::now(), false);
         let window = self
             .surface
             .as_ref()
@@ -151,14 +151,14 @@ impl App {
                 },
             ));
         }
-        if when == Keep::Exit
+        if when == SaveTiming::Exit
             && let Some(writer) = self.session.writer.take()
         {
             let _ = writer.join();
         }
     }
 
-    /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `Resumed`.
+    /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `SessionRead`.
     pub(crate) fn recall_session(&self) {
         let Some(session) = self.session().filter(|_| self.review.base().is_none()) else {
             return;
@@ -186,7 +186,7 @@ impl App {
             let encodings = encodings(&text);
             let wraps = wraps(&text);
             let places = crate::project::places::places(&text);
-            Event::Project(ProjectEvent::Resumed(Resume {
+            Event::Project(ProjectEvent::SessionRead(Resume {
                 dirs: of("dir"),
                 tabs: exist("tab"),
                 sides: exist("side"),
@@ -227,7 +227,7 @@ impl App {
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
         let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
         tabs.extend(sides);
-        let layout = crate::editor::Resumed {
+        let layout = crate::editor::SavedTabLayout {
             shown: shown.filter(|_| fresh),
             cut,
             other: other.filter(|_| fresh),
@@ -236,8 +236,8 @@ impl App {
         };
         self.tabs.resume(tabs.clone(), layout);
         self.tabs.resume_wraps(wraps);
-        let how = crate::editor::jump::How {
-            untraced: true,
+        let how = crate::editor::jump::JumpOptions {
+            skip_history: true,
             ..Default::default()
         };
         for path in tabs {
@@ -335,7 +335,7 @@ pub(crate) struct Session {
     pub(super) session_read: bool,
     /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
     pub(super) written: Vec<(PathBuf, Vec<u8>)>,
-    pub(super) kept_at: Instant,
+    pub(super) checked_at: Instant,
     /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
     pub(super) keep_due: bool,
     /// С прошлой проверки были события, кроме кадра: окно или сеанс могли измениться.
@@ -362,7 +362,7 @@ impl Default for Session {
         Self {
             session_read: false,
             written: Vec::new(),
-            kept_at: Instant::now(),
+            checked_at: Instant::now(),
             keep_due: false,
             touched: false,
             recent: Vec::new(),
@@ -385,7 +385,7 @@ impl Session {
 
     /// Срок отложенной проверки состояния окна и сеанса.
     pub(crate) fn keep_due(&self) -> Option<Instant> {
-        self.keep_due.then(|| self.kept_at + KEEP)
+        self.keep_due.then(|| self.checked_at + KEEP)
     }
 
     /// Прочитан список недавних проектов.
@@ -442,14 +442,14 @@ mod tests {
     #[test]
     fn idle_window_sets_no_delayed_session_check() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.session.kept_at = Instant::now();
-        app.keep(Keep::Later);
+        app.session.checked_at = Instant::now();
+        app.keep(SaveTiming::Later);
         assert!(!app.session.keep_due);
         app.session.touched = true;
-        app.keep(Keep::Later);
+        app.keep(SaveTiming::Later);
         assert!(app.session.keep_due && app.session.touched);
-        app.session.kept_at -= KEEP;
-        app.keep(Keep::Later);
+        app.session.checked_at -= KEEP;
+        app.keep(SaveTiming::Later);
         assert!(!app.session.keep_due && !app.session.touched);
     }
 

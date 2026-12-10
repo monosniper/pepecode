@@ -15,7 +15,7 @@ use winit::{event_loop::ActiveEventLoop, keyboard::Key};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
-    chrome::modal::Act,
+    chrome::modal::ModalAction,
     viewers::ViewKind,
 };
 use crate::{
@@ -26,21 +26,21 @@ use crate::{
 
 /// Что случилось на диске с файлом вкладки, пока редактор о нём не спросил.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Disk {
+pub(crate) enum DiskChange {
     /// Изменён, а во вкладке несохранённые правки.
     Changed,
     Deleted,
 }
 
 /// Итог сверки файла вкладки с диском.
-pub enum Recheck {
+pub enum DiskCheck {
     Gone,
     /// Изменён: что вышло с новым текстом и отметка диска.
-    Changed(Read, Option<Stamp>),
+    Changed(ReloadedText, Option<Stamp>),
 }
 
 /// Новый текст изменённого файла.
-pub enum Read {
+pub enum ReloadedText {
     Text(Buffer),
     /// Не читался: во вкладке были правки.
     Skipped,
@@ -51,24 +51,24 @@ pub enum Read {
 /// Сверка файла `path` с отметкой `known`: `None` - не изменился или есть, но не читается
 /// (остаётся в редакторе как был). Текст читается в кодировке вкладки `encoding`, только если
 /// во вкладке нет правок; вид картинки, PDF и архива читает уже окно.
-fn examine(
+fn check_against_disk(
     path: &Path,
     known: Option<Stamp>,
     (dirty, encoding): (bool, Encoding),
-) -> Option<Recheck> {
+) -> Option<DiskCheck> {
     let now = stamp(path);
 
     Some(match now {
         // Ошибка, кроме "нет файла" (нет прав на каталог, петля ссылок), - файл есть.
-        None if path.try_exists().is_ok_and(|exists| !exists) => Recheck::Gone,
+        None if path.try_exists().is_ok_and(|exists| !exists) => DiskCheck::Gone,
         None => return None,
         Some(_) if now == known => return None,
         Some(_) if dirty || !ViewKind::of(path).edits_text() => {
-            Recheck::Changed(Read::Skipped, now)
+            DiskCheck::Changed(ReloadedText::Skipped, now)
         }
         Some(_) => match ViewKind::read(path, Some(encoding)) {
-            Ok(buffer) => Recheck::Changed(Read::Text(buffer), now),
-            Err(error) => Recheck::Changed(Read::Failed(error.to_string()), now),
+            Ok(buffer) => DiskCheck::Changed(ReloadedText::Text(buffer), now),
+            Err(error) => DiskCheck::Changed(ReloadedText::Failed(error.to_string()), now),
         },
     })
 }
@@ -87,12 +87,12 @@ enum Action {
 }
 
 /// Решение по итогу чтения `read` и тому, есть ли во вкладке правки сейчас.
-fn action(read: &Read, dirty: bool) -> Action {
+fn action(read: &ReloadedText, dirty: bool) -> Action {
     match (read, dirty) {
         (_, true) => Action::Ask,
-        (Read::Text(_), false) => Action::Reload,
-        (Read::Skipped, false) => Action::Recheck,
-        (Read::Failed(_), false) => Action::Fail,
+        (ReloadedText::Text(_), false) => Action::Reload,
+        (ReloadedText::Skipped, false) => Action::Recheck,
+        (ReloadedText::Failed(_), false) => Action::Fail,
     }
 }
 
@@ -141,7 +141,7 @@ pub(crate) const OWN: Duration = Duration::from_secs(2);
 
 /// Пачка событий диска, разобранная для редактора.
 #[derive(Debug, Default, PartialEq)]
-struct Sorted {
+struct DiskEventBatch {
     /// Пути без временных файлов записи и копий проверок: их вкладки сверяются с диском.
     tabs: Vec<PathBuf>,
     /// Из них изменённые не своей записью: для поиска, проверок и дерева.
@@ -153,8 +153,8 @@ struct Sorted {
 }
 
 /// Разбирает пачку событий диска; `own` - путь пишет сам редактор.
-fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
-    let mut sorted = Sorted::default();
+fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> DiskEventBatch {
+    let mut sorted = DiskEventBatch::default();
     for Change { path, presence } in changes {
         let transient = path.file_name().is_some_and(|name| {
             save::is_temporary(name)
@@ -184,7 +184,7 @@ impl App {
     /// Изменения на диске `sorted`: ответы о записанных файлах устаревают у git, о записанных
     /// не редактором - и у языковых серверов (своя запись им уже известна). Потерянные события
     /// и изменения в самом git делают устаревшим всё.
-    fn outdate(&mut self, sorted: &Sorted, lost: bool) {
+    fn invalidate(&mut self, sorted: &DiskEventBatch, lost: bool) {
         let git = |path: &PathBuf| path.components().any(|part| part.as_os_str() == ".git");
         if lost || sorted.foreign.iter().any(git) {
             return self.outdate_all();
@@ -232,7 +232,7 @@ impl App {
             false => sorted.tabs.clone(),
         };
         self.forget_declared(declared.iter().map(PathBuf::as_path));
-        self.outdate(&sorted, lost);
+        self.invalidate(&sorted, lost);
         if !lost {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.
@@ -317,7 +317,7 @@ impl App {
         let proxy = self.proxy.clone();
         crate::infra::guard::spawn("сверка с диском", move || {
             for (path, known, state, tab) in asked {
-                let Some(outcome) = examine(&path, known, tab) else {
+                let Some(outcome) = check_against_disk(&path, known, tab) else {
                     continue;
                 };
                 // Ошибка отправки означает, что цикл событий уже завершён.
@@ -332,28 +332,30 @@ impl App {
     }
 
     /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
-    pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: Recheck) {
+    pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: DiskCheck) {
         let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
         let dirty = self.tabs[index].is_dirty();
         let (read, stamp) = match outcome {
-            Recheck::Gone => {
-                self.file_ops.disk.insert(path, Disk::Deleted);
+            DiskCheck::Gone => {
+                self.file_ops.disk.insert(path, DiskChange::Deleted);
                 return self.redraw();
             }
-            Recheck::Changed(..) if !ViewKind::of(&path).edits_text() => {
+            DiskCheck::Changed(..) if !ViewKind::of(&path).edits_text() => {
                 return self.reread_view(path);
             }
-            Recheck::Changed(read, stamp) => (read, stamp),
+            DiskCheck::Changed(read, stamp) => (read, stamp),
         };
         match (action(&read, dirty), read) {
-            (Action::Reload, Read::Text(buffer)) => self.reloaded(buffer, state, stamp, false),
+            (Action::Reload, ReloadedText::Text(buffer)) => {
+                self.reloaded(buffer, state, stamp, false)
+            }
             (Action::Ask, _) => {
-                self.file_ops.disk.insert(path, Disk::Changed);
+                self.file_ops.disk.insert(path, DiskChange::Changed);
             }
             (Action::Recheck, _) => self.recheck(index),
-            (Action::Fail, Read::Failed(error)) => {
+            (Action::Fail, ReloadedText::Failed(error)) => {
                 // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не
                 // изменится.
                 if let Some(stamp) = stamp {
@@ -395,8 +397,8 @@ impl App {
         let shift = self.mouse.modifiers().shift_key();
         let shape = (0, question.buttons.len(), None);
         match crate::chrome::modal::key(focus, key, shift, shape) {
-            Act::Moved(Focus::Button(button)) => self.file_ops.answer_at = Some(button),
-            Act::Press(button) => return self.answer(button, event_loop),
+            ModalAction::Moved(Focus::Button(button)) => self.file_ops.answer_at = Some(button),
+            ModalAction::Press(button) => return self.answer(button, event_loop),
             _ => return,
         }
         self.redraw();
@@ -437,9 +439,9 @@ impl App {
 }
 
 /// Вопрос о файле, с которым на диске случилось `disk`; `dirty` - есть несохранённые правки.
-fn ask(disk: Disk, dirty: bool, name: String) -> Question {
+fn ask(disk: DiskChange, dirty: bool, name: String) -> Question {
     match (disk, dirty) {
-        (Disk::Changed, dirty) => Question {
+        (DiskChange::Changed, dirty) => Question {
             title: t(Text::FileChangedOnDisk),
             name,
             text: if dirty {
@@ -454,7 +456,7 @@ fn ask(disk: Disk, dirty: bool, name: String) -> Question {
                 ]
             },
         },
-        (Disk::Deleted, true) => Question {
+        (DiskChange::Deleted, true) => Question {
             title: t(Text::FileDeletedFromDisk),
             name,
             text: t(Text::DeletedWithEdits),
@@ -465,7 +467,7 @@ fn ask(disk: Disk, dirty: bool, name: String) -> Question {
                 ]
             },
         },
-        (Disk::Deleted, false) => Question {
+        (DiskChange::Deleted, false) => Question {
             title: t(Text::FileDeletedFromDisk),
             name,
             text: t(Text::DeletedTabCloses),
@@ -486,11 +488,11 @@ enum Reply {
 }
 
 /// Кнопка `button` вопроса `ask(disk, dirty)`.
-fn reply(disk: Disk, dirty: bool, button: usize) -> Reply {
+fn reply(disk: DiskChange, dirty: bool, button: usize) -> Reply {
     match (disk, dirty, button) {
-        (Disk::Changed, _, 0) | (Disk::Deleted, true, 0) => Reply::Overwrite,
-        (Disk::Changed, ..) => Reply::Reload,
-        (Disk::Deleted, ..) => Reply::Close,
+        (DiskChange::Changed, _, 0) | (DiskChange::Deleted, true, 0) => Reply::Overwrite,
+        (DiskChange::Changed, ..) => Reply::Reload,
+        (DiskChange::Deleted, ..) => Reply::Close,
     }
 }
 
@@ -519,13 +521,13 @@ mod tests {
         crate::platform::set_mode(&directory, 0o000).unwrap();
         // Суперпользователь читает и закрытый каталог: тогда проверять нечего.
         let locked = fs::metadata(&path).is_err();
-        let unreadable = examine(&path, known, (false, Encoding::UTF8));
+        let unreadable = check_against_disk(&path, known, (false, Encoding::UTF8));
         crate::platform::set_mode(&directory, 0o755).unwrap();
         fs::remove_file(&path).unwrap();
-        let gone = examine(&path, known, (false, Encoding::UTF8));
+        let gone = check_against_disk(&path, known, (false, Encoding::UTF8));
 
         assert!(!locked || unreadable.is_none());
-        assert!(matches!(gone, Some(Recheck::Gone)));
+        assert!(matches!(gone, Some(DiskCheck::Gone)));
     }
 
     #[test]
@@ -546,9 +548,9 @@ mod tests {
         );
         assert_eq!(
             saved,
-            Sorted {
+            DiskEventBatch {
                 tabs: paths(&["/p/saved.php"]),
-                ..Sorted::default()
+                ..DiskEventBatch::default()
             }
         );
         // Копия для проверки пропускается, чужая правка - без смены области.
@@ -575,13 +577,17 @@ mod tests {
     fn every_button_of_a_disk_question_does_what_it_says() {
         let cases = [
             (
-                Disk::Changed,
+                DiskChange::Changed,
                 false,
                 [Reply::Overwrite, Reply::Reload].as_slice(),
             ),
-            (Disk::Changed, true, &[Reply::Overwrite, Reply::Reload]),
-            (Disk::Deleted, true, &[Reply::Overwrite, Reply::Close]),
-            (Disk::Deleted, false, &[Reply::Close]),
+            (
+                DiskChange::Changed,
+                true,
+                &[Reply::Overwrite, Reply::Reload],
+            ),
+            (DiskChange::Deleted, true, &[Reply::Overwrite, Reply::Close]),
+            (DiskChange::Deleted, false, &[Reply::Close]),
         ];
         for (disk, dirty, replies) in cases {
             let Question { text, buttons, .. } = ask(disk, dirty, "a.php".into());
@@ -619,18 +625,20 @@ mod tests {
         let stamped = events.recv_timeout(Duration::from_secs(5)).unwrap();
         let pictured = events.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        assert!(matches!(stamped, Event::File(FileEvent::Stamped(ref at, Some(_))) if *at == path));
         assert!(
-            matches!(pictured, Event::View(ViewEvent::Pictured(ref at, Err(_))) if *at == path)
+            matches!(stamped, Event::File(FileEvent::StampRead(ref at, Some(_))) if *at == path)
+        );
+        assert!(
+            matches!(pictured, Event::View(ViewEvent::PictureDecoded(ref at, Err(_))) if *at == path)
         );
     }
 
     #[test]
     fn changed_file_is_reloaded_asked_rechecked_or_reported_once() {
-        let failed = Read::Failed("нет доступа".into());
+        let failed = ReloadedText::Failed("нет доступа".into());
         assert_eq!(action(&failed, false), Action::Fail);
         assert_eq!(action(&failed, true), Action::Ask);
-        assert_eq!(action(&Read::Skipped, false), Action::Recheck);
-        assert_eq!(action(&Read::Skipped, true), Action::Ask);
+        assert_eq!(action(&ReloadedText::Skipped, false), Action::Recheck);
+        assert_eq!(action(&ReloadedText::Skipped, true), Action::Ask);
     }
 }

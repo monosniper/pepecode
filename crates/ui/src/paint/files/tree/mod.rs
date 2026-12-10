@@ -12,8 +12,8 @@ use crate::paint::{
     Face, Painter, Rect,
     editor::layout::SPACE,
     kit::{
-        Area, Canvas, FieldSpot, Frame, Ghost, Icon, Input, ListRow, Look, Mark, Role, Size,
-        Target, Tip, Under, visible_rows,
+        Area, Canvas, FieldSpot, FieldState, Frame, Ghost, Icon, Input, ListRow, ListSurface, Mark,
+        Role, Size, Target, Tip, visible_rows,
     },
 };
 use crate::text::{Phrase, Text, t};
@@ -159,7 +159,7 @@ impl Painter {
                     target: Target::Row(row),
                     role: Role::Item,
                     mark,
-                    under: Under::Frame,
+                    under: ListSurface::Frame,
                 },
             );
             // Строка о файле начинается со значка его типа.
@@ -204,9 +204,9 @@ impl Painter {
         let step = (ICON + GAP) * scale;
         let total = tree.nodes().len() + edit.map_or(0, |edit| edit.extra());
         for (line, top) in visible_rows(tree.top(), row_height, height, total) {
-            let slot = edit.map_or(Slot::Node(line), |edit| edit.slot(line));
+            let slot = edit.map_or(RowContent::Node(line), |edit| edit.slot(line));
             let (index, depth) = match slot {
-                Slot::Node(index) => (Some(index), tree.nodes()[index].depth),
+                RowContent::Node(index) => (Some(index), tree.nodes()[index].depth),
                 _ => (None, edit.map_or(0, |edit| edit.depth)),
             };
             // Направляющие уровней вложенности.
@@ -219,7 +219,7 @@ impl Painter {
             let text_left = left + 2.0 * step;
             let Some(index) = index else {
                 match (slot, edit) {
-                    (Slot::New, Some(edit)) => {
+                    (RowContent::New, Some(edit)) => {
                         let (sign, color) = match edit.new == Some(true) {
                             true => (Icon::Folder, theme.dim),
                             false => self.file_sign(edit.input.text, theme.dim),
@@ -266,7 +266,7 @@ impl Painter {
                     target: Target::Row(index),
                     role: Role::Item,
                     mark,
-                    under: Under::Frame,
+                    under: ListSurface::Frame,
                 };
                 self.list_row(canvas, scale, row);
             }
@@ -334,9 +334,9 @@ impl Painter {
                 self.write(canvas, scale, Face::Small, "M", at, theme.modified);
             }
             // Файл с замечаниями и каталоги над ним подчёркнуты волной.
-            if let Some(color) = self.wave_color(&node.path, node.dir) {
+            if let Some(color) = self.squiggle_color(&node.path, node.dir) {
                 let bottom = text_top + Face::Body.line(scale) as i32;
-                crate::paint::wave(canvas, text_left, text_left + named, bottom, scale, color);
+                crate::paint::squiggle(canvas, text_left, text_left + named, bottom, scale, color);
             }
         }
     }
@@ -369,7 +369,7 @@ impl Painter {
                 under: self.theme.chrome,
             }),
         };
-        let look = Look {
+        let look = FieldState {
             id: 0,
             focus: true,
             error: edit.error.is_some(),
@@ -440,7 +440,7 @@ pub struct TreeEdit<'a> {
 
 /// Что в показанной строке дерева с полем имени.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Slot {
+enum RowContent {
     /// Строка дерева с этим номером.
     Node(usize),
     /// Строка нового.
@@ -456,13 +456,13 @@ impl TreeEdit<'_> {
     }
 
     /// Что в показанной строке `line`.
-    fn slot(&self, line: usize) -> Slot {
+    fn slot(&self, line: usize) -> RowContent {
         match line {
-            _ if line < self.at => Slot::Node(line),
-            _ if line == self.at && self.new.is_some() => Slot::New,
-            _ if line == self.at => Slot::Node(line),
-            _ if line == self.at + 1 && self.error.is_some() => Slot::Error,
-            _ => Slot::Node(line - self.extra()),
+            _ if line < self.at => RowContent::Node(line),
+            _ if line == self.at && self.new.is_some() => RowContent::New,
+            _ if line == self.at => RowContent::Node(line),
+            _ if line == self.at + 1 && self.error.is_some() => RowContent::Error,
+            _ => RowContent::Node(line - self.extra()),
         }
     }
 }
@@ -623,10 +623,15 @@ mod tests {
             input,
             error: Some("a.rs уже есть в этой папке"),
         };
-        let slots: Vec<Slot> = (0..4).map(|line| edit.slot(line)).collect();
+        let slots: Vec<RowContent> = (0..4).map(|line| edit.slot(line)).collect();
         assert_eq!(
             slots,
-            [Slot::Node(0), Slot::New, Slot::Error, Slot::Node(1)]
+            [
+                RowContent::Node(0),
+                RowContent::New,
+                RowContent::Error,
+                RowContent::Node(1)
+            ]
         );
         painter.begin();
         let mut pixels = vec![0; WIDTH * HEIGHT];
@@ -653,8 +658,15 @@ mod tests {
             error: None,
             ..edit
         };
-        let slots: Vec<Slot> = (0..3).map(|line| rename.slot(line)).collect();
-        assert_eq!(slots, [Slot::Node(0), Slot::Node(1), Slot::Node(2)]);
+        let slots: Vec<RowContent> = (0..3).map(|line| rename.slot(line)).collect();
+        assert_eq!(
+            slots,
+            [
+                RowContent::Node(0),
+                RowContent::Node(1),
+                RowContent::Node(2)
+            ]
+        );
         painter.begin();
         painter.tree(
             &mut Canvas::new(&mut pixels, WIDTH, area),

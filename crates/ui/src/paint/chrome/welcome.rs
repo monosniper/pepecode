@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
-        Area, Canvas, EmptyItem, Fill, Ghost, Icon, ListRow, Mark, ROW_BUTTON_ROOM, Role, Solid,
-        Target, Tip, Under, WelcomeSpot, blend,
+        Area, Canvas, EmptyItem, Fill, Ghost, Icon, ListRow, ListSurface, Mark, ROW_BUTTON_ROOM,
+        Role, Solid, Target, Tip, WelcomeSpot, blend,
     },
     size,
 };
@@ -275,7 +275,7 @@ impl Painter {
                 target: Target::Welcome(WelcomeSpot::Recent(index)),
                 role: Role::Item,
                 mark,
-                under: Under::Ground,
+                under: ListSurface::Ground,
             };
             let ink = self.list_row(canvas, scale, row);
             let forget = (

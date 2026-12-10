@@ -1,7 +1,7 @@
 //! Раскладка подсказки: перенос прозы по словам с кусками разных начертаний, код по строкам,
 //! блоки описания и таблицы.
 
-use super::{CARD, HANG, InfoRow, Look, Prose};
+use super::{CARD, HANG, InfoRow, InfoStyle, Look};
 use crate::paint::{Face, Painter};
 use crate::{
     markdown::{Block, Kind},
@@ -16,7 +16,7 @@ pub(super) struct CodeLine {
 
 /// Цвета описания: обычный и полужирный текст, подложка кода в строке.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::paint) struct Ink {
+pub(in crate::paint) struct InfoColors {
     pub(in crate::paint) plain: u32,
     pub(in crate::paint) strong: u32,
     pub(in crate::paint) fill: u32,
@@ -32,7 +32,7 @@ pub(in crate::paint) struct Piece {
 }
 
 /// Строки блока описания, набираемые по словам: левый край и правая граница набора.
-struct Flow {
+struct WrapMargins {
     lines: Vec<Vec<Piece>>,
     line: Vec<Piece>,
     x: f32,
@@ -40,7 +40,7 @@ struct Flow {
     room: f32,
 }
 
-impl Flow {
+impl WrapMargins {
     fn new(left: f32, room: f32) -> Self {
         Self {
             lines: Vec::new(),
@@ -210,7 +210,13 @@ impl Painter {
 
     /// Набирает куски `runs` в `flow` по измеренной ширине слов; слово шире строки - по
     /// знакам, `\n` в куске начинает новую строку.
-    fn flow(&mut self, flow: &mut Flow, runs: &[(String, Look)], prose: Prose, scale: f32) {
+    fn flow(
+        &mut self,
+        flow: &mut WrapMargins,
+        runs: &[(String, Look)],
+        prose: InfoStyle,
+        scale: f32,
+    ) {
         for (text, look) in runs {
             let face = prose.face(look);
             let pad = match look {
@@ -255,7 +261,7 @@ impl Painter {
     }
 
     /// Ширина кусков `runs` в одну строку.
-    fn run_width(&mut self, runs: &[(String, Look)], prose: Prose, scale: f32) -> f32 {
+    fn run_width(&mut self, runs: &[(String, Look)], prose: InfoStyle, scale: f32) -> f32 {
         (runs.iter())
             .map(|(text, look)| self.measure(prose.face(look), text, scale))
             .sum()
@@ -271,7 +277,7 @@ impl Painter {
         source: &str,
         room: f32,
         scale: f32,
-        prose: Prose,
+        prose: InfoStyle,
     ) -> Vec<(Kind, Vec<Vec<Piece>>)> {
         let blocks = crate::markdown::blocks(source);
         let mut laid = Vec::new();
@@ -295,7 +301,7 @@ impl Painter {
                             true => prose.number,
                             false => prose.bullet,
                         } * scale;
-                        let mut flow = Flow::new((*depth as f32 + 1.0) * step, room);
+                        let mut flow = WrapMargins::new((*depth as f32 + 1.0) * step, room);
                         flow.line.push(Piece {
                             text: mark.clone(),
                             look: Look::Plain,
@@ -304,8 +310,8 @@ impl Painter {
                         });
                         flow
                     }
-                    Kind::Code => Flow::new(prose.block * scale, room - prose.block * scale),
-                    _ => Flow::new(0.0, room),
+                    Kind::Code => WrapMargins::new(prose.block * scale, room - prose.block * scale),
+                    _ => WrapMargins::new(0.0, room),
                 };
                 self.flow(&mut flow, &pieces, prose, scale);
                 laid.push((block.kind.clone(), flow.finish()));
@@ -331,9 +337,9 @@ impl Painter {
                     found
                 }
             };
-            let mut label = Flow::new(0.0, column - prose.cell * scale);
+            let mut label = WrapMargins::new(0.0, column - prose.cell * scale);
             self.flow(&mut label, &parts[0], prose, scale);
-            let mut rest = Flow::new(column, room);
+            let mut rest = WrapMargins::new(column, room);
             for (place, cell) in parts.iter().enumerate().skip(1) {
                 if place > 1 && rest.x > rest.left {
                     rest.x += self.measure(prose.body, " ", scale);

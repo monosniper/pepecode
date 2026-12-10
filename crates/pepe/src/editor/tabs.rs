@@ -15,13 +15,13 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{App, Event},
-    chrome::status::Work,
+    chrome::status::BackgroundWork,
     editor::{
         commands::reveal,
         layout::layout,
         layout::{other_layout, scale},
     },
-    search::prompt::Ask,
+    search::prompt::PromptKind,
     viewers::ViewKind,
 };
 use crate::{chrome::settings, files::save::stamp, paint, viewers::picture};
@@ -48,10 +48,10 @@ impl App {
         if let Some(index) = self.tabs.index_of(&path) {
             return self.activate(index);
         }
-        self.begin(Work::Opening);
+        self.begin(BackgroundWork::Opening);
         let video = ViewKind::of(&path) == ViewKind::Video;
         if video {
-            self.begin(Work::Framing);
+            self.begin(BackgroundWork::ReadingVideoFrame);
         }
         let proxy = self.proxy.clone();
         let encoding = self.tabs.resumed_encoding(&path);
@@ -63,7 +63,7 @@ impl App {
                 .and_then(|()| ViewKind::read(&path, encoding))
                 .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
             // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
-            let _ = proxy.send_event(Event::File(FileEvent::Stamped(path.clone(), known)));
+            let _ = proxy.send_event(Event::File(FileEvent::StampRead(path.clone(), known)));
             let read = loaded.is_ok();
             if read {
                 read_view(&path, &proxy);
@@ -81,11 +81,14 @@ impl App {
     pub(crate) fn reread_view(&mut self, path: PathBuf) {
         let video = ViewKind::of(&path) == ViewKind::Video;
         if video {
-            self.begin(Work::Framing);
+            self.begin(BackgroundWork::ReadingVideoFrame);
         }
         let proxy = self.proxy.clone();
         crate::infra::guard::spawn("чтение вида", move || {
-            let _ = proxy.send_event(Event::File(FileEvent::Stamped(path.clone(), stamp(&path))));
+            let _ = proxy.send_event(Event::File(FileEvent::StampRead(
+                path.clone(),
+                stamp(&path),
+            )));
             read_view(&path, &proxy);
             if video {
                 read_frame(path, true, &proxy);
@@ -96,12 +99,12 @@ impl App {
     /// Файл `path` не открылся: место, ради которого его открывали, забыто, а чат, стенограмма
     /// которого это была, без вкладки не работает.
     pub(crate) fn not_loaded(&mut self, path: &Path, message: String) {
-        self.history.landing = None;
+        self.history.jump_target = None;
         self.tabs.panes.aside.take_if(|aside| aside == path);
-        self.history.untraced.remove(path);
+        self.history.skip_history.remove(path);
         self.talk.forget_waiting(path);
         if self.talk.has_chat(path) {
-            self.hang_up(path);
+            self.stop_chat(path);
         }
         self.fail(message);
     }
@@ -161,7 +164,7 @@ impl App {
             self.blame(at);
             self.diff(at);
             let path = self.tabs.list[at].buffer().path().to_owned();
-            self.remerge(&path);
+            self.remap_problems(&path);
             if ViewKind::of(&path) == ViewKind::Video {
                 self.viewers.await_frame(path);
             }
@@ -171,18 +174,18 @@ impl App {
         self.put_rescued(index);
         // Первый открытый файл языка запускает его языковой сервер.
         if let Some(language) = self.language(index) {
-            self.warm(language);
+            self.prepare_server(language);
         }
         // Переход по истории и вкладки сеанса в историю не пишутся.
         match self
             .history
-            .untraced
+            .skip_history
             .remove(self.tabs.list[index].buffer().path())
         {
             true => self.show_tab(index),
             false => self.activate(index),
         }
-        self.land();
+        self.place_caret_at_target();
         // Файл открыт ради предпросмотра поиска: встаёт на найденное.
         self.place_peek();
         let path = self.tabs.list[index].buffer().path().to_owned();
@@ -233,7 +236,7 @@ impl App {
         }
         // Показанный файл закрывает настройки.
         self.close_setup();
-        self.settle();
+        self.reset_for_shown_file();
     }
 
     /// Следующая (`step` 1) или предыдущая (-1) вкладка своей панели по кругу.
@@ -266,7 +269,7 @@ impl App {
                 false => self.remove_tab(index),
             }
         }
-        self.settle();
+        self.reset_for_shown_file();
         if !dirty.is_empty() {
             dirty.reverse();
             self.ask_unsaved(false, dirty);
@@ -281,7 +284,7 @@ impl App {
                 self.remove_tab(index);
             }
         }
-        self.settle();
+        self.reset_for_shown_file();
     }
 
     /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа
@@ -309,7 +312,7 @@ impl App {
         self.remember_placement(&closed);
         (self.tabs.panes).closed(&mut self.tabs.active, index, self.tabs.list.len());
         let path = closed.buffer().path();
-        self.hang_up(path);
+        self.stop_chat(path);
         self.forget_path(path);
         if let Some(dir) = path.parent() {
             self.unwatch(&[dir.to_owned()]);
@@ -320,20 +323,20 @@ impl App {
     /// этим путём (закрыта или переехала). Замечания своих проверок остаются: они о файле на
     /// диске и показываются в дереве.
     pub(crate) fn forget_path(&mut self, path: &Path) {
-        self.shut(path);
+        self.forget_file(path);
         self.lang.forget_file(path);
         self.viewers.forget(path);
         self.file_ops.forget(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
-    pub(crate) fn settle(&mut self) {
+    pub(crate) fn reset_for_shown_file(&mut self) {
         self.tabs.scroller.stop();
-        self.tabs.sideways.stop();
-        self.tabs.rolled = None;
-        self.mouse.settle();
+        self.tabs.horizontal_scroller.stop();
+        self.tabs.scroll_target = None;
+        self.mouse.reset_for_shown_file();
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
-        if self.find.asking(&[Ask::Find]) {
+        if self.find.asking(&[PromptKind::Find]) {
             self.dismiss();
         }
         self.guard.acted();
@@ -341,13 +344,13 @@ impl App {
         self.tabs.scrolled = None;
         let over = self.mouse.over_bar();
         self.mouse.hover_bar(over);
-        self.aim();
+        self.update_cursor_icon();
         self.painter.forget_rows();
         self.blame_shown();
         self.ask_preview();
 
         self.slide_tabs(0, true);
-        self.blinked = Instant::now();
+        self.blink_start = Instant::now();
         self.redraw();
     }
 
@@ -419,19 +422,19 @@ impl App {
 
     /// Колесо или тачпад над вкладками прокручивают их по рядам: путь пальцев копится, пока
     /// не наберётся на ряд.
-    pub(crate) fn roll_tabs(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+    pub(crate) fn scroll_tabs(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let rows = match self.wheel(delta, phase) {
             // Колесо вбок даёт нулевой путь: вкладки от него не листаются.
-            crate::editor::scroll::Wheel::Push(lines) if lines != 0.0 => lines.signum(),
-            crate::editor::scroll::Wheel::Push(_) => 0.0,
-            crate::editor::scroll::Wheel::Drag(lines) => {
-                self.tabs.swipe += lines;
-                let rows = self.tabs.swipe.trunc();
-                self.tabs.swipe -= rows;
+            crate::editor::scroll::WheelInput::Push(lines) if lines != 0.0 => lines.signum(),
+            crate::editor::scroll::WheelInput::Push(_) => 0.0,
+            crate::editor::scroll::WheelInput::Drag(lines) => {
+                self.tabs.pending_swipe += lines;
+                let rows = self.tabs.pending_swipe.trunc();
+                self.tabs.pending_swipe -= rows;
                 rows
             }
-            crate::editor::scroll::Wheel::Release => {
-                self.tabs.swipe = 0.0;
+            crate::editor::scroll::WheelInput::Release => {
+                self.tabs.pending_swipe = 0.0;
                 0.0
             }
         };
@@ -446,7 +449,7 @@ impl App {
 fn read_view(path: &Path, proxy: &crate::app::Proxy) {
     match ViewKind::of(path) {
         ViewKind::Picture => {
-            let _ = proxy.send_event(Event::View(ViewEvent::Pictured(
+            let _ = proxy.send_event(Event::View(ViewEvent::PictureDecoded(
                 path.to_owned(),
                 picture::open(path),
             )));
@@ -497,7 +500,7 @@ impl Drop for Answer {
 }
 
 /// Кадр-превью и сведения о видео `path`; `read` - файл прочитался. Событие `Video` приходит
-/// на каждое чтение видео: оно закрывает работу `Framing`.
+/// на каждое чтение видео: оно закрывает работу `ReadingVideoFrame`.
 fn read_frame(path: PathBuf, read: bool, proxy: &crate::app::Proxy) {
     let (frame, info) = match read.then(|| crate::viewers::video::open(&path)) {
         Some(Ok((frame, info))) => (Ok(frame), info),
@@ -567,7 +570,7 @@ mod tests {
     #[test]
     fn opening_ends_even_when_the_reading_thread_falls() {
         let (mut app, events) = crate::app::tests::headless();
-        app.begin(Work::Opening);
+        app.begin(BackgroundWork::Opening);
         let path = PathBuf::from("/p/broken.png");
         let proxy = app.proxy.clone();
         let fallen = crate::infra::guard::spawn("тест", move || {
@@ -579,8 +582,8 @@ mod tests {
         assert!(
             matches!(&event, Event::File(FileEvent::Loaded(Err((path, _)))) if path.ends_with("broken.png"))
         );
-        assert_eq!(crate::app::finished(&event), Some(Work::Opening));
-        assert!(app.busy.finish(Work::Opening));
+        assert_eq!(crate::app::finished(&event), Some(BackgroundWork::Opening));
+        assert!(app.busy.finish(BackgroundWork::Opening));
         assert!(!app.busy.opening());
         // Ответ уже ушёл: второго при раскрутке нет.
         let mut answer = Answer(Some((PathBuf::from("/p/a.txt"), app.proxy.clone())));

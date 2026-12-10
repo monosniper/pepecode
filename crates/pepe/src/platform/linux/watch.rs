@@ -15,9 +15,9 @@ use crate::{infra::proxy::Proxy, platform::Change};
 
 /// Сколько поток ждёт продолжения пачки событий: `git checkout` и запись через временный
 /// файл дают их очередью, и редактор получает её одним событием.
-const SETTLE: Duration = Duration::from_millis(50);
+const BATCH_WAIT: Duration = Duration::from_millis(50);
 
-type Watched = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
+type WatchedDirs = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
 
 /// Переносит пути подписок внутри `old` в `new`.
 fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &Path) {
@@ -31,7 +31,7 @@ fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &P
 /// Подписки на каталоги.
 pub struct Watcher {
     watches: Watches,
-    watched: Watched,
+    watched: WatchedDirs,
 }
 
 impl Watcher {
@@ -40,7 +40,7 @@ impl Watcher {
     /// Остановка слежки приходит текстом ошибки.
     pub fn start(proxy: Proxy<Result<(Vec<Change>, bool), String>>) -> std::io::Result<Self> {
         let mut inotify = Inotify::init()?;
-        let watched: Watched = Arc::default();
+        let watched: WatchedDirs = Arc::default();
         let (watches, shared) = (inotify.watches(), watched.clone());
         crate::infra::guard::spawn("слежка за диском", move || {
             let mut buffer = [0; 16 * 1024];
@@ -86,7 +86,7 @@ impl Watcher {
                 };
                 take(events);
                 // Хвост пачки: всё, что пришло за время ожидания.
-                thread::sleep(SETTLE);
+                thread::sleep(BATCH_WAIT);
                 if let Ok(events) = inotify.read_events(&mut buffer) {
                     take(events);
                 }
@@ -159,8 +159,11 @@ mod tests {
         let (old, new) = (root.join("a"), root.join("b"));
         std::fs::create_dir_all(&old).unwrap();
         let (sender, events) = std::sync::mpsc::channel();
-        let proxy =
-            Proxy::new(move |event| sender.send(event).map_err(|_| crate::infra::proxy::Closed));
+        let proxy = Proxy::new(move |event| {
+            sender
+                .send(event)
+                .map_err(|_| crate::infra::proxy::EventLoopClosed)
+        });
         let mut watcher = Watcher::start(proxy).unwrap();
         watcher.watch(&old);
         std::fs::rename(&old, &new).unwrap();

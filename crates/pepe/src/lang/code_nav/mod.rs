@@ -14,7 +14,7 @@ use pepe_core::Cursor;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
-    lsp::language_servers::{Asked, Kind, Places, Question, Spot, send},
+    lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot, send},
 };
 
 mod interfaces;
@@ -30,14 +30,14 @@ const JITTER: f64 = 4.0;
 /// Куда ведёт ссылка кадра: страница браузера, место имени кода в тексте докблока или
 /// никуда (имени в тексте блока нет).
 #[derive(Debug, PartialEq)]
-pub(crate) enum Goal {
+pub(crate) enum LinkTarget {
     Page(String),
     Code(Cursor),
     Lost,
 }
 
 /// Файл интерфейса и объявленные в нём методы.
-pub type Parent = (PathBuf, Methods);
+pub type InterfaceMethods = (PathBuf, Methods);
 /// Методы, объявленные в файле интерфейса: имя, строка и символ имени.
 pub type Methods = Arc<Vec<(String, usize, usize)>>;
 
@@ -45,7 +45,7 @@ impl App {
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
     /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
     pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
-        self.lang.defs.told = Some(Told {
+        self.lang.defs.nav_hint = Some(NavHint {
             text: text.into(),
             until: std::time::Instant::now() + TOLD,
             from: self.mouse.window(),
@@ -54,37 +54,37 @@ impl App {
     }
 
     /// Подсказка о переходе гаснет.
-    pub(crate) fn hush(&mut self) {
-        if self.lang.defs.told.take().is_some() {
+    pub(crate) fn hide_nav_hint(&mut self) {
+        if self.lang.defs.nav_hint.take().is_some() {
             self.redraw();
         }
     }
 
     /// Указатель сдвинулся: подсказка о переходе гаснет, если он ушёл от места, где она
     /// появилась, дальше дрожания руки.
-    pub(crate) fn hush_moved(&mut self) {
+    pub(crate) fn hide_nav_hint_if_moved(&mut self) {
         let at = self.mouse.window();
-        let moved = (self.lang.defs.told.as_ref())
+        let moved = (self.lang.defs.nav_hint.as_ref())
             .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
         if moved {
-            self.hush();
+            self.hide_nav_hint();
         }
     }
 
     /// Срок подсказки о переходе: вышедший гасит её, иначе - когда проснуться ради неё.
     pub(crate) fn told_due(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        let until = self.lang.defs.told.as_ref()?.until;
+        let until = self.lang.defs.nav_hint.as_ref()?.until;
         if until > now {
             return Some(until);
         }
-        self.hush();
+        self.hide_nav_hint();
 
         None
     }
 
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
-        let text = self.lang.defs.told.as_ref()?.text.clone();
+        let text = self.lang.defs.nav_hint.as_ref()?.text.clone();
         let cursor = self.tabs.shown()?.cursor();
 
         Some((text, self.spot(cursor)?))
@@ -112,12 +112,12 @@ impl App {
         let Some(language) = language else {
             let why = t(Text::NoLanguageForFile);
 
-            return self.say(Phrase::ServerNotAsked(&why).to_string());
+            return self.show_notice(Phrase::ServerNotAsked(&why).to_string());
         };
-        self.lsp.unhold(language.module());
-        let command = match self.lsp.provided(language.module()) {
+        self.lsp.allow_start(language.module());
+        let command = match self.lsp.server_command(language.module()) {
             Some(command) if command.is_empty() => {
-                return self.say(Phrase::NoServerFor(&language.id()).to_string());
+                return self.show_notice(Phrase::NoServerFor(&language.id()).to_string());
             }
             Some(command) => command.clone(),
             None => {
@@ -125,9 +125,9 @@ impl App {
                 // сервер будет готов. Подпись о подготовке уже в строке статуса.
                 let buffer = editor.buffer();
                 let file = (buffer.path().to_owned(), buffer.revision());
-                self.lsp.wish((method, at, from, file));
+                self.lsp.defer_places((method, at, from, file));
 
-                return self.warm(language);
+                return self.prepare_server(language);
             }
         };
         let question = Question::at(editor, language, Kind::Places(method, at, from), from);
@@ -135,15 +135,16 @@ impl App {
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
-        self.lsp.cancel(|asked| matches!(asked, Asked::Places(..)));
+        self.lsp
+            .cancel(|asked| matches!(asked, PendingRequest::Places(..)));
         self.lsp.want(&command, question);
         self.rest();
     }
 
     /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
-    /// (`textDocument/hover`); ответ приходит событием `Served`. Сервер, который не готов или
+    /// (`textDocument/hover`); ответ приходит событием `Reply`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
-    pub(crate) fn ask_info(&mut self, word: crate::lang::hover::Word) {
+    pub(crate) fn ask_info(&mut self, word: crate::lang::hover::WordSpan) {
         let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
@@ -156,7 +157,7 @@ impl App {
         let Some(service) = self.lsp.ready(language, true) else {
             return;
         };
-        service.cancel(|asked| matches!(asked, Asked::Info(..)));
+        service.cancel(|asked| matches!(asked, PendingRequest::Info(..)));
         let cursor = Cursor {
             line: word.0,
             column: word.1,
@@ -166,7 +167,7 @@ impl App {
     }
 
     /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
-    /// событием `Served`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
+    /// событием `Reply`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
     /// отвечает и во время полной индексации проекта, а она идёт минутами.
     pub(crate) fn ask_completion(&mut self) -> bool {
@@ -179,7 +180,7 @@ impl App {
         let Some(service) = self.lsp.ready(language, false) else {
             return false;
         };
-        service.cancel(|asked| matches!(asked, Asked::Complete(..)));
+        service.cancel(|asked| matches!(asked, PendingRequest::Complete(..)));
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
         send(service, question, Some(editor.buffer()));
 
@@ -203,7 +204,7 @@ impl App {
         let pointed = self.lang.defs.hovering == Some((word.0, word.1))
             && self.mouse.modifiers().control_key();
         self.lang.defs.link = (found && same && pointed).then_some((file, word));
-        self.aim();
+        self.update_cursor_icon();
         self.redraw();
     }
 
@@ -303,19 +304,19 @@ fn is_own_definition(
 }
 
 /// Реализации, найденные из файла проекта `from`: места в файлах чужих библиотек
-/// (`pepe_core::foreign`) отсеиваются, второе - сколько отсеяно. Из файла библиотеки
+/// (`pepe_core::is_outside_project`) отсеиваются, второе - сколько отсеяно. Из файла библиотеки
 /// остаётся всё.
 fn own_places(
     places: Vec<(PathBuf, usize, usize)>,
     from: &Path,
     root: &Path,
 ) -> (Vec<(PathBuf, usize, usize)>, usize) {
-    if pepe_core::foreign(from, root) {
+    if pepe_core::is_outside_project(from, root) {
         return (places, 0);
     }
     let total = places.len();
     let own: Vec<_> = (places.into_iter())
-        .filter(|(place, ..)| !pepe_core::foreign(place, root))
+        .filter(|(place, ..)| !pepe_core::is_outside_project(place, root))
         .collect();
     let hidden = total - own.len();
 
@@ -421,7 +422,7 @@ fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option<PathBuf> {
 
 /// Подсказка о переходе у курсора: текст, до каких пор она держится, и место указателя в окне,
 /// когда она появилась.
-pub(crate) struct Told {
+pub(crate) struct NavHint {
     pub(crate) text: Cow<'static, str>,
     pub(crate) until: std::time::Instant,
     pub(crate) from: winit::dpi::PhysicalPosition<f64>,
@@ -429,10 +430,10 @@ pub(crate) struct Told {
 
 /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
 #[derive(Default)]
-pub(crate) struct Defs {
+pub(crate) struct Definitions {
     /// Что известно об интерфейсе, названном в файле: файл интерфейса и объявленные в нём
     /// методы (имя, строка, символ). `None` - вопрос серверу задан, ответа ещё нет.
-    pub(crate) parents: HashMap<(PathBuf, String), Option<Parent>>,
+    pub(crate) interfaces: HashMap<(PathBuf, String), Option<InterfaceMethods>>,
     /// Методы, объявленные в файле интерфейса: файл читается один раз на все классы.
     pub(crate) declared: HashMap<PathBuf, Methods>,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
@@ -441,7 +442,7 @@ pub(crate) struct Defs {
     pub(crate) hovering: Option<(usize, usize)>,
     /// Адрес ссылки под указателем при зажатом Ctrl: `link` - её место.
     pub(crate) url: Option<String>,
-    pub(crate) told: Option<Told>,
+    pub(crate) nav_hint: Option<NavHint>,
     /// Последний вопрос о местах, ответ на который показан.
     pub(crate) answered: u64,
 }
@@ -543,14 +544,18 @@ mod tests {
         assert!(app.files.tree().nodes().is_empty() && app.files.tree().selected().is_none());
         assert!(app.files.pending().0.is_empty() && app.files.pending().1.is_none());
         assert_eq!(
-            app.lang.defs.told.as_ref().map(|told| told.text.as_ref()),
+            app.lang
+                .defs
+                .nav_hint
+                .as_ref()
+                .map(|told| told.text.as_ref()),
             Some(NOTHING)
         );
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
-        assert!(app.told_due(now).is_some() && app.lang.defs.told.is_some());
+        assert!(app.told_due(now).is_some() && app.lang.defs.nav_hint.is_some());
         assert_eq!(app.told_due(now + TOLD * 2), None);
-        assert!(app.lang.defs.told.is_none());
+        assert!(app.lang.defs.nav_hint.is_none());
     }
 
     #[test]
@@ -560,13 +565,13 @@ mod tests {
         let at = app.mouse.window();
         app.mouse
             .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER / 2.0, at.y));
-        app.hush_moved();
-        assert!(app.lang.defs.told.is_some());
+        app.hide_nav_hint_if_moved();
+        assert!(app.lang.defs.nav_hint.is_some());
         let at = app.mouse.window();
         app.mouse
             .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER * 2.0, at.y));
-        app.hush_moved();
-        assert!(app.lang.defs.told.is_none());
+        app.hide_nav_hint_if_moved();
+        assert!(app.lang.defs.nav_hint.is_none());
     }
 
     #[test]
@@ -577,7 +582,7 @@ mod tests {
         app.split.panel = 0.0;
         app.follow_link();
         let bots = root.join("Crm/Bots");
-        assert!(app.split.panel > 0.0 && app.lang.defs.told.is_none());
+        assert!(app.split.panel > 0.0 && app.lang.defs.nav_hint.is_none());
         assert_eq!(app.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
         assert!(!app.files.browsing() && app.files.found() == Some(bots.as_path()));

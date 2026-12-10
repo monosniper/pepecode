@@ -3,7 +3,7 @@
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::{App, ChromeEvent};
-use crate::files::save_and_close::Next;
+use crate::files::save_and_close::AfterSave;
 pub(crate) mod busy;
 pub(crate) mod menu;
 pub(crate) mod modal;
@@ -19,18 +19,18 @@ impl App {
     /// Событие обвязки окна: вставка, настройки, окружение, значок, места, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent, event_loop: &ActiveEventLoop) {
         match event {
-            ChromeEvent::Pasted(pasted) => self.pasted(pasted),
-            ChromeEvent::Tuned(written) => {
-                self.tuned(written);
+            ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
+            ChromeEvent::SettingsWritten(written) => {
+                self.settings_written(written);
                 if let Some(only) = self.chrome.take_save_after() {
-                    self.follow(Next::Save(only), event_loop);
+                    self.follow(AfterSave::Save(only), event_loop);
                 }
             }
-            ChromeEvent::Connected(report) => {
+            ChromeEvent::ConnectionsReport(report) => {
                 self.chrome.connections_reported(&report);
                 self.redraw();
             }
-            ChromeEvent::Surveyed(needs) => self.surveyed(needs),
+            ChromeEvent::EnvironmentChecked(needs) => self.environment_checked(needs),
             ChromeEvent::Favicon(picture) => {
                 self.painter.favicon(picture);
                 self.redraw();
@@ -41,7 +41,7 @@ impl App {
                 }
             }
             ChromeEvent::Failed(message) => self.fail(message),
-            ChromeEvent::Fallen(thread) => {
+            ChromeEvent::ThreadPanicked(thread) => {
                 log!("паника фонового потока {thread}");
                 self.fail(crate::infra::guard::NOTICE.into());
             }

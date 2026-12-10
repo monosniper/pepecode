@@ -7,12 +7,12 @@ use std::sync::Arc;
 use pepe_core::{Command, Cursor, Query};
 use winit::keyboard::{Key, NamedKey};
 
-use super::Ask;
+use super::PromptKind;
 use crate::paint;
 use crate::{
     app::{App, Event},
-    chrome::status::Work,
-    editor::commands::Follow,
+    chrome::status::BackgroundWork,
+    editor::commands::ScrollAfter,
 };
 
 impl App {
@@ -39,7 +39,7 @@ impl App {
     /// Текст показанного файла изменился при открытой строке поиска в файле: вхождения ищутся
     /// заново, курсор и выделение остаются.
     pub(crate) fn find_edited(&mut self) {
-        if self.find.asking(&[Ask::Find]) {
+        if self.find.asking(&[PromptKind::Find]) {
             self.find.select = false;
             self.search_file();
         }
@@ -56,7 +56,7 @@ impl App {
         };
         let snapshot = editor.buffer().snapshot();
         let (proxy, searched) = (self.proxy.clone(), self.find.searched.clone());
-        self.begin(Work::Searching);
+        self.begin(BackgroundWork::Searching);
         // Поток на каждую букву; поиск, сменённый следующей буквой, бросается, но отвечает:
         // ответ снимает подпись поиска.
         proxy.spawn(move || {
@@ -69,7 +69,8 @@ impl App {
     /// Клавиши при открытой строке поиска в файле: у текста редактора (`text`) или у её поля.
     /// Строка и подсветка найденного остаются.
     pub(crate) fn find_keys(&mut self, text: bool) {
-        let Some(prompt) = (self.find.prompt.as_mut()).filter(|prompt| prompt.ask == Ask::Find)
+        let Some(prompt) =
+            (self.find.prompt.as_mut()).filter(|prompt| prompt.ask == PromptKind::Find)
         else {
             return;
         };
@@ -83,7 +84,7 @@ impl App {
     /// и предыдущему найденному, Esc закрывает строку, если нет подсказки параметров (лишние
     /// курсоры Esc снимает раньше). `true` - клавиша взята.
     pub(crate) fn find_key(&mut self, key: &Key) -> bool {
-        if !self.find.asking(&[Ask::Find]) {
+        if !self.find.asking(&[PromptKind::Find]) {
             return false;
         }
         match key {
@@ -101,7 +102,7 @@ impl App {
     /// Вхождения поиска `id` в тексте номер `revision` показанного файла. Ответ на устаревший
     /// запрос и ответ, пришедший после закрытия строки поиска, отбрасываются.
     pub(crate) fn found(&mut self, id: u64, revision: u64, found: Vec<(usize, usize, usize)>) {
-        let finding = self.find.asking(&[Ask::Find]);
+        let finding = self.find.asking(&[PromptKind::Find]);
         if self.find.searched.is_current(id) && finding {
             self.find.found = Arc::new(found);
             self.find.found_in = revision;
@@ -149,7 +150,7 @@ impl App {
             .collect();
         spots.push(spot(&found[main]));
         self.dismiss();
-        self.apply_silently(Command::Carets(spots), Follow::Reveal);
+        self.apply_silently(Command::Carets(spots), ScrollAfter::Reveal);
     }
 
     /// Нажатие на кнопку поиска: в окошке поиска по файлу - к предыдущему и следующему
@@ -157,7 +158,7 @@ impl App {
     /// и в окне поиска по проекту. `true` - нажатие досталось кнопке.
     pub(crate) fn findbar_click(&mut self) -> bool {
         use paint::FindButton;
-        match self.mouse.hot() {
+        match self.mouse.hovered_target() {
             paint::Target::Find(FindButton::Previous) => self.jump(-1),
             paint::Target::Find(FindButton::Next) => self.jump(1),
             paint::Target::Find(FindButton::Close) => self.dismiss(),
@@ -211,13 +212,13 @@ mod tests {
     #[test]
     fn search_in_file_returns_back_to_where_it_started() {
         let (mut app, _events) = crate::app::tests::with_tab("found.txt", "a\nb\nfoo\nfoo\n");
-        app.ask(Ask::Find);
+        app.ask(PromptKind::Find);
         app.find.found = Arc::new(vec![(2, 0, 3), (3, 0, 3)]);
         app.jump(0);
         app.jump(1);
         app.dismiss();
         assert_eq!(app.tabs[0].cursor().line, 3);
-        app.travel(true);
+        app.go_back_or_forward(true);
         assert_eq!(app.tabs[0].cursor().line, 0);
     }
 
@@ -229,9 +230,9 @@ mod tests {
                 cursor: Cursor { line: 1, column: 0 },
                 select: false,
             },
-            Follow::Stay,
+            ScrollAfter::Stay,
         );
-        app.ask(Ask::Find);
+        app.ask(PromptKind::Find);
         app.find.found = Arc::new(vec![(0, 0, 3), (1, 2, 5), (2, 0, 3)]);
         app.select_found();
         assert!(app.find.prompt().is_none());
