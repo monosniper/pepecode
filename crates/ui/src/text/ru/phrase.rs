@@ -156,7 +156,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита"
         ),
         Phrase::TrashFailed { path, reason } => write!(f, "корзина: {path}: {reason}"),
-        Phrase::FolderDialogFailed(error) => write!(f, "диалог выбора папки: {error}"),
         Phrase::NotStarted { program, error } => {
             write!(f, "не удалось запустить \"{program}\": {error}")
         }

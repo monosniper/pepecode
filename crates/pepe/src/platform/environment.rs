@@ -31,10 +31,7 @@ pub struct Requirement {
 }
 
 /// Программы из PATH: имя, функция, команда установки.
-const PROGRAMS: [(&str, Text, &str); 11] = [
-    ("zenity", Text::UseFolders, "sudo apt install zenity"),
-    ("xdg-open", Text::UseOutside, "sudo apt install xdg-utils"),
-    ("gio", Text::UseTrash, "sudo apt install libglib2.0-bin"),
+const PROGRAMS: [(&str, Text, &str); 8] = [
     ("git", Text::UseGit, "sudo apt install git"),
     ("ffmpeg", Text::UseVideo, "sudo apt install ffmpeg"),
     ("ffprobe", Text::UseVideo, "sudo apt install ffmpeg"),
@@ -181,9 +178,9 @@ mod tests {
 
     #[test]
     fn survey_finds_what_is_there_and_tells_how_to_install_the_rest() {
-        let needs = listed(&["zenity", "git"]);
+        let needs = listed(&["git"]);
         let get = |name: &str| needs.iter().find(|need| need.name == name).unwrap();
-        assert_eq!(get("zenity").found, Some(PathBuf::from("/usr/bin/zenity")));
+        assert_eq!(get("git").found, Some(PathBuf::from("/usr/bin/git")));
         assert_eq!(get("ffmpeg").found, None);
         assert_eq!(get("ffmpeg").install, "sudo apt install ffmpeg");
         assert_eq!(get("claude").found, None);
@@ -195,8 +192,7 @@ mod tests {
         let twig = Language::MODULES.iter().position(|name| *name == "twig");
         assert!(get("html").modules.contains(&twig.unwrap()));
         let full = listed(&[
-            "zenity", "xdg-open", "gio", "git", "ffmpeg", "ffprobe", "tar", "xz", "7z", "unrar",
-            "curl", "claude", "node", "npm",
+            "git", "ffmpeg", "ffprobe", "tar", "xz", "7z", "unrar", "curl", "claude", "node", "npm",
         ]);
         assert_eq!(missing(&full, &[]), 0);
     }

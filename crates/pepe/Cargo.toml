@@ -8,14 +8,17 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 gif = { version = "0.14", default-features = false, features = ["std"] }
 hayro = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
 libloading = "0.8"
+open = { version = "5.4", default-features = false }
 pepe-core = { path = "../core" }
 pepe-ui = { path = "../ui" }
 png = { version = "0.18", default-features = false }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 smithay-clipboard = { version = "=0.7.2", default-features = false, features = ["dlopen"] }
 softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }
 tar = { version = "0.4", default-features = false }
+trash = { version = "5.4", default-features = false, features = ["freedesktop"] }
 tree-sitter = { version = "0.27", default-features = false, features = ["std"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
 zip = { version = "9.9", default-features = false, features = ["deflate"] }

@@ -27,10 +27,10 @@ pub enum Step {
         path: PathBuf,
         mark: Option<Mark>,
     },
-    /// Вернуть из корзины (`uri` - адрес в ней) на место `path`.
+    /// Вернуть из корзины (`id` - метка в ней) на место `path`.
     Restore {
         path: PathBuf,
-        uri: String,
+        id: std::ffi::OsString,
     },
 }
 
@@ -205,19 +205,19 @@ fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
             if mark(path) != *was {
                 return Err(Phrase::ChangedSince(&name(path)).to_string());
             }
-            let uri = crate::platform::trash(path)?;
-            let inverse = uri.map(|uri| Step::Restore {
+            let id = crate::platform::trash(path)?;
+            let inverse = id.map(|id| Step::Restore {
                 path: path.clone(),
-                uri,
+                id,
             });
 
             Ok((FileOpResult::Trashed(path.clone(), Vec::new()), inverse))
         }
-        Step::Restore { path, uri } => {
+        Step::Restore { path, id } => {
             if exists(path) {
                 return Err(Phrase::PlaceTaken(&name(path)).to_string());
             }
-            crate::platform::restore(uri)
+            crate::platform::restore(id)
                 .map_err(|_| Phrase::NotInTrash(&name(path)).to_string())?;
             let inverse = Step::Trash {
                 path: path.clone(),
@@ -267,7 +267,7 @@ mod tests {
     use super::*;
     use crate::app::Event;
     use crate::app::FileEvent;
-    use crate::infra::util::{TempDir, has_program};
+    use crate::infra::util::{TempDir, machine_trash};
     use pepe_core::{Buffer, Command, Editor, Entry};
     use std::sync::mpsc::Receiver;
 
@@ -292,17 +292,6 @@ mod tests {
     }
 
     /// Принимает события работы с диском до итога действия, отмены или повтора.
-    /// Настоящая корзина машины: есть `gio` и это не CI (там корзины для временных каталогов нет).
-    fn machine_trash() -> bool {
-        if std::env::var_os("CI").is_some() {
-            use std::io::Write;
-            let _ = writeln!(std::io::stderr(), "тест пропущен: на CI нет корзины");
-            return false;
-        }
-
-        has_program("gio")
-    }
-
     fn settle(app: &mut App, events: &Receiver<Event>) {
         let wait = std::time::Duration::from_secs(20);
         while let Ok(event) = events.recv_timeout(wait) {

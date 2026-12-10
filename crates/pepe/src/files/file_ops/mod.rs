@@ -139,10 +139,10 @@ impl App {
     /// Убирает `path` в корзину в фоновом потоке.
     pub(crate) fn trash_now(&mut self, path: PathBuf) {
         self.file(move || {
-            let uri = crate::platform::trash(&path)?;
-            let undo = uri.map(|uri| Step::Restore {
+            let id = crate::platform::trash(&path)?;
+            let undo = id.map(|id| Step::Restore {
                 path: path.clone(),
-                uri,
+                id,
             });
             Ok(FileOpResult::Trashed(path, undo.into_iter().collect()))
         });

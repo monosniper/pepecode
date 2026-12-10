@@ -142,19 +142,18 @@ impl App {
             return;
         }
         self.begin(BackgroundWork::Choosing);
-        let (chooser, proxy) = (self.session.chooser.clone(), self.proxy.clone());
-        proxy.spawn(move || Event::Project(ProjectEvent::Chosen(chooser.ask())));
+        let proxy = self.proxy.clone();
+        proxy.spawn(|| Event::Project(ProjectEvent::Chosen(crate::platform::choose_folder())));
     }
 
     /// Ответ диалога выбора папки: со стартового экрана проект открывается в этом окне,
     /// при открытом проекте - в новом.
-    pub(crate) fn chosen(&mut self, chosen: Result<Option<PathBuf>, String>) {
+    pub(crate) fn chosen(&mut self, chosen: Option<PathBuf>) {
         self.session.choosing = false;
         match chosen {
-            Ok(Some(root)) if !self.files.has_project() => self.switch_project(root),
-            Ok(Some(root)) => self.launch(root, None, None),
-            Ok(None) => {}
-            Err(error) => self.fail(error),
+            Some(root) if !self.files.has_project() => self.switch_project(root),
+            Some(root) => self.launch(root, None, None),
+            None => {}
         }
     }
 
@@ -315,7 +314,7 @@ mod tests {
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
         app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
-        app.chosen(Ok(Some(PathBuf::from("/pepe-chosen"))));
+        app.chosen(Some(PathBuf::from("/pepe-chosen")));
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
         assert!(!app.files.has_project());
         assert_eq!(app.tabs.len(), 1);

@@ -211,10 +211,10 @@ fn transfer_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<Pa
         CollisionPolicy::Skip | CollisionPolicy::Taken => return Ok(None),
         CollisionPolicy::Copy => free_copy(&job.to, dir),
         CollisionPolicy::Replace => {
-            if let Some(uri) = crate::platform::trash(&job.to)? {
+            if let Some(id) = crate::platform::trash(&job.to)? {
                 undo.push(Step::Restore {
                     path: job.to.clone(),
-                    uri,
+                    id,
                 });
             }
             job.to.clone()

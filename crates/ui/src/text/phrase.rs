@@ -143,7 +143,6 @@ pub enum Phrase<'a> {
         path: &'a dyn Display,
         reason: &'a dyn Display,
     },
-    FolderDialogFailed(&'a dyn Display),
     NotStarted {
         program: &'a dyn Display,
         error: &'a dyn Display,
