@@ -101,7 +101,7 @@ impl Prompt {
         }
     }
 
-    pub(crate) fn field_mut(&mut self, id: usize) -> &mut Field {
+    pub(in crate::search) fn field_mut(&mut self, id: usize) -> &mut Field {
         match (id, &mut self.replace) {
             (1, Some(replace)) => replace,
             _ => &mut self.field,
@@ -109,7 +109,7 @@ impl Prompt {
     }
 
     /// Поле, у которого клавиши.
-    pub(crate) fn typing(&mut self) -> &mut Field {
+    pub(in crate::search) fn typing(&mut self) -> &mut Field {
         match (self.on_replace, &mut self.replace) {
             (true, Some(replace)) => replace,
             _ => &mut self.field,

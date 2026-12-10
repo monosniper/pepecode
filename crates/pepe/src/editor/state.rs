@@ -219,10 +219,9 @@ impl Tabs {
             .map(|at| at + crate::app::frame::BAR_HOLD)
             .filter(|&at| at > now);
     }
-
-    /// Показанная вкладка для правки.
-    pub(crate) fn shown_mut(&mut self) -> Option<&mut Editor> {
-        self.list.get_mut(self.active)
+    /// Команда `command` показанной вкладке; `true` - она что-то изменила.
+    pub(crate) fn apply_shown(&mut self, command: Command) -> bool {
+        (self.list.get_mut(self.active)).is_some_and(|editor| editor.apply(command))
     }
 
     /// Вкладки файлов `paths` закроются, когда их файлы запишутся.

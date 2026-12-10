@@ -294,10 +294,12 @@ impl App {
             ScrollAfter::Stay,
         );
         let rows = self.peek_rows() as f64;
-        if let Some(editor) = self.tabs.shown_mut() {
+        if let Some(editor) = self.tabs.shown() {
             let row = editor.row_at(start) as f64;
-            editor.apply(Command::Scroll(row - (rows / 3.0).floor() - editor.top()));
-            editor.apply(Command::Shift(-editor.left()));
+            let (top, left) = (editor.top(), editor.left());
+            self.tabs
+                .apply_shown(Command::Scroll(row - (rows / 3.0).floor() - top));
+            self.tabs.apply_shown(Command::Shift(-left));
         }
         self.redraw();
     }

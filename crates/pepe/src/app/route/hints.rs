@@ -337,18 +337,18 @@ impl App {
 
     /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
     pub(crate) fn show_docs_raw(&mut self, raw: bool) {
-        let Some(editor) = self.tabs.shown_mut() else {
+        let Some(editor) = self.tabs.shown() else {
             return;
         };
         let Some(blocks) = self.lang.docs_raw(editor.buffer().path(), raw) else {
             return;
         };
-        if raw {
-            for block in blocks.iter() {
-                if rendered(editor, block) {
-                    editor.apply(Command::Fold(block.head, block.last));
-                }
-            }
+        let folds: Vec<Command> = (blocks.iter())
+            .filter(|block| raw && rendered(editor, block))
+            .map(|block| Command::Fold(block.head, block.last))
+            .collect();
+        for fold in folds {
+            self.tabs.apply_shown(fold);
         }
         self.redraw();
     }
