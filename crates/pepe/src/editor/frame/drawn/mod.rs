@@ -548,3 +548,33 @@ fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
         (list.iter()).any(|drawn| matches!(&drawn.kind, Kind::Text { text, .. } if *text == count));
     assert!(counted, "в строке статуса - число курсоров");
 }
+
+#[test]
+fn tab_and_tree_menus_end_with_the_copy_path_rows_without_keys() {
+    use crate::text::{Text, t};
+    let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "");
+    let tab_menu: fn(&mut App) = App::tab_menu;
+    let menus = [
+        (Target::Tab(0, false), tab_menu, Text::MoveToOtherPane),
+        (Target::Row(0), App::tree_menu, Text::Delete),
+    ];
+    for (target, open, last) in menus {
+        app.mouse.set_hot(target);
+        open(&mut app);
+        let (_, list) = frame(&mut app);
+        let mut above = drawn::text(&list, t(last)).expect("основной пункт").place;
+        for label in [Text::CopyPath, Text::CopyPathFromRoot, Text::CopyName].map(t) {
+            let row = drawn::text(&list, label).expect("пункт пути").place;
+            assert!(row.top >= above.bottom, "{label} ниже основных пунктов");
+            let key = (list.iter()).find(|drawn| {
+                matches!(drawn.kind, Kind::Text { .. })
+                    && drawn.place.left > row.right
+                    && drawn.place.top < row.bottom
+                    && drawn.place.bottom > row.top
+            });
+            assert!(key.is_none(), "у {label} нет клавиши: {key:?}");
+            above = row;
+        }
+        app.close_menu();
+    }
+}
