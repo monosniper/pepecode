@@ -110,7 +110,6 @@ impl Chrome {
         self.opener.take_if(|(_, opened)| *opened == closed);
     }
 
-    #[cfg(test)]
     pub(crate) fn opener(&self) -> Option<(Source, OpenOverlay)> {
         self.opener
     }

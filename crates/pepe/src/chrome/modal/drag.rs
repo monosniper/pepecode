@@ -1,10 +1,6 @@
 //! Протяжка модалки за шапку: окошко окна или вопрос о файле и экран настроек.
 
-use std::time::Instant;
-
 use winit::dpi::PhysicalPosition;
-
-use crate::app::App;
 
 /// Модалка, которую тянут за шапку.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,35 +11,15 @@ pub(crate) enum ModalDrag {
 }
 
 /// Сдвиг `shift` модалки после шага указателя из `from` в `to`.
-fn pulled(shift: (f32, f32), from: PhysicalPosition<f64>, to: PhysicalPosition<f64>) -> (f32, f32) {
+pub(crate) fn pulled(
+    shift: (f32, f32),
+    from: PhysicalPosition<f64>,
+    to: PhysicalPosition<f64>,
+) -> (f32, f32) {
     (
         shift.0 + (to.x - from.x) as f32,
         shift.1 + (to.y - from.y) as f32,
     )
-}
-
-impl App {
-    /// Нажатие в шапке модалки `which`: начало протяжки; двойное возвращает её посреди окна.
-    pub(crate) fn head_press(&mut self, which: ModalDrag) {
-        if self.chrome.head_clicks.press(Instant::now(), which) > 1 {
-            self.chrome.head_clicks.reset();
-            *self.chrome.shift_of(which) = (0.0, 0.0);
-            return self.redraw();
-        }
-        self.chrome.moving = Some((which, self.mouse.window()));
-        self.update_cursor_icon();
-    }
-
-    /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
-    pub(crate) fn head_pull(&mut self, to: PhysicalPosition<f64>) {
-        let Some((which, from)) = self.chrome.moving else {
-            return;
-        };
-        self.chrome.moving = Some((which, to));
-        let shift = self.chrome.shift_of(which);
-        *shift = pulled(*shift, from, to);
-        self.redraw();
-    }
 }
 
 impl crate::chrome::Chrome {

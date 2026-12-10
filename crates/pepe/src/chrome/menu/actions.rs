@@ -1,18 +1,10 @@
 //! Меню по правой кнопке: пункты текста, вкладки, дерева и проектов, открытие меню и выбор
 //! пункта.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use pepe_core::Command;
-
-use super::{FEW, Item, Kind, Menu};
 use crate::infra::util;
-use crate::paint;
-use crate::text::{Phrase, Text, t};
-use crate::{
-    app::App,
-    editor::{commands::ScrollAfter, layout::layout},
-};
+use crate::text::{Text, t};
 
 /// Действие меню по правой кнопке.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,7 +30,7 @@ pub(crate) enum Action {
 }
 
 impl Action {
-    const ALL: [Action; 11] = [
+    pub(crate) const ALL: [Action; 11] = [
         Action::Blame,
         Action::Cut,
         Action::Copy,
@@ -53,7 +45,7 @@ impl Action {
     ];
 
     /// Подпись строки и сочетание клавиш того же действия.
-    fn label(self) -> (&'static str, &'static str) {
+    pub(crate) fn label(self) -> (&'static str, &'static str) {
         match self {
             Action::Blame => ("Git Blame", "Ctrl+Alt+A"),
             Action::Cut => (t(Text::Cut), "Ctrl+X"),
@@ -84,7 +76,7 @@ pub(crate) enum TabAction {
 }
 
 impl TabAction {
-    const ALL: [TabAction; 8] = [
+    pub(crate) const ALL: [TabAction; 8] = [
         Self::Close,
         Self::Others,
         Self::Right,
@@ -96,7 +88,7 @@ impl TabAction {
     ];
 
     /// Подпись и сочетание; `right` - вкладка в правой панели.
-    fn label(self, right: bool) -> (&'static str, &'static str) {
+    pub(crate) fn label(self, right: bool) -> (&'static str, &'static str) {
         match self {
             Self::Close => (t(Text::CloseItem), "Ctrl+W"),
             Self::Others => (t(Text::CloseOthers), ""),
@@ -138,7 +130,7 @@ pub(crate) enum TreeAction {
 }
 
 /// Пункты копирования пути, в порядке меню.
-const PATH_FORMS: [PathForm; 3] = [PathForm::Full, PathForm::FromRoot, PathForm::Name];
+pub(crate) const PATH_FORMS: [PathForm; 3] = [PathForm::Full, PathForm::FromRoot, PathForm::Name];
 
 /// Вид копируемого пути.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -152,7 +144,7 @@ pub(crate) enum PathForm {
 }
 
 impl PathForm {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Full => t(Text::CopyPath),
             Self::FromRoot => t(Text::CopyPathFromRoot),
@@ -160,7 +152,7 @@ impl PathForm {
         }
     }
 
-    fn of(self, path: &Path, root: &Path) -> String {
+    pub(crate) fn of(self, path: &Path, root: &Path) -> String {
         match self {
             Self::Full => path.display().to_string(),
             Self::FromRoot => util::relative(path, root).display().to_string(),
@@ -170,7 +162,7 @@ impl PathForm {
 }
 
 impl TreeAction {
-    fn label(self) -> (&'static str, &'static str) {
+    pub(crate) fn label(self) -> (&'static str, &'static str) {
         match self {
             Self::Aside => (t(Text::OpenInOtherPane), "Shift+Enter"),
             Self::Create => (t(Text::NewFile), "Insert"),
@@ -186,339 +178,14 @@ impl TreeAction {
 }
 
 /// Пункт меню и подсказка: убрать проект из недавних.
-const FORGET: &str = t(Text::ForgetRecent);
-
-impl App {
-    /// Правая кнопка в редакторе: меню у указателя. Без выделения у единственного курсора он
-    /// встаёт под указатель, чтобы действия меню относились к этому месту.
-    pub(crate) fn open_menu(&mut self) {
-        // Под вопросом о файле меню с правкой текста не открывается.
-        if self.question().is_some() {
-            return;
-        }
-        let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
-        let Some(editor) = self.tabs.shown().filter(text) else {
-            return;
-        };
-        let lone = !editor.has_selection() && editor.caret_count() == 1;
-        if let (true, Some(cursor)) = (lone, self.pointed(self.mouse.at().y)) {
-            self.apply_silently(
-                Command::Place {
-                    cursor,
-                    select: false,
-                },
-                ScrollAfter::Stay,
-            );
-        }
-        self.focus(false);
-        // Без выделения вырезать и копировать нечего, в неправимой вкладке нечего вырезать
-        // и некуда вставить: этих строк в меню нет.
-        let shown = self.tabs.get(self.tabs.active());
-        let selected = shown.is_some_and(|editor| editor.has_selection());
-        let many = shown.is_some_and(|editor| editor.caret_count() > 1);
-        let editable = self.editable();
-        let docs = self.docs_shown_raw();
-        let wraps = self.shown_wraps();
-        let actions: Vec<Action> = (Action::ALL.into_iter())
-            .filter(|action| match action {
-                Action::DocsRaw => docs == Some(false),
-                Action::DocsRendered => docs == Some(true),
-                Action::SingleCaret => many,
-                Action::Wrap => !wraps,
-                Action::NoWrap => wraps,
-                _ => true,
-            })
-            .filter(|action| selected || ![Action::Cut, Action::Copy].contains(action))
-            .filter(|action| editable || ![Action::Cut, Action::Paste].contains(action))
-            .collect();
-        let rows = (actions.iter())
-            .map(|action| {
-                let (label, hint) = action.label();
-                Item::plain(label, hint)
-            })
-            .collect();
-        let at = (self.mouse.at().x, self.mouse.at().y);
-        self.show_menu(Menu::new(at, rows, Kind::Actions(actions)));
-    }
-
-    /// Щелчок по кнопке проекта в заголовке: недавние проекты (открываются в этом окне) и выбор
-    /// папки (она открывается в новом окне).
-    pub(crate) fn project_menu(&mut self) {
-        let (rows, projects) = self.project_rows();
-        // Список встаёт под заголовком, у точки нажатия.
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let top = layout(surface.window(), self.split).title.height;
-        let at = (self.mouse.window().x, top as f64);
-        let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
-        menu.tall = true;
-        self.show_menu(menu);
-    }
-
-    /// Строки меню проекта: недавние проекты, кроме текущего, и выбор папки.
-    pub(crate) fn project_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
-        let root = self.files.tree().root();
-        let recent = self
-            .session
-            .recent()
-            .iter()
-            .filter(|(path, _)| path != root)
-            .take(FEW);
-        let (mut rows, projects): (Vec<_>, Vec<_>) = recent
-            .map(|(path, label)| {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
-                let item = Item {
-                    text: name.unwrap_or_else(|| label.clone()),
-                    sub: label.clone(),
-                    sign: Some(paint::Sign::Icon(paint::Icon::Folder)),
-                    forget: true,
-                    ..Item::default()
-                };
-
-                (item, path.clone())
-            })
-            .unzip();
-        rows.push(Item {
-            sub: t(Text::InNewWindow).into(),
-            sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
-            ..Item::plain(t(Text::OpenFolderDots), "Ctrl+O")
-        });
-
-        (rows, projects)
-    }
-
-    /// Открытое меню проекта вслед за списком недавних.
-    pub(crate) fn reload_project_menu(&mut self) {
-        if !(self.chrome.menu.as_ref()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
-            return;
-        }
-        let (rows, projects) = self.project_rows();
-        if let Some(menu) = &mut self.chrome.menu {
-            menu.reload(rows, Kind::Projects(projects));
-        }
-    }
-
-    /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню
-    /// у указателя.
-    pub(crate) fn recent_menu(&mut self) {
-        let index = match self.mouse.hovered_target() {
-            paint::Target::Welcome(
-                paint::WelcomeSpot::Recent(index) | paint::WelcomeSpot::Forget(index),
-            ) => index,
-            _ => return,
-        };
-        let Some((root, _)) = self.session.recent().get(index) else {
-            return;
-        };
-        let kind = Kind::Recent(root.clone());
-        self.session.pick(index + 1);
-        let rows = vec![Item::plain(FORGET, "Delete")];
-        let at = (self.mouse.window().x, self.mouse.window().y);
-        self.show_menu(Menu::new(at, rows, kind).over_window());
-    }
-
-    /// Убирает из недавних проект строки `row` видимого меню проекта; у других строк и
-    /// других списков ничего не делает.
-    pub(crate) fn forget_menu_row(&mut self, row: usize) {
-        let Some(menu) = &self.chrome.menu else {
-            return;
-        };
-        let root = match &menu.kind {
-            Kind::Projects(projects) => menu.original(row).and_then(|item| projects.get(item)),
-            _ => None,
-        };
-        if let Some(root) = root.cloned() {
-            self.forget_recent(root);
-        }
-    }
-
-    /// Правая кнопка на вкладке: меню закрытия у указателя.
-    pub(crate) fn tab_menu(&mut self) {
-        let Some(index) = self.mouse.tab_under() else {
-            return;
-        };
-        self.focus(false);
-        let right = self.tabs.panes().right(index);
-        let rows = (TabAction::ALL.iter())
-            .map(|action| {
-                let (label, hint) = action.label(right);
-                Item::plain(label, hint)
-            })
-            .collect();
-        let at = (self.mouse.window().x, self.mouse.window().y);
-        self.show_menu(Menu::new(at, rows, Kind::Tab(index)).over_window());
-    }
-
-    /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
-    pub(crate) fn tree_menu(&mut self) {
-        let paint::Target::Row(row) = self.mouse.hovered_target() else {
-            return;
-        };
-        let Some(node) = self
-            .files
-            .tree()
-            .nodes()
-            .get(row)
-            .filter(|_| !self.find.listing())
-        else {
-            return;
-        };
-        let file = !node.dir;
-        // Строка среди выделенных оставляет выделение: пункты - о нём.
-        self.files.select_for_action(row);
-        self.focus(true);
-        let clip = self.file_ops.clipped();
-        let actions: Vec<TreeAction> = [
-            TreeAction::Aside,
-            TreeAction::Create,
-            TreeAction::Folder,
-            TreeAction::Rename,
-            TreeAction::Cut,
-            TreeAction::Copy,
-            TreeAction::Paste,
-            TreeAction::Delete,
-        ]
-        .into_iter()
-        .chain(PATH_FORMS.map(TreeAction::Path))
-        .filter(|action| file || *action != TreeAction::Aside)
-        .filter(|action| clip || *action != TreeAction::Paste)
-        .collect();
-        let rows = (actions.iter())
-            .map(|action| {
-                let (label, hint) = action.label();
-                Item::plain(label, hint)
-            })
-            .collect();
-        let at = (self.mouse.window().x, self.mouse.window().y);
-        self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
-    }
-
-    /// Кнопка "+" в шапке панели файлов: меню "Новый файл / Новая папка" под ней.
-    pub(crate) fn add_menu(&mut self) {
-        let Some(button) = (self.painter.hits())
-            .find(paint::Target::Head(paint::HeadSpot::Add))
-            .map(|hit| hit.rect)
-        else {
-            return;
-        };
-        let actions = vec![TreeAction::Create, TreeAction::Folder];
-        let rows = (actions.iter())
-            .map(|action| {
-                let (label, hint) = action.label();
-                Item::plain(label, hint)
-            })
-            .collect();
-        let at = (
-            f64::from(button.left),
-            f64::from(button.top) + button.height as f64,
-        );
-        self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
-    }
-
-    /// Пути `paths` в виде `form` - в буфер обмена, по строке на путь.
-    pub(crate) fn copy_paths(&mut self, paths: &[PathBuf], form: PathForm) {
-        let (Some(clipboard), false) = (&self.clipboard, paths.is_empty()) else {
-            return;
-        };
-        let root = self.files.tree().root();
-        let lines: Vec<String> = paths.iter().map(|path| form.of(path, root)).collect();
-        clipboard.copy(lines.join("\n"));
-        self.done(Phrase::CopiedText(&lines.join(", ")).to_string());
-    }
-
-    /// Выполняет строку `row` списка, а без неё - выбранную клавишами; место из списка мест
-    /// с `aside` открывается в соседней панели.
-    pub(super) fn choose_item(&mut self, menu: Menu, row: Option<usize>, aside: bool) {
-        let Some(item) = menu.original(row.unwrap_or(menu.picked)) else {
-            return;
-        };
-        self.redraw();
-        match menu.kind {
-            Kind::Completion(_) => self.insert_completion(menu, row),
-            Kind::Projects(projects) => match projects.get(item) {
-                Some(root) => self.switch_project(root.clone()),
-                None => self.project(crate::project::welcome::Project::Choose),
-            },
-            Kind::Recent(root) => self.forget_recent(root),
-            Kind::Places { mut places, .. } if item < places.len() => {
-                let (file, place) = places.swap_remove(item);
-                match aside {
-                    true => self.go_aside(file, Some(place), true),
-                    false => self.go_served(file, place),
-                }
-            }
-            Kind::Places { .. } => {}
-            Kind::Tab(index) => match TabAction::ALL.get(item) {
-                Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
-                Some(&TabAction::Path(form)) => {
-                    let path = self
-                        .tabs
-                        .get(index)
-                        .map(|tab| tab.buffer().path().to_owned());
-                    self.copy_paths(path.as_slice(), form);
-                }
-                // Вкладки закрываются в панели той, что под меню.
-                Some(&action) => {
-                    let pane = self.tabs.panes().own(index, self.tabs.len());
-                    self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
-                }
-                None => {}
-            },
-            Kind::Tree(actions) => match actions.get(item) {
-                Some(TreeAction::Aside) => self.open_aside_picked(),
-                Some(TreeAction::Create) => self.ask_create(false),
-                Some(TreeAction::Folder) => self.ask_create(true),
-                Some(TreeAction::Rename) => self.ask_rename(),
-                Some(TreeAction::Cut) => self.clip_files(true),
-                Some(TreeAction::Copy) => self.clip_files(false),
-                Some(TreeAction::Paste) => self.paste_files(),
-                Some(TreeAction::Delete) => self.trash(),
-                Some(&TreeAction::Path(form)) => {
-                    let marked = self.files.tree().marked();
-                    let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
-                    self.copy_paths(&paths, form);
-                }
-                None => {}
-            },
-            Kind::Encoding(path) => self.encodings_menu(path, item == 0),
-            Kind::Encodings { path, reread, list } => match (list.get(item), reread) {
-                (Some(&encoding), true) => self.reread_in(path, encoding),
-                (Some(&encoding), false) => self.save_in(path, encoding),
-                (None, _) => {}
-            },
-            Kind::Fixes(asking, mut list) if item < list.len() => {
-                self.fix(asking, list.swap_remove(item));
-            }
-            Kind::Fixes(..) => {}
-            Kind::Actions(actions) => match actions.get(item) {
-                Some(Action::Blame) => self.git(crate::vcs::Git::ToggleBlame),
-                Some(Action::Cut) => self.exchange('x'),
-                Some(Action::Copy) => self.exchange('c'),
-                Some(Action::Paste) => self.exchange('v'),
-                Some(Action::DocsRaw) => self.show_docs_raw(true),
-                Some(Action::DocsRendered) => self.show_docs_raw(false),
-                Some(Action::SelectNext) => {
-                    self.apply_silently(Command::SelectNext, ScrollAfter::Reveal);
-                }
-                Some(Action::SelectEvery) => {
-                    self.apply_silently(Command::SelectEvery, ScrollAfter::Reveal);
-                }
-                Some(Action::SingleCaret) => {
-                    self.apply_silently(Command::SingleCaret, ScrollAfter::Reveal);
-                }
-                Some(Action::Wrap | Action::NoWrap) => self.toggle_wrap(),
-                None => {}
-            },
-        }
-    }
-}
+pub(crate) const FORGET: &str = t(Text::ForgetRecent);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
+    use crate::chrome::menu::Kind;
+    use crate::paint;
 
     #[test]
     fn tab_menu_closes_the_right_tabs() {
