@@ -84,6 +84,7 @@ impl Finder {
         };
 
         paint::FileRow {
+            path: hit.path().unwrap_or(std::path::Path::new("")),
             name,
             dir,
             letters: &hit.letters,

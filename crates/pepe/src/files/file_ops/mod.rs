@@ -58,6 +58,7 @@ impl App {
         let tabs: Vec<usize> = (0..self.tabs.len()).collect();
         self.recheck_all(&tabs);
         self.heads();
+        self.status_soon();
     }
 
     /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
@@ -323,6 +324,9 @@ impl App {
             // Записанный текст и есть файл на диске: вопрос о нём снят.
             self.file_ops.disk.remove(&path);
             self.check_soon(index);
+            // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.
+            self.review.stale(Some(std::slice::from_ref(&path)));
+            self.status_soon();
             self.blame(index);
             // Правка, набранная за время записи, на диск не попала: настройки применит её
             // сохранение.

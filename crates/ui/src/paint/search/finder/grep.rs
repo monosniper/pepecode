@@ -32,8 +32,10 @@ const NUMBER: f32 = 36.0;
 
 /// Строка списка поиска по проекту.
 pub enum GrepRow<'a> {
-    /// Файл: имя, каталог, сколько в нём найдено и, при замене, отмечен ли он к замене.
+    /// Файл: путь (по нему цвет имени), имя, каталог, сколько в нём найдено и, при замене,
+    /// отмечен ли он к замене.
     File {
+        path: &'a std::path::Path,
         name: &'a str,
         dir: &'a str,
         count: usize,
@@ -293,6 +295,7 @@ impl Painter {
             let faint = ink.faint;
             match (view.row_at)(index) {
                 GrepRow::File {
+                    path,
                     name,
                     dir,
                     count,
@@ -325,14 +328,9 @@ impl Painter {
                     let top = Face::Strong.centered(y, row, scale);
                     let room = count_at - 8.0 * scale - x;
                     let name = self.fit(Face::Strong, name, room, scale);
-                    let wrote = self.write(
-                        canvas_list,
-                        scale,
-                        Face::Strong,
-                        &*name,
-                        (x, top),
-                        theme.text,
-                    );
+                    let color = self.name_color(path, false, theme.text);
+                    let wrote =
+                        self.write(canvas_list, scale, Face::Strong, &*name, (x, top), color);
                     let from = x + wrote + 8.0 * scale;
                     let dir =
                         self.fit_start(Face::Small, dir, count_at - 8.0 * scale - from, scale);

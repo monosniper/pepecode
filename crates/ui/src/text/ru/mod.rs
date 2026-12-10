@@ -170,6 +170,8 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::WrapNote => "Длинные строки - по ширине панели во вкладках по умолчанию · у вкладки Alt+Z",
         Text::InlayHints => "Подсказки в коде",
         Text::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
+        Text::ChangedFolders => "Подсвечивать папки с изменениями",
+        Text::ChangedFoldersNote => "Папка с изменёнными или новыми файлами в дереве - синим",
         Text::OwnColors => "Свои цвета поверх темы",
         Text::OwnColorsNote => "Ключи color.* в файле настроек",
         Text::OpenFile => "Открыть файл",
@@ -228,6 +230,10 @@ font_size = 13
 # Перенос длинных строк по ширине панели: on или off. Так открываются вкладки, у вкладки
 # перенос переключает Alt+Z.
 wrap = off
+
+# Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
+# изменённого: on или off.
+changed_folders = on
 
 # Отдельный цвет поверх темы, в виде #rrggbb:
 # background, chrome, inset, raised, text, muted, dim, disabled, hair, strong, control,

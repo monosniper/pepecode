@@ -172,6 +172,8 @@ pub enum Text {
     WrapNote,
     InlayHints,
     InlayHintsNote,
+    ChangedFolders,
+    ChangedFoldersNote,
     OwnColors,
     OwnColorsNote,
     OpenFile,

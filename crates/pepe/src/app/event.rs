@@ -3,6 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Entry};
+use pepe_ui::git_status::GitStatuses;
 
 use crate::{
     chrome::{menu, status},
@@ -123,8 +124,10 @@ pub enum VcsEvent {
     ReviewReady(Result<(PathBuf, Option<String>, String), String>),
     /// Подготовка просмотра дошла до шага с этим номером.
     ReviewStep(usize),
-    /// Файлы, изменённые от ревизии просмотра.
-    ReviewFiles(Vec<Hit>),
+    /// Файлы, изменённые от ревизии просмотра, и их состояния.
+    ReviewFiles(Vec<Hit>, Arc<GitStatuses>),
+    /// Состояния файлов рабочего каталога и номер вопроса о них.
+    Statuses(u64, Arc<GitStatuses>),
     /// Строки файла, изменённые от ревизии просмотра.
     ReviewChangedLines(PathBuf, Vec<usize>),
     /// Кто менял строки файла, по записи на строку (у файла вне репозитория список пуст), и

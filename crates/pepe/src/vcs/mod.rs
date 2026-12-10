@@ -5,15 +5,13 @@
 pub(crate) mod branch_review;
 pub(crate) mod connections;
 pub(crate) mod git;
+mod status;
 
 use crate::app::VcsEvent;
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_core::{Command, Cursor};
+use pepe_ui::git_status::GitStatuses;
 
 use crate::text::{Phrase, Text, t};
 use crate::{
@@ -403,25 +401,21 @@ impl App {
                 "HEAD",
             ];
             let listed = git::run(&root, &range, LOCAL).unwrap_or_default();
-            let hits = git::statuses(&listed).into_iter().map(|(status, file)| {
+            let listed = git::statuses(&listed);
+            let hits = (listed.iter()).map(|(status, file)| {
                 Hit::file(format!("{status}  {file}"), root.join(file), None)
             });
-            Event::Vcs(VcsEvent::ReviewFiles(hits.collect()))
+            let statuses =
+                (listed.iter()).map(|(status, file)| (root.join(file), status::of_letter(status)));
+            let statuses = GitStatuses::new(&root, statuses);
+            Event::Vcs(VcsEvent::ReviewFiles(hits.collect(), Arc::new(statuses)))
         });
     }
 
-    /// Файлы, изменённые от ревизии просмотра: в дереве они и их каталоги помечаются цветом,
-    /// а список встаёт в панель, если его просили.
-    pub(crate) fn reviewed(&mut self, hits: Vec<Hit>) {
-        let root = self.files.tree().root();
-        let inside = |hit: &Hit| {
-            let above = (hit.path().into_iter())
-                .flat_map(Path::ancestors)
-                .take_while(|path| *path != root);
-
-            above.map(Path::to_owned).collect::<Vec<_>>()
-        };
-        self.review.reviewed = hits.iter().flat_map(inside).collect();
+    /// Файлы, изменённые от ревизии просмотра, и их состояния: имена окрашиваются по ним, а
+    /// список встаёт в панель, если его просили.
+    pub(crate) fn reviewed(&mut self, hits: Vec<Hit>, statuses: Arc<GitStatuses>) {
+        self.review.statuses = statuses;
         self.review.reviewed_files = hits.len();
         match (
             std::mem::take(&mut self.review.listing_review),
@@ -512,8 +506,13 @@ pub(crate) struct Vcs {
     reviewed_files: usize,
     /// Шаг подготовки просмотра, пока она идёт.
     viewing: Option<usize>,
-    /// Файлы, изменённые от ревизии просмотра, и каталоги, в которых они лежат.
-    reviewed: HashSet<PathBuf>,
+    /// Состояния файлов в git: в окне проекта - рабочего каталога, в окне просмотра - от
+    /// ревизии просмотра.
+    statuses: Arc<GitStatuses>,
+    /// Когда спросить состояния файлов у git: изменения подряд сливаются в один вопрос.
+    status_due: Option<Instant>,
+    /// Номер последнего вопроса о состояниях файлов.
+    status_question: u64,
     /// Список изменённых файлов просили показать в панели.
     listing_review: bool,
     /// Колонка авторов строк включена: Ctrl+Alt+A.
@@ -525,7 +524,8 @@ pub(crate) struct Vcs {
     /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
     head: String,
     local_names: Vec<String>,
-    /// Ответы git на долгие вопросы: авторы строк, ветки сервера, изменённые строки.
+    /// Ответы git на долгие вопросы: авторы строк, ветки сервера, изменённые строки, состояния
+    /// файлов.
     answers: Shared<String>,
 }
 
@@ -549,9 +549,9 @@ impl Vcs {
         self.reviewed_files
     }
 
-    /// Файлы, изменённые в просматриваемой ветке.
-    pub(crate) fn reviewed(&self) -> &HashSet<PathBuf> {
-        &self.reviewed
+    /// Состояния файлов в git для цвета имён.
+    pub(crate) fn statuses(&self) -> Arc<GitStatuses> {
+        Arc::clone(&self.statuses)
     }
 
     /// Шаг подготовки просмотра; `None` - она не идёт.

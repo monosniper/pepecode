@@ -127,19 +127,23 @@ impl Files {
     }
 
     /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит, слежка - только за
-    /// корнем.
+    /// корнем и его `.git` (коммит, переключение ветки, индекс).
     pub(crate) fn open_project(&mut self, root: PathBuf) {
         if let Some(watcher) = &mut self.watcher {
             watcher.clear();
             watcher.watch(&root);
+            watcher.watch(&root.join(".git"));
         }
         self.tree = Tree::new(root);
         self.scroller.stop();
     }
 
-    /// Слежка за диском запущена: первым она следит за корнем проекта.
+    /// Слежка за диском запущена: первым она следит за корнем проекта и его `.git`.
     pub(crate) fn start_watching(&mut self, mut watcher: Watcher) {
         watcher.watch(self.tree.root());
+        if self.has_project() {
+            watcher.watch(&self.tree.root().join(".git"));
+        }
         self.watcher = Some(watcher);
     }
 

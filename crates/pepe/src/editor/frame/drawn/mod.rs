@@ -18,6 +18,8 @@ use crate::text::{CountNoun, Phrase};
 
 mod search;
 
+mod git;
+
 mod lang;
 
 mod screenshot;

@@ -38,6 +38,9 @@ pub struct Settings {
     pub wrap: bool,
     /// Подсказки в коде от языкового сервера: имена параметров у аргументов.
     pub inlays: bool,
+    /// Папки с изменёнными, добавленными или не отслеживаемыми файлами внутри - цветом
+    /// изменённого.
+    pub changed_folders: bool,
 }
 
 /// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
@@ -80,6 +83,7 @@ impl Default for Settings {
             whole_project: false,
             wrap: false,
             inlays: true,
+            changed_folders: true,
         }
     }
 }
@@ -205,6 +209,9 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
         "claude" => settings.claude = value.to_owned(),
         "wrap" => settings.wrap = switch(t(Text::WrapLines), value)?,
         "inlay_hints" => settings.inlays = switch(t(Text::InlayHints), value)?,
+        "changed_folders" => {
+            settings.changed_folders = switch(t(Text::ChangedFolders), value)?;
+        }
         "gitlab" => {
             let named = value
                 .chars()

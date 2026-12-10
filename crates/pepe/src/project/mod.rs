@@ -78,6 +78,7 @@ impl App {
         self.recall_session();
         self.recall_rescued();
         self.heads();
+        self.git_status();
         // Свои проверки проходят по области из настроек.
         self.check_scope();
         self.survey_project();

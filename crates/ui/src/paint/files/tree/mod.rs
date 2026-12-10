@@ -1,10 +1,7 @@
 //! Панель файлов: дерево с полем имени, список, полоска спрятанной панели; шапка и подвал -
 //! `head`.
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use pepe_core::Tree;
 
@@ -25,9 +22,8 @@ pub use head::{Head, HeadSpot, footer_height};
 /// Место значка в строке и промежуток после значка или стрелки.
 const ICON: f32 = 16.0;
 pub(in crate::paint) const GAP: f32 = 6.0;
-/// Буква git-состояния в строке дерева: место и отступ от правого края строки.
-const GIT: f32 = 12.0;
-const GIT_RIGHT: f32 = 8.0;
+/// Отступ имени от правого края строки дерева.
+const NAME_RIGHT: f32 = 8.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.
 const BUTTON: f32 = 24.0;
 /// Полоска спрятанной панели файлов у левого края окна.
@@ -190,7 +186,6 @@ impl Painter {
             shown,
             found,
             focused,
-            changed: marked,
             drop,
             cut,
         } = marks;
@@ -303,18 +298,12 @@ impl Painter {
                 self.tree_field(canvas, scale, (text_left, place.1, top), edit);
                 continue;
             }
-            let changed = marked.contains(&node.path);
-            let color = match () {
-                _ if cut.iter().any(|path| node.path.starts_with(path)) => theme.dim,
-                _ if changed => theme.modified,
-                _ => theme.text,
+            let color = match cut.iter().any(|path| node.path.starts_with(path)) {
+                true => theme.dim,
+                false => self.name_color(&node.path, node.dir, theme.text),
             };
             let text_top = Face::Body.centered(top, row_height, scale);
-            // Имя не заходит на букву git-состояния и край строки.
-            let end = match changed {
-                true => place.1 - (GIT_RIGHT + GIT + GAP) * scale,
-                false => place.1 - GIT_RIGHT * scale,
-            };
+            let end = place.1 - NAME_RIGHT * scale;
             let name = self.fit(Face::Body, &name, end - text_left, scale);
             let named = self.write(
                 canvas,
@@ -324,15 +313,6 @@ impl Painter {
                 (text_left, text_top),
                 color,
             );
-            if changed {
-                let letter = place.1 - (GIT_RIGHT + GIT) * scale;
-                let laid = self.measure(Face::Small, "M", scale);
-                let at = (
-                    letter + (GIT * scale - laid) / 2.0,
-                    Face::Small.centered(top, row_height, scale),
-                );
-                self.write(canvas, scale, Face::Small, "M", at, theme.modified);
-            }
             // Файл с замечаниями и каталоги над ним подчёркнуты волной.
             if let Some(color) = self.squiggle_color(&node.path, node.dir) {
                 let bottom = text_top + Face::Body.line(scale) as i32;
@@ -415,8 +395,6 @@ pub struct TreeMarks<'a> {
     pub found: Option<&'a Path>,
     /// Клавиши у панели: выделенные строки - подложкой выбранной.
     pub focused: bool,
-    /// Изменённые в окне просмотра: цветом изменённого, с буквой M справа.
-    pub changed: &'a HashSet<PathBuf>,
     /// Строка папки, в которую ляжет перетаскиваемое.
     pub drop: Option<usize>,
     /// Вырезанные до вставки: приглушённо, со всем содержимым.
@@ -495,17 +473,7 @@ mod tests {
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
         let canvas = &mut Canvas::new(&mut pixels, WIDTH, area);
-        painter.tabs(
-            canvas,
-            1.0,
-            &tabs,
-            (1, 0, 0),
-            true,
-            &HashSet::new(),
-            (&[], None),
-            None,
-            std::path::Path::new("/"),
-        );
+        painter.tabs(canvas, 1.0, &tabs, (1, 0, 0), true, (&[], None), None);
         let second = 100 + 6 + painter.tab_sizes(1.0, &tabs)[0] as usize + 1;
 
         // Вне области ничего не тронуто; ряд на раме, вкладка 30 на его нижней кромке: вторая -
@@ -539,12 +507,10 @@ mod tests {
         };
         let mut pixels = vec![0; WIDTH * HEIGHT];
         let active = Some(Path::new("/p/a.rs"));
-        let changed = HashSet::new();
         let marks = TreeMarks {
             shown: active,
             found: None,
             focused: false,
-            changed: &changed,
             drop: None,
             cut: &[],
         };

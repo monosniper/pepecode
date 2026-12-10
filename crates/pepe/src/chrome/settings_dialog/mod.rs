@@ -64,6 +64,7 @@ pub(crate) enum RowAction {
     OpenSettings,
     Wrap,
     Inlays,
+    ChangedFolders,
     Language(usize),
     Gitlab,
     Connectors,
@@ -331,6 +332,7 @@ impl App {
             RowAction::OpenSettings => return self.open_settings(),
             RowAction::Wrap => ("wrap".into(), switch(now.wrap)),
             RowAction::Inlays => ("inlay_hints".into(), switch(now.inlays)),
+            RowAction::ChangedFolders => ("changed_folders".into(), switch(now.changed_folders)),
             RowAction::Language(module) => (
                 format!("language.{}", Language::MODULES[module]),
                 switch(now.languages[module]),
