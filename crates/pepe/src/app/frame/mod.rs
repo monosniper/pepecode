@@ -16,6 +16,7 @@ use crate::{app::App, viewers, viewers::pdf_viewer};
 mod draw;
 #[cfg(test)]
 mod drawn;
+mod status;
 
 /// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
 pub(crate) const BAR_HOLD: Duration = Duration::from_secs(1);

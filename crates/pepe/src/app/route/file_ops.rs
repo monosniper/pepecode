@@ -158,83 +158,96 @@ impl App {
     /// Работа с диском завершена: дерево и вкладки приводятся к новому состоянию диска.
     pub(crate) fn file_op_done(&mut self, filed: FileOpResult) {
         match filed {
-            FileOpResult::Created(path, dir, undo) => {
-                log!("создан {}", path.display());
-                let what = Phrase::Act {
-                    act: Text::ActCreating,
-                    name: &util::name(&path),
-                }
-                .to_string();
-                self.file_ops.record(what, undo);
-                self.close_name();
-                self.reread_parent_dir(&path);
-                self.files.choose(path.clone());
-                if !dir {
-                    self.go(path, None);
-                }
-            }
+            FileOpResult::Created(path, dir, undo) => self.created(path, dir, undo),
             FileOpResult::DestinationsChecked(transfer) => self.proceed(transfer),
             FileOpResult::Transferred {
                 copy,
                 pairs,
                 failed,
                 undo,
-            } => {
-                let what = match (copy, &pairs[..]) {
-                    (true, _) => about(Text::ActCopying, &pairs),
-                    (false, [(old, new)]) if old.parent() == new.parent() => {
-                        about(Text::ActRenaming, &pairs)
-                    }
-                    (false, _) => about(Text::ActMoving, &pairs),
-                };
-                self.file_ops.record(what, undo);
-                for (old, new) in &pairs {
-                    match copy {
-                        true => log!("скопирован {} в {}", old.display(), new.display()),
-                        false => {
-                            log!("перенесён {} в {}", old.display(), new.display());
-                            self.follow_move(old, new);
-                            self.reread_parent_dir(old);
-                        }
-                    }
-                    self.reread_parent_dir(new);
-                }
-                // Открытый поиск файла по имени ищет уже среди новых путей.
-                if !pairs.is_empty() && self.find.asking(&[PromptKind::File]) {
-                    self.index();
-                }
-                self.files
-                    .choose_all(pairs.into_iter().map(|(_, new)| new).collect());
-                match failed.is_empty() {
-                    true => self.close_name(),
-                    false => self.refused(failed.join("; ")),
-                }
-            }
+            } => self.transferred(copy, pairs, failed, undo),
             FileOpResult::Undone(ran) => self.undone(ran),
-            FileOpResult::Trashed(path, undo) => {
-                log!("убран в корзину {}", path.display());
-                let what = Phrase::Act {
-                    act: Text::ActDeleting,
-                    name: &util::name(&path),
-                }
-                .to_string();
-                self.file_ops.record(what, undo);
-                // Вкладка, в которой за время удаления появились правки, остаётся: её текст
-                // больше нигде не лежит.
-                let gone = |editor: &Editor| {
-                    !editor.is_dirty() && editor.buffer().path().starts_with(&path)
-                };
-                let doomed: Vec<PathBuf> = (self.tabs.iter())
-                    .filter(|editor| gone(editor))
-                    .map(|editor| editor.buffer().path().to_owned())
-                    .collect();
-                if !doomed.is_empty() {
-                    self.drop_tabs(&doomed);
-                }
-                self.reread_parent_dir(&path);
-            }
+            FileOpResult::Trashed(path, undo) => self.trashed(path, undo),
         }
         self.redraw();
+    }
+
+    /// Создан файл или папка (`dir`) `path`: она выбрана в дереве, файл открыт.
+    fn created(&mut self, path: PathBuf, dir: bool, undo: Vec<Step>) {
+        log!("создан {}", path.display());
+        let what = Phrase::Act {
+            act: Text::ActCreating,
+            name: &util::name(&path),
+        }
+        .to_string();
+        self.file_ops.record(what, undo);
+        self.close_name();
+        self.reread_parent_dir(&path);
+        self.files.choose(path.clone());
+        if !dir {
+            self.go(path, None);
+        }
+    }
+
+    /// Пути `pairs` скопированы (`copy`) или перенесены; `failed` - отказы.
+    fn transferred(
+        &mut self,
+        copy: bool,
+        pairs: Vec<(PathBuf, PathBuf)>,
+        failed: Vec<String>,
+        undo: Vec<Step>,
+    ) {
+        let what = match (copy, &pairs[..]) {
+            (true, _) => about(Text::ActCopying, &pairs),
+            (false, [(old, new)]) if old.parent() == new.parent() => {
+                about(Text::ActRenaming, &pairs)
+            }
+            (false, _) => about(Text::ActMoving, &pairs),
+        };
+        self.file_ops.record(what, undo);
+        for (old, new) in &pairs {
+            match copy {
+                true => log!("скопирован {} в {}", old.display(), new.display()),
+                false => {
+                    log!("перенесён {} в {}", old.display(), new.display());
+                    self.follow_move(old, new);
+                    self.reread_parent_dir(old);
+                }
+            }
+            self.reread_parent_dir(new);
+        }
+        // Открытый поиск файла по имени ищет уже среди новых путей.
+        if !pairs.is_empty() && self.find.asking(&[PromptKind::File]) {
+            self.index();
+        }
+        (self.files).choose_all(pairs.into_iter().map(|(_, new)| new).collect());
+        match failed.is_empty() {
+            true => self.close_name(),
+            false => self.refused(failed.join("; ")),
+        }
+    }
+
+    /// Путь `path` убран в корзину: вкладки файлов под ним без правок закрываются.
+    fn trashed(&mut self, path: PathBuf, undo: Vec<Step>) {
+        log!("убран в корзину {}", path.display());
+        let what = Phrase::Act {
+            act: Text::ActDeleting,
+            name: &util::name(&path),
+        }
+        .to_string();
+        self.file_ops.record(what, undo);
+        // Вкладка, в которой за время удаления появились правки, остаётся: её текст больше
+        // нигде не лежит.
+        let gone =
+            |editor: &Editor| !editor.is_dirty() && editor.buffer().path().starts_with(&path);
+        let doomed: Vec<PathBuf> = (self.tabs.iter())
+            .filter(|editor| gone(editor))
+            .map(|editor| editor.buffer().path().to_owned())
+            .collect();
+        if !doomed.is_empty() {
+            self.drop_tabs(&doomed);
+        }
+        self.reread_parent_dir(&path);
     }
 
     /// Путь `old` переехал в `new` (перенос, переименование): вкладки файлов под ним едут за
