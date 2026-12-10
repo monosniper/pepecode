@@ -192,7 +192,7 @@ impl App {
             cursor,
             utf16: how.utf16,
         }));
-        self.tabs.panes_mut().aside = how.aside.then(|| path.clone());
+        self.tabs.ask_aside(how.aside.then(|| path.clone()));
         self.focus(false);
         match self.tabs.index_of(&path) {
             Some(index) => {

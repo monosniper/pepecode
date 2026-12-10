@@ -5,11 +5,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::Editor;
 
-use crate::editor::{
-    Tabs,
-    panes::{Panes, TabDrag, TabDragAnimation},
-    tabs::slot,
-};
+use crate::editor::{Tabs, panes::TabDrag, tabs::slot};
 
 impl Tabs {
     /// Файл `path` не открылся: в соседнюю панель его больше не ждут.
@@ -164,21 +160,6 @@ impl Tabs {
     /// Верхний ряд полосы своей панели - `top`; `true` - сдвинулся.
     pub(crate) fn set_top(&mut self, top: usize) -> bool {
         std::mem::replace(&mut self.top, top) != top
-    }
-
-    /// Панели вкладок для правки.
-    pub(crate) fn panes_mut(&mut self) -> &mut Panes {
-        &mut self.panes
-    }
-
-    /// Панели, вкладки и номер показанной - для перестановки вкладок.
-    pub(crate) fn parts_mut(&mut self) -> (&mut Panes, &mut Vec<Editor>, &mut usize) {
-        (&mut self.panes, &mut self.list, &mut self.active)
-    }
-
-    /// Сдвиги вкладок и призрак протянутой для правки.
-    pub(crate) fn animation_mut(&mut self) -> &mut TabDragAnimation {
-        &mut self.tab_animation
     }
 
     /// Протяжка вкладки.

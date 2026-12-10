@@ -94,7 +94,7 @@ impl App {
             Zone::Grip => return self.mouse.start_sizing(Sizing::Panel),
             // Двойное нажатие на границе между панелями делит место поровну.
             Zone::PaneGrip if self.mouse.grip_press(Zone::PaneGrip, Instant::now()) => {
-                self.tabs.panes_mut().share = 0.5;
+                self.tabs.set_share(0.5);
                 return self.redraw();
             }
             Zone::PaneGrip => {

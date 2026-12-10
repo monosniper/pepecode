@@ -336,7 +336,7 @@ impl App {
             );
             let page = rows.min(paint::TAB_ROWS);
             let top = tab_top(self.tabs.panes().other_top, 0, rows, page, row);
-            self.tabs.panes_mut().other_top = top;
+            self.tabs.set_other_top(top);
             self.split.other_rows = page;
         }
         let width = layout(window, self.split).tabs.width;
