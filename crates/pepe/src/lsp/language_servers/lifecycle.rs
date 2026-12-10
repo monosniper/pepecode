@@ -8,7 +8,11 @@ use std::{
     time::Instant,
 };
 
-use serde_json::{Value, json};
+use lsp_types::{
+    DidCloseTextDocumentParams, TextDocumentIdentifier, notification::DidCloseTextDocument,
+    request::Initialize,
+};
+use serde_json::json;
 
 use super::{Indexing, PendingRequest, SHORT_LIFE, Service};
 use crate::text::{Phrase, Text, t};
@@ -101,12 +105,12 @@ impl App {
         // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
         // сборки и процедурные макросы.
         let options = match (module == Language::Rust.module(), self.review.base()) {
-            (true, Some(_)) => json!({
+            (true, Some(_)) => Some(json!({
                 "cargo": {"buildScripts": {"enable": false}},
                 "procMacro": {"enable": false},
                 "checkOnSave": false,
-            }),
-            _ => Value::Null,
+            })),
+            _ => None,
         };
         log!("запуск языкового сервера: {}", lsp::shown(command));
         let proxy = self.proxy.map(|(id, message)| match message {
@@ -115,7 +119,7 @@ impl App {
         });
         match Server::start(command, root, proxy) {
             Ok(mut server) => {
-                let id = server.request("initialize", lsp::initialize(root, options));
+                let id = server.request::<Initialize>(lsp::initialize::params(root, options));
                 let service = Service {
                     server,
                     ready: false,
@@ -212,10 +216,10 @@ impl App {
     pub(crate) fn forget_file(&mut self, file: &Path) {
         for service in self.lsp.services.values_mut() {
             if service.opened.remove(file).is_some() {
-                let document = json!({"textDocument": {"uri": lsp::uri(file)}});
-                service
-                    .server
-                    .notify("textDocument/didClose", document, None);
+                let params = DidCloseTextDocumentParams {
+                    text_document: TextDocumentIdentifier::new(lsp::uri(file)),
+                };
+                (service.server).notify::<DidCloseTextDocument>(params, None);
             }
             service.wanted.take_if(|question| question.file == file);
         }

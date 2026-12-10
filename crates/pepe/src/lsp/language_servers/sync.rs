@@ -3,8 +3,13 @@
 
 use std::path::PathBuf;
 
+use lsp_types::{
+    DidChangeTextDocumentParams, DidOpenTextDocumentParams, Position, PositionEncodingKind, Range,
+    ServerCapabilities, TextDocumentContentChangeEvent, TextDocumentItem,
+    TextDocumentSyncCapability, TextDocumentSyncKind, VersionedTextDocumentIdentifier,
+    notification::{DidChangeTextDocument, DidOpenTextDocument},
+};
 use pepe_core::{Buffer, Snapshot, Spot};
-use serde_json::{Value, json};
 
 use super::Service;
 use crate::{lang::syntax::Language, lsp};
@@ -22,28 +27,35 @@ const MOST_CHANGES: usize = 256;
 /// Вставленный текст длиннее этого, в байтах, - тоже весь текст.
 const MOST_INSERTED: usize = 64 << 10;
 
-/// Единицы позиций, если сервер из ответа на `initialize` с возможностями `capabilities`
-/// принимает правки диапазонами (`textDocumentSync.change` = 2); `None` - только весь текст.
-pub(crate) fn incremental(capabilities: &Value) -> Option<PositionEncoding> {
-    let sync = capabilities.get("textDocumentSync")?;
-    let change = sync.as_u64().or_else(|| sync.get("change")?.as_u64())?;
-    let encoding = capabilities.get("positionEncoding").and_then(Value::as_str);
-    match (change, encoding.unwrap_or("utf-16")) {
-        (2, "utf-8") => Some(PositionEncoding::Utf8),
-        (2, "utf-16") => Some(PositionEncoding::Utf16),
-        (2, "utf-32") => Some(PositionEncoding::Utf32),
-        _ => None,
-    }
+/// Единицы позиций, если сервер с возможностями `capabilities` принимает правки диапазонами
+/// (`textDocumentSync.change` = 2); `None` - только весь текст.
+pub(crate) fn incremental(capabilities: &ServerCapabilities) -> Option<PositionEncoding> {
+    let change = match capabilities.text_document_sync.as_ref()? {
+        TextDocumentSyncCapability::Kind(kind) => *kind,
+        TextDocumentSyncCapability::Options(options) => options.change?,
+    };
+    let utf16 = PositionEncodingKind::UTF16;
+    let encoding = (capabilities.position_encoding.as_ref()).unwrap_or(&utf16);
+    let known = [
+        (PositionEncodingKind::UTF8, PositionEncoding::Utf8),
+        (PositionEncodingKind::UTF16, PositionEncoding::Utf16),
+        (PositionEncodingKind::UTF32, PositionEncoding::Utf32),
+    ];
+
+    (known.into_iter())
+        .find(|(kind, _)| kind == encoding)
+        .map(|(_, units)| units)
+        .filter(|_| change == TextDocumentSyncKind::INCREMENTAL)
 }
 
-fn position(spot: Spot, units: PositionEncoding) -> Value {
+fn position(spot: Spot, units: PositionEncoding) -> Position {
     let character = match units {
         PositionEncoding::Utf8 => spot.byte,
         PositionEncoding::Utf16 => spot.utf16,
         PositionEncoding::Utf32 => spot.chars,
     };
 
-    json!({"line": spot.line, "character": character})
+    Position::new(spot.line as u32, character as u32)
 }
 
 /// Правка для `didChange` от текста `known` до снимка `text` буфера `buffer` одним диапазоном
@@ -54,7 +66,7 @@ fn ranged(
     known: u64,
     text: &Snapshot,
     buffer: Option<&Buffer>,
-) -> Option<Value> {
+) -> Option<TextDocumentContentChangeEvent> {
     let units = units?;
     let buffer = buffer.filter(|buffer| buffer.revision() == text.revision())?;
     let change = buffer.joined_since(known, MOST_CHANGES)?;
@@ -62,12 +74,16 @@ fn ranged(
     if inserted.len() > MOST_INSERTED {
         return None;
     }
-    let range = json!({
-        "start": position(change.start, units),
-        "end": position(change.old_end, units),
-    });
+    let range = Range::new(
+        position(change.start, units),
+        position(change.old_end, units),
+    );
 
-    Some(json!([{"range": range, "text": inserted}]))
+    Some(TextDocumentContentChangeEvent {
+        range: Some(range),
+        range_length: None,
+        text: inserted,
+    })
 }
 
 /// Отправляет серверу текст файла `file` из снимка `text`: открывает файл у сервера или сообщает
@@ -84,30 +100,33 @@ pub(crate) fn send_text(
     match service.opened.get(&file).copied() {
         Some((known, version)) => {
             service.opened.insert(file, (revision, version + 1));
-            let document = json!({"uri": address, "version": version + 1});
             let sync = service.abilities.sync;
-            let (changes, text) = match ranged(sync, known, &text, buffer) {
-                Some(changes) => (changes, None),
-                None => (
-                    json!([{"text": ""}]),
-                    Some((text, "/params/contentChanges/0/text")),
-                ),
+            let (change, text) = match ranged(sync, known, &text, buffer) {
+                Some(change) => (change, None),
+                None => {
+                    let whole = TextDocumentContentChangeEvent {
+                        range: None,
+                        range_length: None,
+                        text: String::new(),
+                    };
+
+                    (whole, Some((text, "/params/contentChanges/0/text")))
+                }
             };
-            let params = json!({"textDocument": document, "contentChanges": changes});
-            service
-                .server
-                .notify("textDocument/didChange", params, text);
+            let params = DidChangeTextDocumentParams {
+                text_document: VersionedTextDocumentIdentifier::new(address, version + 1),
+                content_changes: vec![change],
+            };
+            (service.server).notify::<DidChangeTextDocument>(params, text);
         }
         None => {
             service.opened.insert(file, (revision, 1));
-            let document =
-                json!({"uri": address, "languageId": language.id(), "version": 1, "text": ""});
+            let document = TextDocumentItem::new(address, language.id().into(), 1, String::new());
             let text = Some((text, "/params/textDocument/text"));
-            service.server.notify(
-                "textDocument/didOpen",
-                json!({"textDocument": document}),
-                text,
-            );
+            let params = DidOpenTextDocumentParams {
+                text_document: document,
+            };
+            service.server.notify::<DidOpenTextDocument>(params, text);
         }
     }
 }
@@ -118,10 +137,14 @@ mod tests {
     use pepe_core::{Command, Cursor, Editor};
 
     /// Текст `text` после правки `change` с позициями в единицах `units`.
-    fn applied(text: &str, change: &Value, units: PositionEncoding) -> String {
-        let offset = |position: &Value| {
-            let line = position["line"].as_u64().unwrap() as usize;
-            let mut units_left = position["character"].as_u64().unwrap() as usize;
+    fn applied(
+        text: &str,
+        change: &TextDocumentContentChangeEvent,
+        units: PositionEncoding,
+    ) -> String {
+        let offset = |position: Position| {
+            let line = position.line as usize;
+            let mut units_left = position.character as usize;
             let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
             let mut at = start;
             for char in text[start..].chars() {
@@ -138,17 +161,10 @@ mod tests {
 
             at
         };
-        let (start, end) = (
-            offset(&change["range"]["start"]),
-            offset(&change["range"]["end"]),
-        );
+        let range = change.range.unwrap();
+        let (start, end) = (offset(range.start), offset(range.end));
 
-        [
-            &text[..start],
-            change["text"].as_str().unwrap(),
-            &text[end..],
-        ]
-        .concat()
+        [&text[..start], &change.text, &text[end..]].concat()
     }
 
     #[test]
@@ -178,9 +194,9 @@ mod tests {
                 }
                 let buffer = editor.buffer();
                 let snapshot = buffer.snapshot();
-                let changes = ranged(Some(units), known, &snapshot, Some(buffer)).unwrap();
+                let change = ranged(Some(units), known, &snapshot, Some(buffer)).unwrap();
                 assert_eq!(
-                    applied(old, &changes[0], units),
+                    applied(old, &change, units),
                     snapshot.text(),
                     "{units:?} {count}"
                 );
@@ -216,19 +232,29 @@ mod tests {
         assert_eq!(ranged(units, known, &buffer.snapshot(), Some(buffer)), None);
     }
 
+    /// `textDocumentSync` - число или `TextDocumentSyncOptions`, `positionEncoding` - любая
+    /// строка, по умолчанию UTF-16.
     #[test]
     fn ranges_are_taken_only_with_a_known_position_encoding() {
-        let caps = |sync: Value, encoding: Value| json!({"textDocumentSync": sync, "positionEncoding": encoding});
+        use serde_json::{Value, json};
+        let caps = |sync: Value, encoding: Value| {
+            let caps = json!({"textDocumentSync": sync, "positionEncoding": encoding});
+
+            incremental(&serde_json::from_value(caps).unwrap())
+        };
+        assert_eq!(caps(json!(2), Value::Null), Some(PositionEncoding::Utf16));
         assert_eq!(
-            incremental(&caps(json!(2), Value::Null)),
-            Some(PositionEncoding::Utf16)
-        );
-        assert_eq!(
-            incremental(&caps(json!({"change": 2}), json!("utf-8"))),
+            caps(json!({"openClose": true, "change": 2}), json!("utf-8")),
             Some(PositionEncoding::Utf8)
         );
-        assert_eq!(incremental(&caps(json!({"change": 1}), Value::Null)), None);
-        assert_eq!(incremental(&caps(json!(2), json!("utf-7"))), None);
-        assert_eq!(incremental(&json!({})), None);
+        assert_eq!(
+            caps(json!(2), json!("utf-32")),
+            Some(PositionEncoding::Utf32)
+        );
+        assert_eq!(caps(json!({"change": 1}), Value::Null), None);
+        assert_eq!(caps(json!({"openClose": true}), Value::Null), None);
+        assert_eq!(caps(json!(0), Value::Null), None);
+        assert_eq!(caps(json!(2), json!("utf-7")), None);
+        assert_eq!(caps(Value::Null, Value::Null), None);
     }
 }

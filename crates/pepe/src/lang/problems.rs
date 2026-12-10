@@ -7,8 +7,10 @@ use std::{
     sync::Arc,
 };
 
+use lsp_types::{
+    Diagnostic, DiagnosticSeverity, NumberOrString, Position, PublishDiagnosticsParams,
+};
 use pepe_core::Cursor;
-use serde_json::Value;
 
 use crate::{app::App, lang::text_analysis::moved};
 use crate::{
@@ -24,7 +26,7 @@ pub struct Problem {
     error: bool,
     message: String,
     /// Код замечания сервера (`unknown_class` у PHPantom).
-    code: Option<String>,
+    code: Option<NumberOrString>,
 }
 
 impl Problem {
@@ -170,15 +172,11 @@ impl App {
 
     /// Уведомление `textDocument/publishDiagnostics` сервера с номером запуска `server`: ошибки
     /// файла заменяют прежние ошибки этого сервера.
-    pub(crate) fn diagnosed(&mut self, server: u64, params: &Value) {
-        let Some(file) = params
-            .get("uri")
-            .and_then(Value::as_str)
-            .and_then(lsp::path)
-        else {
+    pub(crate) fn diagnosed(&mut self, server: u64, params: PublishDiagnosticsParams) {
+        let Some(file) = lsp::path(params.uri.as_str()) else {
             return;
         };
-        let problems = problems(params);
+        let problems = problems(params.diagnostics);
         let served = self.lang.problems.served.entry(server).or_default();
         if problems.is_empty() {
             served.remove(&file);
@@ -270,20 +268,30 @@ impl Problems {
     /// Замечания серверов с кодом, накрывающие место `at` файла `file` (строка и позиция
     /// UTF-16), - `Diagnostic` протокола для контекста вопроса о действиях у места: исправления
     /// сервер привязывает только к замечаниям из этого контекста.
-    pub(crate) fn served_at(&self, file: &Path, at: Cursor) -> Vec<Value> {
-        let point = |at: Cursor| serde_json::json!({"line": at.line, "character": at.column});
+    pub(crate) fn served_at(&self, file: &Path, at: Cursor) -> Vec<Diagnostic> {
+        let point = |at: Cursor| Position::new(at.line as u32, at.column as u32);
 
         (self.served.values())
             .filter_map(|files| files.get(file))
             .flatten()
             .filter(|problem| problem.start <= at && at <= problem.end)
             .filter_map(|problem| {
-                Some(serde_json::json!({
-                    "range": {"start": point(problem.start), "end": point(problem.end)},
-                    "severity": if problem.error { 1 } else { 2 },
-                    "code": problem.code.as_deref()?,
-                    "message": problem.message,
-                }))
+                let range = lsp_types::Range::new(point(problem.start), point(problem.end));
+                let severity = match problem.error {
+                    true => DiagnosticSeverity::ERROR,
+                    false => DiagnosticSeverity::WARNING,
+                };
+                let (code, message) = (problem.code.clone()?, problem.message.clone());
+
+                Some(Diagnostic::new(
+                    range,
+                    Some(severity),
+                    Some(code),
+                    None,
+                    message,
+                    None,
+                    None,
+                ))
             })
             .collect()
     }
@@ -387,40 +395,32 @@ pub(crate) const PROBLEMS: usize = 10_000;
 const MESSAGE: usize = 1000;
 
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
-fn problems(params: &Value) -> Vec<Problem> {
-    let list = params
-        .get("diagnostics")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let point = |range: &Value, name: &str| {
-        let point = range.get(name)?;
-        let number = |key: &str| Some(point.get(key)?.as_u64()?.min(FAR as u64) as usize);
-
-        Some(Cursor {
-            line: number("line")?,
-            column: number("character")?,
-        })
+fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
+    let point = |at: Position| Cursor {
+        line: (at.line as usize).min(FAR),
+        column: (at.character as usize).min(FAR),
     };
-    let problem = |value: &Value| {
-        // Важность: 1 - ошибка, 2 - предупреждение; без неё - ошибка.
-        let severity = value.get("severity").and_then(Value::as_u64).unwrap_or(1);
-        if severity > 2 {
-            return None;
-        }
-        let range = value.get("range")?;
-        let message = value.get("message")?.as_str()?;
+    let problem = |value: Diagnostic| {
+        // Без важности - ошибка.
+        let error = match value.severity.unwrap_or(DiagnosticSeverity::ERROR) {
+            DiagnosticSeverity::ERROR => true,
+            DiagnosticSeverity::WARNING => false,
+            _ => return None,
+        };
 
         Some(Problem {
-            start: point(range, "start")?,
-            end: point(range, "end")?,
-            error: severity == 1,
-            message: truncate_message(message.lines().next().unwrap_or_default()),
-            code: value.get("code").and_then(Value::as_str).map(str::to_owned),
+            start: point(value.range.start),
+            end: point(value.range.end),
+            error,
+            message: truncate_message(value.message.lines().next().unwrap_or_default()),
+            code: value.code,
         })
     };
 
-    list.iter().filter_map(problem).take(PROBLEMS).collect()
+    list.into_iter()
+        .filter_map(problem)
+        .take(PROBLEMS)
+        .collect()
 }
 
 /// Сообщение не длиннее `MESSAGE` знаков.
@@ -559,6 +559,13 @@ mod tests {
         assert_eq!(*starts(&[warning, far.clone(), far], 2), [start]);
     }
 
+    fn diagnostics(params: serde_json::Value) -> Vec<Diagnostic> {
+        let params: PublishDiagnosticsParams = serde_json::from_value(params).unwrap();
+
+        params.diagnostics
+    }
+
+    /// Важность - ошибка, предупреждение, сведение, совет или её нет; код - строка или число.
     #[test]
     fn errors_and_warnings_are_kept_hints_dropped() {
         let range = |line| json!({"start": {"line": line, "character": 8}, "end": {"line": line, "character": 13}});
@@ -566,10 +573,13 @@ mod tests {
             {"range": range(49), "severity": 4, "message": "Unused variable $x"},
             {"range": range(50), "severity": 1, "message": "Unexpected token ';'"},
             {"range": range(51), "severity": 2, "message": "Method nope() not found\nmore"},
+            {"range": range(52), "severity": 3, "message": "Sniff", "code": 7},
+            {"range": range(53), "message": "No severity", "code": 7},
         ]});
-        let found = problems(&params);
-        assert_eq!(found.len(), 2);
-        assert!(found[0].error);
+        let found = problems(diagnostics(params));
+        assert_eq!(found.len(), 3);
+        assert!(found[0].error && found[2].error);
+        assert_eq!(found[2].code, Some(NumberOrString::Number(7)));
         assert_eq!(found[1].message, "Method nope() not found");
         assert_eq!(
             found[1].start,
@@ -579,10 +589,10 @@ mod tests {
             }
         );
         // Конец "до конца файла" огромным числом не раздувает подчёркивания.
-        let endless = json!({"diagnostics": [{"severity": 1, "message": "x", "range": {
-            "start": {"line": 0, "character": u64::MAX},
+        let endless = json!({"uri": "file:///a.php", "diagnostics": [{"severity": 1,
+            "message": "x", "range": {"start": {"line": 0, "character": u32::MAX},
             "end": {"line": u32::MAX, "character": 0}}}]});
-        let found = problems(&endless);
+        let found = problems(diagnostics(endless));
         assert_eq!((found[0].start.column, found[0].end.line), (FAR, FAR));
     }
 
@@ -590,7 +600,8 @@ mod tests {
     fn flood_of_problems_is_cut() {
         let one = json!({"severity": 1, "message": "я".repeat(MESSAGE + 5), "range": {
             "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}});
-        let found = problems(&json!({"diagnostics": vec![one; PROBLEMS + 1]}));
+        let found = problems(diagnostics(json!({"uri": "file:///a.php",
+            "diagnostics": vec![one; PROBLEMS + 1]})));
 
         assert_eq!(found.len(), PROBLEMS);
         assert_eq!(found[0].message.chars().count(), MESSAGE + 1);

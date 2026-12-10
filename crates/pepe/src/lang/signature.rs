@@ -4,8 +4,11 @@
 
 use std::{ops::Range, path::PathBuf};
 
+use lsp_types::{
+    ParameterInformation, ParameterLabel, SignatureHelp, SignatureHelpContext,
+    SignatureHelpTriggerKind, SignatureInformation,
+};
 use pepe_core::Cursor;
-use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::lsp::language_servers::{Kind, PendingRequest, Question, send};
@@ -23,15 +26,22 @@ pub(crate) enum Call {
 }
 
 impl Call {
-    /// `context` вопроса: как он вызван (1 - вручную, 2 - знак, 3 - сдвиг) и видна ли уже
-    /// подсказка.
-    pub(crate) fn context(&self) -> Value {
-        match self {
-            Call::Invoked => json!({"triggerKind": 1, "isRetrigger": false}),
-            Call::Typed(char) => {
-                json!({"triggerKind": 2, "triggerCharacter": char.to_string(), "isRetrigger": false})
-            }
-            Call::Moved => json!({"triggerKind": 3, "isRetrigger": true}),
+    /// `context` вопроса: как он вызван (вручную, знаком, сдвигом) и видна ли уже подсказка.
+    pub(crate) fn context(&self) -> SignatureHelpContext {
+        let (trigger_kind, trigger_character) = match self {
+            Call::Invoked => (SignatureHelpTriggerKind::INVOKED, None),
+            Call::Typed(char) => (
+                SignatureHelpTriggerKind::TRIGGER_CHARACTER,
+                Some(char.to_string()),
+            ),
+            Call::Moved => (SignatureHelpTriggerKind::CONTENT_CHANGE, None),
+        };
+
+        SignatureHelpContext {
+            trigger_kind,
+            trigger_character,
+            is_retrigger: *self == Call::Moved,
+            active_signature_help: None,
         }
     }
 }
@@ -66,19 +76,16 @@ pub(crate) struct SignatureAnchor {
 
 impl Help {
     /// Ответ сервера; `None` - вызова у курсора нет.
-    pub(crate) fn of(result: &Value) -> Option<Self> {
-        let list: Vec<Signature> = (result.get("signatures")?.as_array()?.iter())
-            .filter_map(signature)
-            .collect();
+    pub(crate) fn of(result: SignatureHelp) -> Option<Self> {
+        let list: Vec<Signature> = result.signatures.into_iter().map(signature).collect();
         if list.is_empty() {
             return None;
         }
-        let number = |name: &str| Some(result.get(name)?.as_u64()? as usize);
-        let chosen = number("activeSignature").filter(|&at| at < list.len());
+        let chosen = (result.active_signature.map(|at| at as usize)).filter(|&at| at < list.len());
 
         Some(Self {
             chosen: chosen.unwrap_or(0),
-            active: number("activeParameter"),
+            active: result.active_parameter.map(|at| at as usize),
             list,
         })
     }
@@ -99,42 +106,39 @@ impl Help {
     }
 }
 
-fn signature(value: &Value) -> Option<Signature> {
-    let label = value.get("label")?.as_str()?.to_owned();
-    let parameters = (value.get("parameters").and_then(Value::as_array))
-        .map(|list| list.iter().filter_map(|it| parameter(&label, it)).collect())
-        .unwrap_or_default();
-    let active = value.get("activeParameter").and_then(Value::as_u64);
+fn signature(value: SignatureInformation) -> Signature {
+    let label = value.label;
+    let parameters = (value.parameters.iter().flatten())
+        .filter_map(|it| parameter(&label, it))
+        .collect();
 
-    Some(Signature {
-        label,
+    Signature {
         parameters,
-        active: active.map(|at| at as usize),
-    })
+        active: value.active_parameter.map(|at| at as usize),
+        label,
+    }
 }
 
 /// Место параметра `value` в подписи `label` в символах: подстрока подписи или границы в
 /// единицах UTF-16.
-fn parameter(label: &str, value: &Value) -> Option<Range<usize>> {
-    match value.get("label")? {
-        Value::String(text) if !text.is_empty() => {
+fn parameter(label: &str, value: &ParameterInformation) -> Option<Range<usize>> {
+    match &value.label {
+        ParameterLabel::Simple(text) if !text.is_empty() => {
             let byte = label.find(text.as_str())?;
             let start = label[..byte].chars().count();
 
             Some(start..start + text.chars().count())
         }
-        Value::Array(ends) => {
-            let unit = |at: usize| Some(ends.get(at)?.as_u64()? as usize);
-            let (start, end) = (unit(0)?, unit(1)?);
+        ParameterLabel::LabelOffsets([start, end]) => {
             let count = label.chars().count();
             let (start, end) = (
-                crate::lsp::column(label, start),
-                crate::lsp::column(label, end),
+                crate::lsp::column(label, *start as usize),
+                crate::lsp::column(label, *end as usize),
             );
 
             (start <= end && end <= count).then_some(start..end)
         }
-        _ => None,
+        ParameterLabel::Simple(_) => None,
     }
 }
 
@@ -192,7 +196,7 @@ impl App {
     pub(crate) fn answered_signature(
         &mut self,
         (file, revision, at): (PathBuf, u64, Cursor),
-        result: &Value,
+        result: Option<SignatureHelp>,
     ) {
         let Some(editor) = self.tabs.shown() else {
             return;
@@ -201,7 +205,7 @@ impl App {
         if buffer.path() != file || buffer.revision() != revision || editor.cursor() != at {
             return;
         }
-        let shown = Help::of(result).map(|help| SignatureAnchor { file, at, help });
+        let shown = (result.and_then(Help::of)).map(|help| SignatureAnchor { file, at, help });
         self.lang.signature = shown;
         self.redraw();
     }
@@ -254,8 +258,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
+    fn help(answer: Value) -> Option<SignatureHelp> {
+        crate::lsp::parse::<lsp_types::request::SignatureHelpRequest>(answer).flatten()
+    }
+
+    /// Параметр называет строка подписи или пара границ UTF-16, текущий - ответ целиком или
+    /// сама сигнатура.
     #[test]
     fn active_parameter_is_found_by_text_or_by_utf16_bounds() {
         let answer = json!({
@@ -267,7 +277,7 @@ mod tests {
             "activeSignature": 0,
             "activeParameter": 1,
         });
-        let mut help = Help::of(&answer).unwrap();
+        let mut help = Help::of(self::help(answer).unwrap()).unwrap();
         let (label, range) = help.shown();
         assert_eq!(
             label.chars().collect::<Vec<_>>()[range.unwrap()]
@@ -281,10 +291,14 @@ mod tests {
         assert_eq!(help.chosen, 0);
         help.next_overload(-1);
         assert_eq!(help.chosen, 1);
-        assert_eq!(Help::of(&json!({"signatures": []})), None);
-        assert_eq!(Help::of(&Value::Null), None);
+        assert_eq!(
+            Help::of(self::help(json!({"signatures": []})).unwrap()),
+            None
+        );
+        assert_eq!(self::help(Value::Null), None);
         let outside = json!({"signatures": [{"label": "h()", "parameters": [{"label": [5, 9]}]}]});
-        assert_eq!(Help::of(&outside).unwrap().shown(), ("h()", None));
+        let outside = Help::of(self::help(outside).unwrap()).unwrap();
+        assert_eq!(outside.shown(), ("h()", None));
     }
 
     #[test]
@@ -312,13 +326,13 @@ mod tests {
         let buffer = app.tabs[0].buffer();
         let (file, revision) = (buffer.path().to_owned(), buffer.revision());
         let cursor = app.tabs[0].cursor();
-        let answer = json!({"signatures": [{"label": "f($a)"}]});
-        app.answered_signature((file.clone(), revision + 1, cursor), &answer);
+        let answer = || help(json!({"signatures": [{"label": "f($a)"}]}));
+        app.answered_signature((file.clone(), revision + 1, cursor), answer());
         assert!(app.lang.signature.is_none(), "ответ о другом тексте");
-        app.answered_signature((file.clone(), revision, cursor), &answer);
+        app.answered_signature((file.clone(), revision, cursor), answer());
         assert!(app.lang.signature.is_some());
         // Вызова у курсора больше нет - подсказка гаснет.
-        app.answered_signature((file, revision, cursor), &Value::Null);
+        app.answered_signature((file, revision, cursor), None);
         assert!(app.lang.signature.is_none());
     }
 }

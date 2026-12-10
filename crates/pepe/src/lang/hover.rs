@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use lsp_types::{Hover, HoverContents, MarkedString};
 
 use crate::app::{App, Event};
 use crate::text::Phrase;
@@ -98,13 +98,15 @@ impl App {
     pub(crate) fn answered_info(
         &mut self,
         (file, revision, word): (PathBuf, u64, WordSpan),
-        result: &Value,
+        hover: Option<Hover>,
     ) {
         let shown = (self.tabs.get(self.tabs.active())).map(|editor| editor.buffer());
         if shown.is_none_or(|buffer| buffer.path() != file || buffer.revision() != revision) {
             return;
         }
-        let text = markdown(result);
+        let Some(text) = hover.map(|hover| markdown(hover.contents)) else {
+            return;
+        };
         if text.trim().is_empty() {
             return;
         }
@@ -143,19 +145,18 @@ impl crate::lang::Lang {
     }
 }
 
-/// Текст ответа на `textDocument/hover`: разметка, строка или список строк.
-fn markdown(result: &Value) -> String {
-    let contents = result.get("contents").unwrap_or(&Value::Null);
-    let part = |value: &Value| match value {
-        Value::String(text) => text.clone(),
-        other => (other.get("value").and_then(Value::as_str))
-            .unwrap_or_default()
-            .to_owned(),
+/// Текст ответа на `textDocument/hover`: разметка (`MarkupContent`), строка (`MarkedString`)
+/// или список строк; у строки с языком - её текст.
+fn markdown(contents: HoverContents) -> String {
+    let part = |marked: MarkedString| match marked {
+        MarkedString::String(text) => text,
+        MarkedString::LanguageString(code) => code.value,
     };
 
     match contents {
-        Value::Array(parts) => parts.iter().map(part).collect::<Vec<_>>().join("\n\n"),
-        other => part(other),
+        HoverContents::Markup(markup) => markup.value,
+        HoverContents::Scalar(marked) => part(marked),
+        HoverContents::Array(parts) => parts.into_iter().map(part).collect::<Vec<_>>().join("\n\n"),
     }
 }
 
@@ -352,7 +353,7 @@ mod tests {
     fn hover_markdown_becomes_text_and_code() {
         let answer = json!({"contents": {"kind": "markdown", "value":
             "Находит **сущность**.\n\n\n**$id** `int`\n\n```php\n<?php\nfunction find(int $id): ?Model;\n```"}});
-        let lines = lines(&markdown(&answer), None);
+        let lines = lines(&markdown(hover(answer).contents), None);
         let texts: Vec<_> = lines
             .iter()
             .map(|line| (line.text.as_str(), line.code))
@@ -367,6 +368,33 @@ mod tests {
                 ("function find(int $id): ?Model;", true),
             ]
         );
+    }
+
+    fn hover(answer: serde_json::Value) -> Hover {
+        crate::lsp::parse::<lsp_types::request::HoverRequest>(answer)
+            .flatten()
+            .unwrap()
+    }
+
+    /// Образцы `contents` из спецификации: `MarkedString` строкой и с языком, их список и
+    /// `MarkupContent` простым текстом.
+    #[test]
+    fn hover_contents_are_read_in_all_their_shapes() {
+        let text =
+            |contents: serde_json::Value| markdown(hover(json!({"contents": contents})).contents);
+        assert_eq!(text(json!("Находит")), "Находит");
+        assert_eq!(
+            text(json!({"language": "php", "value": "function find(): ?Model"})),
+            "function find(): ?Model"
+        );
+        assert_eq!(
+            text(json!(["a", {"language": "php", "value": "b"}])),
+            "a\n\nb"
+        );
+        assert_eq!(text(json!({"kind": "plaintext", "value": "c"})), "c");
+        let ranged = json!({"contents": "d", "range": {"start": {"line": 0, "character": 1},
+            "end": {"line": 0, "character": 2}}});
+        assert_eq!(markdown(hover(ranged).contents), "d");
     }
 
     #[test]

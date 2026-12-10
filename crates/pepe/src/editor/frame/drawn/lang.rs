@@ -22,7 +22,8 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         ],
         "activeParameter": 1,
     });
-    app.answered_signature(asked, &answer);
+    let answer = serde_json::from_value(answer).unwrap();
+    app.answered_signature(asked, Some(answer));
     let (_, list) = frame(&mut app);
     let theme = app.chrome.settings().theme;
     assert_eq!(drawn::text_color(&list, "int $b"), Some(theme.text));
@@ -63,11 +64,14 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         serde_json::json!({"start": {"line": from.0, "character": from.1},
                            "end": {"line": to.0, "character": to.1}})
     };
-    let answer = serde_json::json!([{"name": "A", "range": range((1, 0), (106, 1)), "children": [
-        {"name": "b", "range": range((3, 4), (105, 5))}]}]);
+    let (class, method) = (range((1, 0), (106, 1)), range((3, 4), (105, 5)));
+    let answer = serde_json::json!([{"name": "A", "kind": 5, "range": class,
+        "selectionRange": class, "children": [
+            {"name": "b", "kind": 6, "range": method, "selectionRange": method}]}]);
+    let answer = serde_json::from_value(answer).unwrap();
     let buffer = app.tabs[0].buffer();
     let (file, revision) = (buffer.path().to_owned(), buffer.revision());
-    app.answered_symbols(file, revision, &answer);
+    app.answered_symbols(file, revision, Some(answer));
     let inside = Cursor { line: 5, column: 8 };
     let place = Command::Place {
         cursor: inside,

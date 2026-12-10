@@ -4,8 +4,8 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Range};
 use pepe_core::{Buffer, Cursor};
-use serde_json::Value;
 
 use crate::app::App;
 
@@ -19,42 +19,37 @@ pub(crate) struct Symbol {
 
 /// Структура файла из ответа `result` о тексте `buffer`: дерево `DocumentSymbol` или список
 /// `SymbolInformation` - плоским списком; позиции UTF-16 переводятся в символы.
-pub(crate) fn symbols(result: &Value, buffer: &Buffer) -> Vec<Symbol> {
+pub(crate) fn symbols(result: Option<DocumentSymbolResponse>, buffer: &Buffer) -> Vec<Symbol> {
     let mut found = Vec::new();
-    if let Some(list) = result.as_array() {
-        list.iter()
-            .for_each(|value| collect(value, buffer, &mut found));
+    match result {
+        Some(DocumentSymbolResponse::Nested(tree)) => {
+            (tree.iter()).for_each(|symbol| collect(symbol, buffer, &mut found));
+        }
+        Some(DocumentSymbolResponse::Flat(list)) => {
+            let parts = list.into_iter();
+            found.extend(parts.map(|it| symbol(it.name, it.location.range, buffer)));
+        }
+        None => {}
     }
 
     found
 }
 
-fn collect(value: &Value, buffer: &Buffer, found: &mut Vec<Symbol>) {
-    let range = value
-        .get("range")
-        .or_else(|| value.pointer("/location/range"));
-    let place = |name: &str| {
-        let at = range?.get(name)?;
-        let number = |key: &str| Some(at.get(key)?.as_u64()? as usize);
+fn collect(value: &DocumentSymbol, buffer: &Buffer, found: &mut Vec<Symbol>) {
+    found.push(symbol(value.name.clone(), value.range, buffer));
+    (value.children.iter().flatten()).for_each(|child| collect(child, buffer, found));
+}
 
-        Some(crate::lsp::cursor(
-            buffer,
-            number("line")?,
-            number("character")?,
-        ))
+/// Часть с именем `name` и местом `range` в единицах UTF-16 текста `buffer`.
+fn symbol(name: String, range: Range, buffer: &Buffer) -> Symbol {
+    let place = |at: lsp_types::Position| {
+        crate::lsp::cursor(buffer, at.line as usize, at.character as usize)
     };
-    let name = value.get("name").and_then(Value::as_str);
-    if let (Some(name), Some(start), Some(end)) = (name, place("start"), place("end")) {
-        found.push(Symbol {
-            name: name.to_owned(),
-            start,
-            end,
-        });
-    }
-    if let Some(children) = value.get("children").and_then(Value::as_array) {
-        children
-            .iter()
-            .for_each(|child| collect(child, buffer, found));
+
+    Symbol {
+        name,
+        start: place(range.start),
+        end: place(range.end),
     }
 }
 
@@ -74,7 +69,12 @@ pub(crate) type FileSymbols = (u64, Arc<Vec<Symbol>>);
 impl App {
     /// Ответ сервера о структуре файла `file` с номером текста `revision`; ответ о тексте,
     /// который с тех пор правили, отбрасывается: о новом спросят после паузы набора.
-    pub(crate) fn answered_symbols(&mut self, file: PathBuf, revision: u64, result: &Value) {
+    pub(crate) fn answered_symbols(
+        &mut self,
+        file: PathBuf,
+        revision: u64,
+        result: Option<DocumentSymbolResponse>,
+    ) {
         let Some(index) = self.tabs.index_of(&file) else {
             return;
         };
@@ -130,13 +130,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn range(from: (usize, usize), to: (usize, usize)) -> Value {
         json!({"start": {"line": from.0, "character": from.1},
                "end": {"line": to.0, "character": to.1}})
     }
 
+    fn read(answer: Value, buffer: &Buffer) -> Vec<Symbol> {
+        let parsed = crate::lsp::parse::<lsp_types::request::DocumentSymbolRequest>(answer);
+
+        symbols(parsed.flatten(), buffer)
+    }
+
+    /// Образцы ответа из спецификации: дерево `DocumentSymbol[]` и плоский
+    /// `SymbolInformation[]`.
     #[test]
     fn path_runs_from_the_outer_part_to_the_inner_in_both_answer_shapes() {
         let (_dir, buffer) = {
@@ -147,14 +155,17 @@ mod tests {
 
             (dir, buffer)
         };
-        let tree = json!([{"name": "A", "range": range((1, 0), (4, 1)), "children": [
-            {"name": "😀б", "range": range((2, 11), (3, 3))}]}]);
+        let (class, method) = (range((1, 0), (4, 1)), range((2, 11), (3, 3)));
+        let tree = json!([{"name": "A", "kind": 5, "range": class, "selectionRange": class,
+            "children": [{"name": "😀б", "detail": "()", "kind": 6, "range": method,
+                "selectionRange": method}]}]);
         let flat = json!([
-            {"name": "😀б", "location": {"uri": "file:///a.php", "range": range((2, 11), (3, 3))}},
-            {"name": "A", "location": {"uri": "file:///a.php", "range": range((1, 0), (4, 1))}},
+            {"name": "😀б", "kind": 6, "containerName": "A",
+             "location": {"uri": "file:///a.php", "range": method}},
+            {"name": "A", "kind": 5, "location": {"uri": "file:///a.php", "range": class}},
         ]);
         for answer in [tree, flat] {
-            let symbols = symbols(&answer, &buffer);
+            let symbols = read(answer, &buffer);
             let names = |at: Cursor| -> Vec<String> {
                 (path(&symbols, at).into_iter())
                     .map(|symbol| symbol.name.clone())
@@ -179,6 +190,7 @@ mod tests {
                 }
             );
         }
-        assert!(symbols(&Value::Null, &buffer).is_empty());
+        assert!(read(Value::Null, &buffer).is_empty());
+        assert!(read(json!([]), &buffer).is_empty());
     }
 }
