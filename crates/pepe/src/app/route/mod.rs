@@ -3,6 +3,7 @@
 
 mod code_nav;
 mod disk;
+mod edit;
 mod file_moves;
 mod file_ops;
 mod find;
@@ -12,12 +13,14 @@ mod menu;
 mod menu_places;
 mod modal;
 mod need;
+mod panes;
 mod preview;
 mod problems;
 mod prompt;
 mod prompt_lists;
 mod servers;
 mod status;
+mod tabs;
 mod text;
 mod tree;
 mod viewers;

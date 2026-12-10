@@ -10,7 +10,8 @@ pub(crate) mod panes;
 pub(crate) mod pointer;
 pub(crate) mod scroll;
 mod state;
+pub(crate) mod tab_commands;
 pub(crate) mod tabs;
-mod wrap;
+pub(crate) mod wrap;
 
 pub(crate) use state::{SavedTabLayout, Tabs};

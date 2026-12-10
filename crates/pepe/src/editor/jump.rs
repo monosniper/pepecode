@@ -5,9 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Command, Cursor};
-
-use crate::{app::App, editor::commands::ScrollAfter, search::prompt::PromptKind};
+use pepe_core::Cursor;
 
 /// Сколько мест помнит история переходов.
 const HISTORY: usize = 100;
@@ -27,13 +25,13 @@ pub(crate) struct History {
 
 /// Файл и место в нём; позиция в строке от языкового сервера - в единицах UTF-16.
 pub(crate) struct JumpTarget {
-    path: PathBuf,
-    cursor: Cursor,
-    utf16: bool,
+    pub(crate) path: PathBuf,
+    pub(crate) cursor: Cursor,
+    pub(crate) utf16: bool,
 }
 
 /// Место в файле.
-type Place = (PathBuf, Cursor);
+pub(crate) type Place = (PathBuf, Cursor);
 
 impl History {
     /// Запоминает место `place`, с которого ушли; путь "вперёд" после этого забывается.
@@ -78,6 +76,31 @@ impl History {
         }
     }
 
+    /// Место, на которое встанет курсор открываемого файла, забыто.
+    pub(crate) fn forget_target(&mut self) {
+        self.jump_target = None;
+    }
+
+    /// Курсор открываемого файла встанет на `target`.
+    pub(crate) fn aim(&mut self, target: Option<JumpTarget>) {
+        self.jump_target = target;
+    }
+
+    /// Место для показанного файла `shown`, если ради него файл и открывали.
+    pub(crate) fn take_target(&mut self, shown: &Path) -> Option<JumpTarget> {
+        (self.jump_target).take_if(|landing| landing.path == shown)
+    }
+
+    /// Открытие файла `path` не пишется в историю.
+    pub(crate) fn skip(&mut self, path: PathBuf) {
+        self.skip_history.insert(path);
+    }
+
+    /// Открытие файла `path` снова пишется в историю; `true` - его пропускали.
+    pub(crate) fn unskip(&mut self, path: &Path) -> bool {
+        self.skip_history.remove(path)
+    }
+
     pub(crate) fn clear(&mut self) {
         self.back.clear();
         self.forward.clear();
@@ -96,134 +119,17 @@ pub(crate) struct JumpOptions {
     pub(crate) skip_history: bool,
 }
 
-impl App {
-    /// Показывает файл `path`, а в нём ставит курсор на место `place`.
-    pub(crate) fn go(&mut self, path: PathBuf, place: Option<Cursor>) {
-        self.go_to(path, place, JumpOptions::default());
-    }
-
-    /// Показывает файл `path` с курсором на месте `place` из ответа языкового сервера.
-    pub(crate) fn go_served(&mut self, path: PathBuf, place: Cursor) {
-        let how = JumpOptions {
-            utf16: true,
-            ..JumpOptions::default()
-        };
-        self.go_to(path, Some(place), how);
-    }
-
-    /// Открыть файл и перейти к месту - единственная точка: история, место курсора, соседняя
-    /// панель, клавиши редактору. Недоделанный прежний переход (файл ещё читается) забывается.
-    pub(crate) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, how: JumpOptions) {
-        if !how.skip_history {
-            self.trace();
-        }
-        self.history.jump_target = place.map(|cursor| JumpTarget {
-            path: path.clone(),
-            cursor,
-            utf16: how.utf16,
-        });
-        self.tabs.panes.aside = how.aside.then(|| path.clone());
-        self.focus(false);
-        match self.tabs.index_of(&path) {
-            Some(index) => {
-                let index = self.aside_open(index);
-                match how.skip_history {
-                    true => self.show_tab(index),
-                    false => self.switch_tab(index),
-                }
-                self.place_caret_at_target();
-            }
-            None => {
-                if how.skip_history {
-                    self.history.skip_history.insert(path.clone());
-                }
-                self.load(path, None);
-            }
-        }
-    }
-
-    /// Ставит курсор на место, ради которого открывали показанный файл.
-    pub(crate) fn place_caret_at_target(&mut self) {
-        let Some(editor) = self.tabs.list.get(self.tabs.active) else {
-            return;
-        };
-        let shown = editor.buffer().path();
-        let Some(landing) = (self.history.jump_target).take_if(|landing| landing.path == shown)
-        else {
-            return;
-        };
-        let cursor = match landing.utf16 {
-            true => crate::lsp::cursor(editor.buffer(), landing.cursor.line, landing.cursor.column),
-            false => landing.cursor,
-        };
-        self.put(cursor, None, true);
-    }
-
-    /// Переход к месту показанного файла (отметка ошибки, F7, крошки, поиск в файле): уход
-    /// записывается в историю, курсор встаёт на `start`, а с `end` - выделяет до него. С
-    /// `center` строка места встаёт в середину экрана, без него - только если её не видно.
-    pub(crate) fn reach(&mut self, start: Cursor, end: Option<Cursor>, center: bool) {
-        self.trace();
-        self.put(start, end, center);
-    }
-
-    fn put(&mut self, start: Cursor, end: Option<Cursor>, center: bool) {
-        let place = |cursor, select| Command::Place { cursor, select };
-        match end {
-            Some(end) => {
-                self.apply_silently(place(start, false), ScrollAfter::Stay);
-                self.apply_silently(place(end, true), ScrollAfter::Reveal);
-            }
-            None => self.apply_silently(place(start, false), ScrollAfter::Reveal),
-        }
-        if let (Some(surface), Some(editor)) =
-            (&self.surface, self.tabs.list.get_mut(self.tabs.active))
-        {
-            let page = crate::editor::layout::rows(surface.window(), self.split);
-            let row = editor.row_at(editor.cursor());
-            if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
-                editor.apply(Command::Scroll(top - editor.top()));
-                self.redraw();
-            }
-        }
-    }
-
-    /// Запоминает показанное место, чтобы к нему можно было вернуться.
-    pub(crate) fn trace(&mut self) {
-        // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
-        // попадают: поиск в файле записывает место, с которого начался.
-        if self.find.grepping() || self.find.asking(&[PromptKind::Find]) {
-            return;
-        }
-        if let Some(editor) = self.tabs.shown() {
-            let place = (editor.buffer().path().to_owned(), editor.cursor());
-            self.history.record(place);
-        }
-    }
-
-    /// Кнопки мыши "назад" и "вперёд", Alt+влево и Alt+вправо: возвращает к прошлому месту
-    /// (`backward`) или к тому, с которого вернулись.
-    pub(crate) fn go_back_or_forward(&mut self, backward: bool) {
-        let here = self
-            .tabs
-            .get(self.tabs.active)
-            .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
-        let Some((path, cursor)) = self.history.step(backward, here) else {
-            return;
-        };
-        let how = JumpOptions {
-            skip_history: true,
-            ..JumpOptions::default()
-        };
-        self.go_to(path, Some(cursor), how);
-    }
-}
-
 /// Верх экрана после перехода к строке `row` файла в `rows` строк при экране в `page` строк
 /// и верхе `top`; `None` - экран остаётся. С `center` строка встаёт в середину, без него - только
 /// если её не видно целиком с запасом в четверть экрана. У начала и конца файла экран не уходит
 /// за край: первая строка не ниже верха, последняя не выше низа.
-fn landing_top(row: usize, rows: usize, page: usize, top: f64, center: bool) -> Option<f64> {
+pub(crate) fn landing_top(
+    row: usize,
+    rows: usize,
+    page: usize,
+    top: f64,
+    center: bool,
+) -> Option<f64> {
     let (row, page) = (row as f64, page as f64);
     let edge = (page / 4.0).floor();
     if !center && row >= top + edge && row <= top + page - 1.0 - edge {
