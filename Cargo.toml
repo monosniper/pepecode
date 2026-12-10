@@ -4,6 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
+license = "MIT OR Apache-2.0"
 
 # Тесты и проверки агентов - в dev (инкрементально); зависимости и там оптимизированы, чтобы
 # разбор, шрифты и PDF в тестах не ползли. Бинарник - release.
