@@ -202,8 +202,8 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (_, view) = self.painter.form_extent(scale, &rows, area);
-        if let Some((from, to)) = self.painter.form_span(scale, (&rows, picked), area) {
+        let (_, view) = self.painter.form_extent(scale, (&rows, 0), area);
+        if let Some((from, to)) = self.painter.form_span(scale, (&rows, 0, picked), area) {
             let span = (f64::from(from), f64::from(to));
             self.chrome
                 .setup
@@ -219,7 +219,7 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (total, view) = self.painter.form_extent(scale, &rows, area);
+        let (total, view) = self.painter.form_extent(scale, (&rows, 0), area);
 
         Some(f64::from(total - view))
     }
@@ -230,7 +230,7 @@ impl App {
             return 1;
         };
         let (area, scale) = form_frame(surface.window(), self.split);
-        let (_, view) = self.painter.form_extent::<()>(scale, &[], area);
+        let (_, view) = self.painter.form_extent::<()>(scale, (&[], 0), area);
 
         (view / (paint::FORM_ROW * scale)).max(1.0) as usize
     }
