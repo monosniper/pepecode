@@ -153,6 +153,7 @@ impl App {
                 self.tabs.panes.aside = None;
             }
             self.tabs.list.insert(at, Editor::new(buffer));
+            self.recall_placement(at);
             self.tabs
                 .panes
                 .opened(&mut self.tabs.active, at, right, len);
@@ -305,6 +306,7 @@ impl App {
     /// вызывающий проверил. Номер показанной вкладки пересчитывается.
     pub(crate) fn remove_tab(&mut self, index: usize) {
         let closed = self.tabs.list.remove(index);
+        self.remember_placement(&closed);
         (self.tabs.panes).closed(&mut self.tabs.active, index, self.tabs.list.len());
         let path = closed.buffer().path();
         self.hang_up(path);

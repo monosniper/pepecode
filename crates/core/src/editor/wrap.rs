@@ -229,6 +229,20 @@ impl Editor {
         lead(self.buffer.content(line), self.wraps.width)
     }
 
+    /// Верх области просмотра местом текста: начало первого видимого ряда и доля ряда,
+    /// на которую область сдвинута ниже него.
+    pub fn top_place(&self) -> (Cursor, f64) {
+        let row = self.top.floor() as usize;
+        let line = self.line_at(row);
+        let piece = row - self.row_of(line);
+        let column = match piece.checked_sub(1) {
+            Some(piece) => self.breaks(line).get(piece).copied().unwrap_or(0),
+            None => 0,
+        };
+
+        (Cursor { line, column }, self.top.fract())
+    }
+
     /// Ряд экрана, в котором стоит место `cursor`.
     pub fn row_at(&self, cursor: Cursor) -> usize {
         self.row_of(cursor.line) + self.piece(cursor)
@@ -291,20 +305,13 @@ impl Editor {
         if width == self.wraps.width {
             return false;
         }
-        let row = self.top.floor() as usize;
-        let line = self.line_at(row);
-        let piece = row - self.row_of(line);
-        let column = match piece.checked_sub(1) {
-            Some(piece) => self.breaks(line).get(piece).copied().unwrap_or(0),
-            None => 0,
-        };
-        let part = self.top.fract();
+        let (place, part) = self.top_place();
         self.wraps.width = width;
         self.rewrap_all();
         if width > 0 {
             self.left = 0.0;
         }
-        let top = self.row_at(Cursor { line, column }) as f64 + part;
+        let top = self.row_at(place) as f64 + part;
         self.top = top.min((self.rows() - 1) as f64);
 
         true

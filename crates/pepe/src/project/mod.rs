@@ -1,6 +1,7 @@
 //! Проект: открытие и смена, недавние проекты, заголовок окна, диалог выбора папки, запуск
 //! второго окна.
 
+pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
 pub(crate) mod session;
@@ -73,6 +74,7 @@ impl App {
         self.split.project = true;
         self.list(root.clone(), false);
         self.session.session_read = false;
+        self.session.forget_places();
         self.recall_session();
         self.recall_rescued();
         self.heads();
