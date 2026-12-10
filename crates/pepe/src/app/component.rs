@@ -180,11 +180,8 @@ impl App {
     fn component_panicked(&mut self, name: &str) {
         log!("компонент {name} запаниковал и сброшен");
         crate::infra::guard::catch(|| self.rescue());
-        if self.panic_counter.register_panic(Instant::now()) {
-            log!("три паники за 10 с: выход");
-            // Ошибка завершает цикл событий на выходе из его точки входа.
-            self.error
-                .get_or_insert_with(|| crate::text::t(crate::text::Text::PanicSeries).into());
+        // Ошибка череды завершает цикл событий на выходе из его точки входа.
+        if self.fuse.panicked(Instant::now()) {
             return;
         }
         self.fail(crate::infra::guard::NOTICE.into());
@@ -218,8 +215,8 @@ mod tests {
         // Остальные не тронуты.
         assert!(app.busy.has(BackgroundWork::Saving));
         assert_eq!(text(&app), "fn main() {}");
-        assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
-        assert!(app.error.is_none());
+        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
+        assert!(!app.fuse.tripped());
         // Работа идёт дальше: следующее сообщение обрабатывается.
         app.begin(BackgroundWork::Opening);
         assert!(app.busy.has(BackgroundWork::Opening));
@@ -231,7 +228,7 @@ mod tests {
         for _ in 0..3 {
             app.send(|app| &mut app.mouse, Boom);
         }
-        assert!(app.error.is_some());
+        assert!(app.fuse.tripped());
     }
 
     #[test]

@@ -80,7 +80,7 @@ impl App {
         if self.tabs.shown().is_none() {
             return false;
         }
-        let noticed = self.guard.acted() | self.notice.take().is_some();
+        let noticed = self.guard.acted() | self.notice.clear();
         self.tabs.clear_closing();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.

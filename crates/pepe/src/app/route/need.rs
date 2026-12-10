@@ -85,9 +85,7 @@ impl App {
             }
             Installed::Failed(error) => self.fail(Phrase::NotInstalledBecause(&error).to_string()),
             Installed::Terminal(command) => {
-                if let Some(clipboard) = &self.clipboard {
-                    clipboard.copy(command.clone());
-                }
+                self.board.copy(command.clone());
                 let asked = Asked {
                     lack,
                     again,

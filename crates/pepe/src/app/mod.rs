@@ -98,7 +98,7 @@ impl App {
         // SAFETY: соединение с дисплеем живёт до конца цикла событий. Поток буфера обмена
         // останавливается раньше, в `exiting`; если он не остановился, процесс завершается там же,
         // не закрывая дисплей. При панике то же делает `drop` поля `clipboard`, стоящего до окна.
-        self.clipboard = Some(unsafe {
+        self.board.attach(unsafe {
             Clipboard::new(
                 display.display.as_ptr(),
                 self.proxy
@@ -111,7 +111,7 @@ impl App {
 
     pub(crate) fn fail_on(&mut self, result: Outcome, event_loop: &ActiveEventLoop) {
         if let Err(error) = result {
-            self.error.get_or_insert(error);
+            self.fuse.fail(error);
             event_loop.exit();
         }
     }
@@ -149,7 +149,7 @@ impl App {
     /// `guard::NOTICE`, работа идёт дальше; третья за 10 с - выход.
     fn handle_guarded(&mut self, event_loop: &ActiveEventLoop, handle: impl FnOnce(&mut App)) {
         // Ошибка ставится и паникой компонента: череда паник завершает цикл.
-        if !self.boundary(handle) || self.error.is_some() {
+        if !self.boundary(handle) || self.fuse.tripped() {
             event_loop.exit();
         }
     }
@@ -170,10 +170,7 @@ impl App {
         );
         // Паника внутри спасения не мешает остальному.
         crate::infra::guard::catch(|| self.rescue());
-        if self.panic_counter.register_panic(Instant::now()) {
-            log!("три паники за 10 с: выход");
-            self.error
-                .get_or_insert_with(|| t(Text::PanicSeries).into());
+        if self.fuse.panicked(Instant::now()) {
             return false;
         }
         self.fail(crate::infra::guard::NOTICE.into());
@@ -204,21 +201,17 @@ impl App {
     }
 
     fn on_exiting(&mut self) {
-        if let Some(saver) = self.saver.take() {
-            let _ = saver.join();
-        }
+        self.guard.join_writer();
         self.chrome.finish_settings_write();
-        if let Some(clipboard) = &mut self.clipboard
-            && !clipboard.stop()
-        {
+        if !self.board.stop() {
             // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
-            if let Some(error) = &self.error {
+            if let Some(error) = self.fuse.error() {
                 eprintln!("pepe: {error}");
                 log!("завершение с ошибкой: {error}");
             }
             log!("поток буфера обмена не остановился: процесс завершается без него");
             crate::infra::log::flush();
-            std::process::exit(self.error.is_some().into());
+            std::process::exit(self.fuse.tripped().into());
         }
     }
 
@@ -363,7 +356,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
     );
     app.review.start(base, label);
-    app.notice = problems.into_iter().next();
+    if let Some(problem) = problems.into_iter().next() {
+        app.notice.show(problem, crate::paint::Tone::Plain);
+    }
     if let Some(root) = root {
         app.switch_project(root);
         app.git(crate::vcs::Git::Review { list: false });
@@ -378,7 +373,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     }
     event_loop.run_app(&mut app)?;
 
-    app.error.map_or(Ok(()), Err)
+    app.fuse.into_outcome()
 }
 
 #[cfg(test)]
@@ -420,16 +415,16 @@ pub(crate) mod tests {
     fn boundary_skips_a_panicking_event_and_the_third_in_a_row_exits() {
         let (mut app, _events) = headless();
         assert!(app.boundary(|app| app.show_notice("событие".into())));
-        assert_eq!(app.notice.as_deref(), Some("событие"));
+        assert_eq!(app.notice.text(), Some("событие"));
         assert!(app.boundary(|_| panic!("первая")));
-        assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
+        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
         // Редактор работает дальше: следующее событие обрабатывается.
         assert!(app.boundary(|app| app.show_notice("дальше".into())));
-        assert_eq!(app.notice.as_deref(), Some("дальше"));
+        assert_eq!(app.notice.text(), Some("дальше"));
         assert!(app.boundary(|_| panic!("вторая")));
-        assert!(app.error.is_none());
+        assert!(!app.fuse.tripped());
         assert!(!app.boundary(|_| panic!("третья")));
-        assert!(app.error.is_some());
+        assert!(app.fuse.tripped());
     }
 
     #[test]

@@ -195,7 +195,7 @@ mod tests {
             app.status_line().notice.map(|(_, tone)| tone),
             Some(Tone::Done)
         );
-        app.notice = None;
+        app.notice.clear();
         app.guard.failed("нет прав".into());
         assert_eq!(
             app.status_line().notice,

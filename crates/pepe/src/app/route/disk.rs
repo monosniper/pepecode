@@ -346,7 +346,7 @@ impl App {
             save::SaveEvent::Stamped(path, stamp) => Event::File(FileEvent::StampRead(path, stamp)),
             save::SaveEvent::Saved(saved) => Event::File(FileEvent::Saved(saved)),
         });
-        self.saver = Some(save::spawn(jobs, proxy));
+        self.guard.writing(save::spawn(jobs, proxy));
     }
 }
 

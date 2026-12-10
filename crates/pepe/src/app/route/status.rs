@@ -87,9 +87,9 @@ impl App {
             };
         }
         // Предупреждение о закрытии - от охраны записи, отказ записи - ошибкой.
-        let notice = match (self.guard.notice(), &self.notice, self.guard.failure()) {
+        let notice = match (self.guard.notice(), self.notice.get(), self.guard.failure()) {
             (Some(warning), ..) => Some((warning.to_owned(), Tone::Plain)),
-            (None, Some(notice), _) => Some((notice.clone(), self.tone)),
+            (None, Some((notice, tone)), _) => Some((notice.to_owned(), tone)),
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
             (None, None, None) => None,
         };
@@ -201,8 +201,7 @@ impl App {
     }
 
     pub(crate) fn notify(&mut self, notice: String, tone: Tone) {
-        log!("сообщение: {notice}");
-        (self.notice, self.tone) = (Some(notice), tone);
+        self.notice.show(notice, tone);
         self.redraw();
     }
 }

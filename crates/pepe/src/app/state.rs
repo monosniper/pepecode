@@ -3,7 +3,6 @@
 use std::{
     error::Error,
     path::{Path, PathBuf},
-    thread::JoinHandle,
 };
 
 use pepe_core::Cursor;
@@ -16,7 +15,6 @@ use crate::{
     chrome::{busy, settings},
     editor::{jump, layout, pointer},
     files::save_and_close,
-    infra::clipboard::Clipboard,
     lsp::language_servers,
     paint::{self, Painter, Zone},
     project::session,
@@ -71,17 +69,11 @@ pub(crate) struct App {
     /// Фоновая работа и знак её хода.
     pub(crate) busy: busy::Busy,
     pub(crate) painter: Painter,
-    /// Стоит раньше окна: поток буфера обмена останавливается до закрытия дисплея и при панике.
-    pub(crate) clipboard: Option<Clipboard>,
-    /// Кто ждёт ответа на запрос вставки: запросы идут по одному.
-    pub(crate) pasting: Option<PasteTarget>,
-    /// Строка, скопированная Ctrl+C или вырезанная Ctrl+X без выделения: такой же текст
-    /// вставляется целой строкой над строкой курсора.
-    pub(crate) line_copy: Option<String>,
-    /// Сообщение о буфере обмена в строке статуса до следующего действия.
-    pub(crate) notice: Option<String>,
-    /// Вид сообщения `notice`.
-    pub(crate) tone: paint::Tone,
+    /// Буфер обмена. Стоит раньше окна: поток буфера обмена останавливается до закрытия
+    /// дисплея и при панике.
+    pub(crate) board: crate::editor::board::Board,
+    /// Сообщение строки статуса до следующего действия.
+    pub(crate) notice: crate::chrome::notice::Notice,
     /// Обвязка окна: настройки и их экран, всплывающий список, модальное окошко.
     pub(crate) chrome: crate::chrome::Chrome,
     /// Язык текста: известное о тексте файлов, разбор, замечания, проверки, подсказки, переходы.
@@ -97,12 +89,9 @@ pub(crate) struct App {
     /// Мигание курсора текста и фокус окна.
     pub(crate) blink: crate::editor::blink::Blink,
     pub(crate) guard: Guard,
-    /// Поток, пишущий файл.
-    pub(crate) saver: Option<JoinHandle<()>>,
     pub(crate) proxy: Proxy,
-    pub(crate) error: Option<Box<dyn Error>>,
-    /// Паники обработчиков событий подряд.
-    pub(crate) panic_counter: crate::infra::guard::PanicCounter,
+    /// Череда паник и ошибка, с которой цикл событий завершается.
+    pub(crate) fuse: crate::infra::guard::Fuse,
 }
 
 /// Компоненты `App` - один раз: по этому списку планировщик спрашивает сроки у всех.
@@ -118,7 +107,7 @@ macro_rules! components {
 
 components!(
     history, talk, find, mouse, lsp, file_ops, session, review, busy, chrome, lang, viewers, files,
-    tabs, guard, blink,
+    tabs, guard, blink, board, notice, fuse,
 );
 
 impl App {
@@ -134,11 +123,8 @@ impl App {
             review: Default::default(),
             busy: Default::default(),
             painter: Painter::new(),
-            clipboard: None,
-            pasting: None,
-            line_copy: None,
-            notice: None,
-            tone: paint::Tone::Plain,
+            board: Default::default(),
+            notice: Default::default(),
             lang: crate::lang::Lang::new(
                 crate::lang::text_analysis::highlighter(&proxy),
                 crate::lang::text_analysis::piece_colorer(&proxy),
@@ -169,10 +155,8 @@ impl App {
             },
             blink: Default::default(),
             guard: Guard::default(),
-            saver: None,
             proxy,
-            error: None,
-            panic_counter: Default::default(),
+            fuse: Default::default(),
         };
         app.painter.set_theme(app.chrome.settings().theme);
         app.painter.set_keys(app.chrome.settings().keymap.labels());

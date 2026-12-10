@@ -429,12 +429,12 @@ impl App {
 
     /// Пути `paths` в виде `form` - в буфер обмена, по строке на путь.
     pub(crate) fn copy_paths(&mut self, paths: &[PathBuf], form: PathForm) {
-        let (Some(clipboard), false) = (&self.clipboard, paths.is_empty()) else {
+        let (true, false) = (self.board.ready(), paths.is_empty()) else {
             return;
         };
         let root = self.files.tree().root();
         let lines: Vec<String> = paths.iter().map(|path| form.of(path, root)).collect();
-        clipboard.copy(lines.join("\n"));
+        self.board.copy(lines.join("\n"));
         self.done(Phrase::CopiedText(&lines.join(", ")).to_string());
     }
 

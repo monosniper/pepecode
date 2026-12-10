@@ -99,12 +99,12 @@ mod tests {
         let text = "theme = нет-такой\n";
         let (mut app, _events) = crate::app::tests::with_tab("settings.conf", text);
         app.settings_written(Ok(text.into()));
-        assert!(app.notice.is_some());
-        app.notice = None;
+        assert!(app.notice.text().is_some());
+        app.notice.clear();
         app.configure(0);
-        assert_eq!(app.notice, None);
+        assert_eq!(app.notice.text(), None);
         app.chrome.setup.applied.clear();
         app.configure(0);
-        assert!(app.notice.is_some());
+        assert!(app.notice.text().is_some());
     }
 }

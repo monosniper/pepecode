@@ -109,6 +109,60 @@ impl PanicCounter {
     }
 }
 
+/// Предохранитель цикла событий и ошибка, с которой цикл завершается.
+#[derive(Default)]
+pub(crate) struct Fuse {
+    panics: PanicCounter,
+    error: Option<Box<dyn std::error::Error>>,
+}
+
+impl Fuse {
+    /// Паника в `now`; `true` - череда: ошибка выхода поставлена.
+    pub(crate) fn panicked(&mut self, now: Instant) -> bool {
+        if !self.panics.register_panic(now) {
+            return false;
+        }
+        log!("три паники за 10 с: выход");
+        self.error
+            .get_or_insert_with(|| t(Text::PanicSeries).into());
+
+        true
+    }
+
+    /// Ошибка выхода; первая остаётся.
+    pub(crate) fn fail(&mut self, error: Box<dyn std::error::Error>) {
+        self.error.get_or_insert(error);
+    }
+
+    /// Пора выходить с ошибкой.
+    pub(crate) fn tripped(&self) -> bool {
+        self.error.is_some()
+    }
+
+    pub(crate) fn error(&self) -> Option<&dyn std::error::Error> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn into_outcome(self) -> Result<(), Box<dyn std::error::Error>> {
+        self.error.map_or(Ok(()), Err)
+    }
+}
+
+impl crate::app::Component for Fuse {
+    fn name(&self) -> &'static str {
+        "fuse"
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        None
+    }
+
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Effects) {}
+
+    /// Счёт паник и ошибка выхода переживают сбой обработчика.
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

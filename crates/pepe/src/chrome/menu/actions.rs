@@ -208,12 +208,12 @@ mod tests {
         of: fn(&Kind) -> Vec<A>,
     ) -> String {
         let (clipboard, queue) = crate::infra::clipboard::Clipboard::headless();
-        app.clipboard = Some(clipboard);
+        app.board.attach(clipboard);
         open(app);
         let kind = &app.chrome.menu().unwrap().kind;
         let row = of(kind).iter().position(|offered| *offered == action);
         app.choose_menu(row, false);
-        app.clipboard.take().map(|mut clipboard| clipboard.stop());
+        app.board.stop();
         match queue.try_recv() {
             Ok(crate::infra::clipboard::Request::Copy(text)) => text,
             _ => panic!("в буфер ничего не легло"),
@@ -279,6 +279,6 @@ mod tests {
         // Строка среди выделенных - пути всех выделенных.
         app.files.mark_all();
         assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "src\nb.rs");
-        assert_eq!(app.notice.as_deref(), Some("скопировано: src, b.rs"));
+        assert_eq!(app.notice.text(), Some("скопировано: src, b.rs"));
     }
 }

@@ -435,7 +435,7 @@ mod tests {
         // Чат запускался: команды нет, и ошибка запуска видна в строке статуса.
         assert!(
             app.notice
-                .as_deref()
+                .text()
                 .is_some_and(|notice| notice.contains("claude"))
         );
     }

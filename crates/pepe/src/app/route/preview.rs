@@ -262,10 +262,8 @@ impl App {
             return false;
         }
         let text = (self.preview_chosen()).map(|(from, to)| self.painter.markdown_text(from, to));
-        if let (Some(clipboard), Some(text)) =
-            (&self.clipboard, text.filter(|text| !text.is_empty()))
-        {
-            clipboard.copy(text);
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            self.board.copy(text);
         }
 
         true

@@ -226,7 +226,7 @@ mod tests {
         use winit::keyboard::ModifiersState;
         let (mut app, events) = with_tab("find.txt", "foo\nbar\nfoo\n");
         let (clipboard, copied) = crate::infra::clipboard::Clipboard::headless();
-        app.clipboard = Some(clipboard);
+        app.board.attach(clipboard);
         app.ask(PromptKind::Find);
         app.find.prompt_mut().unwrap().field.set("foo".into());
         app.refresh();
@@ -381,11 +381,11 @@ mod tests {
         app.focus(true);
         app.ctrl_letter('d', false, false);
         assert_eq!(text(&app), "<?php\n");
-        assert_eq!(app.notice.as_deref(), Some(BROWSING));
+        assert_eq!(app.notice.text(), Some(BROWSING));
         app.focus(false);
         app.begin(crate::chrome::status::BackgroundWork::Opening);
         app.ctrl_letter('d', true, false);
-        assert_eq!(app.notice.as_deref(), Some(OPENING));
+        assert_eq!(app.notice.text(), Some(OPENING));
         assert_eq!(text(&app), "<?php\n");
         assert!(
             app.busy

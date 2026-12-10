@@ -102,7 +102,7 @@ mod tests {
         app.project(crate::project::welcome::Project::Opened(home.to_path_buf()));
         app.tabs[0].apply(Command::Insert("правка ".into()));
         assert!(app.boundary(|_| panic!("обработчик упал")));
-        assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
+        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
         let dir = app.session.rescue_dir().unwrap();
         let found = rescue_files::read(&dir);
         assert_eq!(found.len(), 1);

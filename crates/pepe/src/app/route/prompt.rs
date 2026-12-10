@@ -183,16 +183,15 @@ impl App {
                 let text = prompt.typing().selected_text();
                 match crate::editor::keys::exchange(
                     if cut { 'x' } else { 'c' },
-                    self.pasting.is_some(),
+                    self.board.busy(),
                     text.is_some(),
                 ) {
                     crate::editor::keys::Exchange::Busy => {
                         return self.show_notice(crate::editor::keys::CLIPBOARD_BUSY.into());
                     }
                     crate::editor::keys::Exchange::Copy { cut } => {
-                        if let (Some(text), Some(clipboard)) = (text, &self.clipboard) {
-                            clipboard.copy(text);
-                            self.line_copy = None;
+                        if let (Some(text), true) = (text, self.board.ready()) {
+                            self.board.copy_selected(text);
                             if cut {
                                 prompt.typing().erase(true, false);
                                 self.refresh();
@@ -204,13 +203,11 @@ impl App {
                 return self.redraw();
             }
             KeyOutcome::Paste => {
-                if self.pasting.is_some() {
+                if self.board.busy() {
                     return self.show_notice(crate::editor::keys::CLIPBOARD_BUSY.into());
                 }
-                if let Some(clipboard) = &self.clipboard {
-                    self.pasting = Some(crate::app::PasteTarget::Prompt(prompt.id));
-                    clipboard.paste();
-                }
+                self.board
+                    .ask_paste(crate::app::PasteTarget::Prompt(prompt.id));
                 return;
             }
         }

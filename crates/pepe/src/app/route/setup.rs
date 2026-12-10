@@ -431,9 +431,7 @@ impl App {
             Some(path) => path.display().to_string(),
             None => need.install.clone(),
         };
-        if let Some(clipboard) = &self.clipboard {
-            clipboard.copy(text.clone());
-        }
+        self.board.copy(text.clone());
         self.done(Phrase::CopiedText(&text).to_string());
     }
 }

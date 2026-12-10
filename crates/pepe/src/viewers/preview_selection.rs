@@ -161,7 +161,7 @@ mod tests {
     fn drag_across_blocks_selects_and_ctrl_c_copies_the_visible_text() {
         let mut app = shown();
         let (clipboard, copied) = Clipboard::headless();
-        app.clipboard = Some(clipboard);
+        app.board.attach(clipboard);
         point(&mut app, "Заголовок", 0.01);
         assert!(app.preview_press());
         point(&mut app, "fn main() {}", 0.99);
@@ -181,7 +181,7 @@ mod tests {
         assert!(under("Заголовок") && under(" и словом.") && under("fn main() {}"));
         assert!(!under("•"));
         assert!(app.preview_copy());
-        app.clipboard.take().map(|mut clipboard| clipboard.stop());
+        app.board.stop();
         let texts: Vec<String> = (copied.try_iter())
             .filter_map(|request| match request {
                 Request::Copy(text) => Some(text),

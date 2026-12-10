@@ -40,6 +40,8 @@ pub(crate) struct Guard {
     quitting: Option<QuitWait>,
     /// Ошибка последней записи.
     pub(super) failure: Option<String>,
+    /// Поток, пишущий файлы.
+    writer: Option<std::thread::JoinHandle<()>>,
 }
 
 /// Два запроса записи в один: все файлы поглощают любой список, списки сливаются.
@@ -55,6 +57,18 @@ fn merge(before: Scope, after: Scope) -> Scope {
 }
 
 impl Guard {
+    /// Запись файлов идёт в потоке `writer`.
+    pub(crate) fn writing(&mut self, writer: std::thread::JoinHandle<()>) {
+        self.writer = Some(writer);
+    }
+
+    /// Выход ждёт конца записи.
+    pub(crate) fn join_writer(&mut self) {
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+
     /// Отказ последней записи.
     pub(crate) fn failure(&self) -> Option<&String> {
         self.failure.as_ref()
