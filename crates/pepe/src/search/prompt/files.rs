@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use pepe_core::Cursor;
 use winit::keyboard::Key;
 
 use super::{Hit, PromptKind, RowTarget};
@@ -33,7 +34,11 @@ impl App {
         // Окошки подсвечивают куски набранного - в имени файла, в имени ветки целиком: они
         // ищутся раз на список, а не в кадре.
         if let Some(prompt) = self.find.prompt.as_ref().filter(|_| modal || popup) {
-            let query = fuzzy::Query::new(&prompt.field.text);
+            let typed = match popup {
+                true => prompt.field.text.as_str(),
+                false => split_place(&prompt.field.text, self.files.tree().root()).0,
+            };
+            let query = fuzzy::Query::new(typed);
             for hit in &mut hits {
                 let text = if popup { &hit.label } else { hit.parts("").0 };
                 hit.letters = query.find(text).map_or(Vec::new(), |found| found.letters());
@@ -122,7 +127,8 @@ impl App {
             _ => {
                 self.find.ranked += 1;
                 let (id, files) = (self.find.ranked, self.find.files.clone());
-                let (typed, proxy) = (prompt.field.text.clone(), self.proxy.clone());
+                let typed = split_place(&prompt.field.text, self.files.tree().root()).0;
+                let (typed, proxy) = (typed.to_owned(), self.proxy.clone());
                 proxy.spawn(move || {
                     let found = rank(&files, &typed, true, FILES).into_iter().cloned();
                     Event::Search(SearchEvent::FilesRanked(id, found.collect()))
@@ -139,10 +145,12 @@ impl App {
             return;
         }
         let root = self.files.tree().root();
+        let typed = self.find.prompt().map_or("", |prompt| &prompt.field.text);
+        let place = split_place(typed, root).1;
         let hits = (files.into_iter())
             .map(|file| {
                 let path = root.join(&file);
-                Hit::file(file, path, None)
+                Hit::file(file, path, place)
             })
             .collect();
         self.offer(hits);
@@ -281,6 +289,48 @@ pub(super) fn rank<'a>(
     scored.into_iter().map(|(_, file)| file).collect()
 }
 
+/// Набранное в поиске файла без хвоста места (`путь:строка`, `путь:строка:колонка`,
+/// `путь(строка)`, `путь#Lстрока`; строка и колонка с единицы) и место с нуля. Путь внутри
+/// проекта `root` и путь от его корня с `/` в начале - от корня.
+pub(crate) fn split_place<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<Cursor>) {
+    let typed = typed.trim();
+    let number = |text: &str| {
+        let digits = text.bytes().all(|byte| byte.is_ascii_digit());
+        digits
+            .then(|| text.parse::<usize>().ok())?
+            .map(|n| n.saturating_sub(1))
+    };
+    let tail = |rest: &'a str, line: Option<usize>, column| Some((rest, line?, column));
+    let split = typed
+        .strip_suffix(')')
+        .and_then(|head| head.rsplit_once('('))
+        .and_then(|(rest, line)| tail(rest, number(line), 0))
+        .or_else(|| {
+            let (rest, line) = typed.rsplit_once("#L")?;
+            tail(rest, number(line), 0)
+        })
+        .or_else(|| {
+            let (rest, last) = typed.rsplit_once(':')?;
+            match rest
+                .rsplit_once(':')
+                .map(|(path, line)| (path, number(line)))
+            {
+                Some((path, Some(line))) => tail(path, Some(line), number(last)?),
+                _ => tail(rest, number(last), 0),
+            }
+        });
+    let (path, place) = match split {
+        Some((path, line, column)) => (path, Some(Cursor { line, column })),
+        None => (typed, None),
+    };
+    let inside = (root.to_str())
+        .and_then(|root| path.strip_prefix(root.trim_end_matches('/')))
+        .filter(|rest| rest.starts_with('/'));
+    let path = inside.unwrap_or(path).trim_start_matches('/');
+
+    (path, place)
+}
+
 /// Файлы проекта, пути от его корня: по git, если это репозиторий (с учётом `.gitignore`),
 /// иначе обходом каталогов.
 fn files(root: &Path) -> (Vec<PathBuf>, bool) {
@@ -351,6 +401,75 @@ mod tests {
         // Файл уехал в соседнюю панель, как по Shift+Enter.
         let index = app.tabs.index_of(&path).unwrap();
         assert!(app.tabs.panes().right(index) != app.tabs.panes().right(1 - index));
+    }
+
+    #[test]
+    fn place_tail_is_split_off_the_typed_path() {
+        let root = Path::new("/home/me/proj");
+        let at = |line, column| Some(Cursor { line, column });
+        let split = |typed| split_place(typed, root);
+        assert_eq!(split("app/x.php:158"), ("app/x.php", at(157, 0)));
+        assert_eq!(split(" x.php:3:7 "), ("x.php", at(2, 6)));
+        assert_eq!(split("x.php(12)"), ("x.php", at(11, 0)));
+        assert_eq!(split("x.php#L5"), ("x.php", at(4, 0)));
+        assert_eq!(split("x.php:0"), ("x.php", at(0, 0)));
+        // Абсолютный путь внутри проекта и путь от корня с `/` - от корня проекта.
+        assert_eq!(split("/home/me/proj/app/x.php:2"), ("app/x.php", at(1, 0)));
+        assert_eq!(split("/app/x.php"), ("app/x.php", None));
+        assert_eq!(
+            split("/home/me/project/x.php"),
+            ("home/me/project/x.php", None)
+        );
+        // Без числа хвоста нет.
+        assert_eq!(split("std::fs"), ("std::fs", None));
+        assert_eq!(split("x.php:"), ("x.php:", None));
+        assert_eq!(split("f(a)"), ("f(a)", None));
+    }
+
+    /// Окошко поиска файла с набранным `typed` и одной строкой - файлом вкладки `0`.
+    fn quick_open(app: &mut App, typed: &str) {
+        let path = app.tabs[0].buffer().path().to_string_lossy().into_owned();
+        app.find.prompt = Some(Prompt::new(PromptKind::File, typed.into()));
+        app.find.ranked += 1;
+        app.ranked(app.find.ranked, vec![path]);
+    }
+
+    #[test]
+    fn path_with_line_and_column_jumps_there_and_past_the_end_stops_at_the_edge() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "one\ntwo\nthree\n");
+        quick_open(&mut app, "a.txt:2:3");
+        let row = app.find.hit_row(0, "");
+        assert_eq!(row.place, Some(Cursor { line: 1, column: 2 }));
+        app.open_hit(0, false);
+        assert!(app.find.prompt.is_none());
+        assert_eq!(app.tabs[0].cursor(), Cursor { line: 1, column: 2 });
+        // Переход в уже открытом файле - в истории, как обычный.
+        app.go_back_or_forward(true);
+        assert_eq!(app.tabs[0].cursor(), Cursor { line: 0, column: 0 });
+        // Колонка за концом строки - конец строки; строка за концом файла - последняя.
+        quick_open(&mut app, "a.txt:1:99");
+        app.open_hit(0, false);
+        assert_eq!(app.tabs[0].cursor(), Cursor { line: 0, column: 3 });
+        quick_open(&mut app, "a.txt:99");
+        app.open_hit(0, false);
+        assert_eq!(app.tabs[0].cursor().line, 3);
+    }
+
+    #[test]
+    fn path_with_line_opens_a_closed_file_on_that_line() {
+        let (mut app, _events) = crate::app::tests::headless();
+        let dir = crate::infra::util::TempDir::new("prompt");
+        let path = dir.join("b.txt");
+        fs::write(&path, "a\nb\nc\n").unwrap();
+        app.find.prompt = Some(Prompt::new(PromptKind::File, "b.txt(3)".into()));
+        app.find.ranked += 1;
+        app.ranked(app.find.ranked, vec![path.to_string_lossy().into_owned()]);
+        app.open_hit(0, false);
+        app.show(pepe_core::Buffer::open(&path).unwrap());
+        assert_eq!(
+            app.tabs[app.tabs.active()].cursor(),
+            Cursor { line: 2, column: 0 }
+        );
     }
 
     #[test]

@@ -74,15 +74,20 @@ impl Finder {
         self.ranked += 1;
     }
 
-    /// Строка `index` окна поиска файла: имя, каталог, куски набранного в имени.
+    /// Строка `index` окна поиска файла: имя, каталог, куски набранного в имени, место перехода.
     pub(crate) fn hit_row<'a>(&'a self, index: usize, root_name: &'a str) -> paint::FileRow<'a> {
         let hit = &self.hits[index];
         let (name, dir) = hit.parts(root_name);
+        let place = match hit.aim {
+            RowTarget::File { place, .. } => place,
+            _ => None,
+        };
 
         paint::FileRow {
             name,
             dir,
             letters: &hit.letters,
+            place,
         }
     }
 
