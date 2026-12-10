@@ -72,6 +72,8 @@ cargo fmt --all --check
 cargo clippy --all-targets
 ```
 
+Проверка устройства - `cargo run -p pepe-arch` (`tools/arch`): критерии К1-К19 плана перехода на компоненты по исходникам (разбор `syn`), таблица и ошибки `файл:строка: Кn: что`; замороженные списки и храповики - `tools/arch/src/frozen.rs`, отрицательные образцы - `tools/arch/tests/fixtures/`. `cargo run -p pepe-arch -- protocols` сверяет протоколы цепочек `docs/protocols/` с заморозкой. Обе - в CI и `check.sh`.
+
 Замеры времени (кадр редактора, перенос, дополнение, грамматики) - вне тестов: `cargo run --profile measure -p pepe --features measure -- --measure` печатает таблицу "замер - p50/p99 - порог - итог", при превышении порога код выхода 1. Пороги - постоянные рядом с замерами (`crates/ui/src/paint/measure.rs`, `crates/pepe/src/measure.rs`).
 
 Установка для текущего пользователя (команда `pepe` в `~/.local/bin`, ярлык в меню приложений): `./install.sh`.

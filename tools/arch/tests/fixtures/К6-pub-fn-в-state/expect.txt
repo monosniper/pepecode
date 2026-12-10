@@ -1,0 +1,1 @@
+К6 crates/pepe/src/editor/texts/state.rs:2

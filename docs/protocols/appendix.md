@@ -1,0 +1,58 @@
+# Приложение А. Функции `app/` по задачам
+
+Генерирует `python3 assign.py --list` по `inv.json` (`python3 inv.py <репо> inv.json`), main `bebc3d6`: 619 функций `app/` вне тестов, ключ `файл::имя`. Строки - длина функций.
+
+- **Т1а** (200 строк): `component.rs`: append, attempt, background, component_panicked, conclude, deadlines, deliver, isolated, pop, push, redraw, report, rescue, run_effects, send, settle, spawn, within; `state.rs`: components, new, redraw
+- **Т1б** (56 строк): `route/tree.rs`: dir_listed, list, list_all, unfold
+- **Т1в** (76 строк): `route/disk.rs`: unwatch; `route/servers.rs`: forget_file; `route/tabs.rs`: close, close_tabs, drop_tabs, forget_path, remove_tab; `state.rs`: drop_if_clean
+- **Т15а** (56 строк): `route/setup.rs`: configure; `route/setup_rows.rs`: settings_written, store, store_all, store_pending
+- **Т17а** (94 строк): `route/edit.rs`: page_rows, page_rows_in, pane_frame, screen, sheet, slide; `route/panes.rs`: halve, left_pane_width, strips; `state.rs`: line_px
+- **Т2а** (76 строк): `route/panes.rs`: arrange, aside_open, focus_pane, go_aside; `route/tabs.rs`: activate, cycle, reset_for_shown_file, show_tab, switch_tab
+- **Т2б** (214 строк): `requests.rs`: recall_placement; `route/edit.rs`: go, go_served, go_to, place_caret_at_target, put, reach, trace; `route/tabs.rs`: load, not_loaded, open_file, open_tab, show, shown_loaded
+- **Т3а** (126 строк): `route/problems.rs`: check_due, check_soon; `route/servers.rs`: send_after_pause, sync_server; `route/text.rs`: colored, follow_text, highlight, language, text_changed, tokens_arrived
+- **Т3б** (65 строк): `route/edit.rs`: apply, apply_silently, editable; `route/find.rs`: find_edited; `route/hints.rs`: signature_moved
+- **Т4а** (147 строк): `route/disk.rs`: encoding_menu, encodings_menu, save_files, save_in, unencodable, write_files; `route/file_ops.rs`: saved; `route/tabs.rs`: close_saved
+- **Т4б** (148 строк): `route/disk.rs`: answer, follow, question, question_key, reread, reread_in; `route/file_ops.rs`: reloaded
+- **Т5** (163 строк): `route/disk.rs`: check_changed, disk_changed, invalidate, outdate_all, recheck, recheck_all, rechecked; `route/file_ops.rs`: sync
+- **Т11а** (188 строк): `route/find.rs`: ask_replace, counter, find_key, find_keys, findbar_click, found, jump, query, replace_all, replace_in_file, replace_one, search_file, seek, select_found, swap_query, switch, toggle_replace
+- **Т11б** (276 строк): `requests.rs`: color_pieces, file_colored; `route/grep.rs`: check_file, finder_page, grep, grep_click, grep_due, grep_key, leave_grep, open_line, pick_line, replace_project, replaced, search_done, take_guess
+- **Т11в** (133 строк): `route/grep.rs`: end_peek, over_peek, peek_click, peek_drag, peek_line, peek_rows, peek_spot, peek_view, place_peek, start_peek
+- **Т16а** (205 строк): `route/preview.rs`: archive_click, archive_key, archive_listed, archive_page, archive_step, archive_step_at, archive_wheel, shown_archive, unpack, unpack_archive, unpacked; `route/viewers.rs`: pdf_frame, pdf_frame_at, pdf_frame_of, pdf_key, pdf_page_lines, pdf_part_under, pdf_scroll, pdf_step, pdf_step_at, shown_pdf, thumb_click
+- **Т16б** (276 строк): `route/tabs.rs`: reread_view; `route/viewers.rs`: bar_click, bar_texts, bytes_of, info_pill, middle, notice_of, picture_press, picture_pull, picture_zoom, play_shown, set_zoom, shown_picture, tab_path, video, viewing, zoom_by, zoom_fit, zoom_key, zoom_set, zoom_spot, zoom_toggle, zoom_wheel
+- **Т16в** (104 строк): `route/preview.rs`: markdown_shown, preview_chosen, preview_copy, preview_drag, preview_leave, preview_press, preview_release; `route/text.rs`: ask_preview, previewed
+- **Т6а** (234 строк): `route/file_ops.rs`: ask_create, ask_rename, close_name, create, created, file, file_op_done, refuse, refuse_taken, refused, rename, reread_parent_dir, trash, trash_now, trashed
+- **Т6б** (195 строк): `route/file_moves.rs`: clip_files, drop_tree, paste_files, proceed, relocate, transfer, undo_files, undone; `route/file_ops.rs`: follow_move, transferred
+- **Т7а** (200 строк): `route/servers.rs`: answered, forget_server_state, prepare_server, provided, rest, serve, server_replied, start_servers_for_open_tabs, stop_servers, stop_unneeded, stopped
+- **Т7б** (196 строк): `route/need.rs`: again, ask_chat, installed, lacking, need, need_git, need_grammar, need_press, needs_surveyed, server_ready; `route/setup.rs`: check_environment, copy_need, environment_checked; `route/text.rs`: restart_highlighting
+- **Т13** (177 строк): `requests.rs`: ask_blame, ask_diff, blame_shown, branches_changed, changed_lines, git, jump_to_change, offer_branches; `route/prompt.rs`: picked_branch, submit_branch, submit_checkout, submit_review; `route/prompt_lists.rs`: branch_click, branch_lines, branches_page
+- **Т8** (312 строк): `route/code_nav.rs`: answered_hierarchy, answered_places, define, define_at, follow_link, forget_hierarchy, go_to_marked, link_goal, open_link, resolve, resolve_tabs, show_places, tab_outlined, word_at; `route/menu_places.rs`: choose_place, read_places, refresh_places, toggle_usage
+- **Т9а** (259 строк): `route/code_nav.rs`: answered_hover, ask_info, hide_nav_hint, hide_nav_hint_if_moved, nav_tip, point_link, point_url, point_word, told_at; `route/hints.rs`: answered_info, answered_signature, ask_signature, hide_info, hide_signature, overloads_shown, pointer_moved, signature_at, signature_shown, signature_typed, turn_signature, word_under
+- **Т9б** (155 строк): `route/code_nav.rs`: ask_completion; `route/menu.rs`: fold_completion; `route/text.rs`: close_completion, complete, completed, completion_key, insert_completion, show_completion
+- **Т9в** (192 строк): `route/hints.rs`: answered_symbols, ask_inlays, crumb_clicked, crumbs, docs_shown_raw, documented, has_crumbs, inlays_arrived, inlays_switched, lay_docs, show_docs_raw, show_inlays, toggle_doc
+- **Т10** (173 строк): `route/problems.rs`: answered_fixes, apply_edit, check_scope, checked, diagnosed, fix, follow_problems, mark_click, offer_fixes, point_problem, remap_problems, remerge_all, remerge_many, resolved, run_checks, still_at
+- **Т12а** (198 строк): `route/edit.rs`: field_point, input_click, input_pull; `route/prompt.rs`: ask, dismiss, one_line_selection, open_prompt, prompt_key, refresh, submit, take_prompt, typed
+- **Т12в** (194 строк): `route/prompt_lists.rs`: close_listing, files, filter, hide_listing, hit_key, hit_to, hits_page, index, list_click, offer, open_hit, ranked, reveal_hit, skip_group_header
+- **Т12б** (47 строк): `requests.rs`: chats_listed, claude, tell, transcribe
+- **Т18а** (141 строк): `requests.rs`: open_log; `route/edit.rs`: go_back_or_forward; `route/status.rs`: begin, close_opened, done, fail, head, head_height, job, notify, opened_now, report, right_press, show_notice, toggling, toggling_from
+- **Т18б** (167 строк): `route/code_nav.rs`: open_url; `route/edit.rs`: lay_wrap, shown_wraps, toggle_wrap, wrap_key; `route/keys.rs`: copy_line, exchange, pasted; `route/menu.rs`: copy_paths; `route/prompt.rs`: copy_typed, paste_typed; `route/setup.rs`: zoom_code
+- **Т15б** (141 строк): `route/setup.rs`: add_check, change_setting, connectors, edit, typed_setting; `route/setup_rows.rs`: apply_settings, setup_rows
+- **Т15в** (172 строк): `route/setup.rs`: animate_settings_scroll, close_setup, open_setup, reveal_setup, setup_click, setup_extent, setup_key, setup_last, setup_page, setup_shortcut, setup_spot, setup_wheel; `route/tabs.rs`: open_settings
+- **Т14а** (50 строк): `route/project.rs`: open_project, switch_project; `route/setup.rs`: survey_project
+- **Т14б** (137 строк): `requests.rs`: put_rescued; `route/project.rs`: keep, recall_session, resume, session, session_state
+- **Т14в** (14 строк): `requests.rs`: forget_recent, project, welcome_key
+- **Т17б** (165 строк): `route/edit.rs`: pull_borders; `route/menu_places.rs`: spot; `route/panes.rs`: animate_tabs, cancel_tab_drag, drop_dragged_tab, move_tab, move_tab_to_other_pane, pointer, pull_panes, pull_tab; `route/tabs.rs`: scroll_tabs, slide_tabs
+- **Т17в** (246 строк): `route/file_moves.rs`: cancel_tree_drag, press_row, pull_tree, tree_drag_scroll; `route/tree.rs`: browse, enter, flip_panel, focus, open_aside_picked, pick, scroll_tree, seek_in_tree, show_in_tree, show_panel, toggle_panel, tree_page
+- **Т25а** (162 строк): `mod.rs`: on_window_event; `route/mod.rs`: on_chrome; `route/pointer.rs`: resize_window
+- **Т20а** (326 строк): `route/keys.rs`: caret_key, ctrl_letter, key, press, refusal, route, turn_page
+- **Т20б** (87 строк): `route/keys_tab.rs`: keys_click, keys_copy, keys_held, keys_key, keys_page, keys_pasted, keys_pressed, keys_reset_all, keys_step, keys_unfocused, keys_view
+- **Т19а** (239 строк): `route/disk.rs`: status_menu; `route/menu.rs`: add_menu, choose_menu, close_menu, drop_menu, forget_menu_row, menu_row, menu_spot, open_menu, over_menu, project_menu, project_rows, recent_menu, reload_project_menu, show_menu, tab_menu, tree_menu
+- **Т19в** (137 строк): `route/menu.rs`: choose_item, menu_click, menu_key, tab_action, text_action, tree_action
+- **Т19б** (153 строк): `route/modal.rs`: ask_need, ask_reread, ask_rescued, ask_taken, ask_trash, ask_unencodable, ask_unsaved, close_modal, head_press, head_pull, modal_click, modal_key, modal_press, modal_toggle, modal_view, open_modal
+- **Т21а** (150 строк): `route/text_click.rs`: click, click_text, contract_click, fold_click, method_sign_click, pointed, select_line, sign_click
+- **Т21г** (207 строк): `requests.rs`: empty_click; `route/pointer.rs`: left_press, left_release, overlay_press, pane_press, refocus, target_press, title_press, zone_press; `route/tabs.rs`: tab
+- **Т21б** (123 строк): `route/pointer.rs`: cursor_moved, drag, drag_scroll, drag_speed, drag_thumb, grab_thumb
+- **Т21в** (278 строк): `route/edit.rs`: wheel; `route/pointer.rs`: hover, pane_under, point, update_cursor_icon; `route/text_click.rs`: below_pointer, over_other_tabs, pinch, under_pointer, wheel_event, wheel_target, wheel_text, wheel_viewer, wheel_zoom; `state.rs`: pane_free
+- **Т22а** (87 строк): `frame/mod.rs`: animate_lists, bar, bar_alpha, caret_drawn, derive, frame_now, tick
+- **Т22б** (594 строк): `frame/draw/mod.rs`: backdrop, canvas, compose; `frame/draw/over.rs`: hints, modals; `frame/draw/scene.rs`: dialogs, drop_zone, grip, other_scene, scene, setup_scene; `frame/mod.rs`: decor, draw, draw_to, paint_views, signs; `frame/status.rs`: language_item, status_line, status_notice, viewer_position
+- **Т22в** (340 строк): `frame/draw/bars.rs`: edges, panel, tabs, view_bar; `frame/draw/pane.rs`: editor, preview, steps
+- **Т25б** (451 строк): `effect.rs`: execute; `event.rs`: finished; `mod.rs`: about_to_wait, boundary, exiting, fail_on, handle_guarded, on_about_to_wait, on_exiting, on_user_event, open, resumed, run, user_event, window_event; `route/mod.rs`: on_claude, on_file, on_lang, on_lsp, on_project, on_search, on_view
