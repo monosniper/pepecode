@@ -126,13 +126,14 @@ impl App {
             LANGUAGES => {
                 let switch = |module: usize| {
                     let on = now.languages[module];
-                    let state = self.lsp.language_state(module, on);
+                    let served = crate::lsp::registry::has_server(module, &now.servers);
+                    let state = self.lsp.language_state(module, on, served);
                     let name = Language::MODULES[module];
 
                     row(name, state, Control::Tile(on), RowAction::Language(module))
                 };
                 let (served, plain): (Vec<usize>, Vec<usize>) = (0..Language::MODULES.len())
-                    .partition(|&module| crate::lsp::has_server(module));
+                    .partition(|&module| crate::lsp::registry::has_server(module, &now.servers));
                 let mut rows = vec![group(t(Text::WithServer), t(Text::WithServerNote))];
                 rows.extend(served.into_iter().map(switch));
                 rows.push(group(t(Text::HighlightOnly), ""));

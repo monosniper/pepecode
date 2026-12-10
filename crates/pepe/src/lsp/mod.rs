@@ -4,22 +4,19 @@
 pub mod cached;
 pub mod initialize;
 pub(crate) mod language_servers;
+pub mod registry;
 
 use std::{
     collections::{HashMap, HashSet},
-    env,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fmt::Write as _,
-    fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Sender},
     },
-    time::Duration,
 };
 
 use lsp_types::{
@@ -31,22 +28,12 @@ use lsp_types::{
 use pepe_core::{Buffer, Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use crate::text::{self, Phrase, t};
-use crate::{
-    infra::{
-        answers::{Answers, PendingQuestion},
-        process::{call, tool},
-        proxy::Proxy,
-    },
-    lang::syntax::Language,
+use crate::infra::{
+    answers::{Answers, PendingQuestion},
+    proxy::Proxy,
 };
+use crate::text::{self, Phrase, t};
 
-/// PHPantom и сценарий typescript-language-server в каталоге серверов редактора.
-pub const PHPANTOM_BIN: &str = "phpantom/phpantom_lsp";
-pub const TYPESCRIPT_SCRIPT: &str =
-    "typescript/node_modules/typescript-language-server/lib/cli.mjs";
-/// Сколько ждать скачивания и установки языкового сервера.
-const INSTALL: Duration = Duration::from_secs(600);
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
 /// Строка заголовка длиннее этого - не сообщение: поток чтения на ней останавливается.
@@ -227,152 +214,6 @@ pub fn shown(command: &[OsString]) -> String {
     let words: Vec<_> = command.iter().map(|word| word.to_string_lossy()).collect();
 
     words.join(" ")
-}
-
-/// Подготовка сервера: находит или ставит его в каталог серверов редактора и даёт команду
-/// запуска. Получает домашний каталог и каталог серверов.
-type Provider = fn(&Path, &Path) -> Result<Program, String>;
-
-/// Модули языков с языковым сервером и подготовка их серверов.
-const PROVIDERS: [(&str, Provider); 4] = [
-    ("php", phpantom),
-    ("javascript", typescript),
-    ("typescript", typescript),
-    ("rust", rust_analyzer),
-];
-
-/// Есть ли у модуля языка `module` языковой сервер; у остальных - только подсветка.
-pub fn has_server(module: usize) -> bool {
-    PROVIDERS
-        .iter()
-        .any(|(name, _)| *name == Language::MODULES[module])
-}
-
-/// Команда запуска языкового сервера модуля языка `module`; `None` - у языка сервера нет.
-/// Сервер, которого на машине нет, ставится в каталог данных редактора: вызывать из фонового
-/// потока. `custom` - команда из настроек (`process::command`).
-pub fn provide(module: usize, custom: &str) -> Result<Option<Program>, String> {
-    let home = crate::platform::home().ok_or(t(text::Text::NoHome))?;
-    if !custom.is_empty() {
-        return crate::infra::process::command(custom, &home).map(Some);
-    }
-    let Some((_, provider)) =
-        (PROVIDERS.iter()).find(|(name, _)| *name == Language::MODULES[module])
-    else {
-        return Ok(None);
-    };
-    let data = crate::platform::data().ok_or(t(text::Text::NoHome))?;
-
-    provider(&home, &data.join("servers")).map(Some)
-}
-
-/// PHPantom: из PATH либо готовая сборка с его страницы выпусков (архив с одним файлом).
-fn phpantom(home: &Path, servers: &Path) -> Result<Program, String> {
-    if let Some(found) = tool("phpantom_lsp", home) {
-        return Ok(vec![found.into()]);
-    }
-    let place = servers.join("phpantom");
-    let binary = servers.join(PHPANTOM_BIN);
-    if !binary.is_file() {
-        let failed = |why: String| Phrase::PhpServerNotInstalled(&why).to_string();
-        fs::create_dir_all(&place).map_err(|error| failed(error.to_string()))?;
-        let archive = place.join("phpantom.tar.gz");
-        let fetched = fetch(&archive).and_then(|()| {
-            let unpack: [&OsStr; 4] = [
-                "xzf".as_ref(),
-                archive.as_ref(),
-                "-C".as_ref(),
-                place.as_ref(),
-            ];
-            call("tar", &unpack, None, None, INSTALL).map(drop)
-        });
-        let _ = fs::remove_file(&archive);
-        fetched.map_err(failed)?;
-        if !binary.is_file() {
-            return Err(failed(t(text::Text::NoPhpantomInArchive).into()));
-        }
-    }
-
-    Ok(vec![binary.into()])
-}
-
-/// Скачивает готовую сборку PHPantom под эту систему в `archive` и сверяет её SHA-256.
-fn fetch(archive: &Path) -> Result<(), String> {
-    let (url, sum) = crate::platform::PHPANTOM.ok_or(t(text::Text::NoBuildForSystem))?;
-    let download: [&OsStr; 5] = [
-        "-sfL".as_ref(),
-        "-m".as_ref(),
-        "300".as_ref(),
-        "-o".as_ref(),
-        archive.as_ref(),
-    ];
-    let download = download.into_iter().chain([url.as_ref()]);
-    call("curl", &download.collect::<Vec<_>>(), None, None, INSTALL)?;
-    match crate::platform::sha256(archive, INSTALL)? == sum {
-        true => Ok(()),
-        false => Err(t(text::Text::ChecksumMismatch).into()),
-    }
-}
-
-/// typescript-language-server: ставится через npm в каталог серверов, запускается node.
-fn typescript(home: &Path, servers: &Path) -> Result<Program, String> {
-    let prefix = servers.join("typescript");
-    let script = servers.join(TYPESCRIPT_SCRIPT);
-    let node = tool("node", home).ok_or(t(text::Text::NeedNode))?;
-    // Модули javascript и typescript ставят один сервер в один каталог: установки идут по
-    // одной, вторая находит готовый. Подготовку серверов других языков замок не держит.
-    static INSTALLING: Mutex<()> = Mutex::new(());
-    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
-    if !script.exists() {
-        let npm = tool("npm", home).ok_or(t(text::Text::NeedNpm))?;
-        // npm запускает node по имени: каталог найденного node встаёт в начало PATH.
-        let bin = node.parent().unwrap_or(Path::new("/"));
-        let path = env::join_paths(
-            [bin.to_owned()]
-                .into_iter()
-                .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
-        );
-        let mut variable = OsString::from("PATH=");
-        variable.push(path.map_err(|error| error.to_string())?);
-        let install: [&OsStr; 7] = [
-            variable.as_ref(),
-            npm.as_ref(),
-            "install".as_ref(),
-            "--no-audit".as_ref(),
-            "--no-fund".as_ref(),
-            "--prefix".as_ref(),
-            prefix.as_ref(),
-        ];
-        let packages = ["typescript-language-server", "typescript"].map(OsStr::new);
-        let install: Vec<&OsStr> = install.into_iter().chain(packages).collect();
-        call("env", &install, None, None, INSTALL).map_err(|output| {
-            let last = output
-                .trim()
-                .lines()
-                .last()
-                .unwrap_or(t(text::Text::NoExplanation));
-
-            Phrase::ServerNotInstalled(&last).to_string()
-        })?;
-        if !script.exists() {
-            return Err(t(text::Text::NpmNoScript).into());
-        }
-    }
-
-    Ok(vec![node.into(), script.into(), "--stdio".into()])
-}
-
-/// rust-analyzer: компонент rustup, ставится им же.
-fn rust_analyzer(home: &Path, _: &Path) -> Result<Program, String> {
-    let rustup = tool("rustup", home).ok_or(t(text::Text::NeedRustup))?;
-    let run = |arguments: &[&str]| call(&rustup, arguments, None, None, INSTALL);
-    let listed = run(&["component", "list", "--installed"])?;
-    if !listed.contains("rust-analyzer") {
-        run(&["component", "add", "rust-analyzer"])
-            .map_err(|why| Phrase::RustAnalyzerNotInstalled(&why).to_string())?;
-    }
-
-    Ok(vec![rustup.with_file_name("rust-analyzer").into()])
 }
 
 /// Ответ `result` на запрос `R`; `None` - ответ не по протоколу, он уходит в журнал.
@@ -592,19 +433,6 @@ mod tests {
         assert_eq!(column("😀a", 3), 2);
         assert_eq!(column("абв", 2), 2);
         assert_eq!(column("ab", 5), 5);
-    }
-
-    #[test]
-    fn custom_command_is_split_and_servers_come_from_one_table() {
-        let php = Language::Php.module();
-        let custom = provide(php, "/bin/sh  /a b/x.js --stdio").unwrap().unwrap();
-        assert_eq!(
-            custom,
-            ["/bin/sh", "/a", "b/x.js", "--stdio"].map(OsString::from)
-        );
-        assert!(has_server(php) && has_server(Language::Tsx.module()));
-        assert!(!has_server(Language::Json.module()));
-        assert_eq!(provide(Language::Json.module(), ""), Ok(None));
     }
 
     #[test]

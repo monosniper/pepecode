@@ -170,7 +170,7 @@ mod tests {
         app.lsp.provide(php, vec!["phpantom".into()]);
         app.lsp.provide(rust, vec!["rust-analyzer".into()]);
         let mut settings = app.chrome.settings.clone();
-        settings.servers[rust] = "ra-custom".into();
+        settings.servers[rust].command = "ra-custom".into();
         app.apply_settings(settings, Vec::new());
         assert!(app.lsp.server_command(php).is_some());
         assert!(app.lsp.server_command(rust).is_none());

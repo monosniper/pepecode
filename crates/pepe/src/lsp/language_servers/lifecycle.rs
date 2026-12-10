@@ -12,7 +12,6 @@ use lsp_types::{
     DidCloseTextDocumentParams, TextDocumentIdentifier, notification::DidCloseTextDocument,
     request::Initialize,
 };
-use serde_json::json;
 
 use super::{Indexing, PendingRequest, SHORT_LIFE, Service};
 use crate::text::{Phrase, Text, t};
@@ -26,9 +25,9 @@ use crate::{
 };
 
 impl App {
-    /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
-    /// или ставится) и запускается; команда приходит событием `CommandReady`. Языку без проекта,
-    /// выключенному и уже готовому ничего не нужно. Сервер без своей команды, которого нет,
+    /// Открыт файл языка `language`: его языковой сервер по записи реестра готовится в фоновом
+    /// потоке (находится или ставится) и запускается; команда приходит событием `CommandReady`.
+    /// Языку без проекта, выключенному и уже готовому ничего не нужно. Сервер, которого нет,
     /// ставится только с согласия в окошке нехватки (`server_ready`).
     pub(crate) fn prepare_server(&mut self, language: Language) {
         let module = language.module();
@@ -42,18 +41,19 @@ impl App {
         if let Some(command) = self.lsp.provided.get(&module).cloned() {
             return self.serve(&command, module);
         }
-        let custom = self.chrome.settings().servers[module].clone();
-        if custom.is_empty() && !self.server_ready(language) {
+        let entry = lsp::registry::entry(module, &self.chrome.settings().servers);
+        if entry.is_some() && !self.server_ready(language) {
             return;
         }
         self.lsp.providing.insert(module);
         let proxy = self.proxy.clone();
         self.begin(BackgroundWork::Providing);
         proxy.spawn(move || {
-            Event::Lsp(LspEvent::CommandReady(
-                module,
-                lsp::provide(module, &custom),
-            ))
+            let command = entry
+                .map(|entry| lsp::registry::provide(&entry))
+                .transpose();
+
+            Event::Lsp(LspEvent::CommandReady(module, command))
         });
     }
 
@@ -104,16 +104,13 @@ impl App {
             return;
         }
         let root = self.files.tree().root();
-        // В окне просмотра открыт чужой код: rust-analyzer не запускает его сценарии
-        // сборки и процедурные макросы.
-        let options = match (module == Language::Rust.module(), self.review.base()) {
-            (true, Some(_)) => Some(json!({
-                "cargo": {"buildScripts": {"enable": false}},
-                "procMacro": {"enable": false},
-                "checkOnSave": false,
-            })),
-            _ => None,
-        };
+        // В окне просмотра открыт чужой код: настройки сервера для него - из записи реестра.
+        let options = (self.review.base())
+            .and(lsp::registry::entry(
+                module,
+                &self.chrome.settings().servers,
+            ))
+            .and_then(|entry| entry.review);
         log!("запуск языкового сервера: {}", lsp::shown(command));
         let proxy = self.proxy.map(|(id, message)| match message {
             Some(message) => Event::Lsp(LspEvent::Reply(id, message)),
@@ -284,6 +281,7 @@ impl crate::lsp::language_servers::Servers {
 mod tests {
     use super::super::Places;
     use super::*;
+    use serde_json::json;
     use std::time::Duration;
 
     #[test]
@@ -329,7 +327,7 @@ mod tests {
         app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         // Своя команда: подготовка ничего не ставит.
-        app.chrome.settings_mut().servers[php] = "true".into();
+        app.chrome.settings_mut().servers[php].command = "true".into();
         app.provided(php, Err("нет сети".into()));
         app.prepare_server(Language::Php);
         assert!(app.lsp.providing.is_empty());

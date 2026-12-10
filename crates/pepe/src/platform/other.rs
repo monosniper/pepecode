@@ -20,7 +20,8 @@ fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED)
 }
 
-pub const PHPANTOM: Option<(&str, &str)> = None;
+/// Система для выбора готовой сборки языкового сервера: на этой системе сборок нет.
+pub const SYSTEM: Option<&str> = None;
 
 /// Слежка за каталогами.
 pub struct Watcher;

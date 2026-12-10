@@ -140,7 +140,7 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::UseXz => "архивы xz",
         Text::UseSevenZ => "архивы 7z",
         Text::UseRar => "архивы rar",
-        Text::UseCurl => "проверка подключений, установка PHPantom",
+        Text::UseCurl => "проверка подключений, установка языковых серверов",
         Text::Install => "Установить",
         Text::OpenLink => "Открыть ссылку",
         Text::Understood => "Понятно",
@@ -270,8 +270,20 @@ language.sql = on
 
 # Включённый язык - это подсветка и языковой сервер (переход к определению Ctrl+B, реализации
 # Ctrl+Alt+B, использования Alt+F7). Сервер редактор находит или ставит сам и запускает, когда
-# открыт первый файл языка. Своя команда сервера вместо встроенной:
+# открыт первый файл языка. Встроенные серверы: php - PHPantom, javascript и typescript -
+# typescript-language-server, rust - rust-analyzer. Свой сервер любому языку или вместо
+# встроенного:
 # server.php = программа аргументы
+# Программа ищется в PATH или по пути; {dir} - каталог сервера в ~/.local/share/pepe/servers,
+# программа {dir}/путь берётся из PATH по имени файла, если она там есть. Своя команда ничего
+# не ставит, пока не задан способ установки:
+# server.php.install = download адрес-архива-tar.gz sha256 версия
+# server.php.install = npm пакеты
+# server.php.install = cargo крейт
+# server.php.install = rustup компонент
+# server.php.install = package системный-пакет
+# Имя сервера в окошке установки и проверке окружения:
+# server.php.name = имя
 
 # Узел GitLab для отчёта о подключениях (Ctrl+Shift+запятая). Токен из переменной
 # окружения GITLAB_TOKEN отправляется только на этот узел.
@@ -377,13 +389,8 @@ done
         Text::ServerRestarted => "языковой сервер остановился и запущен заново",
         Text::EmptyServerCommand => "команда сервера пуста",
         Text::ServerNoPipes => "у сервера нет каналов ввода и вывода",
-        Text::NoPhpantomInArchive => "в архиве нет phpantom_lsp",
         Text::NoBuildForSystem => "готовой сборки под эту систему нет",
         Text::ChecksumMismatch => "контрольная сумма архива не сошлась",
-        Text::NeedNode => "для языкового сервера нужен node: он не найден",
-        Text::NeedNpm => "для установки языкового сервера нужен npm",
-        Text::NpmNoScript => "языковой сервер не установлен: npm не положил его скрипт",
-        Text::NeedRustup => "для rust-analyzer нужен rustup",
         Text::NoLanguageForFile => "нет включённого модуля языка, файл не текст или больше 1 МБ",
         Text::PhraseKind => "фраза",
         Text::CompletionClash => "дополнение не вставлено: правка сервера задевает набранное слово",
